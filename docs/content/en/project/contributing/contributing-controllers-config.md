@@ -291,9 +291,10 @@ removing the operator from underneath every other connection to that cluster,
 and two connections connecting together raced into `helm install` for the same
 release. The cluster-scoped rules live in `server/models/operator_cluster_lifecycle.go`:
 
-- **Implicit transitions never uninstall.** Disconnect, delete and both
-  deployment-mode switch paths (`reconcileMeshsyncDeploymentMode` and the
-  connection update handler) run `DetachFromCluster`, which calls
+- **Implicit transitions never uninstall.** Disconnect, delete, and
+  deployment-mode reconciliation (`reconcileMeshsyncDeploymentMode`, shared by
+  `setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
+  `reconcileInheritedDeploymentMode`) run `DetachFromCluster`, which calls
   `ReleaseOperator` - it drops the connection's claim and touches nothing in the
   cluster - then removes the controller and MeshSync data handlers.
   `UndeployDeployedOperators` no longer exists; do not reintroduce an implicit
@@ -564,9 +565,33 @@ and return the stored document. The connection `PUT` additionally applies the
 resolved configuration to that connection's cluster; the system `PUT` fans the
 re-apply out to every tracked Kubernetes connection.
 
-Writes are asynchronous with respect to the cluster: the override persists even
-if the apply fails, and the failure surfaces as an event rather than an HTTP
-error, because the configuration re-applies on the next connect.
+Cluster application follows persistence. An ordinary controllers-config
+apply failure is reported as an event while the saved override remains in place
+for the next connect. A deployment-mode reconciliation failure is different:
+the mode is already persisted, and the connection `PUT` returns HTTP 500 and
+emits an error event describing the failed reconciliation (`setMeshsyncMode`
+reconciles asynchronously after returning HTTP 200 and reports failures via
+events).
+
+Live application and deployment-mode reconciliation
+(`applyControllersConfigToConnection` and `reconcileMeshsyncDeploymentMode`)
+use `MachineCtx.WithConnectedK8sContext` for lifecycle-sensitive handler
+attachment, embedded MeshSync restart, and mode reconciliation. When a
+connection is disconnected or disconnecting, `reconcileMeshsyncDeploymentMode`
+reports the reconciliation as skipped (`reconciled = false`, `err = nil`) rather
+than successful, and `applyControllersConfigToConnection` returns early without
+emitting an apply-completed event; `reconcileMeshsyncDeploymentMode` callers
+(`setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
+`reconcileInheritedDeploymentMode`) suppress their mode-changed event when
+reconciliation is skipped (or fails) and defer reconciliation to the next
+connect. Operator-mode `ApplyControllersConfigToCluster` runs
+outside that lifecycle lock because it can take up to two minutes. The handler
+checks `IsDisconnected` before starting the apply, but a disconnect can race
+after that check, so an in-flight cluster apply may still complete after
+disconnect. Its success event is published only if a subsequent
+`WithConnectedK8sContext` guard confirms the connection is still connected. If
+disconnect wins that race, the success event is suppressed and the persisted
+configuration is reconciled on the next connect.
 
 ## Known gaps
 
@@ -680,7 +705,16 @@ Unit coverage that exists today:
   restart-only-on-watch-list-change, and the `Skipped[]` reporting.
 - `server/handlers/controllers_config_handlers_test.go` - the four endpoints:
   validation rejection, the layered response shape, clearing an override, and
-  that an unreadable override is skipped rather than reconciled.
+  that an unreadable override is skipped rather than reconciled; plus tracked
+  handler lifecycle coverage verifying that disconnected or disconnecting
+  connections skip embedded MeshSync restarts and mode reconciliation,
+  `reapplyControllersConfigToTrackedConnections` does not reapply to
+  disconnected connections, and lifecycle-sensitive operations serialize with
+  `DisconnectAction`. Operator apply coverage verifies that an apply already
+  in progress can finish after disconnect without publishing its success event.
+  The tests also exercise context snapshots under concurrent refreshes.
+- `server/handlers/connection_action_handler_test.go` - `setMeshsyncMode`
+  event suppression when redeploy fails or the connection is disconnected.
 
 End-to-end coverage lives in `ui/tests/e2e/controllers-config.spec.ts`, keyed to
 the **Operator, MeshSync & Broker Settings** Test Plan Test Group via the Allure

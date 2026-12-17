@@ -251,7 +251,8 @@ func TestImplicitTransitionsLeaveASharedOperatorInstalled(t *testing.T) {
 		run  func(*MesheryControllersHelper, *OperatorTracker, K8sContext)
 	}{
 		{
-			// reconcileMeshsyncDeploymentMode and the connection update handler.
+			// reconcileMeshsyncDeploymentMode (shared by setMeshsyncDeploymentModeAction,
+			// UpdateConnectionControllersConfig, and reconcileInheritedDeploymentMode).
 			name: "switches to embedded",
 			run: func(mch *MesheryControllersHelper, ot *OperatorTracker, k8sctx K8sContext) {
 				mch.DetachFromCluster(context.Background(), ot, k8sctx)

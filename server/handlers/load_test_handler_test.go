@@ -83,6 +83,59 @@ func TestLoadTestBlankName(t *testing.T) {
 	}
 }
 
+// TestLoadTestMalformedInputIsBadRequest verifies that unparseable load test input returns 400.
+func TestLoadTestMalformedInputIsBadRequest(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	tests := []struct {
+		name        string
+		req         func() *http.Request
+		code        string
+		errContains string
+	}{
+		{
+			name: "truncated JSON config",
+			req: func() *http.Request {
+				r := httptest.NewRequest(http.MethodPost, "/api/perf/profile/run", bytes.NewBufferString(`{"test": {"name": "x", `))
+				r.Header.Set("Content-Type", "application/json")
+				return r
+			},
+			code: models.ErrUnmarshalCode,
+		},
+		{
+			name: "badly indented YAML config",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodPost, "/api/perf/profile/run", bytes.NewBufferString("test:\n  name: x\n   duration: 30s\n"))
+			},
+			code:        models.ErrUnmarshalCode,
+			errContains: "yaml:",
+		},
+		{
+			name: "query string with an invalid escape",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=http://example.com&headers=%zz", nil)
+			},
+			code: ErrParseBoolCode,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.LoadTestHandler(rec, tc.req(), nil, nil, provider)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			var body struct {
+				Code  string `json:"code"`
+				Error string `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
+			assert.Equal(t, tc.code, body.Code)
+			if tc.errContains != "" {
+				assert.Contains(t, rec.Body.String(), tc.errContains)
+			}
+		})
+	}
+}
+
 // TestLoadTestHandlerInvalidURL verifies that LoadTestHandler returns HTTP 400 with
 // ErrInvalidLTURLCode when supplied with a schemeless or relative URL, without panicking.
 func TestLoadTestHandlerInvalidURL(t *testing.T) {
@@ -407,6 +460,77 @@ func TestLoadTestHandler_CertificateInvalidFile_NoPanic(t *testing.T) {
 			matches, err := filepath.Glob(filepath.Join(tempDir, "meshery-panic-test-*.crt"))
 			require.NoError(t, err)
 			assert.Empty(t, matches, "expected temporary certificate file to be removed even on error")
+		})
+	}
+}
+
+// TestLoadTestHandler_CertificateNameEdgeCases_NoPanic ensures LoadTestHandler does not panic
+// when ca_certificate.name lacks an extension, is empty, or contains multi-byte UTF-8 characters.
+func TestLoadTestHandler_CertificateNameEdgeCases_NoPanic(t *testing.T) {
+	testCases := []struct {
+		name     string
+		certName string
+	}{
+		{
+			name:     "filename without extension",
+			certName: "meshery-noext-test-ca",
+		},
+		{
+			name:     "empty filename",
+			certName: "",
+		},
+		{
+			name:     "UTF-8 filename with dot",
+			certName: "meshery-café-test.crt",
+		},
+		{
+			name:     "path traversal filename stripped to base name",
+			certName: "../../evil.crt",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			t.Setenv("TMP", tmp)
+			t.Setenv("TEMP", tmp)
+
+			profile := models.PerformanceProfile{
+				Name: "test-profile",
+				Metadata: map[string]interface{}{
+					"ca_certificate": map[string]interface{}{
+						"name": tc.certName,
+						"file": "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----",
+					},
+				},
+			}
+			profileBytes, err := json.Marshal(profile)
+			require.NoError(t, err)
+
+			provider := &mockLoadTestProvider{profileData: profileBytes}
+			h := &Handler{
+				config: &models.HandlerConfig{},
+				log:    newTestLogger(t),
+			}
+
+			profileID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/"+profileID+"/run?cert=true&name=test-run&url=:", nil)
+			req = mux.SetURLVars(req, map[string]string{
+				"id": profileID,
+			})
+			rec := httptest.NewRecorder()
+
+			assert.NotPanics(t, func() {
+				h.LoadTestHandler(rec, req, nil, nil, provider)
+			})
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), ErrInvalidLTURLCode)
+
+			entries, err := os.ReadDir(tmp)
+			require.NoError(t, err)
+			assert.Empty(t, entries, "expected temporary certificate file to be removed upon handler exit")
 		})
 	}
 }
@@ -837,6 +961,133 @@ func TestGetSMPServiceMeshes_NilReceiverAndLogger_DoesNotPanic(t *testing.T) {
 			tc.GetSMPServiceMeshes(rec, req, nil, nil, nil)
 		})
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
-	assert.Contains(t, rec.Body.String(), ErrRetrieveDataCode)
+		assert.Contains(t, rec.Body.String(), ErrRetrieveDataCode)
+	}
+}
+
+func TestLoadTestHandlerInvalidQueryParams(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	tests := []struct {
+		name string
+		url  string
+	}{
+		{
+			name: "non-numeric t",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=abc",
+		},
+		{
+			name: "non-numeric c",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&c=xyz",
+		},
+		{
+			name: "duration overflow",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=9223372037&dur=s",
+		},
+		{
+			name: "duration overflow minutes",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=153722868&dur=m",
+		},
+		{
+			name: "duration overflow hours",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=2562048&dur=h",
+		},
+		{
+			name: "non-numeric qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=abc",
+		},
+		{
+			name: "NaN qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=NaN",
+		},
+		{
+			name: "unsigned Inf qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=Inf",
+		},
+		{
+			name: "Infinity qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=Infinity",
+		},
+		{
+			name: "positive Inf qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=%2BInf",
+		},
+		{
+			name: "negative Inf qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=-Inf",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.url, nil)
+			rec := httptest.NewRecorder()
+			h.LoadTestHandler(rec, req, nil, nil, provider)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			var body struct {
+				Code string `json:"code"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			assert.Equal(t, ErrParseBoolCode, body.Code)
+		})
+	}
+}
+
+func TestLoadTestHandlerPreservesDefaultQueryParams(t *testing.T) {
+	tests := []struct {
+		name  string
+		query url.Values
+	}{
+		{
+			name: "omitted t c dur qps use defaults",
+			query: url.Values{
+				"name": {"defaults-omitted"},
+			},
+		},
+		{
+			name: "non-positive t c qps clamp to defaults",
+			query: url.Values{
+				"name": {"defaults-clamped"},
+				"t":    {"0"},
+				"c":    {"-1"},
+				"qps":  {"-5"},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			target := &methodRecorder{methods: map[string]bool{}}
+			srv := httptest.NewServer(target)
+			defer srv.Close()
+
+			profile, err := json.Marshal(models.PerformanceProfile{
+				Name:     "defaults-profile",
+				Metadata: map[string]interface{}{},
+			})
+			require.NoError(t, err)
+
+			h := &Handler{
+				config: &models.HandlerConfig{},
+				log:    newTestLogger(t),
+			}
+			query := url.Values{}
+			for k, v := range tc.query {
+				query[k] = v
+			}
+			query.Set("url", srv.URL)
+
+			profileID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/"+profileID+"/run?"+query.Encode(), nil)
+			req = mux.SetURLVars(req, map[string]string{"id": profileID})
+			rec := httptest.NewRecorder()
+
+			h.LoadTestHandler(rec, req, &models.Preference{}, &models.User{}, &savedProfileProvider{profile: profile})
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Header().Get("Content-Type"), "text/event-stream")
+			assert.Contains(t, rec.Body.String(), `"status":"success"`)
+			assert.Equal(t, []string{http.MethodGet}, target.seen())
+		})
 	}
 }
