@@ -3,8 +3,8 @@ import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Capture all enqueueSnackbar / closeSnackbar calls so we can assert on them.
-const enqueueSnackbar = vi.fn(() => 'snack-key-1');
-const closeSnackbar = vi.fn();
+let enqueueSnackbar = vi.fn(() => 'snack-key-1' as string | number);
+let closeSnackbar = vi.fn();
 let mockShowProgress = false;
 
 vi.mock('notistack', () => ({
@@ -24,8 +24,8 @@ import MesheryProgressBar from './MesheryProgressBar';
 
 describe('MesheryProgressBar', () => {
   beforeEach(() => {
-    enqueueSnackbar.mockClear();
-    closeSnackbar.mockClear();
+    enqueueSnackbar = vi.fn(() => 'snack-key-1');
+    closeSnackbar = vi.fn();
     mockShowProgress = false;
   });
 
@@ -57,5 +57,49 @@ describe('MesheryProgressBar', () => {
     mockShowProgress = false;
     rerender(<MesheryProgressBar />);
     expect(closeSnackbar).toHaveBeenCalledWith('snack-key-1');
+  });
+
+  it('closes a falsy numeric snackbar key (0) when showProgress transitions to false', () => {
+    enqueueSnackbar = vi.fn(() => 0);
+    mockShowProgress = true;
+    const { rerender } = render(<MesheryProgressBar />);
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+
+    mockShowProgress = false;
+    rerender(<MesheryProgressBar />);
+    expect(closeSnackbar).toHaveBeenCalledTimes(1);
+    expect(closeSnackbar).toHaveBeenCalledWith(0);
+  });
+
+  it('does not enqueue a duplicate snackbar when snackbar callbacks change while showProgress stays true', () => {
+    mockShowProgress = true;
+    const { rerender } = render(<MesheryProgressBar />);
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+
+    const nextEnqueue = vi.fn(() => 'snack-key-2');
+    const nextClose = vi.fn();
+    enqueueSnackbar = nextEnqueue;
+    closeSnackbar = nextClose;
+    rerender(<MesheryProgressBar />);
+
+    expect(nextEnqueue).not.toHaveBeenCalled();
+    expect(nextClose).not.toHaveBeenCalled();
+  });
+
+  it('closes an active snackbar on unmount', () => {
+    mockShowProgress = true;
+    const { unmount } = render(<MesheryProgressBar />);
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(closeSnackbar).toHaveBeenCalledTimes(1);
+    expect(closeSnackbar).toHaveBeenCalledWith('snack-key-1');
+  });
+
+  it('does not call closeSnackbar on unmount when no snackbar is active', () => {
+    mockShowProgress = false;
+    const { unmount } = render(<MesheryProgressBar />);
+    unmount();
+    expect(closeSnackbar).not.toHaveBeenCalled();
   });
 });

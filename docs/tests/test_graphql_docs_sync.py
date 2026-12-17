@@ -190,6 +190,36 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "argument default"):
             check_sync(schema_with_default, self.doc_text)
 
+    def test_rejects_definitions_after_a_closing_brace_on_the_same_line(self) -> None:
+        cases = (
+            ("type PerfProfile", " type Undocumented { value: String }"),
+            ("input PageFilter", ", scalar Extra"),
+            ("enum MeshSyncEventType", "enum Extra { HIDDEN }"),
+        )
+        for declaration, extra in cases:
+            with self.subTest(declaration=declaration):
+                start = self.schema_text.index(declaration + " {")
+                end = self.schema_text.index("}", start) + 1
+                schema = self.schema_text[:end] + extra + self.schema_text[end:]
+                with self.assertRaisesRegex(ValueError, f"after {declaration}"):
+                    check_sync(schema, self.doc_text)
+
+    def test_allows_trailing_comment_after_a_closing_brace(self) -> None:
+        schema = self.schema_text.replace(
+            "}\n", "}, # type Example { value: String }\n", 1
+        )
+        self.assertNotEqual(schema, self.schema_text)
+        self.assertEqual(check_sync(schema, self.doc_text), [])
+
+    def test_ignores_closing_brace_in_a_field_comment(self) -> None:
+        schema = self.schema_text.replace(
+            "  metadata: Map\n",
+            '  metadata: Map @deprecated(reason: "see #42") # } is a comment\n',
+            1,
+        )
+        self.assertNotEqual(schema, self.schema_text)
+        self.assertEqual(check_sync(schema, self.doc_text), [])
+
     def test_rejects_scalar_second_declaration_on_same_line(self) -> None:
         schema_with_two_scalars = self.schema_text.replace(
             "scalar Any\n", "scalar Any scalar Extra\n", 1
