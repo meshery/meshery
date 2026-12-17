@@ -215,9 +215,6 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				if errConn == nil && isConnectionMeantToBeConnected(latestConn) {
 					break
 				}
-				if machinectx.log != nil {
-					machinectx.log.Infof("Skipping queued Kubernetes connection setup for %s: connection is no longer connected", k8sCtx.Name)
-				}
 				machinectx.setupLock.Lock()
 				if !machinectx.disconnected && machinectx.retryPending {
 					machinectx.retryPending = false
@@ -228,6 +225,9 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				machinectx.setupInProgress = false
 				workerExitedCleanly = true
 				machinectx.setupLock.Unlock()
+				if machinectx.log != nil {
+					machinectx.log.Infof("Skipping queued Kubernetes connection setup for %s: connection is no longer connected", k8sCtx.Name)
+				}
 				return
 			}
 		}
