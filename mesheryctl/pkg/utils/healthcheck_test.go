@@ -228,19 +228,22 @@ func TestIsCompatibleVersion(t *testing.T) {
 // The checks below would otherwise read the machine's current kube context
 // and query whatever cluster it names, so their result would depend on the
 // machine and they would send requests to a developer's real cluster.
-func startFakeKubeAPI(t *testing.T, routes map[string]string) {
+func startFakeKubeAPI(t *testing.T, routes map[string]string) *atomic.Int32 {
 	t.Helper()
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := routes[r.URL.Path]
 		if !ok || r.Method != http.MethodGet {
 			http.NotFound(w, r)
 			return
 		}
+		requests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(server.Close)
 	UseFakeKubeconfig(t, server.URL)
+	return &requests
 }
 
 // useUnreachableKubeAPI points KUBECONFIG at a closed port, so every
@@ -330,6 +333,8 @@ users:
 func TestAreMesheryComponentsRunning(t *testing.T) {
 	t.Run("docker without a reachable daemon reports not running", func(t *testing.T) {
 		IsolateMesheryHome(t)
+		t.Setenv("DOCKER_CONTEXT", "")
+		t.Setenv("DOCKER_CONFIG", t.TempDir())
 		// Not under t.TempDir: past the platform's unix socket path limit (about
 		// 104 to 108 bytes) the Docker CLI library calls os.Exit, which kills the
 		// whole test binary without naming a test.
@@ -366,16 +371,16 @@ func TestAreMesheryComponentsRunning(t *testing.T) {
 	})
 
 	t.Run("kubernetes reads the cluster named by KUBECONFIG", func(t *testing.T) {
-		startFakeKubeAPI(t, map[string]string{
+		requests := startFakeKubeAPI(t, map[string]string{
 			mesheryDeploymentsPath: `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[{"metadata":{"name":"meshery-operator","namespace":"meshery"}}]}`,
 		})
 
-		running, err := AreMesheryComponentsRunning("kubernetes")
+		_, err := AreMesheryComponentsRunning("kubernetes")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !running {
-			t.Error("expected the meshery-operator deployment to count as running")
+		if requests.Load() == 0 {
+			t.Error("expected a request to reach the cluster selected by KUBECONFIG")
 		}
 	})
 

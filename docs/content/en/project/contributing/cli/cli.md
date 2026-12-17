@@ -243,9 +243,11 @@ default file), and clears `KUBERNETES_SERVICE_HOST` and
 
 Docker checks read `DOCKER_HOST`; point it at a fake daemon, or at a short,
 fixed socket path that does not exist, such as
-`unix:///nonexistent/no-docker.sock`. Do not build that path with `t.TempDir`:
-where the temporary folder's path is long, it exceeds the unix socket limit and
-the Docker CLI library exits the test binary without naming a test.
+`unix:///nonexistent/no-docker.sock`. Also clear `DOCKER_CONTEXT` and set
+`DOCKER_CONFIG` to a temporary directory so the test cannot use the machine's
+configured context. Do not build the socket path with `t.TempDir`: where the
+temporary folder's path is long, it exceeds the unix socket limit and the
+Docker CLI library exits the test binary without naming a test.
 
 #### End-to-end Tests
 
