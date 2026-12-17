@@ -37,12 +37,6 @@ import (
 	"github.com/spf13/viper"
 )
 
-const (
-	//TODO: Might needs to be made dyanamic to support dynamically loading policies based on eval request.
-	RelationshipPolicyPackageName = "data.relationship_evaluation_policy"
-	suffix                        = "_relationship"
-)
-
 const RELATIONSHIP_SUBTYPE_ALIAS = "alias"
 
 // Aliasses Are not resolved
@@ -373,6 +367,9 @@ func (h *Handler) EvaluateDesign(
 	if err := ctx.Err(); err != nil {
 		return pattern.EvaluationResponse{}, err
 	}
+	if h.GoEngine == nil {
+		return pattern.EvaluationResponse{}, errors.New("relationship evaluation engine is not initialized")
+	}
 
 	// hydrate the design file components from the registry if needed.
 	// meshkit's patternHelpers.HydratePattern is typed against
@@ -408,14 +405,12 @@ func (h *Handler) EvaluateDesign(
 	var lastEvaluationResponse pattern.EvaluationResponse
 	lastEvaluationResponse.Design = relationshipPolicyEvalPayload.Design
 
-	useGoEngine := viper.GetBool("USE_GO_POLICY_ENGINE")
-
 	// Pre-fetch and convert registered relationships once, outside the re-evaluation loop.
 	var convertedRels []*relationship.RelationshipDefinition
-	if useGoEngine && h.GoEngine != nil && h.registryManager != nil {
+	if h.registryManager != nil {
 		registeredRels, _, _, relErr := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{})
 		if relErr != nil {
-			return lastEvaluationResponse, fmt.Errorf("failed to get relationships for Go engine: %w", relErr)
+			return lastEvaluationResponse, fmt.Errorf("failed to get registered relationships: %w", relErr)
 		}
 		relInterfaces := make([]interface{}, len(registeredRels))
 		for idx, r := range registeredRels {
@@ -429,18 +424,7 @@ func (h *Handler) EvaluateDesign(
 			return pattern.EvaluationResponse{}, err
 		}
 
-		var evaluationResponse pattern.EvaluationResponse
-		var err error
-
-		if useGoEngine && h.GoEngine != nil {
-			evaluationResponse, err = h.GoEngine.EvaluateDesign(lastEvaluationResponse.Design, convertedRels)
-		} else {
-			// Use OPA/Rego policy engine (default)
-			evaluationResponse, err = h.Rego.RegoPolicyHandler(lastEvaluationResponse.Design,
-				RelationshipPolicyPackageName,
-			)
-		}
-
+		evaluationResponse, err := h.GoEngine.EvaluateDesign(lastEvaluationResponse.Design, convertedRels)
 		if err != nil {
 			if h.log != nil {
 				h.log.Debug(err)
@@ -1104,43 +1088,6 @@ func (h *Handler) writeEvalCtxError(rw http.ResponseWriter, ctx context.Context,
 		h.log.Info("Evaluation terminated: request context closed")
 	}
 }
-
-// Needs to be reinstiated inorder to load the policies based on the evaluation queries.
-// This should load policies identified by relationship declarations in the design file.
-
-// func (h *Handler) verifyEvaluationQueries(evaluationQueries []string) (verifiedEvaluationQueries []string) {
-// 	registeredRelationships, _, _, _ := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{})
-
-// 	var relationships []relationship.RelationshipDefinition
-// 	for _, entity := range registeredRelationships {
-// 		relationship, err := mutils.Cast[*relationship.RelationshipDefinition](entity)
-
-// 		if err != nil {
-// 			return
-// 		}
-// 		relationships = append(relationships, *relationship)
-// 	}
-
-// 	if len(evaluationQueries) == 0 || (len(evaluationQueries) == 1 && evaluationQueries[0] == "all") {
-// 		for _, relationship := range relationships {
-// 			if relationship.EvaluationQuery != nil {
-// 				verifiedEvaluationQueries = append(verifiedEvaluationQueries, *relationship.EvaluationQuery)
-// 			} else {
-// 				verifiedEvaluationQueries = append(verifiedEvaluationQueries, relationship.GetDefaultEvaluationQuery())
-// 			}
-// 		}
-// 	} else {
-// 		for _, regoQuery := range evaluationQueries {
-// 			for _, relationship := range relationships {
-// 				if (relationship.EvaluationQuery != nil && regoQuery == *relationship.EvaluationQuery) || regoQuery == relationship.GetDefaultEvaluationQuery() {
-// 					verifiedEvaluationQueries = append(verifiedEvaluationQueries, *relationship.EvaluationQuery)
-// 					break
-// 				}
-// 			}
-// 		}
-// 	}
-// 	return
-// }
 
 func (h *Handler) GetAllMeshmodelPoliciesByName(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Add("Content-Type", "application/json")
