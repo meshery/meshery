@@ -371,6 +371,29 @@ describe('EnvironmentCard', () => {
     expect(screen.getByTestId('bulk-checkbox')).toBeDisabled();
   });
 
+  it('gives the card-back edit and delete icon buttons accessible names', () => {
+    render(
+      <EnvironmentCard
+        environmentDetails={baseEnvironment}
+        selectedEnvironments={[]}
+        onDelete={() => {}}
+        onEdit={() => {}}
+        onSelect={() => {}}
+        onAssignConnection={() => {}}
+      />,
+    );
+
+    const editButton = screen
+      .getAllByRole('button')
+      .find((b) => b.querySelector('[data-testid="edit-icon"]'));
+    const deleteButton = screen
+      .getAllByRole('button')
+      .find((b) => b.querySelector('[data-testid="delete-icon"]'));
+
+    expect(editButton).toHaveAccessibleName('Edit');
+    expect(deleteButton).toHaveAccessibleName('Delete');
+  });
+
   it('fires onEdit/onDelete callbacks when corresponding buttons are clicked', async () => {
     const user = userEvent.setup();
     const onEdit = vi.fn();
