@@ -179,6 +179,8 @@ func cellToString(val interface{}) string {
 	switch v := val.(type) {
 	case string:
 		return v
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
 	case fmt.Stringer:
 		return v.String()
 	default:
@@ -194,7 +196,6 @@ func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
 	var customResp []CustomValueRange
 
 	for _, row := range resp.Values[2:] {
-<<<<<<< HEAD
 		if len(row) >= minRelationshipCSVColumns && cellToString(row[0]) != "" {
 			customResp = append(customResp, CustomValueRange{
 				Model:                cellToString(row[0]),
@@ -212,25 +213,6 @@ func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
 				SelectorsAllowTo:     cellToString(row[12]),
 				CompleteDefinition:   cellToString(row[13]),
 				VisualizationExample: cellToString(row[14]),
-=======
-		if len(row) >= minRelationshipCSVColumns && sheetCellString(row[0]) != "" {
-			customResp = append(customResp, CustomValueRange{
-				Model:                sheetCellString(row[0]),
-				Version:              sheetCellString(row[1]),
-				Kind:                 sheetCellString(row[2]),
-				Type:                 sheetCellString(row[3]),
-				SubType:              sheetCellString(row[4]),
-				MetadataDescription:  sheetCellString(row[5]),
-				Docs:                 sheetCellString(row[6]),
-				MetadataStyles:       sheetCellString(row[7]),
-				EvalPolicy:           sheetCellString(row[8]),
-				SelectorsDenyFrom:    sheetCellString(row[9]),
-				SelectorsDenyTo:      sheetCellString(row[10]),
-				SelectorsAllowFrom:   sheetCellString(row[11]),
-				SelectorsAllowTo:     sheetCellString(row[12]),
-				CompleteDefinition:   sheetCellString(row[13]),
-				VisualizationExample: sheetCellString(row[14]),
->>>>>>> 3eebda651b6 ([mesheryctl] Prevent nil config panic in version PreRunE and sheet panics in processSheetData)
 			})
 		}
 	}
@@ -240,20 +222,6 @@ func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
 	}
 
 	return saveRelationshipsJSON(customResp, jsonFilePath)
-}
-
-func sheetCellString(cell interface{}) string {
-	if cell == nil {
-		return ""
-	}
-	switch v := cell.(type) {
-	case string:
-		return v
-	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	default:
-		return fmt.Sprint(cell)
-	}
 }
 
 func saveRelationshipsJSON(data []CustomValueRange, jsonFilePath string) error {

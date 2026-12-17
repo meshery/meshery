@@ -2,6 +2,7 @@ package relationships
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
