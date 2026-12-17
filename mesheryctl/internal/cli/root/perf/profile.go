@@ -307,18 +307,25 @@ func profilesToStringArrays(profiles []perfprofile.PerformanceProfile) [][]strin
 	return data
 }
 
-// joinStrings renders every value, comma separated, so a profile with several
-// endpoints or load generators is shown in full. A single value is unchanged.
-func joinStrings[S ~[]string](values S) string {
-	return strings.Join(values, ", ")
-}
-
 func firstString[S ~[]string](values S) string {
 	if len(values) == 0 {
 		return ""
 	}
 
 	return values[0]
+}
+
+// joinStrings prints every value in API order. Nil, empty, and blank-only
+// slices return an empty string so the view line stays blank.
+func joinStrings(values []string) string {
+	parts := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		parts = append(parts, value)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func userPrompt(key string, label string, data [][]string) (int, error) {
