@@ -84,6 +84,14 @@ describe('ActionButton', () => {
     expect(screen.getByTestId('popper')).toBeInTheDocument();
     expect(screen.getByText('Validate')).toBeInTheDocument();
     expect(screen.getByTestId('validate-icon')).toBeInTheDocument();
+    // Interactive mode displays text directly and should not wrap options in an empty tooltip
+    const tooltipTitles = screen
+      .getAllByTestId('custom-tooltip')
+      .map((t) => t.getAttribute('data-title'));
+    expect(tooltipTitles).toEqual([
+      'Invoke actions interactively',
+      'Invoke actions in single click',
+    ]);
 
     fireEvent.click(screen.getByRole('button', { name: 'Validate' }));
     expect(validateClick).toHaveBeenCalledTimes(1);
@@ -103,6 +111,10 @@ describe('ActionButton', () => {
     expect(screen.getByTestId('validate-icon')).toBeInTheDocument();
     // In single-click mode, the label is inside the tooltip and aria-label for accessibility
     expect(screen.queryByText('Validate')).not.toBeInTheDocument();
+    const tooltipTitles = screen
+      .getAllByTestId('custom-tooltip')
+      .map((t) => t.getAttribute('data-title'));
+    expect(tooltipTitles).toContain('Validate');
     expect(screen.getByTestId('action-btn-option-Validate')).toHaveAttribute(
       'aria-label',
       'Validate',
@@ -195,7 +207,7 @@ describe('ActionButton', () => {
     expect(screen.getByTestId('action-btn-option-Edit')).toBeInTheDocument();
   });
 
-  it('clears option tooltip title in interactive mode and sets it in single-click mode', () => {
+  it('omits option tooltip in interactive mode and sets it in single-click mode', () => {
     render(
       <ActionButton
         options={[{ label: 'Deploy', icon: <svg data-testid="deploy-icon" />, onClick: vi.fn() }]}
@@ -206,7 +218,7 @@ describe('ActionButton', () => {
     const interactiveOptionTooltip = screen
       .getByTestId('deploy-icon')
       .closest('[data-testid="custom-tooltip"]');
-    expect(interactiveOptionTooltip).toHaveAttribute('data-title', '');
+    expect(interactiveOptionTooltip).toBeNull();
 
     fireEvent.click(screen.getByTestId('action-btn-toggle'));
     const directOptionTooltip = screen
