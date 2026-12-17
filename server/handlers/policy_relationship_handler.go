@@ -611,11 +611,13 @@ func projectEvaluationDiff(response *pattern.EvaluationResponse, original []rela
 	for _, rel := range original {
 		before[rel.id] = rel.data
 	}
+	visitedFinal := make(map[legacycoremodel.Uuid]bool, len(response.Design.Relationships))
 	changed := []*relationship.RelationshipDefinition{}
 	for _, rel := range response.Design.Relationships {
-		if !isActiveRelationship(rel) {
+		if !isActiveRelationship(rel) || visitedFinal[rel.ID] {
 			continue
 		}
+		visitedFinal[rel.ID] = true
 		if previous, ok := before[rel.ID]; ok {
 			current, err := json.Marshal(rel)
 			if err != nil {
@@ -624,15 +626,15 @@ func projectEvaluationDiff(response *pattern.EvaluationResponse, original []rela
 			if !bytes.Equal(previous, current) {
 				changed = append(changed, rel)
 			}
-			delete(before, rel.ID)
 		} else {
 			changed = append(changed, rel)
 		}
 	}
 	for _, rel := range original {
-		if before[rel.id] == nil {
+		if visitedFinal[rel.id] {
 			continue
 		}
+		visitedFinal[rel.id] = true
 		var removed relationship.RelationshipDefinition
 		if err := json.Unmarshal(rel.data, &removed); err != nil {
 			return fmt.Errorf("restore removed relationship %s: %w", rel.id, err)
@@ -640,7 +642,6 @@ func projectEvaluationDiff(response *pattern.EvaluationResponse, original []rela
 		status := relationship.Deleted
 		removed.Status = &status
 		changed = append(changed, &removed)
-		delete(before, rel.id)
 	}
 
 	response.Design.Relationships = changed

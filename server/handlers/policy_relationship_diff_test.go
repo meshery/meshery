@@ -232,3 +232,50 @@ func TestProjectEvaluationRelationshipDiff_VisibleMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectEvaluationRelationshipDiff_RepeatedIDs(t *testing.T) {
+	unchangedID := uuid.Must(uuid.NewV4())
+	unchangedCopyA := &policyrelationship.RelationshipDefinition{ID: unchangedID, SubType: "mount"}
+	unchangedCopyB := &policyrelationship.RelationshipDefinition{ID: unchangedID, SubType: "mount"}
+
+	snapshot, err := snapshotActiveRelationships([]*policyrelationship.RelationshipDefinition{unchangedCopyA})
+	require.NoError(t, err)
+
+	unchangedResponse := pattern.EvaluationResponse{Design: pattern.PatternFile{
+		Relationships: []*policyrelationship.RelationshipDefinition{unchangedCopyA, unchangedCopyB},
+	}}
+	require.NoError(t, projectEvaluationDiff(&unchangedResponse, snapshot, nil))
+	require.Empty(t, unchangedResponse.Design.Relationships)
+
+	updatedID := uuid.Must(uuid.NewV4())
+	updatedOrig := &policyrelationship.RelationshipDefinition{ID: updatedID, SubType: "network"}
+	removedID := uuid.Must(uuid.NewV4())
+	removedA := &policyrelationship.RelationshipDefinition{ID: removedID, SubType: "edge"}
+	removedB := &policyrelationship.RelationshipDefinition{ID: removedID, SubType: "edge"}
+	addedID := uuid.Must(uuid.NewV4())
+	addedA := &policyrelationship.RelationshipDefinition{ID: addedID, SubType: "mount"}
+	addedB := &policyrelationship.RelationshipDefinition{ID: addedID, SubType: "mount"}
+
+	snapshotMixed, err := snapshotActiveRelationships([]*policyrelationship.RelationshipDefinition{
+		unchangedCopyA, updatedOrig, removedA, removedB,
+	})
+	require.NoError(t, err)
+
+	updatedCopyA := &policyrelationship.RelationshipDefinition{ID: updatedID, SubType: "mount"}
+	updatedCopyB := &policyrelationship.RelationshipDefinition{ID: updatedID, SubType: "mount"}
+	mixedResponse := pattern.EvaluationResponse{Design: pattern.PatternFile{
+		Relationships: []*policyrelationship.RelationshipDefinition{
+			unchangedCopyA, unchangedCopyB,
+			updatedCopyA, updatedCopyB,
+			addedA, addedB,
+		},
+	}}
+	require.NoError(t, projectEvaluationDiff(&mixedResponse, snapshotMixed, nil))
+	require.Len(t, mixedResponse.Design.Relationships, 3)
+	require.Equal(t, updatedID, mixedResponse.Design.Relationships[0].ID)
+	require.Equal(t, "mount", mixedResponse.Design.Relationships[0].SubType)
+	require.Equal(t, addedID, mixedResponse.Design.Relationships[1].ID)
+	require.Equal(t, removedID, mixedResponse.Design.Relationships[2].ID)
+	require.NotNil(t, mixedResponse.Design.Relationships[2].Status)
+	require.Equal(t, policyrelationship.Deleted, *mixedResponse.Design.Relationships[2].Status)
+}
