@@ -44,5 +44,12 @@ function setErrorDetailsExpanded(parentRow, expanded) {
   if (toggle) toggle.setAttribute("aria-expanded", String(expanded));
 }
 
+document.addEventListener("click", function (event) {
+  const row = event.target.closest("tr[data-details-id]");
+  if (!row || event.target.closest("a")) return;
+
+  setErrorDetailsExpanded(row);
+});
+
 document.addEventListener("DOMContentLoaded", displayErrorCode);
 window.addEventListener("hashchange", displayErrorCode);

@@ -91,6 +91,7 @@ class ErrorCodesShortcodesTests(unittest.TestCase):
         self.assertIn('<button type="button" class="error-details-toggle"', detail_src)
         self.assertIn('aria-expanded="false"', detail_src)
         self.assertIn('aria-controls="{{ $detailsID }}"', detail_src)
+        self.assertIn('aria-label="Details for {{ $err_code.name }}-{{ $err_code.code }}"', detail_src)
         self.assertIn('{{ $detailsID := printf "%s-%s-%v-more-info" ($component.component_name | urlize) $err_code.name $err_code.code }}', detail_src)
 
     def test_all_errorref_exports_have_unique_headings_anchors_and_ids(self) -> None:
@@ -224,7 +225,15 @@ function makeDom(hashValue) {
   return {
     hiddenRow1, hiddenRow2, hiddenOp, hiddenSync, hiddenCilium,
     button: tr2.querySelector(".error-details-toggle"),
-    toggle: () => sandbox.setErrorDetailsExpanded(tr2),
+    click: ({ inRow = true, link = false } = {}) => listeners["doc:click"]({
+      target: {
+        closest(selector) {
+          if (selector === "tr[data-details-id]") return inRow ? tr2 : null;
+          if (selector === "a") return link ? {} : null;
+          return null;
+        },
+      },
+    }),
     hashChange: listeners["win:hashchange"],
   };
 }
@@ -235,10 +244,15 @@ assert.strictEqual(res.hiddenRow1.style.visibility, "hidden");
 assert.strictEqual(res.button.expanded, "true");
 res.hashChange();
 assert.strictEqual(res.button.expanded, "true");
-res.toggle();
+res.click({ inRow: false });
+assert.strictEqual(res.button.expanded, "true");
+res.click({ link: true });
+assert.strictEqual(res.hiddenRow2.style.display, "table-row");
+assert.strictEqual(res.button.expanded, "true");
+res.click();
 assert.strictEqual(res.hiddenRow2.style.display, "none");
 assert.strictEqual(res.button.expanded, "false");
-res.toggle();
+res.click();
 assert.strictEqual(res.hiddenRow2.style.display, "table-row");
 assert.strictEqual(res.button.expanded, "true");
 
