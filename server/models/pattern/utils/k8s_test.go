@@ -131,6 +131,7 @@ func assertApproxDefaultDeadline(t *testing.T, call recordedK8sCall) {
 }
 
 func TestWithDefaultK8sTimeout(t *testing.T) {
+	//nolint:staticcheck // Intentionally testing nil context fallback behavior.
 	ctx, cancel := withDefaultK8sTimeout(nil)
 	defer cancel()
 	deadline, ok := ctx.Deadline()
