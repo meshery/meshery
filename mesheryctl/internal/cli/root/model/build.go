@@ -89,28 +89,31 @@ mesheryctl model build [model-name]/[model-version]
 			}
 		}
 
-		// check that if only model name specified then model folder contains only one subfolder
+		// if only model name is specified then model folder must contain exactly one version directory,
+		// as the whole model folder is packaged and one image holds one version
 		if version == "" {
-			buildModelHasExactlyOneSubfolder := func(dir string) bool {
-				entries, err := os.ReadDir(dir)
-				if err != nil {
-					return false
-				}
-
-				count := 0
-				for _, entry := range entries {
-					if entry.IsDir() && mesheryctlflags.IsSemver(entry.Name()) {
-						count++
-					}
-				}
-
-				return count == 1
+			versions, err := findModelVersionDirs(folder)
+			if err != nil {
+				return ErrModelBuild(err)
 			}
 
-			if !buildModelHasExactlyOneSubfolder(folder) {
+			if len(versions) == 0 {
 				return ErrModelBuildFromStrings(
 					errBuildUsage,
-					errBuildMultiVersionNotSupported,
+					fmt.Sprintf(
+						errBuildNoVersionFound,
+						folder,
+					),
+				)
+			}
+
+			if len(versions) > 1 {
+				return ErrModelBuildFromStrings(
+					errBuildUsage,
+					fmt.Sprintf(
+						errBuildMultiVersionNotSupported,
+						strings.Join(versions, ", "),
+					),
 				)
 			}
 		}
@@ -165,6 +168,62 @@ func buildModelParseModelInput(input string) (name, version string) {
 		version = strings.TrimSpace(parts[1])
 	}
 	return
+}
+
+// findModelVersionDirs returns the names of the version directories in modelDir.
+// Version names follow no single format (v1.24.2, 4.1.18, knative-v1.24.2), so a version is
+// recognized by the model definition it holds. This leaves out directories such as docs.
+func findModelVersionDirs(modelDir string) ([]string, error) {
+	entries, err := os.ReadDir(modelDir)
+	if err != nil {
+		return nil, err
+	}
+
+	versions := []string{}
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		hasDefinition, err := hasModelDefinition(filepath.Join(modelDir, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		if hasDefinition {
+			versions = append(versions, entry.Name())
+		}
+	}
+
+	return versions, nil
+}
+
+// hasModelDefinition checks whether dir holds a model definition file, either directly
+// (as scaffolded by model init) or one level down (as in the models directory of this repository).
+func hasModelDefinition(dir string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+
+	candidates := []string{dir}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			candidates = append(candidates, filepath.Join(dir, entry.Name()))
+		}
+	}
+
+	for _, candidate := range candidates {
+		for _, name := range []string{"model.json", "model.yaml"} {
+			info, err := os.Stat(filepath.Join(candidate, name))
+			if err != nil && !os.IsNotExist(err) {
+				return false, err
+			}
+			if err == nil && !info.IsDir() {
+				return true, nil
+			}
+		}
+	}
+
+	return false, nil
 }
 
 func buildModelCompileFolderName(path string, name string, version string) string {
