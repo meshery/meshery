@@ -546,36 +546,32 @@ func main() {
 	}
 	if !listenFailed {
 		regManager.Cleanup()
-	} else {
-		log.Info("Skipping registry manager cleanup after HTTP listener failure")
-	}
-	log.Info("Doing seeded content cleanup...")
+		log.Info("Doing seeded content cleanup...")
 
-	for _, p := range hc.Providers {
-		// Skip the local provider: it does not register a remote session, so
-		// there is nothing to de-register or log out on shutdown.
-		if p.Name() != models.LocalProviderName {
-			log.Info("De-registering Meshery server.")
-			if err = p.DeleteMesheryConnection(); err != nil {
-				log.Error(err)
-				continue
-			}
-			// Logout follows deregistration so the session that authorized
-			// the delete is revoked only after the connection is removed.
-			log.Info("Logging out Meshery server session.")
-			if err = p.LogoutMesheryServer(); err != nil {
-				log.Error(err)
+		for _, p := range hc.Providers {
+			// Skip the local provider: it does not register a remote session, so
+			// there is nothing to de-register or log out on shutdown.
+			if p.Name() != models.LocalProviderName {
+				log.Info("De-registering Meshery server.")
+				if err = p.DeleteMesheryConnection(); err != nil {
+					log.Error(err)
+					continue
+				}
+				// Logout follows deregistration so the session that authorized
+				// the delete is revoked only after the connection is removed.
+				log.Info("Logging out Meshery server session.")
+				if err = p.LogoutMesheryServer(); err != nil {
+					log.Error(err)
+				}
 			}
 		}
-	}
 
-	if !listenFailed {
 		err = lProv.Cleanup()
 		if err != nil {
 			log.Error(ErrCleaningUpLocalProvider(err))
 		}
 	} else {
-		log.Info("Skipping local provider cleanup after HTTP listener failure")
+		log.Info("Skipping registry and provider cleanup after HTTP listener failure")
 	}
 	utils.DeleteSVGsFromFileSystem()
 	log.Info("Closing database instance...")
