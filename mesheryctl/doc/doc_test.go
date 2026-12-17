@@ -395,6 +395,26 @@ func TestSynopsisFromLong(t *testing.T) {
 			long: "",
 			want: "",
 		},
+		{
+			name: "Footer phrase mid-sentence is kept",
+			long: "Use the docs. Find more information at the link below, then run it.",
+			want: "Use the docs. Find more information at the link below, then run it.",
+		},
+		{
+			name: "Indented footer is removed",
+			long: "Stop all containers.\n\tFind more information at: https://docs.meshery.io",
+			want: "Stop all containers.\n\t",
+		},
+		{
+			name: "Mid-sentence phrase kept while the real footer is removed",
+			long: "Run it. Find more information at the docs first.\n\nFind more information at https://docs.meshery.io",
+			want: "Run it. Find more information at the docs first.\n\n",
+		},
+		{
+			name: "Description that is only the footer becomes empty",
+			long: "Find more information at https://docs.meshery.io",
+			want: "",
+		},
 	}
 
 	for _, tt := range tests {
