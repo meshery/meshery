@@ -45,8 +45,8 @@ func TestCompletionWritesToConfiguredWriter(t *testing.T) {
 		endMarker  string
 	}{
 		{"bash", "# bash completion for mesheryctl", "# ex: ts=4 sw=4 et filetype=sh"},
-		{"zsh", "#compdef mesheryctl", `if [ "$funcstack[1]" = "_mesheryctl" ]; then`},
-		{"fish", "# fish completion for mesheryctl", "complete -k -c mesheryctl"},
+		{"zsh", "#compdef mesheryctl", "    _mesheryctl\nfi"},
+		{"fish", "# fish completion for mesheryctl", "complete -k -c mesheryctl -n '__mesheryctl_requires_order_preservation && __mesheryctl_prepare_completions' -f -a '$__mesheryctl_comp_results'"},
 	} {
 		t.Run(tt.shell, func(t *testing.T) {
 			resetFlags()
@@ -75,10 +75,10 @@ func TestCompletionWritesToConfiguredWriter(t *testing.T) {
 			}
 
 			script := out.String()
-			if !strings.Contains(script, tt.openMarker) {
+			if !strings.HasPrefix(script, tt.openMarker) {
 				t.Fatalf("%s script does not start with %q; wrote %d bytes", tt.shell, tt.openMarker, len(script))
 			}
-			if !strings.Contains(script, tt.endMarker) {
+			if !strings.HasSuffix(strings.TrimRight(script, "\n"), tt.endMarker) {
 				t.Fatalf("%s script is truncated: missing final marker %q; wrote %d bytes", tt.shell, tt.endMarker, len(script))
 			}
 			if errOut.Len() != 0 {
