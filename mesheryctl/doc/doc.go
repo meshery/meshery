@@ -47,10 +47,9 @@ categories: [%s]
 // generated page carries an alias under this prefix so old links keep working.
 const legacyReferencePath = "/reference/references/"
 
-// longFooterMarker starts the trailing "Find more information at ..." line that
-// some commands append to their Long description. It is matched without the
-// colon because some commands (e.g. model/delete.go) omit it.
-const longFooterMarker = "Find more information at"
+// longFooterRe matches the "Find more information at" footer when it begins a
+// line, allowing indentation. Mid-sentence occurrences are not matched.
+var longFooterRe = regexp.MustCompile(`(?m)^[ \t]*(Find more information at)`)
 
 // aliasesFor returns the front matter aliases block for a generated page.
 func aliasesFor(parts []string) string {
@@ -209,8 +208,8 @@ func printOptions(buf *bytes.Buffer, cmd *cobra.Command) error {
 // Only the full footer phrase is matched, so ordinary text such as "Find and list
 // all models" or "Finding ..." is preserved.
 func synopsisFromLong(long string) string {
-	if i := strings.Index(long, longFooterMarker); i != -1 {
-		return long[:i]
+	if loc := longFooterRe.FindStringSubmatchIndex(long); loc != nil {
+		return long[:loc[2]] // cut at "Find", keeping any indentation as before
 	}
 	return long
 }
