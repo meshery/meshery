@@ -1993,3 +1993,27 @@ func TestPolicyEvalTimeout_WarnsOncePerHandler(t *testing.T) {
 	assert.Equal(t, defaultPolicyEvalTimeout, other.policyEvalTimeout())
 	assert.Equal(t, 1, strings.Count(otherBuf.String(), "ignoring POLICY_EVAL_TIMEOUT"))
 }
+
+func TestEvaluationStopAfter(t *testing.T) {
+	tests := []struct {
+		name           string
+		pass           int
+		evalIterations int
+		settled        bool
+		want           evaluationStop
+	}{
+		{"settled pass stops", 2, MAX_RE_EVALUATION_DEPTH, true, evaluationSettled},
+		{"settled on last pass is not partial", MAX_RE_EVALUATION_DEPTH, MAX_RE_EVALUATION_DEPTH, true, evaluationSettled},
+		{"changes before the limit continue", 2, MAX_RE_EVALUATION_DEPTH, false, evaluationContinues},
+		{"changes on the last pass hit the depth limit", MAX_RE_EVALUATION_DEPTH, MAX_RE_EVALUATION_DEPTH, false, evaluationDepthLimitReached},
+		{"unbounded caller hits the depth limit", MAX_RE_EVALUATION_DEPTH, 0, false, evaluationDepthLimitReached},
+		{"caller asking for more passes than allowed hits the depth limit", MAX_RE_EVALUATION_DEPTH, MAX_RE_EVALUATION_DEPTH + 3, false, evaluationDepthLimitReached},
+		{"single-pass caller stops by request", 1, 1, false, evaluationStoppedByCaller},
+		{"single-pass caller with a settled design", 1, 1, true, evaluationSettled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, evaluationStopAfter(tt.pass, tt.evalIterations, tt.settled))
+		})
+	}
+}
