@@ -123,7 +123,6 @@ mesheryctl environment list --orgId [orgId] --output-format json
 		}
 		if *environmentResponse == nil {
 			err := utils.ErrInvalidAPIResponse(fmt.Errorf("expected an environments page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
-			utils.Log.Error(err)
 			return err
 		}
 
