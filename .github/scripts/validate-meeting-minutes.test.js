@@ -11,6 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const {
   validateFiles,
@@ -18,56 +19,26 @@ const {
   MAX_ENUMERABLE_FILES,
 } = require(path.join(__dirname, 'validate-meeting-minutes.js'));
 
-const parseWorkflow = (source) => {
-  const root = {};
-  let currentTop = null;
-  let currentSecond = null;
+const parseWorkflow = (source) => JSON.parse(execFileSync(
+  'ruby',
+  [
+    '-ryaml',
+    '-rjson',
+    '-e',
+    'puts JSON.generate(YAML.safe_load(STDIN.read))',
+  ],
+  { input: source, encoding: 'utf8' },
+));
 
-  for (const rawLine of source.split(/\r?\n/)) {
-    const line = rawLine.replace(/#.*$/, '');
-    if (!line.trim()) continue;
-    const indent = line.match(/^ */)[0].length;
-    const trimmed = line.trim();
-
-    if (indent === 0) {
-      const m = trimmed.match(/^([^:]+):\s*(.*)$/);
-      if (!m) continue;
-      currentTop = m[1] === 'true' ? true : m[1];
-      currentSecond = null;
-      if (m[2] === '') {
-        root[currentTop] = {};
-      } else {
-        root[currentTop] = m[2];
-      }
-      continue;
-    }
-
-    if (currentTop == null) continue;
-    if (typeof root[currentTop] !== 'object' || Array.isArray(root[currentTop])) continue;
-
-    if (indent === 2) {
-      const m = trimmed.match(/^([^:]+):\s*(.*)$/);
-      if (!m) continue;
-      currentSecond = m[1];
-      root[currentTop][currentSecond] = m[2] === '' ? {} : m[2];
-      continue;
-    }
-
-    if (indent >= 4 && currentSecond != null) {
-      const container = root[currentTop][currentSecond];
-      if (trimmed.startsWith('- ')) {
-        if (!Array.isArray(container)) root[currentTop][currentSecond] = [];
-        root[currentTop][currentSecond].push(trimmed.slice(2).trim().replace(/^['"]|['"]$/g, ''));
-        continue;
-      }
-      const m = trimmed.match(/^([^:]+):\s*(.*)$/);
-      if (!m) continue;
-      if (typeof container !== 'object' || Array.isArray(container)) root[currentTop][currentSecond] = {};
-      root[currentTop][currentSecond][m[1]] = m[2];
-    }
-  }
-
-  return root;
+const triggerKeys = (source) => {
+  const workflow = parseWorkflow(source);
+  // Ruby's YAML implementation parses the GitHub Actions `on` key as a
+  // boolean under YAML 1.1. Normalize that representation explicitly.
+  const normalizedTriggers = workflow.on ?? workflow.true;
+  if (Array.isArray(normalizedTriggers)) return normalizedTriggers;
+  return normalizedTriggers && typeof normalizedTriggers === 'object'
+    ? Object.keys(normalizedTriggers)
+    : [];
 };
 
 test('auto-merge workflow has no branch-dispatchable token-using trigger', () => {
@@ -77,17 +48,23 @@ test('auto-merge workflow has no branch-dispatchable token-using trigger', () =>
     'workflows',
     'auto-merge-meeting-minutes.yml',
   );
-  const workflow = parseWorkflow(fs.readFileSync(workflowPath, 'utf8'));
+  const keys = triggerKeys(fs.readFileSync(workflowPath, 'utf8'));
 
-  const normalizedTriggers = workflow.on ?? workflow.true;
-  const triggerKeys = typeof normalizedTriggers === 'object' && !Array.isArray(normalizedTriggers)
-    ? Object.keys(normalizedTriggers)
-    : Array.isArray(normalizedTriggers)
-      ? normalizedTriggers
-      : [];
+  assert.ok(!keys.includes('workflow_dispatch'));
+  assert.ok(keys.includes('pull_request_target'));
+});
 
-  assert.ok(!triggerKeys.includes('workflow_dispatch'));
-  assert.ok(triggerKeys.includes('pull_request_target'));
+test('trigger guard normalizes quoted keys and sequence-form triggers', () => {
+  const quoted = triggerKeys([
+    'on:',
+    '  pull_request_target: {}',
+    '  "workflow_dispatch": {}',
+  ].join('\n'));
+  assert.ok(quoted.includes('pull_request_target'));
+  assert.ok(quoted.includes('workflow_dispatch'));
+
+  const sequence = triggerKeys('on: [pull_request_target]');
+  assert.deepEqual(sequence, ['pull_request_target']);
 });
 
 const meetingFile = (i) => ({ filename: `docs/meetings/2026/week-${i}.md` });
