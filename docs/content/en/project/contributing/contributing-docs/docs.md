@@ -26,7 +26,7 @@ Meshery documentation is built using the following components:
 ## Set up your development environment
 
 {{% alert color="info" title="Hugo" %}}
-The Meshery Docs site is built using Hugo - a fast static site generator. Hugo is installed automatically as an npm dependency, so you only need Node.js and Go installed on your system.
+The Meshery Docs site is built using Hugo - a fast static site generator. Hugo is installed automatically as an npm dependency, so you only need Node.js, Go, and Dart Sass installed on your system.
 {{% /alert %}}
 
 ### Prerequisites
@@ -36,6 +36,10 @@ The following tools are required to build and run the Meshery documentation site
 - [Node.js](https://nodejs.org/) (LTS recommended)
 - [Go](https://go.dev/dl/) (required for Hugo modules)
 - [Dart Sass](https://gohugo.io/functions/css/sass/#dart-sass) (required to transpile the site's stylesheets)
+
+{{% alert color="light" title="Note" %}}
+The commands below use `make`. If `make` is not available on your system (for example, on Windows), run `npm install` in place of `make setup` and `npm run site` in place of `make site`.
+{{% /alert %}}
 
 {{% alert color="light" title="Note" %}}
 In case of any installation issues, use the [discussion forum](https://discuss.meshery.io/).
@@ -126,13 +130,13 @@ Gitpod will automatically clone and open the repository for you in a browser-bas
   </code>
   </div></pre>
 
-You should be able to access the site on port `1313`. If you want to access it in your localhost read the [docs for port-forwarding using ssh](https://www.gitpod.io/docs/configure/workspaces/ports#local-port-forwarding-via-ssh).
+You should be able to access the site on port `1313`. If you want to access it in your localhost, read the [docs for port-forwarding using ssh](https://www.gitpod.io/docs/configure/workspaces/ports#local-port-forwarding-via-ssh).
 
 ### Using GitHub Codespaces
 
 - Ensure you have an account on <a href="https://www.github.com/" class="meshery-light">GitHub</a>
 - Open your forked Meshery repository on GitHub.
-- Click on the "**Code**" button of your forked repository it will give you the option to open the project in GitHub Codespaces.
+- Click on the "**Code**" button of your forked repository; it will give you the option to open the project in GitHub Codespaces.
 
 {{% alert color="dark" title="About GitHub Codespaces" %}}
 GitHub Codespaces will automatically clone and open the repository for you in a browser-based version of Visual Studio Code. It comes with pre-installed tools which are quite helpful to spin up the development environment for [Meshery](https://github.com/meshery/meshery).
@@ -153,7 +157,7 @@ GitHub Codespaces will automatically clone and open the repository for you in a 
   </code>
   </div></pre>
 
-You should be able to access the site on port `1313`. If you want to access it in your localhost just click the `code` button on your forked repository and select open with Visual Studio Code under your GitHub Codespace this will launch a GitHub Codespace instance in your local machine and connects with the remote GitHub Codespace environment after that run `cd docs` then `make setup && make site` and it will start the development server on port `1313`.
+You should be able to access the site on port `1313`. If you want to access it in your localhost, click the `code` button on your forked repository and select open with Visual Studio Code under your GitHub Codespace. This launches a GitHub Codespace instance on your local machine and connects it to the remote GitHub Codespace environment. After that, run `cd docs` and then `make setup && make site` to start the development server on port `1313`.
 
 ### Make Necessary Changes
 - Make changes as required based on the issue you are solving.
