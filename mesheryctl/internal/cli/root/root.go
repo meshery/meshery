@@ -247,6 +247,31 @@ func initConfig() {
 	}
 }
 
+// structuredOutputRequested reports whether the command line asks for machine
+// readable output, in which case diagnostics must go to stderr so stdout stays
+// parseable.
+func structuredOutputRequested(args []string) bool {
+	for i, arg := range args {
+		switch arg {
+		case "--output-format", "-o":
+			if i+1 < len(args) && isStructuredFormat(args[i+1]) {
+				return true
+			}
+		default:
+			for _, prefix := range []string{"--output-format=", "-o="} {
+				if strings.HasPrefix(arg, prefix) && isStructuredFormat(strings.TrimPrefix(arg, prefix)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isStructuredFormat(format string) bool {
+	return format == "json" || format == "yaml"
+}
+
 func setupLogger() {
 	// default log level is info
 	logLevel := logrus.InfoLevel
@@ -257,7 +282,7 @@ func setupLogger() {
 	}
 
 	utils.Log = mesheryctllogger.GetMeshkitLogger(logLevel)
-	if connections.DiagnosticsRequested() || system.SignupJSONOutputRequested() {
+	if structuredOutputRequested(os.Args) || connections.DiagnosticsRequested() || system.SignupJSONOutputRequested() {
 		utils.Log.UpdateLogOutput(os.Stderr)
 	}
 }
