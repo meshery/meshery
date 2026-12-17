@@ -224,7 +224,7 @@ test was writing to it. The truncate is what breaks sibling packages, not the
 content, and only the file's modification time recorded that it happened.
 {{% /alert %}}
 
-#### Kubernetes and Docker checks read the machine's own cluster
+#### Isolate Kubernetes and Docker daemon configuration in tests
 
 Functions such as `utils.AreAllPodsRunning` build their client with MeshKit's
 `kubernetes.New`, which uses the in-cluster config when the process runs in a
