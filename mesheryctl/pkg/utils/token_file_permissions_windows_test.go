@@ -494,7 +494,11 @@ func TestWriteTokenFileFallbackPreservesACLError(t *testing.T) {
 	if code := meshErrors.GetCode(err); code != "mesheryctl-1282" {
 		t.Fatalf("expected error code mesheryctl-1282, got %s", code)
 	}
-	if !strings.Contains(err.Error(), path) {
+	if !errors.Is(err, windows.ERROR_NOT_SUPPORTED) {
+		t.Fatalf("expected original replacement failure to be preserved: %v", err)
+	}
+	quotedPath := fmt.Sprintf("%q", path)
+	if !strings.Contains(err.Error(), quotedPath) {
 		t.Fatalf("expected error to preserve token path %q: %v", path, err)
 	}
 	if !strings.Contains(err.Error(), "token file ACL is not restricted") {
