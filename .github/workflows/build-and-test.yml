@@ -56,12 +56,74 @@ jobs:
       meshery-image: ${{ needs.build-meshery.outputs.meshery-image }}
     secrets:
       REMOTE_PROVIDER_TEST_USER_TOKEN: ${{ secrets.REMOTE_PROVIDER_TEST_USER_TOKEN }}
+  merge-e2e-report:
+    # Shards upload e2e-test-report-1..N; recombine them into the single
+    # e2e-test-report artifact that comment-e2e-test.yml downloads by name to
+    # post the PR comment. Pull-request only (a push to master has no PR).
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.tests-e2e.result != 'cancelled' && needs.tests-e2e.result != 'skipped' }}
+    needs: [tests-e2e]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Download shard e2e reports
+        uses: actions/download-artifact@v6
+        with:
+          pattern: e2e-test-report-*
+          path: e2e-shards
+      - name: Combine shard reports
+        run: |
+          mkdir -p out/ui out/pr
+          # pr/number and pr/sha are identical across shards; take them once.
+          for d in e2e-shards/*/; do
+            if [ -f "$d/pr/number" ]; then
+              cp "$d/pr/number" out/pr/number
+              cp "$d/pr/sha" out/pr/sha
+              break
+            fi
+          done
+          # Concatenate each shard's markdown report, in shard order.
+          : > out/ui/test-report.md
+          for f in $(ls -1 e2e-shards/*/ui/test-report.md 2>/dev/null | sort); do
+            cat "$f" >> out/ui/test-report.md
+            printf '\n' >> out/ui/test-report.md
+          done
+      - name: Upload merged e2e-test-report
+        uses: actions/upload-artifact@v6
+        with:
+          name: e2e-test-report
+          path: |
+            out/ui/test-report.md
+            out/pr/
+          if-no-files-found: ignore
+  merge-allure-results:
+    # Shards upload allure-results-1..N; recombine them into the single
+    # allure-results artifact that publish-allure-report consumes. Push to
+    # master only, matching the publisher's trigger below.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.tests-e2e.result != 'cancelled' && needs.tests-e2e.result != 'skipped' }}
+    needs: [tests-e2e]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Download shard allure results
+        uses: actions/download-artifact@v6
+        with:
+          pattern: allure-results-*
+          path: allure-results
+          merge-multiple: true
+      - name: Upload merged allure-results
+        uses: actions/upload-artifact@v6
+        with:
+          name: allure-results
+          path: allure-results/
+          if-no-files-found: ignore
   publish-allure-report:
     # The E2E workflow uploads its report before enforcing the Playwright
     # verdict. Run this publisher after a failed suite so the failure remains
     # visible in Allure; never publish after cancellation or when E2E did not run.
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.build-meshery.result == 'success' && needs.tests-e2e.result != 'cancelled' && needs.tests-e2e.result != 'skipped' }}
-    needs: [build-meshery, tests-e2e]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.build-meshery.result == 'success' && needs.tests-e2e.result != 'cancelled' && needs.tests-e2e.result != 'skipped' && needs.merge-allure-results.result == 'success' }}
+    needs: [build-meshery, tests-e2e, merge-allure-results]
     uses: ./.github/workflows/publish-allure-report.yml
     with:
       project: "meshery"
