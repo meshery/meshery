@@ -46,7 +46,7 @@ mesheryctl filter delete [filter-name | ID]
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// for formatting errors
-		subCmdUsed := cmd.Use
+		subCmdUsed := cmd.Name()
 
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
