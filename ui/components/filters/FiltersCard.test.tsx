@@ -290,4 +290,26 @@ describe('FiltersCard', () => {
       expect(screen.getByTestId('codemirror')).toBeInTheDocument();
     },
   );
+
+  it('exposes accessible labels on Fullscreen, Save, and Delete IconButtons and triggers their handlers', async () => {
+    const user = userEvent.setup();
+    const updateHandler = vi.fn();
+    const deleteHandler = vi.fn();
+    render(
+      <FiltersCard {...baseProps} updateHandler={updateHandler} deleteHandler={deleteHandler} />,
+    );
+
+    const fullscreenBtn = screen.getByRole('button', { name: 'Enter Fullscreen' });
+    await user.click(fullscreenBtn);
+    const exitFullscreenBtn = screen.getByRole('button', { name: 'Exit Fullscreen' });
+    expect(exitFullscreenBtn).toBeInTheDocument();
+    await user.click(exitFullscreenBtn);
+    expect(screen.getByRole('button', { name: 'Enter Fullscreen' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(updateHandler).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(deleteHandler).toHaveBeenCalledTimes(1);
+  });
 });
