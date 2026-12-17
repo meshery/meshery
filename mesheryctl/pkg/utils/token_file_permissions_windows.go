@@ -16,6 +16,7 @@ import (
 	"sync"
 	"unsafe"
 
+	meshErrors "github.com/meshery/meshkit/errors"
 	"golang.org/x/sys/windows"
 )
 
@@ -309,6 +310,9 @@ func writeTokenFile(path string, data []byte) error {
 		if verifyErr := verifyDestinationTokenFile(destFile, beforeInfo, data); verifyErr != nil {
 			_ = destFile.Close()
 			_ = windows.DeleteFile(to)
+			if meshErrors.GetCode(verifyErr) == ErrVerifyTokenFileACLCode {
+				return verifyErr
+			}
 			return replacementFallbackError(err, "verify destination file", verifyErr)
 		}
 		if closeErr := destFile.Close(); closeErr != nil {
@@ -647,9 +651,6 @@ func isTrustedTokenOwner(owner, user, defaultOwner, administrators *windows.SID)
 }
 
 func verifyTokenFileACL(file *os.File, sid *windows.SID) error {
-	if file == nil {
-		return ErrVerifyTokenFileACL("", 0, 0, errors.New("token file handle is nil"))
-	}
 	path := file.Name()
 	actual, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -660,7 +661,10 @@ func verifyTokenFileACL(file *os.File, sid *windows.SID) error {
 		return ErrVerifyTokenFileACL(path, 0, 0, fmt.Errorf("read token file ACL control: %w", err))
 	}
 	dacl, _, err := actual.DACL()
-	if err != nil || dacl == nil || dacl.AceCount != 1 || control&windows.SE_DACL_PROTECTED == 0 {
+	if err != nil {
+		return ErrVerifyTokenFileACL(path, 0, 0, fmt.Errorf("read token file DACL: %w", err))
+	}
+	if dacl == nil || dacl.AceCount != 1 || control&windows.SE_DACL_PROTECTED == 0 {
 		return ErrVerifyTokenFileACL(path, 0, 0, errors.New("token file ACL is not restricted to the current user"))
 	}
 	var ace *windows.ACCESS_ALLOWED_ACE
