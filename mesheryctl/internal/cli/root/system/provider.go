@@ -239,11 +239,11 @@ mesheryctl system provider set [provider]
 			}
 		}
 
-		currCtx.Provider = provider
-
-		mctlCfg.Contexts[focusedContext] = *currCtx
-		viper.Set("contexts", mctlCfg.Contexts)
-		err = viper.WriteConfig()
+		err = config.WriteConfigWithContextRollback(mctlCfg, func() {
+			currCtx.Provider = provider
+			mctlCfg.Contexts[focusedContext] = *currCtx
+			viper.Set("contexts", mctlCfg.Contexts)
+		})
 		if err != nil {
 			return ErrWriteConfig(err)
 		}
@@ -389,11 +389,11 @@ mesheryctl system provider reset
 			return ErrGetCurrentContext(err)
 		}
 
-		currCtx.Provider = ""
-
-		mctlCfg.Contexts[focusedContext] = *currCtx
-		viper.Set("contexts", mctlCfg.Contexts)
-		err = viper.WriteConfig()
+		err = config.WriteConfigWithContextRollback(mctlCfg, func() {
+			currCtx.Provider = ""
+			mctlCfg.Contexts[focusedContext] = *currCtx
+			viper.Set("contexts", mctlCfg.Contexts)
+		})
 		if err != nil {
 			return ErrWriteConfig(err)
 		}
