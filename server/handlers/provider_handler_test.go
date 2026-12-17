@@ -813,8 +813,8 @@ func TestProviderHandler_RekeyedURLProviderSelection(t *testing.T) {
 			break
 		}
 	}
-	if cookieVal != "https://cloud.example.com/team-a" {
-		t.Fatalf("meshery-provider cookie = %q, want %q", cookieVal, "https://cloud.example.com/team-a")
+	if cookieVal != "https%3A%2F%2Fcloud.example.com%2Fteam-a" {
+		t.Fatalf("meshery-provider cookie = %q, want %q", cookieVal, "https%3A%2F%2Fcloud.example.com%2Fteam-a")
 	}
 }
 

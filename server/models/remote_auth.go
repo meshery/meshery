@@ -812,8 +812,29 @@ func unsetCookie(w http.ResponseWriter, name string) {
 	})
 }
 
+// EncodeProviderCookieValue encodes provider URL keys so characters such as
+// ';' are not dropped by net/http when writing the meshery-provider cookie.
+// Plain host-only keys are left untouched for backwards compatibility.
+func EncodeProviderCookieValue(provider string) string {
+	if strings.Contains(provider, "://") || strings.Contains(provider, ";") {
+		return url.QueryEscape(provider)
+	}
+	return provider
+}
+
+// DecodeProviderCookieValue reverses EncodeProviderCookieValue while leaving
+// legacy plain host-only cookie values unchanged.
+func DecodeProviderCookieValue(raw string) string {
+	if strings.Contains(raw, "%") {
+		if decoded, err := url.QueryUnescape(raw); err == nil {
+			return decoded
+		}
+	}
+	return raw
+}
+
 func (l *RemoteProvider) SetProviderCookie(w http.ResponseWriter, provider string) {
-	setCookie(w, ProviderCookieName, provider, l.CookieDuration)
+	setCookie(w, ProviderCookieName, EncodeProviderCookieValue(provider), l.CookieDuration)
 }
 
 func (l *RemoteProvider) UnSetProviderCookie(w http.ResponseWriter) {

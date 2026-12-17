@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -13,12 +14,28 @@ import (
 
 func normalizeRemoteProviderURL(raw string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
-	if u, err := url.Parse(trimmed); err == nil && u.Host != "" {
+	if u, err := url.Parse(trimmed); err == nil && u.Scheme != "" && u.Host != "" {
 		u.Scheme = strings.ToLower(u.Scheme)
-		u.Host = strings.ToLower(u.Host)
+		host := strings.ToLower(u.Hostname())
+		port := u.Port()
+		if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+			port = ""
+		}
+		if port != "" {
+			u.Host = net.JoinHostPort(host, port)
+		} else {
+			u.Host = host
+		}
+		u.RawQuery = ""
+		u.Fragment = ""
+		u.Path = strings.TrimRight(u.Path, "/")
 		return u.String()
 	}
 	return trimmed
+}
+
+func isolatedCookieBase(normalizedURL string) string {
+	return url.QueryEscape(normalizedURL)
 }
 
 func findRegisteredRemoteByURL(provs map[string]models.Provider, targetURL string) (string, bool) {
@@ -59,7 +76,7 @@ func registerRemoteProviders(
 ) {
 	for _, providerurl := range remoteProviderURLs {
 		parsedURL, err := url.Parse(providerurl)
-		if err != nil {
+		if err != nil || parsedURL.Scheme == "" || parsedURL.Host == "" {
 			log.Error(ErrInvalidURLSkippingProvider(providerurl))
 			continue
 		}
@@ -108,6 +125,28 @@ func registerRemoteProviders(
 			if rekey != key {
 				provs[rekey] = existing
 			}
+		}
+		// If another registered remote shares this host, give both distinct
+		// SessionName and RefCookieName derived from their normalized URL so
+		// same-host logins do not overwrite each other's session/ref cookies.
+		newNorm := normalizeRemoteProviderURL(parsedURL.String())
+		hostCollides := false
+		for _, p := range provs {
+			rp, ok := p.(*models.RemoteProvider)
+			if !ok || rp == nil {
+				continue
+			}
+			if u, err := url.Parse(rp.RemoteProviderURL); err == nil && strings.EqualFold(u.Host, parsedURL.Host) {
+				hostCollides = true
+				otherBase := isolatedCookieBase(normalizeRemoteProviderURL(rp.RemoteProviderURL))
+				rp.SessionName = otherBase
+				rp.RefCookieName = otherBase + "_ref"
+			}
+		}
+		if hostCollides {
+			base := isolatedCookieBase(newNorm)
+			cp.SessionName = base
+			cp.RefCookieName = base + "_ref"
 		}
 		provs[key] = cp
 	}

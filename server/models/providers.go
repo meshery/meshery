@@ -483,11 +483,15 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 	if _, ok := supportedProviders[provider]; ok {
 		return []string{provider}
 	}
-	var configured, advertised, named []string
+	trimmedCandidate := strings.TrimRight(strings.TrimSpace(provider), "/")
+	var configuredExact, configured, advertised, named []string
 	for key, p := range supportedProviders {
 		props := p.GetProviderProperties()
 		configuredURL, advertisedURL := remoteAddresses(p)
+		trimmedConfigured := strings.TrimRight(strings.TrimSpace(configuredURL), "/")
 		switch {
+		case trimmedCandidate != "" && trimmedConfigured == trimmedCandidate:
+			configuredExact = append(configuredExact, key)
 		case strings.EqualFold(provider, key) || matchesProviderAddress(provider, configuredURL):
 			configured = append(configured, key)
 		case matchesProviderAddress(provider, advertisedURL):
@@ -496,7 +500,7 @@ func matchProviderKeys(provider string, supportedProviders map[string]Provider) 
 			named = append(named, key)
 		}
 	}
-	return firstMatchTier(configured, advertised, named)
+	return firstMatchTier(configuredExact, configured, advertised, named)
 }
 
 // firstMatchTier returns, sorted, the first of tiers that holds any key. Both
