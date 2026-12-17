@@ -53,4 +53,12 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Evaluate every catalog design
+        id: evaluate
         run: go test -count=1 -timeout 40m -run '^TestCatalogDesignsSettleWithinDepthLimit$' ./server/handlers/
+      # The nightly model sync pushes models/ straight to master, so a pull request
+      # can fail here on a change it did not make.
+      - name: Point to the latest run on master
+        if: failure() && steps.evaluate.outcome == 'failure' && github.event_name == 'pull_request'
+        env:
+          MASTER_RUNS_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/catalog-convergence.yml?query=branch%3Amaster
+        run: echo "::error title=Catalog convergence::If the latest run on master fails the same way, a change already on master caused this failure, such as the nightly model sync. Master runs are at ${MASTER_RUNS_URL}"
