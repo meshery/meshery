@@ -194,11 +194,16 @@ describe('buildFiltersColumns', () => {
     expect(screen.queryByTestId('action-Unpublish')).not.toBeInTheDocument();
   });
 
-  it('shows Unpublish action for published filters', () => {
-    const columns = build();
+  it('shows Unpublish action for published filters and invokes the returned handler', async () => {
+    const user = userEvent.setup();
+    const innerHandler = vi.fn().mockResolvedValue(undefined);
+    const unpublishSpy = vi.fn(() => innerHandler);
+    const columns = build({ handleUnpublishModal: unpublishSpy });
     const actionsCol = columns.find((c) => c.name === 'Actions')!;
     render(actionsCol.options.customBodyRender(null, { rowIndex: 1 }));
-    expect(screen.getByTestId('action-Unpublish')).toBeInTheDocument();
+    await user.click(screen.getByTestId('action-Unpublish'));
+    expect(unpublishSpy).toHaveBeenCalledWith(expect.anything(), filters[1]);
+    expect(innerHandler).toHaveBeenCalledTimes(1);
   });
 
   it('does not render Publish or Unpublish actions when canPublishFilter is false', () => {

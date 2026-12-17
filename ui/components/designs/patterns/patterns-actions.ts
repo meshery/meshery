@@ -11,10 +11,7 @@ import { ACTION_TYPES } from './MesheryPatterns.constants';
 
 /**
  * Factory that returns the full set of CRUD / publish / clone / download
- * handlers used by the Designs page. Behavior is identical to the
- * original inline definitions in MesheryPatterns.tsx — the same RTK
- * mutations are called with the same payloads, the same notifications
- * are emitted, and the same modal/notification side-effects fire.
+ * handlers used by the Designs page.
  */
 export function createPatternsActions(deps) {
   const {
@@ -234,13 +231,13 @@ export function createPatternsActions(deps) {
   }
 
   async function handleSubmit({ data, id, name, type, metadata, catalogData }) {
-    updateProgress({ showProgress: true });
     if (type === FILE_OPS.DELETE) {
       const response = await showModal(1, name);
-      if (response == 'CANCEL') {
+      if (!response || response === 'CANCEL') {
         updateProgress({ showProgress: false });
         return;
       }
+      updateProgress({ showProgress: true });
       deletePatternFile({
         id: id,
       })
@@ -258,6 +255,7 @@ export function createPatternsActions(deps) {
     }
 
     if (type === FILE_OPS.UPDATE) {
+      updateProgress({ showProgress: true });
       const design = yaml.load(data);
 
       updatePattern({
@@ -280,6 +278,7 @@ export function createPatternsActions(deps) {
     }
 
     if (type === FILE_OPS.FILE_UPLOAD || type === FILE_OPS.URL_UPLOAD) {
+      updateProgress({ showProgress: true });
       let body;
       if (type === FILE_OPS.FILE_UPLOAD) {
         body = JSON.stringify({
@@ -350,7 +349,7 @@ export function createPatternsActions(deps) {
     const jsonPatterns = JSON.stringify(patterns);
 
     updateProgress({ showProgress: true });
-    deletePattern({
+    return deletePattern({
       deleteBody: jsonPatterns,
     })
       .unwrap()
@@ -364,10 +363,12 @@ export function createPatternsActions(deps) {
           getPatterns();
           resetSelectedRowData()();
         }, 1200);
+        return true;
       })
       .catch((error) => {
         updateProgress({ showProgress: false });
         handleError(ACTION_TYPES.DELETE_PATTERN)(error);
+        return false;
       });
   }
 
@@ -375,13 +376,21 @@ export function createPatternsActions(deps) {
     e.stopPropagation();
     updateProgress({ showProgress: true });
     try {
+      if (!design?.id) {
+        throw new Error('Missing design ID');
+      }
       let id = design.id;
       let name = design.name;
       downloadContent({ id, name, type: 'pattern', source_type, params });
-      updateProgress({ showProgress: false });
       notify({ message: `"${name}" design downloaded`, event_type: EVENT_TYPES.INFO });
-    } catch (e) {
-      console.error(e);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      notify({
+        message: `Failed to download "${design?.name ?? 'design'}": ${errorMessage}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+    } finally {
+      updateProgress({ showProgress: false });
     }
   };
 

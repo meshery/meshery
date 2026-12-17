@@ -49,6 +49,7 @@ import ActionButton from './ActionButton';
 import DryRunIcon from '@/assets/icons/DryRunIcon';
 import CheckIcon from '@/assets/icons/CheckIcon';
 import { VISIBILITY } from '@/utils/Enum';
+import { asObject } from '@/utils/objects';
 import PatternIcon from '@/assets/icons/Pattern';
 import { iconLarge, iconMedium } from 'css/icons.styles';
 import { VIEW_VISIBILITY } from '../../shared/Modal/Information/InfoModal';
@@ -99,8 +100,9 @@ function MesheryPatternCard_({
   };
 
   const { owner, hasCloudProfile } = useResourceOwner(pattern.userId, pattern.user);
-  const catalogContentKeys = Object.keys(description);
-  const catalogContentValues = Object.values(description);
+  const safeDescription = asObject(description);
+  const catalogContentKeys = Object.keys(safeDescription);
+  const catalogContentValues = Object.values(safeDescription);
   const theme = useTheme();
 
   const editInConfigurator = () => {
@@ -126,6 +128,7 @@ function MesheryPatternCard_({
           fullScreen={fullScreen}
           name={name}
           toggleFullScreen={toggleFullScreen}
+          onClose={toggleFullScreen}
           config_file={formattedPatternFile}
           setYaml={setYaml}
           updateHandler={updateHandler}
@@ -190,7 +193,7 @@ function MesheryPatternCard_({
                     variant="caption"
                     style={{
                       fontStyle: 'italic',
-                      color: theme.palette.type === 'dark' ? 'rgba(255, 255, 255, 0.7)' : '#647881',
+                      color: theme.palette.text.secondary,
                     }}
                     data-testid="pattern-card-modified-on"
                   >
@@ -458,7 +461,7 @@ function MesheryPatternCard_({
                       variant="caption"
                       style={{
                         fontStyle: 'italic',
-                        color: `${theme.palette.type === 'dark' ? 'rgba(255, 255, 255, 0.7)' : '#647881'}`,
+                        color: theme.palette.text.secondary,
                       }}
                       data-testid="pattern-card-created-at"
                     >
@@ -478,7 +481,7 @@ function MesheryPatternCard_({
                       onClick={(ev) => genericClickHandler(ev, updateHandler)}
                       data-testid="pattern-btn-save"
                     >
-                      <Save fill={theme.palette.background.constant.white} />
+                      <Save fill={theme.palette.icon.default} />
                     </IconButton>
                   </CustomTooltip>
 
@@ -489,7 +492,7 @@ function MesheryPatternCard_({
                       onClick={(ev) => genericClickHandler(ev, deleteHandler)}
                       data-testid="pattern-btn-delete"
                     >
-                      <DeleteIcon fill={theme.palette.background.constant.white} />
+                      <DeleteIcon fill={theme.palette.icon.default} />
                     </IconButton>
                   </CustomTooltip>
                 </UpdateDeleteButtons>

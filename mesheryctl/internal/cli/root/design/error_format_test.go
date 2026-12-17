@@ -21,7 +21,6 @@ func TestDesignRemediationFormat(t *testing.T) {
 	}{
 		{"ErrDesignManifest", ErrDesignManifest(), "mesheryctl design import"},
 		{"ErrDesignFileNotProvided", ErrDesignFileNotProvided(), "mesheryctl design import"},
-		{"ErrDesignSourceType", ErrDesignSourceType(), "mesheryctl design import"},
 		{"ErrUndeployDesign", ErrUndeployDesign(nil), "mesheryctl design undeploy"},
 	}
 

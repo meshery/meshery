@@ -9,9 +9,9 @@ import (
 	"github.com/meshery/meshery/server/models"
 )
 
-func (r *Resolver) getControlPlanes(ctx context.Context, provider models.Provider, filter *model.ServiceMeshFilter) ([]*model.ControlPlane, error) {
+func (r *Resolver) getControlPlanes(ctx context.Context, provider models.GenericPersisterGetter, filter *model.ServiceMeshFilter) ([]*model.ControlPlane, error) {
 	selectors := make([]model.MeshType, 0)
-	if filter.Type == nil {
+	if filter.Type == nil || *filter.Type == model.MeshTypeAllMesh {
 		selectors = append(selectors, model.AllMeshType...)
 	} else {
 		selectors = append(selectors, *filter.Type)

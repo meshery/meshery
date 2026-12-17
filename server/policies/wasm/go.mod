@@ -6,14 +6,14 @@ go 1.26.4
 //
 // Note: avoid replacing meshkit with a local checkout here. The local checkout
 // may be out of sync with Meshery's pinned dependencies and can pull in schema
-// packages that no longer exist, breaking `make wasm-engine`.
+// packages that no longer exist, breaking `make policy-engine`.
 replace github.com/meshery/meshery => ../../../
 
 //replace github.com/service-mesh-performance/service-mesh-performance => ../../../../service-mesh-performance/
 
 require (
 	github.com/meshery/meshery v0.0.0-00010101000000-000000000000
-	github.com/meshery/schemas v1.3.120
+	github.com/meshery/schemas v1.3.153
 )
 
 require (
@@ -182,7 +182,7 @@ require (
 	github.com/mattn/go-shellwords v1.0.12 // indirect
 	github.com/mattn/go-sqlite3 v1.14.32 // indirect
 	github.com/meshery/meshery-operator v1.0.3 // indirect
-	github.com/meshery/meshkit v1.0.29 // indirect
+	github.com/meshery/meshkit v1.0.33-0.20261214072419-e77b0aec75d1 // indirect
 	github.com/meshery/meshsync v1.0.3 // indirect
 	github.com/mitchellh/copystructure v1.2.0 // indirect
 	github.com/mitchellh/go-homedir v1.1.0 // indirect

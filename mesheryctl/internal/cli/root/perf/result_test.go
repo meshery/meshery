@@ -62,6 +62,16 @@ func TestResultCmd(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name: "standard results output with pagesize",
+			Args: []string{"result", "abhishek", "--pagesize", "10"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL + "?pagesize=10&page=0", Response: "result.list.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "result.list.output.golden",
+			ExpectError:      false,
+		},
+		{
 			Name: "standard results in json output",
 			Args: []string{"result", "abhishek", "-o", "json"},
 			URLs: []utils.MockURL{
@@ -104,6 +114,33 @@ func TestResultCmd(t *testing.T) {
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --page '-1'")),
 		},
 		{
+			Name:             "pagesize 0",
+			Args:             []string{"result", "abhishek", "--pagesize", "0"},
+			URLs:             []utils.MockURL{},
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --pagesize '0'")),
+		},
+		{
+			Name:             "negative pagesize",
+			Args:             []string{"result", "abhishek", "--pagesize", "-1"},
+			URLs:             []utils.MockURL{},
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --pagesize '-1'")),
+		},
+		{
+			Name:             "pagesize 0 with shorthand flag",
+			Args:             []string{"result", "abhishek", "-s", "0"},
+			URLs:             []utils.MockURL{},
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --pagesize '0'")),
+		},
+		{
 			Name:             "invalid output format",
 			Args:             []string{"result", "abhishek", "-o", "invalid"},
 			URLs:             []utils.MockURL{},
@@ -126,12 +163,14 @@ func TestResultCmd(t *testing.T) {
 				cmdUsed = "result"
 
 				// Replicate the exact JSON unmarshal error by decoding the way
-				// fetchPerformanceProfileResults does: into a pointer to the
+				// fetchPerformanceProfileResults does: into a value of the
 				// production response type. encoding/json names the struct in
-				// its message, so a stand-in type or a value target drifts from
-				// what the command prints. Body matches the camelCase wire form
-				// in the `result.invalidJSON.response.golden` fixture.
-				var response *models.PerformanceResultsAPIResponse
+				// its message, so a stand-in type drifts from what the command
+				// prints, and from Go 1.27 so does a pointer target, which drops
+				// the struct name ("Go struct field .pageSize"). Body matches
+				// the camelCase wire form in the
+				// `result.invalidJSON.response.golden` fixture.
+				var response models.PerformanceResultsAPIResponse
 				innerErr := json.Unmarshal([]byte(`{"pageSize": "25"}`), &response)
 
 				return ErrPerformanceProfileResult(ErrFailUnmarshal(innerErr))
@@ -413,5 +452,39 @@ func TestProfilesToStringArraysHandlesMissingLoadGenerators(t *testing.T) {
 
 	if data[0][3] != "" {
 		t.Fatalf("expected empty load generator cell, got %q", data[0][3])
+	}
+}
+
+// TestResultRejectsNonExactProfileMatch verifies that perf result returns ErrNoProfileFound
+// when the server returns only non-exact profile matches (e.g. Local provider ignoring search).
+func TestResultRejectsNonExactProfileMatch(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() { utils.StopMockery(t) })
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	origToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	t.Cleanup(func() { utils.TokenFlag = origToken })
+
+	const otherProfileID = "2ecc56ec-eb8e-434a-bec9-5fb876116309"
+	existingList := `{"page":0,"pageSize":25,"totalCount":1,"profiles":[{"id":"` + otherProfileID + `","name":"flexurl-test1"}]}`
+
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/performance/profiles",
+		httpmock.NewStringResponder(http.StatusOK, existingList))
+	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+otherProfileID+"/results",
+		func(req *http.Request) (*http.Response, error) {
+			t.Fatalf("unexpected results fetch for non-exact profile %s", otherProfileID)
+			return nil, nil
+		})
+
+	resetVariables()
+	t.Cleanup(resetVariables)
+
+	err := resultCmd.RunE(resultCmd, []string{"flexurl-test2"})
+	if err == nil {
+		t.Fatal("expected ErrNoProfileFound, got nil")
+	}
+	if got := meshkiterrors.GetCode(err); got != ErrNoProfileFoundCode {
+		t.Fatalf("expected error code %s, got %s (%v)", ErrNoProfileFoundCode, got, err)
 	}
 }

@@ -7,22 +7,25 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/meshery/schemas/models/core"
+	design "github.com/meshery/schemas/models/v1beta3/design"
 	schemasWorkspace "github.com/meshery/schemas/models/v1beta3/workspace"
 
 	"github.com/gofrs/uuid"
 	"gopkg.in/yaml.v2"
 
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/models/patterns"
 )
 
-// MesheryPatternPersister is the persister for persisting
-// performance profiles on the database
+// MesheryPatternPersister stores and retrieves local designs.
 type MesheryPatternPersister struct {
 	DB *database.Handler
 }
@@ -49,7 +52,7 @@ func stampLocalProviderOwner(p *MesheryPattern) {
 	p.User = LocalProviderContentUser()
 }
 
-// MesheryPatternPage represents a page of performance profiles
+// MesheryPatternPage represents a page of designs.
 type MesheryPatternPage struct {
 	Page       uint64            `json:"page"`
 	PageSize   uint64            `json:"pageSize"`
@@ -57,8 +60,45 @@ type MesheryPatternPage struct {
 	Patterns   []*MesheryPattern `json:"patterns"`
 }
 
-// GetMesheryPatterns returns all of the 'private' patterns. Though private has no meaning here since there is only
-// one local user. We make this distinction to be consistent with the remote provider
+// designsUpdatedAfter applies the same cutoff to the count and the paginated read.
+func designsUpdatedAfter(query *gorm.DB, after string) *gorm.DB {
+	if after == "" {
+		return query
+	}
+	after = strings.Replace(strings.TrimSpace(after), " ", "T", 1)
+	var cutoff time.Time
+	var err error
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02T15:04:05",
+		"2006-01-02T15:04Z07:00",
+		"2006-01-02T15:04",
+		time.DateOnly,
+	} {
+		cutoff, err = time.Parse(layout, after)
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return query.Where("1 = 0")
+	}
+	if query.Name() != "sqlite" {
+		return query.Where("updated_at > ?", cutoff)
+	}
+	// Apply the stored offset numerically: Go can persist offsets outside the
+	// range SQLite accepts in a date literal. Normalize only the whole minute.
+	// Seconds within a minute retain all nine Go fractional digits in a REAL.
+	cutoff = cutoff.UTC()
+	return query.Where(`(
+   unixepoch(substr(updated_at, 1, 16)) -
+     (CASE substr(updated_at, -6, 1) WHEN '+' THEN 1 WHEN '-' THEN -1 ELSE 0 END) *
+     (CAST(substr(updated_at, -5, 2) AS INTEGER) * 3600 + CAST(substr(updated_at, -2) AS INTEGER) * 60),
+   CASE WHEN substr(updated_at, 17, 1) = ':' THEN CAST(substr(updated_at, 18) AS REAL) ELSE 0 END
+ ) > (?, CAST(? AS REAL))`, cutoff.Truncate(time.Minute).Unix(), cutoff.Format("05.000000000"))
+}
+
+// GetMesheryPatterns returns a page of local designs matching the supplied filters.
 func (mpp *MesheryPatternPersister) GetMesheryPatterns(search, order string, page, pageSize uint64, updatedAfter string, visibility []string) ([]byte, error) {
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 
@@ -75,7 +115,7 @@ func (mpp *MesheryPatternPersister) GetMesheryPatterns(search, order string, pag
 		query = query.Where("visibility in (?)", visibility)
 	}
 
-	query = query.Where("updated_at > ?", updatedAfter).Order(order)
+	query = designsUpdatedAfter(query, updatedAfter).Order(order)
 
 	if search != "" {
 		like := "%" + strings.ToLower(search) + "%"
@@ -218,20 +258,32 @@ func (mpp *MesheryPatternPersister) CloneMesheryPattern(patternID string, cloneP
 }
 
 // DeleteMesheryPattern deletes a pattern by ID and removes any associated
-// workspace design mappings in a database transaction.
+// workspace design mappings in a database transaction. A design that does not
+// exist is reported as ErrResultNotFound.
 func (mpp *MesheryPatternPersister) DeleteMesheryPattern(id core.Uuid) ([]byte, error) {
-	pattern := MesheryPattern{ID: &id}
+	pattern := MesheryPattern{}
+	// Deleting the mappings first makes the transaction open with a write.
+	// SQLite fails a transaction that reads before writing with "database is
+	// locked" when another writer overlaps, so HasTable stays outside it too.
+	hasMappings := mpp.DB.Migrator().HasTable(&schemasWorkspace.WorkspacesDesignsMapping{})
 	err := mpp.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Delete(&pattern).Error; err != nil {
-			return err
-		}
-		if tx.Migrator().HasTable(&schemasWorkspace.WorkspacesDesignsMapping{}) {
+		if hasMappings {
 			if err := tx.Where("design_id = ?", id).Delete(&schemasWorkspace.WorkspacesDesignsMapping{}).Error; err != nil {
 				return err
 			}
 		}
-		return nil
+		res := tx.Where("id = ?", id).Limit(1).Find(&pattern)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Delete(&pattern).Error
 	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrResultNotFound(fmt.Errorf("design %s not found", id.String()))
+	}
 	if err != nil {
 		return nil, ErrDBDelete(err, "")
 	}
@@ -267,7 +319,9 @@ func (mpp *MesheryPatternPersister) DeleteMesheryPatterns(patterns MesheryPatter
 }
 
 // SaveMesheryPattern inserts a new design, or updates an existing one with only
-// the non-zero fields of pattern, and bumps the design file's version.
+// the non-zero fields of pattern. A design saved without an ID keeps the version
+// its file carries (0.0.1 when it carries none); a save with an ID (an update,
+// or a clone/seed that minted its own ID) bumps the patch of the file's version.
 func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
 	pf, err := patterns.GetPatternFormat(pattern.PatternFile)
 	if err != nil {
@@ -281,21 +335,19 @@ func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) 
 			return nil, ErrGenerateUUID(err)
 		}
 
-		patterns.AssignVersion(pf)
-
 		pattern.ID = &id
-	} else {
-		nextVersion, err := patterns.GetNextVersion(pf)
-		if err != nil {
-			return nil, err
-		}
-		pf.Version = nextVersion
-		byt, err := yaml.Marshal(pf)
-		if err != nil {
-			return nil, err
-		}
-		pattern.PatternFile = string(byt)
 	}
+
+	// A save stores the file with the version it assigned, so a design created
+	// or imported without one reports 0.0.1 instead of no version at all.
+	if err := setSavedVersion(pf, isNew); err != nil {
+		return marshalSaveError(err), err
+	}
+	stored, err := savedPatternFile(pattern.PatternFile, pf.Version)
+	if err != nil {
+		return nil, err
+	}
+	pattern.PatternFile = stored
 
 	// Stamp before marshalling so the save/clone response carries the same
 	// owner contract as the GET paths. UserID/User are gorm:"-", so this is
@@ -349,6 +401,72 @@ func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) 
 	return marshalMesheryPatterns([]MesheryPattern{*pattern}), err
 }
 
+// setSavedVersion sets the version a save stores: isNew is true only for a save
+// without an ID, which keeps the version its file carries (0.0.1 when none);
+// any save with an ID gets a patch bump of the file's version.
+func setSavedVersion(pf *design.PatternFile, isNew bool) error {
+	supplied := pf.Version
+	if isNew && supplied != "" {
+		parsed, err := semver.NewVersion(supplied)
+		if err != nil {
+			return ErrInvalidDesignVersion(supplied, err)
+		}
+		pf.Version = parsed.String()
+		return nil
+	}
+	next, err := patterns.GetNextVersion(pf)
+	if err != nil {
+		return ErrInvalidDesignVersion(supplied, err)
+	}
+	pf.Version = next
+	return nil
+}
+
+// savedPatternFile stamps the version into the submitted file instead of
+// re-marshalling the parsed design: yaml.Marshal drops keys the schema leaves
+// unmodelled (PatternFile_Metadata.AdditionalProperties is yaml:"-"), so the
+// save would lose submitted metadata it does not know.
+//
+// JSON input is spliced as map[string]json.RawMessage, keeping every nested
+// value byte-identical: decoding into map[string]interface{} turns numbers
+// into float64, so a buildId above 2^53 was stored as 9.007199254740992e+15.
+// The stored file stays JSON; readers parse with meshkit encoding.Unmarshal,
+// which accepts JSON and YAML.
+func savedPatternFile(patternFile, version string) (string, error) {
+	if json.Valid([]byte(patternFile)) {
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(patternFile), &doc); err != nil {
+			return "", err
+		}
+		if doc == nil {
+			doc = map[string]json.RawMessage{}
+		}
+		bytv, err := json.Marshal(version)
+		if err != nil {
+			return "", err
+		}
+		doc["version"] = bytv
+		byt, err := json.Marshal(doc)
+		if err != nil {
+			return "", err
+		}
+		return string(byt), nil
+	}
+	var doc map[string]interface{}
+	if err := encoding.Unmarshal([]byte(patternFile), &doc); err != nil {
+		return "", err
+	}
+	if doc == nil {
+		doc = map[string]interface{}{}
+	}
+	doc["version"] = version
+	byt, err := yaml.Marshal(doc)
+	if err != nil {
+		return "", err
+	}
+	return string(byt), nil
+}
+
 // updateSavedColumns updates an existing design with the columns the save
 // carries. A save carries only some of them - POST /api/pattern builds the
 // record from DesignPostPayload, which has no source content, type or creation
@@ -385,20 +503,23 @@ func (mpp *MesheryPatternPersister) SaveMesheryPatterns(mesheryPatterns []Mesher
 		if pattern.Visibility == "" {
 			pattern.Visibility = Private
 		}
-		if pattern.ID == nil {
+		isNew := pattern.ID == nil
+		if isNew {
 			id, err := uuid.NewV4()
 			if err != nil {
 				return nil, ErrGenerateUUID(err)
 			}
-			patterns.AssignVersion(pf)
 			pattern.ID = &id
-		} else {
-			nextVersion, err := patterns.GetNextVersion(pf)
-			if err != nil {
-				return nil, err
-			}
-			pf.Version = nextVersion
 		}
+
+		if err := setSavedVersion(pf, isNew); err != nil {
+			return marshalSaveError(err), err
+		}
+		stored, err := savedPatternFile(pattern.PatternFile, pf.Version)
+		if err != nil {
+			return nil, err
+		}
+		pattern.PatternFile = stored
 
 		stampLocalProviderOwner(&pattern)
 
@@ -477,6 +598,15 @@ func marshalMesheryPattern(mp *MesheryPattern) []byte {
 
 func marshalMesheryPatterns(mps []MesheryPattern) []byte {
 	res, _ := json.Marshal(mps)
+
+	return res
+}
+
+// marshalSaveError is what a failed save returns as its body: the design
+// handlers render a body that parses as a MeshKit error verbatim, the same
+// contract a remote provider's error body follows.
+func marshalSaveError(err error) []byte {
+	res, _ := json.Marshal(err)
 
 	return res
 }
