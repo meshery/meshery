@@ -151,9 +151,10 @@ mesheryctl system channel set [stable|stable-version|edge|edge-version]
 			return ErrValidateVersion(err)
 		}
 
-		mctlCfg.Contexts[focusedContext] = ContextContent
-		viper.Set("contexts", mctlCfg.Contexts)
-		err = viper.WriteConfig()
+		err = config.WriteConfigWithContextRollback(mctlCfg, func() {
+			mctlCfg.Contexts[focusedContext] = ContextContent
+			viper.Set("contexts", mctlCfg.Contexts)
+		})
 		if err != nil {
 			return ErrWriteConfig(err)
 		}
