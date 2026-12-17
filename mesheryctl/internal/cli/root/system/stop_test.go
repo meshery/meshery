@@ -319,11 +319,21 @@ users:
 // TestStopResetWhenMesheryIsNotRunning verifies that --reset still resets the
 // meshconfig when there is nothing to stop, and that without --reset the
 // meshconfig is left as it is.
+// This test changes package-level state (utils.CfgFile, utils.DefaultConfigPath,
+// utils.ResetFlag, utils.SilentFlag, utils.KeepNamespace, forceDelete,
+// fetchManifestsFunc and the global viper instance), so it must not run in
+// parallel with other tests.
 func TestStopResetWhenMesheryIsNotRunning(t *testing.T) {
-	// A Kubernetes API with no Meshery deployments, so Meshery is not running.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	// A Kubernetes API with no Meshery resources, so Meshery is not running:
+	// every list is empty and every delete finds nothing.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"kind":"DeploymentList","apiVersion":"apps/v1","items":[]}`))
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"metadata":{},"items":[]}`))
 	}))
 	t.Cleanup(server.Close)
 	kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
@@ -347,14 +357,19 @@ users:
 	t.Setenv("KUBECONFIG", kubeconfigPath)
 	// MeshKit tries the in-cluster config before KUBECONFIG.
 	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
 
 	tests := []struct {
 		name      string
 		reset     bool
+		force     bool
 		wantReset bool
 	}{
 		{name: "with --reset the meshconfig is reset", reset: true, wantReset: true},
 		{name: "without --reset the meshconfig is unchanged", reset: false, wantReset: false},
+		// --force skips the not-running early return and runs the forced
+		// cleanup, which finds nothing to delete, then resets.
+		{name: "with --force --reset the meshconfig is reset", reset: true, force: true, wantReset: true},
 	}
 
 	for _, tt := range tests {
@@ -378,6 +393,9 @@ tokens:
 			utils.CfgFile, utils.DefaultConfigPath = configPath, configPath
 			prevReset, prevSilent := utils.ResetFlag, utils.SilentFlag
 			utils.ResetFlag, utils.SilentFlag = tt.reset, true
+			prevForce, prevKeepNs := forceDelete, utils.KeepNamespace
+			// Keeping the namespace skips the wait for its deletion.
+			forceDelete, utils.KeepNamespace = tt.force, true
 			fetched := false
 			prevFetch := fetchManifestsFunc
 			fetchManifestsFunc = func(*config.MesheryCtlConfig) error {
@@ -387,6 +405,7 @@ tokens:
 			t.Cleanup(func() {
 				utils.CfgFile, utils.DefaultConfigPath = prevCfgFile, prevDefaultPath
 				utils.ResetFlag, utils.SilentFlag = prevReset, prevSilent
+				forceDelete, utils.KeepNamespace = prevForce, prevKeepNs
 				fetchManifestsFunc = prevFetch
 				viper.Reset()
 			})
@@ -396,7 +415,19 @@ tokens:
 
 			buf := utils.SetupMeshkitLoggerTesting(t, false)
 			require.NoError(t, stopContext(context.Background()))
-			assert.Contains(t, buf.String(), "Nothing to stop")
+			if tt.force {
+				assert.Contains(t, buf.String(), "Stopping Meshery resources")
+			} else {
+				assert.Contains(t, buf.String(), "Nothing to stop")
+			}
+			// The user is told when the meshconfig is reset. The final
+			// "reset to default settings" line comes from fetchManifests,
+			// which is stubbed here.
+			if tt.wantReset {
+				assert.Contains(t, buf.String(), "Meshery resetting")
+			} else {
+				assert.NotContains(t, buf.String(), "Meshery resetting")
+			}
 
 			v := viper.New()
 			v.SetConfigFile(configPath)
