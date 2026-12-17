@@ -1280,4 +1280,47 @@ tokens:
 		require.NoError(t, err)
 		assert.Equal(t, tok.GetLocation(), downstreamLoc)
 	})
+
+	t.Run("preserves file identity for symlinked parent traversal paths", func(t *testing.T) {
+		configPath := setupTestConfig(t)
+		workDir := t.TempDir()
+		targetDir := filepath.Join(workDir, "nested", "dir")
+		require.NoError(t, os.MkdirAll(targetDir, 0o755))
+
+		realToken := filepath.Join(workDir, "nested", "sym-token.json")
+		require.NoError(t, os.WriteFile(realToken, []byte(`{"token":"sym"}`), 0o600))
+		expectedAbs, err := filepath.EvalSymlinks(realToken)
+		if err != nil {
+			expectedAbs = realToken
+		}
+
+		linkPath := filepath.Join(workDir, "link")
+		if err := os.Symlink(targetDir, linkPath); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+
+		t.Chdir(workDir)
+		b := utils.SetupMeshkitLoggerTesting(t, false)
+		SystemCmd.SetOut(b)
+		tokenPath = ""
+		set = false
+		// Build the traversal path without filepath.Join so Go does not lexically
+		// collapse "link/.." before createTokenCmd sees it.
+		symlinkTraversalPath := "link" + string(filepath.Separator) + ".." + string(filepath.Separator) + "sym-token.json"
+		SystemCmd.SetArgs([]string{"token", "create", "symlink-rel-token", "-f", symlinkTraversalPath, "--set"})
+		require.NoError(t, SystemCmd.Execute())
+
+		tokens := readTokens(t, configPath)
+		tok, ok := tokens["symlink-rel-token"]
+		require.True(t, ok)
+		assert.Equal(t, expectedAbs, tok.Location)
+
+		t.Chdir(t.TempDir())
+		downstreamLoc, err := utils.GetTokenLocation(tok)
+		require.NoError(t, err)
+		assert.Equal(t, expectedAbs, downstreamLoc)
+		data, err := os.ReadFile(downstreamLoc)
+		require.NoError(t, err)
+		assert.Equal(t, `{"token":"sym"}`, string(data))
+	})
 }
