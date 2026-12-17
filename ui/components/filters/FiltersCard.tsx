@@ -261,8 +261,14 @@ function FiltersCard_({
                 ) : (
                   <Avatar alt="profile-avatar" src={owner?.avatarUrl} />
                 )}
-                <Tooltip title="Enter Fullscreen" arrow interactive placement="top">
+                <Tooltip
+                  title={fullScreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                  arrow
+                  interactive
+                  placement="top"
+                >
                   <IconButton
+                    aria-label={fullScreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
                     onClick={(ev) =>
                       genericClickHandler(ev, () => {
                         {
@@ -322,6 +328,7 @@ function FiltersCard_({
                 {/* Save button */}
                 <Tooltip title="Save" arrow interactive placement="bottom">
                   <IconButton
+                    aria-label="Save"
                     permissionKey={Keys.CatalogManagementEditWasmFilter}
                     onClick={(ev) => genericClickHandler(ev, updateHandler)}
                   >
@@ -332,6 +339,7 @@ function FiltersCard_({
                 {/* Delete Button */}
                 <Tooltip title="Delete" arrow interactive placement="bottom">
                   <IconButton
+                    aria-label="Delete"
                     permissionKey={Keys.CatalogManagementDeleteWasmFilter}
                     onClick={(ev) => genericClickHandler(ev, deleteHandler)}
                   >
