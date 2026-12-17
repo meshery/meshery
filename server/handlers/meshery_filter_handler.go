@@ -227,12 +227,31 @@ func (h *Handler) handleFilterPOST(
 		// describes a genuinely new upload; an update of an existing filter
 		// keeps the location it was saved with, so a config-only save cannot
 		// move a GitHub-sourced filter to local and drop its source.
-		if len(parsedBody.FilterData.Location) == 0 && !filterAlreadySaved(r, provider, parsedBody.FilterData.ID) {
-			parsedBody.FilterData.Location = map[string]interface{}{
-				"host":   "",
-				"path":   "",
-				"type":   "local",
-				"branch": "",
+		if len(parsedBody.FilterData.Location) == 0 {
+			alreadySaved, lookupErr := filterAlreadySaved(r, provider, parsedBody.FilterData.ID)
+			if lookupErr != nil {
+				errSaveFilter := ErrSaveFilter(lookupErr)
+				if h.log != nil {
+					h.log.Error(errSaveFilter)
+				}
+				event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+					"error": errSaveFilter,
+				}).WithDescription(fmt.Sprintf("Failed to read filter %s before saving", parsedBody.FilterData.Name)).Build()
+				h.persistAndPublish(provider, token, userID, event)
+				writeMeshkitError(rw, errSaveFilter, http.StatusInternalServerError)
+				addMeshkitErr(&res, errSaveFilter)
+				if h.EventsBuffer != nil {
+					go h.EventsBuffer.Publish(&res)
+				}
+				return
+			}
+			if !alreadySaved {
+				parsedBody.FilterData.Location = map[string]interface{}{
+					"host":   "",
+					"path":   "",
+					"type":   "local",
+					"branch": "",
+				}
 			}
 		}
 
@@ -878,13 +897,24 @@ func savesExistingLocalFilter(r *http.Request, provider models.Provider, body *m
 const wasmFilterModelName = "meshery-core"
 
 // filterAlreadySaved reports whether the provider already holds a filter with
-// this id. A save that carries no id is always a new filter.
-func filterAlreadySaved(r *http.Request, provider models.Provider, id *core.Uuid) bool {
+// this id, and reports a lookup failure that is not a plain "no such filter".
+// A save that carries no id is always a new filter.
+func filterAlreadySaved(r *http.Request, provider models.Provider, id *core.Uuid) (bool, error) {
 	if id == nil {
-		return false
+		return false, nil
 	}
 	_, err := provider.GetMesheryFilter(r, id.String())
-	return err == nil
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.GetCode(err) == models.ErrResultNotFoundCode, providerStatus(err) == http.StatusNotFound:
+		return false, nil
+	default:
+		// Any other failure must not be read as "not saved": the local default
+		// would then be written over the stored location, which is the silent
+		// overwrite this save path exists to prevent.
+		return false, err
+	}
 }
 
 // generateFilterComponent wraps a filter's configuration in a WASMFilter

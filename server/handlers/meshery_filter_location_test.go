@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/internal/sql"
 	"github.com/meshery/meshery/server/models"
 	"github.com/stretchr/testify/assert"
@@ -96,4 +98,84 @@ func TestFilterPOSTNewUploadDefaultsToLocalLocation(t *testing.T) {
 	require.Len(t, saved, 1, rec.Body.String())
 	assert.Equal(t, "local", saved[0].Location["type"],
 		"a new upload without a location still defaults to local")
+}
+
+// TestFilterPOSTUnknownIDDefaultsToLocalLocation covers the other input the
+// existence check introduces: a save that carries an id the provider does not
+// hold. The lookup reports not-found, not a failure, so the local default
+// still applies and the client's own id is kept.
+func TestFilterPOSTUnknownIDDefaultsToLocalLocation(t *testing.T) {
+	h, provider, db := newFilterPOSTFixture(t)
+
+	unknownID := uuid.Must(uuid.NewV4())
+	rec := postFilter(t, h, provider, models.MesheryFilterRequestBody{
+		Save: true,
+		FilterData: &models.MesheryFilterPayload{
+			ID:         &unknownID,
+			Name:       "client-chosen-id",
+			FilterFile: []byte("wasm-bytes"),
+		},
+	})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var stored models.MesheryFilter
+	require.NoError(t, db.Where("id = ?", unknownID).First(&stored).Error)
+	assert.Equal(t, "local", stored.Location["type"],
+		"an id the provider does not hold is a new filter and takes the local default")
+}
+
+// failingFilterLookupProvider makes the existence check fail the way a
+// transient provider error does, rather than reporting not-found.
+type failingFilterLookupProvider struct {
+	models.Provider
+	err error
+}
+
+func (p failingFilterLookupProvider) GetMesheryFilter(_ *http.Request, _ string) ([]byte, error) {
+	return nil, p.err
+}
+
+// TestFilterPOSTLookupFailureKeepsStoredLocation pins the fail-closed rule: a
+// lookup that fails for any reason other than not-found must not be read as
+// "new filter", because the local default it would install is written over the
+// stored location. The save fails instead of silently moving the filter.
+func TestFilterPOSTLookupFailureKeepsStoredLocation(t *testing.T) {
+	h, provider, db := newFilterPOSTFixture(t)
+
+	created := postFilter(t, h, provider, models.MesheryFilterRequestBody{
+		Save: true,
+		FilterData: &models.MesheryFilterPayload{
+			Name:       "rate-limit",
+			FilterFile: []byte("wasm-bytes"),
+			Location: sql.Map{
+				"type":   "github",
+				"host":   "github.com",
+				"path":   "meshery/filters/rate-limit",
+				"branch": "main",
+			},
+		},
+	})
+	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
+	var createdFilters []models.MesheryFilter
+	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &createdFilters))
+	require.Len(t, createdFilters, 1)
+	id := createdFilters[0].ID
+	require.NotNil(t, id)
+
+	broken := failingFilterLookupProvider{Provider: provider, err: errors.New("provider temporarily unavailable")}
+	updated := postFilter(t, h, broken, models.MesheryFilterRequestBody{
+		Save: true,
+		FilterData: &models.MesheryFilterPayload{
+			ID:         id,
+			Name:       "rate-limit",
+			FilterFile: []byte("wasm-bytes"),
+		},
+	})
+	assert.Equal(t, http.StatusInternalServerError, updated.Code,
+		"a lookup that fails for a reason other than not-found must fail the save, not default the location")
+
+	var stored models.MesheryFilter
+	require.NoError(t, db.Where("id = ?", *id).First(&stored).Error)
+	assert.Equal(t, "github", stored.Location["type"],
+		"the stored location must survive a failed lookup untouched")
 }
