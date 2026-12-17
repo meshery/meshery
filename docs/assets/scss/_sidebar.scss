@@ -32,13 +32,16 @@
     margin-top: 0;
     margin-right: 0;
 
-    // Rotate toggle icon on smaller screens
-    .nav-toggle-btn--document svg{
-      transform: rotate(180deg);
-      transition: transform 0.3s ease-in-out;
-    }
+    
 
   }
+
+  // Rotate toggle icon on smaller screens
+    .nav-toggle-btn--document svg{
+      transform: rotate(0deg);
+      transform-origin: center;
+      transition: transform 0.3s ease-in-out;
+    }
 
     
   // Mobile view
