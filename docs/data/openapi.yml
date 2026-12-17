@@ -91908,6 +91908,22 @@ paths:
         - Events_events
       operationId: createEvent
       summary: Create a new event
+      parameters:
+        - name: X-Current-Orgid
+          in: header
+          required: false
+          description: >-
+            Organization the created event is stored in, by ID (a UUID), for a signed-in caller who is a live member of
+            it. A header naming an organization the caller is not in is not refused and gives no organization; an empty
+            or malformed value counts as no header. A holder of View All Organizations may name any organization. `all`
+            is accepted only from that holder on the canonical host, and then stores the event in the organization its
+            own fields resolve to, even over the caller's selection. The public special token's requests ignore the
+            header. The full order is in docs/event-organization-contract.md. This create never answers 404 or 409 over
+            the organization, so a mistyped or stale ID is detectable only in the returned `organizationId`, which a
+            signed-in caller's create answers. A public special token call may get no body (see the create's 200
+            response), so it cannot read it back.
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -92100,16 +92116,21 @@ paths:
                   x-oapi-codegen-extra-tags:
                     json: parentId,omitempty
       description: >
-        Records an event and answers 201 with it. The server assigns the organization from the session; clients do not
-        send it. A server MAY answer a legacy create, one carrying neither `correlationKey` nor `idempotencyKey`, with
-        200 and `Event-Disposition: created`, for compatibility with released Meshery Servers that treat any non-200
-        answer as failure. Clients accept any 2xx and read `Event-Disposition` rather than the status code to tell
-        created from replayed.
+        Records an event and answers 201 with it. A signed-in caller's event is stored in the organization the full
+        order in docs/event-organization-contract.md resolves to, which starts with `X-Current-Orgid` (an organization
+        the caller is a live member of, or any for a View All Organizations holder). The organization a public special
+        token call gets is there too. A server MAY answer a legacy create, one carrying neither `correlationKey` nor
+        `idempotencyKey`, with 200 and `Event-Disposition: created`, for compatibility with released Meshery Servers
+        that treat any non-200 answer as failure. Clients accept any 2xx and read `Event-Disposition` rather than the
+        status code to tell created from replayed.
 
 
-        **Retries (`idempotencyKey`).** When the payload carries an `idempotencyKey` the authenticated caller already
-        used, nothing is recorded or changed and the answer is 200 with the event that key is bound to
-        (`Event-Disposition: replayed`). This check runs first, so a retried create never counts an occurrence twice.
+        **Retries (`idempotencyKey`).** The key is scoped to the caller's organization, which `X-Current-Orgid` can
+        change, so a retry, an occurrence and a resolution must send the same explicit `X-Current-Orgid` value; without
+        the header the later steps of the order decide, and their answer can change. When the payload carries an
+        `idempotencyKey` the authenticated caller already used, nothing is recorded or changed and the answer is 200
+        with the event that key is bound to (`Event-Disposition: replayed`). This check runs first, so a retried create
+        never counts an occurrence twice.
 
 
         **Conditions (`correlationKey`).** A payload that carries a `correlationKey` reports an occurrence of an ongoing
@@ -92117,14 +92138,17 @@ paths:
         no defaults are applied and no open event is matched, whether or not the payload carries `resolvedAt` (201,
         `Event-Disposition: created`). The open, increment and resolution rules below apply only to a call that
         identifies a user. A condition is open while its event has no `resolvedAt`, and that caller (organization and
-        user, as for `idempotencyKey`) has at most one open event per key; the server enforces that atomically. For a
-        payload without `resolvedAt`: when that caller has an open event with the key, no event is recorded; that
-        event's `occurrenceCount` grows by the payload's `occurrenceCount` (1 when omitted), its `lastSeenAt` becomes
-        the later of its own and the payload's `lastSeenAt` (the time of receipt when omitted), and its `updatedAt`
-        advances. The answer is 200 with it (`Event-Disposition: incremented`). Every other field keeps the value it was
-        first recorded with. Otherwise a new event is recorded, which opens the condition: `occurrenceCount` defaults to
-        1, `firstSeenAt` to the payload's `firstSeenAt`, else its `lastSeenAt`, else the time of receipt, and
-        `lastSeenAt` to the payload's `lastSeenAt`, else `firstSeenAt` (201, `Event-Disposition: created`).
+        user, as for `idempotencyKey`) has at most one open event per key; the server enforces that atomically. The
+        organization is part of that scope, so an occurrence or a resolution whose resolved organization differs from
+        the open event's does not match it. A different header value keeps the scope when it resolves to the same
+        organization, and changes it when it resolves to another. For a payload without `resolvedAt`: when that caller
+        has an open event with the key, no event is recorded; that event's `occurrenceCount` grows by the payload's
+        `occurrenceCount` (1 when omitted), its `lastSeenAt` becomes the later of its own and the payload's `lastSeenAt`
+        (the time of receipt when omitted), and its `updatedAt` advances. The answer is 200 with it (`Event-Disposition:
+        incremented`). Every other field keeps the value it was first recorded with. Otherwise a new event is recorded,
+        which opens the condition: `occurrenceCount` defaults to 1, `firstSeenAt` to the payload's `firstSeenAt`, else
+        its `lastSeenAt`, else the time of receipt, and `lastSeenAt` to the payload's `lastSeenAt`, else `firstSeenAt`
+        (201, `Event-Disposition: created`).
 
 
         **Resolution.** Only a call that identifies a user resolves. A producer closes a condition by creating an event
@@ -92159,7 +92183,9 @@ paths:
             MAY also answer a legacy create, one carrying neither `correlationKey` nor `idempotencyKey`, with 200 and
             `Event-Disposition: created`, returning the event it just recorded, for compatibility with released Meshery
             Servers that treat any non-200 answer as failure. Clients accept any 2xx and read `Event-Disposition` rather
-            than the status code to tell created from replayed.
+            than the status code to tell created from replayed. A server MAY answer a public special token call with 200
+            and no body, whichever keys it carries; that call then cannot read back the organization its event was
+            stored in.
           headers:
             Event-Disposition:
               description: >
