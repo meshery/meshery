@@ -23,6 +23,7 @@ import (
 var legacyProviderConfigWarnOnce sync.Once
 var writeMeshConfig = viper.WriteConfig
 
+// WriteConfigWithContextRollback runs mutate and restores pre-mutation context state on write failure.
 func WriteConfigWithContextRollback(cfg *MesheryCtlConfig, mutate func()) error {
 	configCurrentContext := viper.Get("current-context")
 	var contexts map[string]Context
