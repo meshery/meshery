@@ -17,7 +17,6 @@ import (
 
 	meshkitFileUtils "github.com/meshery/meshkit/files"
 	"github.com/meshery/meshkit/models/events"
-	"github.com/meshery/meshkit/models/meshmodel/core/policies"
 	"github.com/meshery/meshkit/models/meshmodel/entity"
 	"github.com/meshery/meshkit/models/registration"
 	meshkitutils "github.com/meshery/meshkit/utils"
@@ -266,18 +265,6 @@ func (h *Handler) handleRegistrationAndError(registrationHelper registration.Reg
 			incrementCountersOnSuccess(mu, entity.RelationshipDefinition, &response.EntityCount.CompCount, &response.EntityCount.RelCount, &response.EntityCount.ModelCount)
 			relationshipBytes, _ := json.Marshal(rel)
 			addSuccessfulEntry(relationshipBytes, entity.RelationshipDefinition, response)
-			policies.SyncRelationship.Lock()
-			rego := policies.Rego{}
-
-			// reload the rego instance with latest relationships data
-			r, err := policies.NewRegoInstance(models.PoliciesPath, h.registryManager)
-			if err != nil {
-				h.log.Warn(ErrCreatingOPAInstance(err))
-			} else {
-				rego = *r
-			}
-			h.Rego = &rego
-			policies.SyncRelationship.Unlock()
 		}
 		modelBytes, _ := json.Marshal(registeredModel)
 		incrementCountersOnSuccess(mu, entity.Model, &response.EntityCount.CompCount, &response.EntityCount.RelCount, &response.EntityCount.ModelCount)

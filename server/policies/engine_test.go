@@ -87,6 +87,53 @@ func TestIsRelationshipDenied(t *testing.T) {
 	}
 }
 
+// Wallet and edge non-binding definitions may allow a broad set of kinds and
+// deny some pairs. A denied pair must not be identified, and the other matching
+// pairs must still be.
+func TestIdentifyRelationship_SkipsDeniedPairs(t *testing.T) {
+	newComp := func(id, kind string, config map[string]interface{}) *component.ComponentDefinition {
+		c := &component.ComponentDefinition{
+			Component:      component.Component{Kind: kind},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+			Configuration:  config,
+		}
+		c.ID = staticUUID(id)
+		return c
+	}
+	owner := newComp("owner", "Namespace", map[string]interface{}{"name": "prod"})
+	denied := newComp("denied", "Pod", map[string]interface{}{"owner": "prod"})
+	allowed := newComp("allowed", "Deployment", map[string]interface{}{"owner": "prod"})
+	design := &pattern.PatternFile{Components: []*component.ComponentDefinition{owner, denied, allowed}}
+
+	kubernetes := &modelv1beta1.ModelReference{Name: "kubernetes"}
+	mutatorRef := relationship.MutatorRef{{"configuration", "name"}}
+	mutatedRef := relationship.MutatedRef{{"configuration", "owner"}}
+	selectors := relationship.SelectorSet{{
+		Allow: relationship.Selector{
+			From: []relationship.SelectorItem{{Kind: strPtr("Namespace"), Model: kubernetes,
+				RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{MutatorRef: &mutatorRef}}},
+			To: []relationship.SelectorItem{{Kind: strPtr("*"), Model: kubernetes,
+				RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{MutatedRef: &mutatedRef}}},
+		},
+		Deny: &relationship.Selector{
+			From: []relationship.SelectorItem{{Kind: strPtr("Namespace"), Model: kubernetes}},
+			To:   []relationship.SelectorItem{{Kind: strPtr("Pod"), Model: kubernetes}},
+		},
+	}}
+
+	for _, policy := range []RelationshipPolicy{&HierarchicalWalletPolicy{}, &EdgeNonBindingPolicy{}} {
+		t.Run(policy.Identifier(), func(t *testing.T) {
+			rels := policy.IdentifyRelationship(&relationship.RelationshipDefinition{Selectors: &selectors}, design)
+			if len(rels) != 1 {
+				t.Fatalf("expected only the allowed pair, got %d relationships", len(rels))
+			}
+			if got := toComponentID(rels[0]); got != allowed.ID.String() {
+				t.Errorf("expected the relationship to target the Deployment, got component %s", got)
+			}
+		})
+	}
+}
+
 func TestIsAliasRelationship(t *testing.T) {
 	tests := []struct {
 		name     string
