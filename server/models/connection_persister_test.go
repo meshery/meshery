@@ -127,38 +127,6 @@ func TestUpdateConnectionByID_UnknownIDReturnsNotFoundWithoutInsert(t *testing.T
 	}
 }
 
-func TestMapConnectionOrderAlias(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{"type asc maps to connection_type asc", "type asc", "connection_type asc"},
-		{"type desc maps to connection_type desc", "type desc", "connection_type desc"},
-		{"Type capitalized maps to connection_type", "Type asc", "connection_type asc"},
-		{"ConnectionID asc maps to id asc", "ConnectionID asc", "id asc"},
-		{"connectionId desc maps to id desc", "connectionId desc", "id desc"},
-		{"connection_id asc maps to id asc", "connection_id asc", "id asc"},
-		{"kind asc remains unchanged", "kind asc", "kind asc"},
-		{"kind desc remains unchanged", "kind desc", "kind desc"},
-		{"subType asc remains unchanged for snake_case folding", "subType asc", "subType asc"},
-		{"status desc remains unchanged", "status desc", "status desc"},
-		{"id asc remains unchanged", "id asc", "id asc"},
-		{"name asc remains unchanged", "name asc", "name asc"},
-		{"empty input returns empty", "", ""},
-		{"single word returns input", "kind", "kind"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := mapConnectionOrderAlias(tt.input)
-			if got != tt.expected {
-				t.Errorf("mapConnectionOrderAlias(%q) = %q, want %q", tt.input, got, tt.expected)
-			}
-		})
-	}
-}
-
 func TestUpdateConnectionByID_DeletedConnectionNotResurrected(t *testing.T) {
 	db := newMigratedDB(t)
 	cp := &ConnectionPersister{DB: db}
@@ -474,9 +442,9 @@ func TestGetConnectionsSorting(t *testing.T) {
 			page.Connections[0].Kind, page.Connections[1].Kind, page.Connections[2].Kind)
 	}
 
-	// 3. Sort by wire alias "type asc": discovery (c3), platform (c1), telemetry (c2).
+	// 3. Sort by "type asc": discovery (c3), platform (c1), telemetry (c2).
 	// The full sequence differs from the updated_at desc fallback (c3, c2, c1),
-	// so the assertion fails if the alias stops mapping to connection_type.
+	// so the assertion fails unless the persisted `type` column is sorted.
 	page, err = cp.GetConnections("", "type asc", 0, 10, "", nil, nil, nil, "")
 	if err != nil {
 		t.Fatalf("GetConnections type asc: %v", err)
@@ -486,7 +454,7 @@ func TestGetConnectionsSorting(t *testing.T) {
 			page.Connections[0].ConnectionType, page.Connections[1].ConnectionType, page.Connections[2].ConnectionType)
 	}
 
-	// 4. Sort by wire alias "type desc": telemetry (c2), platform (c1), discovery (c3).
+	// 4. Sort by "type desc": telemetry (c2), platform (c1), discovery (c3).
 	// Asserting the full sequence: checking only the last element could not
 	// distinguish this order from the updated_at desc fallback.
 	page, err = cp.GetConnections("", "type desc", 0, 10, "", nil, nil, nil, "")
@@ -519,17 +487,17 @@ func TestGetConnectionsSorting(t *testing.T) {
 		t.Errorf("unexpected order for name asc: first=%s, last=%s", page.Connections[0].Name, page.Connections[2].Name)
 	}
 
-	// 7. Sort by ConnectionID / id: the returned ids must be ascending
-	page, err = cp.GetConnections("", "ConnectionID asc", 0, 10, "", nil, nil, nil, "")
+	// 7. Sort by id: the returned ids must be ascending
+	page, err = cp.GetConnections("", "id asc", 0, 10, "", nil, nil, nil, "")
 	if err != nil {
-		t.Fatalf("GetConnections ConnectionID asc: %v", err)
+		t.Fatalf("GetConnections id asc: %v", err)
 	}
 	if len(page.Connections) != 3 {
 		t.Fatalf("expected 3 connections, got %d", len(page.Connections))
 	}
 	for i := 1; i < len(page.Connections); i++ {
 		if page.Connections[i-1].ID.String() >= page.Connections[i].ID.String() {
-			t.Errorf("unexpected order for ConnectionID asc at position %d: %v came before %v", i, page.Connections[i-1].ID, page.Connections[i].ID)
+			t.Errorf("unexpected order for id asc at position %d: %v came before %v", i, page.Connections[i-1].ID, page.Connections[i].ID)
 		}
 	}
 
