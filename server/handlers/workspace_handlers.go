@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshkit/errors"
@@ -169,6 +170,13 @@ func (h *Handler) SaveWorkspaceHandler(w http.ResponseWriter, req *http.Request,
 	}
 
 	workspace := wire.WorkspacePayload
+	if strings.TrimSpace(workspace.Name) == "" {
+		validationErr := ErrInvalidRequestObject("workspace name must contain at least one non-whitespace character")
+		h.log.Error(validationErr)
+		writeMeshkitError(w, validationErr, http.StatusBadRequest)
+		return
+	}
+
 	bf, err := provider.SaveWorkspace(req, &workspace, "", false)
 	if err != nil {
 		handlerErr := ErrSaveWorkspace(err)
@@ -239,6 +247,13 @@ func (h *Handler) UpdateWorkspaceHandler(w http.ResponseWriter, req *http.Reques
 	}
 
 	workspacePayload := wire.WorkspaceUpdatePayload
+	if workspacePayload.Name != "" && strings.TrimSpace(workspacePayload.Name) == "" {
+		validationErr := ErrInvalidRequestObject("workspace name must contain at least one non-whitespace character")
+		h.log.Error(validationErr)
+		writeMeshkitError(w, validationErr, http.StatusBadRequest)
+		return
+	}
+
 	resp, err := provider.UpdateWorkspace(req, &workspacePayload, workspaceID)
 	if err != nil {
 		handlerErr := ErrUpdateWorkspace(err)
