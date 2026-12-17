@@ -485,4 +485,116 @@ func TestConnectAction_DisconnectPreventsSecondSetupPass(t *testing.T) {
 	}
 }
 
+func TestConnectAction_LostRetryDuringGetConnectionByID(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
 
+	lookupEntered := make(chan struct{}, 1)
+	releaseLookup := make(chan struct{})
+	var mu sync.Mutex
+	var callNum int
+	var workerLookups int
+	var machinectx *MachineCtx
+
+	provider := &mockConnectProvider{
+		connection: &connections.Connection{
+			ID:     connID,
+			Kind:   "kubernetes",
+			Status: connections.CONNECTED,
+		},
+		onLookup: func() {
+			mu.Lock()
+			callNum++
+			n := callNum
+			if n == 1 {
+				// Runs synchronously inside the first Execute(), right before
+				// the worker goroutine is launched. Queue retryPending now so
+				// the worker is guaranteed to enter GetConnectionByID after pass 1.
+				machinectx.setupLock.Lock()
+				machinectx.retryPending = true
+				machinectx.setupLock.Unlock()
+				mu.Unlock()
+				return
+			}
+			if n == 2 {
+				// Worker goroutine's first GetConnectionByID call.
+				workerLookups++
+				mu.Unlock()
+				lookupEntered <- struct{}{}
+				<-releaseLookup
+				return
+			}
+			if n >= 4 {
+				// Worker goroutine's retry GetConnectionByID call(s).
+				workerLookups++
+			}
+			mu.Unlock()
+		},
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		nil, nil, provider, nil,
+	)
+
+	machinectx = &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-lost-retry",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+
+	// 1. Start pass 1 (onLookup call #1 queues retryPending=true before worker starts)
+	_, _, _ = ca.Execute(ctx, machinectx, nil)
+
+	// Wait until worker is blocked inside GetConnectionByID (onLookup call #2)
+	select {
+	case <-lookupEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for worker GetConnectionByID")
+	}
+
+	// 2. While worker is blocked inside GetConnectionByID (setupLock released),
+	// flip connection to DISCONNECTED so the worker takes the abort branch at
+	// connect.go:213, and queue a new ConnectAction (onLookup call #3).
+	mu.Lock()
+	provider.connection.Status = connections.DISCONNECTED
+	mu.Unlock()
+
+	_, _, _ = ca.Execute(ctx, machinectx, nil)
+	if !machinectx.IsRetryPending() {
+		t.Fatal("expected overlapping ConnectAction to set retryPending = true")
+	}
+
+	// 3. Unblock worker's GetConnectionByID.
+	close(releaseLookup)
+
+	// Wait for worker to exit
+	for i := 0; i < 100; i++ {
+		if !machinectx.IsSetupInProgress() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	mu.Lock()
+	got := workerLookups
+	mu.Unlock()
+	if got < 2 {
+		t.Fatalf("BUG REPRODUCED: lost queued retry during GetConnectionByID (workerLookups=%d, retryPending=%v, setupInProgress=%v)",
+			got, machinectx.IsRetryPending(), machinectx.IsSetupInProgress())
+	}
+}
