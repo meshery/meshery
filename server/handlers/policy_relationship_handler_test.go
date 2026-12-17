@@ -190,6 +190,11 @@ func TestRunRelationshipEvaluation_PassesThroughEvalError(t *testing.T) {
 // that ComponentFilter.Get finds it and returns the canonical registry type.
 func seedTestComponent(t *testing.T, rm *registry.RegistryManager) {
 	t.Helper()
+	seedTestComponentOfKind(t, rm, "Job", "batch/v1")
+}
+
+func seedTestComponentOfKind(t *testing.T, rm *registry.RegistryManager, kind, apiVersion string) {
+	t.Helper()
 	conn := connection.Connection{
 		Name:    "test-registrant",
 		Kind:    "kubernetes",
@@ -201,12 +206,12 @@ func seedTestComponent(t *testing.T, rm *registry.RegistryManager) {
 	bgColor := "#123456"
 	shape := core.Shape("round-rectangle")
 	comp := v1beta3comp.ComponentDefinition{
-		DisplayName:   "Job",
+		DisplayName:   kind,
 		SchemaVersion: "core.meshery.io/v1beta1",
 		Status:        &enabled,
 		Component: v1beta3comp.Component{
-			Kind:    "Job",
-			Version: "batch/v1",
+			Kind:    kind,
+			Version: apiVersion,
 			Schema:  `{"properties":{}}`, // non-empty required by Create
 		},
 		Model: &modelv1beta2.ModelDefinition{
@@ -228,7 +233,7 @@ func seedTestComponent(t *testing.T, rm *registry.RegistryManager) {
 	require.NoError(t, err)
 	comp.ID = id
 	_, _, err = rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), &comp)
-	require.NoError(t, err, "seedTestComponent: RegisterEntity failed")
+	require.NoError(t, err, "seedTestComponentOfKind: RegisterEntity failed")
 }
 
 // Regression test for #18915: nil pointer dereference in processEvaluationResponse.
