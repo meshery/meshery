@@ -10,12 +10,45 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const {
   validateFiles,
   listAllChangedFiles,
   MAX_ENUMERABLE_FILES,
 } = require(path.join(__dirname, 'validate-meeting-minutes.js'));
+
+test('auto-merge workflow has no branch-dispatchable token-using trigger', () => {
+  const workflowPath = path.join(
+    __dirname,
+    '..',
+    'workflows',
+    'auto-merge-meeting-minutes.yml',
+  );
+  const workflow = JSON.parse(execFileSync(
+    'ruby',
+    [
+      '-ryaml',
+      '-rjson',
+      '-e',
+      'puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))',
+      workflowPath,
+    ],
+    { encoding: 'utf8' },
+  ));
+
+  // Ruby's YAML implementation can parse the GitHub Actions `on` key as a
+  // boolean under YAML 1.1. Normalize that representation explicitly.
+  const normalizedTriggers = workflow.on ?? workflow.true;
+  const triggerKeys = typeof normalizedTriggers === 'object' && !Array.isArray(normalizedTriggers)
+    ? Object.keys(normalizedTriggers)
+    : Array.isArray(normalizedTriggers)
+      ? normalizedTriggers
+      : [];
+
+  assert.ok(!triggerKeys.includes('workflow_dispatch'));
+  assert.ok(triggerKeys.includes('pull_request_target'));
+});
 
 const meetingFile = (i) => ({ filename: `docs/meetings/2026/week-${i}.md` });
 
