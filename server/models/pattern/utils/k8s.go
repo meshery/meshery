@@ -19,20 +19,6 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-// CreateK8sResource takes a dynamic client and resource info and tries to create
-// that resource.
-//
-// If a resource already exists and has the label controller set to "meshery"
-// then it will try to update the resource.
-//
-// If a resource exists but does not have the label then the function will return an error
-// however if force parameter is set to true then it will replace that resource with a new
-// resource with the appropriate labels
-//
-// It will add labels to the resources:
-//
-//	"controller": "meshery"
-//	"source" : "pattern"
 const defaultK8sRequestTimeout = 30 * time.Second
 
 func withDefaultK8sTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -45,6 +31,20 @@ func withDefaultK8sTimeout(ctx context.Context) (context.Context, context.Cancel
 	return context.WithTimeout(ctx, defaultK8sRequestTimeout)
 }
 
+// CreateK8sResource takes a dynamic client and resource info and tries to create
+// that resource. If ctx has no deadline, a 30s default timeout is applied.
+//
+// If a resource already exists and has the label controller set to "meshery"
+// then it will try to update the resource.
+//
+// If a resource exists but does not have the label then the function will return an error
+// however if force parameter is set to true then it will replace that resource with a new
+// resource with the appropriate labels
+//
+// It will add labels to the resources:
+//
+//	"controller": "meshery"
+//	"source" : "pattern"
 func CreateK8sResource(
 	ctx context.Context,
 	client dynamic.Interface,
@@ -158,7 +158,8 @@ func CreateK8sResource(
 	return nil
 }
 
-// DeleteK8sResource deletes the given kubernetes resource
+// DeleteK8sResource deletes the given kubernetes resource.
+// If ctx has no deadline, a 30s default timeout is applied.
 func DeleteK8sResource(
 	ctx context.Context,
 	client dynamic.Interface,
@@ -182,6 +183,7 @@ func DeleteK8sResource(
 }
 
 // CreateNamespace creates a new Kubernetes namespace with the given name.
+// If ctx has no deadline, a 30s default timeout is applied.
 // It uses the dynamic client to create the namespace and returns an error if the creation fails.
 func CreateNamespace(ctx context.Context, client dynamic.Interface, namespace string) error {
 	ctx, cancel := withDefaultK8sTimeout(ctx)
