@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -188,24 +189,30 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	componentsCount := len(components)
 	relationshipsCount := len(relationships)
 	// dir for markdown
-	modelsOutputPath, _ := filepath.Abs(filepath.Join("../", modelPath))
-	mdDir := filepath.Join(modelsOutputPath) // path, "extensions", "models"
-	err := os.MkdirAll(mdDir, 0777)
+	modelsOutputPath, err := filepath.Abs(filepath.Join("../", modelPath))
+	if err != nil {
+		return fmt.Errorf("resolving model output path: %w", err)
+	}
+	mdDir := filepath.Join(modelsOutputPath, modelName) // path, "extensions", "models"
+	err = os.MkdirAll(mdDir, 0o755)
 	if err != nil {
 		return err
 	}
 
 	// dir for icons
-	imgsOutputPath, _ := filepath.Abs(filepath.Join("../", imgPath, modelName))
+	imgsOutputPath, err := filepath.Abs(filepath.Join("../", imgPath, modelName))
+	if err != nil {
+		return fmt.Errorf("resolving icons output path: %w", err)
+	}
 	iconsDir := filepath.Join(imgsOutputPath)
-	err = os.MkdirAll(iconsDir, 0777)
+	err = os.MkdirAll(iconsDir, 0o755)
 	if err != nil {
 		return err
 	}
 
 	// for color icons
 	colorIconsDir := filepath.Join(iconsDir, "icons", "color")
-	err = os.MkdirAll(colorIconsDir, 0777)
+	err = os.MkdirAll(colorIconsDir, 0o755)
 	if err != nil {
 		return err
 	}
@@ -217,7 +224,7 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 
 	// for white icons
 	whiteIconsDir := filepath.Join(iconsDir, "icons", "white")
-	err = os.MkdirAll(whiteIconsDir, 0777)
+	err = os.MkdirAll(whiteIconsDir, 0o755)
 	if err != nil {
 		return err
 	}
@@ -241,7 +248,7 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 
 	// generate markdown file
 	md := model.CreateMarkDownForMDStyle(componentMetadata, relationshipMetadata, componentsCount, relationshipsCount, "mesherydocs")
-	file, err := os.Create(filepath.Join(mdDir, modelName, "index.md"))
+	file, err := os.Create(filepath.Join(mdDir, "index.md"))
 	if err != nil {
 		return err
 	}
