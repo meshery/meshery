@@ -247,6 +247,17 @@ func TestProjectEvaluationRelationshipDiff_RepeatedIDs(t *testing.T) {
 	require.NoError(t, projectEvaluationDiff(&unchangedResponse, snapshot, nil))
 	require.Empty(t, unchangedResponse.Design.Relationships)
 
+	distinctID := uuid.Must(uuid.NewV4())
+	distinctFirst := &policyrelationship.RelationshipDefinition{ID: distinctID, SubType: "mount"}
+	distinctSecond := &policyrelationship.RelationshipDefinition{ID: distinctID, SubType: "network"}
+	distinctSnapshot, err := snapshotActiveRelationships([]*policyrelationship.RelationshipDefinition{distinctFirst, distinctSecond})
+	require.NoError(t, err)
+	distinctResponse := pattern.EvaluationResponse{Design: pattern.PatternFile{
+		Relationships: []*policyrelationship.RelationshipDefinition{distinctFirst, distinctSecond},
+	}}
+	require.NoError(t, projectEvaluationDiff(&distinctResponse, distinctSnapshot, nil))
+	require.Empty(t, distinctResponse.Design.Relationships)
+
 	updatedID := uuid.Must(uuid.NewV4())
 	updatedOrig := &policyrelationship.RelationshipDefinition{ID: updatedID, SubType: "network"}
 	removedID := uuid.Must(uuid.NewV4())

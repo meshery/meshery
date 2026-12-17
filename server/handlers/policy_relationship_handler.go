@@ -609,7 +609,9 @@ func snapshotActiveRelationships(relationships []*relationship.RelationshipDefin
 func projectEvaluationDiff(response *pattern.EvaluationResponse, original []relationshipSnapshot, hydratedAdditionIDs map[legacycoremodel.Uuid]bool) error {
 	before := make(map[legacycoremodel.Uuid][]byte, len(original))
 	for _, rel := range original {
-		before[rel.id] = rel.data
+		if _, seen := before[rel.id]; !seen {
+			before[rel.id] = rel.data
+		}
 	}
 	visitedFinal := make(map[legacycoremodel.Uuid]bool, len(response.Design.Relationships))
 	changed := []*relationship.RelationshipDefinition{}
