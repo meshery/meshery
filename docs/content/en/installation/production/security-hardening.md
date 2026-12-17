@@ -66,22 +66,28 @@ Grant only what is needed.
 the nodes in my cluster?**
 
 Which account are you using to watch the nodes? Is it the server's service
-account, your own kubeconfig or the service account that the Operator set up
-for MeshSync? Only the first of the three gets its permissions from this
-role, and it may well have more than one role.
+account, your own kubeconfig or the service account that the Operator set up for
+MeshSync? Only the first of the three gets its permissions from this role, and
+it may well have more than one role. It can even bind other roles to itself, so
+this alone won't isolate the nodes.
 
 **What if it's the other way round? I used to see the nodes and now I don't.**
 
-Did you leave `rbac.nodes` out of your values file? Up until now it made no
-difference whether you had it in there or not. If embedded MeshSync is using
-the server's account, you'll need `rbac.nodes: true` or it'll keep waiting for
-the list of nodes.
+Did you leave `rbac.nodes` out of your values file? Or did you put it in there
+and set it to `false`? Neither used to matter. If embedded MeshSync is using the
+server's account, you'll need `rbac.nodes: true` or it'll keep waiting for the
+list of nodes.
 
 ### API groups in the server role
 
+**I installed Istio after I installed Meshery. Do I have to install Meshery all
+over again?**
+
+No, a `helm upgrade` will do. Helm had no way of knowing about Istio's API
+groups the first time round. It gets the list again on each upgrade.
+
 | API group | Helm command |
 | --- | --- |
-| Present at install time | `helm install` |
 | Added after installation | `helm upgrade` |
 | Custom group offline | `helm template --api-versions <group/version>` |
 
