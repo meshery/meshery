@@ -60,12 +60,12 @@ func TestMatchComponentPairsRequiresSelectorModels(t *testing.T) {
 	relDef := &relationship.RelationshipDefinition{}
 	design := &pattern.PatternFile{Components: []*component.ComponentDefinition{fromComp, toComp}}
 
-	if got := matchComponentPairs(fromSel, toSel, design.Components, relDef, design); len(got) != 0 {
+	if got := matchComponentPairs(fromSel, toSel, nil, design.Components, relDef, design); len(got) != 0 {
 		t.Fatalf("cross-model Pod pair matched selector models: got %d relationships", len(got))
 	}
 
 	toComp.ModelReference.Name = "kubernetes"
-	if got := matchComponentPairs(fromSel, toSel, design.Components, relDef, design); len(got) != 2 {
+	if got := matchComponentPairs(fromSel, toSel, nil, design.Components, relDef, design); len(got) != 2 {
 		t.Fatalf("same-model Pod pairs should match in both directions: got %d relationships", len(got))
 	}
 }
