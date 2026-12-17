@@ -265,3 +265,25 @@ func TestFormatAdditionalOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestJoinStrings(t *testing.T) {
+	tests := []struct {
+		name     string
+		values   []string
+		expected string
+	}{
+		{name: "nil", values: nil, expected: ""},
+		{name: "empty", values: []string{}, expected: ""},
+		{name: "blank entries", values: []string{"", ""}, expected: ""},
+		{name: "single", values: []string{"fortio"}, expected: "fortio"},
+		{name: "single with blank", values: []string{"", "fortio"}, expected: "fortio"},
+		{name: "multiple", values: []string{"https://a.example.com", "https://b.example.com"}, expected: "https://a.example.com, https://b.example.com"},
+		{name: "multiple keeps order and skips blanks", values: []string{"fortio", "", "wrk2"}, expected: "fortio, wrk2"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, joinStrings(tt.values))
+		})
+	}
+}

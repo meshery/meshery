@@ -133,8 +133,8 @@ mesheryctl perf profile test --view
 			fmt.Printf("Name: %v\n", a.Name)
 			fmt.Printf("ID: %s\n", a.ID.String())
 			fmt.Printf("Total Results: %d\n", a.TotalResults)
-			fmt.Printf("Endpoint: %v\n", firstString(a.Endpoints))
-			fmt.Printf("Load Generators: %v\n", firstString(a.LoadGenerators))
+			fmt.Printf("Endpoint: %v\n", joinStrings(a.Endpoints))
+			fmt.Printf("Load Generators: %v\n", joinStrings(a.LoadGenerators))
 			fmt.Printf("Test run duration: %v\n", a.Duration)
 			fmt.Printf("QPS: %d\n", a.QPS)
 			fmt.Printf("Infrastructure: %v\n", a.ServiceMesh)
@@ -307,6 +307,19 @@ func firstString[S ~[]string](values S) string {
 	}
 
 	return values[0]
+}
+
+// joinStrings prints every value in API order. Nil, empty, and blank-only
+// slices return an empty string so the view line stays blank.
+func joinStrings(values []string) string {
+	parts := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		parts = append(parts, value)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func userPrompt(key string, label string, data [][]string) (int, error) {
