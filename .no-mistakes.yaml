@@ -7,7 +7,7 @@ commands:
   lint: |
     set -e
     BASE=$(git merge-base upstream/master HEAD 2>/dev/null || git merge-base origin/master HEAD 2>/dev/null || git rev-parse HEAD~1)
-    CHANGED=$(git diff --name-only --diff-filter=ACMRD "$BASE..HEAD" -- server/ mesheryctl/ | grep '\.go$' | grep -Ev '^(server/tools/|server/policies/wasm/|server/internal/graphql/generated/)|(\.pb|\.generated)\.go$' || true)
+    CHANGED=$(git diff --name-only --no-renames --diff-filter=ACMRD "$BASE..HEAD" -- server/ mesheryctl/ | grep '\.go$' | grep -Ev '^(server/tools/|server/policies/wasm/|server/internal/graphql/generated/)|(\.pb|\.generated)\.go$' || true)
     if [ -n "$CHANGED" ]; then
       EXISTING=$(for f in $CHANGED; do [ -f "$f" ] && echo "$f"; done || true)
       if [ -n "$EXISTING" ]; then
@@ -17,7 +17,7 @@ commands:
           exit 1
         fi
       fi
-      PKGS=$(for d in $(echo "$CHANGED" | xargs -n1 dirname | sort -u); do [ -d "$d" ] && echo "./$d"; done || true)
+      PKGS=$(for d in $(echo "$CHANGED" | xargs -n1 dirname | sort -u); do ls "$d"/*.go >/dev/null 2>&1 && echo "./$d"; done || true)
       if [ -n "$PKGS" ]; then
         golangci-lint run --config=.github/.golangci.yml $PKGS
         go run ./server/internal/lint/orderby/cmd/orderbylint $PKGS
