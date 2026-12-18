@@ -97,7 +97,7 @@ When contributing to Meshery UI, it is advisable to:
 | `npm run audit:mui` | `scripts/audit-mui.js` | Non-allowlisted imports from `@mui/*`, `@material-ui/*`, and `@rjsf/mui` |
 | `npm run audit:hex` | `scripts/audit-hex.js` | Hardcoded hex (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`) and `rgb()`/`rgba()` color literals |
 | `npm run audit:size` | `scripts/audit-size.js` | Files in `ui/` (`components`, `pages`, `utils`, `store`, `rtk-query`, `machines`, `hooks`, `api`, `theme`, `lib`) reaching **600+** significant lines (warn threshold) or **1000+** significant lines (which triggers a `!!` hard-threshold marker in the audit output), excluding blank lines and comments. `audit:size` always exits with code `0` and does not enforce either threshold as a CI-blocking failure |
-| `npm run audit:all` | — | Runs `audit:mui`, `audit:hex`, and `audit:size` sequentially |
+| `npm run audit:all` | - | Runs `audit:mui`, `audit:hex`, and `audit:size` sequentially |
 
 **Lint and script-test checks:**
 
