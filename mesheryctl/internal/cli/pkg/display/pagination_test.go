@@ -9,6 +9,7 @@ import (
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -245,6 +246,8 @@ func TestPromptAsyncPagination(t *testing.T) {
 		expectError    bool
 		expectItem     *testItem
 		errContains    string
+		errIs          error
+		errCode        string
 	}{
 		{
 			name:           "Given_Zero_Results_When_PromptAsyncPagination_Then_ErrNotFound",
@@ -264,7 +267,9 @@ func TestPromptAsyncPagination(t *testing.T) {
 			apiStatusCode: 200,
 			hasToken:      true,
 			expectError:   true,
-			errContains:   "no more items available",
+			errContains:   "No more items available",
+			errIs:         ErrNoMoreItems,
+			errCode:       ErrNoMoreItemsCode,
 		},
 		{
 			name:       "Given_Single_Result_When_PromptAsyncPagination_Then_AutoSelect",
@@ -335,8 +340,16 @@ func TestPromptAsyncPagination(t *testing.T) {
 			)
 
 			switch {
-			case tt.errContains != "":
-				assert.ErrorContains(t, err, tt.errContains)
+			case tt.errIs != nil || tt.errContains != "" || tt.errCode != "":
+				if tt.errIs != nil {
+					assert.ErrorIs(t, err, tt.errIs)
+				}
+				if tt.errContains != "" {
+					assert.ErrorContains(t, err, tt.errContains)
+				}
+				if tt.errCode != "" {
+					assert.Equal(t, tt.errCode, errors.GetCode(err))
+				}
 			case tt.expectError:
 				assert.Error(t, err)
 			default:

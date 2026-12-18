@@ -4617,6 +4617,24 @@
       ]
     },
     {
+      "code": "mesheryctl-1296",
+      "moniker": "ErrNoMoreItemsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1296",
+      "severity": "alert",
+      "shortDescription": "No more items available",
+      "longDescription": "No more items are available to display for interactive selection.",
+      "probableCause": [
+        "The final page has been reached, or the server returned an empty page after the first page because the result set changed during pagination."
+      ],
+      "suggestedRemediation": [
+        "Re-run the command to refresh the list, or narrow your search criteria."
+      ]
+    },
+    {
       "code": "mesheryctl-1297",
       "moniker": "ErrCloneDesignCode",
       "component": {
