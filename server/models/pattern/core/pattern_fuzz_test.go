@@ -29,6 +29,9 @@ func FuzzNewPatternFileFromCytoscapeJSJSON(f *testing.F) {
 	f.Add("my-design", []byte(`{"elements":{"nodes":[{"data":{"id":"a"}}]}}`))
 	f.Add("x", []byte("not json"))
 	f.Add("x", []byte("null"))
+	f.Add("my-design", []byte(`{"elements":[{"scratch":{"_data":{}}}]}`))
+	f.Add("my-design", []byte(`{"elements":[{"scratch":{"_data":{"displayName":"a"}}}]}`))
+	f.Add("my-design", []byte(`{"elements":[{"position":{"x":1,"y":2},"scratch":{"_data":{"displayName":"a"}}}]}`))
 
 	f.Fuzz(func(t *testing.T, name string, data []byte) {
 		_, _ = NewPatternFileFromCytoscapeJSJSON(name, data)
