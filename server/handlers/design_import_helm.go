@@ -1,9 +1,15 @@
 package handlers
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -19,10 +25,14 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 )
 
-// Check the budget between renders. The normal import is always kept.
 const disabledHelmSearchLimit = 20 * time.Second
+
+// Helm does not interrupt a running template. Keep its slot until it returns,
+// even if the caller has stopped waiting.
+var optionalHelmRenders = make(chan struct{}, 2)
 
 type helmResourceID struct {
 	APIVersion string `yaml:"apiVersion"`
@@ -34,14 +44,14 @@ type helmResourceID struct {
 }
 
 // Mark optional resources ignored so that export and deploy leave them out.
-func disabledHelmComponents(ch *chart.Chart, manifest string, reg *registry.RegistryManager, log logger.Handler) []*component.ComponentDefinition {
+func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest string, reg *registry.RegistryManager, log logger.Handler) []*component.ComponentDefinition {
 	warn := func(err error) {
 		if err != nil && log != nil {
 			log.Warn(fmt.Errorf("some disabled resources of the Helm chart were not imported: %w", err))
 		}
 	}
 
-	disabled, err := disabledHelmResources(ch, manifest, disabledHelmSearchLimit)
+	disabled, err := disabledHelmResources(ctx, ch, manifest, disabledHelmSearchLimit)
 	warn(err)
 	if disabled == "" {
 		return nil
@@ -59,8 +69,12 @@ func disabledHelmComponents(ch *chart.Chart, manifest string, reg *registry.Regi
 
 // Try each setting on its own. A switch that replaces or reconfigures an
 // existing resource cannot be represented by an extra component in the design.
-func disabledHelmResources(ch *chart.Chart, manifest string, limit time.Duration) (string, error) {
-	deadline := time.Now().Add(limit)
+func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string, limit time.Duration) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeoutCause(ctx, limit, fmt.Errorf("stopped rendering the chart after %s", limit))
+	defer cancel()
 
 	// The default render has already applied dependency conditions and aliases.
 	values, err := chartutil.CoalesceValues(ch, nil)
@@ -81,29 +95,28 @@ func disabledHelmResources(ch *chart.Chart, manifest string, limit time.Duration
 	for i, f := range ch.Raw {
 		raw[i] = &loader.BufferedFile{Name: f.Name, Data: f.Data}
 	}
-	enabled, _ := splitHelmManifest(manifest, nil)
+	enabled, _, err := splitHelmManifest(manifest, nil)
+	if err != nil {
+		return "", err
+	}
 	parsed := make(map[string]helmResourceID, len(enabled))
 	for id, doc := range enabled {
 		parsed[doc] = id
 	}
 
 	// Ignore content that changes even with identical inputs, e.g. a random password.
-	rerendered, err := renderHelmChart(raw, nil)
+	rerendered, err := renderHelmChart(ctx, raw, nil)
 	if err != nil {
 		return "", err
 	}
-	again, _ := splitHelmManifest(rerendered, parsed)
-	for id, doc := range enabled {
-		if got, ok := again[id]; ok && got != doc {
-			enabled[id] = ""
-		}
+	again, _, err := splitHelmManifest(rerendered, parsed)
+	if err != nil {
+		return "", err
 	}
-
 	found := map[helmResourceID]bool{}
 	var disabled []string
 	for ok {
-		if time.Now().After(deadline) {
-			err = fmt.Errorf("stopped rendering the chart after %s", limit)
+		if ctx.Err() != nil {
 			break
 		}
 
@@ -118,18 +131,23 @@ func disabledHelmResources(ch *chart.Chart, manifest string, limit time.Duration
 			setting := override
 			wg.Go(func() {
 				// A chart can reject a setting without invalidating the rest.
-				batch[i], _ = renderHelmChart(raw, setting)
+				batch[i], _ = renderHelmChart(ctx, raw, setting)
 			})
 			override, ok = next()
 		}
 		wg.Wait()
 		for _, rendered := range batch {
-			docs, order := splitHelmManifest(rendered, parsed)
-			if !keepsHelmResources(docs, enabled) {
+			if rendered == "" {
+				continue
+			}
+			docs, order, err := splitHelmManifest(rendered, parsed)
+			if err != nil || !keepsHelmResources(docs, enabled, again) {
 				continue
 			}
 			for _, id := range order {
-				if _, active := enabled[id]; active || found[id] {
+				// Do not save disabled Secrets or pass a nested List to the
+				// importer, which could expand it into more Secrets.
+				if _, active := enabled[id]; active || found[id] || id.Kind == "Secret" || id.Kind == "List" {
 					continue
 				}
 				found[id] = true
@@ -139,48 +157,166 @@ func disabledHelmResources(ch *chart.Chart, manifest string, limit time.Duration
 		}
 	}
 
-	return strings.Join(disabled, "\n---\n"), err
+	return strings.Join(disabled, "\n---\n"), context.Cause(ctx)
 }
 
-func keepsHelmResources(docs, enabled map[helmResourceID]string) bool {
+func keepsHelmResources(docs, enabled, again map[helmResourceID]string) bool {
 	for id, want := range enabled {
 		got, ok := docs[id]
-		if !ok || (want != "" && got != want) {
+		if !ok {
+			return false
+		}
+		if got == want {
+			continue
+		}
+		other, ok := again[id]
+		if !ok || other == want {
+			return false
+		}
+		var a, b, candidate any
+		if yaml.Unmarshal([]byte(want), &a) != nil || yaml.Unmarshal([]byte(other), &b) != nil ||
+			yaml.Unmarshal([]byte(got), &candidate) != nil || !sameStableFields(a, b, candidate) {
 			return false
 		}
 	}
 	return true
 }
 
-func renderHelmChart(raw []*loader.BufferedFile, override map[string]any) (string, error) {
-	chart, err := loader.LoadFiles(raw)
-	if err != nil {
+// A random value in one field must not hide a change to another field.
+func sameStableFields(a, b, candidate any) bool {
+	if reflect.DeepEqual(a, candidate) {
+		return true
+	}
+	switch x := a.(type) {
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		z, match := candidate.(map[string]any)
+		if !ok || !match || len(x) != len(y) || len(x) != len(z) {
+			return false
+		}
+		for k, v := range x {
+			other, present := y[k]
+			got, exists := z[k]
+			if !present || !exists || !sameStableFields(v, other, got) {
+				return false
+			}
+		}
+	case []any:
+		y, ok := b.([]any)
+		z, match := candidate.([]any)
+		if !ok || !match || len(x) != len(y) || len(x) != len(z) {
+			return false
+		}
+		for i, v := range x {
+			if !sameStableFields(v, y[i], z[i]) {
+				return false
+			}
+		}
+	case string, bool, int, uint64, int64, float64:
+		return reflect.TypeOf(a) == reflect.TypeOf(b) && reflect.TypeOf(a) == reflect.TypeOf(candidate) && a != b
+	default:
+		return false
+	}
+	return true
+}
+
+func renderHelmChart(ctx context.Context, raw []*loader.BufferedFile, override map[string]any) (string, error) {
+	return runHelmRender(ctx, optionalHelmRenders, func() (string, error) {
+		chart, err := loader.LoadFiles(raw)
+		if err != nil {
+			return "", err
+		}
+		chart.Values = chartutil.MergeTables(override, chart.Values)
+		return files.ConvertHelmChartToKubernetesManifest(files.IdentifiedFile{Type: core.HelmChart, ParsedFile: chart})
+	})
+}
+
+func runHelmRender(ctx context.Context, slots chan struct{}, render func() (string, error)) (string, error) {
+	if err := context.Cause(ctx); err != nil {
 		return "", err
 	}
-	chart.Values = chartutil.MergeTables(override, chart.Values)
-
-	return files.ConvertHelmChartToKubernetesManifest(files.IdentifiedFile{Type: core.HelmChart, ParsedFile: chart})
+	select {
+	case slots <- struct{}{}:
+	case <-ctx.Done():
+		return "", context.Cause(ctx)
+	}
+	done := make(chan struct{})
+	var text string
+	var err error
+	go func() {
+		defer close(done)
+		defer func() { <-slots }()
+		if ctx.Err() == nil {
+			text, err = render()
+		}
+	}()
+	select {
+	case <-done:
+		if ctx.Err() != nil {
+			return "", context.Cause(ctx)
+		}
+		return text, err
+	case <-ctx.Done():
+		return "", context.Cause(ctx)
+	}
 }
 
 // Reuse the identity of unchanged documents instead of decoding them again.
-func splitHelmManifest(manifest string, parsed map[string]helmResourceID) (map[helmResourceID]string, []helmResourceID) {
+func splitHelmManifest(manifest string, parsed map[string]helmResourceID) (map[helmResourceID]string, []helmResourceID, error) {
 	docs := map[helmResourceID]string{}
 	var order []helmResourceID
-	for _, doc := range strings.Split("\n"+manifest, "\n---") {
-		doc = strings.TrimSpace(doc)
-		id, ok := parsed[doc]
-		if !ok {
-			if err := yaml.Unmarshal([]byte(doc), &id); err != nil || id.Kind == "" {
-				continue
-			}
-		}
+	add := func(id helmResourceID, doc string) {
 		if _, ok := docs[id]; !ok {
 			order = append(order, id)
 		}
 		docs[id] = doc
 	}
-
-	return docs, order
+	reader := utilyaml.NewYAMLReader(bufio.NewReader(strings.NewReader(manifest)))
+	for {
+		raw, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			return docs, order, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		// The reader keeps the separator that opens the stream. Drop it so a
+		// document reads the same wherever it appears.
+		if bytes.HasPrefix(raw, []byte("---")) {
+			_, raw, _ = bytes.Cut(raw, []byte("\n"))
+		}
+		raw = bytes.TrimSpace(raw)
+		if id, ok := parsed[string(raw)]; ok {
+			add(id, string(raw))
+			continue
+		}
+		var res struct {
+			helmResourceID `yaml:",inline"`
+			Items          yaml.Node `yaml:"items"`
+		}
+		if err := yaml.Unmarshal(raw, &res); err != nil {
+			return nil, nil, err
+		}
+		if res.Kind == "" {
+			continue
+		}
+		if res.Kind != "List" {
+			add(res.helmResourceID, string(raw))
+			continue
+		}
+		// The import adds each item of a List as its own resource.
+		if res.Items.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range res.Items.Content {
+			var id helmResourceID
+			text, err := yaml.Marshal(item)
+			if err != nil || item.Decode(&id) != nil || id.Kind == "" {
+				continue
+			}
+			add(id, strings.TrimSpace(string(text)))
+		}
+	}
 }
 
 // A setting inside a disabled block cannot take effect on its own.

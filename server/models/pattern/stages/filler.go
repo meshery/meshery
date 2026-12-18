@@ -46,7 +46,7 @@ func Filler(skipPrintLogs bool) ChainStageFunction {
 		}
 		// Flatten the service map to perform queries
 		flattenedComponent := map[string]interface{}{}
-		utils.FlattenMap("", utils.ToMapStringInterface(data.Pattern), flattenedComponent)
+		utils.FlattenMap("", utils.ToMapStringInterface(referenceable(data)), flattenedComponent)
 		if !skipPrintLogs {
 			fmt.Printf("%+#v\n", flattenedComponent)
 		}
@@ -55,6 +55,29 @@ func Filler(skipPrintLogs bool) ChainStageFunction {
 			next(data, err)
 		}
 	}
+}
+
+// Leave a gap at each ignored component's index. Looking up that index
+// must fail even when another component now occupies it in the deployment.
+func referenceable(data *Data) *pattern.PatternFile {
+	if data.declared == nil || len(data.declared) == len(data.Pattern.Components) {
+		return data.Pattern
+	}
+
+	active := make(map[*component.ComponentDefinition]bool, len(data.Pattern.Components))
+	for _, c := range data.Pattern.Components {
+		active[c] = true
+	}
+
+	design := *data.Pattern
+	design.Components = make([]*component.ComponentDefinition, len(data.declared))
+	for i, c := range data.declared {
+		if active[c] {
+			design.Components[i] = c
+		}
+	}
+
+	return &design
 }
 
 // fill resolves references across all components within the design pattern file.

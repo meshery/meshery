@@ -188,6 +188,9 @@ func (h *Handler) PatternFileHandler(
 	// status and per-component errors.
 	metadata := buildPatternProcessEventMetadata(response, models.ServerURLFromRequest(r), patternID, patternFile.Name, string(patternFile.Version))
 	description = fmt.Sprintf("%s.", description)
+	if isDelete {
+		description += ignoredUndeployNotice(patternFile.Components, metadata)
+	}
 
 	var event *events.Event
 	if action == "deploy" || action == "dry-run" {

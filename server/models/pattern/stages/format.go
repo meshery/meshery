@@ -16,6 +16,7 @@ func Format() ChainStageFunction {
 		}
 		// Exclude ignored components before resolving references and validating
 		// the design. Both deployment and dry run start here.
+		data.declared = data.Pattern.Components
 		patterns.ProcessComponentStatus(data.Pattern)
 		fmt.Println("Deprettifying the pattern file")
 		for _, component := range data.Pattern.Components {

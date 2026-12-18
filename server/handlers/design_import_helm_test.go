@@ -4,9 +4,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/meshery/schemas/models/v1beta2/component"
 	"github.com/stretchr/testify/assert"
@@ -47,6 +51,20 @@ spec:
 `, name, image)
 }
 
+// listTemplate wraps the items in a Kubernetes List.
+func listTemplate(items ...string) string {
+	list := "---\napiVersion: v1\nkind: List\nitems:\n"
+	for _, item := range items {
+		if strings.HasPrefix(item, "{{") {
+			list += item + "\n"
+			continue
+		}
+		item = strings.TrimSuffix(strings.TrimPrefix(item, "---\n"), "\n")
+		list += "  - " + strings.ReplaceAll(item, "\n", "\n    ") + "\n"
+	}
+	return list
+}
+
 func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 	api := deploymentTemplate("api", "api:1")
 	worker := deploymentTemplate("worker", "worker:1")
@@ -55,6 +73,10 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 	apiOnly := map[string]component.ComponentDefinitionStatus{"api": component.Enabled}
 	both := map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "worker": component.Ignored}
 	const workerOff = "worker:\n  enabled: false\n"
+	annotated := func(image string) string {
+		return strings.Replace(deploymentTemplate("api", image), "metadata: {name: api}",
+			"metadata: {name: api, annotations: {token: \"{{ randAlphaNum 20 }}\"}}", 1)
+	}
 
 	tests := []struct {
 		name, values, template string
@@ -114,6 +136,61 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 			want: both,
 		},
 		{
+			name:   "generated annotation in an enabled resource",
+			values: workerOff, template: annotated("api:1") + workerIfEnabled,
+			want: both,
+		},
+		{
+			name:   "a setting that changes a stable field next to a generated one",
+			values: workerOff, template: annotated("api:{{ .Values.worker.enabled }}") + workerIfEnabled,
+			want: apiOnly,
+		},
+		{
+			name:   "a disabled Secret",
+			values: workerOff, template: api + "{{- if .Values.worker.enabled }}\n" + worker + secretTemplate("worker-token") + "{{- end }}\n",
+			want: both,
+		},
+		{
+			name:   "a disabled Secret in a List",
+			values: workerOff, template: listTemplate(api, "{{- if .Values.worker.enabled }}", worker, secretTemplate("worker-token"), "{{- end }}"),
+			want: both,
+		},
+		{
+			name:   "an enabled Secret",
+			values: workerOff, template: secretTemplate("api-token") + api + "{{- if .Values.worker.enabled }}\n" + worker + "{{- end }}\n",
+			want: map[string]component.ComponentDefinitionStatus{"api-token": component.Enabled, "api": component.Enabled, "worker": component.Ignored},
+		},
+		{
+			name:   "a ConfigMap that embeds a YAML stream",
+			values: workerOff, template: embeddedStreamConfigMap + "{{- if .Values.worker.enabled }}\n" + worker + "{{- end }}\n",
+			want: map[string]component.ComponentDefinitionStatus{"config": component.Enabled, "worker": component.Ignored},
+		},
+		{
+			name:     "disabled Secret in a nested List",
+			values:   workerOff,
+			template: api + "{{- if .Values.worker.enabled }}\n" + worker + listTemplate(listTemplate(secretTemplate("token"))) + "{{- end }}\n",
+			want:     both,
+		},
+		{
+			name:   "a List",
+			values: workerOff, template: listTemplate(api, "{{- if .Values.worker.enabled }}", worker, "{{- end }}"),
+			want: both,
+		},
+		{
+			name:   "several Lists share a resource",
+			values: workerOff,
+			template: listTemplate(api, "{{- if .Values.worker.enabled }}", worker, "{{- end }}") +
+				listTemplate(deploymentTemplate("db", "db:1"), "{{- if .Values.worker.enabled }}", worker, "{{- end }}"),
+			want: map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "db": component.Enabled, "worker": component.Ignored},
+		},
+		{
+			name:   "a List with a setting that changes an enabled item",
+			values: workerOff,
+			template: listTemplate(deploymentTemplate("api", "api:{{ .Values.worker.enabled }}")) +
+				listTemplate("{{- if .Values.worker.enabled }}", worker, "{{- end }}"),
+			want: apiOnly,
+		},
+		{
 			name:   "a setting that replaces an enabled resource",
 			values: workerOff, template: "{{- if not .Values.worker.enabled }}\n" + api + "{{- end }}\n" + workerIfEnabled,
 			want: apiOnly,
@@ -153,6 +230,8 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			rm, _ := newTestRegistryDB(t)
 			seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+			seedTestComponentOfKind(t, rm, "Secret", "v1")
+			seedTestComponentOfKind(t, rm, "ConfigMap", "v1")
 
 			files := map[string]string{
 				"Chart.yaml":                 "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
@@ -167,7 +246,15 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 			for _, comp := range design.Components {
 				require.NotNil(t, comp.Status)
 				got[comp.DisplayName] = *comp.Status
-				assert.NotEmpty(t, comp.Configuration["spec"])
+				switch comp.DisplayName {
+				case "config":
+					assert.Contains(t, fmt.Sprint(comp.Configuration["data"]), "a: 1\n---\n")
+					assert.Contains(t, fmt.Sprint(comp.Configuration["data"]), "b: 2")
+				case "api-token":
+					assert.NotEmpty(t, comp.Configuration["stringData"])
+				default:
+					assert.NotEmpty(t, comp.Configuration["spec"])
+				}
 			}
 			assert.Equal(t, tt.want, got)
 			assert.Len(t, design.Components, len(tt.want))
@@ -182,13 +269,63 @@ func TestDisabledHelmResourcesSearchBudget(t *testing.T) {
 	})
 	ch, err := loader.LoadArchive(bytes.NewReader(archive))
 	require.NoError(t, err)
-	disabled, err := disabledHelmResources(ch, "", 0)
+	disabled, err := disabledHelmResources(t.Context(), ch, "", 0)
 	assert.ErrorContains(t, err, "stopped rendering the chart")
 	assert.Empty(t, disabled)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = disabledHelmResources(ctx, ch, "", disabledHelmSearchLimit)
+	assert.ErrorIs(t, err, context.Canceled)
 
 	// With no disabled settings, there is no second render.
 	ch.Values["enabled"] = true
 	ch.Raw = nil
-	_, err = disabledHelmResources(ch, "", 0)
+	_, err = disabledHelmResources(t.Context(), ch, "", 0)
 	require.NoError(t, err)
+}
+
+func secretTemplate(name string) string {
+	return fmt.Sprintf("---\napiVersion: v1\nkind: Secret\nmetadata: {name: %s}\nstringData: {password: \"{{ randAlphaNum 16 }}\"}\n", name)
+}
+
+// The value holds a YAML stream with its own document separator.
+const embeddedStreamConfigMap = `---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: config}
+data:
+  stream.yaml: |
+    a: 1
+    ---
+    -----BEGIN CERTIFICATE-----
+    b: 2
+`
+
+func TestSlowHelmRender(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slots := make(chan struct{}, 1)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start := time.Now()
+		_, err := runHelmRender(ctx, slots, func() (string, error) {
+			time.Sleep(time.Minute)
+			return "late", nil
+		})
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, time.Second, time.Since(start))
+
+		// The template still has the only slot. A second caller can time out
+		// waiting for it without starting another render.
+		waiting, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		_, err = runHelmRender(waiting, slots, func() (string, error) {
+			t.Error("started another render while the slot was busy")
+			return "", nil
+		})
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.Empty(t, slots)
+	})
 }

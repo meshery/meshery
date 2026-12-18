@@ -626,3 +626,36 @@ func TestUndeploySkipsIgnoredComponents(t *testing.T) {
 		})
 	}
 }
+
+func TestChainKeepsDeclaredPositionsPastIgnoredComponents(t *testing.T) {
+	for _, tt := range []struct {
+		name, ref string
+		wantErr   bool
+	}{
+		{"active target after ignored component", "components.1.configuration.spec.port", false},
+		{"ignored target", "components.0.configuration.spec.port", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			a, b, c := chainComponent("a"), chainComponent("b"), chainComponent("c")
+			a["status"] = "ignored"
+			a["configuration"] = map[string]any{"bad": "$(#ref.components.9.displayName)"}
+			b["configuration"] = map[string]any{"spec": map[string]any{"port": 222}}
+			c["configuration"] = map[string]any{"spec": map[string]any{"port": 333, "targetPort": "$(#ref." + tt.ref + ")"}}
+			design, reported := runChain(t, act, a, b, c)
+			if tt.wantErr {
+				if act.terminated == nil || !strings.Contains(act.terminated.Error(), tt.ref) || len(act.order()) != 0 {
+					t.Fatalf("dispatched %v with error %v, want an unresolved reference to %s", act.order(), act.terminated, tt.ref)
+				}
+				return
+			}
+			if act.terminated != nil || len(reported) != 2 || len(design.Components) != 2 {
+				t.Fatalf("dispatched %v with error %v, want b and c", act.order(), act.terminated)
+			}
+			spec, _ := design.Components[1].Configuration["spec"].(map[string]any)
+			if got := spec["targetPort"]; got != "222" {
+				t.Errorf("targetPort = %v, want b's port 222", got)
+			}
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -185,6 +186,10 @@ func trackTime(logger logger.Handler, start time.Time, name string) {
 
 // ConvertFileToDesign returns the design file, the type of file that was identified during conversion, and any error
 func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler) (pattern.PatternFile, core.IaCFileTypes, error) {
+	return convertFileToDesign(context.Background(), fileToImport, registry, logger)
+}
+
+func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler) (pattern.PatternFile, core.IaCFileTypes, error) {
 
 	defer trackTime(logger, time.Now(), "ConvertFileToDesign")
 
@@ -246,7 +251,7 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 
 	if ch, ok := identifiedFile.ParsedFile.(*chart.Chart); ok && (err == nil || manifest == "") {
 		now = time.Now()
-		disabled := disabledHelmComponents(ch, manifest, registry, logger)
+		disabled := disabledHelmComponents(ctx, ch, manifest, registry, logger)
 		trackTime(logger, now, "FindDisabledHelmResources")
 
 		// A chart can have every resource disabled and still be worth importing.
@@ -379,7 +384,7 @@ func (h *Handler) DesignFileImportHandler(
 
 	fileToImport := variant.File
 
-	design, sourceFileType, err := ConvertFileToDesign(fileToImport, h.registryManager, h.log)
+	design, sourceFileType, err := convertFileToDesign(r.Context(), fileToImport, h.registryManager, h.log)
 
 	if err != nil {
 		// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped

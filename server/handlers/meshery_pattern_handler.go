@@ -495,7 +495,7 @@ func (h *Handler) VerifyAndConvertToDesign(
 		// This function requires a valid file extension in the filename to work.
 		// Note: Assuming MesheryPattern is already sanitized and identified, we are again going through
 		// sanitization and identification (which is a redundant step but it's a one off)
-		design, _, err := ConvertFileToDesign(fileToImport, h.registryManager, h.log)
+		design, _, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log)
 		if err != nil {
 			// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
 			// errors depending on which import-pipeline stage failed. Wrap
