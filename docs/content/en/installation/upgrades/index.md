@@ -289,6 +289,21 @@ and Broker as connected under **Settings → Environment**.
 
 ## Rolling back
 
+Did you install Istio in between the two releases? Have a look at the
+ClusterRole you had before you installed Istio. Can you find
+`networking.istio.io` in there? That's the role you'll get back, even if
+you've since used Meshery to deploy a VirtualService.
+
+```text
+helm history meshery -n meshery
+helm get manifest meshery -n meshery --revision <target-revision>
+```
+
+You can give the Server permission to delete the VirtualService ahead of time
+with a Role and a RoleBinding in the same namespace. If you've gone ahead with
+the rollback and you're getting a 403, you can still do a `helm upgrade` to
+the very version you just rolled back to.
+
 ```bash
 helm rollback meshery --namespace meshery    # Kubernetes deployments
 ```
