@@ -201,10 +201,13 @@ func initConfig() {
 	utils.SetKubeConfig()
 	// Allow user to override config file with use of --config global flag
 	if cfgFile != utils.DefaultConfigPath {
-		// Use config file from the flag. It must exist: without it every
+		// Use config file from the flag. It must be a file: otherwise every
 		// command would run with an empty config and fail misleadingly.
-		if _, err := os.Stat(cfgFile); err != nil {
-			utils.Log.Fatal(utils.ErrReadConfigFile(err))
+		// Commands that need no config, such as help and completion, still run.
+		if !configFreeCommand(os.Args[1:]) {
+			if err := checkConfigFile(cfgFile); err != nil {
+				utils.Log.Fatal(err)
+			}
 		}
 		viper.SetConfigFile(cfgFile)
 		// Otherwise, use the default `config.yaml` config file
@@ -257,6 +260,32 @@ func initConfig() {
 	} else {
 		utils.Log.Debug("Using config file:", viper.ConfigFileUsed())
 	}
+}
+
+// checkConfigFile returns an error unless path names an existing file.
+func checkConfigFile(path string) error {
+	stat, err := os.Stat(path)
+	if err != nil {
+		return utils.ErrReadConfigFile(err)
+	}
+	if stat.IsDir() {
+		return utils.ErrReadConfigFile(fmt.Errorf("%s is a directory", path))
+	}
+	return nil
+}
+
+// configFreeCommand reports whether args select a command that does not
+// read the meshconfig.
+func configFreeCommand(args []string) bool {
+	cmd, _, err := RootCmd.Find(args)
+	if err != nil {
+		return false
+	}
+	switch cmd.Name() {
+	case "help", "completion", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+		return true
+	}
+	return false
 }
 
 // Cobra parses flags before running OnInitialize. Look up the selected
