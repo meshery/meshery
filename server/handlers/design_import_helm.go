@@ -9,7 +9,7 @@ import (
 	"io"
 	"iter"
 	"maps"
-	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +24,7 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
+	"k8s.io/apimachinery/pkg/runtime"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 )
 
@@ -101,8 +102,9 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 		parsed[doc] = id
 	}
 
-	// Ignore content that changes even with identical inputs, e.g. a random password.
-	rerendered, err := renderHelmChart(ctx, raw, nil)
+	// Compare with the same generated text on both sides. A change in
+	// the rest of the same field, such as an image tag, still matters.
+	rerendered, err := renderHelmChart(ctx, raw, nil, true)
 	if err != nil {
 		return "", err
 	}
@@ -110,6 +112,10 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 	if err != nil {
 		return "", err
 	}
+	if len(again) != len(enabled) || !containsHelmResources(again, enabled, false) {
+		return "", nil
+	}
+	varies := !maps.Equal(enabled, again)
 	found := map[helmResourceID]bool{}
 	var disabled []string
 	for ok {
@@ -119,30 +125,46 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 
 		// Run at most two renders at a time. Read them in values order so
 		// the same component wins if two switches enable it.
-		var batch [2]string
+		var batch [2]struct {
+			override map[string]any
+			manifest string
+		}
 		var wg sync.WaitGroup
 		for i := range batch {
 			if !ok {
 				break
 			}
-			setting := override
+			batch[i].override = override
 			wg.Go(func() {
 				// A chart can reject a setting without invalidating the rest.
-				batch[i], _ = renderHelmChart(ctx, raw, setting)
+				batch[i].manifest, _ = renderHelmChart(ctx, raw, batch[i].override, false)
 			})
 			override, ok = next()
 		}
 		wg.Wait()
-		for _, rendered := range batch {
-			if rendered == "" {
+		for _, candidate := range batch {
+			if candidate.manifest == "" {
 				continue
 			}
-			docs, order, err := splitHelmManifest(ctx, rendered, parsed, budget)
+			docs, order, err := splitHelmManifest(ctx, candidate.manifest, parsed, budget)
 			if err != nil {
 				return "", err
 			}
-			if !keepsHelmResources(docs, enabled, again) {
+			if len(docs) <= len(enabled) || !containsHelmResources(docs, enabled, !varies) {
 				continue
+			}
+			if varies {
+				text, err := renderHelmChart(ctx, raw, candidate.override, true)
+				if err != nil {
+					continue
+				}
+				comparison, _, err := splitHelmManifest(ctx, text, parsed, budget)
+				if err != nil {
+					return "", err
+				}
+				if !containsHelmResources(comparison, again, true) {
+					continue
+				}
 			}
 			for _, id := range order {
 				// Do not save disabled Secrets or pass a nested List to the
@@ -163,73 +185,41 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 	return strings.Join(disabled, "\n---\n"), nil
 }
 
-func keepsHelmResources(docs, enabled, again map[helmResourceID]string) bool {
-	for id, want := range enabled {
-		got, ok := docs[id]
-		if !ok {
-			return false
-		}
-		if got == want {
-			continue
-		}
-		other, ok := again[id]
-		if !ok || other == want {
-			return false
-		}
-		var a, b, candidate any
-		if yaml.Unmarshal([]byte(want), &a) != nil || yaml.Unmarshal([]byte(other), &b) != nil ||
-			yaml.Unmarshal([]byte(got), &candidate) != nil || !sameStableFields(a, b, candidate) {
+func containsHelmResources(docs, want map[helmResourceID]string, compareContent bool) bool {
+	for id, expected := range want {
+		if got, ok := docs[id]; !ok || (compareContent && got != expected) {
 			return false
 		}
 	}
 	return true
 }
 
-// A random value in one field must not hide a change to another field.
-func sameStableFields(a, b, candidate any) bool {
-	if reflect.DeepEqual(a, candidate) {
-		return true
+// Fix the output of direct randAlphaNum calls on a throwaway chart. The
+// resources saved in the design always come from the unmodified templates.
+var randomHelmText = regexp.MustCompile(`(\{\{-?\s*\(?\s*)randAlphaNum\s+([0-9]{1,4})(\s*\)?\s*(?:\||-?\}\}))`)
+
+func fixHelmComparisonValues(ch *chart.Chart) {
+	for _, t := range ch.Templates {
+		if bytes.Contains(t.Data, []byte("randAlphaNum")) {
+			t.Data = randomHelmText.ReplaceAll(t.Data, []byte(`${1}repeat ${2} "x"${3}`))
+		}
 	}
-	switch x := a.(type) {
-	case map[string]any:
-		y, ok := b.(map[string]any)
-		z, match := candidate.(map[string]any)
-		if !ok || !match || len(x) != len(y) || len(x) != len(z) {
-			return false
-		}
-		for k, v := range x {
-			other, present := y[k]
-			got, exists := z[k]
-			if !present || !exists || !sameStableFields(v, other, got) {
-				return false
-			}
-		}
-	case []any:
-		y, ok := b.([]any)
-		z, match := candidate.([]any)
-		if !ok || !match || len(x) != len(y) || len(x) != len(z) {
-			return false
-		}
-		for i, v := range x {
-			if !sameStableFields(v, y[i], z[i]) {
-				return false
-			}
-		}
-	case string, bool, int, uint64, int64, float64:
-		return reflect.TypeOf(a) == reflect.TypeOf(b) && reflect.TypeOf(a) == reflect.TypeOf(candidate) && a != b
-	default:
-		return false
+	for _, child := range ch.Dependencies() {
+		fixHelmComparisonValues(child)
 	}
-	return true
 }
 
-func renderHelmChart(ctx context.Context, raw []*loader.BufferedFile, override map[string]any) (string, error) {
+func renderHelmChart(ctx context.Context, raw []*loader.BufferedFile, override map[string]any, compare bool) (string, error) {
 	return runHelmRender(ctx, optionalHelmRenders, func() (string, error) {
 		chart, err := loader.LoadFiles(raw)
 		if err != nil {
 			return "", err
 		}
-		chart.Values = chartutil.MergeTables(override, chart.Values)
+		if compare {
+			fixHelmComparisonValues(chart)
+		}
+		// MergeTables modifies its first argument. An override may be rendered twice.
+		chart.Values = chartutil.MergeTables(runtime.DeepCopyJSON(override), chart.Values)
 		return files.ConvertHelmChartToKubernetesManifest(files.IdentifiedFile{Type: core.HelmChart, ParsedFile: chart})
 	})
 }

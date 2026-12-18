@@ -149,6 +149,11 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 			want: apiOnly,
 		},
 		{
+			name:   "a setting that changes the image tag before a random suffix",
+			values: workerOff, template: deploymentTemplate("api", "api:{{ .Values.worker.enabled }}-{{ randAlphaNum 20 }}") + workerIfEnabled,
+			want: apiOnly,
+		},
+		{
 			name:   "a disabled Secret",
 			values: workerOff, template: api + "{{- if .Values.worker.enabled }}\n" + worker + secretTemplate("worker-token") + "{{- end }}\n",
 			want: both,
