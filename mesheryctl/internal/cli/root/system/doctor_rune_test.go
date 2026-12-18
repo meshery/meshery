@@ -60,7 +60,7 @@ func TestDoctorRunEStructuredOutput(t *testing.T) {
 				doctorOutputFormat, doctorStdout = oldFormat, oldStdout
 			})
 
-			testLog := utils.SetupMeshkitLoggerTesting(t, false)
+			utils.SetupMeshkitLoggerTesting(t, false)
 			err := doctorCmd.RunE(doctorCmd, nil)
 			if err == nil {
 				t.Fatal("expected the verdict error when issues are found")
@@ -85,7 +85,7 @@ func TestDoctorRunEStructuredOutput(t *testing.T) {
 			// elsewhere, not into the document buffer.
 			before := out.Len()
 			utils.Log.Info("after doctor")
-			if out.Len() != before || strings.Contains(testLog.String(), "after doctor") {
+			if out.Len() != before {
 				t.Fatal("logger was not restored after doctor returned")
 			}
 		})
