@@ -81,6 +81,28 @@ func AssignClientSetToContext(machinectx *MachineCtx, eventBuilder *events.Event
 	return nil
 }
 
+// clusterMoved reports whether a context refresh constitutes a cluster move.
+// A move occurs when the Server URL changes or when the server ID changes to
+// a different non-nil, non-uuid.Nil value. prev and next are the old and new
+// contexts; known is the last non-nil server ID we applied (which may differ
+// from prev.KubernetesServerID if prev was loaded without an ID).
+func clusterMoved(prev, next models.K8sContext, known *core.Uuid) bool {
+	if prev.Server != next.Server {
+		return true
+	}
+	old := prev.KubernetesServerID
+	if old == nil {
+		old = known
+	}
+	if old == nil || next.KubernetesServerID == nil {
+		return false
+	}
+	if *old == uuid.Nil || *next.KubernetesServerID == uuid.Nil {
+		return false
+	}
+	return *old != *next.KubernetesServerID
+}
+
 // RefreshK8sContext replaces the stored context when the newly loaded one
 // carries different connection material (server or credentials) and rebuilds
 // the clientset from it, so a credential update is picked up by the next
@@ -117,7 +139,12 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 			prev := m.K8sContext
 			m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID
 			m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
-			m.updateServerIDLocked(context.Background(), prev, newCtx.KubernetesServerID)
+			if clusterMoved(prev, m.K8sContext, m.knownServerID) {
+				m.stopMeshSyncHandler(m.K8sContext.ID)
+			}
+			if newCtx.KubernetesServerID != nil && *newCtx.KubernetesServerID != uuid.Nil {
+				m.knownServerID = newCtx.KubernetesServerID
+			}
 			return true, nil
 		}
 	}
@@ -132,50 +159,24 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 	m.setupLock.Lock()
 	defer m.setupLock.Unlock()
 	prev := m.K8sContext
-	// Release the claim on cluster keys the refreshed context no longer reaches.
 	m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, newCtx)
-	// Stop the MeshSync data handler if the connection moves to a different cluster
-	if prev.Server != newCtx.Server {
-		if m.lastKnownServerID == nil && prev.KubernetesServerID != nil {
-			m.lastKnownServerID = prev.KubernetesServerID
-		}
-		// Server URL changed: definitely a different cluster
-		m.stopMeshSyncHandler(context.Background(), m.K8sContext.ID)
-		if newCtx.KubernetesServerID != nil {
-			m.lastKnownServerID = newCtx.KubernetesServerID
-		}
-	} else {
-		m.updateServerIDLocked(context.Background(), prev, newCtx.KubernetesServerID)
+	if clusterMoved(prev, newCtx, m.knownServerID) {
+		m.stopMeshSyncHandler(m.K8sContext.ID)
 	}
 	m.K8sContext = newCtx
 	m.clientset = handler
+	if newCtx.KubernetesServerID != nil && *newCtx.KubernetesServerID != uuid.Nil {
+		m.knownServerID = newCtx.KubernetesServerID
+	}
 	return true, nil
 }
 
-// updateServerIDLocked seeds lastKnownServerID from prev when unset, then
-// updates it from nextID and stops the MeshSync data handler if the cluster
-// identity changed. Callers must hold setupLock.
-func (m *MachineCtx) updateServerIDLocked(ctx context.Context, prev models.K8sContext, nextID *core.Uuid) {
-	if m.lastKnownServerID == nil && prev.KubernetesServerID != nil {
-		m.lastKnownServerID = prev.KubernetesServerID
-	}
-	if nextID == nil {
-		return
-	}
-	if m.lastKnownServerID == nil {
-		m.lastKnownServerID = nextID
-	} else if *m.lastKnownServerID != *nextID {
-		m.stopMeshSyncHandler(ctx, m.K8sContext.ID)
-		m.lastKnownServerID = nextID
-	}
-}
-
 // stopMeshSyncHandler stops the MeshSync data handler, using the test hook if set.
-func (m *MachineCtx) stopMeshSyncHandler(ctx context.Context, connectionID string) {
+func (m *MachineCtx) stopMeshSyncHandler(connectionID string) {
 	if m.stopMeshSyncFn != nil {
-		m.stopMeshSyncFn(ctx, connectionID)
+		m.stopMeshSyncFn(context.Background(), connectionID)
 	} else if m.MesheryCtrlsHelper != nil {
-		m.MesheryCtrlsHelper.RemoveMeshSyncDataHandler(ctx, connectionID)
+		m.MesheryCtrlsHelper.RemoveMeshSyncDataHandler(context.Background(), connectionID)
 	}
 }
 
