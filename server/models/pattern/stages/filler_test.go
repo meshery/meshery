@@ -3,6 +3,8 @@ package stages
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"testing"
 
@@ -232,7 +234,7 @@ func TestFiller_StageEndToEnd(t *testing.T) {
 	}
 
 	var stageErr error
-	Filler(true)(data, nil, func(d *Data, err error) {
+	Filler()(data, nil, func(d *Data, err error) {
 		stageErr = err
 	})
 
@@ -523,5 +525,56 @@ func TestFill_NamespaceValueContainingReferenceIsResolvedAgainByConfiguration(t 
 	dependsOn, ok := c.Metadata.AdditionalProperties["dependsOn"].([]string)
 	if !ok || len(dependsOn) != 1 || dependsOn[0] != "$(#ref.region)-x" {
 		t.Errorf("expected dependsOn ['$(#ref.region)-x'], got %v", c.Metadata.AdditionalProperties["dependsOn"])
+	}
+}
+
+// The Filler stage flattens the whole design to resolve references, and that
+// map carries every configuration value of it. It must never reach stdout:
+// Secret data would otherwise land in the server's logs on every deploy.
+func TestFillerDoesNotWriteTheDesignToStdout(t *testing.T) {
+	const secretValue = "filler-test-secret-value"
+
+	var p pattern.PatternFile
+	rawDesign := `{
+		"name": "filler-stdout-test",
+		"components": [
+			{
+				"displayName": "db-credentials",
+				"component": {"kind": "Secret", "version": "v1"},
+				"configuration": {"stringData": {"password": "` + secretValue + `"}}
+			}
+		]
+	}`
+	if err := json.Unmarshal([]byte(rawDesign), &p); err != nil {
+		t.Fatalf("failed to unmarshal test design: %v", err)
+	}
+
+	stdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("failed to create a pipe: %v", err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = stdout }()
+
+	var stageErr error
+	Filler()(&Data{Pattern: &p}, nil, func(_ *Data, err error) {
+		stageErr = err
+	})
+
+	os.Stdout = stdout
+	if err := w.Close(); err != nil {
+		t.Fatalf("failed to close the pipe: %v", err)
+	}
+	written, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("failed to read what the stage wrote: %v", err)
+	}
+
+	if stageErr != nil {
+		t.Fatalf("Filler stage returned error: %v", stageErr)
+	}
+	if strings.Contains(string(written), secretValue) {
+		t.Errorf("the Filler stage wrote a configuration value to stdout: %q", written)
 	}
 }

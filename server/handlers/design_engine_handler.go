@@ -18,7 +18,6 @@ import (
 	"github.com/meshery/meshery/server/models"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/patterns"
-	"github.com/spf13/viper"
 
 	"github.com/meshery/meshery/server/models/pattern/patterns/k8s"
 	"github.com/meshery/meshery/server/models/pattern/planner"
@@ -163,7 +162,6 @@ func (h *Handler) PatternFileHandler(
 		DryRun:                 isDryRun,
 		SkipCRDAndOperator:     skipCRDAndOperator,
 		UpgradeExistingRelease: upgradeExistingRelease,
-		SkipPrintLogs:          viper.GetBool("DEBUG"),
 		Registry:               h.registryManager,
 		EventBroadcaster:       h.config.EventBroadcaster,
 		Log:                    h.log,
@@ -264,7 +262,7 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			// Add(stages.Import(sip, sap)).
 			Add(stages.Format()).
 			// Add(stages.ServiceIdentifierAndMutator(sip, sap)).
-			Add(stages.Filler(opts.SkipPrintLogs)).
+			Add(stages.Filler()).
 			// Calling this stage `The Validation stage` is a bit deceiving considering
 			// that the validation stage also formats the `data` (chain function parameter) that the
 			// subsequent stages depend on.
@@ -361,8 +359,11 @@ func (sap *serviceActionProvider) Log(msg string) {
 		sap.log.Info(msg)
 	}
 }
+
+// Terminate records the error that aborted the chain and logs it, unless the
+// caller asked for a quiet run.
 func (sap *serviceActionProvider) Terminate(err error) {
-	if !sap.skipPrintLogs {
+	if !sap.skipPrintLogs && sap.log != nil {
 		sap.log.Error(err)
 	}
 	sap.err = err
