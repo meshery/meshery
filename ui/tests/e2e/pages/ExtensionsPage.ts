@@ -38,7 +38,7 @@ export class ExtensionsPage {
     this.designEmbedLearnMoreBtn = page.getByTestId('design-embed-learn-more-btn');
 
     this.catalogSectionHeading = page.getByTestId('catalog-section-heading');
-    this.catalogToggleSwitch = page.getByTestId('catalog-toggle-switch');
+    this.catalogToggleSwitch = this.catalogSectionHeading.locator('..').getByRole('switch');
     this.catalogLink = page.getByTestId('catalog-link');
 
     this.adapterDocsIstioLink = page.getByTestId('adapter-docs-istio');
@@ -48,6 +48,24 @@ export class ExtensionsPage {
     const dashboardPage = new DashboardPage(this.page);
     await dashboardPage.navigateToDashboard();
     await dashboardPage.navigateToExtensions();
+    await this.page.waitForURL(/\/extensions/);
+    await expect(
+      this.performanceHeading
+        .or(this.dockerExtensionHeading)
+        .or(this.catalogSectionHeading)
+        .first(),
+    ).toBeVisible();
+  }
+
+  async hasNavigatorExtensionsCapability(): Promise<boolean> {
+    const response = await this.page.request.get('/api/provider/capabilities');
+    expect(response.ok()).toBeTruthy();
+    const capabilities = await response.json();
+    const navigatorExtensions = capabilities?.extensions?.navigator;
+    return (
+      Array.isArray(navigatorExtensions) &&
+      navigatorExtensions.some((item: { show?: boolean } | null | undefined) => Boolean(item?.show))
+    );
   }
 
   async hasExtensionNavigation(): Promise<boolean> {
@@ -83,7 +101,14 @@ export class ExtensionsPage {
   }
 
   async toggleCatalog(): Promise<void> {
+    const wasChecked = await this.catalogToggleSwitch.isChecked();
+    const prefUpdate = this.page.waitForResponse(
+      (res) => res.url().includes('/api/user/prefs') && res.request().method() === 'POST',
+    );
     await this.catalogToggleSwitch.click();
+    const response = await prefUpdate;
+    expect(response.ok()).toBeTruthy();
+    await expect(this.catalogToggleSwitch).toBeChecked({ checked: !wasChecked });
   }
 
   async verifyExtensionNavItemsUseTopLevelLayout(): Promise<void> {

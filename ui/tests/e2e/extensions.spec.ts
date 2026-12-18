@@ -32,8 +32,8 @@ test.describe('Extensions Section Tests', () => {
 
   test('Verify extension nav items use top-level layout', async () => {
     test.skip(
-      !(await extensionsPage.hasExtensionNavigation()),
-      'Navigator extensions are not rendered for this provider in CI.',
+      !(await extensionsPage.hasNavigatorExtensionsCapability()),
+      'Navigator extensions are not configured for this provider.',
     );
     await extensionsPage.verifyExtensionNavItemsUseTopLevelLayout();
   });
@@ -71,13 +71,16 @@ test.describe('Extensions Section Tests', () => {
   });
 
   test('Verify Meshery Catalog Section Details', async () => {
-    test.skip(
-      !(await extensionsPage.hasCatalogSection()),
-      'Meshery Catalog section is not rendered for this provider in CI.',
-    );
     await expect(extensionsPage.catalogSectionHeading).toBeVisible();
-    await extensionsPage.toggleCatalog();
-    await extensionsPage.verifyNewTab(extensionsPage.catalogLink, URLS.MESHERY.CATALOG);
+    const initialChecked = await extensionsPage.catalogToggleSwitch.isChecked();
+    try {
+      await extensionsPage.toggleCatalog();
+      await extensionsPage.verifyNewTab(extensionsPage.catalogLink, URLS.MESHERY.CATALOG);
+    } finally {
+      if ((await extensionsPage.catalogToggleSwitch.isChecked()) !== initialChecked) {
+        await extensionsPage.toggleCatalog();
+      }
+    }
   });
 
   test('Verify Meshery Adapter for Istio Section', async () => {
