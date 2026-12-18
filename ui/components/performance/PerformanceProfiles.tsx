@@ -31,6 +31,7 @@ import { iconMedium } from '../../css/icons.styles';
 import {
   useDeletePerformanceProfileMutation,
   useGetPerformanceProfilesQuery,
+  useGetPerformanceProfileByIdQuery,
 } from '@/rtk-query/performance-profile';
 import { useNotification } from '@/utils/hooks/useNotification';
 import { formatApiError } from '@/utils/helpers/meshkitError';
@@ -101,6 +102,9 @@ function PerformanceProfile() {
       skip: !canViewPerformanceProfiles,
     },
   );
+  const { currentData: selectedProfileDetails, isFetching: isFetchingProfileDetails } =
+    useGetPerformanceProfileByIdQuery({ id: profileForModal?.id }, { skip: !profileForModal?.id });
+
   useEffect(() => {
     dispatch(updateProgressAction({ showProgress: isFetchingProfiles }));
   }, [dispatch, isFetchingProfiles]);
@@ -593,27 +597,29 @@ function PerformanceProfile() {
           closeModal={() => setProfileForModal(undefined)}
           maxWidth="md"
         >
-          <MesheryPerformanceComponent
-            key={profileForModal?.id}
-            loadAsPerformanceProfile
-            performanceProfileID={profileForModal?.id}
-            profileName={profileForModal?.name}
-            meshName={profileForModal?.serviceMesh}
-            url={profileForModal?.endpoints?.[0]}
-            endpoints={profileForModal?.endpoints}
-            schedule={profileForModal?.schedule}
-            qps={profileForModal?.qps}
-            loadGenerator={profileForModal?.loadGenerators?.[0]}
-            t={profileForModal?.duration}
-            c={profileForModal?.concurrentRequest}
-            reqBody={profileForModal?.requestBody}
-            headers={profileForModal?.requestHeaders}
-            cookies={profileForModal?.requestCookies}
-            contentType={profileForModal?.contentType}
-            runTestOnMount={!!profileForModal?.runTest}
-            metadata={profileForModal?.metadata}
-            closeModal={() => setProfileForModal(undefined)}
-          />
+          {!isFetchingProfileDetails && selectedProfileDetails && (
+            <MesheryPerformanceComponent
+              key={selectedProfileDetails.id}
+              loadAsPerformanceProfile
+              performanceProfileID={selectedProfileDetails.id}
+              profileName={selectedProfileDetails.name}
+              meshName={selectedProfileDetails.serviceMesh}
+              url={selectedProfileDetails.endpoints?.[0]}
+              endpoints={selectedProfileDetails.endpoints}
+              schedule={selectedProfileDetails.schedule}
+              qps={selectedProfileDetails.qps}
+              loadGenerator={selectedProfileDetails.loadGenerators?.[0]}
+              t={selectedProfileDetails.duration}
+              c={selectedProfileDetails.concurrentRequest}
+              reqBody={selectedProfileDetails.requestBody}
+              headers={selectedProfileDetails.requestHeaders}
+              cookies={selectedProfileDetails.requestCookies}
+              contentType={selectedProfileDetails.contentType}
+              runTestOnMount={!!profileForModal?.runTest}
+              metadata={selectedProfileDetails.metadata}
+              closeModal={() => setProfileForModal(undefined)}
+            />
+          )}
         </Modal>
       </div>
 
