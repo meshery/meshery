@@ -915,6 +915,105 @@ func TestReplaceSeededPatterns_PreservesCatalogDesignIDs(t *testing.T) {
 	}
 }
 
+func TestReplaceSeededPatterns_DuplicateSeededNameKeepsDistinctIDs(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+
+	preservedID := uuid.Must(uuid.NewV4())
+	if err := mpp.ReplaceSeededPatterns([]*MesheryPattern{{
+		ID:          &preservedID,
+		Name:        "catalog-demo",
+		PatternFile: persisterTestDesign,
+		Visibility:  Published,
+	}}); err != nil {
+		t.Fatalf("initial seed: %v", err)
+	}
+
+	seeded := make([]*MesheryPattern, 0, 2)
+	for range 2 {
+		id := uuid.Must(uuid.NewV4())
+		seeded = append(seeded, &MesheryPattern{
+			ID:          &id,
+			Name:        "catalog-demo",
+			PatternFile: persisterTestDesign,
+			Visibility:  Published,
+		})
+	}
+	if err := mpp.ReplaceSeededPatterns(seeded); err != nil {
+		t.Fatalf("reseed duplicate catalog names: %v", err)
+	}
+
+	var stored []MesheryPattern
+	if err := db.Where("visibility = ?", Published).Find(&stored).Error; err != nil {
+		t.Fatalf("load reseeded designs: %v", err)
+	}
+	if len(stored) != 2 {
+		t.Fatalf("rows = %d, want 2 duplicate-named catalog designs kept separate", len(stored))
+	}
+	seen := make(map[uuid.UUID]bool, len(stored))
+	for _, pattern := range stored {
+		if pattern.ID == nil {
+			t.Fatalf("stored design has nil id")
+		}
+		if seen[*pattern.ID] {
+			t.Fatalf("duplicate catalog designs share id %s", *pattern.ID)
+		}
+		seen[*pattern.ID] = true
+	}
+	if !seen[preservedID] {
+		t.Errorf("stored ids = %v, want preserved id %s retained once", seen, preservedID)
+	}
+}
+
+func TestReplaceSeededPatterns_DuplicatePublishedNamesPreserveEveryID(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+
+	wantIDs := []uuid.UUID{uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())}
+	for _, id := range wantIDs {
+		if err := db.Create(&MesheryPattern{
+			ID:          &id,
+			Name:        "catalog-demo",
+			PatternFile: persisterTestDesign,
+			Visibility:  Published,
+		}).Error; err != nil {
+			t.Fatalf("store duplicate published design: %v", err)
+		}
+	}
+
+	seeded := make([]*MesheryPattern, 0, 2)
+	for range 2 {
+		id := uuid.Must(uuid.NewV4())
+		seeded = append(seeded, &MesheryPattern{
+			ID:          &id,
+			Name:        "catalog-demo",
+			PatternFile: persisterTestDesign,
+			Visibility:  Published,
+		})
+	}
+	if err := mpp.ReplaceSeededPatterns(seeded); err != nil {
+		t.Fatalf("reseed duplicate catalog names: %v", err)
+	}
+
+	var stored []MesheryPattern
+	if err := db.Where("visibility = ?", Published).Find(&stored).Error; err != nil {
+		t.Fatalf("load reseeded designs: %v", err)
+	}
+	if len(stored) != 2 {
+		t.Fatalf("rows = %d, want 2", len(stored))
+	}
+	seen := make(map[uuid.UUID]bool, len(stored))
+	for _, pattern := range stored {
+		if pattern.ID == nil {
+			t.Fatalf("stored design has nil id")
+		}
+		seen[*pattern.ID] = true
+	}
+	for _, want := range wantIDs {
+		if !seen[want] {
+			t.Errorf("stored ids = %v, want preserved id %s", seen, want)
+		}
+	}
+}
+
 func TestSaveMesheryPattern_DatabaseErrorIsMeshKitError(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 	id, _ := seedImportedPattern(t, db)

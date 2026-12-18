@@ -569,14 +569,14 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 		if err := tx.Where("visibility = ?", Published).Find(&existing).Error; err != nil {
 			return err
 		}
-		existingIDs := make(map[string]uuid.UUID, len(existing))
+		existingIDs := make(map[string][]uuid.UUID, len(existing))
+		reservedIDs := make(map[uuid.UUID]struct{}, len(existing))
 		for _, pattern := range existing {
 			if pattern.ID == nil || *pattern.ID == uuid.Nil {
 				continue
 			}
-			if _, exists := existingIDs[pattern.Name]; !exists {
-				existingIDs[pattern.Name] = *pattern.ID
-			}
+			existingIDs[pattern.Name] = append(existingIDs[pattern.Name], *pattern.ID)
+			reservedIDs[*pattern.ID] = struct{}{}
 		}
 
 		if err := tx.Where("visibility = ?", Published).
@@ -587,15 +587,27 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 		txPersister := &MesheryPatternPersister{
 			DB: &database.Handler{DB: tx, Mutex: &sync.Mutex{}},
 		}
+		usedIDs := make(map[uuid.UUID]struct{}, len(seeded))
 		for _, pattern := range seeded {
 			if pattern == nil {
 				continue
 			}
-			if id, ok := existingIDs[pattern.Name]; ok {
+			if ids := existingIDs[pattern.Name]; len(ids) > 0 {
+				id := ids[0]
+				existingIDs[pattern.Name] = ids[1:]
 				pattern.ID = &id
+			} else if pattern.ID == nil || *pattern.ID == uuid.Nil {
+				pattern.ID = nil
+			} else if _, ok := reservedIDs[*pattern.ID]; ok {
+				pattern.ID = nil
+			} else if _, ok := usedIDs[*pattern.ID]; ok {
+				pattern.ID = nil
 			}
 			if _, err := txPersister.SaveMesheryPattern(pattern); err != nil {
 				return err
+			}
+			if pattern.ID != nil {
+				usedIDs[*pattern.ID] = struct{}{}
 			}
 		}
 		return nil
