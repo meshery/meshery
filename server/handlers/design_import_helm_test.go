@@ -491,6 +491,27 @@ func TestUnregisteredHelmDefault(t *testing.T) {
 	assert.ErrorContains(t, err, "ShopWorker")
 }
 
+func TestLegacyHelmChartWithoutDefaultResources(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	for name, template := range map[string]string{
+		"worker disabled": "{{ if .Values.worker.enabled }}\n" + deploymentTemplate("worker", "worker:1") + "{{ end }}\n",
+		"empty list":      "apiVersion: v1\nkind: List\nitems: []\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := FileToImport{FileName: "shop.tgz", Data: packageHelmChart(t, map[string]string{
+				"Chart.yaml":          "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+				"values.yaml":         "worker:\n  enabled: false\n",
+				"templates/shop.yaml": template,
+			})}
+			design, _, err := convertFileToDesign(t.Context(), file, rm, nil, helmDefaultsOnly)
+			require.NoError(t, err)
+			assert.NotEmpty(t, design.SchemaVersion)
+			assert.Equal(t, "shop", design.Name)
+			assert.Empty(t, design.Components)
+		})
+	}
+}
+
 func TestIncompleteHelmDiscovery(t *testing.T) {
 	rm, _ := newTestRegistryDB(t)
 	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
