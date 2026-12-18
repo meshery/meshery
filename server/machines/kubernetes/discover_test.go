@@ -23,14 +23,18 @@ import (
 type mockProviderForDiscoverTest struct {
 	models.Provider
 	savedContext models.K8sContext
+	connectionID core.Uuid
 }
 
 func (m *mockProviderForDiscoverTest) SaveK8sContext(token string, k8sContext models.K8sContext, metadata map[string]any) (connections.Connection, error) {
 	m.savedContext = k8sContext
-	return connections.Connection{ID: core.Uuid(uuid.Must(uuid.NewV4()))}, nil
+	if m.connectionID == uuid.Nil {
+		m.connectionID = core.Uuid(uuid.Must(uuid.NewV4()))
+	}
+	return connections.Connection{ID: m.connectionID}, nil
 }
 
-func TestDiscoverAction_PropagatesServerIDAndVersionToMachineCtx(t *testing.T) {
+func TestDiscoverAction_PropagatesServerIDVersionAndConnectionIDToMachineCtx(t *testing.T) {
 	clusterUID := "30e099e0-ef31-477a-9f2d-754ee9b1d41a"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -61,11 +65,15 @@ func TestDiscoverAction_PropagatesServerIDAndVersionToMachineCtx(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mockProv := &mockProviderForDiscoverTest{}
+	mockProv := &mockProviderForDiscoverTest{
+		connectionID: core.Uuid(uuid.Must(uuid.NewV4())),
+	}
+	staleConnectionID := uuid.Must(uuid.NewV4()).String()
 	machineCtx := &MachineCtx{
 		K8sContext: models.K8sContext{
-			Name:   "test-ctx",
-			Server: server.URL,
+			Name:         "test-ctx",
+			Server:       server.URL,
+			ConnectionID: staleConnectionID,
 		},
 		clientset: &mkkube.Client{KubeClient: clientset},
 		log:       log,
@@ -93,11 +101,17 @@ func TestDiscoverAction_PropagatesServerIDAndVersionToMachineCtx(t *testing.T) {
 	if machineCtx.K8sContext.Version != "v1.30.0" {
 		t.Fatalf("expected Version v1.30.0, got %s", machineCtx.K8sContext.Version)
 	}
+	if got := machineCtx.K8sContext.ConnectionID; got != mockProv.connectionID.String() {
+		t.Fatalf("expected provider-assigned ConnectionID %s, got %s (stale %s)", mockProv.connectionID, got, staleConnectionID)
+	}
 
-	// Verify K8sContextSnapshot also reflects the updated server ID
+	// Verify K8sContextSnapshot also reflects the updated server ID and connection ID
 	snap := machineCtx.K8sContextSnapshot()
 	if snap.KubernetesServerID == nil || snap.KubernetesServerID.String() != clusterUID {
 		t.Fatalf("expected K8sContextSnapshot().KubernetesServerID to be %s, got %v", clusterUID, snap.KubernetesServerID)
+	}
+	if snap.ConnectionID != mockProv.connectionID.String() {
+		t.Fatalf("expected K8sContextSnapshot().ConnectionID to be %s, got %s", mockProv.connectionID, snap.ConnectionID)
 	}
 }
 
