@@ -71,6 +71,14 @@ func TestBuildDoctorResult(t *testing.T) {
 			wantIssues:   1,
 			wantMessages: []string{"docker unreachable"},
 		},
+		{
+			name:         "identical logged failures are both kept",
+			failures:     2,
+			logged:       "!! Meshery Operator is not running\n!! Meshery Operator is not running\n",
+			wantStatus:   "issues_found",
+			wantIssues:   2,
+			wantMessages: []string{"Meshery Operator is not running", "Meshery Operator is not running"},
+		},
 	}
 
 	for _, tt := range tests {
