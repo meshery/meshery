@@ -549,12 +549,13 @@ func sameMatchSelector(a, b *relationship.MatchSelector) bool {
 		sameStringMatrix(a.Refs, b.Refs)
 }
 
-// sameRelationshipSelectorClause checks if two selector items match across component, patch, and match clauses.
+// sameRelationshipSelectorClause checks if two selector items match across component, patch, match, and strategy matrix clauses.
 func sameRelationshipSelectorClause(a, b relationship.SelectorItem) bool {
 	return selectorItemKind(a) == selectorItemKind(b) &&
 		selectorItemID(a) == selectorItemID(b) &&
 		deepEqual(a.RelationshipDefinitionSelectorsPatch, b.RelationshipDefinitionSelectorsPatch) &&
-		sameMatchSelector(a.Match, b.Match)
+		sameMatchSelector(a.Match, b.Match) &&
+		sameStringMatrix(a.MatchStrategyMatrix, b.MatchStrategyMatrix)
 }
 
 // sameSelectorSlice checks if two slices of SelectorItem match in multiset comparison.

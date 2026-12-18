@@ -1381,3 +1381,59 @@ func TestEdgeNonBindingPolicy_NilMatchAgainstEmptyMatchDefinition(t *testing.T) 
 		t.Fatalf("expected existing Match==nil relationship to match definition with match:{}, got %d relationships", len(resp.Design.Relationships))
 	}
 }
+
+func TestRelationshipsAreSame_MatchStrategyMatrixDistinction(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	fromKind := "ConfigMap"
+	toKind := "Deployment"
+
+	makeRel := func(matrix *[][]string) *relationship.RelationshipDefinition {
+		return &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "non-binding",
+			SubType:          "mount",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{
+							{
+								ID:                  &fromID,
+								Kind:                &fromKind,
+								MatchStrategyMatrix: matrix,
+							},
+						},
+						To: []relationship.SelectorItem{
+							{
+								ID:   &toID,
+								Kind: &toKind,
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	matrixA := [][]string{{"equals"}}
+	matrixB := [][]string{{"not_in"}}
+	matrixEmpty := [][]string{}
+
+	relA := makeRel(&matrixA)
+	relB := makeRel(&matrixB)
+	if RelationshipsAreSame(relA, relB) {
+		t.Fatal("RelationshipsAreSame treated distinct MatchStrategyMatrix values as identical")
+	}
+
+	relACopy := makeRel(&[][]string{{"equals"}})
+	if !RelationshipsAreSame(relA, relACopy) {
+		t.Fatal("RelationshipsAreSame failed to match identical MatchStrategyMatrix values")
+	}
+
+	relNil := makeRel(nil)
+	relEmpty := makeRel(&matrixEmpty)
+	if !RelationshipsAreSame(relNil, relEmpty) {
+		t.Fatal("RelationshipsAreSame should treat nil and empty MatchStrategyMatrix equally")
+	}
+}
