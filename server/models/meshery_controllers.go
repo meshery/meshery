@@ -1898,9 +1898,12 @@ func (mch *MesheryControllersHelper) AttachCluster(
 // cannot move the epoch that a live handler is compared against.
 //
 // updateConfig is false when the pass could not resolve the controllers
-// configuration. The helper then keeps the configuration it already holds, so a
-// failed read of the defaults store is not mistaken for a removed filter and
-// does not restart a running embedded handler.
+// configuration (because the defaults store failed or the stored override is
+// unreadable). The helper then keeps the configuration it already holds and,
+// when a deployment mode was already set, preserves that mode instead of
+// overwriting it with the fallback mode, so an unresolved read is not mistaken
+// for a removed filter or a mode switch and does not restart a running embedded
+// handler.
 func (mch *MesheryControllersHelper) AttachClusterAtEpoch(
 	ctx context.Context,
 	ot *OperatorTracker,
