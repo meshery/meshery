@@ -438,7 +438,11 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const scanForMeshes = () => {
-    if (typeof k8sConfig === 'undefined' || !k8sConfig.clusterConfigured) {
+    if (!Array.isArray(k8sConfig) || k8sConfig.length === 0) {
+      return;
+    }
+    const k8sClusterIDs = getK8sClusterIds();
+    if (k8sClusterIDs.length === 0) {
       return;
     }
     /**
@@ -448,7 +452,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
     const ALL_MESH = {
       type: 'ALL_MESH',
-      k8sClusterIDs: getK8sClusterIds(),
+      k8sClusterIDs,
     };
 
     return fetchControlPlanes(ALL_MESH).subscribe({

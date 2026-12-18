@@ -2,6 +2,13 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+type K8sContextFixture = {
+  id: string;
+  name: string;
+  kubernetesServerId?: string;
+  connectionId?: string;
+};
+
 const {
   getUserPrefQuerySpy,
   canSpy,
@@ -19,8 +26,8 @@ const {
   USER_PREF_RESULT: { data: {}, isSuccess: true },
   REDUX_STATE: {
     ui: {
-      selectedK8sContexts: [] as string[],
-      k8sConfig: {} as { clusterConfigured?: boolean },
+      selectedK8sContexts: ['all'] as string[],
+      k8sConfig: [] as K8sContextFixture[],
     },
   },
 }));
@@ -35,10 +42,6 @@ vi.mock('@/store/slices/prefTest', () => ({ updateLoadTest: vi.fn() }));
 
 vi.mock('../../utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify: notifySpy }),
-}));
-
-vi.mock('../../utils/multi-ctx', () => ({
-  getK8sClusterIdsFromCtxId: vi.fn(() => ['cluster-1']),
 }));
 
 vi.mock('@/graphql/queries/ControlPlanesQuery', () => ({
@@ -144,8 +147,8 @@ class FakeEventSource {
 describe('MesheryPerformanceComponent permission and query skipping', () => {
   beforeEach(() => {
     canSpy.mockReturnValue(true);
-    REDUX_STATE.ui.k8sConfig = {};
-    REDUX_STATE.ui.selectedK8sContexts = [];
+    REDUX_STATE.ui.k8sConfig = [];
+    REDUX_STATE.ui.selectedK8sContexts = ['all'];
     getUserPrefQuerySpy.mockClear();
     notifySpy.mockClear();
     fetchControlPlanesSpy.mockReset();
@@ -182,6 +185,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       expect.objectContaining({ skip: false }),
     );
     expect(getMeshModels).toHaveBeenCalled();
+    expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
   });
 
   it('accumulates every success event from a run and finalizes silently when the stream ends', async () => {
@@ -437,7 +441,9 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
   });
 
   it('populates selectedMesh from control planes and meshModels from meshmodel API', async () => {
-    REDUX_STATE.ui.k8sConfig = { clusterConfigured: true };
+    REDUX_STATE.ui.k8sConfig = [
+      { id: 'ctx-1', name: 'kind-cluster', kubernetesServerId: 'srv-1', connectionId: 'conn-1' },
+    ];
     fetchControlPlanesSpy.mockReturnValueOnce({
       subscribe: ({ next }: { next: (res: any) => void }) => {
         next({
@@ -452,6 +458,10 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     render(<MesheryPerformanceComponent />);
 
     await waitFor(() => {
+      expect(fetchControlPlanesSpy).toHaveBeenCalledWith({
+        type: 'ALL_MESH',
+        k8sClusterIDs: ['srv-1'],
+      });
       expect(performanceFormSpy).toHaveBeenLastCalledWith(
         expect.objectContaining({
           selectedMesh: 'istio',
@@ -470,7 +480,9 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     });
     expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
 
-    REDUX_STATE.ui.k8sConfig = { clusterConfigured: true };
+    REDUX_STATE.ui.k8sConfig = [
+      { id: 'ctx-2', name: 'prod-cluster', kubernetesServerId: 'srv-2', connectionId: 'conn-2' },
+    ];
     fetchControlPlanesSpy.mockReturnValueOnce({
       subscribe: ({ next }: { next: (res: any) => void }) => {
         next({
@@ -484,6 +496,10 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
 
     await waitFor(() => {
       expect(fetchControlPlanesSpy).toHaveBeenCalledTimes(1);
+      expect(fetchControlPlanesSpy).toHaveBeenCalledWith({
+        type: 'ALL_MESH',
+        k8sClusterIDs: ['srv-2'],
+      });
       expect(performanceFormSpy).toHaveBeenLastCalledWith(
         expect.objectContaining({
           selectedMesh: 'linkerd',
@@ -493,5 +509,31 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
 
     unmount();
     expect(unsubscribeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('respects selectedK8sContexts when resolving cluster IDs for scanForMeshes', async () => {
+    REDUX_STATE.ui.k8sConfig = [
+      { id: 'ctx-1', name: 'kind-cluster', kubernetesServerId: 'srv-1', connectionId: 'conn-1' },
+      { id: 'ctx-2', name: 'prod-cluster', kubernetesServerId: 'srv-2', connectionId: 'conn-2' },
+    ];
+    REDUX_STATE.ui.selectedK8sContexts = [];
+
+    const { rerender } = render(<MesheryPerformanceComponent />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
+
+    REDUX_STATE.ui.selectedK8sContexts = ['ctx-2'];
+    rerender(<MesheryPerformanceComponent />);
+
+    await waitFor(() => {
+      expect(fetchControlPlanesSpy).toHaveBeenCalledTimes(1);
+      expect(fetchControlPlanesSpy).toHaveBeenCalledWith({
+        type: 'ALL_MESH',
+        k8sClusterIDs: ['srv-2'],
+      });
+    });
   });
 });
