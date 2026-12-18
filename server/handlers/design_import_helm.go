@@ -77,19 +77,23 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 		return "", err
 	}
 
-	next, stop := iter.Pull(enableEachDisabled(values))
-	defer stop()
-	override, ok := next()
-	if !ok {
-		return "", nil
-	}
-
 	// Helm mutates the chart during install. Reuse the uncompressed files,
 	// including any subcharts the default render removed.
 	raw := make([]*loader.BufferedFile, len(ch.Raw))
 	for i, f := range ch.Raw {
 		raw[i] = &loader.BufferedFile{Name: f.Name, Data: f.Data}
 	}
+	settings, err := helmSettings(values, raw)
+	if err != nil {
+		return "", err
+	}
+	next, stop := iter.Pull(settings)
+	defer stop()
+	override, ok := next()
+	if !ok {
+		return "", nil
+	}
+
 	// Share the limit across Lists, YAML documents and all render attempts.
 	// yaml.v3's own limit only covers an individual Decode call.
 	budget := &helmAliasBudget{nodes: 400_000, bytes: 10 << 20}
@@ -375,6 +379,87 @@ func (budget *helmAliasBudget) withoutAliases(ctx context.Context, item *yaml.No
 	}
 	standalone := copyNode(item)
 	return standalone, err
+}
+
+// Helm removes disabled dependencies from both the chart and its metadata.
+// Recover their conditions from the packaged chart before trying overrides.
+func helmSettings(values chartutil.Values, raw []*loader.BufferedFile) (iter.Seq[map[string]any], error) {
+	flags := enableEachDisabled(values)
+	if len(raw) == 0 {
+		return flags, nil
+	}
+	original, err := loader.LoadFiles(raw)
+	if err != nil {
+		return nil, err
+	}
+	// Let Helm apply aliases and subchart defaults without first pruning
+	// the dependencies whose conditions we need to inspect.
+	conditions := make(map[*chart.Dependency]string)
+	visitHelmDependencies(original, "", func(_ string, dep *chart.Dependency) {
+		if dep.Condition != "" {
+			conditions[dep] = dep.Condition
+		}
+		dep.Condition, dep.Tags = "", nil
+	})
+	if len(conditions) == 0 {
+		return flags, nil
+	}
+	if err := chartutil.ProcessDependenciesWithMerge(original, nil); err != nil {
+		return nil, err
+	}
+	all, err := chartutil.CoalesceValues(original, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	paths := make(map[string]bool)
+	visitHelmDependencies(original, "", func(prefix string, dep *chart.Dependency) {
+		// Helm uses the first path that resolves to a boolean.
+		for _, key := range strings.Split(strings.TrimSpace(conditions[dep]), ",") {
+			if key == "" {
+				continue
+			}
+			path := prefix + key
+			value, _ := all.PathValue(path)
+			enabled, ok := value.(bool)
+			if !ok {
+				continue
+			}
+			// Skip switches already covered by enableEachDisabled.
+			current, _ := values.PathValue(path)
+			standard := current == false && (path == "enabled" || strings.HasSuffix(path, ".enabled"))
+			if !enabled && !standard {
+				paths[path] = true
+			}
+			break
+		}
+	})
+	return func(yield func(map[string]any) bool) {
+		for setting := range flags {
+			if !yield(setting) {
+				return
+			}
+		}
+		for _, path := range slices.Sorted(maps.Keys(paths)) {
+			keys := strings.Split(path, ".")
+			override := map[string]any{keys[len(keys)-1]: true}
+			for _, key := range slices.Backward(keys[:len(keys)-1]) {
+				override = map[string]any{key: override}
+			}
+			if !yield(override) {
+				return
+			}
+		}
+	}, nil
+}
+
+func visitHelmDependencies(ch *chart.Chart, prefix string, visit func(string, *chart.Dependency)) {
+	for _, dep := range ch.Metadata.Dependencies {
+		visit(prefix, dep)
+	}
+	for _, child := range ch.Dependencies() {
+		visitHelmDependencies(child, prefix+child.Name()+".", visit)
+	}
 }
 
 // A setting inside a disabled block cannot take effect on its own.

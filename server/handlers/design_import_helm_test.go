@@ -122,6 +122,30 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 			want: map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "cache": component.Ignored},
 		},
 		{
+			name:   "dependency with a custom condition",
+			values: "cache:\n  install: false\n", template: api,
+			extra: map[string]string{
+				"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\ndependencies:\n" +
+					"  - name: cache\n    version: 0.1.0\n    condition: cache.install\n",
+				"charts/cache/Chart.yaml":           "apiVersion: v2\nname: cache\nversion: 0.1.0\n",
+				"charts/cache/templates/cache.yaml": deploymentTemplate("cache", "cache:1"),
+			},
+			want: map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "cache": component.Ignored},
+		},
+		{
+			name:   "the first boolean condition on an aliased dependency",
+			values: "features: {fallback: true}\n", template: api,
+			extra: map[string]string{
+				"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\ndependencies:\n" +
+					"  - name: cache\n    alias: sessions\n    version: 0.1.0\n" +
+					"    condition: missing,sessions.install,features.fallback\n",
+				"charts/cache/values.yaml":          "install: false\n",
+				"charts/cache/Chart.yaml":           "apiVersion: v2\nname: cache\nversion: 0.1.0\n",
+				"charts/cache/templates/cache.yaml": worker,
+			},
+			want: both,
+		},
+		{
 			name:     "setting declared only in an aliased subchart",
 			template: api,
 			extra: map[string]string{
