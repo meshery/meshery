@@ -134,7 +134,7 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
 	machinectx.K8sContext.Version = k8sContext.Version
 	machinectx.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, machinectx.K8sContext)
-	machinectx.updateServerIDLocked(ctx, prev, k8sContext.KubernetesServerID)
+	machinectx.applyClusterMoveLocked(prev, machinectx.K8sContext)
 	machinectx.setupLock.Unlock()
 
 	// machinectx.log.Debug("exiting execute func from discovered state", connection)

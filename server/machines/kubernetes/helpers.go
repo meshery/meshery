@@ -139,12 +139,7 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 			prev := m.K8sContext
 			m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID
 			m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
-			if clusterMoved(prev, m.K8sContext, m.knownServerID) {
-				m.stopMeshSyncHandler(m.K8sContext.ID)
-			}
-			if newCtx.KubernetesServerID != nil && *newCtx.KubernetesServerID != uuid.Nil {
-				m.knownServerID = newCtx.KubernetesServerID
-			}
+			m.applyClusterMoveLocked(prev, m.K8sContext)
 			return true, nil
 		}
 	}
@@ -160,15 +155,25 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 	defer m.setupLock.Unlock()
 	prev := m.K8sContext
 	m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, newCtx)
-	if clusterMoved(prev, newCtx, m.knownServerID) {
-		m.stopMeshSyncHandler(m.K8sContext.ID)
-	}
+	m.applyClusterMoveLocked(prev, newCtx)
 	m.K8sContext = newCtx
 	m.clientset = handler
-	if newCtx.KubernetesServerID != nil && *newCtx.KubernetesServerID != uuid.Nil {
-		m.knownServerID = newCtx.KubernetesServerID
-	}
 	return true, nil
+}
+
+// applyClusterMoveLocked seeds lastKnownServerID from prev if unset, stops
+// MeshSync when the context moved to a different cluster, and records any
+// non-nil, non-uuid.Nil server ID from next. Callers must hold setupLock.
+func (m *MachineCtx) applyClusterMoveLocked(prev, next models.K8sContext) {
+	if m.lastKnownServerID == nil && prev.KubernetesServerID != nil && *prev.KubernetesServerID != uuid.Nil {
+		m.lastKnownServerID = prev.KubernetesServerID
+	}
+	if clusterMoved(prev, next, m.lastKnownServerID) {
+		m.stopMeshSyncHandler(prev.ID)
+	}
+	if next.KubernetesServerID != nil && *next.KubernetesServerID != uuid.Nil {
+		m.lastKnownServerID = next.KubernetesServerID
+	}
 }
 
 // stopMeshSyncHandler stops the MeshSync data handler, using the test hook if set.
