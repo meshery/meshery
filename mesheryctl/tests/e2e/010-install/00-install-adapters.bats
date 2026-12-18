@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 
-# Test Plan #6 (Installation / Installer / Bash Script):
-#   curl -L https://meshery.io/install | ADAPTERS=<adapter> bash -
+# Test Plan #6 and #7 (Installation / Installer / Bash Script):
+#   curl -L https://meshery.io/install | ADAPTERS="<adapter> [<adapter> ...]" bash -
 # installs mesheryctl, asks for a platform and starts Meshery with a new
-# context that holds only the requested adapter.
+# context that holds only the requested adapters.
 #
 # The published installer runs unmodified. Only its side effects outside the
 # test are replaced: the release download is served from a local archive, the
@@ -96,18 +96,18 @@ run_installer() {
     fi
 }
 
-# assert_installed_with_components <json array>
+# assert_installed_with_components <sorted json array>
 assert_installed_with_components() {
     assert_file_executable "$INSTALL_DIR/mesheryctl"
     assert_file_contains "$CURL_CALL_LOG" "/releases/download/v0.0.0-e2e/mesheryctl_0.0.0-e2e_"
 
     run yq '.["current-context"]' "$INSTALLED_CONFIG"
     assert_output "custom"
-    run yq -o=json -I=0 '.contexts.custom.components' "$INSTALLED_CONFIG"
+    run yq -o=json -I=0 '.contexts.custom.components | sort' "$INSTALLED_CONFIG"
     assert_output "$1"
 
-    run cat "$MESHERYCTL_CALL_LOG"
-    assert_line "system start --yes --platform $PLATFORM_UNDER_TEST"
+    run grep -E '^system start( |$)' "$MESHERYCTL_CALL_LOG"
+    assert_output "system start --yes --platform $PLATFORM_UNDER_TEST"
 }
 
 @test "[TC-6][cut=Installer / Bash Script][tg=Installation] given each supported adapter in ADAPTERS when running the installer then mesheryctl is installed and started with a new context holding only that adapter" {
@@ -186,4 +186,10 @@ assert_installed_with_components() {
     refute_output --partial "Invalid platform"
 
     assert_installed_with_components '["meshery-consul"]'
+}
+
+@test "[TC-7][cut=Installer / Bash Script][tg=Installation] given ADAPTERS='consul istio' when running the installer then Meshery starts once with only Consul and Istio in the active context" {
+    run_installer "$BATS_TEST_TMPDIR/multiple" ADAPTERS="consul istio" PLATFORM="$PLATFORM_UNDER_TEST"
+    assert_success
+    assert_installed_with_components '["meshery-consul","meshery-istio"]'
 }
