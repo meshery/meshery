@@ -15,20 +15,44 @@
 package system
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 )
 
+// doctorOutputFormat holds the --output-format flag: text (default), json or yaml.
+var doctorOutputFormat string
+
+// doctorStdout is where structured output is written; tests replace it.
+var doctorStdout io.Writer = os.Stdout
+
 func init() {
 	// Register --platform so `mesheryctl system doctor --platform <docker|kubernetes>`
 	// is accepted; NewHealthChecker reads utils.PlatformFlag to resolve the
 	// effective platform for the run.
 	doctorCmd.Flags().StringVarP(&utils.PlatformFlag, "platform", "p", "", "Platform to run diagnostics against (docker or kubernetes)")
+	doctorCmd.Flags().StringVarP(&doctorOutputFormat, "output-format", "o", "text", "(optional) format to display in [text|json|yaml]")
+}
+
+// doctorResult is the machine-readable form of a doctor run. The auth token is
+// never included, only whether one is configured.
+type doctorResult struct {
+	Context         string   `json:"context" yaml:"context"`
+	Platform        string   `json:"platform" yaml:"platform"`
+	Endpoint        string   `json:"endpoint" yaml:"endpoint"`
+	Provider        string   `json:"provider,omitempty" yaml:"provider,omitempty"`
+	TokenConfigured bool     `json:"tokenConfigured" yaml:"tokenConfigured"`
+	Status          string   `json:"status" yaml:"status"`
+	Issues          int      `json:"issues" yaml:"issues"`
+	Messages        []string `json:"messages" yaml:"messages"`
 }
 
 // doctorCmd summarizes the active Meshery context and runs the full suite of
@@ -42,10 +66,14 @@ var doctorCmd = &cobra.Command{
 whether a token is configured) and then runs the full set of platform-appropriate
 health checks - Docker or Kubernetes, component, version and operator checks - in a
 single command, finishing with a consolidated verdict. It exits non-zero if any
-check reports an issue. Unsupported platforms are rejected.`,
+check reports an issue. Unsupported platforms are rejected. Use --output-format
+json or yaml to get the result in a machine-readable form.`,
 	Example: `
 // Diagnose the current Meshery setup
-mesheryctl system doctor`,
+mesheryctl system doctor
+
+// Get the result as JSON for use in scripts
+mesheryctl system doctor --output-format json`,
 	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) != 0 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\nUsage: mesheryctl system doctor\nRun 'mesheryctl system doctor --help' to see detailed help message"))
@@ -53,6 +81,14 @@ mesheryctl system doctor`,
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		format := strings.ToLower(doctorOutputFormat)
+		structured := format != "text"
+		if structured {
+			if err := display.ValidateOutputFormat(format); err != nil {
+				return utils.ErrFlagsInvalid(fmt.Errorf("invalid output format %q: choose text, json, or yaml", doctorOutputFormat))
+			}
+		}
+
 		hc, err := NewHealthChecker(&HealthCheckOptions{
 			PrintLogs:         true,
 			IsPreRunE:         false,
@@ -77,10 +113,19 @@ mesheryctl system doctor`,
 			return platErr
 		}
 
-		// Render the whole header from the one effective context (currContext),
-		// which already honours --context and --platform, so the endpoint can never
-		// describe a different context than the platform/provider/token beside it.
-		utils.Log.Info(doctorContextSummary(hc.mctlCfg.GetCurrentContextName(), currContext))
+		// In structured mode the checks keep logging exactly as in text mode (so
+		// the issue count is identical), but the log output is captured instead
+		// of reaching stdout, which must carry only the result document.
+		var logged bytes.Buffer
+		if structured {
+			utils.Log.UpdateLogOutput(&logged)
+			defer utils.Log.UpdateLogOutput(os.Stderr)
+		} else {
+			// Render the whole header from the one effective context (currContext),
+			// which already honours --context and --platform, so the endpoint can never
+			// describe a different context than the platform/provider/token beside it.
+			utils.Log.Info(doctorContextSummary(hc.mctlCfg.GetCurrentContextName(), currContext))
+		}
 
 		// Run the full suite of checks appropriate for the current platform,
 		// mirroring a flagless `mesheryctl system check`.
@@ -120,10 +165,77 @@ mesheryctl system doctor`,
 			runCheck(hc.runOperatorHealthChecks)
 		}
 
+		if structured {
+			result := buildDoctorResult(hc.mctlCfg.GetCurrentContextName(), currContext, failure, checkErrors, logged.String())
+			formatter, err := (&display.OutputFormatterFactory[doctorResult]{}).New(format, result)
+			if err != nil {
+				return err
+			}
+			if err := formatter.WithOutput(doctorStdout).Display(); err != nil {
+				return err
+			}
+			// Same exit behaviour as text mode: non-zero when issues were found.
+			_, verdictErr := doctorVerdict(failure, checkErrors)
+			return verdictErr
+		}
+
 		summary, verdictErr := doctorVerdict(failure, checkErrors)
 		utils.Log.Info(summary)
 		return verdictErr
 	},
+}
+
+// buildDoctorResult assembles the structured result. The issue count matches
+// doctorVerdict (logged failures plus returned errors). Messages come from the
+// "!!" lines the checks logged plus the detail lines of returned errors, with
+// cross-source duplicates removed. The token is never included, only tokenConfigured.
+func buildDoctorResult(name string, ctx *config.Context, failures int, checkErrors []error, logged string) doctorResult {
+	issues := failures + len(checkErrors)
+	status := "ok"
+	if issues > 0 {
+		status = "issues_found"
+	}
+
+	messages := []string{}
+	clean := func(line string) string {
+		return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "!!"))
+	}
+
+	// Logged failures are kept as-is, including repeats: two checks that log
+	// the identical line are two issues and must be two messages.
+	loggedSet := map[string]bool{}
+	for _, line := range strings.Split(logged, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "!!") {
+			continue
+		}
+		if m := clean(line); m != "" {
+			loggedSet[m] = true
+			messages = append(messages, m)
+		}
+	}
+	// A returned error line is dropped only when the same failure was already
+	// logged (the cross-source duplicate).
+	for _, e := range checkErrors {
+		if e == nil {
+			continue
+		}
+		for _, line := range strings.Split(e.Error(), "\n") {
+			if m := clean(line); m != "" && !loggedSet[m] {
+				messages = append(messages, m)
+			}
+		}
+	}
+
+	return doctorResult{
+		Context:         name,
+		Platform:        ctx.GetPlatform(),
+		Endpoint:        ctx.GetEndpoint(),
+		Provider:        ctx.Provider,
+		TokenConfigured: ctx.Token != "",
+		Status:          status,
+		Issues:          issues,
+		Messages:        messages,
+	}
 }
 
 // doctorContextSummary renders the doctor header from a single resolved context
