@@ -1,7 +1,6 @@
 package stages
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,6 +69,11 @@ func formatValue(path string, val map[string]interface{}) error {
 	return nil
 }
 
+type validatorSchemaCacheEntry struct {
+	raw    string
+	schema *jsonschema.Schema
+}
+
 func Validator(prov ServiceInfoProvider, act ServiceActionProvider, validate bool) ChainStageFunction {
 	s := selector.New(act.GetRegistry())
 
@@ -78,6 +82,8 @@ func Validator(prov ServiceInfoProvider, act ServiceActionProvider, validate boo
 			act.Terminate(err)
 			return
 		}
+
+		schemaCache := map[string]validatorSchemaCacheEntry{}
 
 		for _, component := range data.Pattern.Components {
 			// A design may carry only a model reference. Hydration then leaves Model nil when it finds no
@@ -105,7 +111,7 @@ func Validator(prov ServiceInfoProvider, act ServiceActionProvider, validate boo
 			}
 			//Validate component definition
 			if validate {
-				if err := validateWorkload(component.Configuration, wc); err != nil {
+				if err := validateWorkloadWithCache(component.Configuration, wc, schemaCache); err != nil {
 					act.Terminate(fmt.Errorf("invalid component configuration for %s: %s", component.DisplayName, err.Error()))
 					return
 				}
@@ -130,12 +136,15 @@ func Validator(prov ServiceInfoProvider, act ServiceActionProvider, validate boo
 }
 
 func validateWorkload(comp map[string]interface{}, wc component.ComponentDefinition) error {
+	return validateWorkloadWithCache(comp, wc, nil)
+}
+
+func validateWorkloadWithCache(comp map[string]interface{}, wc component.ComponentDefinition, localCache map[string]validatorSchemaCacheEntry) error {
 	// skip the validation if the component does not have a schema and has isAnnotation set to true.
 	isAnnotation := wc.Metadata.IsAnnotation
 	if wc.Component.Schema == "" && isAnnotation {
 		return nil
 	}
-	schemaByt := []byte(wc.Component.Schema)
 
 	// Create json settings
 	jsonSettings, err := json.Marshal(comp)
@@ -143,8 +152,13 @@ func validateWorkload(comp map[string]interface{}, wc component.ComponentDefinit
 		return fmt.Errorf("failed to generate schema from the PatternFile settings: %s", err)
 	}
 
-	// Validate the json against the schema
-	err = jsonschema.ValidateBytes(context.TODO(), schemaByt, jsonSettings)
+	schema, err := loadComponentSchema(wc, localCache)
+	if err != nil {
+		return err
+	}
+
+	// Validate the json against the cached schema
+	err = jsonschema.ValidateBytesWithSchema(schema, jsonSettings)
 	var invalid *jsonschema.ValidationError
 	switch {
 	case err == nil:
@@ -157,4 +171,33 @@ func validateWorkload(comp map[string]interface{}, wc component.ComponentDefinit
 	}
 
 	return nil
+}
+
+func loadComponentSchema(wc component.ComponentDefinition, localCache map[string]validatorSchemaCacheEntry) (*jsonschema.Schema, error) {
+	if localCache != nil {
+		key := componentSchemaCacheKey(wc)
+		if entry, ok := localCache[key]; ok && entry.raw == wc.Component.Schema && entry.schema != nil {
+			return entry.schema, nil
+		}
+		schema, err := jsonschema.Load([]byte(wc.Component.Schema))
+		if err != nil {
+			return nil, err
+		}
+		localCache[key] = validatorSchemaCacheEntry{
+			raw:    wc.Component.Schema,
+			schema: schema,
+		}
+		return schema, nil
+	}
+	return jsonschema.Load([]byte(wc.Component.Schema))
+}
+
+func componentSchemaCacheKey(wc component.ComponentDefinition) string {
+	modelName := wc.ModelReference.Name
+	modelVersion := wc.ModelReference.Model.Version
+	if wc.Model != nil {
+		modelName = wc.Model.Name
+		modelVersion = wc.Model.Model.Version
+	}
+	return fmt.Sprintf("%s|%s|%s|%s", modelName, modelVersion, wc.Component.Kind, wc.Component.Version)
 }

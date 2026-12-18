@@ -2,6 +2,7 @@ package patterns
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -45,7 +46,44 @@ type DeploymentMessagePerContext struct {
 	Location   string
 }
 
+// BuildKubeClients parses kubeconfigs into Kubernetes clients once per context
+// so callers provisioning multiple components can reuse clients across components.
+func BuildKubeClients(kconfigs []string) ([]*kubernetes.Client, error) {
+	var errs []error
+	kclis := make([]*kubernetes.Client, 0, len(kconfigs))
+	for _, config := range kconfigs {
+		cli, err := kubernetes.New([]byte(config))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		kclis = append(kclis, cli)
+	}
+	return kclis, mergeErrors(errs)
+}
+
 func Process(ctx context.Context, kconfigs []string, componets []component.ComponentDefinition, isDel bool, patternName string, ec *models.Broadcast, userID string, provider models.Provider, connection connection.Connection, skipCrdAndOperator, upgradeExistingRelease bool) ([]DeploymentMessagePerContext, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	kclis, initErr := BuildKubeClients(kconfigs)
+	msgs, procErr := ProcessWithClients(ctx, kclis, componets, isDel, patternName, ec, userID, provider, connection, skipCrdAndOperator, upgradeExistingRelease)
+	if initErr != nil {
+		if procErr != nil {
+			return msgs, errors.Join(initErr, procErr)
+		}
+		return msgs, initErr
+	}
+	return msgs, procErr
+}
+
+// ProcessWithClients deploys or undeploys componets using pre-initialized
+// Kubernetes clients instead of re-parsing kubeconfigs on every invocation.
+func ProcessWithClients(ctx context.Context, kclis []*kubernetes.Client, componets []component.ComponentDefinition, isDel bool, patternName string, ec *models.Broadcast, userID string, provider models.Provider, connection connection.Connection, skipCrdAndOperator, upgradeExistingRelease bool) ([]DeploymentMessagePerContext, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -63,22 +101,14 @@ func Process(ctx context.Context, kconfigs []string, componets []component.Compo
 		return nil, err
 	}
 
-	msgs := make([]DeploymentMessagePerContext, 0)
+	msgs := make([]DeploymentMessagePerContext, 0, len(kclis))
 	var msgsMx sync.Mutex
-
-	var errs []error
-	var kclis []*kubernetes.Client
-	for _, config := range kconfigs {
-		cli, err := kubernetes.New([]byte(config))
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		kclis = append(kclis, cli)
-	}
 
 	var wg sync.WaitGroup
 	for _, kcli := range kclis {
+		if kcli == nil {
+			continue
+		}
 		wg.Add(1)
 		go func(kcli *kubernetes.Client) {
 			defer wg.Done()
@@ -164,7 +194,7 @@ func Process(ctx context.Context, kconfigs []string, componets []component.Compo
 	if err := ctx.Err(); err != nil {
 		return msgs, err
 	}
-	return msgs, mergeErrors(errs)
+	return msgs, nil
 }
 
 func mergeErrors(errs []error) error {

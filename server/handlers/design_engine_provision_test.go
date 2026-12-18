@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 type provisionAdapter struct {
 	meshes.UnimplementedMeshServiceServer
 	openConns   atomic.Int32
+	totalConns  atomic.Int32
 	onProvision func()
 }
 
@@ -42,6 +44,7 @@ func (a *provisionAdapter) HandleConn(_ context.Context, s stats.ConnStats) {
 	switch s.(type) {
 	case *stats.ConnBegin:
 		a.openConns.Add(1)
+		a.totalConns.Add(1)
 	case *stats.ConnEnd:
 		a.openConns.Add(-1)
 	}
@@ -119,5 +122,105 @@ func TestProvisionClosesEachAdapterClientBeforeTheNextHost(t *testing.T) {
 		if open := adapter.waitForNoOpenConns(); open != 0 {
 			t.Errorf("the %s adapter still holds %d client connection(s) after Provision returned, want 0", name, open)
 		}
+	}
+}
+
+func TestProvisionPoolsAdapterClientAcrossComponents(t *testing.T) {
+	log, err := logger.New("provision-pool-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build logger: %v", err)
+	}
+
+	adapter, host := startProvisionAdapter(t)
+	comp := mutateTestComponent("workload", "Deployment")
+	comp.Model = &modelv1beta1.ModelDefinition{Name: "istio"}
+
+	sap := &serviceActionProvider{
+		log:                log,
+		userID:             "user",
+		patternName:        "design",
+		poolAdapterClients: true,
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 5)
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, pErr := sap.Provision(stages.CompConfigPair{
+				Component: *comp,
+				Hosts:     []connection.Connection{host},
+			})
+			if pErr != nil {
+				errs <- pErr
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for pErr := range errs {
+		t.Fatalf("Provision returned unexpected error: %v", pErr)
+	}
+
+	if total := adapter.totalConns.Load(); total != 1 {
+		t.Errorf("expected exactly 1 pooled gRPC connection across 5 components, got %d", total)
+	}
+
+	sap.close()
+	if open := adapter.waitForNoOpenConns(); open != 0 {
+		t.Errorf("expected pooled adapter client to close on sap.close(), still open: %d", open)
+	}
+
+	if _, closedErr := sap.Provision(stages.CompConfigPair{
+		Component: *comp,
+		Hosts:     []connection.Connection{host},
+	}); closedErr == nil {
+		t.Fatal("expected Provision after sap.close() to fail instead of leaking a new pooled connection")
+	}
+	if total := adapter.totalConns.Load(); total != 1 {
+		t.Errorf("expected no new connections after sap.close(), got %d", total)
+	}
+}
+
+func TestServiceActionProviderCachesKubeClientsOnce(t *testing.T) {
+	kubeconfig := `apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://127.0.0.1:6443
+  name: test-cluster
+contexts:
+- context:
+    cluster: test-cluster
+    user: test-user
+  name: test-context
+current-context: test-context
+users:
+- name: test-user
+  user:
+    token: test-token
+`
+	sap := &serviceActionProvider{
+		ctxTokubeconfig: map[string]string{
+			"ctx-b": kubeconfig,
+			"ctx-a": kubeconfig,
+		},
+	}
+
+	first, err1 := sap.getKubeClients()
+	if err1 != nil {
+		t.Fatalf("getKubeClients returned error: %v", err1)
+	}
+	if len(first) != 2 {
+		t.Fatalf("expected 2 initialized clients, got %d", len(first))
+	}
+
+	second, err2 := sap.getKubeClients()
+	if err2 != nil {
+		t.Fatalf("second getKubeClients returned error: %v", err2)
+	}
+	if first[0] != second[0] || first[1] != second[1] {
+		t.Fatalf("expected cached *meshkube.Client pointers to be reused across calls")
 	}
 }

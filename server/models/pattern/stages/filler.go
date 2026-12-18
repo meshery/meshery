@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/meshery/meshery/server/models/pattern/planner"
 	"github.com/meshery/meshery/server/models/pattern/utils"
+	"github.com/meshery/meshkit/logger"
 	mutils "github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/v1beta2/component"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
@@ -37,24 +39,121 @@ func formatScalar(val interface{}) string {
 	}
 }
 
-// Filler - filler stage processes the pattern to subsitute Pattern
+// Filler - filler stage processes the pattern to substitute $(#ref...) references.
 func Filler(skipPrintLogs bool) ChainStageFunction {
+	return FillerWithLogger(skipPrintLogs, nil)
+}
+
+// FillerWithLogger processes $(#ref...) references across the pattern while
+// skipping full-design flattening when no component carries any reference, and
+// emitting flattened debug output through log instead of stdout.
+func FillerWithLogger(skipPrintLogs bool, log logger.Handler) ChainStageFunction {
 	return func(data *Data, err error, next ChainStageNextFunction) {
 		if err != nil {
 			next(data, err)
 			return
 		}
+		if data == nil || data.Pattern == nil {
+			if next != nil {
+				next(data, nil)
+			}
+			return
+		}
+		if !patternHasFillerReferences(data.Pattern) {
+			// Skip full-design flattening when no $(#ref...) exists, while
+			// still normalizing dependsOn ([]interface{} -> []string) and
+			// checking namespace/dependsOn field shapes.
+			err = normalizeWithoutReferences(data.Pattern)
+			if next != nil {
+				next(data, err)
+			}
+			return
+		}
 		// Flatten the service map to perform queries
 		flattenedComponent := map[string]interface{}{}
 		utils.FlattenMap("", utils.ToMapStringInterface(data.Pattern), flattenedComponent)
-		if !skipPrintLogs {
-			fmt.Printf("%+#v\n", flattenedComponent)
+		if !skipPrintLogs && log != nil {
+			log.Debugf("flattened pattern for filler stage: %#v", flattenedComponent)
 		}
 		err = fill(data.Pattern, flattenedComponent)
 		if next != nil {
 			next(data, err)
 		}
 	}
+}
+
+func stringHasFillerReference(s string) bool {
+	return strings.Contains(s, "$(#ref.") && FillerRegex.MatchString(s)
+}
+
+func valueHasFillerReference(v interface{}) bool {
+	switch node := v.(type) {
+	case string:
+		return stringHasFillerReference(node)
+	case []string:
+		for _, item := range node {
+			if stringHasFillerReference(item) {
+				return true
+			}
+		}
+	case []interface{}:
+		for _, item := range node {
+			if valueHasFillerReference(item) {
+				return true
+			}
+		}
+	case map[string]interface{}:
+		for _, item := range node {
+			if valueHasFillerReference(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func patternHasFillerReferences(p *pattern.PatternFile) bool {
+	if p == nil {
+		return false
+	}
+	for _, comp := range p.Components {
+		if comp == nil {
+			continue
+		}
+		if stringHasFillerReference(comp.Component.Kind) ||
+			stringHasFillerReference(comp.Component.Version) ||
+			stringHasFillerReference(comp.ModelReference.Model.Version) ||
+			(comp.Model != nil && stringHasFillerReference(comp.Model.Model.Version)) {
+			return true
+		}
+		if comp.Metadata.AdditionalProperties != nil {
+			if valueHasFillerReference(comp.Metadata.AdditionalProperties["dependsOn"]) {
+				return true
+			}
+		}
+		if valueHasFillerReference(comp.Configuration) {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeWithoutReferences runs dependency normalization/validation and
+// namespace type validation across components without flattening the design.
+func normalizeWithoutReferences(p *pattern.PatternFile) error {
+	var errs []error
+	for _, component := range p.Components {
+		if component == nil {
+			continue
+		}
+		if err := fillDependsOn(p.Name, component, nil); err != nil {
+			errs = append(errs, resolveReferenceError(err))
+		}
+		if err := fillNamespace(component, nil); err != nil {
+			errs = append(errs, resolveReferenceError(err))
+		}
+	}
+	return mergeErrors(errs)
 }
 
 // fill resolves references across all components within the design pattern file.
