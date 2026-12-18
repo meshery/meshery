@@ -4384,6 +4384,23 @@
       "suggestedRemediation": [
         "Check the Operator pod events and logs, then rerun mesheryctl system check --operator."
       ]
+    },
+    {
+      "code": "mesheryctl-1282",
+      "moniker": "ErrDesignInvalidSelectionCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1282",
+      "severity": "alert",
+      "shortDescription": "Invalid design selection",
+      "probableCause": [
+        "The selection prompt returned a design that was not offered"
+      ],
+      "suggestedRemediation": [
+        "Please run the command again and select one of the listed designs"
+      ]
     }
   ],
   "schemaVersion": 2
