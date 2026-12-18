@@ -11,6 +11,7 @@ rules:
   verbs: ["get", "list", "watch"]
 {{- end }}
 # Kubernetes RBAC is additive. A wildcard here would also grant access to nodes.
+# Core resources served by Kubernetes v1.35.0, except nodes. rbac_test.go checks this list.
 - apiGroups:
   - ""
   resources:
@@ -59,8 +60,9 @@ rules:
   - pods
   verbs:
   - '*'
-# Include the API groups served at install or upgrade and the groups Meshery
-# may install later. Core and metrics are covered by the rules above.
+# Include the API groups served at install or upgrade and the groups the
+# operator and MeshSync use by default. A group added later needs a helm
+# upgrade. Core and metrics are covered by the rules above.
 {{- $groups := dict }}
 {{- range .Capabilities.APIVersions }}
 {{- $_ := set $groups (first (splitList "/" .)) true }}

@@ -33,6 +33,13 @@ const serverServiceAccount = "meshery-server"
 // access even if the server's own role leaves nodes out.
 func serverRules(t *testing.T, rbac map[string]any, servedAPIs ...string) []rbacv1.PolicyRule {
 	t.Helper()
+	caps := chartutil.DefaultCapabilities.Copy()
+	caps.APIVersions = append(slices.Clone(caps.APIVersions), servedAPIs...)
+	return renderServerRules(t, rbac, caps)
+}
+
+func renderServerRules(t *testing.T, rbac map[string]any, caps *chartutil.Capabilities) []rbacv1.PolicyRule {
+	t.Helper()
 
 	chrt, err := loader.LoadDir("meshery")
 	if err != nil {
@@ -45,8 +52,6 @@ func serverRules(t *testing.T, rbac map[string]any, servedAPIs ...string) []rbac
 	if err := chartutil.ProcessDependencies(chrt, values); err != nil {
 		t.Fatalf("process dependencies: %v", err)
 	}
-	caps := chartutil.DefaultCapabilities.Copy()
-	caps.APIVersions = append(slices.Clone(caps.APIVersions), servedAPIs...)
 	renderVals, err := chartutil.ToRenderValues(chrt, values, chartutil.ReleaseOptions{Name: "meshery", Namespace: "meshery"}, caps)
 	if err != nil {
 		t.Fatalf("build render values: %v", err)
@@ -152,6 +157,69 @@ func TestServerKeepsNonNodeAccess(t *testing.T) {
 	} {
 		if !allows(rules, r.verb, r.group, r.resource) {
 			t.Errorf("missing %s on %s in group %q", r.verb, r.resource, r.group)
+		}
+	}
+}
+
+// Core v1 resources served by Kubernetes v1.35.0 (GET /api/v1).
+var coreResourcesV1_35 = []string{
+	"bindings", "componentstatuses", "configmaps", "endpoints", "events", "limitranges",
+	"namespaces", "namespaces/finalize", "namespaces/status",
+	"nodes", "nodes/proxy", "nodes/status",
+	"persistentvolumeclaims", "persistentvolumeclaims/status", "persistentvolumes", "persistentvolumes/status",
+	"pods", "pods/attach", "pods/binding", "pods/ephemeralcontainers", "pods/eviction", "pods/exec",
+	"pods/log", "pods/portforward", "pods/proxy", "pods/resize", "pods/status",
+	"podtemplates", "replicationcontrollers", "replicationcontrollers/scale", "replicationcontrollers/status",
+	"resourcequotas", "resourcequotas/status", "secrets", "serviceaccounts", "serviceaccounts/token",
+	"services", "services/proxy", "services/status",
+}
+
+// Core resources the server role leaves out on purpose.
+var omittedCoreResources = []string{"nodes", "nodes/proxy", "nodes/status"}
+
+func TestServerCoreResources(t *testing.T) {
+	rules := serverRules(t, nil)
+	for _, resource := range coreResourcesV1_35 {
+		want := !slices.Contains(omittedCoreResources, resource)
+		if got := allows(rules, "*", "", resource); got != want {
+			t.Errorf("all verbs on core %s: allowed = %v, want %v", resource, got, want)
+		}
+	}
+	for _, rule := range rules {
+		if !slices.Contains(rule.APIGroups, "") {
+			continue
+		}
+		for _, resource := range rule.Resources {
+			if !slices.Contains(coreResourcesV1_35, resource) {
+				t.Errorf("core resource %q is not served by Kubernetes v1.35.0", resource)
+			}
+		}
+	}
+}
+
+// helm template without a cluster only sees the API versions it is given.
+func TestServerRoleWithMinimalCapabilities(t *testing.T) {
+	caps := chartutil.DefaultCapabilities.Copy()
+	caps.APIVersions = chartutil.VersionSet{"v1"}
+	rules := renderServerRules(t, nil, caps)
+
+	var groups []string
+	for _, rule := range rules {
+		if slices.Contains(rule.Resources, "*") {
+			groups = append(groups, rule.APIGroups...)
+		}
+	}
+	want := []string{"apiregistration.k8s.io", "grafana.integreatly.org", "meshery.io", "monitoring.coreos.com"}
+	if !slices.Equal(groups, want) {
+		t.Errorf("API groups with all resources = %q, want %q", groups, want)
+	}
+	if !allows(rules, "list", "", "pods") || !allows(rules, "get", "metrics.k8s.io", "pods") {
+		t.Error("core and metrics pod access missing")
+	}
+	// A group neither served nor bootstrapped by the chart needs a helm upgrade.
+	for _, group := range []string{"apps", "cert-manager.io", "networking.istio.io"} {
+		if allows(rules, "get", group, "anything") {
+			t.Errorf("group %q is allowed without being served", group)
 		}
 	}
 }
