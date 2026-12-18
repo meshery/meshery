@@ -548,6 +548,11 @@ func (h *Handler) GetMeshSyncResourceByID(rw http.ResponseWriter, r *http.Reques
 	}
 }
 
+// GetMeshSyncResourcesSummary serves GET /api/system/meshsync/resources/summary.
+//
+// The optional boolean query parameter includeLabels defaults to true when
+// absent; pass includeLabels=false to omit resource labels from the summary.
+// A non-boolean value is rejected with 400.
 func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
 	if !h.requireProvider(rw, provider) {
 		return
