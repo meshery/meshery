@@ -939,7 +939,7 @@ func (mch *MesheryControllersHelper) embeddedRunInputs(
 }
 
 // meshsyncDataHandlersStartLibMeshsyncRun starts the libmeshsync run for the given context.
-// returns stop function to stop goroutine
+// returns a stop function, a done channel closed when the run exits, and the input signature.
 func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 	ctx context.Context,
 	brokerHandler broker.Handler,
