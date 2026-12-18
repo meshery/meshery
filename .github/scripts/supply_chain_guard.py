@@ -101,7 +101,7 @@ def changed_paths(base: str, head: str) -> list[str]:
     """Paths added, copied, modified or renamed (new name) between base and head."""
     out = git(
         "diff", "--name-only", "-z", "--diff-filter=ACMRT", "--find-renames",
-        base, head,
+        base, head, "--",
     )
     return [p for p in out.decode("utf-8", "surrogateescape").split("\0") if p]
 
@@ -194,7 +194,7 @@ def check_package_json(path: str, base: str, head: str) -> list[Finding]:
 
 
 HUNK_RE = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
-LEADING_RE = re.compile(rb"^[\t ]{%d,}\S" % LEADING_WHITESPACE_LIMIT)
+LEADING_RE = re.compile(rb"^[\t ]{%d,}" % LEADING_WHITESPACE_LIMIT)
 
 
 def added_lines(base: str, head: str, path: str):
@@ -230,7 +230,9 @@ def check_leading_whitespace(base: str, head: str, paths: list[str]) -> list[Fin
         if path.lower().endswith(LEADING_WHITESPACE_SKIP_SUFFIXES):
             continue
         for line_no, content in added_lines(base, head, path):
-            if LEADING_RE.match(content):
+            # Any non-blank content after the run counts, even past other
+            # whitespace such as a vertical tab or form feed.
+            if LEADING_RE.match(content) and content.strip():
                 findings.append(Finding(
                     path,
                     f"has a line with {LEADING_WHITESPACE_LIMIT} or more leading tabs or spaces; "

@@ -151,11 +151,27 @@ class WhitespaceTests(RepoCase):
         found = self.findings_after({":(exclude)*": b"x\n", "payload.js": b" " * 70 + b"eval(x)\n"})
         self.assertIn("payload.js", [f.path for f in found])
 
+    def test_other_whitespace_after_the_run(self):
+        found = self.findings_after({"a.js": b" " * 70 + b"\x0beval(x)\n" + b" " * 70 + b"\x0cnext()\n"})
+        self.assertEqual([(f.path, f.line) for f in found], [("a.js", 1), ("a.js", 2)])
+
+    def test_whitespace_only_line_passes(self):
+        self.assertClean({"a.js": b"x\n" + b" " * 80 + b"\n"})
+
     def test_markdown_is_skipped(self):
         self.assertClean({"notes.markdown": b"x\n" + b" " * 80 + b"code\n"})
 
     def test_yaml_is_skipped(self):
         self.assertClean({"docs/data/openapi.yml": b"a:\n" + b" " * 80 + b"b: 1\n"})
+
+
+class AmbiguousNameTests(RepoCase):
+    def test_root_file_named_head(self):
+        self.write("HEAD", b"x\n")
+        self.write("payload.js", b" " * 70 + b"eval(x)\n")
+        self.commit("change")
+        found = guard.scan("HEAD^1", "HEAD")
+        self.assertIn("payload.js", [f.path for f in found])
 
 
 class MainTests(RepoCase):
