@@ -272,9 +272,9 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 			return emptyDesign, "", err
 		}
 		if discoveryErr != nil {
-			// Preserve a usable default render, never a partial set of
-			// disabled resources. Reopening a saved design won't retry the search.
-			if empty {
+			// Keep independent settings when Helm rejects an override. A
+			// conflict or an invalid manifest discards all optional resources.
+			if empty && len(disabled) == 0 {
 				return emptyDesign, "", discoveryErr
 			}
 			if design.Metadata == nil {
@@ -282,7 +282,7 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 			}
 			design.Metadata.Set("helmDiscoveryIncomplete", true)
 			if logger != nil {
-				logger.Warn(fmt.Errorf("disabled resources of the Helm chart were not imported: %w", discoveryErr))
+				logger.Warn(fmt.Errorf("could not import all disabled resources of the Helm chart: %w", discoveryErr))
 			}
 		}
 

@@ -63,8 +63,11 @@ func helmComponentKey(c *component.ComponentDefinition) string {
 
 // The key already compares namespaces, including an implicit "default".
 // Compare everything else without changing the saved configuration.
-func helmResourceContent(c *component.ComponentDefinition) map[string]any {
-	config := maps.Clone(c.Configuration)
+func helmResourceContent(resource map[string]any) map[string]any {
+	if resource == nil {
+		return nil
+	}
+	config := maps.Clone(resource)
 	metadata, _ := config["metadata"].(map[string]any)
 	metadata = maps.Clone(metadata)
 	delete(metadata, "namespace")
@@ -80,9 +83,10 @@ func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest strin
 			namespaced[helmComponentID(comp)] = true
 		}
 	}
-	disabled, err := disabledHelmResources(ctx, ch, manifest, namespaced, disabledHelmSearchLimit)
-	if err != nil || disabled == "" {
-		return nil, err
+	disabled, discoveryErr := disabledHelmResources(ctx, ch, manifest, namespaced, disabledHelmSearchLimit)
+	// A setting rejected by Helm leaves independent results usable.
+	if disabled == "" || (discoveryErr != nil && !errors.Is(discoveryErr, errHelmSettingRejected)) {
+		return nil, discoveryErr
 	}
 
 	design, err := pCore.NewPatternFileFromK8sManifest(disabled, "", false, reg)
@@ -98,7 +102,7 @@ func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest strin
 	for _, comp := range design.Components {
 		key := helmComponentID(comp)
 		if prev := seen[key]; prev != nil {
-			if !reflect.DeepEqual(helmResourceContent(prev), helmResourceContent(comp)) {
+			if !reflect.DeepEqual(helmResourceContent(prev.Configuration), helmResourceContent(comp.Configuration)) {
 				return nil, errHelmConflict
 			}
 			continue
@@ -109,7 +113,7 @@ func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest strin
 		optional = append(optional, comp)
 	}
 
-	return optional, nil
+	return optional, discoveryErr
 }
 
 // Try each setting on its own. A switch that replaces or reconfigures an
@@ -193,7 +197,7 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 		if err != nil {
 			return err
 		}
-		if !maps.Equal(again, current) {
+		if !maps.EqualFunc(again, current, sameHelmResource) {
 			return errHelmRenderVaries
 		}
 		return nil
@@ -202,12 +206,18 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 	if err != nil {
 		return "", err
 	}
-	varies := !maps.Equal(enabled, again) || !maps.Equal(enabled, alternate)
+	varies := !maps.EqualFunc(enabled, again, sameHelmResource) || !maps.EqualFunc(enabled, alternate, sameHelmResource)
 	if varies {
 		if err := checkDefaults(); err != nil {
 			return "", err
 		}
 	}
+	type result struct {
+		override map[string]any
+		manifest string
+		err      error
+	}
+	var rejected error
 	var recheckDefaults bool
 	found := map[helmResourceID]int{}
 	var disabled []string
@@ -217,10 +227,7 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 		}
 
 		// Run at most two renders at a time. Keep components in values order.
-		var batch [2]struct {
-			override map[string]any
-			manifest string
-		}
+		var batch [2]result
 		var wg sync.WaitGroup
 		for i := range batch {
 			if !ok {
@@ -229,13 +236,17 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 			batch[i].override = override
 			wg.Go(func() {
 				// A chart can reject a setting without invalidating the rest.
-				batch[i].manifest, _ = render(batch[i].override, "")
+				batch[i].manifest, batch[i].err = render(batch[i].override, "")
 			})
 			override, ok = next()
 		}
 		wg.Wait()
 	candidates:
 		for _, candidate := range batch {
+			if candidate.err != nil {
+				rejected = errHelmSettingRejected
+				continue
+			}
 			if candidate.manifest == "" {
 				continue
 			}
@@ -255,20 +266,22 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 			if varies {
 				// Render the pair in the same two slots. Parse in sequence so
 				// the limits on YAML aliases apply across both documents.
-				var pair [2]string
+				var pair [2]result
 				for i, replacement := range replacements {
 					wg.Go(func() {
-						if text, err := render(candidate.override, replacement); err == nil {
-							pair[i] = text
-						}
+						pair[i].manifest, pair[i].err = render(candidate.override, replacement)
 					})
 				}
 				wg.Wait()
+				if pair[0].err != nil || pair[1].err != nil {
+					rejected = errHelmSettingRejected
+					continue
+				}
 				for i, expected := range [2]map[helmResourceID]string{again, alternate} {
-					if pair[i] == "" {
+					if pair[i].manifest == "" {
 						continue candidates
 					}
-					comparison[i], _, err = splitHelmManifest(ctx, pair[i], parsed, budget)
+					comparison[i], _, err = splitHelmManifest(ctx, pair[i].manifest, parsed, budget)
 					if err != nil {
 						return "", err
 					}
@@ -283,7 +296,7 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 			// One setting may add a ConfigMap and the worker that reads it.
 			// On conflict, keep only the defaults, never a partial set.
 			for id, doc := range docs {
-				if i, ok := found[id]; ok && disabled[i] != doc {
+				if i, ok := found[id]; ok && !sameHelmResource(disabled[i], doc) {
 					return "", errHelmConflict
 				}
 			}
@@ -299,7 +312,7 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 				}
 				// A generated value in the default render may also be used
 				// here, for example as a ConfigMap key. Never mix the two.
-				if varies && (comparison[0][id] != docs[id] || comparison[1][id] != docs[id]) {
+				if varies && (!sameHelmResource(comparison[0][id], docs[id]) || !sameHelmResource(comparison[1][id], docs[id])) {
 					return "", errHelmRenderVaries
 				}
 				if _, ok := found[id]; ok {
@@ -320,13 +333,13 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 			return "", err
 		}
 	}
-	return strings.Join(disabled, "\n---\n"), nil
+	return strings.Join(disabled, "\n---\n"), rejected
 }
 
 // Kubernetes places a namespaced resource without a namespace in "default".
-// Use the active copy when a setting only spells that namespace differently.
+// Match the active key when a setting only spells that namespace differently.
 func alignHelmNamespaces(docs, want map[helmResourceID]string, namespaced map[helmResourceID]bool) {
-	for id, expected := range want {
+	for id := range want {
 		key, twin := id, id
 		switch id.Metadata.Namespace {
 		case "":
@@ -344,45 +357,27 @@ func alignHelmNamespaces(docs, want map[helmResourceID]string, namespaced map[he
 			continue
 		}
 		delete(docs, twin)
-		if a, b := withoutHelmNamespace(got), withoutHelmNamespace(expected); a != nil && bytes.Equal(a, b) {
-			got = expected
-		}
 		docs[id] = got
 	}
 }
 
-// Marshal the document without metadata.namespace. Aliases stay unexpanded.
-func withoutHelmNamespace(doc string) []byte {
-	var root yaml.Node
-	if yaml.Unmarshal([]byte(doc), &root) != nil || len(root.Content) != 1 || root.Content[0].Kind != yaml.MappingNode {
-		return nil
+// The caller has matched resource IDs, including effective namespaces.
+// A List item and a standalone document can describe the same object.
+// Decode only differences and keep the original YAML for conversion.
+func sameHelmResource(a, b string) bool {
+	if a == b {
+		return true
 	}
-	top := root.Content[0]
-	for i := 0; i+1 < len(top.Content); i += 2 {
-		if top.Content[i].Value != "metadata" {
-			continue
-		}
-		metadata := top.Content[i+1]
-		if metadata.Kind != yaml.MappingNode {
-			return nil
-		}
-		for j := 0; j+1 < len(metadata.Content); j += 2 {
-			if metadata.Content[j].Value == "namespace" {
-				metadata.Content = slices.Delete(metadata.Content, j, j+2)
-				break
-			}
-		}
+	var left, right map[string]any
+	if utilyaml.UnmarshalStrict([]byte(a), &left) != nil || utilyaml.UnmarshalStrict([]byte(b), &right) != nil {
+		return false
 	}
-	out, err := yaml.Marshal(&root)
-	if err != nil {
-		return nil
-	}
-	return out
+	return reflect.DeepEqual(helmResourceContent(left), helmResourceContent(right))
 }
 
 func containsHelmResources(docs, want map[helmResourceID]string, compareContent bool) bool {
 	for id, expected := range want {
-		if got, ok := docs[id]; !ok || (compareContent && got != expected) {
+		if got, ok := docs[id]; !ok || (compareContent && !sameHelmResource(got, expected)) {
 			return false
 		}
 	}
@@ -390,9 +385,10 @@ func containsHelmResources(docs, want map[helmResourceID]string, compareContent 
 }
 
 var (
-	errHelmRenderVaries = errors.New("the chart renders differently each time")
-	errHelmConflict     = errors.New("the chart contains conflicting definitions of the same resource")
-	errHelmUnnamed      = errors.New("the chart contains a resource without a name")
+	errHelmSettingRejected = errors.New("Helm could not render one or more optional settings")
+	errHelmRenderVaries    = errors.New("the chart renders differently each time")
+	errHelmConflict        = errors.New("the chart contains conflicting definitions of the same resource")
+	errHelmUnnamed         = errors.New("the chart contains a resource without a name")
 )
 
 // Fix the output of direct randAlphaNum calls on a throwaway chart. The
@@ -468,7 +464,7 @@ func splitHelmManifest(ctx context.Context, manifest string, parsed map[string]h
 	var order []helmResourceID
 	var itemErr error
 	add := func(id helmResourceID, doc string) {
-		if previous, ok := docs[id]; ok && previous != doc {
+		if previous, ok := docs[id]; ok && !sameHelmResource(previous, doc) {
 			itemErr = errHelmConflict
 		}
 		order = append(order, id)
@@ -522,6 +518,10 @@ func splitHelmManifest(ctx context.Context, manifest string, parsed map[string]h
 			items, shared = items.Alias, true
 		}
 		if items.Kind != yaml.SequenceNode {
+			// Missing or null items add nothing. Discovery cannot read any other value.
+			if items.Kind != 0 && (items.Kind != yaml.ScalarNode || items.ShortTag() != "!!null") {
+				itemErr = errors.New("cannot read items in Helm List")
+			}
 			continue
 		}
 		for i, item := range items.Content {

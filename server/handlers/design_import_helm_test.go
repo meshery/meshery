@@ -119,6 +119,11 @@ spec:
 		return "{{ if .Values.worker.enabled }}\n" + after + worker + "{{ else }}\n" + before + "{{ end }}\n"
 	}
 	defaultAPI := strings.Replace(api, "name: api", "name: api, namespace: default", 1)
+	// The worker and a List with the given fields share one setting.
+	optionalList := func(fields string) string {
+		return api + "{{ if .Values.worker.enabled }}\n" + worker + "---\napiVersion: v1\nkind: List\n" + fields + "{{ end }}\n"
+	}
+	const configMap = "{apiVersion: v1, kind: ConfigMap, metadata: {name: one}}"
 
 	tests := []struct {
 		name, values, template string
@@ -131,6 +136,18 @@ spec:
 			values:   "api:\n  enabled: true\n" + workerOff,
 			template: "{{- if .Values.api.enabled }}\n" + api + "{{- end }}\n" + workerIfEnabled,
 			want:     both,
+		},
+		{
+			name:   "the API moves out of a List",
+			values: workerOff, template: afterSwitch(listTemplate(api), api), want: both,
+		},
+		{
+			name:   "the API moves into a List with the default namespace",
+			values: workerOff, template: afterSwitch(api, listTemplate(defaultAPI)), want: both,
+		},
+		{
+			name:   "moving the API out of a List also changes its image",
+			values: workerOff, template: afterSwitch(listTemplate(api), deploymentTemplate("api", "api:2")), want: apiOnly,
 		},
 		{
 			name:   "the API spells out the default namespace",
@@ -389,7 +406,13 @@ spec:
 			name:     "one invalid setting does not hide another resource",
 			values:   workerOff + "debug:\n  enabled: false\n",
 			template: api + workerIfEnabled + "{{- if .Values.debug.enabled }}{{ fail \"missing token\" }}{{- end }}\n",
-			want:     both,
+			want:     both, wantIncomplete: true,
+		},
+		{
+			name:     "one rejected setting with all resources off by default",
+			values:   workerOff + "debug:\n  enabled: false\n",
+			template: workerIfEnabled + "{{- if .Values.debug.enabled }}{{ fail \"missing token\" }}{{- end }}\n",
+			want:     map[string]component.ComponentDefinitionStatus{"worker": component.Ignored}, wantIncomplete: true,
 		},
 		{
 			name:     "unused and null settings",
@@ -421,6 +444,12 @@ spec:
 			template: api + "{{ if .Values.worker.enabled }}\n" + worker + listTemplate("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: one, name: two}\n") + "{{ end }}\n",
 			want:     apiOnly, wantIncomplete: true,
 		},
+		{name: "an optional List with items in a mapping", values: workerOff, template: optionalList("items: " + configMap + "\n"), want: apiOnly, wantIncomplete: true},
+		{name: "an optional List with items that read null as text", values: workerOff, template: optionalList("items: \"null\"\n"), want: apiOnly, wantIncomplete: true},
+		{name: "an optional List with items from an anchored mapping", values: workerOff, template: optionalList("shared: &one " + configMap + "\nitems: *one\n"), want: apiOnly, wantIncomplete: true},
+		{name: "an optional List without items", values: workerOff, template: optionalList(""), want: both},
+		{name: "an optional List with null items", values: workerOff, template: optionalList("items:\n"), want: both},
+		{name: "an optional List with no items", values: workerOff, template: optionalList("items: []\n"), want: both},
 		{
 			name:   "a generated ConfigMap key shared with the worker",
 			values: workerOff,
@@ -463,6 +492,15 @@ spec:
 				worker + "{{ end }}\n",
 			want:           map[string]component.ComponentDefinitionStatus{"keys": component.Enabled},
 			wantIncomplete: true,
+		},
+		{
+			name:   "two workers use the same ConfigMap with different field order and quoting",
+			values: workerOff + "queues:\n  enabled: false\n",
+			template: api + workerWithSettings("queues", "one") + strings.Replace(workerWithSettings("worker", "one"),
+				"metadata: {name: settings}\ndata: {one: \"on\"}", "data:\n  one: 'on'\nmetadata:\n  name: settings", 1),
+			want: map[string]component.ComponentDefinitionStatus{
+				"api": component.Enabled, "settings": component.Ignored, "worker": component.Ignored, "queues": component.Ignored,
+			},
 		},
 		{
 			name:           "two workers require conflicting ConfigMaps",
@@ -766,6 +804,29 @@ metadata: {name: worker}
 		design, _, err = convertFileToDesign(ctx, file, rm, nil, mode)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Empty(t, design.Components)
+	}
+}
+
+func TestHelmIncompleteComparison(t *testing.T) {
+	settings := func(yield func(map[string]any) bool) { yield(map[string]any{"enabled": true}) }
+	api := func(tag string) string { return deploymentTemplate("api", "api:"+tag) }
+	for _, failed := range []bool{false, true} {
+		render := func(override map[string]any, replacement string) (string, error) {
+			if override == nil {
+				return api(replacement), nil
+			}
+			if replacement == "y" {
+				if failed {
+					return "", fmt.Errorf("cannot render the worker")
+				}
+				// The comparison rendered successfully, but the worker disappeared.
+				return api(replacement), nil
+			}
+			return api(replacement) + deploymentTemplate("worker", "worker:1"), nil
+		}
+		disabled, err := searchHelmResources(t.Context(), api("random"), nil, settings, render)
+		assert.Error(t, err)
+		assert.Empty(t, disabled)
 	}
 }
 

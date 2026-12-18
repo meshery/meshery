@@ -19,7 +19,11 @@ func DryRun(prov ServiceInfoProvider, act ServiceActionProvider) ChainStageFunct
 			return
 		}
 
-		if _, err := executionPlan(data, prov.IsDelete()); err != nil {
+		// Only filtering an ignored component calls for checking the
+		// remaining dependencies before running the simulation.
+		if len(ignoredComponents(data.declared)) == 0 {
+			processAnnotations(data.Pattern)
+		} else if _, err := executionPlan(data, prov.IsDelete()); err != nil {
 			act.Terminate(err)
 			return
 		}
