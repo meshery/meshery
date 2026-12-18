@@ -180,6 +180,7 @@ mesheryctl system check --operator
 		if err != nil {
 			return ErrHealthCheckFailed(err)
 		}
+		failure = 0
 
 		runPreflightCheck := systemCheckFlags.Pre || systemCheckFlags.Preflight
 		if runPreflightCheck {
@@ -221,6 +222,7 @@ mesheryctl system check --operator
 				return err
 			}
 		}
+		adapterFailures := failure
 
 		currContext, err := hc.mctlCfg.GetCurrentContext()
 		if err != nil {
@@ -239,6 +241,11 @@ mesheryctl system check --operator
 
 		skipFullCheck := systemCheckFlags.OperatorsFlag || systemCheckFlags.AdaptersFlag || systemCheckFlags.Adapter != "" || systemCheckFlags.ComponentsFlag
 		if skipFullCheck {
+			if adapterFailures > 0 {
+				// The checks above already explain what failed.
+				cmd.SilenceUsage = true
+				return ErrAdapterChecksFailed(adapterFailures)
+			}
 			return nil
 		}
 
