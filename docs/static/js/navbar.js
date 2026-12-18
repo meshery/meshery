@@ -125,6 +125,10 @@ document.addEventListener("keydown", function (event) {
     !isEditable
   ) {
     event.preventDefault();
+    const sidebar = searchInput.closest(".left-container");
+    if (sidebar && !sidebar.classList.contains("left-container--active")) {
+      document.getElementById("toggleBtnSidebarNav")?.click();
+    }
     searchInput.focus();
   }
 });
