@@ -17,6 +17,8 @@ package system
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/manifoldco/promptui"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -53,31 +55,28 @@ var tokenCmd = &cobra.Command{
 
 func checkTokenName(n int) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
-		if len(args) != n || args[0] == "" {
-			return fmt.Errorf("token name is required in command, accepts %d arg(s), received %d or empty string", n, len(args))
+		if len(args) != n || strings.TrimSpace(args[0]) == "" {
+			return fmt.Errorf("token name is required in command, accepts %d arg(s), received %d or empty/whitespace-only string", n, len(args))
 		}
 		return nil
 	}
 }
 
 var createTokenCmd = &cobra.Command{
-	Use:   "create",
+	Use:   "create <token-name>",
 	Short: "Create a token in your meshconfig",
-	Long: `Create the token with provided token name (optionally token path) to your meshconfig tokens.
+	Long: `Create the token with provided token name (optionally token path) to your meshconfig tokens. The token name must not be empty or contain only whitespace, and it is stored exactly as typed, so surrounding spaces become part of the name. When -f specifies a relative path to an existing file in the current working directory, it is stored as an absolute path; a bare filename with no matching file in the current directory still resolves under ~/.meshery (so a same-named file in the current working directory takes precedence over ~/.meshery).
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/token/create`,
 	Example: `
-mesheryctl system token create [token-name] -f [token-path]
-mesheryctl system token create [token-name] (default path is auth.json)
-mesheryctl system token create [token-name] -f [token-path] --set
+mesheryctl system token create my-token -f [token-path]
+mesheryctl system token create my-token (default path is auth.json)
+mesheryctl system token create my-token -f [token-path] --set
 	`,
 	Args: checkTokenName(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tokenName := args[0]
 		configPath := utils.GetActiveConfigPath()
-		resolvedTokenPath := tokenPath
-		if resolvedTokenPath == "" {
-			resolvedTokenPath = "auth.json"
-		}
+		resolvedTokenPath := resolveCreateTokenLocation(tokenPath)
 
 		token := config.Token{
 			Name:     tokenName,
@@ -99,11 +98,11 @@ mesheryctl system token create [token-name] -f [token-path] --set
 	},
 }
 var deleteTokenCmd = &cobra.Command{
-	Use:   "delete",
+	Use:   "delete <token-name>",
 	Short: "Delete a token from your meshconfig",
-	Long:  "Delete the token with provided token name from your meshconfig tokens. A token that a context still uses cannot be deleted; set another token on that context first.",
+	Long:  "Delete the token with provided token name from your meshconfig tokens. The token name must not be empty or contain only whitespace, and it is matched exactly as stored, including surrounding spaces. A token that a context still uses cannot be deleted; set another token on that context first.",
 	Example: `
-mesheryctl system token delete [token-name]
+mesheryctl system token delete my-token
 	`,
 	Args: checkTokenName(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -118,11 +117,11 @@ mesheryctl system token delete [token-name]
 	},
 }
 var setTokenCmd = &cobra.Command{
-	Use:   "set",
+	Use:   "set <token-name>",
 	Short: "Set token for context",
 	Long:  "Set token for current context or context specified with --context flag. The token must already exist in your meshconfig tokens.",
 	Example: `
-mesheryctl system token set [token-name] 
+mesheryctl system token set my-token
 	`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -178,7 +177,7 @@ var viewTokenCmd = &cobra.Command{
 	Long:  "View a specific token in meshery config",
 	Example: `
 // View a specific token
-mesheryctl system token view [token-name]
+mesheryctl system token view my-token
 
 // View token of current context
 mesheryctl system token view
@@ -294,6 +293,30 @@ func resolveTokenTargetContext(cmd *cobra.Command, configPath string) string {
 		}
 	}
 	return viper.GetString("current-context")
+}
+
+// resolveCreateTokenLocation normalizes the -f path for `system token create`.
+// Relative paths pointing to an existing file in the current working directory
+// are converted to absolute paths so later commands do not resolve them under
+// ~/.meshery, while default, tilde, absolute, and non-existing names retain
+// existing GetTokenLocation semantics.
+func resolveCreateTokenLocation(rawPath string) string {
+	if rawPath == "" {
+		return "auth.json"
+	}
+	if filepath.IsAbs(rawPath) || strings.HasPrefix(rawPath, "~/") {
+		return rawPath
+	}
+	if info, err := os.Stat(rawPath); err == nil && !info.IsDir() {
+		resolvedPath := rawPath
+		if evalPath, err := filepath.EvalSymlinks(rawPath); err == nil {
+			resolvedPath = evalPath
+		}
+		if absPath, err := filepath.Abs(resolvedPath); err == nil {
+			return absPath
+		}
+	}
+	return rawPath
 }
 
 func init() {

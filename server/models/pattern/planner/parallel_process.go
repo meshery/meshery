@@ -1,11 +1,18 @@
 package planner
 
 import (
+	"context"
 	"fmt"
+	"math/rand"
 	"sync"
+	"time"
 
 	"github.com/meshery/meshkit/logger"
 )
+
+// DefaultConcurrencyLimit is the default maximum number of components
+// that can execute fn(...) concurrently in ParallelProcessGraph.Traverse.
+const DefaultConcurrencyLimit = 10
 
 // ParallelProcessGraph provides methods for parallel processing of the graph
 type ParallelProcessGraph struct {
@@ -16,6 +23,14 @@ type ParallelProcessGraph struct {
 	// look a node up by name again.
 	dependents map[string][]*ParallelProcessGraphNode
 	wg         sync.WaitGroup
+
+	// ConcurrencyLimit bounds the maximum number of components executing fn concurrently.
+	// If <= 0, DefaultConcurrencyLimit is used.
+	ConcurrencyLimit int
+
+	// MaxJitter is an optional upper bound for random jitter added before executing fn.
+	// Useful in high-scale deployments to desynchronize simultaneous requests.
+	MaxJitter time.Duration
 }
 
 // ParallelProcessGraphNode is the node for ParallelProcessGraph
@@ -29,6 +44,12 @@ type ParallelProcessGraphNode struct {
 	DepCancleCh chan string
 
 	DepCount int
+
+	// sem bounds concurrent execution of fn across nodes in the graph.
+	sem chan struct{}
+
+	// maxJitter specifies maximum duration for random jitter before calling fn.
+	maxJitter time.Duration
 }
 
 // NewParallelProcessGraph creates a parallel processing graph
@@ -38,6 +59,7 @@ func NewParallelProcessGraph(g *Graph) (*ParallelProcessGraph, error) {
 	pg := &ParallelProcessGraph{
 		ParallelProcessGraphNodeMap: make(map[string]*ParallelProcessGraphNode),
 		dependents:                  make(map[string][]*ParallelProcessGraphNode),
+		ConcurrencyLimit:            DefaultConcurrencyLimit,
 	}
 
 	// Copy the nodes data
@@ -82,20 +104,50 @@ func NewParallelProcessGraph(g *Graph) (*ParallelProcessGraph, error) {
 	return pg, nil
 }
 
-// Traverse spins up the processes concurrently if it can
-func (g *ParallelProcessGraph) Traverse(fn VisitFn, withheld WithheldFn, log logger.Handler) {
-	// Spin up the processes concurrently
-	for name, node := range g.ParallelProcessGraphNodeMap {
-		g.wg.Add(1)
-		go node.Process(g.dependents[name], &g.wg, fn, withheld, log)
+// Traverse spins up the processes concurrently if it can, bounding concurrent
+// visitor execution using a semaphore to avoid thundering herd on downstream APIs.
+// If ctx is cancelled before or during traversal, Traverse aborts remaining work
+// and returns ctx.Err().
+func (g *ParallelProcessGraph) Traverse(ctx context.Context, fn VisitFn, withheld WithheldFn, log logger.Handler) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
-	g.wg.Wait()
+	limit := g.ConcurrencyLimit
+	if limit <= 0 {
+		limit = DefaultConcurrencyLimit
+	}
+	sem := make(chan struct{}, limit)
+
+	// Spin up the processes concurrently
+	for name, node := range g.ParallelProcessGraphNodeMap {
+		node.sem = sem
+		node.maxJitter = g.MaxJitter
+		g.wg.Add(1)
+		go node.Process(ctx, g.dependents[name], &g.wg, fn, withheld, log)
+	}
+
+	waitCh := make(chan struct{})
+	go func() {
+		g.wg.Wait()
+		close(waitCh)
+	}()
+
+	select {
+	case <-ctx.Done():
+		<-waitCh
+		return ctx.Err()
+	case <-waitCh:
+		return ctx.Err()
+	}
 }
 
 // Process starts an internal loop which listens for the signals on the channels
 // and operate accordingly
-func (v *ParallelProcessGraphNode) Process(deps []*ParallelProcessGraphNode, wg *sync.WaitGroup, fn VisitFn, withheld WithheldFn, log logger.Handler) {
+func (v *ParallelProcessGraphNode) Process(ctx context.Context, deps []*ParallelProcessGraphNode, wg *sync.WaitGroup, fn VisitFn, withheld WithheldFn, log logger.Handler) {
 	signaled := make(map[*ParallelProcessGraphNode]bool, len(deps))
 	sendSignals := func(ok bool) {
 		for _, dep := range deps {
@@ -132,6 +184,10 @@ func (v *ParallelProcessGraphNode) Process(deps []*ParallelProcessGraphNode, wg 
 	// dependencies.
 	for depSuccessCount+depFailCount < v.DepCount {
 		select {
+		case <-ctx.Done():
+			log.Debug("aborted due to context cancellation:", v.Name)
+			sendSignals(false)
+			return
 		case name := <-v.DepCancleCh:
 			depFailCount++
 
@@ -156,9 +212,44 @@ func (v *ParallelProcessGraphNode) Process(deps []*ParallelProcessGraphNode, wg 
 		return
 	}
 
+	// Check context cancellation before initiating deployment work
+	if err := ctx.Err(); err != nil {
+		sendSignals(false)
+		return
+	}
+
 	// The resources are deployed in correct order and dependsOn is respected but sometimes it has issues, for eg: CR depends on CRD, hence when deployment request to k8s to deploy CRD succeeds, we continue with the deployment of dependent CR.
 	// The 200 response from k8s doesn’t guarantee that resource is available to use, it is just an indication that req is received and being worked on, therefore in ceratin cases, deployment failures are experienced and hence we need a mechanism to ensure that the dependent resource is actually deployed and ready to use before conitnuing.
-	ok := fn(v.Name, v.Data.Data)
+	// Bounded concurrency & jitter: Apply optional jitter first to desynchronize
+	// bursts, then acquire a token from the semaphore right before calling fn so
+	// that slots are held only for actual deployment work.
+	ok := func() bool {
+		if v.maxJitter > 0 {
+			jitter := time.Duration(rand.Int63n(int64(v.maxJitter)))
+			timer := time.NewTimer(jitter)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return false
+			case <-timer.C:
+			}
+		}
+
+		if v.sem != nil {
+			select {
+			case <-ctx.Done():
+				return false
+			case v.sem <- struct{}{}:
+				defer func() { <-v.sem }()
+			}
+		}
+
+		if err := ctx.Err(); err != nil {
+			return false
+		}
+
+		return fn(ctx, v.Name, v.Data.Data)
+	}()
 	log.Debug("RESPONSE GOT FOR", v.Name, ":", ok)
 
 	// Send the appropriate signal

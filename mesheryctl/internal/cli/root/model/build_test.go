@@ -88,6 +88,7 @@ func TestModelBuild(t *testing.T) {
 			Short:   buildModelCmd.Short,
 			Long:    buildModelCmd.Long,
 			Example: buildModelCmd.Example,
+			Args:    buildModelCmd.Args,
 			PreRunE: buildModelCmd.PreRunE,
 			RunE:    buildModelCmd.RunE,
 		}
@@ -426,6 +427,40 @@ func TestModelBuild(t *testing.T) {
 			ExpectedError:    ErrModelBuildFromStrings(errBuildUsage),
 		},
 		{
+			Name:             "given whitespace-only argument when model build then throw error",
+			Args:             []string{"build", "   "},
+			ExpectError:      true,
+			ExpectedResponse: "",
+			IsOutputGolden:   false,
+			ExpectedError:    ErrModelBuildFromStrings(errBuildUsage),
+		},
+		{
+			Name:             "given multiple unexpected arguments when model build then throw error",
+			Args:             []string{"build", "arg1", "arg2"},
+			ExpectError:      true,
+			ExpectedResponse: "",
+			IsOutputGolden:   false,
+			ExpectedError:    ErrModelBuildFromStrings(errBuildUsage),
+		},
+		{
+			Name:             "given name only with surrounding whitespace when model build then model is built",
+			Args:             []string{"build", "  " + buildTestDynamoController + "  "},
+			ExpectError:      false,
+			ExpectedResponse: "model.build.from-model-name-only.golden",
+			ExpectedFiles: []string{
+				buildTestDynamoController + ".tar",
+			},
+			SetupHooks: []func(){
+				setupHookModelInit("init", buildTestDynamoController, "--version", buildTestVersion),
+			},
+			CleanupHooks: []func(){
+				cleanUpHookRemoveDirsAndFiles(
+					buildTestDynamoController,
+					buildTestDynamoController+".tar",
+				),
+			},
+		},
+		{
 			Name:             "given wrong input param format when model build then throw error",
 			Args:             []string{"build", buildTestEC2Controller + "/" + buildTestVersion + "/smthelse"},
 			ExpectError:      true,
@@ -449,7 +484,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildMultiVersionNotSupported, "v0.1.0, v0.1.1, v0.1.2")),
 		},
 		{
 			Name:             "given name and two version directories when model build then throw error",
@@ -467,7 +502,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildMultiVersionNotSupported, "v1.0.0, v2.0.0")),
 		},
 		{
 			Name:             "given name, two version directories and .git directory when model build then throw error",
@@ -485,7 +520,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildMultiVersionNotSupported, "v1.0.0, v2.0.0")),
 		},
 		{
 			Name:             "given name, two version directories and docs directory when model build then throw error",
@@ -503,7 +538,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildMultiVersionNotSupported, "v1.0.0, v2.0.0")),
 		},
 		{
 			Name:             "given name and no version directories when model build then throw error",
@@ -526,7 +561,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildNoVersionFound, buildTestNoVersionDir)),
 		},
 		{
 			Name:             "given name and only hidden directory when model build then throw error",
@@ -546,7 +581,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildNoVersionFound, buildTestNoVersionDir)),
 		},
 		{
 			Name:             "given name, docs directory with guide.md and README.md without valid version directory when model build then throw error",
@@ -573,7 +608,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildNoVersionFound, buildTestNoVersionDir)),
 		},
 		{
 			Name:             "given name and only regular files without valid version directory when model build then throw error",
@@ -599,7 +634,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildNoVersionFound, buildTestNoVersionDir)),
 		},
 		{
 			Name:             "given folder does not exist when model build then throw error",

@@ -27,9 +27,9 @@ Meshery supports different types of relationships to cater to various use cases:
 - **Hierarchical Relationships:** These represent parent-child relationships between components, where one component is a dependency of another. Parent-child relationships show clear lineage, similar to a family tree (child, parent, grandparent, etc.).
 - **Sibling Relationships:** These represent relationships between components that are not directly dependent on each other but may still interact or influence each other's behavior; they describe components that share a common origin but operate independently (siblings, cousins, etc.).
 - **Edge Relationships:** These represent relationships that are visually depicted as edges connecting components in Meshery. Edge relationships are used to define how components interact with each other, such as network connections, bindings, or permissions. They are also used to identify interdependencies between components.
-- **TagSets Relationships:** These represent relationships between components of same Labels or Annotations key/value pairs. Labels and Annotations are two different types of Tags. Labels are often used to identify components and are visible on the design canvas. Annotations are often used to provide additional information about components.
+- **TagSets Relationships:** These represent relationships between components sharing the same Labels or Annotations key/value pairs. Labels and Annotations are two different types of Tags. Labels are often used to identify components and are visible on the design canvas. Annotations are often used to provide additional information about components.
  
-Relationships are categorized into different kinds, types, and subtypes, so that they can be expressive of the specific manner in which one or more components relate to one another. Each type of relationship can be interpreted by Meshery UI (or other [extensions]({{< ref "extensions/_index.md" >}})) and mapped to a specific visual paradigm for the given kind relationship. Let's look at some examples of these visual paradigms; let's explore examples of ways in which relationships are represented in Meshery.
+Relationships are categorized into different kinds, types, and subtypes, so that they can be expressive of the specific manner in which one or more components relate to one another. Each type of relationship can be interpreted by Meshery UI (or other [extensions]({{< ref "extensions/_index.md" >}})) and mapped to a specific visual paradigm for the given kind of relationship. Let's look at some examples of these visual paradigms; let's explore examples of ways in which relationships are represented in Meshery.
 
 
 <!-- Broadly, here is a list of the different types of relationships that Meshery supports:
@@ -192,16 +192,15 @@ Logical or declarative links between components where one component refers to an
 
 ### 6. Hierarchical - Parent - Wallet
 
-**Example**
+A wallet relationship copies part of a child component's configuration into its parent.
 
-- Example 1) (binary and configuration) --> IstioWASMPlugin
-- Example 2) WASMFilter (binary and configuration) --> IstioEnvoyFilter
+<details>
+<summary>Example: Meshery WASMFilter → Istio EnvoyFilter</summary>
 
-<details close><summary>Visual Representation of Hierarchical-Parent-Wallet Relationship</summary>
-           <figure><br><figcaption>1. Hierarchical-Parent-Wallet: WASMFilter and IstioEnvoyFilter<a target="_blank" href="https://playground.meshery.io/extension/meshmap?mode=design&design=7d3107fb-c0fe-43cb-9729-cf1674e5d1af"> (open in playground)</a></figcaption>
-           </figure>
-<div id="embedded-design-d0987b9a-b20e-4bc1-b47c-69ca3078d380" style="height:30rem;width:100%;"></div>
-<script src="./images/embedded-design-hierarchical-parent-wallet-relationship.js" type="module" ></script>
+The child is a Meshery `WASMFilter`, and the parent is an Istio `EnvoyFilter`. The relationship reads the child's `configuration.config` and writes it to `configuration.spec.configPatches[].patch.value` in the parent.
+
+See the [relationship selector example]({{< ref "project/contributing/models/relationships.md#actions-mutatorref-and-mutatedref" >}}) for the source and destination paths.
+
 </details>
 
 ### 7. Hierarchical - Parent - Inventory
@@ -259,6 +258,10 @@ See [Contributing to Relationships]({{< ref "project/contributing/models/relatio
 ## Selectors in Relationships
 
 In Meshery, a selector specifies which components participate in a relationship. The field name is `selectors` (an array of selector-set items). Items in the array are OR; inside one item, every `from` entry relates to every `to` entry - a cross-product.
+
+The selector's `model.name` also scopes each endpoint. An omitted or empty name,
+or `*`, matches components from any model; a specific name or regular expression
+matches only components whose model name satisfies the selector.
 
 Here are examples of pairs that share a visual paradigm. The ConfigMap pairs are **edge / non-binding / reference**. The WASMFilter pair is **hierarchical / parent / wallet**, not inventory.
 

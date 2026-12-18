@@ -39,8 +39,8 @@ import (
 	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
 	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1alpha2"
-	"github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/meshery/schemas/models/v1beta2/component"
+	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 	design "github.com/meshery/schemas/models/v1beta3/design"
 	"gopkg.in/yaml.v3"
 )
@@ -293,20 +293,33 @@ func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBu
 	if errorParsingToMeshkitError == nil {
 		rw.WriteHeader(http.StatusBadRequest)
 		_, _ = rw.Write(body)
-		h.log.Error(&meshkitErr)
-		event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
-			"error": meshkitErr,
-		}).Build()
-
+		if h.log != nil {
+			h.log.Error(&meshkitErr)
+		}
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
+				"error": meshkitErr,
+			}).Build()
+		}
 	} else {
-		h.log.Error(ErrSavePattern(err))
-		writeMeshkitError(rw, ErrSavePattern(err), http.StatusBadRequest)
-		event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-			"error": ErrSavePattern(err),
-		}).WithDescription(ErrSavePattern(err).Error()).Build()
+		if err == nil {
+			err = fmt.Errorf("failed to save design")
+		}
+		saveErr := ErrSavePattern(err)
+		if h.log != nil {
+			h.log.Error(saveErr)
+		}
+		writeMeshkitError(rw, saveErr, http.StatusBadRequest)
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+				"error": saveErr,
+			}).WithDescription(saveErr.Error()).Build()
+		}
 	}
 
-	h.persistAndPublish(provider, token, userID, event)
+	if event != nil && !isNilProvider(provider) {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 }
 
 func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBuilder *events.EventBuilder, userID core.Uuid, body []byte, err error, provider models.Provider, token string) {
@@ -325,20 +338,30 @@ func (h *Handler) handleProviderPatternGetError(rw http.ResponseWriter, eventBui
 	if errorParsingToMeshkitError == nil {
 		rw.WriteHeader(http.StatusBadRequest)
 		_, _ = rw.Write(body)
-		h.log.Error(&meshkitErr)
-		event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
-			"error": meshkitErr,
-		}).Build()
-
+		if h.log != nil {
+			h.log.Error(&meshkitErr)
+		}
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
+				"error": meshkitErr,
+			}).Build()
+		}
 	} else {
-		h.log.Error(ErrGetPattern(err))
-		writeMeshkitError(rw, ErrGetPattern(err), providerStatusOrInternal(err))
-		event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-			"error": ErrGetPattern(err),
-		}).WithDescription(ErrGetPattern(err).Error()).Build()
+		getErr := ErrGetPattern(err)
+		if h.log != nil {
+			h.log.Error(getErr)
+		}
+		writeMeshkitError(rw, getErr, providerStatusOrInternal(err))
+		if eventBuilder != nil {
+			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+				"error": getErr,
+			}).WithDescription(getErr.Error()).Build()
+		}
 	}
 
-	h.persistAndPublish(provider, token, userID, event)
+	if event != nil && !isNilProvider(provider) {
+		h.persistAndPublish(provider, token, userID, event)
+	}
 }
 
 func (h *Handler) handlePatternPOST(
@@ -854,7 +877,7 @@ func (h *Handler) DeleteMesheryPatternHandler(
 			"error": errPatternDelete,
 		}).WithDescription("Error: Could not delete design.").Build()
 		h.persistAndPublish(provider, token, userID, event)
-		writeMeshkitError(rw, errPatternDelete, http.StatusInternalServerError)
+		writeMeshkitError(rw, errPatternDelete, providerStatusOrInternal(err))
 		return
 	}
 
@@ -866,6 +889,15 @@ func (h *Handler) DeleteMesheryPatternHandler(
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
 		h.log.Error(err)
 	}
+}
+
+// designOCIRepositoryName maps a design name to the repository name of the
+// design's OCI image. Spaces are removed and the name is lowercased, as the
+// export always did, so a name that already gave a valid repository name keeps
+// it. Any other name is sanitized the same way model export sanitizes model
+// names.
+func designOCIRepositoryName(designName string) string {
+	return ociRepositoryNameOr(strings.ToLower(strings.ReplaceAll(designName, " ", "")), "design")
 }
 
 // GetMesheryPatternHandler returns the pattern file with the given id
@@ -1201,9 +1233,9 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		event := newDownloadEvent().WithSeverity(events.Informational).WithDescription(fmt.Sprintf("OCI Image built. Digest: %v, Size: %v", digest, size)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		pretifiedName := strings.ToLower(strings.ReplaceAll(pattern.Name, " ", "")) // ensures that tag validation passes
-		tmpOCITarFilePath := filepath.Join(tmpDir, pretifiedName+".tar")
-		err = oci.SaveOCIArtifact(ociImg, tmpOCITarFilePath, pretifiedName)
+		repositoryName := designOCIRepositoryName(pattern.Name)
+		tmpOCITarFilePath := filepath.Join(tmpDir, "design.tar")
+		err = oci.SaveOCIArtifact(ociImg, tmpOCITarFilePath, repositoryName)
 		if err != nil {
 			h.log.Error(ErrSaveOCIArtifact(err))
 			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
@@ -2387,7 +2419,7 @@ func mapModelRelatedData(reg *meshmodel.RegistryManager, patternFile *design.Pat
 
 		comp.Model = wc.Model
 		if wc.Model.Registrant.Status == "" {
-			comp.Model.Registrant.Status = connection.ConnectionStatusRegistered
+			comp.Model.Registrant.Status = connectionv1beta3.ConnectionStatusRegistered
 		}
 		comp.Format = wc.Format
 		comp.Version = wc.Version

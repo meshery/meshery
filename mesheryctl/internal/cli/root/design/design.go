@@ -19,13 +19,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
+	"net/url"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/pattern/core"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
@@ -92,28 +92,6 @@ func init() {
 	DesignCmd.AddCommand(availableSubcommands...)
 }
 
-func getDesignSourceTypes() ([]string, error) {
-	apiResponse, err := api.Fetch[[]models.PatternSourceTypesAPIResponse]("api/pattern/types")
-	if err != nil {
-		return nil, err
-	}
-
-	sourceTypes := make([]string, 0, len(*apiResponse))
-	for _, sourceTypeResponse := range *apiResponse {
-		sourceTypes = append(sourceTypes, strings.ToLower(sourceTypeResponse.DesignType))
-	}
-
-	return sourceTypes, nil
-}
-
-func retrieveProvidedSourceType(sType string, validDesignSourceTypes []string) (string, error) {
-	sType = strings.ToLower(sType)
-	if slices.Contains(validDesignSourceTypes, sType) {
-		return sType, nil
-	}
-	return "", ErrInValidSource(sType, validDesignSourceTypes)
-}
-
 // fetchDesignByID fetches a design from the server by ID and parses it into a PatternFile.
 func fetchDesignByID(baseUrl, designID string) (pattern.PatternFile, error) {
 	dataURL := fmt.Sprintf("%s/api/pattern/%s", baseUrl, designID)
@@ -149,13 +127,72 @@ func fetchDesignFromGithub(fileURL string) ([]byte, error) {
 		return nil, utils.ErrParseGithubFile(err, fileURL)
 	}
 
-	rawURL := repoURL
+	var rawURL string
 	if filePath != "" {
 		rawURL = strings.Replace(repoURL, "https://github.com/", "https://raw.githubusercontent.com/", 1) + "/" + filePath
+	} else {
+		rawURL = fileURL
 	}
 
 	client := &http.Client{Timeout: githubDownloadTimeout}
 	resp, err := client.Get(rawURL)
+	if err != nil {
+		return nil, utils.ErrFailRequest(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, utils.ErrResponseStatus(resp.StatusCode)
+	}
+
+	content, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, utils.ErrReadFromBody(err)
+	}
+	return content, nil
+}
+
+func isGithubURL(fileURL string) bool {
+	u, err := url.Parse(fileURL)
+	if err != nil {
+		return false
+	}
+	return u.Hostname() == "github.com" || u.Hostname() == "raw.githubusercontent.com"
+}
+
+// designFileName derives a clean file name from a file path or URL, stripping query parameters.
+func designFileName(filePathOrURL string) string {
+	if utils.IsValidUrl(filePathOrURL) {
+		if u, err := url.Parse(filePathOrURL); err == nil && u.Path != "" {
+			base := path.Base(u.Path)
+			if base != "." && base != "/" && base != "" {
+				return base
+			}
+		}
+		return "design.yaml"
+	}
+	return filepath.Base(filePathOrURL)
+}
+
+// fetchDesignFile downloads a design file from a URL. If the URL points to GitHub,
+// it is normalized and fetched via fetchDesignFromGithub. For other HTTP/HTTPS URLs,
+// it is fetched directly.
+func fetchDesignFile(fileURL string) ([]byte, error) {
+	u, err := url.Parse(fileURL)
+	if err != nil {
+		return nil, utils.ErrFailRequest(err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", u.Scheme))
+	}
+
+	if isGithubURL(fileURL) {
+		return fetchDesignFromGithub(fileURL)
+	}
+
+	client := &http.Client{Timeout: githubDownloadTimeout}
+	resp, err := client.Get(fileURL)
 	if err != nil {
 		return nil, utils.ErrFailRequest(err)
 	}

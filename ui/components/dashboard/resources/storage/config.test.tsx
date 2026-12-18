@@ -1,3 +1,4 @@
+import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../utils/k8s-utils', () => ({
@@ -68,7 +69,7 @@ describe('useStorageTableConfig', () => {
   it('formats PV storage class via spec attribute parsing', () => {
     const pvCols = config.PersistentVolume.columns;
     const scCol = pvCols.find((c: any) => c.label === 'Storage Class');
-    const { container } = require('@testing-library/react').render(
+    const { container } = render(
       scCol.options.customBodyRender(JSON.stringify({ storageClassName: 'gp2' })),
     );
     expect(container.textContent).toBe('gp2');
@@ -117,5 +118,12 @@ describe('useStorageTableConfig', () => {
       () => {},
     );
     expect(pending.props.children).toBe('Pending (20Gi)');
+  });
+
+  it('does not throw when spec or status contains malformed JSON', () => {
+    const pvCols = config.PersistentVolume.columns;
+    const scCol = pvCols.find((c: any) => c.label === 'Storage Class');
+    const { container } = render(scCol.options.customBodyRender('{invalid'));
+    expect(container.textContent).toBe('');
   });
 });

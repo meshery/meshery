@@ -14,7 +14,7 @@ Manage Meshery connections
 
 ## Synopsis
 
-View and manage your Meshery connection.
+View and manage your Meshery connections.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -74,7 +74,7 @@ mesheryctl connection create --type minikube
 </div>
 </pre> 
 
-List all the connection
+List all the connections
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -88,6 +88,16 @@ mesheryctl connection list
 <div class='codeblock'>
 <div class='clipboardjs'>
 mesheryctl connection list --count
+
+</div>
+</div>
+</pre> 
+
+View details of a specific connection
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl connection view [connection-name|connection-id]
 
 </div>
 </div>

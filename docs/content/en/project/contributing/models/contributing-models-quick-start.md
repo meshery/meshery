@@ -2,7 +2,7 @@
 title: Contributing to Models Quick Start
 description: A no-fluff guide to creating your own Meshery Models quickly.
 categories: [contributing]
-aliases: [project/contributing/contributing-models-quick-start]
+aliases: [/project/contributing/contributing-models-quick-start]
 weight: -5
 ---
 
@@ -18,15 +18,19 @@ To get started quickly, check out the [Creating Models]({{< ref "guides/configur
 
 ### Contributing a Model Definition
 
-1. Fork the [meshery/meshery.io](https://github.com/meshery/meshery.io) repository.
-1. Create a new branch in your fork of the meshery/meshery.io repository.
-1. Add your model definition to the `collections/_models` directory.
-1. Create a pull request to the meshery/meshery.io repository.
-1. Once your pull request is merged, your model will be available in the next Meshery release.
+1. Fork and clone the [meshery/meshery](https://github.com/meshery/meshery) repository.
+1. Create a new branch in your fork.
+1. Generate or scaffold your model files using `mesheryctl registry generate` or `mesheryctl model init`.
+1. Place your model definition under `models/<model-name>/<model-version>/<definition-version>/` (for example, `models/example/v1.0.0/v1.0.0/`).
+   - **Important for `mesheryctl model init`:** While `mesheryctl registry generate` creates the nested `<definition-version>` directory automatically, `mesheryctl model init example --path models --version v1.0.0` writes `model.json`, `components/`, and `relationships/` directly under `models/example/v1.0.0/`. Move those generated files into a definition-version subdirectory such as `models/example/v1.0.0/v1.0.0/` so Meshery Server's seeder can discover `model.json`.
+1. Commit your signed-off changes (`git commit -s`) and create a pull request to the `meshery/meshery` repository.
+1. Once your pull request is merged, your model will be included in the next Meshery release.
+
+> To package and import an exported model as an OCI image, see [Push or Pull a Model Image]({{< ref "guides/configuration-management/push-pull-model-image.md" >}}) (`mesheryctl model build --path models <model-name>/<model-version>` and `mesheryctl model import`). To publish to the [Meshery Catalog](https://meshery.io/catalog), open the [Model Catalog issue template](https://github.com/meshery/meshery/blob/master/.github/ISSUE_TEMPLATE/model-catalog.md).
 
 ### Next Steps
 
-To learn more about how to contribute and customize your models, check out the full [Contributing to Models]({{< ref "project/contributing/models" >}}) documentation. We encourage you to get involved in the development of Meshery Models and to share your feedback!
+To learn more about how to contribute and customize your models, check out the full [Contributing to Models]({{< ref "project/contributing/models/models/index.md" >}}) documentation. We encourage you to get involved in the development of Meshery Models and to share your feedback!
 
 {{% alert color="info" title="Meshery Models are Extensible" %}}
 Meshery Models are designed to be extensible, allowing you to define new components as needed. If you have an idea for a new component, please create one and share it with the Meshery community.
