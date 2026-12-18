@@ -73,4 +73,49 @@ describe('useStorageTableConfig', () => {
     );
     expect(container.textContent).toBe('gp2');
   });
+
+  it('shows PVC actual capacity, distinguishes expanding request, and labels pending request', () => {
+    const meshSyncResources = [
+      {
+        status: { attribute: JSON.stringify({ capacity: { storage: '10Gi' } }) },
+      },
+      {
+        status: { attribute: JSON.stringify({ capacity: { storage: '10Gi' } }) },
+      },
+      {
+        status: { attribute: JSON.stringify({}) },
+      },
+    ];
+    const cfg = useStorageTableConfig(
+      () => {},
+      meshSyncResources,
+      {},
+      {},
+      'PersistentVolumeClaim',
+      () => {},
+    ).PersistentVolumeClaim;
+    const sizeCol = cfg.columns.find((col) => col.label === 'Size');
+    expect(sizeCol).toBeDefined();
+
+    const expanding = sizeCol!.options.customBodyRender!(
+      JSON.stringify({ resources: { requests: { storage: '20Gi' } } }),
+      { rowIndex: 0 } as any,
+      () => {},
+    );
+    expect(expanding.props.children).toBe('10Gi (requested: 20Gi)');
+
+    const steady = sizeCol!.options.customBodyRender!(
+      JSON.stringify({ resources: { requests: { storage: '10Gi' } } }),
+      { rowIndex: 1 } as any,
+      () => {},
+    );
+    expect(steady.props.children).toBe('10Gi');
+
+    const pending = sizeCol!.options.customBodyRender!(
+      JSON.stringify({ resources: { requests: { storage: '20Gi' } } }),
+      { rowIndex: 2 } as any,
+      () => {},
+    );
+    expect(pending.props.children).toBe('Pending (20Gi)');
+  });
 });
