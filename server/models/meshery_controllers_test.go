@@ -1849,3 +1849,86 @@ func TestAddMeshsyncDataHandlers_RedriveLifecycleAndInputs(t *testing.T) {
 		<-libStopped
 	})
 }
+
+// A routine sync (same session epoch, same kubeconfig and filters) must not
+// restart the embedded run just because a different authorized user triggered
+// it. The user is kept for handler attribution but is not part of the
+// retention signature.
+func TestAddMeshsyncDataHandlers_RoutineSyncByDifferentUserKeepsEmbeddedHandler(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	mch := newTestControllersHelper(t)
+	mch.dbHandler = &database.Handler{DB: db}
+	mch.hostCluster = newHostCluster("", "", nil)
+	mch.brokerRecheckInterval = time.Hour
+	mch.brokerStaleAfter = time.Minute
+
+	var libRuns atomic.Int32
+	libStarted := make(chan int32, 4)
+	libStopped := make(chan int32, 4)
+	mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		n := libRuns.Add(1)
+		libStarted <- n
+		<-ctx.Done()
+		libStopped <- n
+		return nil
+	}
+
+	k8sCtx := reachableK8sContext()
+	k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+	userA := core.Uuid(uuid.Must(uuid.NewV4()))
+	userB := core.Uuid(uuid.Must(uuid.NewV4()))
+	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctx := context.Background()
+
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+		SetMeshsyncSessionEpoch(1).
+		AddMeshsyncDataHandlers(ctx, k8sCtx, userA, sysID, nil)
+	if got := <-libStarted; got != 1 {
+		t.Fatalf("expected run 1, got %d", got)
+	}
+	mch.meshsyncMutex.Lock()
+	firstHandler := mch.ctxMeshsyncDataHandler
+	firstSig := mch.embeddedRunSignature
+	mch.meshsyncMutex.Unlock()
+
+	// The signature itself must not depend on who asked.
+	_, _, sigB, err := mch.embeddedRunInputs(k8sCtx, userB)
+	if err != nil {
+		t.Fatalf("unexpected embeddedRunInputs error: %v", err)
+	}
+	if sigB != firstSig {
+		t.Fatalf("expected the signature to ignore the user, got %q and %q", firstSig, sigB)
+	}
+
+	// Alternating users syncing a connected connection keep the same run.
+	mch.AddMeshsyncDataHandlers(ctx, k8sCtx, userB, sysID, nil)
+	mch.AddMeshsyncDataHandlers(ctx, k8sCtx, userA, sysID, nil)
+	mch.AddMeshsyncDataHandlers(ctx, k8sCtx, userB, sysID, nil)
+
+	select {
+	case n := <-libStarted:
+		t.Fatalf("expected no restart for a routine sync by another user, got run %d", n)
+	case n := <-libStopped:
+		t.Fatalf("expected the run to keep running for a routine sync by another user, run %d stopped", n)
+	case <-time.After(100 * time.Millisecond):
+	}
+	mch.meshsyncMutex.Lock()
+	handler := mch.ctxMeshsyncDataHandler
+	sig := mch.embeddedRunSignature
+	mch.meshsyncMutex.Unlock()
+	if handler != firstHandler {
+		t.Fatal("expected the original handler to stay attached")
+	}
+	if sig != firstSig {
+		t.Fatalf("expected the signature to stay %q, got %q", firstSig, sig)
+	}
+	if got := libRuns.Load(); got != 1 {
+		t.Fatalf("expected one embedded run, got %d", got)
+	}
+
+	mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+	<-libStopped
+}
