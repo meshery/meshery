@@ -16,8 +16,11 @@ run-name: "PR #${{ github.event.pull_request.number || 'merge-queue' }} supply-c
 # when the base branch has no copy yet. Nothing else from the pull request
 # is executed or installed: the guard reads git objects only.
 on:
+  # `edited` covers a pull request retargeted to master from another
+  # branch. Title and body edits rescan too: skipping them would report a
+  # skipped (passing) run over an earlier failure.
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
     branches:
       - master
   # Merge queue runs scan the combined tree the queue built against the
