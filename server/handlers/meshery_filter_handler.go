@@ -183,13 +183,23 @@ func (h *Handler) handleFilterPOST(
 
 	format := r.URL.Query().Get("output")
 
-	filterResource, err := h.generateFilterComponent(parsedBody.Config)
+	config := ""
+	if parsedBody.Config != nil {
+		config = *parsedBody.Config
+	}
+	filterResource, err := h.generateFilterComponent(config)
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrEncodeFilter(err))
 		}
 		writeMeshkitError(rw, ErrEncodeFilter(err), http.StatusInternalServerError)
 		return
+	}
+	// A save that updates an existing filter without sending a configuration,
+	// such as a rename, must not replace the stored one with an empty
+	// configuration. An empty resource tells the persister to keep it.
+	if parsedBody.Config == nil && savesExistingLocalFilter(r, provider, parsedBody) {
+		filterResource = ""
 	}
 
 	// If Content is not empty then assume it's a local upload
@@ -823,6 +833,19 @@ func (h *Handler) FilterFileHandler(
 ) {
 	// Filter files are just pattern files
 	h.PatternFileHandler(rw, r, prefObj, user, provider)
+}
+
+// savesExistingLocalFilter reports whether the request saves over a filter
+// that the local provider already stores. Only the local persister treats
+// an empty filter resource as "keep the stored one", and a caller-chosen ID
+// can also name a new filter, so the filter is looked up.
+func savesExistingLocalFilter(r *http.Request, provider models.Provider, body *models.MesheryFilterRequestBody) bool {
+	if !body.Save || body.FilterData == nil || body.FilterData.ID == nil ||
+		provider.GetProviderType() != models.LocalProviderType {
+		return false
+	}
+	_, err := provider.GetMesheryFilter(r, body.FilterData.ID.String())
+	return err == nil
 }
 
 // wasmFilterModelName is the model that ships the WASMFilter component.
