@@ -121,10 +121,12 @@ type MachineCtx struct {
 	K8scontextChannel   *models.K8scontextChan
 	RegistryManager     *meshmodel.RegistryManager
 	setupLock           sync.Mutex
+	controllerLock      sync.Mutex
 	lifecycleLock       sync.Mutex
 	setupInProgress     bool
 	retryPending        bool
 	disconnected        bool
+	lifecycleEpoch      uint64
 	lifecycleCtx        context.Context
 	lifecycleCancel     context.CancelFunc
 	detachFromClusterFn func(context.Context, models.K8sContext)
@@ -164,9 +166,23 @@ func (m *MachineCtx) LifecycleContext() context.Context {
 }
 
 func (m *MachineCtx) detachFromClusterAsync(ctx context.Context, k8sCtx models.K8sContext) {
+	m.setupLock.Lock()
+	epoch := m.lifecycleEpoch
+	m.setupLock.Unlock()
+	m.detachFromClusterAsyncForEpoch(ctx, k8sCtx, epoch)
+}
+
+func (m *MachineCtx) detachFromClusterAsyncForEpoch(ctx context.Context, k8sCtx models.K8sContext, detachEpoch uint64) {
 	detachBaseCtx := context.WithoutCancel(ctx)
 	go func() {
+		m.controllerLock.Lock()
+		defer m.controllerLock.Unlock()
+
 		m.setupLock.Lock()
+		if m.lifecycleEpoch != detachEpoch {
+			m.setupLock.Unlock()
+			return
+		}
 		detachFn := m.detachFromClusterFn
 		ctrlsHelper := m.MesheryCtrlsHelper
 		operatorTracker := m.OperatorTracker
@@ -208,13 +224,7 @@ func (m *MachineCtx) IsDisconnected() bool {
 	return m.disconnected
 }
 
-// SetDisconnected updates the connection lifecycle state while serializing
-// against cache flushes. Always acquire lifecycleLock before setupLock.
-func (m *MachineCtx) SetDisconnected(disconnected bool) {
-	m.lifecycleLock.Lock()
-	defer m.lifecycleLock.Unlock()
-
-	m.setupLock.Lock()
+func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	m.disconnected = disconnected
 	if disconnected {
 		m.retryPending = false
@@ -226,9 +236,34 @@ func (m *MachineCtx) SetDisconnected(disconnected bool) {
 			cancel()
 			m.lifecycleCtx = ctx
 		}
-	} else if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
+		return
+	}
+	if m.disconnected || m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
+		m.lifecycleEpoch++
 		m.resetLifecycleLocked()
 	}
+}
+
+func (m *MachineCtx) disconnectForDetach() (models.K8sContext, uint64) {
+	m.lifecycleLock.Lock()
+	defer m.lifecycleLock.Unlock()
+
+	m.setupLock.Lock()
+	m.setDisconnectedLocked(true)
+	k8sCtx := m.K8sContext
+	epoch := m.lifecycleEpoch
+	m.setupLock.Unlock()
+	return k8sCtx, epoch
+}
+
+// SetDisconnected updates the connection lifecycle state while serializing
+// against cache flushes. Always acquire lifecycleLock before setupLock.
+func (m *MachineCtx) SetDisconnected(disconnected bool) {
+	m.lifecycleLock.Lock()
+	defer m.lifecycleLock.Unlock()
+
+	m.setupLock.Lock()
+	m.setDisconnectedLocked(disconnected)
 	m.setupLock.Unlock()
 }
 

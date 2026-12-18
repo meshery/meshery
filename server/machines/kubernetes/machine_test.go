@@ -3,13 +3,17 @@ package kubernetes
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/schemas/models/core"
 )
 
@@ -457,12 +461,144 @@ func TestDetachFromClusterAsyncDoesNotHoldSetupLock(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		_ = m.IsSetupInProgress()
+		_ = m.IsRetryPending()
+		_ = m.LifecycleContext()
 		close(done)
 	}()
 
 	select {
 	case <-done:
 	case <-time.After(200 * time.Millisecond):
-		t.Fatal("IsSetupInProgress blocked on setupLock while detachFromClusterAsync was running")
+		t.Fatal("setupLock accessors blocked while detachFromClusterAsync was running")
 	}
+}
+
+func TestDetachFromClusterAsyncStaleEpochDoesNotTearDownNewEpoch(t *testing.T) {
+	var detachCalls atomic.Int32
+	detachCh := make(chan struct{}, 4)
+
+	m := &MachineCtx{
+		K8sContext: models.K8sContext{ID: "ctx-epoch"},
+		detachFromClusterFn: func(context.Context, models.K8sContext) {
+			detachCalls.Add(1)
+			detachCh <- struct{}{}
+		},
+	}
+
+	// Simulate an active epoch 1 connection, then hold controllerLock so the
+	// disconnect goroutine cannot run before a reconnect advances the epoch.
+	m.SetDisconnected(false)
+	m.controllerLock.Lock()
+
+	da := &DisconnectAction{}
+	if _, _, err := da.Execute(context.Background(), m, nil); err != nil {
+		m.controllerLock.Unlock()
+		t.Fatalf("DisconnectAction.Execute failed: %v", err)
+	}
+
+	// Reconnect advances to epoch 2 before epoch 1's async detach executes.
+	m.SetDisconnected(false)
+	m.controllerLock.Unlock()
+
+	// Wait briefly to ensure the stale epoch 1 goroutine gets a chance to run and skip.
+	select {
+	case <-detachCh:
+		t.Fatal("stale detachFromClusterAsync executed after a newer connected epoch started")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := detachCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 detach calls for superseded epoch, got %d", got)
+	}
+
+	// A disconnect in the current epoch must still run detach.
+	if _, _, err := da.Execute(context.Background(), m, nil); err != nil {
+		t.Fatalf("second DisconnectAction.Execute failed: %v", err)
+	}
+	select {
+	case <-detachCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for current-epoch DisconnectAction detach")
+	}
+}
+
+type concurrentDetachProvider struct {
+	*mockConnectProvider
+}
+
+func (p *concurrentDetachProvider) LoadAllK8sContext(string) ([]*models.K8sContext, error) {
+	return nil, errors.New("stop flush")
+}
+
+func TestDetachConcurrentWithConnectAndDeleteDoesNotRace(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	provider := &concurrentDetachProvider{
+		mockConnectProvider: &mockConnectProvider{
+			connection: &connections.Connection{
+				ID:     connID,
+				Kind:   "kubernetes",
+				Status: connections.CONNECTED,
+			},
+		},
+	}
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		nil,
+		nil,
+		provider,
+		nil,
+	)
+	m := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "ctx-concurrent-detach",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	da := &DisconnectAction{}
+	del := &DeleteAction{}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(iter int) {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				switch (iter + j) % 3 {
+				case 0:
+					_, _, _ = ca.Execute(ctx, m, nil)
+				case 1:
+					_, _, _ = da.Execute(ctx, m, nil)
+				case 2:
+					_, _, _ = del.Execute(ctx, m, nil)
+				}
+				_ = m.IsSetupInProgress()
+				_ = m.IsRetryPending()
+				_ = m.LifecycleContext()
+				_ = mch.GetControllerHandlersForEachContext()
+				_ = mch.GetOperatorsStatusMap()
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	// Drain any background detach/setup goroutines before the test exits.
+	m.controllerLock.Lock()
+	m.controllerLock.Unlock()
 }

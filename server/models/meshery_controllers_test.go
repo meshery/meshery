@@ -358,3 +358,49 @@ func TestFlushAndResyncMeshsyncAllowsNilDatabaseMutex(t *testing.T) {
 		t.Fatalf("broker publish count = %d, want 1", published)
 	}
 }
+
+func TestMesheryControllersHelper_ConcurrentAttachDetachAndReadsDoNotRace(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	mch.chartVersions = func(_, _ string) ([]string, error) {
+		return []string{"v1.0.64"}, nil
+	}
+	ot := NewOperatorTracker(true)
+	k8sCtx := K8sContext{
+		ID:           "ctx-concurrent-mch",
+		Name:         "test-cluster",
+		ConnectionID: uuid.Must(uuid.NewV4()).String(),
+		Server:       "https://127.0.0.1:1",
+		Cluster: map[string]interface{}{
+			"name":    "test-cluster",
+			"cluster": map[string]interface{}{"server": "https://127.0.0.1:1"},
+		},
+		Auth: map[string]interface{}{
+			"name": "test-user",
+			"user": map[string]interface{}{"token": "test-token"},
+		},
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				switch (id + j) % 4 {
+				case 0:
+					mch.AttachCluster(context.Background(), ot, k8sCtx, nil, connections.MeshsyncDeploymentModeOperator, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+				case 1:
+					mch.DetachFromCluster(context.Background(), ot, k8sCtx)
+				case 2:
+					mch.ReconcileDeploymentMode(context.Background(), ot, k8sCtx, nil, connections.MeshsyncDeploymentModeOperator, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+				case 3:
+					_ = mch.GetControllerHandlersForEachContext()
+					_ = mch.GetOperatorsStatusMap()
+					_ = mch.GetMeshsyncDeploymentMode()
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+}
