@@ -191,11 +191,9 @@ describe('clearing a component settings field', () => {
     expect(name.placeholder).toBe('<Name of the Component>');
   });
 
-  it('clears a numeric field that has a default', async () => {
+  it('accepts a replacement value after clearing a defaulted numeric field', async () => {
     const user = userEvent.setup();
     const onSettingsChange = vi.fn();
-    // 7,326 numeric fields across the model catalog carry a default; they hit
-    // the same restore bug through RJSF's asNumber, which turns '' into undefined.
     await mountForm(
       { type: 'object', properties: { replicas: { type: 'integer', default: 4096 } } },
       onSettingsChange,
