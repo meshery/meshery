@@ -398,7 +398,7 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 			if werr := writeSignupRateLimitJSON(cmd.OutOrStdout(), jsonOut, err, state.SignupID, state.Email); werr != nil {
 				return reportSignupError(werr)
 			}
-			return reportSignupError(sanitizeSplitStepSignupError(err, state.CodeVerifier, systemSignupVerifyFlags.Code))
+			return reportSignupError(sanitizeSplitStepSignupError(err))
 		}
 
 		if completion == nil {
@@ -471,7 +471,7 @@ mesheryctl system signup resend --signup-id 00000000-0000-0000-0000-000000000000
 		}
 
 		if state.ResendsRemaining <= 0 {
-			return reportSignupError(sanitizeSplitStepSignupError(errResendsExhausted(), state.CodeVerifier))
+			return reportSignupError(sanitizeSplitStepSignupError(errResendsExhausted()))
 		}
 		// Best-effort local cooldown preflight; the provider enforces the cooldown authoritatively.
 		if wait := state.ResendAvailableAt.Sub(now); wait > 0 {
@@ -517,7 +517,7 @@ mesheryctl system signup resend --signup-id 00000000-0000-0000-0000-000000000000
 			if werr := writeSignupRateLimitJSON(cmd.OutOrStdout(), jsonOut, err, state.SignupID, state.Email); werr != nil {
 				return reportSignupError(werr)
 			}
-			return reportSignupError(sanitizeSplitStepSignupError(err, state.CodeVerifier))
+			return reportSignupError(sanitizeSplitStepSignupError(err))
 		}
 
 		updateNow := time.Now()
