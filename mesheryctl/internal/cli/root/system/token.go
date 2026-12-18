@@ -55,8 +55,11 @@ var tokenCmd = &cobra.Command{
 
 func checkTokenName(n int) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
-		if len(args) != n || strings.TrimSpace(args[0]) == "" {
-			return fmt.Errorf("token name is required in command, accepts %d arg(s), received %d or empty/whitespace-only string", n, len(args))
+		if len(args) != n {
+			return utils.ErrInvalidArgument(fmt.Errorf("token name is required in command, accepts %d arg(s), received %d", n, len(args)))
+		}
+		if strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("token name is required"))
 		}
 		return nil
 	}
@@ -123,7 +126,7 @@ var setTokenCmd = &cobra.Command{
 	Example: `
 mesheryctl system token set my-token
 	`,
-	Args: cobra.ExactArgs(1),
+	Args: checkTokenName(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tokenName := args[0]
 		configPath := utils.GetActiveConfigPath()

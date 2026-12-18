@@ -497,17 +497,38 @@ func SetTokenToConfig(tokenName string, configPath string, ctxName string) error
 	if err != nil {
 		return err
 	}
-	// Without this check a mistyped name is saved, and requests made with the
-	// context then fall back to the default auth.json instead of failing.
-	if !slices.ContainsFunc(mctlCfg.Tokens, func(t Token) bool { return t.Name == tokenName }) {
+	// Resolve the token name: prefer an exact match against configured tokens;
+	// fall back to the trimmed name only when no exact match exists. Preserve
+	// exact padded names when they are configured.
+	resolvedName := resolveTokenName(mctlCfg.Tokens, tokenName)
+	if resolvedName == "" {
 		return fmt.Errorf("token %q does not exist in meshconfig", tokenName)
 	}
-	context.Token = tokenName
+	context.Token = resolvedName
 	err = UpdateContextInConfig(context, ctxName)
 	if err != nil {
 		return err
 	}
 	return nil
+}
+
+// resolveTokenName returns the exact token name if it exists in the configured
+// tokens, otherwise the trimmed name if that exists, otherwise an empty string.
+func resolveTokenName(tokens []Token, name string) string {
+	for _, t := range tokens {
+		if t.Name == name {
+			return name
+		}
+	}
+	trimmed := strings.TrimSpace(name)
+	if trimmed != name {
+		for _, t := range tokens {
+			if t.Name == trimmed {
+				return trimmed
+			}
+		}
+	}
+	return ""
 }
 
 // AddContextToConfig adds context passed to it to mesheryctl config file. If overwrite is set to true, existing
