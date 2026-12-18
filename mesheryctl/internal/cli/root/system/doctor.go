@@ -81,10 +81,7 @@ mesheryctl system doctor --output-format json`,
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		format := strings.ToLower(strings.TrimSpace(doctorOutputFormat))
-		if format == "" {
-			format = "text"
-		}
+		format := strings.ToLower(doctorOutputFormat)
 		structured := format != "text"
 		if structured {
 			if err := display.ValidateOutputFormat(format); err != nil {
@@ -122,6 +119,7 @@ mesheryctl system doctor --output-format json`,
 		var logged bytes.Buffer
 		if structured {
 			utils.Log.UpdateLogOutput(&logged)
+			defer utils.Log.UpdateLogOutput(os.Stderr)
 		} else {
 			// Render the whole header from the one effective context (currContext),
 			// which already honours --context and --platform, so the endpoint can never
@@ -168,9 +166,6 @@ mesheryctl system doctor --output-format json`,
 		}
 
 		if structured {
-			// Logger has no getter for its writer; mesheryctl's default is stdout.
-			utils.Log.UpdateLogOutput(os.Stdout)
-
 			result := buildDoctorResult(hc.mctlCfg.GetCurrentContextName(), currContext, failure, checkErrors, logged.String())
 			formatter, err := (&display.OutputFormatterFactory[doctorResult]{}).New(format, result)
 			if err != nil {
@@ -193,7 +188,7 @@ mesheryctl system doctor --output-format json`,
 // buildDoctorResult assembles the structured result. The issue count matches
 // doctorVerdict (logged failures plus returned errors). Messages come from the
 // "!!" lines the checks logged plus the detail lines of returned errors, with
-// duplicates removed and the auth token value redacted everywhere.
+// cross-source duplicates removed. The token is never included, only tokenConfigured.
 func buildDoctorResult(name string, ctx *config.Context, failures int, checkErrors []error, logged string) doctorResult {
 	issues := failures + len(checkErrors)
 	status := "ok"

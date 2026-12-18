@@ -99,19 +99,18 @@ func TestBuildDoctorResult(t *testing.T) {
 		})
 	}
 
-	t.Run("token value never appears in output", func(t *testing.T) {
-		got := buildDoctorResult("local", ctx, 1,
-			[]error{errors.New("config uses the " + token + " token")},
-			"!! context "+token+" failed\n")
+	t.Run("messages are not rewritten when they mention the token name", func(t *testing.T) {
+		named := &config.Context{Endpoint: ctx.Endpoint, Platform: ctx.Platform, Token: "docker"}
+		got := buildDoctorResult("local", named, 1, []error{errors.New("docker unreachable")}, "")
 		raw, err := json.Marshal(got)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(raw), token) {
-			t.Fatalf("token leaked into output: %s", raw)
+		if !strings.Contains(string(raw), "docker unreachable") {
+			t.Fatalf("diagnostic text was altered: %s", raw)
 		}
-		if !strings.Contains(string(raw), "[REDACTED]") {
-			t.Fatalf("expected redaction marker in output: %s", raw)
+		if strings.Contains(string(raw), "[REDACTED]") {
+			t.Fatalf("unexpected redaction marker: %s", raw)
 		}
 	})
 }
