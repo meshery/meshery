@@ -242,9 +242,7 @@ func mergeControllersConfigPassHistory(
 		return current
 	}
 	merged := make([]models.ControllersConfigApplyPass, 0, len(previous.Passes)+len(current.Passes))
-	for _, pass := range previous.Passes {
-		merged = append(merged, pass)
-	}
+	merged = append(merged, previous.Passes...)
 	offset := len(previous.Passes)
 	for i, pass := range current.Passes {
 		pass.Attempt = offset + i + 1
