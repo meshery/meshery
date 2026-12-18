@@ -35,6 +35,10 @@ const disabledHelmSearchLimit = 20 * time.Second
 // even if the caller has stopped waiting.
 var optionalHelmRenders = make(chan struct{}, 2)
 
+// An old design may have only its chart. Limit those renders separately
+// so opening it never has to wait for optional settings on an import.
+var legacyHelmRenders = make(chan struct{}, 2)
+
 type helmResourceID struct {
 	APIVersion string `yaml:"apiVersion"`
 	Kind       string `yaml:"kind"`
@@ -278,12 +282,14 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 					continue
 				}
 				for i, expected := range [2]map[helmResourceID]string{again, alternate} {
-					if pair[i].manifest == "" {
-						continue candidates
-					}
 					comparison[i], _, err = splitHelmManifest(ctx, pair[i].manifest, parsed, budget)
 					if err != nil {
 						return "", err
+					}
+					// The candidate had both the defaults and a new resource.
+					// An empty render or List lost them all.
+					if len(comparison[i]) == 0 {
+						return "", errHelmRenderVaries
 					}
 					alignHelmNamespaces(comparison[i], expected, namespaced)
 					if !containsHelmResources(comparison[i], expected, true) {

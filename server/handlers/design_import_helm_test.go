@@ -754,6 +754,17 @@ func TestUnregisteredHelmDefault(t *testing.T) {
 	assert.ErrorContains(t, err, "ShopWorker")
 }
 
+func TestCanceledLegacyHelmRead(t *testing.T) {
+	file := FileToImport{FileName: "shop.tgz", Data: packageHelmChart(t, map[string]string{
+		"Chart.yaml":          "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"templates/shop.yaml": "{{ fail \"rendered a canceled read\" }}",
+	})}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, _, err := convertFileToDesign(ctx, file, nil, nil, helmDefaultsOnly)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 func TestLegacyHelmChartWithoutDefaultResources(t *testing.T) {
 	rm, _ := newTestRegistryDB(t)
 	for name, template := range map[string]string{
@@ -810,23 +821,29 @@ metadata: {name: worker}
 func TestHelmIncompleteComparison(t *testing.T) {
 	settings := func(yield func(map[string]any) bool) { yield(map[string]any{"enabled": true}) }
 	api := func(tag string) string { return deploymentTemplate("api", "api:"+tag) }
-	for _, failed := range []bool{false, true} {
-		render := func(override map[string]any, replacement string) (string, error) {
-			if override == nil {
-				return api(replacement), nil
-			}
-			if replacement == "y" {
-				if failed {
-					return "", fmt.Errorf("cannot render the worker")
+	for _, tc := range []struct {
+		name, manifest string
+		err, want      error
+	}{
+		{"worker missing", api("y"), nil, errHelmRenderVaries},
+		{"empty render", "", nil, errHelmRenderVaries},
+		{"empty List", "apiVersion: v1\nkind: List\nitems: []\n", nil, errHelmRenderVaries},
+		{"render failed", "", fmt.Errorf("cannot render the worker"), errHelmSettingRejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			render := func(override map[string]any, replacement string) (string, error) {
+				if override == nil {
+					return api(replacement), nil
 				}
-				// The comparison rendered successfully, but the worker disappeared.
-				return api(replacement), nil
+				if replacement == "y" {
+					return tc.manifest, tc.err
+				}
+				return api(replacement) + deploymentTemplate("worker", "worker:1"), nil
 			}
-			return api(replacement) + deploymentTemplate("worker", "worker:1"), nil
-		}
-		disabled, err := searchHelmResources(t.Context(), api("random"), nil, settings, render)
-		assert.Error(t, err)
-		assert.Empty(t, disabled)
+			disabled, err := searchHelmResources(t.Context(), api("random"), nil, settings, render)
+			assert.ErrorIs(t, err, tc.want)
+			assert.Empty(t, disabled)
+		})
 	}
 }
 
