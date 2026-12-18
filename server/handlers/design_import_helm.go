@@ -87,6 +87,12 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 	if err != nil {
 		return "", err
 	}
+	return searchHelmResources(ctx, manifest, settings, func(override map[string]any, compare bool) (string, error) {
+		return renderHelmChart(ctx, raw, override, compare)
+	})
+}
+
+func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq[map[string]any], render func(map[string]any, bool) (string, error)) (string, error) {
 	next, stop := iter.Pull(settings)
 	defer stop()
 	override, ok := next()
@@ -108,7 +114,7 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 
 	// Compare with the same generated text on both sides. A change in
 	// the rest of the same field, such as an image tag, still matters.
-	rerendered, err := renderHelmChart(ctx, raw, nil, true)
+	rerendered, err := render(nil, true)
 	if err != nil {
 		return "", err
 	}
@@ -119,21 +125,27 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 	if len(again) != len(enabled) || !containsHelmResources(again, enabled, false) {
 		return "", errHelmRenderVaries
 	}
+	checkDefaults := func() error {
+		text, err := render(nil, true)
+		if err != nil {
+			return err
+		}
+		current, _, err := splitHelmManifest(ctx, text, parsed, budget)
+		if err != nil {
+			return err
+		}
+		if !maps.Equal(again, current) {
+			return errHelmRenderVaries
+		}
+		return nil
+	}
 	varies := !maps.Equal(enabled, again)
 	if varies {
-		// Candidates are compared with this render, so it must be reproducible.
-		text, err := renderHelmChart(ctx, raw, nil, true)
-		if err != nil {
+		if err := checkDefaults(); err != nil {
 			return "", err
-		}
-		third, _, err := splitHelmManifest(ctx, text, parsed, budget)
-		if err != nil {
-			return "", err
-		}
-		if !maps.Equal(again, third) {
-			return "", errHelmRenderVaries
 		}
 	}
+	var recheckDefaults bool
 	found := map[helmResourceID]bool{}
 	var disabled []string
 	for ok {
@@ -155,7 +167,7 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 			batch[i].override = override
 			wg.Go(func() {
 				// A chart can reject a setting without invalidating the rest.
-				batch[i].manifest, _ = renderHelmChart(ctx, raw, batch[i].override, false)
+				batch[i].manifest, _ = render(batch[i].override, false)
 			})
 			override, ok = next()
 		}
@@ -168,21 +180,25 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 			if err != nil {
 				return "", err
 			}
-			if len(docs) <= len(enabled) || !containsHelmResources(docs, enabled, !varies) {
+			if len(docs) <= len(enabled) || !containsHelmResources(docs, enabled, false) {
 				continue
 			}
+			comparison := docs
 			if varies {
-				text, err := renderHelmChart(ctx, raw, candidate.override, true)
+				text, err := render(candidate.override, true)
 				if err != nil {
 					continue
 				}
-				comparison, _, err := splitHelmManifest(ctx, text, parsed, budget)
+				comparison, _, err = splitHelmManifest(ctx, text, parsed, budget)
 				if err != nil {
 					return "", err
 				}
-				if !containsHelmResources(comparison, again, true) {
-					continue
-				}
+			}
+			if !containsHelmResources(comparison, again, true) {
+				// A timestamp may have changed during the search. Check the
+				// defaults once at the end, regardless of how many switches failed.
+				recheckDefaults = true
+				continue
 			}
 			for _, id := range order {
 				// Do not save disabled Secrets or pass a nested List to the
@@ -199,6 +215,11 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 
 	if err := context.Cause(ctx); err != nil {
 		return "", err
+	}
+	if recheckDefaults {
+		if err := checkDefaults(); err != nil {
+			return "", err
+		}
 	}
 	return strings.Join(disabled, "\n---\n"), nil
 }
