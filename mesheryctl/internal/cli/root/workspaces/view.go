@@ -64,35 +64,13 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		workspaceNameOrID := strings.TrimSpace(args[0])
-		var selectedWorkspace workspace.AvailableWorkspace
-
-		var urlPath string
-		var displayData display.DisplayDataAsync
-
-		viewUrlValue := url.Values{}
-		viewUrlValue.Add("orgId", workspaceViewFlagsProvided.OrgID)
-		if utils.IsUUID(workspaceNameOrID) {
-			query := url.Values{}
-			query.Set("orgId", workspaceViewFlagsProvided.OrgID)
-			urlPath = fmt.Sprintf("%s/%s?%s", workspacesApiPath, url.PathEscape(workspaceNameOrID), query.Encode())
-			fetchedWorkspace, err := api.Fetch[workspace.AvailableWorkspace](urlPath)
-			if err != nil {
-				return err
-			}
-
-			if fetchedWorkspace == nil {
-				fmt.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
-				return nil
-			}
-
-			selectedWorkspace = *fetchedWorkspace
-		} else {
+		workspaceID := workspaceNameOrID
+		query := url.Values{}
+		query.Set("orgId", workspaceViewFlagsProvided.OrgID)
+		if !utils.IsUUID(workspaceNameOrID) {
 			selectedAvailableWorkspace := new(workspace.AvailableWorkspace)
-			viewUrlValue.Add("search", workspaceNameOrID)
-
-			urlPath = fmt.Sprintf("%s?%s", workspacesApiPath, viewUrlValue.Encode())
-			displayData = display.DisplayDataAsync{
-				UrlPath:    urlPath,
+			displayData := display.DisplayDataAsync{
+				UrlPath:    fmt.Sprintf("%s?%s", workspacesApiPath, query.Encode()),
 				SearchTerm: workspaceNameOrID,
 			}
 
@@ -112,25 +90,23 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 			}
 
 			if selectedAvailableWorkspace.ID == uuid.Nil {
-				fmt.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
+				cmd.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
 				return nil
 			}
 
-			query := url.Values{}
-			query.Set("orgId", workspaceViewFlagsProvided.OrgID)
-			urlPath = fmt.Sprintf("%s/%s?%s", workspacesApiPath, url.PathEscape(selectedAvailableWorkspace.ID.String()), query.Encode())
-			fetchedWorkspace, err := api.Fetch[workspace.AvailableWorkspace](urlPath)
-			if err != nil {
-				return err
-			}
-
-			if fetchedWorkspace == nil {
-				fmt.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
-				return nil
-			}
-
-			selectedWorkspace = *fetchedWorkspace
+			workspaceID = selectedAvailableWorkspace.ID.String()
 		}
+
+		urlPath := fmt.Sprintf("%s/%s?%s", workspacesApiPath, url.PathEscape(workspaceID), query.Encode())
+		fetchedWorkspace, err := api.Fetch[workspace.AvailableWorkspace](urlPath)
+		if err != nil {
+			return err
+		}
+		if fetchedWorkspace == nil || fetchedWorkspace.ID == uuid.Nil {
+			cmd.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
+			return nil
+		}
+		selectedWorkspace := *fetchedWorkspace
 
 		savePath := ""
 

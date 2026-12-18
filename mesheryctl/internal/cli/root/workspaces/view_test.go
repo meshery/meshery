@@ -1,6 +1,7 @@
 package workspaces
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -160,9 +161,9 @@ func TestViewWorkspace_TrimsNameSearchQuery(t *testing.T) {
 
 	mesheryctlflags.InitValidators(WorkSpaceCmd)
 
-	var capturedSearch string
+	var capturedSearch []string
 	httpmock.RegisterRegexpResponder("GET", regexp.MustCompile(`/`+workspacesApiPath+`\?`), func(req *http.Request) (*http.Response, error) {
-		capturedSearch = req.URL.Query().Get("search")
+		capturedSearch = req.URL.Query()["search"]
 		return httpmock.NewStringResponse(http.StatusOK, `{"workspaces":[],"total_count":0}`), nil
 	})
 
@@ -171,7 +172,44 @@ func TestViewWorkspace_TrimsNameSearchQuery(t *testing.T) {
 	if err := WorkSpaceCmd.Execute(); err == nil {
 		t.Fatal("expected not-found error for empty search results, got nil")
 	}
-	if capturedSearch != "my-workspace" {
+	if len(capturedSearch) != 1 || capturedSearch[0] != "my-workspace" {
 		t.Fatalf("expected trimmed search query %q, got %q", "my-workspace", capturedSearch)
+	}
+}
+
+func TestViewWorkspaceMissingDetails(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	previousToken := utils.TokenFlag
+	t.Cleanup(func() { utils.TokenFlag = previousToken })
+	utils.TokenFlag = utils.GetToken(t)
+	const id = "0dd47d1a-d1c9-47dc-897c-40bf4a71d96b"
+	const org = "da154170-4582-46d7-8c0f-ea5f1964776d"
+	for _, lookup := range []string{id, "example"} {
+		for _, body := range []string{"null", "{}"} {
+			t.Run(lookup+"/"+body, func(t *testing.T) {
+				utils.SetupContextEnv(t)
+				utils.StartMockery(t)
+				defer utils.StopMockery(t)
+				mesheryctlflags.InitValidators(WorkSpaceCmd)
+				defer utils.ResetCommandFlags(WorkSpaceCmd, t)
+
+				httpmock.RegisterRegexpResponder("GET", regexp.MustCompile("/"+workspacesApiPath+"[?]"),
+					httpmock.NewStringResponder(http.StatusOK, `{"totalCount":1,"workspaces":[{"id":"`+id+`","name":"example"}]}`))
+				httpmock.RegisterRegexpResponder("GET", regexp.MustCompile("/"+workspacesApiPath+"/"+id+"[?]"),
+					httpmock.NewStringResponder(http.StatusOK, body))
+
+				var out bytes.Buffer
+				WorkSpaceCmd.SetOut(&out)
+				defer WorkSpaceCmd.SetOut(nil)
+				WorkSpaceCmd.SetArgs([]string{"view", lookup, "--orgId", org, "-o", "json"})
+				defer WorkSpaceCmd.SetArgs(nil)
+				if err := WorkSpaceCmd.Execute(); err != nil {
+					t.Fatal(err)
+				}
+				if want := "No workspace(s) found for the given name or ID: " + lookup + "\n"; out.String() != want {
+					t.Fatalf("got %q, want %q", out.String(), want)
+				}
+			})
+		}
 	}
 }
