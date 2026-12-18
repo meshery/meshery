@@ -74,6 +74,7 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 	apiOnly := map[string]component.ComponentDefinitionStatus{"api": component.Enabled}
 	both := map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "worker": component.Ignored}
 	const workerOff = "worker:\n  enabled: false\n"
+	const unknown = "---\napiVersion: example.com/v1\nkind: ShopWorker\nmetadata: {name: other}\n"
 	annotated := func(image string) string {
 		return strings.Replace(deploymentTemplate("api", image), "metadata: {name: api}",
 			"metadata: {name: api, annotations: {token: \"{{ randAlphaNum 20 }}\"}}", 1)
@@ -83,6 +84,7 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 		name, values, template string
 		extra                  map[string]string
 		want                   map[string]component.ComponentDefinitionStatus
+		wantIncomplete         bool
 	}{
 		{
 			name:     "two Deployments, one disabled in values.yaml",
@@ -221,6 +223,27 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 			want: apiOnly,
 		},
 		{
+			name:     "an unregistered default kind does not prevent import",
+			values:   workerOff,
+			template: api + unknown + workerIfEnabled,
+			want:     both,
+		},
+		{
+			name:           "one setting adds a Deployment and an unregistered kind",
+			values:         workerOff,
+			template:       api + "{{ if .Values.worker.enabled }}\n" + worker + unknown + "{{ end }}",
+			want:           apiOnly,
+			wantIncomplete: true,
+		},
+		{
+			name:   "one setting adds a Deployment and a document with a duplicate key",
+			values: workerOff,
+			template: api + "{{ if .Values.worker.enabled }}\n" + worker +
+				"---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: other, name: another}\n{{ end }}",
+			want:           apiOnly,
+			wantIncomplete: true,
+		},
+		{
 			name:     "one invalid setting does not hide another resource",
 			values:   workerOff + "debug:\n  enabled: false\n",
 			template: api + workerIfEnabled + "{{- if .Values.debug.enabled }}{{ fail \"missing token\" }}{{- end }}\n",
@@ -278,6 +301,11 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 			}
 			assert.Equal(t, tt.want, got)
 			assert.Len(t, design.Components, len(tt.want))
+			var incomplete any
+			if design.Metadata != nil {
+				incomplete, _ = design.Metadata.Get("helmDiscoveryIncomplete")
+			}
+			assert.Equal(t, tt.wantIncomplete, incomplete == true)
 		})
 	}
 }

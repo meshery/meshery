@@ -49,7 +49,7 @@ func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest strin
 		return nil, err
 	}
 
-	design, err := pCore.NewPatternFileFromK8sManifest(disabled, "", true, reg)
+	design, err := pCore.NewPatternFileFromK8sManifest(disabled, "", false, reg)
 	if err != nil {
 		return nil, err
 	}
@@ -138,10 +138,10 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 				continue
 			}
 			docs, order, err := splitHelmManifest(ctx, rendered, parsed, budget)
-			if errors.Is(err, errHelmAliasLimit) {
+			if err != nil {
 				return "", err
 			}
-			if err != nil || !keepsHelmResources(docs, enabled, again) {
+			if !keepsHelmResources(docs, enabled, again) {
 				continue
 			}
 			for _, id := range order {
