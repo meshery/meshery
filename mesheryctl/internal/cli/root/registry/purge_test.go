@@ -148,6 +148,9 @@ func TestPlanModelVersionsRequiresDefinition(t *testing.T) {
 		"2.0.0/model.yaml",
 		"3.0.0/v1.0.0/model.yaml",
 		"4.0.0/docs/example/model.json",
+		"2026-12-17/example/model.json",
+		"6.0.0/2026-12-17/model.json",
+		"0.2.0/1.0.0/model.json",
 	} {
 		path := filepath.Join(dir, file)
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -158,6 +161,30 @@ func TestPlanModelVersionsRequiresDefinition(t *testing.T) {
 	retain, remove, err := planModelVersions(dir, 2)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"2.0.0", "3.0.0"}, retain)
+	assert.Equal(t, []string{"0.2.0", "1.0.0"}, remove)
+}
+
+func TestPlanModelVersionsUnreadableNestedDirectory(t *testing.T) {
+	modelsDir := t.TempDir()
+	buildModelDir(t, modelsDir, "some-model", []string{"1.0.0", "2.0.0", "3.0.0"}, nil)
+	model := filepath.Join(modelsDir, "some-model")
+	// The first unreadable directory sorts before a real definition. The
+	// second hides the only definition, so that version must be left alone.
+	for _, path := range []string{
+		filepath.Join(model, "2.0.0", "v0.9.0"),
+		filepath.Join(model, "3.0.0", "v1.0.0"),
+	} {
+		require.NoError(t, os.MkdirAll(path, 0o755))
+		require.NoError(t, os.Chmod(path, 0))
+		t.Cleanup(func() { _ = os.Chmod(path, 0o755) })
+		if _, err := os.ReadDir(path); err == nil {
+			t.Skip("directory permissions are not enforced")
+		}
+	}
+
+	retain, remove, err := planModelVersions(model, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"2.0.0"}, retain)
 	assert.Equal(t, []string{"1.0.0"}, remove)
 }
 

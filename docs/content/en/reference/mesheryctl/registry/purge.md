@@ -16,7 +16,9 @@ Prune old model version directories
 
 Prune older versions of Meshery Models under ./models, retaining only the most recent --retain versions of each model.
 
-Only version directories containing a model definition are counted toward retention or removed. For accepted model-definition layouts, see [model build]({{< ref "reference/mesheryctl/model/build.md" >}}).
+Only version directories containing a model definition are counted toward retention or removed.
+The definition must be a regular model.json or model.yaml file directly in the version directory
+or one level below it in a directory named with a full semantic version (such as v1.0.0).
 
 Prerequisite: Execute this command from the root of a meshery/meshery repo fork; it operates on the "./models" directory relative to the current working directory.
 

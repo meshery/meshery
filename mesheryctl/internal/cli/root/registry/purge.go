@@ -71,6 +71,10 @@ var purgeCmd = &cobra.Command{
 	Short: "Prune old model version directories",
 	Long: `Prune older versions of Meshery Models under ./models, retaining only the most recent --retain versions of each model.
 
+Only version directories containing a model definition are counted toward retention or removed.
+The definition must be a regular model.json or model.yaml file directly in the version directory
+or one level below it in a directory named with a full semantic version (such as v1.0.0).
+
 Prerequisite: Execute this command from the root of a meshery/meshery repo fork; it operates on the "./models" directory relative to the current working directory.
 
 The "kubernetes" and "meshery-core" models are always excluded from purging, regardless of flags. Use --exclude to skip additional models.
@@ -239,8 +243,8 @@ type namedVersion struct {
 	version *semver.Version
 }
 
-// hasPurgeModelDefinition recognizes the same layouts as model build, but
-// requires a regular file so a symlink cannot make a directory purgeable.
+// hasPurgeModelDefinition accepts a regular definition directly or under a
+// schema version directory. An example or fixture must not authorize deletion.
 func hasPurgeModelDefinition(dir string) (bool, error) {
 	isDefinition := func(entry os.DirEntry) bool {
 		return entry.Type().IsRegular() && (entry.Name() == "model.json" || entry.Name() == "model.yaml")
@@ -257,9 +261,15 @@ func hasPurgeModelDefinition(dir string) (bool, error) {
 		if !entry.IsDir() {
 			continue
 		}
+		// NewVersion would also accept dates such as 2026-12-17.
+		if _, err := semver.StrictNewVersion(strings.TrimPrefix(entry.Name(), "v")); err != nil {
+			continue
+		}
 		children, err := os.ReadDir(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			return false, err
+			// Another schema version may contain a readable definition.
+			// Without one, leave this version out of both purge lists.
+			continue
 		}
 		if slices.ContainsFunc(children, isDefinition) {
 			return true, nil
