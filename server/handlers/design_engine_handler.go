@@ -190,10 +190,6 @@ func (h *Handler) PatternFileHandler(
 	description = fmt.Sprintf("%s.", description)
 	if isDelete {
 		description += ignoredUndeployNotice(patternFile.Components, metadata)
-		// Keep the response body keyed by execution results only.
-		if count, ok := metadata["ignoredComponentCount"].(int); ok {
-			rw.Header().Set("X-Meshery-Ignored-Components", strconv.Itoa(count))
-		}
 	}
 
 	var event *events.Event
