@@ -2185,4 +2185,86 @@ func TestAttachClusterAtEpoch_UnresolvedConfigPreservesLiveMode(t *testing.T) {
 		mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
 		<-libStopped
 	})
+
+	t.Run("keeps_operator_mode_when_handler_not_attached_yet", func(t *testing.T) {
+		mch := newHelperWithDB(t)
+		var libRuns atomic.Int32
+		mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+			libRuns.Add(1)
+			<-ctx.Done()
+			return nil
+		})
+
+		k8sCtx := reachableK8sContext()
+		k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+		userID := core.Uuid(uuid.Must(uuid.NewV4()))
+		sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+		ot := NewOperatorTracker(true)
+		ctx := context.Background()
+
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
+		mch.AttachClusterAtEpoch(ctx, ot, k8sCtx, nil, false, connections.MeshsyncDeploymentModeEmbedded, 1, userID, sysID, nil)
+
+		if got := mch.GetMeshsyncDeploymentMode(); got != connections.MeshsyncDeploymentModeOperator {
+			t.Fatalf("expected operator mode to be preserved without an attached handler, got %q", got)
+		}
+		if got := libRuns.Load(); got != 0 {
+			t.Fatalf("expected no embedded run to start, got %d", got)
+		}
+	})
+
+	t.Run("keeps_embedded_mode_after_handler_removed", func(t *testing.T) {
+		mch := newHelperWithDB(t)
+		var libRuns atomic.Int32
+		libStarted := make(chan int32, 4)
+		libStopped := make(chan int32, 4)
+		mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+			n := libRuns.Add(1)
+			libStarted <- n
+			<-ctx.Done()
+			libStopped <- n
+			return nil
+		})
+
+		k8sCtx := reachableK8sContext()
+		k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+		userID := core.Uuid(uuid.Must(uuid.NewV4()))
+		sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+		ot := NewOperatorTracker(true)
+		ctx := context.Background()
+		cfg := &controllersconfig.MesheryControllersConfig{
+			Meshsync: &controllersconfig.MeshSyncConfig{
+				OutputNamespaces: []string{"default"},
+			},
+		}
+
+		mch.AttachClusterAtEpoch(ctx, ot, k8sCtx, cfg, true, connections.MeshsyncDeploymentModeEmbedded, 1, userID, sysID, nil)
+		if got := <-libStarted; got != 1 {
+			t.Fatalf("expected run 1 to start, got %d", got)
+		}
+
+		mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+		<-libStopped
+
+		mch.AttachClusterAtEpoch(ctx, ot, k8sCtx, nil, false, connections.MeshsyncDeploymentModeOperator, 2, userID, sysID, nil)
+
+		if got := mch.GetMeshsyncDeploymentMode(); got != connections.MeshsyncDeploymentModeEmbedded {
+			t.Fatalf("expected embedded mode to be preserved after clean handler removal, got %q", got)
+		}
+		gotCfg := mch.getControllersConfig()
+		if gotCfg == nil || gotCfg.Meshsync == nil || len(gotCfg.Meshsync.OutputNamespaces) != 1 || gotCfg.Meshsync.OutputNamespaces[0] != "default" {
+			t.Fatalf("expected outputNamespaces filter to be preserved, got %+v", gotCfg)
+		}
+		select {
+		case got := <-libStarted:
+			if got != 2 {
+				t.Fatalf("expected embedded run 2 to start on reconnect, got %d", got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for embedded run 2 on reconnect")
+		}
+
+		mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+		<-libStopped
+	})
 }

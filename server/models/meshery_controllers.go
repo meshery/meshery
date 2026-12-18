@@ -180,7 +180,8 @@ type MesheryControllersHelper struct {
 	oprDepConfig controllers.OperatorDeploymentConfig
 	dbHandler    *database.Handler
 
-	meshsyncDeploymentMode connections.MeshsyncDeploymentMode
+	meshsyncDeploymentMode    connections.MeshsyncDeploymentMode
+	meshsyncDeploymentModeSet bool
 
 	// controllersConfig is the resolved (merged, explicitly-set) Meshery
 	// Operator / MeshSync / Broker configuration for the context this helper
@@ -375,6 +376,7 @@ func (mch *MesheryControllersHelper) SetMeshsyncDeploymentMode(value connections
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
 	mch.meshsyncDeploymentMode = value
+	mch.meshsyncDeploymentModeSet = value != ""
 	return mch
 }
 
@@ -1917,9 +1919,7 @@ func (mch *MesheryControllersHelper) AttachClusterAtEpoch(
 	}
 	if !updateConfig {
 		mch.meshsyncMutex.Lock()
-		if mch.ctxMeshsyncDataHandler != nil && mch.ctxMeshsyncDataHandlerMode != "" {
-			mode = mch.ctxMeshsyncDataHandlerMode
-		} else if !embeddedRunChanExited(mch.pendingRetiredEmbeddedRunDone) && mch.meshsyncDeploymentMode != "" {
+		if mch.meshsyncDeploymentModeSet {
 			mode = mch.meshsyncDeploymentMode
 		}
 		mch.meshsyncMutex.Unlock()
