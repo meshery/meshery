@@ -271,24 +271,21 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 	return resultMap, nil
 }
 
-// imageOrg returns the organisation segment of a container image reference.
-// Registry hosts are optional, so the org is the segment before the image
-// name, not simply the second path segment: "cilium/cilium:v1.15.6" and
-// "docker.io/cilium/cilium:v1.15.6" both yield "cilium". Images without an
-// organisation segment yield an empty string.
+// imageOrg returns the first repository component after an optional registry.
+// A nested repository still belongs to its top-level organisation.
 func imageOrg(image string) string {
-	name := image
-	if i := strings.Index(name, "@"); i >= 0 {
-		name = name[:i]
-	}
-	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
-		name = name[:i]
-	}
-	parts := strings.Split(name, "/")
-	if len(parts) < 2 {
+	first, rest, ok := strings.Cut(image, "/")
+	if !ok {
 		return ""
 	}
-	return parts[len(parts)-2]
+	if first == "localhost" || strings.ContainsAny(first, ".:") {
+		org, _, hasImage := strings.Cut(rest, "/")
+		if !hasImage {
+			return ""
+		}
+		return org
+	}
+	return first
 }
 
 // haveCommonElements returns true if any element of slice a exists in map b.
