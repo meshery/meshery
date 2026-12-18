@@ -105,9 +105,9 @@ Have a look at the other Deployment in the output of `helm template`.
 What image did you get for the API with `worker.enabled` set to `false`?
 Try it again with `true`. Did the tag change? You can't get the worker
 that way and keep the API the way it was. Meshery leaves the worker
-out in that case, and if the API disappears altogether. If it's the
-second image you want, import the chart with `worker.enabled` set to
-`true`.
+out in that case. The same goes for a chart where the API disappears
+altogether. If it's the second image you want, import the chart with
+`worker.enabled` set to `true`.
 
 **Why did my dry run fail when I ignored the worker?**
 
