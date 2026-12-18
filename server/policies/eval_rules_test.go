@@ -1228,3 +1228,156 @@ func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
 		t.Fatalf("expected idempotent 2 relationships on re-evaluation, got %d", len(resp3.Design.Relationships))
 	}
 }
+
+func TestRelationshipsAreSame_NilVsEmptyMatchSelector(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	fromKind := "PersistentVolumeClaim"
+	toKind := "Deployment"
+
+	makeRel := func(match *relationship.MatchSelector) *relationship.RelationshipDefinition {
+		return &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "non-binding",
+			SubType:          "reference",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{{ID: &fromID, Kind: &fromKind, Match: match}},
+						To:   []relationship.SelectorItem{{ID: &toID, Kind: &toKind, Match: match}},
+					},
+				},
+			},
+		}
+	}
+
+	emptyMatch := &relationship.MatchSelector{}
+	emptySlicesMatch := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{},
+		To:   &[]relationship.MatchSelectorItem{},
+		Refs: &[][]string{},
+	}
+	nonEmptyFromMatch := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{{ID: &fromID, Kind: "self"}},
+	}
+	nonEmptyRefsMatch := &relationship.MatchSelector{
+		Refs: &[][]string{{"configuration", "metadata", "labels"}},
+	}
+
+	relNil := makeRel(nil)
+	relEmpty := makeRel(emptyMatch)
+	relEmptySlices := makeRel(emptySlicesMatch)
+
+	if !RelationshipsAreSame(relNil, relEmpty) || !RelationshipsAreSame(relEmpty, relNil) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and empty MatchSelector{} as unequal")
+	}
+	if !RelationshipsAreSame(relNil, relEmptySlices) || !RelationshipsAreSame(relEmptySlices, relNil) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and empty MatchSelector slices as unequal")
+	}
+	if RelationshipsAreSame(relNil, makeRel(nonEmptyFromMatch)) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and non-empty From MatchSelector as equal")
+	}
+	if RelationshipsAreSame(relNil, makeRel(nonEmptyRefsMatch)) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and non-empty Refs MatchSelector as equal")
+	}
+
+	itemNilRef := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{{ID: &fromID, Kind: "self", MutatedRef: nil}},
+	}
+	itemEmptyRef := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{{ID: &fromID, Kind: "self", MutatedRef: &relationship.MutatedRef{}}},
+	}
+	if !RelationshipsAreSame(makeRel(itemNilRef), makeRel(itemEmptyRef)) {
+		t.Fatal("RelationshipsAreSame treated nil and empty MatchSelectorItem.MutatedRef as unequal")
+	}
+}
+
+func TestEdgeNonBindingPolicy_NilMatchAgainstEmptyMatchDefinition(t *testing.T) {
+	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/deployment-to-pvc-reference.json")
+	if err != nil {
+		t.Fatalf("read reference relationship fixture: %v", err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal reference relationship fixture: %v", err)
+	}
+
+	pvc := &component.ComponentDefinition{
+		ID:          uuid.Must(uuid.NewV4()),
+		DisplayName: "data-pvc",
+		Component:   component.Component{Kind: "PersistentVolumeClaim", Version: "v1"},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:  "kubernetes",
+			Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"},
+		},
+	}
+	deploy := &component.ComponentDefinition{
+		ID:          uuid.Must(uuid.NewV4()),
+		DisplayName: "web-deploy",
+		Component:   component.Component{Kind: "Deployment", Version: "apps/v1"},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:  "kubernetes",
+			Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"},
+		},
+		Configuration: map[string]any{
+			"spec": map[string]any{
+				"template": map[string]any{
+					"spec": map[string]any{
+						"volumes": []any{
+							map[string]any{
+								"name":                  "vol",
+								"persistentVolumeClaim": map[string]any{"claimName": "data-pvc"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	defSelectors := (*relDef.Selectors)[0]
+	existingFrom := defSelectors.Allow.From[0]
+	existingFrom.ID = &pvc.ID
+	existingFrom.Match = nil
+	existingTo := defSelectors.Allow.To[0]
+	existingTo.ID = &deploy.ID
+	existingTo.Match = nil
+
+	approved := relationship.Approved
+	existingRel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relDef.Kind,
+		RelationshipType: relDef.RelationshipType,
+		SubType:          relDef.SubType,
+		Status:           &approved,
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{existingFrom},
+					To:   []relationship.SelectorItem{existingTo},
+				},
+			},
+		},
+	}
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+	engine := NewGoEngine(log)
+
+	design := pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "nil-match-dedup-test",
+		Components:    []*component.ComponentDefinition{pvc, deploy},
+		Relationships: []*relationship.RelationshipDefinition{existingRel},
+	}
+	resp, err := engine.EvaluateDesign(design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+	if len(resp.Design.Relationships) != 1 {
+		t.Fatalf("expected existing Match==nil relationship to match definition with match:{}, got %d relationships", len(resp.Design.Relationships))
+	}
+}
