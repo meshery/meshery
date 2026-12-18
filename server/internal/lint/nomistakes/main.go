@@ -80,6 +80,9 @@ func mergeBase(r runner) (string, error) {
 		}
 		lastErr = err
 	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("git returned an empty base commit")
+	}
 	return "", fmt.Errorf("failed to determine base commit: %w", lastErr)
 }
 
