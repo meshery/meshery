@@ -62,8 +62,8 @@ describe('PatternServiceForm', () => {
     expect(workload.properties.annotations).toBeDefined();
   });
 
-  it.each(['invalid', 1, true, null, undefined, []])(
-    'normalizes malformed workload properties before augmentation: %s',
+  it.each([['invalid'], [1], [true], [null], [undefined], [[]]])(
+    'normalizes malformed workload properties before augmentation: %j',
     (properties) => {
       const workload: any = { properties };
       render(
