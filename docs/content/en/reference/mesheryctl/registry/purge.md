@@ -19,6 +19,7 @@ Prune older versions of Meshery Models under ./models, retaining only the most r
 Only version directories containing a model definition are counted toward retention or removed.
 The definition must be a regular model.json or model.yaml file directly in the version directory
 or one level below it in a directory named with a full semantic version (such as v1.0.0).
+Outer version directory names must also be full semantic versions. Unrelated names and unreadable candidates are ignored.
 
 Prerequisite: Execute this command from the root of a meshery/meshery repo fork; it operates on the "./models" directory relative to the current working directory.
 
