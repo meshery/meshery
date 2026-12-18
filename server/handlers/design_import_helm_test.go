@@ -544,6 +544,29 @@ metadata: {name: worker}
 	}
 }
 
+func TestHelmDefaultChangesDuringSearch(t *testing.T) {
+	settings := func(yield func(map[string]any) bool) { yield(map[string]any{"enabled": true}) }
+	api := func(stamp string) string {
+		return fmt.Sprintf("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api, annotations: {stamp: %q}}\n", stamp)
+	}
+	for name, initial := range map[string]string{"same at first": "1", "different at first": "0"} {
+		t.Run(name, func(t *testing.T) {
+			// The timestamp advances while rendering the only candidate.
+			stamp := "1"
+			render := func(override map[string]any, _ bool) (string, error) {
+				if override != nil {
+					stamp = "2"
+					return api(stamp) + deploymentTemplate("worker", "worker:1"), nil
+				}
+				return api(stamp), nil
+			}
+			disabled, err := searchHelmResources(t.Context(), api(initial), settings, render)
+			require.ErrorIs(t, err, errHelmRenderVaries)
+			assert.Empty(t, disabled)
+		})
+	}
+}
+
 func TestDisabledHelmResourcesSearchBudget(t *testing.T) {
 	archive := packageHelmChart(t, map[string]string{
 		"Chart.yaml":  "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
