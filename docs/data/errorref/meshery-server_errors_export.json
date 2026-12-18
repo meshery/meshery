@@ -4630,9 +4630,9 @@
         "code": "1528",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "A design contains components with missing or duplicate identifiers",
-        "probable_cause": "The design was hand-edited without component ids, or a component block was copied without assigning a fresh UUID",
-        "suggested_remediation": "Ensure every component in the design has a unique non-empty id and try again"
+        "short_description": "A design contains nil component entries or components with missing or duplicate identifiers",
+        "probable_cause": "The design contains a nil component entry, was hand-edited without component ids, or had a component block copied without assigning a fresh UUID",
+        "suggested_remediation": "Remove any nil component entries, ensure every component in the design has a unique non-empty id, and try again"
       }
     }
   }

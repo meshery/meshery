@@ -97,16 +97,16 @@ func ErrUnknownPlanNode(missing, referencedBy string) error {
 	)
 }
 
-// ErrInvalidComponentID reports a design that contains components without an
-// identifier or components sharing the same identifier, which would collapse
-// into a single node in the execution plan.
+// ErrInvalidComponentID reports a design that contains nil component entries,
+// components without an identifier, or components sharing the same identifier,
+// which cannot be planned uniquely in the execution plan.
 func ErrInvalidComponentID(design, reason string) error {
 	return errors.New(
 		ErrInvalidComponentIDCode,
 		errors.Alert,
-		[]string{"A design contains components with missing or duplicate identifiers"},
-		[]string{fmt.Sprintf("Design %q cannot be planned because %s. Each component in a design must carry a unique non-empty UUID so Meshery can plan and track every component.", design, reason)},
-		[]string{"The design was hand-edited without component ids, or a component block was copied without assigning a fresh UUID"},
-		[]string{"Ensure every component in the design has a unique non-empty id and try again"},
+		[]string{"A design contains nil component entries or components with missing or duplicate identifiers"},
+		[]string{fmt.Sprintf("Design %q cannot be planned because %s. Each component entry in a design must be non-nil and carry a unique non-empty UUID so Meshery can plan and track every component.", design, reason)},
+		[]string{"The design contains a nil component entry, was hand-edited without component ids, or had a component block copied without assigning a fresh UUID"},
+		[]string{"Remove any nil component entries, ensure every component in the design has a unique non-empty id, and try again"},
 	)
 }
