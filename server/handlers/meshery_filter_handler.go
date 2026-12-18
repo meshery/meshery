@@ -228,30 +228,34 @@ func (h *Handler) handleFilterPOST(
 		// keeps the location it was saved with, so a config-only save cannot
 		// move a GitHub-sourced filter to local and drop its source.
 		if len(parsedBody.FilterData.Location) == 0 {
-			alreadySaved, lookupErr := filterAlreadySaved(r, provider, parsedBody.FilterData.ID)
-			if lookupErr != nil {
-				errSaveFilter := ErrSaveFilter(lookupErr)
-				if h.log != nil {
-					h.log.Error(errSaveFilter)
+			// A save that carries no id is always a new filter. A save that
+			// carries one needs the provider to say whether the filter already
+			// exists; a request that does not save needs nothing, and must
+			// return the record it was given even when the provider cannot be
+			// read.
+			newFilter := parsedBody.FilterData.ID == nil
+			if !newFilter && parsedBody.Save {
+				alreadySaved, lookupErr := filterAlreadySaved(r, provider, parsedBody.FilterData.ID)
+				if lookupErr != nil {
+					errSaveFilter := ErrSaveFilter(lookupErr)
+					if h.log != nil {
+						h.log.Error(errSaveFilter)
+					}
+					event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+						"error": errSaveFilter,
+					}).WithDescription(fmt.Sprintf("Failed to read filter %s before saving", parsedBody.FilterData.Name)).Build()
+					h.persistAndPublish(provider, token, userID, event)
+					writeMeshkitError(rw, errSaveFilter, http.StatusInternalServerError)
+					addMeshkitErr(&res, errSaveFilter)
+					if h.EventsBuffer != nil {
+						go h.EventsBuffer.Publish(&res)
+					}
+					return
 				}
-				event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-					"error": errSaveFilter,
-				}).WithDescription(fmt.Sprintf("Failed to read filter %s before saving", parsedBody.FilterData.Name)).Build()
-				h.persistAndPublish(provider, token, userID, event)
-				writeMeshkitError(rw, errSaveFilter, http.StatusInternalServerError)
-				addMeshkitErr(&res, errSaveFilter)
-				if h.EventsBuffer != nil {
-					go h.EventsBuffer.Publish(&res)
-				}
-				return
+				newFilter = !alreadySaved
 			}
-			if !alreadySaved {
-				parsedBody.FilterData.Location = map[string]interface{}{
-					"host":   "",
-					"path":   "",
-					"type":   "local",
-					"branch": "",
-				}
+			if newFilter {
+				parsedBody.FilterData.Location = models.LocalFilterLocation()
 			}
 		}
 

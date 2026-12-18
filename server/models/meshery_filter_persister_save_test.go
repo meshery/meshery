@@ -466,3 +466,30 @@ func TestCloneMesheryFilterExisting(t *testing.T) {
 		t.Errorf("rows = %d, want 2 (source + clone)", n)
 	}
 }
+
+// TestSaveMesheryFilterDeleteBetweenLookupAndSave pins the delete window. The
+// handler's existence check found the filter, so the handler left the location
+// for the update path to preserve; the row is then deleted before the save
+// runs, which sends the save down its insert path. The filter comes back with
+// the local default rather than with no location at all.
+func TestSaveMesheryFilterDeleteBetweenLookupAndSave(t *testing.T) {
+	db, mfp := newFilterPersisterTestDB(t)
+	id := seedPublishedFilter(t, db)
+
+	// The delete lands after the existence check that told the handler to keep
+	// the stored location.
+	if err := db.Where("id = ?", id).Delete(&MesheryFilter{}).Error; err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	// What the handler builds for a save that carries no location.
+	update := &MesheryFilter{ID: &id, Name: "saved after the delete", FilterFile: filterTestFile}
+	if _, err := mfp.SaveMesheryFilter(update); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	got := loadFilter(t, db, id)
+	if got.Location["type"] != "local" {
+		t.Errorf("location = %v, want the local default instead of an empty location", got.Location)
+	}
+}

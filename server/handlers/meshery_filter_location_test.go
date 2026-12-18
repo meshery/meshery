@@ -179,3 +179,48 @@ func TestFilterPOSTLookupFailureKeepsStoredLocation(t *testing.T) {
 	assert.Equal(t, "github", stored.Location["type"],
 		"the stored location must survive a failed lookup untouched")
 }
+
+// TestFilterPOSTWithoutSaveDoesNotReadTheProvider pins the other side of the
+// fail-closed rule: a request that does not save writes nothing, so it must
+// return the record it was given even when the provider cannot be read. The
+// lookup that decides whether a filter already exists is only needed by a save.
+func TestFilterPOSTWithoutSaveDoesNotReadTheProvider(t *testing.T) {
+	h, provider, _ := newFilterPOSTFixture(t)
+
+	created := postFilter(t, h, provider, models.MesheryFilterRequestBody{
+		Save: true,
+		FilterData: &models.MesheryFilterPayload{
+			Name:       "rate-limit",
+			FilterFile: []byte("wasm-bytes"),
+			Location: sql.Map{
+				"type":   "github",
+				"host":   "github.com",
+				"path":   "meshery/filters/rate-limit",
+				"branch": "main",
+			},
+		},
+	})
+	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
+	var createdFilters []models.MesheryFilter
+	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &createdFilters))
+	require.Len(t, createdFilters, 1)
+	id := createdFilters[0].ID
+	require.NotNil(t, id)
+
+	broken := failingFilterLookupProvider{Provider: provider, err: errors.New("provider temporarily unavailable")}
+	rec := postFilter(t, h, broken, models.MesheryFilterRequestBody{
+		Save: false,
+		FilterData: &models.MesheryFilterPayload{
+			ID:         id,
+			Name:       "rate-limit",
+			FilterFile: []byte("wasm-bytes"),
+		},
+	})
+	assert.Equal(t, http.StatusOK, rec.Code,
+		"a request that does not save must return the record, not fail on a provider read")
+
+	var echoed []models.MesheryFilter
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &echoed))
+	require.Len(t, echoed, 1, rec.Body.String())
+	assert.Equal(t, "rate-limit", echoed[0].Name)
+}
