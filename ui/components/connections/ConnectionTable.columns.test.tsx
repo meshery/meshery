@@ -11,8 +11,15 @@ let capturedChipProps: any[] = [];
 vi.mock('@sistent/sistent', () => ({
   useHasPermission: (key: { id?: string }) => !deniedPermissionIds.has(key?.id ?? ''),
   Box: ({ children, id }: any) => <div id={id}>{children}</div>,
-  IconButton: ({ children }: any) => <button type="button">{children}</button>,
+  IconButton: ({ children, 'aria-label': ariaLabel }: any) => (
+    <button type="button" aria-label={ariaLabel}>
+      {children}
+    </button>
+  ),
   TableCell: ({ children }: any) => <td>{children}</td>,
+  Grid2: ({ children }: any) => <div>{children}</div>,
+  Typography: ({ children }: any) => <span>{children}</span>,
+  TableSortLabel: () => <span />,
   InfoOutlinedIcon: () => <svg />,
   MoreVertIcon: () => <svg />,
   CustomTooltip: ({ children }: any) => <span>{children}</span>,
@@ -55,6 +62,10 @@ vi.mock('./ConnectionChip', () => ({
 }));
 
 vi.mock('../meshery-mesh-interface/PatternService/CustomTextTooltip', () => ({
+  CustomTextTooltip: ({ children }: any) => <div>{children}</div>,
+}));
+
+vi.mock('@/components/meshery-mesh-interface/PatternService/CustomTextTooltip', () => ({
   CustomTextTooltip: ({ children }: any) => <div>{children}</div>,
 }));
 
@@ -379,5 +390,48 @@ describe('useConnectionColumns chip ping wiring', () => {
       'k8s-custom',
     );
     expect(k8sRowLogoChip.iconSrc).toBe('/static/img/custom-k8s.svg');
+  });
+});
+
+describe('useConnectionColumns info button accessible names', () => {
+  const buildRow = (columns: any[], values: Record<string, unknown>) => {
+    const row: unknown[] = [];
+    for (const [columnName, value] of Object.entries(values)) {
+      row[columns.findIndex((col) => col.name === columnName)] = value;
+    }
+    return row;
+  };
+
+  it('names the column header info button and the kubernetes status info button', () => {
+    const columns = renderColumns();
+    const nameColumn = columns.find((col) => col.name === 'name');
+
+    const header = render(
+      <>
+        {nameColumn.options.customHeadRender(
+          { index: 0, name: 'name', label: 'Name' },
+          () => undefined,
+          { name: 'name', direction: 'asc' },
+        )}
+      </>,
+    );
+    expect(screen.getByRole('button', { name: 'Column information' })).toBeInTheDocument();
+    header.unmount();
+
+    render(
+      <>
+        {nameColumn.options.customBodyRender('cluster-a', {
+          rowData: buildRow(columns, {
+            id: 'conn-status',
+            kind: 'kubernetes',
+            'metadata.server': 'https://cluster-a.local',
+            'metadata.name': 'cluster-a',
+          }),
+        })}
+      </>,
+    );
+    expect(
+      screen.getByRole('button', { name: 'Connection status information' }),
+    ).toBeInTheDocument();
   });
 });

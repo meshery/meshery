@@ -28,6 +28,7 @@ import type { EnvironmentOption, RowData } from './ConnectionTable.types';
 /** Shared header info button for column tooltips (environments, status, timestamps). */
 const ColumnInfoIcon = () => (
   <IconButton
+    aria-label="Column information"
     disableRipple={true}
     disableFocusRipple={true}
     onClick={(event) => {
@@ -239,6 +240,7 @@ export const useConnectionColumns = ({
                   >
                     <div style={{ display: 'inline-block' }}>
                       <IconButton
+                        aria-label="Connection status information"
                         color="default"
                         onClick={(event) => {
                           event.stopPropagation();
