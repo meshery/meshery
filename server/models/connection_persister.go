@@ -33,6 +33,9 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 	}
 
 	query := cp.DB.Model(&connections.Connection{})
+	if filter != "deleted_at Deleted" {
+		query = query.Where("connections.deleted_at IS NULL")
+	}
 
 	if search != "" {
 		like := "%" + strings.ToLower(search) + "%"
@@ -102,9 +105,9 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 
 		var envMappings []envWithConnID
 		if err := cp.DB.Table("environment_connection_mappings").
-			Joins("LEFT JOIN environments ON environments.id = environment_connection_mappings.environment_id").
+			Joins("JOIN environments ON environments.id = environment_connection_mappings.environment_id AND environments.deleted_at IS NULL").
 			Select("environments.*, environment_connection_mappings.connection_id").
-			Where("environment_connection_mappings.connection_id IN ?", connectionIDs).
+			Where("environment_connection_mappings.connection_id IN ? AND environment_connection_mappings.deleted_at IS NULL", connectionIDs).
 			Find(&envMappings).Error; err != nil {
 			return nil, fmt.Errorf("error fetching environments for connections: %v", err)
 		}
@@ -151,6 +154,7 @@ func (cp *ConnectionPersister) getConnectionsStatusSummary() (*map[schemasConnec
 	}
 
 	err := cp.DB.Model(&connections.Connection{}).
+		Where("connections.deleted_at IS NULL").
 		Select("status, COUNT(*) as count").
 		Group("status").
 		Scan(&statusCounts).Error

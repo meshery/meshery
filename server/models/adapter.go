@@ -8,13 +8,13 @@ import (
 
 // Available Meshery adapters
 var (
-	Istio     = Adapter{Name: "meshery-istio", Location: "10000"}
-	Linkerd   = Adapter{Name: "meshery-linkerd", Location: "10001"}
-	Consul    = Adapter{Name: "meshery-consul", Location: "10002"}
-	NSM       = Adapter{Name: "meshery-nsm", Location: "10004"}
-	Traefik   = Adapter{Name: "meshery-traefik-mesh", Location: "10006"}
-	Kuma      = Adapter{Name: "meshery-kuma", Location: "10007"}
-	Cilium    = Adapter{Name: "meshery-cilium", Location: "10012"}
+	Istio   = Adapter{Name: "meshery-istio", Location: "10000"}
+	Linkerd = Adapter{Name: "meshery-linkerd", Location: "10001"}
+	Consul  = Adapter{Name: "meshery-consul", Location: "10002"}
+	NSM     = Adapter{Name: "meshery-nsm", Location: "10004"}
+	Traefik = Adapter{Name: "meshery-traefik-mesh", Location: "10006"}
+	Kuma    = Adapter{Name: "meshery-kuma", Location: "10007"}
+	Cilium  = Adapter{Name: "meshery-cilium", Location: "10012"}
 )
 
 var ListAvailableAdapters = []Adapter{Istio, Linkerd, Consul, Kuma, NSM, Cilium, Traefik}

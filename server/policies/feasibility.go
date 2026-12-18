@@ -1,8 +1,8 @@
 package policies
 
 import (
-	"github.com/meshery/schemas/models/v1beta2/relationship"
 	"github.com/meshery/schemas/models/v1beta1/component"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 // isRelationshipFeasible checks if a selector matches a component (kind + model name).

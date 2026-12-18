@@ -34,10 +34,10 @@ func TestOrganizationsPage_MarshalEmitsBothKeyFlavors(t *testing.T) {
 // both are present.
 func TestOrganizationsPage_UnmarshalAcceptsEitherKeyFlavor(t *testing.T) {
 	cases := []struct {
-		name        string
-		body        string
-		wantTotal   int
-		wantPageSz  uint64
+		name       string
+		body       string
+		wantTotal  int
+		wantPageSz uint64
 	}{
 		{"canonical only", `{"totalCount":5,"page":1,"pageSize":10}`, 5, 10},
 		{"legacy only", `{"total_count":5,"page":1,"page_size":10}`, 5, 10},
