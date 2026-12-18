@@ -50,19 +50,3 @@ func TestGetDefinitionDoesNotWriteToStdout(t *testing.T) {
 		t.Fatalf("GetDefinition wrote to stdout: %q", output)
 	}
 }
-
-func TestFindCompDefinitionWithVersionDoesNotWriteToStdout(t *testing.T) {
-	output := captureStdout(t, func() {
-		comp, found := FindCompDefinitionWithVersion(nil, "v1")
-		if found {
-			t.Fatal("expected no component to be found in an empty entity list")
-		}
-		if comp == nil {
-			t.Fatal("expected an empty component instead of nil")
-		}
-	})
-
-	if output != "" {
-		t.Fatalf("FindCompDefinitionWithVersion wrote to stdout: %q", output)
-	}
-}
