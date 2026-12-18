@@ -460,7 +460,18 @@ func (h *Handler) EvaluateDesign(
 
 	var lastEvaluationResponse pattern.EvaluationResponse
 	lastEvaluationResponse.Design = relationshipPolicyEvalPayload.Design
+	options := relationshipPolicyEvalPayload.Options
+	returnDiffOnly := options != nil && options.ReturnDiffOnly != nil && *options.ReturnDiffOnly
+	var inputRelationships []relationshipSnapshot
+	if returnDiffOnly {
+		var err error
+		inputRelationships, err = snapshotActiveRelationships(lastEvaluationResponse.Design.Relationships)
+		if err != nil {
+			return pattern.EvaluationResponse{}, err
+		}
+	}
 
+	hydratedAdditionIDs := make(map[legacycoremodel.Uuid]bool)
 	// Pre-fetch and convert registered relationships once, outside the re-evaluation loop.
 	var convertedRels []*relationship.RelationshipDefinition
 	if h.registryManager != nil {
@@ -498,7 +509,12 @@ func (h *Handler) EvaluateDesign(
 		evaluationResponse.Trace = pattern.Trace{
 			ComponentsAdded: savedTrace.ComponentsAdded,
 		}
-		_ = processEvaluationResponse(h.registryManager, relationshipPolicyEvalPayload, &evaluationResponse)
+		_ = processEvaluationResponse(h.registryManager, &evaluationResponse)
+		if returnDiffOnly {
+			for _, comp := range evaluationResponse.Trace.ComponentsAdded {
+				hydratedAdditionIDs[comp.ID] = true
+			}
+		}
 		evaluationResponse.Trace = savedTrace
 
 		evaluatedAliases := ResolveAliasesInDesign(evaluationResponse.Design)
@@ -535,6 +551,12 @@ func (h *Handler) EvaluateDesign(
 	// Deduplicate actions by (op, id, path) to avoid duplicates from re-evaluation iterations.
 	lastEvaluationResponse.Actions = deduplicateActions(lastEvaluationResponse.Actions)
 
+	if returnDiffOnly {
+		if err := projectEvaluationDiff(&lastEvaluationResponse, inputRelationships, hydratedAdditionIDs); err != nil {
+			return pattern.EvaluationResponse{}, err
+		}
+	}
+
 	// dehydrate the design file components to remove unnecessary details.
 	// Same v1beta1 ↔ v1beta3 bridge rationale as the HydratePattern call
 	// above: meshkit is v1beta3-only, this carve-out is v1beta1.
@@ -556,7 +578,87 @@ func (h *Handler) EvaluateDesign(
 	return lastEvaluationResponse, nil
 }
 
-func processEvaluationResponse(reg *registry.RegistryManager, evalPayload pattern.EvaluationRequest, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
+type relationshipSnapshot struct {
+	id   legacycoremodel.Uuid
+	data []byte
+}
+
+func isActiveRelationship(rel *relationship.RelationshipDefinition) bool {
+	return rel != nil && (rel.Status == nil || *rel.Status != relationship.Deleted)
+}
+
+// Snapshot the public JSON values before evaluation can mutate them. Changes to
+// internal fields such as ModelId do not affect the response contract.
+func snapshotActiveRelationships(relationships []*relationship.RelationshipDefinition) ([]relationshipSnapshot, error) {
+	snapshots := make([]relationshipSnapshot, 0, len(relationships))
+	for _, rel := range relationships {
+		if !isActiveRelationship(rel) {
+			continue
+		}
+		data, err := json.Marshal(rel)
+		if err != nil {
+			return nil, fmt.Errorf("snapshot relationship %s: %w", rel.ID, err)
+		}
+		snapshots = append(snapshots, relationshipSnapshot{id: rel.ID, data: data})
+	}
+	return snapshots, nil
+}
+
+// projectEvaluationDiff runs after the final Go engine pass, comparing the
+// pre-evaluation active snapshot with the evaluated design to determine net changes.
+func projectEvaluationDiff(response *pattern.EvaluationResponse, original []relationshipSnapshot, hydratedAdditionIDs map[legacycoremodel.Uuid]bool) error {
+	before := make(map[legacycoremodel.Uuid][]byte, len(original))
+	for _, rel := range original {
+		if _, seen := before[rel.id]; !seen {
+			before[rel.id] = rel.data
+		}
+	}
+	visitedFinal := make(map[legacycoremodel.Uuid]bool, len(response.Design.Relationships))
+	changed := []*relationship.RelationshipDefinition{}
+	for _, rel := range response.Design.Relationships {
+		if !isActiveRelationship(rel) || visitedFinal[rel.ID] {
+			continue
+		}
+		visitedFinal[rel.ID] = true
+		if previous, ok := before[rel.ID]; ok {
+			current, err := json.Marshal(rel)
+			if err != nil {
+				return fmt.Errorf("compare relationship %s: %w", rel.ID, err)
+			}
+			if !bytes.Equal(previous, current) {
+				changed = append(changed, rel)
+			}
+		} else {
+			changed = append(changed, rel)
+		}
+	}
+	for _, rel := range original {
+		if visitedFinal[rel.id] {
+			continue
+		}
+		visitedFinal[rel.id] = true
+		var removed relationship.RelationshipDefinition
+		if err := json.Unmarshal(rel.data, &removed); err != nil {
+			return fmt.Errorf("restore removed relationship %s: %w", rel.id, err)
+		}
+		status := relationship.Deleted
+		removed.Status = &status
+		changed = append(changed, &removed)
+	}
+
+	response.Design.Relationships = changed
+
+	components := []*component.ComponentDefinition{}
+	for _, comp := range response.Design.Components {
+		if comp != nil && hydratedAdditionIDs[comp.ID] {
+			components = append(components, comp)
+		}
+	}
+	response.Design.Components = components
+	return nil
+}
+
+func processEvaluationResponse(reg *registry.RegistryManager, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
 
 	registryCache := &registry.RegistryEntityCache{}
 
@@ -645,30 +747,6 @@ func processEvaluationResponse(reg *registry.RegistryManager, evalPayload patter
 
 	cmps := append(compsAdded, compsUpdated...)
 	hydrateAddComponentActions(evalResponse.Actions, compsAdded)
-
-	if evalPayload.Options != nil && evalPayload.Options.ReturnDiffOnly != nil && *evalPayload.Options.ReturnDiffOnly {
-		evalResponse.Design.Relationships = []*relationship.RelationshipDefinition{}
-		evalResponse.Design.Components = []*component.ComponentDefinition{}
-
-		for _, relationship := range evalResponse.Trace.RelationshipsAdded {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-		for _, relationship := range evalResponse.Trace.RelationshipsRemoved {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-
-		for _, relationship := range evalResponse.Trace.RelationshipsUpdated {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-
-		for _, cmp := range cmps {
-			evalResponse.Design.Components = append(evalResponse.Design.Components, &cmp)
-		}
-		return unknownComponents
-	}
 
 	designComponents := evalResponse.Design.Components
 	evalResponse.Design.Components = []*component.ComponentDefinition{}
