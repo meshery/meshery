@@ -1391,8 +1391,8 @@ func TestAddMeshsyncDataHandlers_RedriveLifecycleAndInputs(t *testing.T) {
 		pendingAfterDetach := mch.pendingRetiredEmbeddedRunDone
 		argsAfterDetach := mch.pendingRetiredRedrive
 		mch.meshsyncMutex.Unlock()
-		if activeAfterDetach || argsAfterDetach != nil {
-			t.Fatalf("expected detach to invalidate pending redrive, active=%v args=%v", activeAfterDetach, argsAfterDetach != nil)
+		if !activeAfterDetach || argsAfterDetach != nil {
+			t.Fatalf("expected detach to clear redrive args while keeping single waiter active, active=%v args=%v", activeAfterDetach, argsAfterDetach != nil)
 		}
 		if pendingAfterDetach != pendingDone {
 			t.Fatal("expected detach to keep pendingRetiredEmbeddedRunDone until run 1 exits")
@@ -1629,5 +1629,83 @@ func TestAddMeshsyncDataHandlers_RedriveLifecycleAndInputs(t *testing.T) {
 
 		mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
 		<-libStopped
+	})
+
+	t.Run("cancelled_lifecycle_skips_redrive_before_detach", func(t *testing.T) {
+		mch := newHelper(t)
+		var libRuns atomic.Int32
+		libStarted := make(chan int32, 4)
+		libStopped := make(chan int32, 4)
+		releaseRun1 := make(chan struct{})
+
+		mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+			n := libRuns.Add(1)
+			libStarted <- n
+			if n == 1 {
+				<-releaseRun1
+			} else {
+				<-ctx.Done()
+			}
+			libStopped <- n
+			return nil
+		}
+
+		k8sCtx := reachableK8sContext()
+		k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+		userID := core.Uuid(uuid.Must(uuid.NewV4()))
+		sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+		lifecycleCtx, cancelLifecycle := context.WithCancel(context.Background())
+		reqCtx := WithLifecycleContext(context.WithValue(context.Background(), TokenCtxKey, "token-live"), lifecycleCtx)
+
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+			SetMeshsyncSessionEpoch(1).
+			AddMeshsyncDataHandlers(reqCtx, k8sCtx, userID, sysID, nil)
+		if got := <-libStarted; got != 1 {
+			t.Fatalf("expected run 1, got %d", got)
+		}
+
+		mch.SetMeshsyncSessionEpoch(2).
+			AddMeshsyncDataHandlers(reqCtx, k8sCtx, userID, sysID, nil)
+
+		mch.meshsyncMutex.Lock()
+		pendingDone := mch.pendingRetiredEmbeddedRunDone
+		mch.meshsyncMutex.Unlock()
+		if pendingDone == nil {
+			t.Fatal("expected pendingRetiredEmbeddedRunDone for run 1")
+		}
+
+		cancelLifecycle()
+		close(releaseRun1)
+		select {
+		case stopped := <-libStopped:
+			if stopped != 1 {
+				t.Fatalf("expected run 1 to stop, got %d", stopped)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for run 1 to exit")
+		}
+		select {
+		case <-pendingDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for pendingDone to close")
+		}
+
+		select {
+		case started := <-libStarted:
+			t.Fatalf("expected cancelled lifecycle to skip redrive, got run %d", started)
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		mch.meshsyncMutex.Lock()
+		handler := mch.ctxMeshsyncDataHandler
+		pendingAfter := mch.pendingRetiredEmbeddedRunDone
+		activeAfter := mch.pendingRetiredRedriveActive
+		mch.meshsyncMutex.Unlock()
+		if handler != nil {
+			t.Fatal("expected no handler attached after lifecycle cancellation")
+		}
+		if pendingAfter != nil || activeAfter {
+			t.Fatalf("expected pending state cleared after waiter exit, pending=%v active=%v", pendingAfter != nil, activeAfter)
+		}
 	})
 }

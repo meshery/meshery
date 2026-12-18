@@ -192,8 +192,9 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 					// SetControllersConfig first: AddCtxControllerHandlers constructs the
 					// operator controller handler with the Helm chart version this document
 					// resolves to (operator.version), and captures it there.
+					attachCtx := models.WithLifecycleContext(ctx, lifecycleCtx)
 					ctrlsHelper.SetMeshsyncSessionEpoch(sessionEpoch).
-						AttachCluster(ctx, operatorTracker, k8sCtx, mergedControllersConfig, meshsyncDeploymentMode, userUUID, systemID, provider)
+						AttachCluster(attachCtx, operatorTracker, k8sCtx, mergedControllersConfig, meshsyncDeploymentMode, userUUID, systemID, provider)
 				}
 			}()
 			if shouldExit {

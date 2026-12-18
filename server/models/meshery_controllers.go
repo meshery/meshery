@@ -60,6 +60,26 @@ const (
 // wrong.
 var MesheryControllers = []MesheryController{MesheryBroker, Meshsync, MesheryOperator}
 
+type lifecycleCtxKey struct{}
+
+func WithLifecycleContext(ctx, lifecycleCtx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if lifecycleCtx == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, lifecycleCtxKey{}, lifecycleCtx)
+}
+
+func lifecycleContextFrom(ctx context.Context) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	lc, _ := ctx.Value(lifecycleCtxKey{}).(context.Context)
+	return lc
+}
+
 type embeddedRedriveArgs struct {
 	ctx               context.Context
 	k8s               K8sContext
@@ -100,7 +120,6 @@ type MesheryControllersHelper struct {
 	embeddedRunSignature          string
 	pendingRetiredEmbeddedRunDone <-chan struct{}
 	pendingRetiredRedriveActive   bool
-	pendingRetiredGeneration      uint64
 	pendingRetiredRedrive         *embeddedRedriveArgs
 
 	// meshsyncConnectedEventEmitted tracks whether we already published the
@@ -469,13 +488,16 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 				pendingDone := mch.pendingRetiredEmbeddedRunDone
 				select {
 				case <-pendingDone:
-					mch.pendingRetiredEmbeddedRunDone = nil
-					mch.invalidatePendingRetiredRedriveLocked()
+					mch.clearPendingRetiredEmbeddedRunLocked()
 				default:
 					mch.log.Warnf(
 						"MesheryControllersHelper::addMeshsyncDataHandlersLocked skipping embedded restart for contextID = %s while prior run is still exiting",
 						ctxID,
 					)
+					if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
+						mch.invalidatePendingRetiredRedriveLocked()
+						return
+					}
 					mch.pendingRetiredRedrive = &embeddedRedriveArgs{
 						ctx:               context.WithoutCancel(ctx),
 						k8s:               k8scontext,
@@ -485,27 +507,30 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 					}
 					if !mch.pendingRetiredRedriveActive {
 						mch.pendingRetiredRedriveActive = true
-						gen := mch.pendingRetiredGeneration
-						go func(done <-chan struct{}, expectedGen uint64) {
+						go func(done <-chan struct{}) {
 							<-done
 							mch.lifecycleMu.Lock()
 							defer mch.lifecycleMu.Unlock()
 							mch.meshsyncMutex.Lock()
 							defer mch.meshsyncMutex.Unlock()
-							valid := mch.pendingRetiredEmbeddedRunDone == done && mch.pendingRetiredGeneration == expectedGen
-							if !valid {
+							if mch.pendingRetiredEmbeddedRunDone != done {
 								return
 							}
 							args := mch.pendingRetiredRedrive
-							mch.pendingRetiredEmbeddedRunDone = nil
-							mch.invalidatePendingRetiredRedriveLocked()
+							mch.clearPendingRetiredEmbeddedRunLocked()
 							if args != nil && mch.ctxMeshsyncDataHandler == nil && mch.meshsyncDeploymentMode == connections.MeshsyncDeploymentModeEmbedded {
+								if lc := lifecycleContextFrom(args.ctx); lc != nil && lc.Err() != nil {
+									return
+								}
 								mch.addMeshsyncDataHandlersLocked(args.ctx, args.k8s, args.userID, args.mesheryInstanceID, args.provider)
 							}
-						}(pendingDone, gen)
+						}(pendingDone)
 					}
 					return
 				}
+			}
+			if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
+				return
 			}
 			brokerHandler = channelBroker.NewChannelBrokerHandler()
 			// use a standalone context here context.Background(), as
@@ -970,7 +995,11 @@ func (mch *MesheryControllersHelper) embeddedRunExitedLocked() bool {
 }
 
 func (mch *MesheryControllersHelper) invalidatePendingRetiredRedriveLocked() {
-	mch.pendingRetiredGeneration++
+	mch.pendingRetiredRedrive = nil
+}
+
+func (mch *MesheryControllersHelper) clearPendingRetiredEmbeddedRunLocked() {
+	mch.pendingRetiredEmbeddedRunDone = nil
 	mch.pendingRetiredRedriveActive = false
 	mch.pendingRetiredRedrive = nil
 }
@@ -978,7 +1007,8 @@ func (mch *MesheryControllersHelper) invalidatePendingRetiredRedriveLocked() {
 func (mch *MesheryControllersHelper) recordPendingRetiredEmbeddedRunLocked(done <-chan struct{}) {
 	if !embeddedRunChanExited(done) {
 		if mch.pendingRetiredEmbeddedRunDone != done {
-			mch.invalidatePendingRetiredRedriveLocked()
+			mch.pendingRetiredRedriveActive = false
+			mch.pendingRetiredRedrive = nil
 		}
 		mch.pendingRetiredEmbeddedRunDone = done
 	}
