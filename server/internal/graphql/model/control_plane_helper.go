@@ -94,15 +94,13 @@ func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider mo
 				}
 
 				if len(objspec.Containers) > 0 {
-					if imgParts := strings.Split(objspec.Containers[0].Image, ":"); len(imgParts) > 1 {
-						version = imgParts[1]
-					}
+					version = imageVersion(objspec.Containers[0].Image)
 				}
 
 				members = append(members, &ControlPlaneMember{
 					Name:      obj.KubernetesResourceMeta.Name,
 					Component: strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0],
-					Version:   strings.Split(version, "@")[0],
+					Version:   version,
 					Namespace: obj.KubernetesResourceMeta.Namespace,
 				})
 			}
@@ -235,12 +233,9 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 			}
 			version := "unknown"
 			if len(objspec.Containers) > 0 {
-				if imgParts := strings.Split(objspec.Containers[0].Image, ":"); len(imgParts) > 1 {
-					version = imgParts[1]
-				}
+				version = imageVersion(objspec.Containers[0].Image)
 			}
 			component := strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0]
-			trimmedVersion := strings.Split(version, "@")[0]
 			for _, meshType := range nsToMeshTypes[obj.KubernetesResourceMeta.Namespace] {
 				if len(controlPlaneImageOrgs[meshType]) != 0 && !haveCommonElements(controlPlaneImageOrgs[meshType], imageOrgs) {
 					continue
@@ -248,7 +243,7 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 				clusterBuckets[meshType] = append(clusterBuckets[meshType], &ControlPlaneMember{
 					Name:      obj.KubernetesResourceMeta.Name,
 					Component: component,
-					Version:   trimmedVersion,
+					Version:   version,
 					Namespace: obj.KubernetesResourceMeta.Namespace,
 				})
 			}
@@ -279,4 +274,20 @@ func haveCommonElements(a []string, b map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// imageVersion returns the tag of a container image, or "unknown" when it has
+// none. A registry with an explicit port puts a colon before the tag, and an
+// image referenced by digest has a colon in the digest and no tag, so the tag
+// is the text after the last colon of the last path segment.
+func imageVersion(image string) string {
+	if at := strings.Index(image, "@"); at >= 0 {
+		image = image[:at]
+	}
+	lastSlash := strings.LastIndex(image, "/")
+	lastColon := strings.LastIndex(image, ":")
+	if lastColon <= lastSlash || lastColon == len(image)-1 {
+		return "unknown"
+	}
+	return image[lastColon+1:]
 }
