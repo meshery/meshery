@@ -60,6 +60,14 @@ const (
 // wrong.
 var MesheryControllers = []MesheryController{MesheryBroker, Meshsync, MesheryOperator}
 
+type embeddedRedriveArgs struct {
+	ctx               context.Context
+	k8s               K8sContext
+	userID            core.Uuid
+	mesheryInstanceID core.Uuid
+	provider          Provider
+}
+
 type MesheryControllersHelper struct {
 	// contextID is the Kubernetes context this helper serves.
 	//
@@ -93,6 +101,7 @@ type MesheryControllersHelper struct {
 	pendingRetiredEmbeddedRunDone <-chan struct{}
 	pendingRetiredRedriveActive   bool
 	pendingRetiredGeneration      uint64
+	pendingRetiredRedrive         *embeddedRedriveArgs
 
 	// meshsyncConnectedEventEmitted tracks whether we already published the
 	// "MeshSync connected in <mode> mode" event for the current data-handler
@@ -461,32 +470,39 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 				select {
 				case <-pendingDone:
 					mch.pendingRetiredEmbeddedRunDone = nil
-					mch.pendingRetiredRedriveActive = false
+					mch.invalidatePendingRetiredRedriveLocked()
 				default:
 					mch.log.Warnf(
 						"MesheryControllersHelper::addMeshsyncDataHandlersLocked skipping embedded restart for contextID = %s while prior run is still exiting",
 						ctxID,
 					)
+					mch.pendingRetiredRedrive = &embeddedRedriveArgs{
+						ctx:               context.WithoutCancel(ctx),
+						k8s:               k8scontext,
+						userID:            userID,
+						mesheryInstanceID: mesheryInstanceID,
+						provider:          provider,
+					}
 					if !mch.pendingRetiredRedriveActive {
 						mch.pendingRetiredRedriveActive = true
 						gen := mch.pendingRetiredGeneration
-						redriveCtx := context.WithoutCancel(context.Background())
-						go func(done <-chan struct{}, expectedGen uint64, k8s K8sContext, uid, instID core.Uuid, prov Provider) {
+						go func(done <-chan struct{}, expectedGen uint64) {
 							<-done
 							mch.lifecycleMu.Lock()
 							defer mch.lifecycleMu.Unlock()
 							mch.meshsyncMutex.Lock()
+							defer mch.meshsyncMutex.Unlock()
 							valid := mch.pendingRetiredEmbeddedRunDone == done && mch.pendingRetiredGeneration == expectedGen
-							if valid {
-								mch.pendingRetiredEmbeddedRunDone = nil
+							if !valid {
+								return
 							}
-							mch.pendingRetiredRedriveActive = false
-							shouldRedrive := valid && mch.ctxMeshsyncDataHandler == nil && mch.meshsyncDeploymentMode == connections.MeshsyncDeploymentModeEmbedded
-							mch.meshsyncMutex.Unlock()
-							if shouldRedrive {
-								mch.AddMeshsyncDataHandlers(redriveCtx, k8s, uid, instID, prov)
+							args := mch.pendingRetiredRedrive
+							mch.pendingRetiredEmbeddedRunDone = nil
+							mch.invalidatePendingRetiredRedriveLocked()
+							if args != nil && mch.ctxMeshsyncDataHandler == nil && mch.meshsyncDeploymentMode == connections.MeshsyncDeploymentModeEmbedded {
+								mch.addMeshsyncDataHandlersLocked(args.ctx, args.k8s, args.userID, args.mesheryInstanceID, args.provider)
 							}
-						}(pendingDone, gen, k8scontext, userID, mesheryInstanceID, provider)
+						}(pendingDone, gen)
 					}
 					return
 				}
@@ -953,11 +969,16 @@ func (mch *MesheryControllersHelper) embeddedRunExitedLocked() bool {
 	return embeddedRunChanExited(mch.embeddedRunDone)
 }
 
+func (mch *MesheryControllersHelper) invalidatePendingRetiredRedriveLocked() {
+	mch.pendingRetiredGeneration++
+	mch.pendingRetiredRedriveActive = false
+	mch.pendingRetiredRedrive = nil
+}
+
 func (mch *MesheryControllersHelper) recordPendingRetiredEmbeddedRunLocked(done <-chan struct{}) {
 	if !embeddedRunChanExited(done) {
 		if mch.pendingRetiredEmbeddedRunDone != done {
-			mch.pendingRetiredRedriveActive = false
-			mch.pendingRetiredGeneration++
+			mch.invalidatePendingRetiredRedriveLocked()
 		}
 		mch.pendingRetiredEmbeddedRunDone = done
 	}
@@ -1078,6 +1099,7 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Context, contextID string) {
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
+	mch.invalidatePendingRetiredRedriveLocked()
 	mch.removeMeshSyncDataHandlerLocked(contextID)
 }
 
@@ -1856,7 +1878,10 @@ func (mch *MesheryControllersHelper) RestartMeshSyncDataHandlers(
 	mch.SetControllersConfig(cfg)
 	mch.RemoveMeshSyncDataHandler(ctx, k8sctx.ID)
 	mch.AddMeshsyncDataHandlers(ctx, k8sctx, userID, mesheryInstanceID, provider)
-	return mch.ctxMeshsyncDataHandler != nil
+	mch.meshsyncMutex.Lock()
+	attached := mch.ctxMeshsyncDataHandler != nil
+	mch.meshsyncMutex.Unlock()
+	return attached
 }
 
 // DetachFromCluster is the teardown run by disconnect and delete (and shared

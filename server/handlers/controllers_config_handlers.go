@@ -370,8 +370,12 @@ func (h *Handler) applyControllersConfigToConnection(
 		restarted := restartEmbeddedMeshSyncIfConnected(machineCtx, func(k8sCtx models.K8sContext) {
 			handlerRestarted = ctrlHelper.RestartMeshSyncDataHandlers(ctx, k8sCtx, merged, userID, systemID, provider)
 		})
-		if !restarted || !handlerRestarted {
+		if !restarted {
 			h.log.Debugf("controllers config: skipped embedded MeshSync restart for disconnected connection %s; configuration applies on next connect", connectionID)
+			return
+		}
+		if !handlerRestarted {
+			h.log.Debugf("controllers config: embedded MeshSync restart deferred or failed for connected connection %s; handler is not yet attached", connectionID)
 			return
 		}
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied: embedded MeshSync restarted with the updated configuration.", map[string]interface{}{"connectionId": connectionID})
