@@ -41,8 +41,13 @@ LEADING_WHITESPACE_SKIP_SUFFIXES = (
     ".xml",
     ".html",
     ".md",
+    ".markdown",
     ".csv",
     ".golden",
+    # Binary assets. Fonts are checked by signature instead.
+    ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".pdf",
+    ".ttf", ".otf", ".woff", ".woff2", ".eot",
+    ".zip", ".gz", ".tgz", ".wasm",
 )
 
 # npm runs these scripts on `npm install` / `npm ci` in the package itself.
@@ -64,8 +69,11 @@ FONT_MAGIC = {
     ".woff2": (b"wOF2",),
 }
 # Non-font files that legitimately sit next to fonts.
-FONT_DIR_COMPANION_SUFFIXES = (".css", ".scss", ".svg", ".txt", ".md")
+FONT_DIR_COMPANION_SUFFIXES = (".css", ".scss", ".svg")
+# License and readme files, with no extension or a plain-text one only, so
+# that e.g. readme.js cannot pass as a companion.
 FONT_DIR_COMPANION_NAMES = ("license", "licence", "readme", "ofl")
+FONT_DIR_COMPANION_NAME_SUFFIXES = ("", ".txt", ".md")
 FONT_DIR_NAMES = ("fonts", "webfonts")
 
 BLOCKED_BASENAMES = {
@@ -82,8 +90,10 @@ class Finding:
 
 
 def git(*args: str) -> bytes:
+    # --literal-pathspecs: a file named like ":(exclude)*" must not be read
+    # as pathspec magic and drop other files from the scan.
     return subprocess.run(
-        ["git", *args], check=True, stdout=subprocess.PIPE
+        ["git", "--literal-pathspecs", *args], check=True, stdout=subprocess.PIPE
     ).stdout
 
 
@@ -98,7 +108,7 @@ def changed_paths(base: str, head: str) -> list[str]:
 
 def blob(rev: str, path: str) -> bytes | None:
     proc = subprocess.run(
-        ["git", "show", f"{rev}:{path}"],
+        ["git", "--literal-pathspecs", "show", f"{rev}:{path}"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
@@ -145,8 +155,9 @@ def check_font(path: str, content: bytes) -> list[Finding]:
             return [Finding(path, "is named .eot but is not an Embedded OpenType font")]
         return []
     if in_font_dir(path):
-        stem = p.name.lower().split(".")[0]
-        if suffix in FONT_DIR_COMPANION_SUFFIXES or stem in FONT_DIR_COMPANION_NAMES:
+        if suffix in FONT_DIR_COMPANION_SUFFIXES:
+            return []
+        if p.stem.lower() in FONT_DIR_COMPANION_NAMES and suffix in FONT_DIR_COMPANION_NAME_SUFFIXES:
             return []
         return [Finding(path, "is in a fonts directory but is neither a font nor a stylesheet")]
     return []
@@ -186,32 +197,46 @@ HUNK_RE = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 LEADING_RE = re.compile(rb"^[\t ]{%d,}\S" % LEADING_WHITESPACE_LIMIT)
 
 
-def check_leading_whitespace(base: str, head: str, paths: list[str]) -> list[Finding]:
-    targets = [p for p in paths if not p.lower().endswith(LEADING_WHITESPACE_SKIP_SUFFIXES)]
-    if not targets:
-        return []
-    diff = git("diff", "-U0", "--no-color", "--no-ext-diff", base, head, "--", *targets)
-    findings = []
-    path = None
+def added_lines(base: str, head: str, path: str):
+    """Yield (line_number, content) for each line the change adds to path.
+
+    One file per diff, so file headers can only appear before the first
+    hunk; a content line such as "++ /dev/null" (shown as "+++ /dev/null")
+    is never mistaken for a header. --text and --no-textconv stop
+    pull-request-controlled .gitattributes from hiding lines as binary.
+    """
+    diff = git(
+        "diff", "-U0", "--no-color", "--no-ext-diff", "--text", "--no-textconv",
+        "--no-renames", base, head, "--", path,
+    )
+    in_hunks = False
     line_no = 0
     for raw in diff.split(b"\n"):
-        if raw.startswith(b"+++ "):
-            name = raw[4:]
-            path = None if name == b"/dev/null" else name[2:].decode("utf-8", "surrogateescape")
-            continue
         m = HUNK_RE.match(raw)
         if m:
+            in_hunks = True
             line_no = int(m.group(1))
             continue
-        if raw.startswith(b"+") and path is not None:
-            if LEADING_RE.match(raw[1:]):
+        if not in_hunks:
+            continue
+        if raw.startswith(b"+"):
+            yield line_no, raw[1:]
+            line_no += 1
+
+
+def check_leading_whitespace(base: str, head: str, paths: list[str]) -> list[Finding]:
+    findings = []
+    for path in paths:
+        if path.lower().endswith(LEADING_WHITESPACE_SKIP_SUFFIXES):
+            continue
+        for line_no, content in added_lines(base, head, path):
+            if LEADING_RE.match(content):
                 findings.append(Finding(
                     path,
                     f"has a line with {LEADING_WHITESPACE_LIMIT} or more leading tabs or spaces; "
                     "the malware hides code past the right edge of the editor this way",
                     line_no,
                 ))
-            line_no += 1
     return findings
 
 

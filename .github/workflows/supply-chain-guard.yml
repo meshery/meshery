@@ -1,5 +1,5 @@
 name: Supply-chain guard
-run-name: "PR #${{ github.event.pull_request.number }} supply-chain guard (run ${{ github.run_id }})"
+run-name: "PR #${{ github.event.pull_request.number || 'merge-queue' }} supply-chain guard (run ${{ github.run_id }})"
 
 # Not a reusable workflow. Other repositories must not `uses:` this file.
 # Fails a pull request that carries the file patterns of repo-hijacking
@@ -20,12 +20,17 @@ on:
     types: [opened, synchronize, reopened]
     branches:
       - master
+  # Merge queue runs carry no pull request payload. The job reports success
+  # under the same name so the check can be required; a pull request enters
+  # the queue only after this check passed on its own head.
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
 concurrency:
-  group: supply-chain-guard-${{ github.event.pull_request.number }}
+  group: supply-chain-guard-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -34,6 +39,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Check out guard from base branch
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -47,6 +53,7 @@ jobs:
       # The merge commit is what would land on master. Its first parent is
       # the base tip, so HEAD^1..HEAD is exactly the change being merged.
       - name: Check out pull request merge commit
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           path: pr
@@ -56,6 +63,7 @@ jobs:
       # Bootstrap: until the guard is on the base branch, use the pull
       # request's copy. Once it is on the base branch this never triggers.
       - name: Select guard source
+        if: github.event_name == 'pull_request'
         run: |
           if [ -f guard/.github/scripts/supply_chain_guard.py ]; then
             echo "GUARD_DIR=$GITHUB_WORKSPACE/guard/.github/scripts" >> "$GITHUB_ENV"
@@ -65,8 +73,10 @@ jobs:
           fi
 
       - name: Run guard unit tests
+        if: github.event_name == 'pull_request'
         run: cd "$GUARD_DIR" && python3 -m unittest supply_chain_guard_test.py -v
 
       - name: Scan the change
+        if: github.event_name == 'pull_request'
         working-directory: pr
         run: python3 "$GUARD_DIR/supply_chain_guard.py" HEAD^1 HEAD

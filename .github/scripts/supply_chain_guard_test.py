@@ -97,6 +97,13 @@ class FontTests(RepoCase):
     def test_fake_ttf(self):
         self.assertFlags({"public/fonts/fa-solid-500.ttf": b"var a=1;"}, "public/fonts/fa-solid-500.ttf")
 
+    def test_companion_name_cannot_hide_script(self):
+        found = self.findings_after({"public/fonts/readme.js": b"x", "public/fonts/LICENSE.exe": b"x"})
+        self.assertEqual(sorted(f.path for f in found), ["public/fonts/LICENSE.exe", "public/fonts/readme.js"])
+
+    def test_text_companions_pass(self):
+        self.assertClean({"public/fonts/README.md": b"fonts\n", "public/fonts/OFL.txt": b"ofl\n"})
+
     def test_lkf_and_script_in_font_dir(self):
         self.assertFlags({"public/fonts/fa-solid.lkf": b"\x12\x34"}, "public/fonts/fa-solid.lkf")
         self.assertFlags({"public/fonts/load.js": b"x"}, "public/fonts/load.js")
@@ -128,6 +135,24 @@ class WhitespaceTests(RepoCase):
 
     def test_normal_indentation_passes(self):
         self.assertClean({"ui/a.js": b"function a() {\n" + b"  " * 10 + b"return 1;\n}\n"})
+
+    def test_content_line_that_looks_like_a_header(self):
+        found = self.findings_after({"a.js": b"x\n++ /dev/null\n" + b" " * 70 + b"eval(x)\n"})
+        self.assertEqual([(f.path, f.line) for f in found], [("a.js", 3)])
+
+    def test_gitattributes_cannot_hide_lines(self):
+        found = self.findings_after({
+            ".gitattributes": b"payload.js -diff\n",
+            "payload.js": b"\x00\n" + b" " * 70 + b"eval(x)\n",
+        })
+        self.assertIn(("payload.js", 2), [(f.path, f.line) for f in found])
+
+    def test_pathspec_magic_filename(self):
+        found = self.findings_after({":(exclude)*": b"x\n", "payload.js": b" " * 70 + b"eval(x)\n"})
+        self.assertIn("payload.js", [f.path for f in found])
+
+    def test_markdown_is_skipped(self):
+        self.assertClean({"notes.markdown": b"x\n" + b" " * 80 + b"code\n"})
 
     def test_yaml_is_skipped(self):
         self.assertClean({"docs/data/openapi.yml": b"a:\n" + b" " * 80 + b"b: 1\n"})
