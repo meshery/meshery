@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -570,6 +571,100 @@ func TestSeedContentSeedsDefaultOrganizationOnCatalogFailures(t *testing.T) {
 			}
 			if org.Name != "My Org" {
 				t.Fatalf("got organization name=%q, want %q", org.Name, "My Org")
+			}
+		})
+	}
+}
+
+func TestLoadAllK8sContext_Pagination(t *testing.T) {
+	tests := []struct {
+		name        string
+		total       int
+		wantQueries int
+	}{
+		{
+			name:        "zero contexts fetches one page",
+			total:       0,
+			wantQueries: 1,
+		},
+		{
+			name:        "single context fetches one page",
+			total:       1,
+			wantQueries: 1,
+		},
+		{
+			name:        "exact page size fetches one page",
+			total:       25,
+			wantQueries: 1,
+		},
+		{
+			name:        "one past page size fetches two pages",
+			total:       26,
+			wantQueries: 2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+			if err != nil {
+				t.Fatalf("failed to open in-memory database: %v", err)
+			}
+			if err := db.AutoMigrate(&K8sContext{}, &connections.Connection{}); err != nil {
+				t.Fatalf("failed to migrate schemas: %v", err)
+			}
+
+			for i := 0; i < tc.total; i++ {
+				connID, err := uuid.NewV4()
+				if err != nil {
+					t.Fatalf("failed to generate connection uuid: %v", err)
+				}
+				conn := connections.Connection{
+					ID:     connID,
+					Name:   fmt.Sprintf("conn-%d", i),
+					Kind:   "kubernetes",
+					Status: connections.CONNECTED,
+				}
+				if err := db.Create(&conn).Error; err != nil {
+					t.Fatalf("failed to seed connection %d: %v", i, err)
+				}
+				ctx := K8sContext{
+					ID:           fmt.Sprintf("ctx-%d", i),
+					Name:         fmt.Sprintf("ctx-%d", i),
+					ConnectionID: connID.String(),
+				}
+				if err := db.Create(&ctx).Error; err != nil {
+					t.Fatalf("failed to seed k8s context %d: %v", i, err)
+				}
+			}
+
+			var findQueries int
+			if err := db.Callback().Query().After("gorm:query").Register("count_k8s_context_finds", func(tx *gorm.DB) {
+				if tx.Statement != nil && tx.Statement.Table == "k8s_contexts" {
+					// Count only the paginated Find queries, not the Count("*") query.
+					if _, isPtrSlice := tx.Statement.Dest.(*[]*K8sContext); isPtrSlice {
+						findQueries++
+					}
+				}
+			}); err != nil {
+				t.Fatalf("failed to register query callback: %v", err)
+			}
+
+			provider := &DefaultLocalProvider{
+				MesheryK8sContextPersister: &MesheryK8sContextPersister{
+					DB: &database.Handler{DB: db},
+				},
+			}
+
+			got, err := provider.LoadAllK8sContext("")
+			if err != nil {
+				t.Fatalf("LoadAllK8sContext failed: %v", err)
+			}
+			if len(got) != tc.total {
+				t.Fatalf("got %d contexts, want %d", len(got), tc.total)
+			}
+			if findQueries != tc.wantQueries {
+				t.Fatalf("executed %d paginated Find queries, want %d", findQueries, tc.wantQueries)
 			}
 		})
 	}

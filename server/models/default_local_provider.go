@@ -843,7 +843,7 @@ func (l *DefaultLocalProvider) LoadAllK8sContext(token string) ([]*K8sContext, e
 		}
 		results = append(results, k8scontext.Contexts...)
 
-		if page*pageSize >= k8scontext.TotalCount {
+		if len(k8scontext.Contexts) == 0 || (page+1)*pageSize >= k8scontext.TotalCount {
 			break
 		}
 
