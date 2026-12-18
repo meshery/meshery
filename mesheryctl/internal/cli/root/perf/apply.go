@@ -463,7 +463,7 @@ func parseLoadTestEvents(data []byte) (hasSuccess bool, errMsgs []string) {
 }
 
 func init() {
-	applyCmd.Flags().StringVar(&testURL, "url", "", "(optional) Endpoint URL to test (required with --profile)")
+	applyCmd.Flags().StringVar(&testURL, "url", "", "(optional) Endpoint URL to test (required when creating a new profile)")
 	applyCmd.Flags().StringVar(&testName, "name", "", "(optional) Name of the Test")
 	applyCmd.Flags().StringVar(&testMesh, "mesh", "", "(optional) Name of the infrastructure")
 	applyCmd.Flags().StringVar(&qps, "qps", "", "(optional) Queries per second")
@@ -785,7 +785,7 @@ func (p *PerformanceTestParams) FallbackWith(fallback PerformanceTestParams) {
 
 // Validate validates the parameters: URL must be non-empty and valid,
 // Duration (when set) must be accepted by splitTestDuration, QPS and
-// ConcurrentRequests must be valid integers, and Body if pointing to an
+// ConcurrentRequests must be integers of 0 or more, and Body if pointing to an
 // existing file on disk is loaded into memory unless already a literal payload.
 func (p *PerformanceTestParams) Validate() error {
 	if p.URL == "" {
@@ -800,12 +800,12 @@ func (p *PerformanceTestParams) Validate() error {
 		}
 	}
 	if p.QPS != "" {
-		if _, err := strconv.Atoi(p.QPS); err != nil {
+		if n, err := strconv.Atoi(p.QPS); err != nil || n < 0 {
 			return ErrConvertQPS()
 		}
 	}
 	if p.ConcurrentRequests != "" {
-		if _, err := strconv.Atoi(p.ConcurrentRequests); err != nil {
+		if n, err := strconv.Atoi(p.ConcurrentRequests); err != nil || n < 0 {
 			return ErrConvertConcurrentRequest()
 		}
 	}
