@@ -16,8 +16,11 @@ package design
 
 import (
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -28,8 +31,9 @@ import (
 const listUsageMsg = "Usage: mesheryctl design list\nRun 'mesheryctl design list --help' to see detailed help message"
 
 type designListFlags struct {
-	Page     int `json:"page" validate:"gte=1"`
-	PageSize int `json:"pagesize" validate:"gte=1"`
+	Page         int    `json:"page" validate:"gte=1"`
+	PageSize     int    `json:"pagesize" validate:"gte=1"`
+	OutputFormat string `json:"outputFormat"`
 }
 
 var (
@@ -70,11 +74,25 @@ mesheryctl design list --pagesize [page-size]
 
 // Display only the count of all available designs
 mesheryctl design list --count
+
+// Display designs as JSON for use in scripts
+mesheryctl design list --output-format json
 	`,
 	Annotations: linkDocPatternList,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		if err := mesheryctlflags.ValidateCmdFlags(cmd, &designListFlagsInput); err != nil {
 			return err
+		}
+
+		// Validate the format before the count shortcut so that an invalid
+		// value such as "--count --output-format xml" still fails early
+		// instead of silently falling back to the count. Table output is
+		// handled separately and is not a ValidateOutputFormat value.
+		outputFormat := strings.ToLower(designListFlagsInput.OutputFormat)
+		if outputFormat != "table" {
+			if err := display.ValidateOutputFormat(outputFormat); err != nil {
+				return utils.ErrFlagsInvalid(fmt.Errorf("invalid output format %q: choose table, json, or yaml", designListFlagsInput.OutputFormat))
+			}
 		}
 
 		// token flag is not provided
@@ -112,7 +130,33 @@ mesheryctl design list --count
 			DisplayCountOnly: cmd.Flags().Changed("count"),
 		}
 
-		return display.ListAsyncPagination(designData, processDesignData)
+		// Count and table output keep the existing interactive pagination behavior.
+		if cmd.Flags().Changed("count") || strings.EqualFold(designListFlagsInput.OutputFormat, "table") {
+			return display.ListAsyncPagination(designData, processDesignData)
+		}
+
+		query := url.Values{}
+		query.Set("page", fmt.Sprint(designListFlagsInput.Page-1))
+		query.Set("pagesize", fmt.Sprint(designListFlagsInput.PageSize))
+
+		// Use the API's JSON object directly so zero-valued fields such as page 0
+		// remain present in structured output, as they are in the response.
+		designResponse, err := api.Fetch[map[string]any](fmt.Sprintf("api/pattern?%s", query.Encode()))
+		if err != nil {
+			return err
+		}
+		if *designResponse == nil {
+			err := utils.ErrInvalidAPIResponse(fmt.Errorf("expected a designs page object, got null (%s)", utils.ErrInvalidAPIResponseCode))
+			utils.Log.Error(err)
+			return err
+		}
+
+		outputFormatterFactory := display.OutputFormatterFactory[map[string]any]{}
+		outputFormatter, err := outputFormatterFactory.New(strings.ToLower(designListFlagsInput.OutputFormat), *designResponse)
+		if err != nil {
+			return err
+		}
+		return outputFormatter.Display()
 	},
 }
 
@@ -153,4 +197,5 @@ func init() {
 	listCmd.Flags().IntVarP(&designListFlagsInput.Page, "page", "p", 1, "(optional) List next set of designs with --page")
 	listCmd.Flags().IntVarP(&designListFlagsInput.PageSize, "pagesize", "", 10, "(optional) Number of designs to be displayed per page")
 	listCmd.Flags().BoolP("count", "c", false, "(optional) Display count only")
+	listCmd.Flags().StringVarP(&designListFlagsInput.OutputFormat, "output-format", "o", "table", "(optional) format to display in [table|json|yaml]")
 }
