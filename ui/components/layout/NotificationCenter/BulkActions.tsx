@@ -26,6 +26,7 @@ import {
   updateCheckAllEvents,
 } from '../../../store/slices/events';
 import { useNotification } from '../../../utils/hooks/useNotification';
+import { formatApiError } from '../../../utils/helpers/meshkitError';
 import ConfirmModal from '../../shared/Modal/ConfirmModal';
 import { STATUS } from './constants';
 
@@ -87,7 +88,7 @@ export const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAl
   const [updateEvents, { isLoading: isUpdatingStatus }] = useUpdateEventsMutation();
 
   // Stores which status update is in flight so only the matching action button shows a spinner.
-  const [curentOngoingUpdate, setCurrentOngoingUpdate] = useState(null);
+  const [currentOngoingUpdate, setCurrentOngoingUpdate] = useState(null);
   const isActionInProgress = isDeleting || isUpdatingStatus || isDeletingAll;
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const requestDeleteAll = () => {
@@ -109,20 +110,32 @@ export const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAl
     dispatch(updateCheckAllEvents(false));
   };
 
+  const formatBulkFailureMessage = (failureMessage, err) => {
+    if (!err) return failureMessage;
+    const formatted = typeof err === 'string' ? err.trim() : formatApiError(err, '').message;
+    const detail =
+      formatted && formatted !== 'An unexpected error occurred'
+        ? formatted
+        : err?.status !== undefined && err?.status !== null
+          ? `status ${err.status}`
+          : '';
+    return detail ? `${failureMessage}: ${detail}` : failureMessage;
+  };
+
   const runBulkAction = async (action, failureMessage) => {
     try {
       const result = await action();
       if (result?.error) {
         notify({
-          message: failureMessage,
+          message: formatBulkFailureMessage(failureMessage, result.error),
           event_type: EVENT_TYPES.ERROR,
         });
         return;
       }
       resetSelection();
-    } catch {
+    } catch (err) {
       notify({
-        message: failureMessage,
+        message: formatBulkFailureMessage(failureMessage, err),
         event_type: EVENT_TYPES.ERROR,
       });
     }
@@ -191,14 +204,14 @@ export const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAl
             <BulkActionButton
               tooltip="Mark selected notifications as read"
               Icon={ReadIcon}
-              isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.READ}
+              isLoading={isUpdatingStatus && currentOngoingUpdate == STATUS.READ}
               isActionInProgress={isActionInProgress}
               onClick={() => handleChangeStatus(STATUS.READ)}
             />
             <BulkActionButton
               tooltip="Mark selected notifications as unread"
               Icon={UnreadIcon}
-              isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.UNREAD}
+              isLoading={isUpdatingStatus && currentOngoingUpdate == STATUS.UNREAD}
               isActionInProgress={isActionInProgress}
               onClick={() => handleChangeStatus(STATUS.UNREAD)}
             />

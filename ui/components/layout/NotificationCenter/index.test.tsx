@@ -421,9 +421,11 @@ describe('Clear all notifications', () => {
     });
   });
 
-  it('preserves selection and notifies when deleting selected notifications returns an error', async () => {
+  it('preserves selection and notifies with server error detail when deleting selected notifications fails', async () => {
     sliceState.checkedEvents = [{ id: 'e1' }];
-    deleteEventsMutation.mockReturnValue(Promise.resolve({ error: { status: 500 } }));
+    deleteEventsMutation.mockReturnValue(
+      Promise.resolve({ error: { status: 403, data: { error: 'Forbidden' } } }),
+    );
     render(<NotificationCenter />);
 
     await act(async () => {
@@ -436,13 +438,13 @@ describe('Clear all notifications', () => {
     });
     expect(notifyMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'Failed to delete selected notifications',
+        message: 'Failed to delete selected notifications: Forbidden',
         event_type: { type: 'error' },
       }),
     );
   });
 
-  it('preserves selection on failed bulk status update and clears selection on success', async () => {
+  it('preserves selection on failed or rejected bulk status update and clears selection on success', async () => {
     sliceState.checkedEvents = [{ id: 'e1' }];
     updateEventsMutation.mockReturnValueOnce(Promise.resolve({ error: { status: 500 } }));
     render(<NotificationCenter />);
@@ -458,7 +460,18 @@ describe('Clear all notifications', () => {
     });
     expect(notifyMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'Failed to mark selected notifications as read',
+        message: 'Failed to mark selected notifications as read: status 500',
+        event_type: { type: 'error' },
+      }),
+    );
+
+    updateEventsMutation.mockReturnValueOnce(Promise.reject(new Error('Network offline')));
+    await act(async () => {
+      fireEvent.click(markReadBtn);
+    });
+    expect(notifyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Failed to mark selected notifications as read: Network offline',
         event_type: { type: 'error' },
       }),
     );
@@ -528,8 +541,19 @@ describe('NotificationCenter (default export)', () => {
     expect(screen.getByText(/No notifications to show/i)).toBeInTheDocument();
   });
 
-  it('handles click-away safely when toggleButtonRef or drawerRef is null', () => {
-    render(<NotificationCenter />);
+  it('handles click-away safely when toggleButtonRef and drawerRef are null', () => {
+    render(
+      <NotificationCenterContext.Provider
+        value={{
+          drawerAnchorEl: null,
+          setDrawerAnchor: vi.fn(),
+          toggleButtonRef: null,
+          operationsCenterActorRef: null,
+        }}
+      >
+        <NotificationCenter />
+      </NotificationCenterContext.Provider>,
+    );
     fireEvent.click(screen.getByTestId('outside-area'));
     expect(
       dispatchMock.mock.calls.some(([action]) => action?.type === 'events/closeNotificationCenter'),

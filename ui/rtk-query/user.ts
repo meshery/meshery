@@ -321,7 +321,7 @@ export const useGetUserByIdQuery = (id, options = {}) =>
     {
       id,
     },
-    // Absent or nil-UUID ids must always skip — a caller's explicit skip can
+    // Absent or nil-UUID ids must always skip - a caller's explicit skip can
     // tighten but not loosen that invariant. Merging options first and forcing
     // skip last prevents `{skip: false}` in options from re-enabling the query
     // with an empty/zero UUID and reintroducing the 400/404 loop this wrapper
