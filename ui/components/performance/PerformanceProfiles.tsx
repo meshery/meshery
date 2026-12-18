@@ -31,6 +31,7 @@ import { iconMedium } from '../../css/icons.styles';
 import {
   useDeletePerformanceProfileMutation,
   useGetPerformanceProfilesQuery,
+  useGetPerformanceProfileByIdQuery,
 } from '@/rtk-query/performance-profile';
 import { useNotification } from '@/utils/hooks/useNotification';
 import { formatApiError } from '@/utils/helpers/meshkitError';
@@ -101,6 +102,16 @@ function PerformanceProfile() {
       skip: !canViewPerformanceProfiles,
     },
   );
+  const {
+    currentData: selectedProfileDetails,
+    isFetching: isFetchingProfileDetails,
+    isError: isProfileDetailsError,
+    refetch: refetchProfileDetails,
+  } = useGetPerformanceProfileByIdQuery(
+    { id: profileForModal?.id },
+    { skip: !profileForModal?.id },
+  );
+
   useEffect(() => {
     dispatch(updateProgressAction({ showProgress: isFetchingProfiles }));
   }, [dispatch, isFetchingProfiles]);
@@ -587,31 +598,54 @@ function PerformanceProfile() {
             </ProfileContainer>
           </Paper>
         )}
+
         <Modal
           open={!!profileForModal}
           title="Performance Profile Wizard"
           closeModal={() => setProfileForModal(undefined)}
           maxWidth="md"
         >
-          <MesheryPerformanceComponent
-            key={profileForModal?.id}
-            loadAsPerformanceProfile
-            performanceProfileID={profileForModal?.id}
-            profileName={profileForModal?.name}
-            meshName={profileForModal?.serviceMesh}
-            url={profileForModal?.endpoints?.[0]}
-            qps={profileForModal?.qps}
-            loadGenerator={profileForModal?.loadGenerators?.[0]}
-            t={profileForModal?.duration}
-            c={profileForModal?.concurrentRequest}
-            reqBody={profileForModal?.requestBody}
-            headers={profileForModal?.requestHeaders}
-            cookies={profileForModal?.requestCookies}
-            contentType={profileForModal?.contentType}
-            runTestOnMount={!!profileForModal?.runTest}
-            metadata={profileForModal?.metadata}
-            closeModal={() => setProfileForModal(undefined)}
-          />
+          {profileForModal && !profileForModal.id && (
+            <MesheryPerformanceComponent
+              loadAsPerformanceProfile
+              closeModal={() => setProfileForModal(undefined)}
+            />
+          )}
+
+          {profileForModal?.id && isFetchingProfileDetails && !selectedProfileDetails && (
+            <Typography>Loading performance profile...</Typography>
+          )}
+
+          {profileForModal?.id && isProfileDetailsError && !selectedProfileDetails && (
+            <div>
+              <Typography color="error">Failed to load performance profile details.</Typography>
+              <Button onClick={() => refetchProfileDetails()}>Retry</Button>
+            </div>
+          )}
+
+          {profileForModal?.id && selectedProfileDetails && (
+            <MesheryPerformanceComponent
+              key={selectedProfileDetails.id}
+              loadAsPerformanceProfile
+              performanceProfileID={selectedProfileDetails.id}
+              profileName={selectedProfileDetails.name}
+              meshName={selectedProfileDetails.serviceMesh}
+              url={selectedProfileDetails.endpoints?.[0]}
+              endpoints={selectedProfileDetails.endpoints}
+              schedule={selectedProfileDetails.schedule}
+              qps={selectedProfileDetails.qps}
+              loadGenerator={selectedProfileDetails.loadGenerators?.[0]}
+              t={selectedProfileDetails.duration}
+              c={selectedProfileDetails.concurrentRequest}
+              reqBody={selectedProfileDetails.requestBody}
+              headers={selectedProfileDetails.requestHeaders}
+              cookies={selectedProfileDetails.requestCookies}
+              contentType={selectedProfileDetails.contentType}
+              runTestOnMount={!!profileForModal.runTest}
+              metadata={selectedProfileDetails.metadata}
+              closeModal={() => setProfileForModal(undefined)}
+            />
+          )}
         </Modal>
       </div>
 

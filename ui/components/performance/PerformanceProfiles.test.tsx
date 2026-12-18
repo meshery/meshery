@@ -27,13 +27,16 @@ const { getProfilesQuery, canSpy, PROFILES_QUERY_RESULT } = vi.hoisted(() => ({
     refetch: () => {},
   },
 }));
-
 vi.mock('@/rtk-query/performance-profile', () => ({
   useDeletePerformanceProfileMutation: () => [vi.fn()],
   useGetPerformanceProfilesQuery: (args: unknown, options: unknown) => {
     getProfilesQuery(args, options);
     return PROFILES_QUERY_RESULT;
   },
+  useGetPerformanceProfileByIdQuery: () => ({
+    currentData: undefined,
+    isFetching: false,
+  }),
 }));
 
 vi.mock('react-redux', () => ({
