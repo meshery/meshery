@@ -34,6 +34,70 @@ describe('PatternService', () => {
       />,
     );
     expect(container.firstChild).toBeNull();
+    expect(rjsfWrapperMock).not.toHaveBeenCalled();
+  });
+
+  it('returns null without throwing when jsonSchema is undefined', () => {
+    const { container } = render(
+      <PatternService type="workload" jsonSchema={undefined} onChange={vi.fn()} formData={{}} />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(rjsfWrapperMock).not.toHaveBeenCalled();
+  });
+
+  it('returns null without throwing when jsonSchema is null', () => {
+    const { container } = render(
+      <PatternService type="workload" jsonSchema={null} onChange={vi.fn()} formData={{}} />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(rjsfWrapperMock).not.toHaveBeenCalled();
+  });
+
+  it('returns null without throwing when jsonSchema is an empty object', () => {
+    const { container } = render(
+      <PatternService type="workload" jsonSchema={{}} onChange={vi.fn()} formData={{}} />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(rjsfWrapperMock).not.toHaveBeenCalled();
+  });
+
+  it('returns null without throwing when jsonSchema.properties is undefined', () => {
+    const { container } = render(
+      <PatternService
+        type="workload"
+        jsonSchema={{ properties: undefined }}
+        onChange={vi.fn()}
+        formData={{}}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(rjsfWrapperMock).not.toHaveBeenCalled();
+  });
+
+  it('returns null without throwing when jsonSchema.properties is null', () => {
+    const { container } = render(
+      <PatternService
+        type="workload"
+        jsonSchema={{ properties: null }}
+        onChange={vi.fn()}
+        formData={{}}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(rjsfWrapperMock).not.toHaveBeenCalled();
+  });
+
+  it('returns null without throwing when jsonSchema.properties is an array or non-object', () => {
+    const { container } = render(
+      <PatternService
+        type="workload"
+        jsonSchema={{ properties: ['invalid'] }}
+        onChange={vi.fn()}
+        formData={{}}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(rjsfWrapperMock).not.toHaveBeenCalled();
   });
 
   it('renders the RJSFWrapper when the schema has at least one property', () => {
