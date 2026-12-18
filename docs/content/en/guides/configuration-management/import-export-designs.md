@@ -116,6 +116,14 @@ there, both the dry run and the deployment will fail before Meshery deploys
 the API. Enable the worker. If you do not want to run it, make sure the API
 can run on its own before you remove the dependency.
 
+**What if it's the worker that needs the API?**
+
+Say you've got `dependsOn: [api]` on the worker. You deployed both of
+them and then set the worker to `ignored`. Try a dry run of the undeploy.
+It'll stop before removing anything. The worker could still be running
+and you'd be taking the API away from it. If you want to take them both
+down, enable the worker again first.
+
 **My API takes the name of a namespace from the worker. If I ignore the
 worker, will I still be able to undeploy the API?**
 
@@ -123,6 +131,13 @@ Yes. Make sure the namespace in the design is still the one you deployed
 to. Meshery will read it from the worker when you undeploy the API. If you
 want to deploy the API again, you'll need to supply the namespace or
 enable the worker.
+
+**I've downloaded the same design twice. Why is the image tag different?**
+
+Check what's stored with the design. Is it just the chart? In that case
+Meshery runs the templates with the default values on each download.
+A template that makes up a new tag each time can give you two different
+files. If you want to deploy the one you checked, keep that file.
 
 **I have both the worker and a Secret under `worker.enabled`. How come I
 only got the worker?**
