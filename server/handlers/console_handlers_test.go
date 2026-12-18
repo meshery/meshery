@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -229,4 +230,44 @@ func TestServeConsole_NilLogger_UpgradeFailure(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d (from failed WebSocket upgrade)", rec.Code, http.StatusBadRequest)
 	}
+}
+
+type failingConsoleResponseWriter struct {
+	header http.Header
+}
+
+func (w *failingConsoleResponseWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *failingConsoleResponseWriter) Write([]byte) (int, error) {
+	return 0, errors.New("write failed")
+}
+
+func (w *failingConsoleResponseWriter) WriteHeader(int) {}
+
+func TestGetConsoleCapabilities_NilLogger_EncodeFailure(t *testing.T) {
+	const testKind = "test-console-caps-nil-logger"
+	console.Default.Register(&stubConsoleFactory{
+		kind:   testKind,
+		driver: &stubConsoleDriver{caps: console.Capabilities{Logs: true}},
+	})
+
+	connID := uuid.Must(uuid.NewV4())
+	provider := &stubConsoleProvider{
+		connection: &connections.Connection{
+			ID:   connID,
+			Kind: testKind,
+		},
+	}
+
+	h := &Handler{log: nil}
+	req := httptest.NewRequest(http.MethodGet, "/api/integrations/connections/"+connID.String()+"/console/capabilities?resource=pods&name=test-pod", nil)
+	req = mux.SetURLVars(req, map[string]string{"connectionId": connID.String()})
+	w := &failingConsoleResponseWriter{}
+
+	h.GetConsoleCapabilities(w, req, nil, nil, provider)
 }

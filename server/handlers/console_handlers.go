@@ -51,7 +51,9 @@ func (h *Handler) GetConsoleCapabilities(w http.ResponseWriter, req *http.Reques
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(caps); err != nil {
-		h.log.Error(models.ErrMarshal(err, "console capabilities"))
+		if h.log != nil {
+			h.log.Error(models.ErrMarshal(err, "console capabilities"))
+		}
 	}
 }
 
