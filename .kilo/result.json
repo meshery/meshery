@@ -1,0 +1,36 @@
+{
+  "findings": [],
+  "summary": "The FiltersCard aria-label change matches the authoritative intent by inspection (Fullscreen aria-label synced with tooltip title; aria-label on Save and Delete IconButtons; a new test asserting accessible names and click handlers), but no scenario could be driven live because ui/node_modules is not installed in this worktree, so vitest/jsdom and Playwright are unavailable and there is no real-browser route to render FiltersCard in the running product. All three scenarios are untested; verdict inconclusive.",
+  "tested": [
+    "git diff 34d80f81ac57b8460a64fa508c25413851c39087 a137d7bbedfdd1b4c83641ab513931ee9aa84be5 -- ui/components/filters/FiltersCard.tsx ui/components/filters/FiltersCard.test.tsx",
+    "inspected FiltersCard.tsx:264-281 (Fullscreen aria-label + tooltip-title sync), :329-337 (Save aria-label), :340-348 (Delete aria-label)",
+    "inspected FiltersCard.test.tsx:294-315 (accessible-name and click-handler assertions)",
+    "checked ui/node_modules, vitest binary, and Playwright availability — all absent"
+  ],
+  "testing_summary": "I confirmed by inspection against the authoritative intent that FiltersCard.tsx adds aria-label to the Fullscreen, Save, and Delete IconButtons and syncs the Fullscreen tooltip title with the aria-label, and that FiltersCard.test.tsx adds a test asserting the Enter Fullscreen/Exit Fullscreen/Save/Delete accessible names and that clicking Save/Delete invokes updateHandler/deleteHandler. I could not drive any scenario live: ui/node_modules is absent so vitest/jsdom and Playwright are unavailable, and no real-browser route exists to render FiltersCard in the running product; the component test would be a jsdom unit test, which the runbook classifies as non-live. All three scenarios are untested (live=false); verdict inconclusive.",
+  "artifacts": [],
+  "scenarios": [
+    {
+      "name": "Fullscreen button exposes Enter Fullscreen accessible name, toggles to Exit Fullscreen on click, and tooltip title stays in sync",
+      "result": "untested",
+      "live": false,
+      "evidence": "Inspection only: FiltersCard.tsx:264-281 sets both title and aria-label to fullScreen ? 'Exit Fullscreen' : 'Enter Fullscreen'; FiltersCard.test.tsx:294-308 asserts the toggle via getByRole('button', {name:'Enter Fullscreen'/'Exit Fullscreen'}). No live execution.",
+      "reason": "ui/node_modules is not installed in this worktree, so vitest/jsdom and Playwright are unavailable and there is no real-browser route to render FiltersCard in the running product. Installing the full UI dependency tree is disproportionate for this aria-label change and would still yield only a jsdom unit test, which the runbook classifies as non-live (not live=true). No workspace-local route can drive this scenario live. To complete validation, install UI deps (cd ui && npm install) and run npx vitest run ui/components/filters/FiltersCard.test.tsx, ideally against a real browser via Playwright."
+    },
+    {
+      "name": "Save button exposes Save accessible name and clicking it invokes updateHandler",
+      "result": "untested",
+      "live": false,
+      "evidence": "Inspection only: FiltersCard.tsx:329-337 sets aria-label='Save' on the Save IconButton wired to updateHandler via genericClickHandler; FiltersCard.test.tsx:310-311 asserts click invokes updateHandler once. No live execution.",
+      "reason": "Same environment gap: ui/node_modules, vitest, and Playwright are unavailable; no real-browser route to render FiltersCard live; the component test is jsdom-based (non-live). No workspace-local route can drive this scenario live. To complete validation, install UI deps (cd ui && npm install) and run npx vitest run ui/components/filters/FiltersCard.test.tsx."
+    },
+    {
+      "name": "Delete button exposes Delete accessible name and clicking it invokes deleteHandler",
+      "result": "untested",
+      "live": false,
+      "evidence": "Inspection only: FiltersCard.tsx:340-348 sets aria-label='Delete' on the Delete IconButton wired to deleteHandler via genericClickHandler; FiltersCard.test.tsx:313-314 asserts click invokes deleteHandler once. No live execution.",
+      "reason": "Same environment gap: ui/node_modules, vitest, and Playwright are unavailable; no real-browser route to render FiltersCard live; the component test is jsdom-based (non-live). No workspace-local route can drive this scenario live. To complete validation, install UI deps (cd ui && npm install) and run npx vitest run ui/components/filters/FiltersCard.test.tsx."
+    }
+  ],
+  "verdict": "inconclusive"
+}
