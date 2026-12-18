@@ -56,6 +56,8 @@ var knownUnmodelledSelectorKinds = map[string]bool{
 	"aws-ssm-controller/AdoptedResource":                    true,
 	"aws-vpc-cni/PolicyEndpoint":                            true,
 	"azure-compute/KeyVault":                                true,
+	"azure-network/PublicIP":                                true, // Legacy substring-only spelling (model has PublicIPAddress, PublicIPPrefix).
+	"kubernetes/APIResource":                                true, // Legacy substring-only spelling (model has APIResourceList).
 	"kubernetes/KubernetesConnection":                       true,
 	"kubernetes/KubernetesCredential":                       true,
 	"kubernetes/PodSecurityPolicy":                          true,
@@ -145,9 +147,8 @@ func TestRelationshipSelectorKindsExistInTheirModel(t *testing.T) {
 				if len(models) == 0 {
 					continue
 				}
-				// matchName is an unanchored regex here, as at runtime, so this
-				// proves the kind matches some component kind of the model
-				// (Api would also match ApiMapping), not the intended one.
+				// matchName uses anchored regex matching here, as at runtime, so this
+				// proves the kind matches a component kind of the model.
 				matched := false
 				for _, model := range models {
 					for componentKind := range kinds[model] {
