@@ -211,7 +211,8 @@ func (mfp *MesheryFilterPersister) DeleteMesheryFilter(id core.Uuid) ([]byte, er
 }
 
 // SaveMesheryFilter inserts a new filter, or updates an existing one with only
-// the fields the save carries.
+// the fields the save carries. An empty location defaults to local on
+// insert and preserves the stored source on update.
 func (mfp *MesheryFilterPersister) SaveMesheryFilter(filter *MesheryFilter) ([]byte, error) {
 	isNew := filter.ID == nil
 	if isNew {
@@ -244,7 +245,7 @@ func (mfp *MesheryFilterPersister) SaveMesheryFilter(filter *MesheryFilter) ([]b
 	if exists {
 		err = mfp.updateSavedColumns(filter)
 	} else {
-		// A new filter with no location is a local upload, same as before.
+		suppliedLocation := filter.Location
 		if len(filter.Location) == 0 {
 			filter.Location = sql.Map{"host": "", "path": "", "type": "local", "branch": ""}
 		}
@@ -258,7 +259,8 @@ func (mfp *MesheryFilterPersister) SaveMesheryFilter(filter *MesheryFilter) ([]b
 		}
 		if res.RowsAffected == 0 {
 			// A concurrent save inserted this ID first: update it like any
-			// existing row, without the insert-only visibility default.
+			// existing row, without either insert-only default.
+			filter.Location = suppliedLocation
 			filter.Visibility = suppliedVisibility
 			updated = true
 			err = mfp.updateSavedColumns(filter)
@@ -291,6 +293,8 @@ func (mfp *MesheryFilterPersister) updateSavedColumns(filter *MesheryFilter) err
 	if len(filter.FilterFile) == 0 {
 		omit = append(omit, "filter_file")
 	}
+	// Omitted and empty locations both preserve the source. Only a
+	// non-empty location replaces it.
 	if len(filter.Location) == 0 {
 		omit = append(omit, "location")
 	}

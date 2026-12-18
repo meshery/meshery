@@ -198,10 +198,11 @@ func (h *Handler) handleFilterPOST(
 		if parsedBody.FilterData.Name == "" {
 			parsedBody.FilterData.Name = "meshery-filter-" + utils.GetRandomAlphabetsOfDigit(5)
 		}
-		// A new upload with no location is a local file. An update that omits
-		// the location keeps the filter's stored source, so do not fill in a
-		// local one for an existing filter id.
-		if len(parsedBody.FilterData.Location) == 0 && parsedBody.FilterData.ID == nil {
+		// Only the local persister can distinguish an update from a new
+		// upload with a caller-chosen ID. Keep the existing upload default
+		// for remote providers and unsaved conversions.
+		localSaveWithID := parsedBody.Save && parsedBody.FilterData.ID != nil && provider.GetProviderType() == models.LocalProviderType
+		if len(parsedBody.FilterData.Location) == 0 && !localSaveWithID {
 			parsedBody.FilterData.Location = map[string]interface{}{
 				"host":   "",
 				"path":   "",
