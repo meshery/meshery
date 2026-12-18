@@ -128,4 +128,4 @@ Both scripts exit with code `0` by default (pass `--all` to list every matching 
 
 - Replace `@mui/material` and `@mui/icons-material` imports with components and icons from `@sistent/sistent` (or an SVG component under `ui/assets/icons/`).
 - Use the shared wrappers under `ui/components/shared/` for date pickers, tree views, and RJSF forms instead of importing `@mui/x-*` or `@rjsf/mui` directly.
-- Replace hardcoded hex and `rgb()`/`rgba()` values with `theme.palette.*` tokens via `useTheme()` or `styled()` from `@sistent/sistent` (and `alpha()`, `lighten()`, or `darken()` from `@sistent/sistent` when adjusting opacity or shade).
+- Replace hardcoded hex and `rgb()`/`rgba()` values with `theme.palette.*` tokens via `useTheme()`, `styled()`, `alpha()`, `lighten()`, or `darken()` imported from `@/theme` (which re-exports Sistent's theme helpers and bridges `darken`).
