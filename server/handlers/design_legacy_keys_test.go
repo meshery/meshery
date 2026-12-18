@@ -188,7 +188,15 @@ func requireModelReferenceKept(t *testing.T, designFile string) {
 // TestDownloadMesheryPatternHandler_OCIExportKeepsLegacyRegistrant reads
 // design.yml back out of an OCI export of a stored legacy design.
 func TestDownloadMesheryPatternHandler_OCIExportKeepsLegacyRegistrant(t *testing.T) {
-	requireLegacyValuesKept(t, fileFromImageTarball(t, exportAsOCI(t, legacyDesignJSON), "design.yml"))
+	requireLegacyValuesKept(t, fileFromImageTarball(t, legacyOCIExport(t), "design.yml"))
+}
+
+// legacyOCIExport exports the stored legacy design as an OCI image and returns
+// the image tarball. It keeps the no-argument helper used by other handler
+// tests (such as the OCI import identity case) while exportAsOCI serves tests
+// that export a different stored design file.
+func legacyOCIExport(t *testing.T) []byte {
+	return exportAsOCI(t, legacyDesignJSON)
 }
 
 // exportAsOCI stores designFile, exports it as an OCI image and returns the
