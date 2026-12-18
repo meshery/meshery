@@ -419,7 +419,9 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 // connection in place.
 func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider) {
 	ctxID := k8scontext.ID
-	if mch.ctxMeshsyncDataHandler != nil && mch.ctxMeshsyncDataHandlerMode != mch.meshsyncDeploymentMode {
+	if mch.ctxMeshsyncDataHandler != nil &&
+		(mch.ctxMeshsyncDataHandlerMode != mch.meshsyncDeploymentMode ||
+			mch.meshsyncDeploymentMode == connections.MeshsyncDeploymentModeEmbedded) {
 		mch.log.Infof(
 			"MesheryControllersHelper::addMeshsyncDataHandlersLocked retiring stale MeshSync data handler for contextID = %s (old mode = %s, new mode = %s)",
 			ctxID, mch.ctxMeshsyncDataHandlerMode, mch.meshsyncDeploymentMode,

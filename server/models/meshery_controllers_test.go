@@ -613,3 +613,67 @@ func TestAddMeshsyncDataHandlers_RetiresStaleModeHandlerOnReconnect(t *testing.T
 
 	mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
 }
+
+func TestAddMeshsyncDataHandlers_RestartsEmbeddedHandlerOnSameModeReconnect(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	mch := newTestControllersHelper(t)
+	mch.dbHandler = &database.Handler{DB: db}
+	mch.hostCluster = newHostCluster("", "", nil)
+	mch.brokerRecheckInterval = time.Hour
+	mch.brokerStaleAfter = time.Minute
+
+	var libRuns atomic.Int32
+	libStopped := make(chan struct{}, 2)
+	mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		libRuns.Add(1)
+		go func() {
+			<-ctx.Done()
+			libStopped <- struct{}{}
+		}()
+		return nil
+	}
+
+	k8sCtx := reachableK8sContext()
+	k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+	userID := core.Uuid(uuid.Must(uuid.NewV4()))
+	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctx := context.Background()
+
+	// 1. Attach in embedded mode.
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+	if got := libRuns.Load(); got != 1 {
+		t.Fatalf("expected initial embedded libmeshsync run = 1, got %d", got)
+	}
+	mch.meshsyncMutex.Lock()
+	firstHandler := mch.ctxMeshsyncDataHandler
+	mch.meshsyncMutex.Unlock()
+	if firstHandler == nil {
+		t.Fatal("expected firstHandler to be stored after initial embedded attach")
+	}
+
+	// 2. Reconnect in the same embedded mode without an explicit RemoveMeshSyncDataHandler.
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+	if got := libRuns.Load(); got != 2 {
+		t.Fatalf("expected embedded libmeshsync to restart (runs=2), got %d", got)
+	}
+	select {
+	case <-libStopped:
+	case <-time.After(time.Second):
+		t.Fatal("expected previous embedded libmeshsync run to be stopped on same-mode reconnect")
+	}
+	mch.meshsyncMutex.Lock()
+	secondHandler := mch.ctxMeshsyncDataHandler
+	mch.meshsyncMutex.Unlock()
+	if secondHandler == nil || secondHandler == firstHandler {
+		t.Fatal("expected a new MeshSync data handler instance after same-mode embedded reconnect")
+	}
+
+	mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+}
