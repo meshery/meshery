@@ -423,10 +423,16 @@ func configurationForComponentAtPath(path []string, comp *component.ComponentDef
 	}
 	// For non-configuration paths, convert to map for nested access.
 	compMap, err := toGenericMap(comp)
-	if err != nil {
-		return nil
+	if err == nil {
+		if value := objectGetNested(compMap, path, nil); value != nil {
+			return value
+		}
 	}
-	return objectGetNested(compMap, path, nil)
+	// Some legacy relationship definitions omit the leading "configuration"
+	// segment for fields that live in the component configuration (for example
+	// metadata.labels on a Pod). Fall back to the effective configuration so
+	// those selectors continue to match and patch the intended fields.
+	return objectGetNested(getComponentConfiguration(comp, design), path, nil)
 }
 
 // resolveComponentAlias checks if a component is an alias and returns the
