@@ -115,6 +115,11 @@ spec:
 			"metadata: {name: api, annotations: {token: \"{{ randAlphaNum 20 }}\"}}", 1)
 	}
 
+	afterSwitch := func(before, after string) string {
+		return "{{ if .Values.worker.enabled }}\n" + after + worker + "{{ else }}\n" + before + "{{ end }}\n"
+	}
+	defaultAPI := strings.Replace(api, "name: api", "name: api, namespace: default", 1)
+
 	tests := []struct {
 		name, values, template string
 		extra                  map[string]string
@@ -126,6 +131,36 @@ spec:
 			values:   "api:\n  enabled: true\n" + workerOff,
 			template: "{{- if .Values.api.enabled }}\n" + api + "{{- end }}\n" + workerIfEnabled,
 			want:     both,
+		},
+		{
+			name:   "the API spells out the default namespace",
+			values: workerOff, template: afterSwitch(api, defaultAPI), want: both,
+		},
+		{
+			name:   "the API omits the default namespace",
+			values: workerOff, template: afterSwitch(defaultAPI, api), want: both,
+		},
+		{
+			name:   "the API moves into another namespace",
+			values: workerOff, template: afterSwitch(api, strings.Replace(defaultAPI, "namespace: default", "namespace: shop", 1)), want: apiOnly,
+		},
+		{
+			name:   "the API changes name and spells out the default namespace",
+			values: workerOff, template: afterSwitch(api, strings.Replace(defaultAPI, "name: api", "name: other", 1)), want: apiOnly,
+		},
+		{
+			name:   "the API image changes in the default namespace",
+			values: workerOff, template: afterSwitch(api, strings.Replace(defaultAPI, "api:1", "api:2", 1)), want: apiOnly,
+		},
+		{
+			name:   "the API gets a second image in the same namespace",
+			values: workerOff, template: afterSwitch(api, api+strings.Replace(defaultAPI, "api:1", "api:2", 1)),
+			want: apiOnly, wantIncomplete: true,
+		},
+		{
+			name:   "another optional Deployment has no metadata",
+			values: workerOff, template: afterSwitch(api, api+strings.Replace(api, "metadata: {name: api}\n", "", 1)),
+			want: apiOnly, wantIncomplete: true,
 		},
 		{
 			name:     "disabled flag",
@@ -186,6 +221,20 @@ spec:
 			want: both,
 		},
 		{
+			name:   "a condition checked before another subchart's import-values",
+			values: "cache: {install: false}\n", template: api,
+			extra: map[string]string{
+				"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\ndependencies:\n" +
+					"  - name: cache\n    version: 0.1.0\n    condition: features.override,cache.install\n" +
+					"  - name: flags\n    version: 0.1.0\n    import-values: [{child: features, parent: features}]\n",
+				"charts/cache/Chart.yaml":           "apiVersion: v2\nname: cache\nversion: 0.1.0\n",
+				"charts/cache/templates/cache.yaml": deploymentTemplate("cache", "cache:1"),
+				"charts/flags/Chart.yaml":           "apiVersion: v2\nname: flags\nversion: 0.1.0\n",
+				"charts/flags/values.yaml":          "features: {override: true}\n",
+			},
+			want: withCache,
+		},
+		{
 			name:     "setting declared only in an aliased subchart",
 			template: api,
 			extra: map[string]string{
@@ -225,6 +274,20 @@ spec:
 		{
 			name:   "a setting that changes the image tag before a random suffix",
 			values: workerOff, template: deploymentTemplate("api", "api:{{ .Values.worker.enabled }}-{{ randAlphaNum 20 }}") + workerIfEnabled,
+			want: apiOnly,
+		},
+		{
+			name:   "a literal tag matches the generated comparison value",
+			values: workerOff, template: deploymentTemplate("api", "api:{{ if .Values.worker.enabled }}xxxxxxxx{{ else }}{{ randAlphaNum 8 }}{{ end }}") + workerIfEnabled,
+			want: apiOnly,
+		},
+		{
+			name:   "generated annotation when spelling out the default namespace",
+			values: workerOff, template: afterSwitch(annotated("api:1"), strings.Replace(annotated("api:1"), "name: api,", "name: api, namespace: default,", 1)), want: both,
+		},
+		{
+			name:   "a literal tag becomes random while an annotation stays random",
+			values: workerOff, template: annotated("api:{{ if .Values.worker.enabled }}{{ randAlphaNum 8 }}{{ else }}xxxxxxxx{{ end }}") + workerIfEnabled,
 			want: apiOnly,
 		},
 		{
@@ -715,14 +778,16 @@ func TestHelmDefaultChangesDuringSearch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// The timestamp advances while rendering the only candidate.
 			stamp := "1"
-			render := func(override map[string]any, _ bool) (string, error) {
+			render := func(override map[string]any, replacement string) (string, error) {
 				if override != nil {
-					stamp = "2"
+					if replacement == "" {
+						stamp = "2"
+					}
 					return api(stamp) + deploymentTemplate("worker", "worker:1"), nil
 				}
 				return api(stamp), nil
 			}
-			disabled, err := searchHelmResources(t.Context(), api(initial), settings, render)
+			disabled, err := searchHelmResources(t.Context(), api(initial), nil, settings, render)
 			require.ErrorIs(t, err, errHelmRenderVaries)
 			assert.Empty(t, disabled)
 		})
@@ -736,19 +801,19 @@ func TestDisabledHelmResourcesSearchBudget(t *testing.T) {
 	})
 	ch, err := loader.LoadArchive(bytes.NewReader(archive))
 	require.NoError(t, err)
-	disabled, err := disabledHelmResources(t.Context(), ch, "", 0)
+	disabled, err := disabledHelmResources(t.Context(), ch, "", nil, 0)
 	assert.ErrorContains(t, err, "stopped rendering the chart")
 	assert.Empty(t, disabled)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = disabledHelmResources(ctx, ch, "", disabledHelmSearchLimit)
+	_, err = disabledHelmResources(ctx, ch, "", nil, disabledHelmSearchLimit)
 	assert.ErrorIs(t, err, context.Canceled)
 
 	// With no disabled settings, there is no second render.
 	ch.Values["enabled"] = true
 	ch.Raw = nil
-	_, err = disabledHelmResources(t.Context(), ch, "", 0)
+	_, err = disabledHelmResources(t.Context(), ch, "", nil, 0)
 	require.NoError(t, err)
 }
 
@@ -795,4 +860,28 @@ func TestSlowHelmRender(t *testing.T) {
 		synctest.Wait()
 		assert.Empty(t, slots)
 	})
+}
+
+func TestHelmNamespaceSpellingScope(t *testing.T) {
+	settings := func(yield func(map[string]any) bool) { yield(map[string]any{"enabled": true}) }
+	api := func(namespace string) string {
+		return "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api" + namespace + ", labels: &labels {app: api}}\ndata: *labels\n"
+	}
+	worker := deploymentTemplate("worker", "worker:1")
+	render := func(override map[string]any, _ string) (string, error) {
+		if override != nil {
+			return api(", namespace: default") + worker, nil
+		}
+		return api(""), nil
+	}
+	var id helmResourceID
+	id.APIVersion, id.Kind, id.Metadata.Name, id.Metadata.Namespace = "v1", "ConfigMap", "api", "default"
+	disabled, err := searchHelmResources(t.Context(), api(""), map[helmResourceID]bool{id: true}, settings, render)
+	require.NoError(t, err)
+	assert.Equal(t, strings.TrimSpace(strings.TrimPrefix(worker, "---\n")), disabled)
+
+	// A cluster-scoped or unregistered resource is not placed in "default".
+	disabled, err = searchHelmResources(t.Context(), api(""), nil, settings, render)
+	require.NoError(t, err)
+	assert.Empty(t, disabled)
 }
