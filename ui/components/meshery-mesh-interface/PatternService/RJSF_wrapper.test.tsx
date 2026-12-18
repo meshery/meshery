@@ -89,4 +89,22 @@ describe('RJSFWrapper', () => {
     expect(onChange).toHaveBeenCalled();
     vi.useRealTimers();
   });
+
+  it('clears the loading timer on unmount', () => {
+    vi.useFakeTimers();
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const { unmount } = render(
+      <RJSFWrapper
+        jsonSchema={{ type: 'object', properties: {} }}
+        formData={{}}
+        onChange={vi.fn()}
+      />,
+    );
+
+    unmount();
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+
+    clearTimeoutSpy.mockRestore();
+    vi.useRealTimers();
+  });
 });
