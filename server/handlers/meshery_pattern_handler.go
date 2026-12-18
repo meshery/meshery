@@ -512,6 +512,10 @@ func (h *Handler) VerifyAndConvertToDesign(
 		if inferChart && sourceType != core.HelmChart {
 			return ErrConvertToDesign(fmt.Errorf("expected a Helm chart for %q", mesheryPattern.Name))
 		}
+		if sourceType == core.HelmChart && design.Version == "" {
+			// Give the snapshot the version a first save would assign.
+			meshkitPatternHelpers.AssignVersion(&design)
+		}
 		if sourceType == core.HelmChart && mesheryPattern.ID != nil {
 			// A read-only snapshot should give the same resource the same ID
 			// on the next read. Keep duplicate declarations distinct.

@@ -613,6 +613,7 @@ func TestVerifyAndConvertToDesignDoesNotSaveStaleHelmChart(t *testing.T) {
 			require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
 			require.Len(t, file.Components, 1)
 			assert.Equal(t, "api", file.Components[0].DisplayName)
+			assert.Equal(t, "0.0.1", file.Version, "a read left the snapshot unversioned")
 		})
 	}
 }
@@ -639,6 +640,7 @@ func TestVerifyAndConvertToDesignKeepsHelmComponentIDsAcrossReads(t *testing.T) 
 		assert.Nil(t, provider.stored, "a read saved the design")
 		var file design.PatternFile
 		require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
+		assert.Equal(t, "0.0.1", file.Version, "a read advanced or dropped the version")
 		ids := make([]uuid.UUID, 0, len(file.Components))
 		for _, c := range file.Components {
 			ids = append(ids, c.ID)

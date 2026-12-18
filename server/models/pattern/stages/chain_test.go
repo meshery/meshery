@@ -660,6 +660,26 @@ func TestChainKeepsDeclaredPositionsPastIgnoredComponents(t *testing.T) {
 	}
 }
 
+// Without ignored components, dry run still reports per-component
+// diagnostics even when a real deployment would have no valid plan.
+func TestDryRunWithoutIgnoredComponents(t *testing.T) {
+	for _, dependency := range []string{"ghost", "api"} {
+		t.Run(dependency, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			prov := &stubInfoProvider{}
+			data := &Data{
+				Pattern:                       decodeDesign(t, chainComponent("api", dependency), chainComponent("worker")),
+				DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+			}
+			CreateChain().Add(Format()).Add(FillerFor(prov, true)).
+				Add(Validator(prov, act, false)).Add(DryRun(prov, act)).Process(data)
+			if act.terminated != nil || !reflect.DeepEqual(act.dryRun, []string{"api", "worker"}) {
+				t.Fatalf("dry run reached %v with error %v, want both components", act.dryRun, act.terminated)
+			}
+		})
+	}
+}
+
 func TestDryRunChecksDependencies(t *testing.T) {
 	for _, tt := range []struct {
 		name, dependency  string
