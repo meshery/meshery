@@ -121,6 +121,75 @@ func TestRunLint_PropagatesToolFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "exit status 1")
 }
 
+func TestMergeBase_EmptyOutput(t *testing.T) {
+	r := &fakeRunner{
+		outputs: map[string][]byte{
+			"git merge-base upstream/master HEAD": []byte("   \n"),
+			"git merge-base origin/master HEAD":   []byte(""),
+			"git rev-parse HEAD~1":                []byte("\n"),
+		},
+	}
+
+	base, err := mergeBase(r)
+	require.Error(t, err)
+	assert.Empty(t, base)
+	assert.Contains(t, err.Error(), "git returned an empty base commit")
+}
+
+func TestMergeBase_FallbackOrder(t *testing.T) {
+	t.Run("uses upstream/master when available", func(t *testing.T) {
+		r := &fakeRunner{
+			outputs: map[string][]byte{
+				"git merge-base upstream/master HEAD": []byte("upstream-sha\n"),
+			},
+		}
+		base, err := mergeBase(r)
+		require.NoError(t, err)
+		assert.Equal(t, "upstream-sha", base)
+		assert.Equal(t, []string{
+			"git merge-base upstream/master HEAD",
+		}, r.calls)
+	})
+
+	t.Run("falls back to origin/master when upstream/master fails", func(t *testing.T) {
+		r := &fakeRunner{
+			errors: map[string]error{
+				"git merge-base upstream/master HEAD": errors.New("unknown revision"),
+			},
+			outputs: map[string][]byte{
+				"git merge-base origin/master HEAD": []byte("origin-sha\n"),
+			},
+		}
+		base, err := mergeBase(r)
+		require.NoError(t, err)
+		assert.Equal(t, "origin-sha", base)
+		assert.Equal(t, []string{
+			"git merge-base upstream/master HEAD",
+			"git merge-base origin/master HEAD",
+		}, r.calls)
+	})
+
+	t.Run("falls back to HEAD~1 when upstream and origin fail", func(t *testing.T) {
+		r := &fakeRunner{
+			errors: map[string]error{
+				"git merge-base upstream/master HEAD": errors.New("unknown revision"),
+				"git merge-base origin/master HEAD":   errors.New("unknown revision"),
+			},
+			outputs: map[string][]byte{
+				"git rev-parse HEAD~1": []byte("head-parent-sha\n"),
+			},
+		}
+		base, err := mergeBase(r)
+		require.NoError(t, err)
+		assert.Equal(t, "head-parent-sha", base)
+		assert.Equal(t, []string{
+			"git merge-base upstream/master HEAD",
+			"git merge-base origin/master HEAD",
+			"git rev-parse HEAD~1",
+		}, r.calls)
+	})
+}
+
 func TestRunFormat_RunsGofmt(t *testing.T) {
 	r := &fakeRunner{
 		outputs: map[string][]byte{
