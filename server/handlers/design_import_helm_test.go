@@ -168,6 +168,16 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 			want: both,
 		},
 		{
+			name:   "a generated annotation changes between comparisons",
+			values: workerOff, template: strings.Replace(annotated("api:1"), "randAlphaNum 20", "uuidv4", 1) + workerIfEnabled,
+			want: apiOnly, wantIncomplete: true,
+		},
+		{
+			name:   "a generated namespace changes the resource identity",
+			values: workerOff, template: strings.Replace(api, "name: api", "name: api, namespace: shop-{{ uuidv4 }}", 1) + workerIfEnabled,
+			want: apiOnly, wantIncomplete: true,
+		},
+		{
 			name:   "a setting that changes a stable field next to a generated one",
 			values: workerOff, template: annotated("api:{{ .Values.worker.enabled }}") + workerIfEnabled,
 			want: apiOnly,
