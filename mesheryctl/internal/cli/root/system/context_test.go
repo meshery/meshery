@@ -848,7 +848,7 @@ func TestContextDeleteCmd_ConfigWriteBehavior(t *testing.T) {
 }
 
 func TestContextSwitchCmdArgs(t *testing.T) {
-	expectedError := utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errArgMsg, contextSwitchUsageMsg))
+	expectedError := utils.ErrInvalidArgument(fmt.Errorf("only one argument must be provided\nUsage: mesheryctl system context switch [context-name]\nRun 'mesheryctl system context switch --help' to see detailed help message"))
 
 	tests := []struct {
 		name        string

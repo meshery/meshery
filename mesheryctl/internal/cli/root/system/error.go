@@ -97,7 +97,7 @@ var (
 	errArgMsg             = "only one argument must be provided"
 	contextCreateUsageMsg = `Usage: mesheryctl system context create [context-name]`
 	contextDeleteUsageMsg = `Usage: mesheryctl system context delete [context name]`
-	contextSwitchUsageMsg = "Usage: mesheryctl system context switch [context name]\nRun 'mesheryctl system context switch --help' to see detailed help message"
+	contextSwitchUsageMsg = "Usage: mesheryctl system context switch [context-name]\nRun 'mesheryctl system context switch --help' to see detailed help message"
 	contextdocs           = "See https://docs.meshery.io/reference/mesheryctl/system/context for usage details."
 	contextDir            = "See that you have a correct context in your  meshconfig at `$HOME/.meshery/config.yaml`."
 )
