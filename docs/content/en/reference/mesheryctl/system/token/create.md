@@ -58,7 +58,7 @@ mesheryctl system token create my-token -f [token-path] --set
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --filepath string   Add the token location
+  -f, --filepath string   Path to the token file. A relative path is looked up in the current directory first, then in ~/.meshery (default auth.json in ~/.meshery)
   -h, --help              help for create
   -s, --set               Set as current token
 

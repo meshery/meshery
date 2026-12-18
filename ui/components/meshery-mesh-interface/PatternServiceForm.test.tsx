@@ -62,6 +62,34 @@ describe('PatternServiceForm', () => {
     expect(workload.properties.annotations).toBeDefined();
   });
 
+  it.each([['invalid'], [1], [true], [null], [undefined], [[]]])(
+    'normalizes malformed workload properties before augmentation: %j',
+    (properties) => {
+      const workload: any = { properties };
+      render(
+        <PatternServiceForm
+          formData={{}}
+          schemaSet={{ workload, type: 'workload' }}
+          onSubmit={vi.fn()}
+          onDelete={vi.fn()}
+          namespace="default"
+        />,
+      );
+
+      expect(workload.properties).not.toBeNull();
+      expect(typeof workload.properties).toBe('object');
+      expect(Array.isArray(workload.properties)).toBe(false);
+      expect(workload.properties).toEqual(
+        expect.objectContaining({
+          name: expect.any(Object),
+          namespace: expect.any(Object),
+          labels: expect.any(Object),
+          annotations: expect.any(Object),
+        }),
+      );
+    },
+  );
+
   it('renders the settings toolbar with a Settings label', () => {
     const workload: any = { properties: {}, description: 'A description' };
     render(

@@ -131,6 +131,15 @@ describe('CodeMirror', () => {
     expect(onBlur).toHaveBeenCalledWith('editor-view', 'blur-event');
   });
 
+  it('keeps extensions reference stable when only readOnly changes', () => {
+    const { rerender } = render(
+      <CodeMirror value="x" options={{ mode: 'text/x-yaml', readOnly: false }} />,
+    );
+    const initialExtensions = lastReactCMProps.extensions;
+    rerender(<CodeMirror value="x" options={{ mode: 'text/x-yaml', readOnly: true }} />);
+    expect(lastReactCMProps.extensions).toBe(initialExtensions);
+  });
+
   it('calls editorWillUnmount during teardown', () => {
     const editorWillUnmount = vi.fn();
     const { getByTestId, unmount } = render(
