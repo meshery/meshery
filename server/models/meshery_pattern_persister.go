@@ -552,11 +552,14 @@ func (mpp *MesheryPatternPersister) SaveMesheryPatterns(mesheryPatterns []Mesher
 // ReplaceSeededPatterns makes the published designs in the database mirror the
 // supplied set, which SeedContent derives from the on-disk catalog directory.
 //
-// Existing published designs keep their row ID when a supplied design has the
-// same name, so workspace mappings keyed by design_id keep resolving to the
-// reseeded design after a catalog reload. Replacement still drops designs whose
-// catalog file has since been removed upstream, which an upsert would leave
-// orphaned; delete and inserts share one transaction so a failure part-way
+// A supplied design reuses an existing published design's row ID when they
+// share a name, so workspace mappings keyed by design_id keep resolving to the
+// reseeded design after a catalog reload. If duplicate published rows share a
+// name, each supplied design with that name reuses one of their IDs; remaining
+// IDs are dropped and mappings to them are remapped to the retained ID, or
+// removed if no supplied design uses the name. Replacement still drops designs
+// whose catalog file has since been removed upstream, which an upsert would
+// leave orphaned; delete and inserts share one transaction so a failure part-way
 // through rolls back, rather than committing the delete and leaving the catalog
 // empty.
 //
