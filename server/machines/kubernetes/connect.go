@@ -183,6 +183,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				k8sCtx = machinectx.K8sContext
 				lifecycleCtx = machinectx.lifecycleContextLocked()
 				sessionEpoch = machinectx.sessionEpoch
+				machinectx.setupBumpedEpoch = false
 				ctrlsHelper := machinectx.MesheryCtrlsHelper
 				operatorTracker := machinectx.OperatorTracker
 				machinectx.setupLock.Unlock()

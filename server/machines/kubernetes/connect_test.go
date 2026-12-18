@@ -989,3 +989,218 @@ func TestConnectAction_EmbeddedSameModeRoutineSyncPreservedAndReconnectRestarts(
 	}
 	machinectx.detachWG.Wait()
 }
+
+func TestConnectAction_ReconnectDuringRetryLookupRestartsEmbeddedHandler(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system_settings: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	systemID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	var statusMu sync.Mutex
+	conn := &connections.Connection{
+		ID:     connID,
+		Kind:   "kubernetes",
+		Status: connections.NOTFOUND,
+		Metadata: core.Map{
+			connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+		},
+	}
+
+	var lookupCalls atomic.Int32
+	retryLookupEntered := make(chan struct{}, 1)
+	releaseRetryLookup := make(chan struct{})
+	pass1Attached := make(chan struct{}, 1)
+	releasePass1 := make(chan struct{})
+	var pass1Held atomic.Bool
+
+	provider := &mockConnectProvider{
+		lookup: func() (*connections.Connection, error) {
+			call := lookupCalls.Add(1)
+			if call == 3 {
+				select {
+				case retryLookupEntered <- struct{}{}:
+				default:
+				}
+				<-releaseRetryLookup
+			}
+			statusMu.Lock()
+			defer statusMu.Unlock()
+			copyConn := *conn
+			return &copyConn, nil
+		},
+		onSystemEvent: func(ev events.Event) {
+			if ev.Description == "MeshSync connected in embedded mode" && pass1Held.CompareAndSwap(false, true) {
+				select {
+				case pass1Attached <- struct{}{}:
+				default:
+				}
+				<-releasePass1
+			}
+		},
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		&database.Handler{DB: db, Mutex: &sync.Mutex{}},
+		models.NewBroadcaster("test"),
+		provider,
+		&systemID,
+	)
+
+	var libRuns atomic.Int32
+	libStarted := make(chan int32, 4)
+	libStopped := make(chan int32, 4)
+	var eventsMu sync.Mutex
+	var runEvents []string
+	recordEvent := func(ev string) {
+		eventsMu.Lock()
+		runEvents = append(runEvents, ev)
+		eventsMu.Unlock()
+	}
+
+	mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		n := libRuns.Add(1)
+		recordEvent(fmt.Sprintf("start:%d", n))
+		libStarted <- n
+		<-ctx.Done()
+		recordEvent(fmt.Sprintf("stop:%d", n))
+		libStopped <- n
+		return nil
+	})
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-retry-lookup-reconnect",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+			Cluster: map[string]interface{}{
+				"name":    "test-cluster",
+				"cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"},
+			},
+			Auth: map[string]interface{}{
+				"name": "test-user",
+				"user": map[string]interface{}{"token": "test-token"},
+			},
+			Server: "https://127.0.0.1:6443",
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	da := &DisconnectAction{}
+
+	// 1. Initial NOTFOUND recovery connect bumps sessionEpoch and enters Pass 1.
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("initial NOTFOUND connect failed: %v", err)
+	}
+	select {
+	case <-pass1Attached:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for pass 1 embedded attach")
+	}
+	select {
+	case run := <-libStarted:
+		if run != 1 {
+			t.Fatalf("expected run 1 to start, got %d", run)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 1 start")
+	}
+
+	// 2. While Pass 1 is still inside controllerLock (after snapshotting sessionEpoch),
+	// a routine CONNECTED sync queues retryPending without bumping sessionEpoch.
+	statusMu.Lock()
+	conn.Status = connections.CONNECTED
+	statusMu.Unlock()
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		close(releasePass1)
+		t.Fatalf("routine sync during pass 1 failed: %v", err)
+	}
+	close(releasePass1)
+
+	// 3. Pass 1 enters provider.GetConnectionByID in the retry loop. While that
+	// lookup is in flight, a manual reconnect arrives via WithPriorStatus(NOTFOUND).
+	select {
+	case <-retryLookupEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for worker retry GetConnectionByID")
+	}
+	manualReconnectCtx := machines.WithPriorStatus(ctx, connections.NOTFOUND)
+	if _, _, err := ca.Execute(manualReconnectCtx, machinectx, nil); err != nil {
+		close(releaseRetryLookup)
+		t.Fatalf("manual reconnect during retry lookup failed: %v", err)
+	}
+	close(releaseRetryLookup)
+
+	// 4. Pass 2 must observe the bumped sessionEpoch and restart run 1 -> run 2.
+	select {
+	case stopped := <-libStopped:
+		if stopped != 1 {
+			t.Fatalf("expected run 1 to stop on pass 2 reconnect, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 1 stop on pass 2")
+	}
+	select {
+	case started := <-libStarted:
+		if started != 2 {
+			t.Fatalf("expected run 2 to start on pass 2 reconnect, got %d", started)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 2 start on pass 2")
+	}
+	for i := 0; i < 200; i++ {
+		if !machinectx.IsSetupInProgress() {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if machinectx.IsSetupInProgress() {
+		t.Fatal("expected setupInProgress to be false after pass 2 completes")
+	}
+
+	eventsMu.Lock()
+	gotEvents := append([]string(nil), runEvents...)
+	eventsMu.Unlock()
+	wantEvents := []string{"start:1", "stop:1", "start:2"}
+	if len(gotEvents) != len(wantEvents) {
+		t.Fatalf("events = %v, want %v", gotEvents, wantEvents)
+	}
+	for i := range wantEvents {
+		if gotEvents[i] != wantEvents[i] {
+			t.Fatalf("events[%d] = %q, want %q (all=%v)", i, gotEvents[i], wantEvents[i], gotEvents)
+		}
+	}
+
+	if _, _, err := da.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("cleanup disconnect failed: %v", err)
+	}
+	select {
+	case stopped := <-libStopped:
+		if stopped != 2 {
+			t.Fatalf("expected run 2 to stop on cleanup disconnect, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 2 cleanup stop")
+	}
+	machinectx.detachWG.Wait()
+}
