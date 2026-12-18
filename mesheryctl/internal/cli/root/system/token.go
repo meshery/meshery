@@ -56,7 +56,7 @@ var tokenCmd = &cobra.Command{
 func checkTokenName(n int) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if len(args) != n || strings.TrimSpace(args[0]) == "" {
-			return fmt.Errorf("token name is required in command, accepts %d arg(s), received %d or empty/whitespace-only string", n, len(args))
+			return utils.ErrInvalidArgument(fmt.Errorf("token name is required in command, accepts %d arg(s), received %d or empty/whitespace-only string", n, len(args)))
 		}
 		return nil
 	}
@@ -88,7 +88,12 @@ mesheryctl system token create my-token -f [token-path] --set
 		utils.Log.Info(fmt.Sprintf("Token %s created.", tokenName))
 		if set {
 			targetContext := resolveTokenTargetContext(cmd, configPath)
-			if err = assignTokenWithRollback(tokenName, configPath, targetContext, config.SetTokenToConfig, config.DeleteTokenFromConfig); err != nil {
+			if err = assignTokenWithRollback(tokenName, configPath, targetContext,
+				func(tn, cp, ctx string) error {
+					_, err := config.SetTokenToConfig(tn, cp, ctx)
+					return err
+				},
+				config.DeleteTokenFromConfig); err != nil {
 				utils.Log.Error(err)
 				return err
 			}
@@ -123,18 +128,18 @@ var setTokenCmd = &cobra.Command{
 	Example: `
 mesheryctl system token set my-token
 	`,
-	Args: cobra.ExactArgs(1),
+	Args: checkTokenName(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tokenName := args[0]
 		configPath := utils.GetActiveConfigPath()
 		targetContext := resolveTokenTargetContext(cmd, configPath)
 
-		if err = config.SetTokenToConfig(tokenName, configPath, targetContext); err != nil {
+		resolvedName, err := config.SetTokenToConfig(tokenName, configPath, targetContext)
+		if err != nil {
 			assignErr := ErrAssignToken(err, tokenName, targetContext)
-			utils.Log.Error(assignErr)
 			return assignErr
 		}
-		utils.Log.Infof("Token %s set for context %s", tokenName, targetContext)
+		utils.Log.Infof("Token %s set for context %s", resolvedName, targetContext)
 		return nil
 	},
 }

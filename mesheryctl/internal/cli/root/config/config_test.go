@@ -881,7 +881,7 @@ func TestSetTokenToConfigRequiresExistingToken(t *testing.T) {
 	t.Run("unknown token is rejected and the context keeps its token", func(t *testing.T) {
 		configPath := writeTokenRefsConfig(t)
 
-		err := SetTokenToConfig("prodd", configPath, "prod")
+		_, err := SetTokenToConfig("prodd", configPath, "prod")
 		if err == nil {
 			t.Fatal("SetTokenToConfig() accepted a token that is not defined in meshconfig")
 		}
@@ -896,7 +896,7 @@ func TestSetTokenToConfigRequiresExistingToken(t *testing.T) {
 	t.Run("existing token is set on the given context only", func(t *testing.T) {
 		configPath := writeTokenRefsConfig(t)
 
-		if err := SetTokenToConfig("spare", configPath, "prod"); err != nil {
+		if _, err := SetTokenToConfig("spare", configPath, "prod"); err != nil {
 			t.Fatalf("SetTokenToConfig() error = %v", err)
 		}
 		cfg := readTokenRefsConfig(t, configPath)

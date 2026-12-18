@@ -478,36 +478,61 @@ func DeleteTokenFromConfig(tokenName string, configPath string) error {
 	return errors.New("no such token exists")
 }
 
-func SetTokenToConfig(tokenName string, configPath string, ctxName string) error {
+// resolveTokenName returns the exact token name match if present, otherwise
+// the trimmed-name match if present, otherwise an empty string. Exact match
+// takes precedence over trimmed-name match so a padded argument resolves to
+// the exactly configured token when one exists.
+func resolveTokenName(tokens []Token, name string) string {
+	// Exact match takes precedence.
+	for _, t := range tokens {
+		if t.Name == name {
+			return t.Name
+		}
+	}
+	// Trimmed-name fallback: accept a padded argument if its trimmed form exists.
+	trimmed := strings.TrimSpace(name)
+	if trimmed != "" {
+		for _, t := range tokens {
+			if t.Name == trimmed {
+				return t.Name
+			}
+		}
+	}
+	return ""
+}
+
+func SetTokenToConfig(tokenName string, configPath string, ctxName string) (string, error) {
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		return err
+		return "", err
 	}
 
 	viper.SetConfigFile(configPath)
 	err := viper.ReadInConfig()
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	mctlCfg, err := GetMesheryCtl(viper.GetViper())
 	if err != nil {
-		return errors.Wrap(err, "error processing config")
+		return "", errors.Wrap(err, "error processing config")
 	}
 	context, err := mctlCfg.CheckIfGivenContextIsValid(ctxName)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// Without this check a mistyped name is saved, and requests made with the
 	// context then fall back to the default auth.json instead of failing.
-	if !slices.ContainsFunc(mctlCfg.Tokens, func(t Token) bool { return t.Name == tokenName }) {
-		return fmt.Errorf("token %q does not exist in meshconfig", tokenName)
+	// Exact match takes precedence over trimmed-name match.
+	resolvedName := resolveTokenName(mctlCfg.Tokens, tokenName)
+	if resolvedName == "" {
+		return "", fmt.Errorf("token %q does not exist in meshconfig", tokenName)
 	}
-	context.Token = tokenName
+	context.Token = resolvedName
 	err = UpdateContextInConfig(context, ctxName)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return nil
+	return resolvedName, nil
 }
 
 // AddContextToConfig adds context passed to it to mesheryctl config file. If overwrite is set to true, existing
