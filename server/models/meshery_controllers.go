@@ -450,10 +450,12 @@ func (mch *MesheryControllersHelper) ResolveControllersConfigForConnection(metad
 	return merged, effective, nil
 }
 
-// AddMeshsyncDataHandlers initializes Meshsync data handler for the contexts for whom it has not been
-// initialized yet. Apart from updating the map, it also runs the handler after
-// updating the map. The presence of a handler for a context in a map indicate that
-// the meshsync data for that context is properly being handled
+// AddMeshsyncDataHandlers ensures a MeshSync data handler is attached for the
+// given context, retiring a stale handler when the deployment mode changes or,
+// in embedded mode, when the session epoch, run liveness, or input signature
+// changes. It returns early without mutating state if ctx carries a cancelled
+// lifecycle context, and defers an embedded restart with a single waiter
+// goroutine while a previously retired embedded run is still exiting.
 func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider) *MesheryControllersHelper {
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
@@ -1865,7 +1867,8 @@ func (mch *MesheryControllersHelper) attachLocked(
 
 // AttachCluster applies cfg, sets the deployment mode, attaches controller
 // handlers, deploys any undeployed operator, and starts MeshSync data handlers
-// atomically under lifecycleMu.
+// atomically under lifecycleMu. It returns early without mutating state if ctx
+// carries a cancelled lifecycle context.
 func (mch *MesheryControllersHelper) AttachCluster(
 	ctx context.Context,
 	ot *OperatorTracker,
@@ -1883,7 +1886,8 @@ func (mch *MesheryControllersHelper) AttachCluster(
 // ReconcileDeploymentMode atomically detaches the previous controller and
 // MeshSync handlers and re-attaches them for mode under lifecycleMu so a
 // concurrent disconnect or connect cannot interleave between teardown and
-// re-attach.
+// re-attach. It returns early without detaching or re-attaching if ctx carries
+// a cancelled lifecycle context.
 func (mch *MesheryControllersHelper) ReconcileDeploymentMode(
 	ctx context.Context,
 	ot *OperatorTracker,
@@ -1903,7 +1907,10 @@ func (mch *MesheryControllersHelper) ReconcileDeploymentMode(
 }
 
 // RestartMeshSyncDataHandlers updates the resolved controllers config and
-// restarts the MeshSync data handler atomically under lifecycleMu.
+// restarts the MeshSync data handler atomically under lifecycleMu. It returns
+// false without mutating state if ctx carries a cancelled lifecycle context,
+// and otherwise reports whether a handler is attached after the restart
+// attempt (false when deferred behind a slow-exiting embedded run or failed).
 func (mch *MesheryControllersHelper) RestartMeshSyncDataHandlers(
 	ctx context.Context,
 	k8sctx K8sContext,
