@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Fail a pull request that carries the file patterns of known repo-hijacking malware.
+
+The PolinRider / EtherHiding worm (late 2026) infects a developer's machine
+and then pushes a loader into every repository it can reach, using that
+developer's own credentials. Its loaders land as:
+
+- editor task files under `.vscode/` that run when the folder is opened,
+- a root `init` file, `conftest.py`, or `utils/session.py`,
+- fake font files (for example `public/fonts/fa-solid.lkf`),
+- code pushed far to the right behind long runs of leading tabs or spaces,
+- new or changed npm install hooks in `package.json`.
+
+This script reads only git objects (`git diff`, `git show`). It never runs,
+imports or installs anything from the pull request.
+
+Usage: supply_chain_guard.py BASE_REV HEAD_REV
+Exit status: 0 when clean, 1 when a finding was reported, 2 on usage error.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+# Leading whitespace at or above this length on an added line is a finding.
+LEADING_WHITESPACE_LIMIT = 60
+
+# Generated or data files that are deeply indented by design. The malware
+# hides executable code, so skipping these does not open a gap it uses.
+LEADING_WHITESPACE_SKIP_SUFFIXES = (
+    ".yml",
+    ".yaml",
+    ".json",
+    ".svg",
+    ".xml",
+    ".html",
+    ".md",
+    ".csv",
+    ".golden",
+)
+
+# npm runs these scripts on `npm install` / `npm ci` in the package itself.
+NPM_INSTALL_HOOKS = (
+    "preinstall",
+    "install",
+    "postinstall",
+    "prepublish",
+    "preprepare",
+    "prepare",
+    "postprepare",
+    "dependencies",
+)
+
+FONT_MAGIC = {
+    ".ttf": (b"\x00\x01\x00\x00", b"true"),
+    ".otf": (b"OTTO",),
+    ".woff": (b"wOFF",),
+    ".woff2": (b"wOF2",),
+}
+# Non-font files that legitimately sit next to fonts.
+FONT_DIR_COMPANION_SUFFIXES = (".css", ".scss", ".svg", ".txt", ".md")
+FONT_DIR_COMPANION_NAMES = ("license", "licence", "readme", "ofl")
+FONT_DIR_NAMES = ("fonts", "webfonts")
+
+BLOCKED_BASENAMES = {
+    "conftest.py": "pytest loads conftest.py automatically; the malware uses it as a loader",
+    "temp_auto_push.bat": "file name of the malware's git worm",
+}
+
+
+@dataclass(frozen=True)
+class Finding:
+    path: str
+    message: str
+    line: int | None = None
+
+
+def git(*args: str) -> bytes:
+    return subprocess.run(
+        ["git", *args], check=True, stdout=subprocess.PIPE
+    ).stdout
+
+
+def changed_paths(base: str, head: str) -> list[str]:
+    """Paths added, copied, modified or renamed (new name) between base and head."""
+    out = git(
+        "diff", "--name-only", "-z", "--diff-filter=ACMRT", "--find-renames",
+        base, head,
+    )
+    return [p for p in out.decode("utf-8", "surrogateescape").split("\0") if p]
+
+
+def blob(rev: str, path: str) -> bytes | None:
+    proc = subprocess.run(
+        ["git", "show", f"{rev}:{path}"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def check_path(path: str) -> list[Finding]:
+    """Findings that depend on the path alone."""
+    p = PurePosixPath(path)
+    parts = p.parts
+    findings = []
+    if ".vscode" in parts[:-1]:
+        findings.append(Finding(
+            path,
+            "adds or changes a .vscode/ file; editor task files can run code "
+            "when the folder is opened, and .vscode/ is gitignored here",
+        ))
+    if path == "init":
+        findings.append(Finding(path, "adds a root `init` file, a known malware loader name"))
+    if p.name in BLOCKED_BASENAMES:
+        findings.append(Finding(path, BLOCKED_BASENAMES[p.name]))
+    if len(parts) >= 2 and parts[-2:] == ("utils", "session.py"):
+        findings.append(Finding(path, "utils/session.py is a known malware loader path"))
+    if p.suffix.lower() == ".lkf":
+        findings.append(Finding(path, ".lkf is the malware's fake font extension"))
+    return findings
+
+
+def in_font_dir(path: str) -> bool:
+    return any(part.lower() in FONT_DIR_NAMES for part in PurePosixPath(path).parts[:-1])
+
+
+def check_font(path: str, content: bytes) -> list[Finding]:
+    """A file that claims to be a font must start with that font's signature."""
+    p = PurePosixPath(path)
+    suffix = p.suffix.lower()
+    if suffix in FONT_MAGIC:
+        if not content.startswith(FONT_MAGIC[suffix]):
+            return [Finding(path, f"is named {suffix} but is not a {suffix} font")]
+        return []
+    if suffix == ".eot":
+        # Embedded OpenType carries the magic number 0x504C at offset 34.
+        if content[34:36] != b"LP":
+            return [Finding(path, "is named .eot but is not an Embedded OpenType font")]
+        return []
+    if in_font_dir(path):
+        stem = p.name.lower().split(".")[0]
+        if suffix in FONT_DIR_COMPANION_SUFFIXES or stem in FONT_DIR_COMPANION_NAMES:
+            return []
+        return [Finding(path, "is in a fonts directory but is neither a font nor a stylesheet")]
+    return []
+
+
+def install_hooks(text: bytes | None) -> dict[str, str]:
+    if text is None:
+        return {}
+    data = json.loads(text)
+    scripts = data.get("scripts") if isinstance(data, dict) else None
+    if not isinstance(scripts, dict):
+        return {}
+    return {k: scripts[k] for k in NPM_INSTALL_HOOKS if k in scripts}
+
+
+def check_package_json(path: str, base: str, head: str) -> list[Finding]:
+    try:
+        after = install_hooks(blob(head, path))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return [Finding(path, "is not valid JSON, so its install hooks cannot be checked")]
+    try:
+        before = install_hooks(blob(base, path))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        before = {}
+    findings = []
+    for hook in NPM_INSTALL_HOOKS:
+        if before.get(hook) != after.get(hook):
+            findings.append(Finding(
+                path,
+                f"changes the npm `{hook}` script, which runs on npm install "
+                f"(was {before.get(hook)!r}, now {after.get(hook)!r})",
+            ))
+    return findings
+
+
+HUNK_RE = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+LEADING_RE = re.compile(rb"^[\t ]{%d,}\S" % LEADING_WHITESPACE_LIMIT)
+
+
+def check_leading_whitespace(base: str, head: str, paths: list[str]) -> list[Finding]:
+    targets = [p for p in paths if not p.lower().endswith(LEADING_WHITESPACE_SKIP_SUFFIXES)]
+    if not targets:
+        return []
+    diff = git("diff", "-U0", "--no-color", "--no-ext-diff", base, head, "--", *targets)
+    findings = []
+    path = None
+    line_no = 0
+    for raw in diff.split(b"\n"):
+        if raw.startswith(b"+++ "):
+            name = raw[4:]
+            path = None if name == b"/dev/null" else name[2:].decode("utf-8", "surrogateescape")
+            continue
+        m = HUNK_RE.match(raw)
+        if m:
+            line_no = int(m.group(1))
+            continue
+        if raw.startswith(b"+") and path is not None:
+            if LEADING_RE.match(raw[1:]):
+                findings.append(Finding(
+                    path,
+                    f"has a line with {LEADING_WHITESPACE_LIMIT} or more leading tabs or spaces; "
+                    "the malware hides code past the right edge of the editor this way",
+                    line_no,
+                ))
+            line_no += 1
+    return findings
+
+
+def scan(base: str, head: str) -> list[Finding]:
+    paths = changed_paths(base, head)
+    findings: list[Finding] = []
+    for path in paths:
+        findings += check_path(path)
+        p = PurePosixPath(path)
+        if p.suffix.lower() in FONT_MAGIC or p.suffix.lower() == ".eot" or in_font_dir(path):
+            content = blob(head, path)
+            if content is not None:
+                findings += check_font(path, content)
+        if p.name == "package.json":
+            findings += check_package_json(path, base, head)
+    findings += check_leading_whitespace(base, head, paths)
+    return findings
+
+
+def annotate(f: Finding) -> str:
+    loc = f"file={f.path}" + (f",line={f.line}" if f.line else "")
+    return f"::error {loc},title=Supply-chain guard::{f.path} {f.message}"
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    findings = scan(argv[1], argv[2])
+    for f in findings:
+        print(annotate(f))
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as fh:
+            if findings:
+                fh.write("## Supply-chain guard: findings\n\n")
+                for f in findings:
+                    where = f"{f.path}:{f.line}" if f.line else f.path
+                    fh.write(f"- `{where}` {f.message}\n")
+                fh.write(
+                    "\nDo not check this branch out locally or open it in an editor. "
+                    "See https://github.com/meshery/meshery/issues/24312.\n"
+                )
+            else:
+                fh.write("## Supply-chain guard: no findings\n")
+    if findings:
+        print(f"{len(findings)} finding(s).", file=sys.stderr)
+        return 1
+    print("No findings.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

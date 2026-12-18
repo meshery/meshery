@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Behavior tests for the supply-chain guard, run against throwaway git repos."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import supply_chain_guard as guard
+
+TTF = b"\x00\x01\x00\x00" + b"\x00" * 60
+WOFF2 = b"wOF2" + b"\x00" * 60
+
+
+class RepoCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name)
+        self._cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.run_git("init", "-q", "-b", "master")
+        self.run_git("config", "user.email", "test@example.com")
+        self.run_git("config", "user.name", "test")
+        self.write("README.md", b"hello\n")
+        self.write("ui/package.json", json.dumps({
+            "name": "ui", "scripts": {"build": "next build", "postinstall": "patch-package"},
+        }).encode())
+        self.base = self.commit("base")
+
+    def tearDown(self):
+        os.chdir(self._cwd)
+        self._tmp.cleanup()
+
+    def run_git(self, *args):
+        subprocess.run(["git", *args], check=True, stdout=subprocess.DEVNULL)
+
+    def write(self, path, data: bytes):
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+    def commit(self, msg):
+        self.run_git("add", "-A", "-f")
+        self.run_git("commit", "-q", "-m", msg)
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], check=True, stdout=subprocess.PIPE
+        ).stdout.decode().strip()
+
+    def findings_after(self, files: dict[str, bytes]):
+        for path, data in files.items():
+            self.write(path, data)
+        head = self.commit("change")
+        return guard.scan(self.base, head)
+
+    def assertFlags(self, files, path):
+        found = self.findings_after(files)
+        self.assertTrue(any(f.path == path for f in found), f"expected a finding on {path}, got {found}")
+
+    def assertClean(self, files):
+        self.assertEqual(self.findings_after(files), [])
+
+
+class PathTests(RepoCase):
+    def test_vscode_files_anywhere(self):
+        self.assertFlags({".vscode/tasks.json": b"{}"}, ".vscode/tasks.json")
+
+    def test_nested_vscode_and_extensionless_loader(self):
+        self.assertFlags({"ui/.vscode/inq": b"x"}, "ui/.vscode/inq")
+
+    def test_root_init_only(self):
+        self.assertFlags({"init": b"x"}, "init")
+
+    def test_nested_init_is_allowed(self):
+        self.assertClean({"server/init": b"package init\n"})
+
+    def test_conftest_and_session(self):
+        self.assertFlags({"tests/conftest.py": b"x"}, "tests/conftest.py")
+        self.assertFlags({"utils/session.py": b"x"}, "utils/session.py")
+
+    def test_ordinary_change_is_clean(self):
+        self.assertClean({"server/main.go": b"package main\n\tfunc main() {}\n"})
+
+
+class FontTests(RepoCase):
+    def test_real_fonts_pass(self):
+        self.assertClean({
+            "ui/public/fonts/a.ttf": TTF,
+            "ui/public/fonts/a.woff2": WOFF2,
+            "ui/public/fonts/a.css": b"@font-face {}\n",
+            "ui/public/fonts/LICENSE": b"OFL\n",
+        })
+
+    def test_fake_ttf(self):
+        self.assertFlags({"public/fonts/fa-solid-500.ttf": b"var a=1;"}, "public/fonts/fa-solid-500.ttf")
+
+    def test_lkf_and_script_in_font_dir(self):
+        self.assertFlags({"public/fonts/fa-solid.lkf": b"\x12\x34"}, "public/fonts/fa-solid.lkf")
+        self.assertFlags({"public/fonts/load.js": b"x"}, "public/fonts/load.js")
+
+
+class PackageJsonTests(RepoCase):
+    def pkg(self, scripts):
+        return json.dumps({"name": "ui", "scripts": scripts}).encode()
+
+    def test_unchanged_hooks_pass(self):
+        self.assertClean({"ui/package.json": self.pkg(
+            {"build": "next build --debug", "postinstall": "patch-package"})})
+
+    def test_changed_hook(self):
+        self.assertFlags({"ui/package.json": self.pkg(
+            {"build": "next build", "postinstall": "node api.js"})}, "ui/package.json")
+
+    def test_new_package_with_hook(self):
+        self.assertFlags({"tools/package.json": self.pkg({"preinstall": "node x"})}, "tools/package.json")
+
+    def test_invalid_json(self):
+        self.assertFlags({"ui/package.json": b"{not json"}, "ui/package.json")
+
+
+class WhitespaceTests(RepoCase):
+    def test_hidden_code_after_tabs(self):
+        found = self.findings_after({"jest.config.js": b"module.exports = {};\n" + b"\t" * 262 + b"eval(x)\n"})
+        self.assertEqual([(f.path, f.line) for f in found], [("jest.config.js", 2)])
+
+    def test_normal_indentation_passes(self):
+        self.assertClean({"ui/a.js": b"function a() {\n" + b"  " * 10 + b"return 1;\n}\n"})
+
+    def test_yaml_is_skipped(self):
+        self.assertClean({"docs/data/openapi.yml": b"a:\n" + b" " * 80 + b"b: 1\n"})
+
+
+class MainTests(RepoCase):
+    def test_exit_codes(self):
+        head = self.commit_with({".vscode/tasks.json": b"{}"})
+        self.assertEqual(guard.main(["guard", self.base, head]), 1)
+        self.assertEqual(guard.main(["guard", self.base, self.base]), 0)
+        self.assertEqual(guard.main(["guard"]), 2)
+
+    def commit_with(self, files):
+        for path, data in files.items():
+            self.write(path, data)
+        return self.commit("change")
+
+
+if __name__ == "__main__":
+    unittest.main()

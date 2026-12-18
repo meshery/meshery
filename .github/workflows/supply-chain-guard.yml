@@ -1,0 +1,61 @@
+name: Supply-chain guard
+run-name: "PR #${{ github.event.pull_request.number }} supply-chain guard (run ${{ github.run_id }})"
+
+# Not a reusable workflow. Other repositories must not `uses:` this file.
+# Fails a pull request that carries the file patterns of repo-hijacking
+# malware such as PolinRider / EtherHiding: .vscode/ files, a root `init`,
+# conftest.py or utils/session.py, fake font files, lines hidden behind 60 or
+# more leading tabs or spaces, and changed npm install hooks in package.json.
+# See https://github.com/meshery/meshery/issues/24312 and
+# docs/content/en/project/contributing/build-and-release.md.
+#
+# Runs on pull_request, so a fork's run gets a read-only token and no
+# secrets. The guard script and its tests are taken from the base branch,
+# not from the pull request, so a pull request cannot weaken the script that
+# checks it. Nothing from the pull request is executed or installed: the
+# guard reads git objects only.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: Supply-chain guard
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out guard from base branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: guard
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/supply_chain_guard.py
+            .github/scripts/supply_chain_guard_test.py
+          sparse-checkout-cone-mode: false
+
+      - name: Run guard unit tests
+        working-directory: guard/.github/scripts
+        run: python3 -m unittest supply_chain_guard_test.py -v
+
+      # The merge commit is what would land on master. Its first parent is
+      # the base tip, so HEAD^1..HEAD is exactly the change being merged.
+      - name: Check out pull request merge commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: pr
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Scan the change
+        working-directory: pr
+        run: python3 "$GITHUB_WORKSPACE/guard/.github/scripts/supply_chain_guard.py" HEAD^1 HEAD

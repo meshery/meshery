@@ -97,6 +97,18 @@ Collectively, Meshery repositories will generally have CI workflow for commits a
 - Helm charts lint (helm)
 - Helm charts release, tag and push(stefanprodan/helm-gh-pages@master)
 
+### Supply-chain guard
+
+`.github/workflows/supply-chain-guard.yml` runs on every pull request into `master` and fails when the change carries the file patterns of repo-hijacking malware such as PolinRider / EtherHiding ([meshery/meshery#24312](https://github.com/meshery/meshery/issues/24312)). That malware infects a contributor's machine and then pushes a loader into every repository it can reach with the contributor's own credentials. The guard fails a pull request that:
+
+- adds or changes any file under a `.vscode/` directory (editor tasks can run code when a folder is opened, and `.vscode/` is gitignored here);
+- adds a root `init` file, any `conftest.py`, `utils/session.py`, or `temp_auto_push.bat`;
+- adds a `.ttf`, `.otf`, `.woff`, `.woff2` or `.eot` file that does not start with that font's signature, an `.lkf` file, or any file in a `fonts/` or `webfonts/` directory that is neither a font, a stylesheet, an SVG nor a license or readme;
+- adds a line with 60 or more leading tabs or spaces, outside YAML, JSON, SVG, XML, HTML, Markdown, CSV and golden files;
+- adds or changes an npm install hook (`preinstall`, `install`, `postinstall`, `prepublish`, `preprepare`, `prepare`, `postprepare`, `dependencies`) in any `package.json`.
+
+The guard script, `.github/scripts/supply_chain_guard.py`, and its tests run from the base branch, so a pull request cannot weaken the script that checks it. It reads git objects only and never runs or installs anything from the pull request. A pull request that changes an install hook on purpose fails the check; a maintainer reviews the hook and merges it over the failure. Do not check out or open a pull request that fails this check in an editor: review it in the GitHub web view.
+
 ### No-mistakes merge gate
 
 `.github/workflows/no-mistakes-required.yml` runs on every pull request into `master`. The job name, which is the status check context, is `PR must be raised via no-mistakes`.
