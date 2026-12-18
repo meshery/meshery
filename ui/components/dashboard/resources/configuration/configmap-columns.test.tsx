@@ -84,4 +84,10 @@ describe('buildConfigMapColumns', () => {
     const { container } = render(ageCol.options.customBodyRender('2024-01-01'));
     expect(container.textContent).toBe('AGO:2024-01-01');
   });
+
+  it('does not throw when the data column contains malformed JSON', () => {
+    const dataCol = config.columns.find((c: any) => c.name === 'data');
+    const { container } = render(dataCol.options.customBodyRender('{'));
+    expect(container.textContent).toBe('');
+  });
 });
