@@ -239,7 +239,7 @@ func writeTokenFile(path string, data []byte) error {
 		}
 	}()
 
-	if err := restrictTokenFileToCurrentUser(f); err != nil {
+	if err := restrictTokenFileToCurrentUser(f, path); err != nil {
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
@@ -307,7 +307,7 @@ func writeTokenFile(path string, data []byte) error {
 			return replacementFallbackError(err, "verify destination file", openErr)
 		}
 		destFile := os.NewFile(uintptr(destHandle), toPath)
-		if verifyErr := verifyDestinationTokenFile(destFile, beforeInfo, data); verifyErr != nil {
+		if verifyErr := verifyDestinationTokenFile(destFile, beforeInfo, data, toPath); verifyErr != nil {
 			_ = destFile.Close()
 			_ = windows.DeleteFile(to)
 			if meshErrors.GetCode(verifyErr) == ErrVerifyTokenFileACLCode {
@@ -348,7 +348,7 @@ func replacementFallbackError(extended error, operation string, operationErr err
 
 // verifyDestinationTokenFile verifies that the destination file after a MoveFileEx fallback
 // is the exact file that was created, written, and restricted.
-func verifyDestinationTokenFile(destFile *os.File, expectedInfo windows.ByHandleFileInformation, expectedData []byte) error {
+func verifyDestinationTokenFile(destFile *os.File, expectedInfo windows.ByHandleFileInformation, expectedData []byte, displayPath string) error {
 	var actualInfo windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(windows.Handle(destFile.Fd()), &actualInfo); err != nil {
 		return fmt.Errorf("read destination file info: %w", err)
@@ -370,7 +370,7 @@ func verifyDestinationTokenFile(destFile *os.File, expectedInfo windows.ByHandle
 	if err := verifyTokenFileOwner(destFile, user.User.Sid); err != nil {
 		return fmt.Errorf("verify destination owner: %w", err)
 	}
-	if err := verifyTokenFileACL(destFile, user.User.Sid); err != nil {
+	if err := verifyTokenFileACL(destFile, user.User.Sid, displayPath); err != nil {
 		// Return the structured ACL error directly so its MeshKit code remains discoverable.
 		return err
 	}
@@ -569,7 +569,7 @@ func tokenFileWin32Path(path string) (string, error) {
 
 // restrictTokenFileToCurrentUser replaces inherited ACL entries with an ACL
 // granting full access only to the account running mesheryctl.
-func restrictTokenFileToCurrentUser(file *os.File) error {
+func restrictTokenFileToCurrentUser(file *os.File, displayPath string) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return fmt.Errorf("get current user SID: %w", err)
@@ -603,7 +603,7 @@ func restrictTokenFileToCurrentUser(file *os.File) error {
 	); err != nil {
 		return fmt.Errorf("restrict token file ACL: %w", err)
 	}
-	return verifyTokenFileACL(file, user.User.Sid)
+	return verifyTokenFileACL(file, user.User.Sid, displayPath)
 }
 
 func verifyTokenFileOwner(file *os.File, sid *windows.SID) error {
@@ -664,8 +664,8 @@ func tokenFileErrorPath(path string) string {
 	return strings.TrimPrefix(path, ntPathPrefix)
 }
 
-func verifyTokenFileACL(file *os.File, sid *windows.SID) error {
-	path := tokenFileErrorPath(file.Name())
+func verifyTokenFileACL(file *os.File, sid *windows.SID, displayPath string) error {
+	path := tokenFileErrorPath(displayPath)
 	actual, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return ErrVerifyTokenFileACL(path, 0, 0, fmt.Errorf("read token file ACL: %w", err))
