@@ -99,6 +99,9 @@ func runSystemCheckWithAdapters(t *testing.T, pingStatus map[string]int, args ..
 			if !ok {
 				status = http.StatusOK
 			}
+			if status == 0 {
+				return nil, fmt.Errorf("dial tcp: connect: connection refused")
+			}
 			return httpmock.NewStringResponse(status, `{}`), nil
 		})
 
@@ -161,4 +164,37 @@ func TestSystemCheckAdaptersReportsEveryAdapterBeforeFailing(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, ErrAdapterChecksFailedCode, errors.GetCode(err))
 	assert.Contains(t, err.Error(), "Failed checks: 2.")
+}
+
+func TestSystemCheckAdaptersWithOperatorReportsOperatorErrorFirst(t *testing.T) {
+	output, err := runSystemCheckWithAdapters(t,
+		map[string]int{"meshery-istio:10000": http.StatusInternalServerError},
+		"--adapters", "--operator")
+
+	// The adapter failure is still reported before the operator check runs...
+	assert.Contains(t, output, "!! Meshery Adapter for meshery-istio:10000 is running but not reachable")
+	// ...and the operator error is the one returned.
+	assert.Error(t, err)
+	assert.Equal(t, ErrOperatorUnsupportedPlatformCode, errors.GetCode(err))
+}
+
+func TestSystemCheckAdapterFlagsFailWhenAdapterConnectionFails(t *testing.T) {
+	const adapter = "meshery-istio:10000"
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"--adapter", []string{"--adapter", "meshery-istio"}},
+		{"--adapters", []string{"--adapters"}},
+		{"--components", []string{"--components"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output, err := runSystemCheckWithAdapters(t, map[string]int{adapter: 0}, tt.args...)
+
+			assert.Contains(t, output, "!! failed to connect to Meshery Adapter for "+adapter)
+			assert.Error(t, err)
+			assert.Equal(t, ErrAdapterChecksFailedCode, errors.GetCode(err))
+		})
+	}
 }
