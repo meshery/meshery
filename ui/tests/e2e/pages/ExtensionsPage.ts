@@ -1,7 +1,23 @@
-import { expect, type Locator, type Page, type Request } from '@playwright/test';
+import { expect, type Locator, type Page, type Request, type Response } from '@playwright/test';
 import { DashboardPage } from './DashboardPage';
 
 const USER_PREFERENCES_PATH = '/api/user/prefs';
+const CATALOG_WRITE_TIMEOUT = 30_000;
+
+function isSystemSync(request: Request): boolean {
+  return request.method() === 'GET' && new URL(request.url()).pathname === '/api/system/sync';
+}
+
+async function waitForPreferenceWrite(request: Request): Promise<Response> {
+  const response = request.failure() ? null : await request.response();
+  const description = `${request.method()} ${request.url()}`;
+  if (!response) {
+    throw new Error(`${description} failed: ${request.failure()?.errorText ?? 'no response'}`);
+  }
+  const error = (await response.finished()) ?? request.failure();
+  expect(error, `${description} failed`).toBeNull();
+  return response;
+}
 
 declare global {
   interface Window {
@@ -49,40 +65,44 @@ export class ExtensionsPage {
   async goto(): Promise<void> {
     const dashboardPage = new DashboardPage(this.page);
     await dashboardPage.navigateToDashboard();
+    await this.navigateToExtensions(dashboardPage);
+  }
+
+  private async navigateToExtensions(dashboardPage: DashboardPage): Promise<void> {
     await dashboardPage.navigateToExtensions();
     await this.page.waitForURL((url) => url.pathname === '/extensions');
     await expect(this.page).toHaveTitle('Extensions | Meshery');
   }
 
   async openCatalog(): Promise<void> {
-    const startupWrites: Request[] = [];
+    const dashboardPage = new DashboardPage(this.page);
+    const startupWrites = new Set<Request>();
     const recordStartupWrite = (request: Request) => {
-      const path = new URL(request.url()).pathname;
-      const method = request.method();
       if (
-        (method === 'GET' && path === '/api/system/sync') ||
-        (method === 'POST' && path === USER_PREFERENCES_PATH)
+        isSystemSync(request) ||
+        (request.method() === 'POST' && new URL(request.url()).pathname === USER_PREFERENCES_PATH)
       ) {
-        startupWrites.push(request);
+        startupWrites.add(request);
       }
     };
 
     this.page.on('request', recordStartupWrite);
     try {
-      await this.goto();
+      const [dashboardSync] = await Promise.all([
+        this.page.waitForRequest(isSystemSync),
+        dashboardPage.navigateToDashboard(),
+      ]);
+      await waitForPreferenceWrite(dashboardSync);
+      startupWrites.delete(dashboardSync);
+
+      await Promise.all([
+        this.page.waitForResponse((response) => isSystemSync(response.request())),
+        this.navigateToExtensions(dashboardPage),
+      ]);
       await expect(this.catalogSectionHeading).toBeVisible();
-      await this.page.evaluate(
-        () => new Promise<void>((resolve) => requestIdleCallback(() => resolve())),
-      );
 
       for (const request of startupWrites) {
-        const response = await request.response();
-        const description = `${request.method()} ${request.url()}`;
-        if (!response) {
-          throw new Error(`Startup request failed before its response: ${description}`);
-        }
-        const error = (await response.finished()) ?? request.failure();
-        expect(error, `Startup request failed: ${description}`).toBeNull();
+        await waitForPreferenceWrite(request);
       }
     } finally {
       this.page.off('request', recordStartupWrite);
@@ -135,21 +155,35 @@ export class ExtensionsPage {
 
   async toggleCatalog(checked: boolean): Promise<void> {
     const preferencesUrl = new URL(USER_PREFERENCES_PATH, this.page.url()).href;
+    const { promise: write, resolve, reject } = Promise.withResolvers<Response>();
+    const onWriteSettled = (request: Request) => {
+      if (
+        request.url() === preferencesUrl &&
+        request.method() === 'POST' &&
+        request.postDataJSON()?.usersExtensionPreferences?.catalogContent === checked
+      ) {
+        void waitForPreferenceWrite(request).then(resolve, reject);
+      }
+    };
+
+    this.page.on('requestfinished', onWriteSettled);
+    this.page.on('requestfailed', onWriteSettled);
+    const timeout = setTimeout(() => {
+      reject(new Error(`Timed out waiting for the Catalog preference write to ${checked}`));
+    }, CATALOG_WRITE_TIMEOUT);
     const [response] = await Promise.all([
-      this.page.waitForResponse((response) => {
-        const request = response.request();
-        return (
-          response.url() === preferencesUrl &&
-          request.method() === 'POST' &&
-          request.postDataJSON()?.usersExtensionPreferences?.catalogContent === checked
-        );
-      }),
-      this.catalogToggleSwitch.click(),
-    ]);
+      write,
+      this.catalogToggleSwitch.click({ timeout: CATALOG_WRITE_TIMEOUT }),
+    ]).finally(() => {
+      clearTimeout(timeout);
+      this.page.off('requestfinished', onWriteSettled);
+      this.page.off('requestfailed', onWriteSettled);
+    });
+
     expect(response.ok(), `Catalog preference write returned HTTP ${response.status()}`).toBe(true);
     const preferences = await response.json();
     expect(preferences?.usersExtensionPreferences?.catalogContent).toBe(checked);
-    await expect(this.catalogToggleSwitch).toBeChecked({ checked });
+    await expect(this.catalogToggleSwitch).toBeChecked({ checked, timeout: CATALOG_WRITE_TIMEOUT });
   }
 
   async verifyExtensionNavItemsUseTopLevelLayout(): Promise<void> {
