@@ -54,6 +54,25 @@ func LocalProviderUser() *User {
 	}
 }
 
+// guestUserEmail is a placeholder: the User schema rejects an empty email when
+// the user is encoded. The invalid top-level domain is reserved (RFC 2606), so
+// it can never be a real mailbox.
+const guestUserEmail = "guest@meshery.invalid"
+
+// GuestUser returns the user a guest session stands for. It has an id, a
+// display name, the placeholder email above, and an empty avatar URL as the
+// local provider's user does. A guest has no account, so there is no
+// organisation or role to report.
+func GuestUser(id uuid.UUID) *User {
+	avatarURL := ""
+	return &User{
+		ID:        id,
+		FirstName: "Guest",
+		Email:     types.Email(guestUserEmail),
+		AvatarUrl: &avatarURL,
+	}
+}
+
 // LocalProviderOwnsContent reports whether the built-in provider's single user
 // is the owner of a content resource (design, filter) with the given
 // visibility. Published content is the seeded, community-authored catalog that
