@@ -223,6 +223,13 @@ mesheryctl system check --operator
 			}
 		}
 		adapterFailures := failure
+		if adapterFailures > 0 && !systemCheckFlags.OperatorsFlag {
+			// No operator check was requested, so nothing below can add a more
+			// specific error. Report the adapter failure before the context lookup
+			// can mask it.
+			cmd.SilenceUsage = true
+			return ErrAdapterChecksFailed(adapterFailures)
+		}
 
 		currContext, err := hc.mctlCfg.GetCurrentContext()
 		if err != nil {
@@ -240,6 +247,9 @@ mesheryctl system check --operator
 		}
 
 		skipFullCheck := systemCheckFlags.OperatorsFlag || systemCheckFlags.AdaptersFlag || systemCheckFlags.Adapter != "" || systemCheckFlags.ComponentsFlag
+		// With adapter failures this is reached only when --operator was also
+		// requested and its checks passed. An operator or platform error is
+		// returned above instead, so it wins over the adapter failure.
 		if skipFullCheck {
 			if adapterFailures > 0 {
 				// The checks above already explain what failed.
