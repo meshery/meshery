@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1364,10 +1365,11 @@ func (l *DefaultLocalProvider) RemotePatternFile(_ *http.Request, resourceURL, p
 			path = strings.Join(parsedPath[4:], "/")
 		}
 
-		pfs, err := githubRepoPatternScan(owner, repo, path, branch)
+		pfs, skipped, err := githubRepoPatternScan(owner, repo, path, branch)
 		if err != nil {
 			return nil, err
 		}
+		logSkippedScanFiles(l.Log, "pattern", skipped)
 
 		if save {
 			return l.MesheryPatternPersister.SaveMesheryPatterns(pfs)
@@ -1480,10 +1482,11 @@ func (l *DefaultLocalProvider) RemoteFilterFile(_ *http.Request, resourceURL, pa
 		if path == "" && len(parsedPath) > 4 {
 			path = strings.Join(parsedPath[4:], "/")
 		}
-		ffs, err := githubRepoFilterScan(owner, repo, path, branch)
+		ffs, skipped, err := githubRepoFilterScan(owner, repo, path, branch)
 		if err != nil {
 			return nil, err
 		}
+		logSkippedScanFiles(l.Log, "filter", skipped)
 
 		if save {
 			return l.MesheryFilterPersister.SaveMesheryFilters(ffs)
@@ -2333,54 +2336,134 @@ func (l *DefaultLocalProvider) SaveOrganization(_ string, organization *organiza
 	return l.OrganizationPersister.SaveOrganization(organization)
 }
 
+// skippedScanFile records a YAML file a GitHub pattern or filter scan
+// rejected. The recursive clone walk logs and skips a failing non-root
+// file instead of failing the scan, so without this record the skipped
+// path would appear only in server stdout and the caller could not report
+// which files were left out.
+type skippedScanFile struct {
+	Path string
+	Err  error
+}
+
+func (s skippedScanFile) String() string {
+	return fmt.Sprintf("%s: %v", s.Path, s.Err)
+}
+
+// logSkippedScanFiles reports every file a scan skipped, one warning per
+// file, so an import that silently dropped a malformed YAML is visible
+// with the path and the reason it was rejected.
+func logSkippedScanFiles(log logger.Handler, kind string, skipped []skippedScanFile) {
+	if log == nil {
+		return
+	}
+	for _, file := range skipped {
+		log.Warn(fmt.Errorf("skipped %s file %s", kind, file))
+	}
+}
+
+func sortSkippedScanFiles(skipped []skippedScanFile) {
+	sort.Slice(skipped, func(i, j int) bool { return skipped[i].Path < skipped[j].Path })
+}
+
+// patternScanInterceptor collects the patterns a GitHub scan walks over.
+// A YAML file GetPatternName rejects is recorded in skipped and its error
+// returned, which is what lets the walk skip a non-root file while still
+// failing the scan when the root file itself is rejected.
+func patternScanInterceptor(owner, repo, branch string, mu *sync.Mutex, result *[]MesheryPattern, skipped *[]skippedScanFile) func(walker.File) error {
+	return func(f walker.File) error {
+		ext := filepath.Ext(f.Name)
+		if ext == ".yml" || ext == ".yaml" {
+			name, err := GetPatternName(f.Content)
+			if err != nil {
+				mu.Lock()
+				*skipped = append(*skipped, skippedScanFile{Path: f.Path, Err: err})
+				mu.Unlock()
+				return err
+			}
+
+			pf := MesheryPattern{
+				Name:        name,
+				PatternFile: f.Content,
+				Location: map[string]interface{}{
+					"type":   "github",
+					"host":   fmt.Sprintf("github.com/%s/%s", owner, repo),
+					"path":   f.Path,
+					"branch": branch,
+				},
+			}
+
+			mu.Lock()
+			*result = append(*result, pf)
+			mu.Unlock()
+		}
+
+		return nil
+	}
+}
+
+// filterScanInterceptor is patternScanInterceptor for filters.
+func filterScanInterceptor(owner, repo, branch string, mu *sync.Mutex, result *[]MesheryFilter, skipped *[]skippedScanFile) func(walker.File) error {
+	return func(f walker.File) error {
+		ext := filepath.Ext(f.Name)
+		if ext == ".yml" || ext == ".yaml" {
+			name, err := GetFilterName(f.Content)
+			if err != nil {
+				mu.Lock()
+				*skipped = append(*skipped, skippedScanFile{Path: f.Path, Err: err})
+				mu.Unlock()
+				return err
+			}
+
+			ff := MesheryFilter{
+				Name:       name,
+				FilterFile: []byte(f.Content),
+				Location: map[string]interface{}{
+					"type":   "github",
+					"host":   fmt.Sprintf("github.com/%s/%s", owner, repo),
+					"path":   f.Path,
+					"branch": branch,
+				},
+			}
+
+			mu.Lock()
+			*result = append(*result, ff)
+			mu.Unlock()
+		}
+
+		return nil
+	}
+}
+
 // githubRepoPatternScan & githubRepoFilterScan takes in github repo owner, repo name, path from where the file/files are needed
 // to be imported
 //
 // If the path name is like dir1/dir2 then only the given path will be scanned for the file
 // but if the path name is like dir1/dir2/** then it will recursively scan all of the directories
 // inside the path. If path is empty then only the root is scanned for patterns/ filters
+//
+// Both also return the YAML files the walk skipped, so the caller can
+// report them; a rejected root file still fails the scan with an error.
 func githubRepoPatternScan(
 	owner,
 	repo,
 	path,
 	branch string,
-) ([]MesheryPattern, error) {
+) ([]MesheryPattern, []skippedScanFile, error) {
 	var mu sync.Mutex
 	ghWalker := walker.NewGit()
 	result := make([]MesheryPattern, 0)
+	skipped := make([]skippedScanFile, 0)
 	err := ghWalker.Owner(owner).
 		Repo(repo).
 		Branch(branch).
 		Root(path).
 		Timeout(remoteFileFetchTimeout).
 		MaxFileSize(maxRemoteFileSize).
-		RegisterFileInterceptor(func(f walker.File) error {
-			ext := filepath.Ext(f.Name)
-			if ext == ".yml" || ext == ".yaml" {
-				name, err := GetPatternName(string(f.Content))
-				if err != nil {
-					return err
-				}
-
-				pf := MesheryPattern{
-					Name:        name,
-					PatternFile: f.Content,
-					Location: map[string]interface{}{
-						"type":   "github",
-						"host":   fmt.Sprintf("github.com/%s/%s", owner, repo),
-						"path":   f.Path,
-						"branch": branch,
-					},
-				}
-
-				mu.Lock()
-				result = append(result, pf)
-				mu.Unlock()
-			}
-
-			return nil
-		}).Walk()
-	return result, err
+		RegisterFileInterceptor(patternScanInterceptor(owner, repo, branch, &mu, &result, &skipped)).
+		Walk()
+	sortSkippedScanFiles(skipped)
+	return result, skipped, err
 }
 
 func githubRepoFilterScan(
@@ -2388,10 +2471,11 @@ func githubRepoFilterScan(
 	repo,
 	path,
 	branch string,
-) ([]MesheryFilter, error) {
+) ([]MesheryFilter, []skippedScanFile, error) {
 	var mu sync.Mutex
 	ghWalker := walker.NewGit()
 	result := make([]MesheryFilter, 0)
+	skipped := make([]skippedScanFile, 0)
 
 	err := ghWalker.
 		Owner(owner).
@@ -2400,35 +2484,11 @@ func githubRepoFilterScan(
 		Root(path).
 		Timeout(remoteFileFetchTimeout).
 		MaxFileSize(maxRemoteFileSize).
-		RegisterFileInterceptor(func(f walker.File) error {
-			ext := filepath.Ext(f.Name)
-			if ext == ".yml" || ext == ".yaml" {
-				name, err := GetFilterName(string(f.Content))
-				if err != nil {
-					return err
-				}
-
-				ff := MesheryFilter{
-					Name:       name,
-					FilterFile: []byte(f.Content),
-					Location: map[string]interface{}{
-						"type":   "github",
-						"host":   fmt.Sprintf("github.com/%s/%s", owner, repo),
-						"path":   f.Path,
-						"branch": branch,
-					},
-				}
-
-				mu.Lock()
-				result = append(result, ff)
-				mu.Unlock()
-			}
-
-			return nil
-		}).
+		RegisterFileInterceptor(filterScanInterceptor(owner, repo, branch, &mu, &result, &skipped)).
 		Walk()
 
-	return result, err
+	sortSkippedScanFiles(skipped)
+	return result, skipped, err
 }
 
 func genericHTTPPatternFile(fileURL string, _ logger.Handler) ([]MesheryPattern, error) {
