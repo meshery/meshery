@@ -1,6 +1,7 @@
 package kubernetes
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"sync"
@@ -103,17 +104,32 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 			m.beforeFastPathLock()
 		}
 		m.setupLock.Lock()
-		if k8sContextCredentialsEqual(m.K8sContext, newCtx) {
+		if !k8sContextCredentialsEqual(m.K8sContext, newCtx) {
+			// credentials changed between snapshot and lock: stale, fall through to full refresh
+			m.setupLock.Unlock()
+		} else if m.K8sContext.KubernetesServerID != nil {
+			// already filled in
+			m.setupLock.Unlock()
+			return false, nil
+		} else {
+			// Fast path: sync server ID only
 			defer m.setupLock.Unlock()
-			if m.K8sContext.KubernetesServerID != nil {
-				return false, nil // already filled in
-			}
 			prev := m.K8sContext
 			m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID
 			m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
+			// Update lastKnownServerID when we learn a non-nil ID
+			if newCtx.KubernetesServerID != nil {
+				if m.lastKnownServerID == nil {
+					// Learning the first ID: do not stop MeshSync
+					m.lastKnownServerID = newCtx.KubernetesServerID
+				} else if *m.lastKnownServerID != *newCtx.KubernetesServerID {
+					// Server ID changed: stop the MeshSync data handler bound to the old cluster
+					m.stopMeshSyncHandler(context.Background(), m.K8sContext.ID)
+					m.lastKnownServerID = newCtx.KubernetesServerID
+				}
+			}
 			return true, nil
 		}
-		m.setupLock.Unlock() // credentials changed: full refresh
 	}
 	handler, err := GenerateClientSetAction(&newCtx, eventBuilder, log)
 	if err != nil {
@@ -124,12 +140,37 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 	// iteration), so a refresh racing a setup cannot hand the goroutine a
 	// half-replaced context.
 	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+	prev := m.K8sContext
 	// Release the claim on cluster keys the refreshed context no longer reaches.
-	m.OperatorTracker.ReleaseOperatorClaimOnRefresh(m.K8sContext, newCtx)
+	m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, newCtx)
+	// Stop the MeshSync data handler if the connection moves to a different cluster
+	if prev.Server != newCtx.Server {
+		// Server URL changed: definitely a different cluster
+		m.stopMeshSyncHandler(context.Background(), m.K8sContext.ID)
+		if newCtx.KubernetesServerID != nil {
+			m.lastKnownServerID = newCtx.KubernetesServerID
+		}
+	} else if newCtx.KubernetesServerID != nil && m.lastKnownServerID != nil && *newCtx.KubernetesServerID != *m.lastKnownServerID {
+		// Same URL but different server ID: stop MeshSync
+		m.stopMeshSyncHandler(context.Background(), m.K8sContext.ID)
+		m.lastKnownServerID = newCtx.KubernetesServerID
+	} else if newCtx.KubernetesServerID != nil && m.lastKnownServerID == nil {
+		// Learning the first ID: do not stop MeshSync
+		m.lastKnownServerID = newCtx.KubernetesServerID
+	}
 	m.K8sContext = newCtx
 	m.clientset = handler
-	m.setupLock.Unlock()
 	return true, nil
+}
+
+// stopMeshSyncHandler stops the MeshSync data handler, using the test hook if set.
+func (m *MachineCtx) stopMeshSyncHandler(ctx context.Context, connectionID string) {
+	if m.stopMeshSyncFn != nil {
+		m.stopMeshSyncFn(ctx, connectionID)
+	} else if m.MesheryCtrlsHelper != nil {
+		m.MesheryCtrlsHelper.RemoveMeshSyncDataHandler(ctx, connectionID)
+	}
 }
 
 // k8sContextCredentialsEqual reports whether two contexts carry the same

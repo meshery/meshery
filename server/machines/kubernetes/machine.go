@@ -140,6 +140,8 @@ type MachineCtx struct {
 	detachFromClusterFn func(context.Context, models.K8sContext)
 	detachWG            sync.WaitGroup
 	beforeFastPathLock  func()
+	stopMeshSyncFn      func(context.Context, string) // hook to record MeshSync handler stops in tests
+	lastKnownServerID   *core.Uuid                   // last non-nil server ID, survives a refresh that drops it
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
