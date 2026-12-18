@@ -117,6 +117,172 @@ func TestEdgeNetworkServiceToPodProtocolMutator(t *testing.T) {
 	}
 }
 
+func TestUnprefixedConfigurationMutatedRefUpdatesAndRemovesInConfiguration(t *testing.T) {
+	svc := newTestComponent("svc", "Service")
+	svc.Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{
+			"selector": map[string]interface{}{"app": "web"},
+		},
+	}
+	pod := newTestComponent("pod", "Pod")
+	pod.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"labels": map[string]interface{}{"app": "web"}},
+		"spec":     map[string]interface{}{},
+	}
+
+	mutatorRef := relationship.MutatorRef{{"configuration", "spec", "selector"}}
+	mutatedRef := relationship.MutatedRef{{"metadata", "labels"}}
+	status := relationship.RelationshipDefinitionStatus(StatusApproved)
+	selectors := relationship.SelectorSet{{
+		Allow: relationship.Selector{
+			From: []relationship.SelectorItem{{
+				ID:   &svc.ID,
+				Kind: strPtr("Service"),
+				RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+					MutatorRef: &mutatorRef,
+				},
+			}},
+			To: []relationship.SelectorItem{{
+				ID:   &pod.ID,
+				Kind: strPtr("Pod"),
+				RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+					MutatedRef: &mutatedRef,
+				},
+			}},
+		},
+	}}
+	rel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.Edge,
+		RelationshipType: "non-binding",
+		SubType:          "network",
+		Status:           &status,
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors:        &selectors,
+	}
+
+	design := &pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{svc, pod},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+	svc.Configuration["spec"].(map[string]interface{})["selector"] = map[string]interface{}{"app": "api"}
+
+	actions := (&EdgeNonBindingPolicy{}).SideEffects(rel, design)
+	if len(actions) != 1 || actions[0].Op != UpdateComponentConfigurationOp {
+		t.Fatalf("want 1 %q action, got %+v", UpdateComponentConfigurationOp, actions)
+	}
+	applied, errs := applyActionsToDesign(design, actions)
+	if len(errs) != 0 {
+		t.Fatalf("applying actions reported errors: %v", errs)
+	}
+	podApplied := componentByID(applied, pod.ID)
+	if got := objectGetNested(podApplied.Configuration, []string{"metadata", "labels"}, nil); !deepEqual(got, map[string]interface{}{"app": "api"}) {
+		t.Errorf("pod configuration metadata.labels = %#v, want %v", got, map[string]interface{}{"app": "api"})
+	}
+	if stray, ok := podApplied.Metadata.AdditionalProperties["labels"]; ok {
+		t.Errorf("stray envelope metadata.labels = %#v, want absent", stray)
+	}
+	if extra := (&EdgeNonBindingPolicy{}).SideEffects(rel, applied); len(extra) != 0 {
+		t.Errorf("expected fixed point after mutation, got %+v", extra)
+	}
+
+	deleted := deepCopyDesign(applied)
+	setRelStatus(deleted.Relationships[0], StatusDeleted)
+	cleanup := (&EdgeNonBindingPolicy{}).SideEffects(deleted.Relationships[0], deleted)
+	if len(cleanup) != 1 || cleanup[0].Op != RemoveComponentConfigurationOp {
+		t.Fatalf("want 1 %q cleanup action, got %+v", RemoveComponentConfigurationOp, cleanup)
+	}
+	cleaned, errs := applyActionsToDesign(deleted, cleanup)
+	if len(errs) != 0 {
+		t.Fatalf("applying cleanup reported errors: %v", errs)
+	}
+	podCleaned := componentByID(cleaned, pod.ID)
+	if got := objectGetNested(podCleaned.Configuration, []string{"metadata", "labels"}, nil); got != nil {
+		t.Errorf("pod configuration metadata.labels after cleanup = %#v, want nil", got)
+	}
+	if stray, ok := podCleaned.Metadata.AdditionalProperties["labels"]; ok {
+		t.Errorf("stray envelope metadata.labels after cleanup = %#v, want absent", stray)
+	}
+}
+
+func TestUnprefixedConfigurationWildcardMutatedRefUpdatesAllArrayEntries(t *testing.T) {
+	source := newTestComponent("source", "ConfigMap")
+	source.Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{"protocol": "UDP"},
+	}
+	pod := newTestComponent("pod", "Pod")
+	pod.Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{
+			"containers": []interface{}{
+				map[string]interface{}{
+					"name":  "c0",
+					"ports": []interface{}{map[string]interface{}{"protocol": "TCP"}},
+				},
+				map[string]interface{}{
+					"name":  "c1",
+					"ports": []interface{}{map[string]interface{}{"protocol": "TCP"}},
+				},
+			},
+		},
+	}
+
+	mutatorRef := relationship.MutatorRef{{"configuration", "spec", "protocol"}}
+	mutatedRef := relationship.MutatedRef{{"spec", "containers", "_", "ports", "_", "protocol"}}
+	status := relationship.RelationshipDefinitionStatus(StatusApproved)
+	selectors := relationship.SelectorSet{{
+		Allow: relationship.Selector{
+			From: []relationship.SelectorItem{{
+				ID:   &source.ID,
+				Kind: strPtr("ConfigMap"),
+				RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+					MutatorRef: &mutatorRef,
+				},
+			}},
+			To: []relationship.SelectorItem{{
+				ID:   &pod.ID,
+				Kind: strPtr("Pod"),
+				RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+					MutatedRef: &mutatedRef,
+				},
+			}},
+		},
+	}}
+	rel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.Edge,
+		RelationshipType: "non-binding",
+		SubType:          "network",
+		Status:           &status,
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors:        &selectors,
+	}
+	design := &pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{source, pod},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	actions := patchMutatorsAction(rel, design)
+	if len(actions) != 2 {
+		t.Fatalf("want 2 actions for both configured array entries, got %d: %+v", len(actions), actions)
+	}
+	applied, errs := applyActionsToDesign(design, actions)
+	if len(errs) != 0 {
+		t.Fatalf("applying actions reported errors: %v", errs)
+	}
+	podApplied := componentByID(applied, pod.ID)
+	containers := objectGetNested(podApplied.Configuration, []string{"spec", "containers"}, nil).([]interface{})
+	for i, rawContainer := range containers {
+		container := rawContainer.(map[string]interface{})
+		ports := container["ports"].([]interface{})
+		if got := ports[0].(map[string]interface{})["protocol"]; got != "UDP" {
+			t.Errorf("container %d protocol = %v, want UDP", i, got)
+		}
+	}
+	if extra := patchMutatorsAction(rel, applied); len(extra) != 0 {
+		t.Errorf("expected fixed point after mutation, got %+v", extra)
+	}
+}
+
 func findComponentByKind(design *pattern.PatternFile, kind string) *component.ComponentDefinition {
 	for _, comp := range design.Components {
 		if comp != nil && comp.Component.Kind == kind {

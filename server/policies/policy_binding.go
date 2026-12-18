@@ -143,7 +143,7 @@ func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *co
 						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, matchComp, design) {
 							continue
 						}
-						actions = append(actions, cleanupActionForPath(otherComp.ID.String(), mutatedPath, otherComp))
+						actions = append(actions, cleanupActionForPath(otherComp.ID.String(), mutatedPath, otherComp, design))
 						continue
 					}
 					mutatorValue := selectMutatorValue(resolvedMutatorPaths, j, len(resolvedMutatedPaths), matchComp, design)
@@ -153,7 +153,7 @@ func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *co
 					if deepEqual(mutatorValue, oldValue) {
 						continue
 					}
-					actions = append(actions, newComponentUpdateAction(getComponentUpdateOp(mutatedPath), otherComp.ID.String(), mutatedPath, mutatorValue))
+					actions = append(actions, newComponentUpdateAction(getComponentUpdateOp(mutatedPath, otherComp, design), otherComp.ID.String(), mutatedPath, mutatorValue))
 				}
 			}
 		}
@@ -571,14 +571,48 @@ func (c componentMapCache) get(comp *component.ComponentDefinition) map[string]i
 	return m
 }
 
-// resolveComponentPath resolves "_" wildcards in path against comp. The
-// generic map is only built when the path actually contains a wildcard;
-// otherwise resolvePath would return the path unchanged without reading it.
-func resolveComponentPath(path []string, comp *component.ComponentDefinition, maps componentMapCache) []string {
+// cachedComponentConfiguration returns the effective configuration for comp,
+// using the per-pass map cache for aliased parents.
+func cachedComponentConfiguration(comp *component.ComponentDefinition, design *pattern.PatternFile, maps componentMapCache) interface{} {
+	if parent, refPath := resolveComponentAlias(comp.ID.String(), design); parent != nil {
+		return objectGetNested(maps.get(parent), refPath, nil)
+	}
+	return comp.Configuration
+}
+
+// resolveComponentPath resolves "_" wildcards in path against comp's envelope
+// first and its effective configuration second. The generic map is only built
+// when the path actually contains a wildcard; otherwise resolvePath would
+// return the path unchanged without reading it.
+func resolveComponentPath(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile, maps componentMapCache) []string {
 	if !slices.Contains(path, "_") {
 		return path
 	}
-	return resolvePath(path, maps.get(comp))
+	if path[0] == "configuration" {
+		configMap := componentConfigMap(cachedComponentConfiguration(comp, design, maps))
+		paths := resolvePaths(path, map[string]interface{}{"configuration": configMap})
+		if len(paths) == 0 {
+			return path
+		}
+		return paths[len(paths)-1]
+	}
+	envelope := maps.get(comp)
+	configMap := componentConfigMap(cachedComponentConfiguration(comp, design, maps))
+	paths := resolvePathsWhere(path, func(prefix []string) interface{} {
+		if envelope != nil {
+			if arr, ok := objectGetNested(envelope, prefix, nil).([]interface{}); ok && len(arr) > 0 {
+				return arr
+			}
+		}
+		if configMap != nil {
+			return objectGetNested(configMap, prefix, nil)
+		}
+		return nil
+	})
+	if len(paths) == 0 {
+		return path
+	}
+	return paths[len(paths)-1]
 }
 
 // valueForComponentAtPath reads the value at path in comp. Lookups outside
@@ -589,18 +623,20 @@ func resolveComponentPath(path []string, comp *component.ComponentDefinition, ma
 // are unchanged, except that an aliased component's parent is also read from
 // the cache: getComponentConfiguration converts the parent on every call,
 // so without this the parent would be converted once per candidate pair. A
-// failed conversion still yields nil, as before.
+// failed conversion still yields nil, as before. Unprefixed paths fall back to
+// the effective configuration when the envelope has no value, matching
+// configurationForComponentAtPath.
 func valueForComponentAtPath(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile, maps componentMapCache) interface{} {
 	if len(path) == 0 {
 		return nil
 	}
 	if path[0] == "configuration" {
-		if parent, refPath := resolveComponentAlias(comp.ID.String(), design); parent != nil {
-			return objectGetNested(objectGetNested(maps.get(parent), refPath, nil), popFirst(path), nil)
-		}
-		return configurationForComponentAtPath(path, comp, design)
+		return objectGetNested(cachedComponentConfiguration(comp, design, maps), popFirst(path), nil)
 	}
-	return objectGetNested(maps.get(comp), path, nil)
+	if value := objectGetNested(maps.get(comp), path, nil); value != nil {
+		return value
+	}
+	return objectGetNested(cachedComponentConfiguration(comp, design, maps), path, nil)
 }
 
 // isValidBindingTyped checks if two components match via a binding selector's match field.
@@ -624,8 +660,8 @@ func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationshi
 	count := min(len(mutatorPaths), len(mutatedPaths))
 
 	for i := range count {
-		resolvedFrom := resolveComponentPath(mutatorPaths[i], mutatorComp, maps)
-		resolvedTo := resolveComponentPath(mutatedPaths[i], mutatedComp, maps)
+		resolvedFrom := resolveComponentPath(mutatorPaths[i], mutatorComp, design, maps)
+		resolvedTo := resolveComponentPath(mutatedPaths[i], mutatedComp, design, maps)
 		val1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
 		val2 := valueForComponentAtPath(resolvedTo, mutatedComp, design, maps)
 		if val1 != nil && val2 != nil && !deepEqual(val1, val2) {

@@ -163,9 +163,9 @@ func schemaDefaultAtPath(comp *component.ComponentDefinition, path []string) (in
 
 // cleanupActionForPath returns the reverse patch for a mutated field on delete:
 // the schema default when one is declared, otherwise a remove of the field.
-func cleanupActionForPath(mutatedID string, mutatedPath []string, mutatedComp *component.ComponentDefinition) PolicyAction {
+func cleanupActionForPath(mutatedID string, mutatedPath []string, mutatedComp *component.ComponentDefinition, design *pattern.PatternFile) PolicyAction {
 	if def, ok := schemaDefaultAtPath(mutatedComp, mutatedPath); ok {
-		return newComponentUpdateAction(getComponentUpdateOp(mutatedPath), mutatedID, mutatedPath, def)
+		return newComponentUpdateAction(getComponentUpdateOp(mutatedPath, mutatedComp, design), mutatedID, mutatedPath, def)
 	}
 	return newComponentRemoveAction(mutatedID, mutatedPath)
 }
@@ -247,7 +247,7 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, mutatorComp, design) {
 							continue
 						}
-						actions = append(actions, cleanupActionForPath(mutatedID, mutatedPath, mutatedComp))
+						actions = append(actions, cleanupActionForPath(mutatedID, mutatedPath, mutatedComp, design))
 						continue
 					}
 					mutatorValue := selectMutatorValue(resolvedMutatorPaths, j, len(resolvedMutatedPaths), mutatorComp, design)
@@ -257,7 +257,7 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 					if deepEqual(mutatorValue, oldValue) {
 						continue
 					}
-					actions = append(actions, newComponentUpdateAction(getComponentUpdateOp(mutatedPath), mutatedID, mutatedPath, mutatorValue))
+					actions = append(actions, newComponentUpdateAction(getComponentUpdateOp(mutatedPath, mutatedComp, design), mutatedID, mutatedPath, mutatorValue))
 				}
 			}
 		}
@@ -270,7 +270,8 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 
 // resolveComponentPaths resolves wildcards ("_") in a path against a component's effective data.
 // For paths starting with "configuration", it navigates the component's effective configuration
-// (resolving aliases against design). For other paths, it navigates the component map.
+// (resolving aliases against design). For other paths, it checks the component envelope first
+// and falls back to the effective configuration when no array is present there.
 func resolveComponentPaths(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile) [][]string {
 	if comp == nil || len(path) == 0 {
 		return [][]string{path}
@@ -279,25 +280,25 @@ func resolveComponentPaths(path []string, comp *component.ComponentDefinition, d
 		return [][]string{path}
 	}
 	if path[0] == "configuration" {
-		config := getComponentConfiguration(comp, design)
-		var configMap map[string]interface{}
-		if config != nil {
-			if m, ok := config.(map[string]interface{}); ok {
-				configMap = m
-			} else if m, err := toGenericMap(config); err == nil {
-				configMap = m
-			}
-		}
-		root := map[string]interface{}{
-			"configuration": configMap,
-		}
-		return resolvePaths(path, root)
+		configMap := componentConfigMap(getComponentConfiguration(comp, design))
+		return resolvePaths(path, map[string]interface{}{"configuration": configMap})
 	}
-	compMap, err := toGenericMap(comp)
-	if err != nil {
+	compMap, envelopeErr := toGenericMap(comp)
+	configMap := componentConfigMap(getComponentConfiguration(comp, design))
+	if envelopeErr != nil && configMap == nil {
 		return [][]string{path}
 	}
-	return resolvePaths(path, compMap)
+	return resolvePathsWhere(path, func(prefix []string) interface{} {
+		if envelopeErr == nil && compMap != nil {
+			if arr, ok := objectGetNested(compMap, prefix, nil).([]interface{}); ok && len(arr) > 0 {
+				return arr
+			}
+		}
+		if configMap != nil {
+			return objectGetNested(configMap, prefix, nil)
+		}
+		return nil
+	})
 }
 
 // matchesAnyMutatorValue checks whether val matches the value at any of the mutator paths,
