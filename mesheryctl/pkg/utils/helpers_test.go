@@ -1453,7 +1453,7 @@ func TestSetOverrideValuesRenderedByChart(t *testing.T) {
 		EnvVars: map[string]any{
 			"playground": true,
 			"debug":      "0",
-			"port":       9081,
+			"port":       8080,
 			"ratio":      "-1.5E3",
 			"event":      "mesheryLocal",
 			"note":       `say "hi"`,
@@ -1464,7 +1464,7 @@ func TestSetOverrideValuesRenderedByChart(t *testing.T) {
 		"DISABLE_OPERATOR": "true",
 		"PLAYGROUND":       "true",
 		"DEBUG":            "0",
-		"PORT":             "9081",
+		"PORT":             "8080",
 		"RATIO":            "-1.5E3",
 		"EVENT":            "mesheryLocal",
 		"NOTE":             `say "hi"`,

@@ -1,7 +1,8 @@
 {{- $listenerPort := 8080 -}}
 {{- with .Values.env -}}
   {{- if .PORT -}}
-    {{- $listenerPort = int .PORT -}}
+    {{- /* mesheryctl passes a number with quote marks of its own: read it without them. */}}
+    {{- $listenerPort = int (trimAll "\"" (toString .PORT)) -}}
   {{- end -}}
 {{- end -}}
 {{- if ne $listenerPort (int .Values.service.target_port) -}}
