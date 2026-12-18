@@ -27,7 +27,7 @@
     "relay": "relay-compiler",
     "prepare": "cd .. && { [ -e .git ] && husky ui/.husky || true; }",
     "postinstall": "patch-package",
-    "clean": "rm -rf .next,out",
+    "clean": "node -e \"const fs = require('fs'); for (const d of ['.next', 'out']) fs.rmSync(d, { recursive: true, force: true });\"",
     "audit:mui": "node scripts/audit-mui.js",
     "audit:hex": "node scripts/audit-hex.js",
     "audit:size": "node scripts/audit-size.js",
