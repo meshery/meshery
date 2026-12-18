@@ -492,8 +492,8 @@ func (h *Handler) VerifyAndConvertToDesign(
 			FileName: mesheryPattern.Name, // Use pattern name as filename, make sure extension is there
 		}
 
-		// This function requires a valid file extension in the filename to work.
-		design, sourceType, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log)
+		// Opening or downloading a legacy chart shouldn't wait for an import's optional renders.
+		design, sourceType, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log, helmDefaultsOnly)
 		if err != nil {
 			// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
 			// errors depending on which import-pipeline stage failed. Wrap
@@ -508,7 +508,7 @@ func (h *Handler) VerifyAndConvertToDesign(
 		}
 		mesheryPattern.PatternFile = string(bytPattern)
 		if sourceType == core.HelmChart {
-			// Saving this snapshot after discovery could undo an edit or recreate a deleted design.
+			// Saving this snapshot could undo an edit or recreate a deleted design.
 			return nil
 		}
 

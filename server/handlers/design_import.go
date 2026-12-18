@@ -184,12 +184,19 @@ func trackTime(logger logger.Handler, start time.Time, name string) {
 	}
 }
 
+type helmConversionMode uint8
+
+const (
+	helmDefaultsOnly helmConversionMode = iota
+	helmDiscoverDisabled
+)
+
 // ConvertFileToDesign returns the design file, the type of file that was identified during conversion, and any error
 func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler) (pattern.PatternFile, core.IaCFileTypes, error) {
-	return convertFileToDesign(context.Background(), fileToImport, registry, logger)
+	return convertFileToDesign(context.Background(), fileToImport, registry, logger, helmDiscoverDisabled)
 }
 
-func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler) (pattern.PatternFile, core.IaCFileTypes, error) {
+func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler, mode helmConversionMode) (pattern.PatternFile, core.IaCFileTypes, error) {
 
 	defer trackTime(logger, time.Now(), "ConvertFileToDesign")
 
@@ -250,8 +257,11 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 	trackTime(logger, now, "ConvertManifestToDesign")
 
 	ch, isChart := identifiedFile.ParsedFile.(*chart.Chart)
+	if isChart && ctx.Err() != nil {
+		return emptyDesign, "", context.Cause(ctx)
+	}
 	empty := errors.Is(err, pCore.ErrEmptyK8sManifest)
-	if isChart && (err == nil || empty) {
+	if isChart && mode == helmDiscoverDisabled && (err == nil || empty) {
 		now = time.Now()
 		disabled, discoveryErr := disabledHelmComponents(ctx, ch, manifest, registry)
 		trackTime(logger, now, "FindDisabledHelmResources")
@@ -403,7 +413,7 @@ func (h *Handler) DesignFileImportHandler(
 
 	fileToImport := variant.File
 
-	design, sourceFileType, err := convertFileToDesign(r.Context(), fileToImport, h.registryManager, h.log)
+	design, sourceFileType, err := convertFileToDesign(r.Context(), fileToImport, h.registryManager, h.log, helmDiscoverDisabled)
 
 	if err != nil {
 		// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped

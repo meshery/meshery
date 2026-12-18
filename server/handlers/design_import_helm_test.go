@@ -516,9 +516,11 @@ metadata: {name: worker}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	design, _, err = convertFileToDesign(ctx, file, rm, nil)
-	require.ErrorIs(t, err, context.Canceled)
-	assert.Empty(t, design.Components)
+	for _, mode := range []helmConversionMode{helmDefaultsOnly, helmDiscoverDisabled} {
+		design, _, err = convertFileToDesign(ctx, file, rm, nil, mode)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Empty(t, design.Components)
+	}
 }
 
 func TestDisabledHelmResourcesSearchBudget(t *testing.T) {
