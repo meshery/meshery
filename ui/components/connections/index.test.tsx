@@ -130,7 +130,9 @@ vi.mock('../../assets/icons/Meshsync', () => ({
 describe('connections index page', () => {
   beforeEach(() => {
     router.query = {};
+    router.pathname = '/connections';
     router.push.mockReset();
+    router.replace = mockReplace;
     router.replace.mockReset();
     router.isReady = true;
     connectionTableCallbackRefs.length = 0;
@@ -284,5 +286,44 @@ describe('connections index page', () => {
       JSON.stringify(Keys.WorkspaceManagementViewConnections),
     );
     expect(screen.queryByTestId('connection-table')).not.toBeInTheDocument();
+  });
+
+  it('opens the create wizard once on deep link even when router query and replace identity churn before replace settles', () => {
+    router.query = {
+      create: 'true',
+      kind: 'kubernetes',
+      tab: 'connections',
+    };
+
+    const { rerender } = render(<ConnectionManagementPageWithErrorBoundary />);
+
+    expect(mockOpenCreateConnection).toHaveBeenCalledTimes(1);
+    expect(mockOpenCreateConnection).toHaveBeenCalledWith({
+      kind: 'kubernetes',
+      skipKindSelection: true,
+    });
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith(
+      {
+        pathname: '/connections',
+        query: { tab: 'connections' },
+      },
+      undefined,
+      { shallow: true },
+    );
+
+    const nextReplace = vi.fn();
+    router.query = {
+      create: 'true',
+      kind: 'kubernetes',
+      tab: 'connections',
+    };
+    router.replace = nextReplace;
+
+    rerender(<ConnectionManagementPageWithErrorBoundary />);
+
+    expect(mockOpenCreateConnection).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(nextReplace).not.toHaveBeenCalled();
   });
 });

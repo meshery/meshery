@@ -34,7 +34,6 @@ func TestDeployDeploysTheExactNameDesignFromThePageTwo(t *testing.T) {
 	utils.TokenFlag = utils.GetToken(t)
 	base := testContext.BaseURL
 
-	httpmock.RegisterResponder("GET", base+"/api/pattern/types", httpmock.NewStringResponder(http.StatusOK, read("view.designTypes.response.golden")))
 	httpmock.RegisterResponder("GET", base+"/api/pattern?populate=pattern_file&search=nginx", httpmock.NewStringResponder(http.StatusOK, read("design.search.page0.response.golden")))
 	httpmock.RegisterResponder("GET", base+"/api/pattern?page=1&populate=pattern_file&search=nginx", httpmock.NewStringResponder(http.StatusOK, read("design.search.page1.response.golden")))
 

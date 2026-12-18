@@ -68,7 +68,6 @@ built-in `Local` provider (legacy alias `None`) needs no base URL.
 | `POLICY_EVAL_TIMEOUT` | `3m` | Maximum duration for a single relationship-policy evaluation. Uses Go duration syntax, such as `90s` or `5m`. A value that is not a valid Go duration (such as `300`, which has no unit), or one that is not positive, is ignored with a warning and the default is used. | `POLICY_EVAL_TIMEOUT=5m make server` |
 | `MESHERY_CSP` | unset (enforced) | Controls the `Content-Security-Policy` header Meshery Server sends with the UI. `report-only` sends `Content-Security-Policy-Report-Only` instead, so violations are reported in the browser console without blocking anything. `off` (also `false`, `0`, `disabled`) sends no header, for example when a reverse proxy sets its own. Any other value is logged once as unrecognized and the policy stays enforced. | `MESHERY_CSP=report-only make server` |
 | `MESHERY_CSP_POLICY` | unset (built-in policy) | Replaces the built-in `Content-Security-Policy` value verbatim. It must be a single line. The built-in policy allows same-origin scripts (plus `unsafe-eval` for provider extensions, Google Tag Manager and Analytics hosts, and path-scoped jsDelivr sources for the Getting Started embed), and adds the origin of the selected remote provider, or of every registered provider before one is chosen. Ignored when `MESHERY_CSP` is `off`; with `report-only` it is sent in the report-only header. | `MESHERY_CSP_POLICY="default-src 'self'; script-src 'self' 'unsafe-eval'"` |
-| `USE_GO_POLICY_ENGINE` | `false` | Uses the Go relationship-policy engine instead of the default Rego/OPA path. The local `make server` target sets this to `true`. | `USE_GO_POLICY_ENGINE=true make server` |
 
 ## Build and runtime metadata
 
@@ -99,7 +98,6 @@ Meshery Server reads these values from the hosting environment when they are pre
 ```bash
 PORT=9081 \
 DEBUG=true \
-USE_GO_POLICY_ENGINE=true \
 PROVIDER_BASE_URLS=http://localhost:9876 \
 ADAPTER_URLS='localhost:10000 localhost:10001' \
 make server-local

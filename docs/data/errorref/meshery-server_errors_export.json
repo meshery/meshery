@@ -966,15 +966,6 @@
         "probable_cause": "User details could not be fetched from provider\nYour provider may not be reachable\nNo user exists for the provided token",
         "suggested_remediation": "Make sure provider is reachable\nMake sure you are logged in\nMake sure you are using a valid token"
       },
-      "1108": {
-        "name": "ErrResolvingRelationshipCode",
-        "code": "1108",
-        "severity": "Alert",
-        "long_description": "",
-        "short_description": "could not resolve rego relationship",
-        "probable_cause": "The rego evaluation engine failed to resolve policies\nDesign-File/Application-File is in incorrect format\nThe policy query is invalid\nThe evaluation engine response is unexpected for the code written",
-        "suggested_remediation": "Make sure the design-file/application-file is a valid yaml\nMake sure you're providing correct rego query\nMake sure the server is evaluating the query correctly, add some logs"
-      },
       "1109": {
         "name": "ErrGetLatestVersionCode",
         "code": "1109",
@@ -3203,15 +3194,6 @@
         "probable_cause": "The provided file type is wrong",
         "suggested_remediation": "Verify the file type"
       },
-      "1367": {
-        "name": "ErrCreatingOPAInstanceCode",
-        "code": "1367",
-        "severity": "Alert",
-        "long_description": "",
-        "short_description": "Error creating OPA Instance.",
-        "probable_cause": "Unable to create OPA instance, policies will not be evaluated.",
-        "suggested_remediation": "Ensure relationships are registered"
-      },
       "1368": {
         "name": "ErrStatusCodeCode",
         "code": "1368",
@@ -3659,7 +3641,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Relationship policy evaluation timed out",
-        "probable_cause": "The design is large enough that the policy engine needs more than the configured timeout.\nOne of the Rego/Go policies under evaluation is in a slow path or infinite loop.",
+        "probable_cause": "The design is large enough that the policy engine needs more than the configured timeout.\nOne of the relationship policies under evaluation is in a slow path or infinite loop.",
         "suggested_remediation": "Increase the POLICY_EVAL_TIMEOUT setting (default 3m) if the design genuinely needs more time, or retry with a smaller design."
       },
       "1418": {
@@ -4635,8 +4617,17 @@
         "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
       },
       "1527": {
-        "name": "ErrStartingMetricsServerCode",
+        "name": "ErrMigrateMeshSyncIndexesCode",
         "code": "1527",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "meshery-server-1528": {
+        "name": "ErrStartingMetricsServerCode",
+        "code": "1528",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Error starting Prometheus metrics server",
