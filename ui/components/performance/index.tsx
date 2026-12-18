@@ -221,6 +221,8 @@ const MesheryPerformanceComponent_ = (props) => {
       loadGenerator: loadGeneratorState,
       additional_options: additionalOptionsState,
       endpoint: urlState,
+      endpoints: props.endpoints,
+      schedule: props.schedule,
       serviceMesh: meshNameState,
       concurrentRequest: +cState || 1,
       qps: +qpsState || 0,

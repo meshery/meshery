@@ -600,6 +600,8 @@ function PerformanceProfile() {
             profileName={profileForModal?.name}
             meshName={profileForModal?.serviceMesh}
             url={profileForModal?.endpoints?.[0]}
+            endpoints={profileForModal?.endpoints}
+            schedule={profileForModal?.schedule}
             qps={profileForModal?.qps}
             loadGenerator={profileForModal?.loadGenerators?.[0]}
             t={profileForModal?.duration}
