@@ -1804,6 +1804,10 @@ func executeSignupCmdIO(t *testing.T, stdin io.Reader, args ...string) (stdout, 
 	systemSignupVerifyFlags = cmdSystemSignupVerifyFlags{}
 	systemSignupResendFlags = cmdSystemSignupResendFlags{}
 	logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+	// Capture error logs too, so a test can tell an error that was logged
+	// from one that was only returned.
+	utils.Log.UpdateErrorLogOutput(logBuf)
+	t.Cleanup(func() { utils.Log.UpdateErrorLogOutput(os.Stderr) })
 	utils.IsInteractiveTerminal = func() bool { return false }
 	SystemCmd.SilenceUsage = true
 	SystemCmd.SilenceErrors = true
@@ -1830,6 +1834,29 @@ func executeSignupCmd(t *testing.T, args ...string) error {
 	t.Helper()
 	_, _, _, err := executeSignupCmdIO(t, nil, args...)
 	return err
+}
+
+// A failing sign-up returns its error for the root command to print once,
+// and does not log it as well.
+func TestSignupErrorsAreNotLogged(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		code string
+	}{
+		{name: "no terminal", code: ErrSignupTerminalRequiredCode},
+		{name: "two password sources", args: []string{"start", "-p", "Meshery", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", "pw.txt", "--password-stdin"}, code: ErrSignupInvalidInputCode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, logs, err := executeSignupCmdIO(t, nil, tc.args...)
+			if meshkitErrors.GetCode(err) != tc.code {
+				t.Fatalf("err = %v, want code %s", err, tc.code)
+			}
+			if short := meshkitErrors.GetSDescription(err); strings.Contains(logs, short) {
+				t.Errorf("the error was logged before being returned:\n%s", logs)
+			}
+		})
+	}
 }
 
 func TestSignupCmdRejectsInvalidEmailFlag(t *testing.T) {
