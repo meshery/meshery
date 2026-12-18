@@ -660,6 +660,68 @@ func TestChainKeepsDeclaredPositionsPastIgnoredComponents(t *testing.T) {
 	}
 }
 
+func TestDryRunChecksDependencies(t *testing.T) {
+	for _, tt := range []struct {
+		name, dependency  string
+		isDelete, wantErr bool
+	}{
+		{"deploy needs the worker", "worker", false, true},
+		{"undeploy leaves the worker alone", "worker", true, false},
+		{"unknown dependency on deploy", "ghost", false, true},
+		{"unknown dependency on undeploy", "ghost", true, true},
+		{"cycle", "api", false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			prov := &stubInfoProvider{isDelete: tt.isDelete}
+			worker := chainComponent("worker")
+			worker["status"] = "ignored"
+			data := &Data{
+				Pattern:                       decodeDesign(t, chainComponent("api", tt.dependency), worker),
+				DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+			}
+			CreateChain().Add(Format()).Add(FillerFor(prov, true)).
+				Add(Validator(prov, act, false)).Add(DryRun(prov, act)).Process(data)
+			if tt.wantErr {
+				if act.terminated == nil || len(act.dryRun) != 0 {
+					t.Fatalf("dry run reached %v with error %v, want planning to fail", act.dryRun, act.terminated)
+				}
+				return
+			}
+			if act.terminated != nil || !reflect.DeepEqual(act.dryRun, []string{"api"}) {
+				t.Fatalf("dry run reached %v with error %v, want only api", act.dryRun, act.terminated)
+			}
+		})
+	}
+}
+
+func TestUndeployReadsIgnoredDeclaration(t *testing.T) {
+	log, err := logger.New("chain-test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := &stubInfoProvider{isDelete: true}
+	act := newChainActionProvider(t)
+	worker, api := chainComponent("worker"), chainComponent("api")
+	worker["status"] = "ignored"
+	worker["configuration"] = map[string]any{"spec": map[string]any{"port": 8080}, "unused": "$(#ref.nowhere)"}
+	api["configuration"] = map[string]any{"spec": map[string]any{"targetPort": "$(#ref.components.0.configuration.spec.port)"}}
+	data := &Data{
+		Pattern:                       decodeDesign(t, worker, api),
+		DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+		Other:                         map[string]interface{}{},
+	}
+	CreateChain().Add(Format()).Add(FillerFor(prov, true)).
+		Add(Validator(prov, act, false)).Add(Provision(prov, act, log)).Process(data)
+	if got := act.order(); act.terminated != nil || !reflect.DeepEqual(got, []string{"api"}) {
+		t.Fatalf("undeployed %v with error %v, want only api", got, act.terminated)
+	}
+	spec, _ := data.Pattern.Components[0].Configuration["spec"].(map[string]any)
+	if got := spec["targetPort"]; got != "8080" {
+		t.Errorf("targetPort = %v, want 8080", got)
+	}
+}
+
 // An undeploy leaves ignored components in place, so a name that refers to one
 // orders nothing. It must not stop the enabled components from being removed.
 func TestUndeployDependencyOnIgnoredComponent(t *testing.T) {

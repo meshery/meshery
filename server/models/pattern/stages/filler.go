@@ -37,17 +37,24 @@ func formatScalar(val interface{}) string {
 	}
 }
 
-// Filler - filler stage processes the pattern to subsitute Pattern
+// Filler resolves references for deployment.
 func Filler(skipPrintLogs bool) ChainStageFunction {
+	return FillerFor(nil, skipPrintLogs)
+}
+
+// FillerFor can read an ignored declaration on undeploy. Only the active
+// components are filled, validated and sent to the cluster.
+func FillerFor(prov ServiceInfoProvider, skipPrintLogs bool) ChainStageFunction {
 	return func(data *Data, err error, next ChainStageNextFunction) {
 		if err != nil {
 			next(data, err)
 			return
 		}
-		// Flatten the service map to perform queries
+		lookup := referenceable(data, prov != nil && prov.IsDelete())
 		flattenedComponent := map[string]interface{}{}
-		utils.FlattenMap("", utils.ToMapStringInterface(referenceable(data)), flattenedComponent)
-		if !skipPrintLogs {
+		utils.FlattenMap("", utils.ToMapStringInterface(lookup), flattenedComponent)
+		// Never print the contents of ignored declarations.
+		if !skipPrintLogs && lookup == data.Pattern {
 			fmt.Printf("%+#v\n", flattenedComponent)
 		}
 		err = fill(data.Pattern, flattenedComponent)
@@ -57,11 +64,17 @@ func Filler(skipPrintLogs bool) ChainStageFunction {
 	}
 }
 
-// Leave a gap at each ignored component's index. Looking up that index
-// must fail even when another component now occupies it in the deployment.
-func referenceable(data *Data) *pattern.PatternFile {
+// Keep the original indexes. Deployment leaves a gap at every ignored
+// component. Cleanup can still need its declared value, e.g. a namespace.
+func referenceable(data *Data, isDelete bool) *pattern.PatternFile {
 	if data.declared == nil || len(data.declared) == len(data.Pattern.Components) {
 		return data.Pattern
+	}
+
+	design := *data.Pattern
+	if isDelete {
+		design.Components = data.declared
+		return &design
 	}
 
 	active := make(map[*component.ComponentDefinition]bool, len(data.Pattern.Components))
@@ -69,7 +82,6 @@ func referenceable(data *Data) *pattern.PatternFile {
 		active[c] = true
 	}
 
-	design := *data.Pattern
 	design.Components = make([]*component.ComponentDefinition, len(data.declared))
 	for i, c := range data.declared {
 		if active[c] {

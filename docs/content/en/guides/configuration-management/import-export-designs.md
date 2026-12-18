@@ -76,6 +76,22 @@ to import the chart once.
 | `ignored` | Skipped | Skipped, even if already running |
 | `enabled` | Included | Included |
 
+**My API takes the name of a namespace from the worker. If I ignore the
+worker, will I still be able to undeploy the API?**
+
+Yes. Make sure the namespace in the design is still the one you deployed
+to. Meshery will read it from the worker when you undeploy the API. If you
+want to deploy the API again, you'll need to supply the namespace or
+enable the worker.
+
+**I have both the worker and a Secret under `worker.enabled`. How come I
+only got the worker?**
+
+Was `worker.enabled` set to `false` when you imported the chart? In that
+case you won't find the Secret in the design, even after you enable the
+worker. You'll have to provide it yourself, in the same namespace, before
+you deploy the worker.
+
 **Can someone I share my design with see the password I put in an
 environment variable on the worker?**
 

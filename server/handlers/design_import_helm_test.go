@@ -314,6 +314,26 @@ items:
 	assert.NotContains(t, docs[order[2]], "*labels")
 }
 
+func TestHelmAliasPath(t *testing.T) {
+	labels := &yaml.Node{Kind: yaml.SequenceNode, Anchor: "labels"}
+	ref := &yaml.Node{Kind: yaml.AliasNode, Alias: labels}
+	item := &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{ref, ref}}
+
+	// Two references to the same anchor are valid on separate paths.
+	got := withoutAliases(item)
+	require.NotNil(t, got)
+	require.Len(t, got.Content, 2)
+	for _, child := range got.Content {
+		assert.Equal(t, yaml.SequenceNode, child.Kind)
+		assert.Empty(t, child.Anchor)
+	}
+	assert.Equal(t, "labels", labels.Anchor)
+
+	// Reject the whole item if the anchor refers back to itself.
+	labels.Content = []*yaml.Node{ref}
+	assert.Nil(t, withoutAliases(item))
+}
+
 func TestDisabledHelmResourcesSearchBudget(t *testing.T) {
 	archive := packageHelmChart(t, map[string]string{
 		"Chart.yaml":  "apiVersion: v2\nname: shop\nversion: 0.1.0\n",

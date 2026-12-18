@@ -12,13 +12,17 @@ const DryRunResponseKey = "dryRunResponse"
 // DryRun stage does not terminate the whole chain when an error of type #2 is encountered, it rather
 // stores that information in the `Other` placeholder for future use.
 // This is in contrast with the Validation stage where the Validation errors terminate the chain.
-func DryRun(_ ServiceInfoProvider, act ServiceActionProvider) ChainStageFunction {
+func DryRun(prov ServiceInfoProvider, act ServiceActionProvider) ChainStageFunction {
 	return func(data *Data, err error, next ChainStageNextFunction) {
 		if err != nil {
 			act.Terminate(err)
 			return
 		}
-		processAnnotations(data.Pattern)
+
+		if _, err := executionPlan(data, prov.IsDelete()); err != nil {
+			act.Terminate(err)
+			return
+		}
 
 		resp, err := act.DryRun(data.Pattern.Components)
 		if err != nil {
