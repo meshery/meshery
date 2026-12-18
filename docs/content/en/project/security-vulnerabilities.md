@@ -13,10 +13,15 @@ categories: [project]
 We are very grateful to the security researchers and users that report
 back Meshery security vulnerabilities. We investigate every report thoroughly.
 
-To make a report, send an email to the private
-[security@meshery.io](mailto:security@meshery.io)
-mailing list with the vulnerability details. For normal product bugs
-unrelated to latent security vulnerabilities, please head to
+To report a security vulnerability privately, please use GitHub's structured
+[private vulnerability reporting form](https://github.com/meshery/meshery/security/advisories/new)
+(under the repository's **Security** -> **Advisories** -> **Report a vulnerability**).
+Please do not disclose security vulnerabilities in public GitHub issues, pull requests, or community channels,
+and do not include passwords, access tokens, API keys, or other secrets in your report.
+If you are unable to submit a report through GitHub, you can reach the Meshery security team privately at
+[security@meshery.io](mailto:security@meshery.io).
+
+For normal product bugs unrelated to latent security vulnerabilities, please head to
 the appropriate repository and submit a [new issue](https://github.com/meshery/meshery/issues/new/choose).
 
 ### When to report a security vulnerability?
