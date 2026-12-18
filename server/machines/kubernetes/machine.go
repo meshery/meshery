@@ -130,6 +130,7 @@ type MachineCtx struct {
 	lifecycleCtx        context.Context
 	lifecycleCancel     context.CancelFunc
 	detachFromClusterFn func(context.Context, models.K8sContext)
+	detachWG            sync.WaitGroup
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
@@ -174,7 +175,9 @@ func (m *MachineCtx) detachFromClusterAsync(ctx context.Context, k8sCtx models.K
 
 func (m *MachineCtx) detachFromClusterAsyncForEpoch(ctx context.Context, k8sCtx models.K8sContext, detachEpoch uint64) {
 	detachBaseCtx := context.WithoutCancel(ctx)
+	m.detachWG.Add(1)
 	go func() {
+		defer m.detachWG.Done()
 		m.controllerLock.Lock()
 		defer m.controllerLock.Unlock()
 
@@ -238,7 +241,7 @@ func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 		}
 		return
 	}
-	if m.disconnected || m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
+	if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
 		m.lifecycleEpoch++
 		m.resetLifecycleLocked()
 	}
