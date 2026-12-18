@@ -13,7 +13,6 @@ import (
 )
 
 var (
-	errNoMoreItems       = errors.New("no more items available")
 	whiteBoardPrinter    = color.New(color.FgHiBlack, color.BgWhite, color.Bold)
 	nextPageKeyboardKeys = []keyboard.Key{keyboard.KeyEnter, keyboard.KeyArrowDown, keyboard.KeySpace}
 	escapeKeyboardKeys   = []keyboard.Key{keyboard.KeyEsc, keyboard.KeyCtrlC}
@@ -116,7 +115,7 @@ func promptPageHandler[T any, R any](displayData DisplayDataAsync, processData p
 				return false, utils.ErrNotFound(errors.New(msg))
 
 			}
-			return false, errNoMoreItems
+			return false, ErrNoMoreItems
 		}
 
 		// Auto-select the sole match. The test is on totalCount, not on the size

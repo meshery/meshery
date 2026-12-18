@@ -4421,6 +4421,24 @@
         "Ensure the directory containing the token file is secure",
         "Run `mesheryctl system login` to re-authenticate"
       ]
+    },
+    {
+      "code": "mesheryctl-1284",
+      "moniker": "ErrNoMoreItemsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1284",
+      "severity": "alert",
+      "shortDescription": "No more items available",
+      "longDescription": "No more items are available to display for interactive selection.",
+      "probableCause": [
+        "The final page has been reached, or the server returned an empty page after the first page because the result set changed during pagination."
+      ],
+      "suggestedRemediation": [
+        "Re-run the command to refresh the list, or narrow your search criteria."
+      ]
     }
   ],
   "schemaVersion": 2
