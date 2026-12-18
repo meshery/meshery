@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -434,3 +435,79 @@ func TestApplyAndConvergeControllersConfig_ExhaustedAndNonRetryable(t *testing.T
 		}
 	})
 }
+
+func TestApplyAndConvergeControllersConfig_SupersededInitialPassEmitsNothing(t *testing.T) {
+	m := newTestMachineCtx(t)
+	cluster := newReconcileFakeCluster(t, func(method, path string, call int) (int, string, string) {
+		if method == http.MethodPatch && path == reconcileBrokerCRPath && call == 1 {
+			// A newer apply for the same connection starts while this pass is
+			// in flight, cancelling it.
+			m.beginControllersConfigReconcile(m.LifecycleContext())
+			return http.StatusServiceUnavailable, "ServiceUnavailable", "transient"
+		}
+		return 0, "", ""
+	})
+
+	var initialCalls atomic.Int32
+	policy := ControllersConfigReconcilePolicy{
+		InitialTimeout:         5 * time.Second,
+		InitialOptions:         models.ApplyControllersConfigOptions{MaxAttempts: 2, InitialBackoff: 50 * time.Millisecond},
+		BackgroundMaxAttempts:  3,
+		BackgroundInitialDelay: 10 * time.Millisecond,
+	}
+	_, _ = m.ApplyAndConvergeControllersConfig(ControllersConfigReconcileRequest{
+		KubeClient: cluster.client,
+		Policy:     &policy,
+		OnInitial: func(*models.ControllersConfigApplyResult, error, bool) {
+			initialCalls.Add(1)
+		},
+	})
+	if got := initialCalls.Load(); got != 0 {
+		t.Fatalf("a superseded initial pass must not report its cancellation as an apply failure, OnInitial calls=%d", got)
+	}
+}
+
+func TestApplyAndConvergeControllersConfig_TimeoutIsNotReportedAsRBACOrInvalidConfig(t *testing.T) {
+	cluster := newReconcileFakeCluster(t, func(method, path string, _ int) (int, string, string) {
+		if method == http.MethodPatch && path == reconcileBrokerCRPath {
+			time.Sleep(300 * time.Millisecond)
+		}
+		return 0, "", ""
+	})
+	m := newTestMachineCtx(t)
+
+	var gotDesc string
+	onInitial, _, _ := BuildControllersConfigEventCallbacks(m.log, uuid.Must(uuid.NewV4()), false, func(_ events.EventSeverity, desc string, _ map[string]interface{}) {
+		gotDesc = desc
+	})
+	policy := ControllersConfigReconcilePolicy{
+		InitialTimeout: 100 * time.Millisecond,
+		InitialOptions: models.ApplyControllersConfigOptions{MaxAttempts: 1},
+	}
+	_, err := m.ApplyAndConvergeControllersConfig(ControllersConfigReconcileRequest{
+		KubeClient: cluster.client,
+		Policy:     &policy,
+		OnInitial:  onInitial,
+	})
+	if err == nil {
+		t.Fatal("expected the slow Broker CR apply to exceed the initial timeout")
+	}
+	if !strings.Contains(gotDesc, "timed out") || strings.Contains(gotDesc, "RBAC") {
+		t.Fatalf("a timeout must be described as a timeout, not as RBAC/invalid configuration, got %q", gotDesc)
+	}
+}
+
+func TestBuildControllersConfigEventCallbacks_UnreachedClusterIsNotReportedAsRBACOrInvalidConfig(t *testing.T) {
+	var gotDesc string
+	onInitial, _, _ := BuildControllersConfigEventCallbacks(nil, uuid.Must(uuid.NewV4()), false, func(_ events.EventSeverity, desc string, _ map[string]interface{}) {
+		gotDesc = desc
+	})
+	// What ApplyAndConvergeControllersConfig reports when no Kubernetes
+	// client could be built for the connection: no apply pass ran.
+	onInitial(&models.ControllersConfigApplyResult{}, models.ErrApplyControllersConfig(errUnreachable), false)
+	if !strings.Contains(gotDesc, "Failed to reach the connection's cluster") || strings.Contains(gotDesc, "RBAC") {
+		t.Fatalf("an unreached cluster must be described as such, got %q", gotDesc)
+	}
+}
+
+var errUnreachable = errors.New("dial tcp: connection refused")

@@ -103,11 +103,18 @@ func (m *MachineCtx) ApplyAndConvergeControllersConfig(
 	result, err := models.ApplyControllersConfigToClusterWithOptions(initialCtx, m.log, kubeClient, req.MergedConfig, policy.InitialOptions)
 	cancelInitial()
 
+	if !m.isControllersConfigReconcileCurrent(gen, runCtx) {
+		if err != nil && m.log != nil {
+			m.log.Debugf("controllers config: superseded or cancelled apply ended with: %v", err)
+		}
+		m.clearControllersConfigReconcile(gen)
+		return result, err
+	}
+
 	backgroundScheduled := err != nil &&
 		result != nil &&
 		result.Retryable &&
-		policy.BackgroundMaxAttempts > 0 &&
-		m.isControllersConfigReconcileCurrent(gen, runCtx)
+		policy.BackgroundMaxAttempts > 0
 
 	if req.OnInitial != nil {
 		req.OnInitial(result, err, backgroundScheduled)
@@ -170,7 +177,7 @@ func (m *MachineCtx) runControllersConfigConvergenceLoop(
 	defer m.clearControllersConfigReconcile(gen)
 
 	for round := 1; round <= policy.BackgroundMaxAttempts; round++ {
-		delay := controllersConfigRetryDelay(policy.BackgroundInitialDelay, policy.BackgroundMaxDelay, round-1)
+		delay := models.ControllersConfigBackoff(policy.BackgroundInitialDelay, policy.BackgroundMaxDelay, round-1)
 		if delay > 0 {
 			timer := time.NewTimer(delay)
 			select {
@@ -248,23 +255,6 @@ func mergeControllersConfigPassHistory(
 	return current
 }
 
-func controllersConfigRetryDelay(initial, max time.Duration, retryIndex int) time.Duration {
-	if initial <= 0 {
-		return 0
-	}
-	delay := initial
-	for i := 0; i < retryIndex; i++ {
-		if max > 0 && (delay >= max || delay > max/2) {
-			return max
-		}
-		delay *= 2
-	}
-	if max > 0 && delay > max {
-		return max
-	}
-	return delay
-}
-
 // ControllersConfigRecoverySummary builds a concise human-readable description
 // of which targets succeeded, which failed, and whether background convergence
 // is active or manual recovery is needed.
@@ -291,12 +281,20 @@ func ControllersConfigRecoverySummary(result *models.ControllersConfigApplyResul
 	switch {
 	case retrying:
 		parts = append(parts, "background reconciliation is retrying the remaining targets automatically")
-	case result != nil && !result.Retryable:
+	case !controllersConfigClusterReached(result):
+		parts = append(parts, "the cluster could not be reached (for example invalid connection credentials or an unreachable API server); verify the connection and reconnect the cluster")
+	case result.TimedOut:
+		parts = append(parts, "the apply timed out before every target converged; inspect cluster/operator health and re-save configuration or reconnect the cluster to retry")
+	case !result.Retryable:
 		parts = append(parts, "failure is non-retryable (for example RBAC forbidden or invalid configuration); resolve the cluster error and re-save configuration or reconnect the cluster")
 	default:
 		parts = append(parts, "background reconciliation exhausted its retry budget; inspect cluster/operator health and re-save configuration or reconnect the cluster to retry")
 	}
 	return strings.Join(parts, "; ")
+}
+
+func controllersConfigClusterReached(result *models.ControllersConfigApplyResult) bool {
+	return result != nil && len(result.Passes) > 0
 }
 
 // ControllersConfigEmitFn persists and broadcasts an operational event for a
@@ -374,7 +372,9 @@ func BuildControllersConfigEventCallbacks(
 			return
 		}
 		prefix := "Failed to apply the controllers configuration to the cluster"
-		if result != nil && (result.MeshSyncCRPatched || result.BrokerCRPatched || result.DeploymentOverlayApplied) {
+		if !controllersConfigClusterReached(result) {
+			prefix = "Failed to reach the connection's cluster to apply the controllers configuration"
+		} else if result.MeshSyncCRPatched || result.BrokerCRPatched || result.DeploymentOverlayApplied {
 			prefix = "Controllers configuration partially applied to the cluster"
 		}
 		desc := fmt.Sprintf("%s; %s.", prefix, ControllersConfigRecoverySummary(result, backgroundScheduled))

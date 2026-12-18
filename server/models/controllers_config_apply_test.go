@@ -1004,3 +1004,48 @@ func TestApplyControllersConfigStopsOnContextCancellationDuringBackoff(t *testin
 		t.Fatalf("cancelled run must not be marked retryable: %+v", result)
 	}
 }
+
+// TestApplyControllersConfigRestartsMeshSyncOwedByAnEarlierInterruptedApply
+// covers a watch-list change whose Deployment overlay failed and whose
+// in-memory retry state was then dropped (superseded, exhausted, or
+// disconnected): a later, unseeded apply finds the MeshSync CR already
+// matching, yet MeshSync still runs with the old watch-list and must roll.
+func TestApplyControllersConfigRestartsMeshSyncOwedByAnEarlierInterruptedApply(t *testing.T) {
+	cluster := newCCFakeCluster(t, ccMeshSyncCRPath, ccBrokerCRPath, ccDeploymentPath)
+	cluster.fault = func(method, path string, call int) (int, string, string) {
+		if method == http.MethodPatch && path == ccDeploymentPath && call == 1 {
+			return http.StatusServiceUnavailable, "ServiceUnavailable", "transient outage"
+		}
+		return 0, "", ""
+	}
+
+	cfg := &controllersconfig.MesheryControllersConfig{
+		Meshsync: &controllersconfig.MeshSyncConfig{
+			WatchList: &controllersconfig.MeshSyncWatchList{Blacklist: []string{"pods.v1."}},
+		},
+	}
+
+	partial, err := ApplyControllersConfigToClusterWithOptions(context.Background(), nil, cluster.client, cfg, ApplyControllersConfigOptions{MaxAttempts: 1})
+	if err == nil || !partial.MeshSyncCRPatched || partial.DeploymentOverlayApplied {
+		t.Fatalf("expected the CR to be patched and the Deployment overlay to fail, got err=%v result=%+v", err, partial)
+	}
+
+	fresh, err := cluster.apply(cfg)
+	if err != nil {
+		t.Fatalf("unseeded follow-up apply: %v", err)
+	}
+	if !fresh.MeshSyncRestarted {
+		t.Fatalf("the restart owed by the interrupted watch-list change was lost: %+v", fresh)
+	}
+	if got, _ := ccAt(t, cluster.lastApplied(ccDeploymentPath), "spec", "template", "metadata", "annotations", meshSyncRestartAnnotation).(string); got == "" {
+		t.Fatalf("no restart annotation was stamped on the MeshSync pod template")
+	}
+
+	again, err := cluster.apply(cfg)
+	if err != nil {
+		t.Fatalf("re-applying the converged configuration: %v", err)
+	}
+	if again.MeshSyncRestarted {
+		t.Errorf("once the owed restart happened, re-applying must not roll MeshSync again: %+v", again)
+	}
+}

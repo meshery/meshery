@@ -2,6 +2,8 @@ package models
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	goerrors "errors"
 	"fmt"
@@ -41,6 +43,11 @@ const (
 	// meshSyncRestartAnnotation triggers a rolling restart of MeshSync pods
 	// when its value changes (same mechanism as kubectl rollout restart).
 	meshSyncRestartAnnotation = "meshery.io/restarted-at"
+	// meshSyncWatchListHashAnnotation records, on the MeshSync Deployment's
+	// own metadata, a digest of the MeshSync CR watch-list the current pods
+	// were rolled for. A mismatch with the CR means a restart is still owed,
+	// even when the apply that changed the watch-list ended before rolling.
+	meshSyncWatchListHashAnnotation = "meshery.io/meshsync-watch-list-hash"
 
 	envRedactSecrets      = "MESHSYNC_REDACT_SECRETS"
 	envBrokerContentDedup = "MESHSYNC_BROKER_CONTENT_DEDUP"
@@ -114,6 +121,7 @@ type ControllersConfigApplyResult struct {
 	MeshSyncRestarted        bool                         `json:"meshSyncRestarted"`
 	PendingMeshSyncRestart   bool                         `json:"pendingMeshSyncRestart,omitempty"`
 	Retryable                bool                         `json:"retryable,omitempty"`
+	TimedOut                 bool                         `json:"timedOut,omitempty"`
 	Attempts                 int                          `json:"attempts,omitempty"`
 	Skipped                  []string                     `json:"skipped,omitempty"`
 	Failed                   []string                     `json:"failed,omitempty"`
@@ -303,17 +311,19 @@ func ApplyControllersConfigToClusterWithOptions(
 		}
 
 		result.Retryable = anyRetryable && ctx.Err() == nil
+		result.TimedOut = goerrors.Is(ctx.Err(), context.DeadlineExceeded)
 		if !anyRetryable || attempt == opts.MaxAttempts || ctx.Err() != nil {
 			return result, ErrApplyControllersConfig(goerrors.Join(passErrs...))
 		}
 
-		delay := controllersConfigBackoff(opts.InitialBackoff, opts.MaxBackoff, attempt-1)
+		delay := ControllersConfigBackoff(opts.InitialBackoff, opts.MaxBackoff, attempt-1)
 		if delay > 0 {
 			timer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
 				result.Retryable = false
+				result.TimedOut = goerrors.Is(ctx.Err(), context.DeadlineExceeded)
 				passErrs = append(passErrs, ctx.Err())
 				return result, ErrApplyControllersConfig(goerrors.Join(passErrs...))
 			case <-timer.C:
@@ -337,16 +347,15 @@ func orderedControllersConfigSkips(targets []controllersConfigTargetSpec, skips 
 	return ordered
 }
 
-func controllersConfigBackoff(initial, max time.Duration, retryIndex int) time.Duration {
+// ControllersConfigBackoff returns the exponential delay before retry
+// retryIndex (0-based), starting at initial and capped at max (when > 0).
+func ControllersConfigBackoff(initial, max time.Duration, retryIndex int) time.Duration {
 	if initial <= 0 {
 		return 0
 	}
 	delay := initial
 	for i := 0; i < retryIndex; i++ {
-		if max > 0 && delay >= max {
-			return max
-		}
-		if delay > max/2 && max > 0 {
+		if max > 0 && (delay >= max || delay > max/2) {
 			return max
 		}
 		delay *= 2
@@ -508,6 +517,39 @@ func watchListDataEqual(a, b map[string]interface{}) bool {
 	return true
 }
 
+// watchListDataHash returns a formatting-independent digest of a MeshSync
+// CR object's spec.watch-list.data, or "" when no watch-list is set, so it
+// changes exactly when watchListDataEqual would report a difference.
+func watchListDataHash(obj map[string]interface{}) string {
+	canonical := map[string]interface{}{}
+	if spec, ok := obj["spec"].(map[string]interface{}); ok {
+		if wl, ok := spec["watch-list"].(map[string]interface{}); ok {
+			if data, ok := wl["data"].(map[string]interface{}); ok {
+				for _, key := range []string{"whitelist", "blacklist"} {
+					raw, _ := data[key].(string)
+					if raw == "" {
+						continue
+					}
+					var value interface{}
+					if err := json.Unmarshal([]byte(raw), &value); err != nil {
+						value = raw
+					}
+					canonical[key] = value
+				}
+			}
+		}
+	}
+	if len(canonical) == 0 {
+		return ""
+	}
+	encoded, err := json.Marshal(canonical)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
 // jsonStringsEquivalent reports whether two JSON documents encoded as strings
 // carry the same value regardless of formatting.
 func jsonStringsEquivalent(a, b string) bool {
@@ -594,7 +636,9 @@ func applyBrokerCR(
 // env/args overlay onto the MeshSync Deployment. The applied configuration
 // always describes the complete set of fields this field manager owns, so
 // clearing a knob at every layer withdraws its env entry or argument on the
-// next apply. When restartMeshSync is true (watch-list changed), the pod
+// next apply. When restartMeshSync is true (watch-list changed), or the
+// MeshSync CR watch-list no longer matches the digest recorded on the
+// Deployment (a restart owed by an earlier apply that ended early), the pod
 // template restart annotation is refreshed; otherwise any previously-applied
 // annotation value is carried forward unchanged so the apply itself does not
 // roll pods.
@@ -610,6 +654,19 @@ func applyMeshSyncDeploymentOverlay(
 			return "MeshSync deployment not present; env and output-filter settings apply when the Meshery Operator has deployed MeshSync", false, nil
 		}
 		return "", false, err
+	}
+
+	currentWatchListHash := ""
+	meshSyncCR, err := kubeClient.DynamicKubeClient.Resource(meshSyncGVR).Namespace(controllersNamespace).Get(ctx, meshSyncCRName, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		currentWatchListHash = watchListDataHash(meshSyncCR.Object)
+	case k8serrors.IsNotFound(err) || isNoKindMatch(err):
+	default:
+		return "", false, err
+	}
+	if deployment.Annotations[meshSyncWatchListHashAnnotation] != currentWatchListHash {
+		restartMeshSync = true
 	}
 
 	env := []map[string]interface{}{}
@@ -663,13 +720,18 @@ func applyMeshSyncDeploymentOverlay(
 		template["metadata"] = templateMeta
 	}
 
+	deploymentMeta := map[string]interface{}{
+		"name":      meshSyncDeploymentName,
+		"namespace": controllersNamespace,
+	}
+	if currentWatchListHash != "" {
+		deploymentMeta["annotations"] = map[string]interface{}{meshSyncWatchListHashAnnotation: currentWatchListHash}
+	}
+
 	applyConfig := map[string]interface{}{
 		"apiVersion": "apps/v1",
 		"kind":       "Deployment",
-		"metadata": map[string]interface{}{
-			"name":      meshSyncDeploymentName,
-			"namespace": controllersNamespace,
-		},
+		"metadata":   deploymentMeta,
 		"spec": map[string]interface{}{
 			"template": template,
 		},
