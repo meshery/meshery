@@ -68,13 +68,26 @@ mesheryctl design import -f ./app-deployment.yaml -n my-app
 worker in my design does that mean I'm going to end up deploying it too?**
 
 What does it say under status? If it's `ignored` you can leave it there.
-If you do want it, change it to `enabled` before you deploy. You only have
-to import the chart once.
+If you do want it, change it to `enabled` before you deploy.
+
+There may be more than one thing to enable. Where does the worker get
+its settings from? If it's a ConfigMap, do you have a copy of it
+in the same namespace already? If you haven't, enable that one too. Go
+through the rest of the worker's dependencies the same way. You only
+have to import the chart once.
 
 | Worker status | Deploy | Undeploy |
 | --- | --- | --- |
-| `ignored` | Skipped | Skipped, even if already running |
+| `ignored` | Skipped | Skipped |
 | `enabled` | Included | Included |
+
+**I want to leave the worker running in shop. Do I have to set
+anything else to `ignored`?**
+
+Is shop one of the components in the design? If you want to keep
+the worker you'll have to keep shop too. Try a dry run of the
+undeploy. Did you get the Namespace back? Set that one to `ignored`
+as well. Deleting shop will take the worker down with it.
 
 **I've imported the chart and there's no worker. Will it show up if I open
 the design again?**
@@ -97,9 +110,16 @@ in the ConfigMap? Now turn that worker off and try the other one.
 Did you get a different set of keys under the same name in the same
 namespace? Which copy would you keep?
 
-Meshery leaves both out in that case. You'll get the default resources
-and `metadata.helmDiscoveryIncomplete` will be set to `true`. If both
-workers get the same ConfigMap, you'll see it just once in the design.
+There's one more thing to check. Did you have that ConfigMap to start
+with? If you did, that's the copy you get to keep. You can try each
+worker in turn and leave out any that change it. That's what Meshery
+does too. You won't get `metadata.helmDiscoveryIncomplete` on that
+account.
+
+If you didn't have it to start with and the two copies disagree,
+you get the defaults and `metadata.helmDiscoveryIncomplete` will be set
+to `true`. If both workers get the same ConfigMap, you'll see both
+workers and just the one ConfigMap in the design.
 
 **I can't find `helmDiscoveryIncomplete` either. What am I missing?**
 
@@ -147,8 +167,9 @@ enable the worker.
 
 Check what's stored with the design. Is it just the chart? In that case
 Meshery runs the templates with the default values on each download.
-A template that makes up a new tag each time can give you two different
-files. If you want to deploy the one you checked, keep that file.
+Does the chart make up a name for the worker too? If the name changes,
+the component ID changes with it. If you want to deploy the one you
+checked, keep that file.
 
 **I have both the worker and a Secret under `worker.enabled`. How come I
 only got the worker?**
