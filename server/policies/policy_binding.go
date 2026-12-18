@@ -776,18 +776,30 @@ func bindingKindNamedBySelectors(selectors []relationship.SelectorItem, bindingK
 // models named by the from and to selectors. The binding kind comes from
 // the match fields, which carry no model of their own, so the selector
 // models are the only model the relationship declares. An absent, empty or
-// wildcard selector model places no restriction, matching
-// isRelationshipFeasible, so the binding model is only checked when both
-// selectors name a model. Then the binding must belong to at least one of
-// them, which keeps a cross model relationship working when the binding
+// wildcard selector model places no model-name restriction, matching
+// isRelationshipFeasible, so the binding model name is only checked when
+// both selectors name a model. Then the binding must belong to at least one
+// of them, which keeps a cross model relationship working when the binding
 // sits on one side, and rejects a foreign model binding when both
-// selectors name the same model.
+// selectors name the same model. A selector version constraint is enforced
+// on every selector whose model admits the binding.
 func bindingComponentModelFeasible(bindingDecl *component.ComponentDefinition, fromSel, toSel relationship.SelectorItem) bool {
+	modelNameRestricted := true
+	modelMatched := false
 	for _, sel := range []relationship.SelectorItem{fromSel, toSel} {
 		if sel.Model == nil || sel.Model.Name == "" || sel.Model.Name == "*" {
-			return true
+			modelNameRestricted = false
+			if sel.Model != nil && !relationshipModelVersionMatches(sel.Model, bindingDecl) {
+				return false
+			}
+			continue
+		}
+		if matchName(bindingDecl.ModelReference.Name, sel.Model.Name) {
+			modelMatched = true
+			if !relationshipModelVersionMatches(sel.Model, bindingDecl) {
+				return false
+			}
 		}
 	}
-	return matchName(bindingDecl.ModelReference.Name, fromSel.Model.Name) ||
-		matchName(bindingDecl.ModelReference.Name, toSel.Model.Name)
+	return !modelNameRestricted || modelMatched
 }
