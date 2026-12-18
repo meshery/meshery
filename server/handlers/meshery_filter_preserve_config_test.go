@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -129,6 +130,80 @@ func TestFilterPOSTNewFilterWithChosenIDGetsResource(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	assert.Equal(t, "", filterConfig(t, getFilter(t, h, provider, id.String())))
+}
+
+// TestFilterPOSTRenameDoesNotNeedWASMFilter checks that a rename that keeps
+// the stored configuration does not build a filter component, so it works
+// even when the registry cannot supply the WASMFilter component.
+func TestFilterPOSTRenameDoesNotNeedWASMFilter(t *testing.T) {
+	h, provider, _ := newFilterPOSTFixture(t)
+	provider.ProviderType = models.LocalProviderType
+	registerWASMFilterComponent(t, h.registryManager)
+	id := uploadFilterWithConfig(t, h, provider, "ratelimit: 100")
+
+	// A registry without the WASMFilter component.
+	h.registryManager, _ = newTestRegistryDB(t)
+
+	rec := postFilter(t, h, provider, models.MesheryFilterRequestBody{
+		Save:       true,
+		FilterData: &models.MesheryFilterPayload{ID: uuidPtr(t, id), Name: "renamed"},
+	})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	stored := getFilter(t, h, provider, id)
+	assert.Equal(t, "renamed", stored.Name)
+	assert.Equal(t, "ratelimit: 100", filterConfig(t, stored))
+}
+
+// TestFilterPOSTExplicitEmptyConfigWithoutWASMFilterFails checks that clearing
+// a stored configuration reports an error when the component cannot be
+// built, instead of keeping the old configuration and reporting success.
+func TestFilterPOSTExplicitEmptyConfigWithoutWASMFilterFails(t *testing.T) {
+	h, provider, _ := newFilterPOSTFixture(t)
+	provider.ProviderType = models.LocalProviderType
+	registerWASMFilterComponent(t, h.registryManager)
+	id := uploadFilterWithConfig(t, h, provider, "ratelimit: 100")
+
+	h.registryManager, _ = newTestRegistryDB(t)
+
+	empty := ""
+	rec := postFilter(t, h, provider, models.MesheryFilterRequestBody{
+		Save:       true,
+		Config:     &empty,
+		FilterData: &models.MesheryFilterPayload{ID: uuidPtr(t, id), Name: "rate-limit"},
+	})
+	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	assert.Equal(t, "ratelimit: 100", filterConfig(t, getFilter(t, h, provider, id)))
+}
+
+// failingFilterLookupProvider is the local provider with a filter lookup that fails
+// for a reason other than the filter not existing.
+type failingFilterLookupProvider struct {
+	*models.DefaultLocalProvider
+}
+
+func (p failingFilterLookupProvider) GetMesheryFilter(_ *http.Request, _ string) ([]byte, error) {
+	return nil, errors.New("database is locked")
+}
+
+// TestFilterPOSTLookupFailureKeepsStoredConfig checks that a failed lookup is
+// not mistaken for a new filter: the save fails and the stored configuration
+// is not overwritten.
+func TestFilterPOSTLookupFailureKeepsStoredConfig(t *testing.T) {
+	h, provider, _ := newFilterPOSTFixture(t)
+	provider.ProviderType = models.LocalProviderType
+	registerWASMFilterComponent(t, h.registryManager)
+	id := uploadFilterWithConfig(t, h, provider, "ratelimit: 100")
+
+	rec := postFilter(t, h, failingFilterLookupProvider{provider}, models.MesheryFilterRequestBody{
+		Save:       true,
+		FilterData: &models.MesheryFilterPayload{ID: uuidPtr(t, id), Name: "renamed"},
+	})
+	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+
+	stored := getFilter(t, h, provider, id)
+	assert.Equal(t, "rate-limit", stored.Name)
+	assert.Equal(t, "ratelimit: 100", filterConfig(t, stored))
 }
 
 func uuidPtr(t *testing.T, id string) *uuid.UUID {
