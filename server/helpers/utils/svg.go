@@ -82,6 +82,14 @@ func readContainedSVG(rel string) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
+	// Check the type before opening: opening a FIFO would block.
+	pre, err := root.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !pre.Mode().IsRegular() {
+		return nil, fmt.Errorf("svg %q is not a regular file", rel)
+	}
 	f, err := root.Open(rel)
 	if err != nil {
 		return nil, err
