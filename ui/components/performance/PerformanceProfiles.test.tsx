@@ -55,7 +55,13 @@ vi.mock('@meshery/schemas/permissions', () => ({
 vi.mock('./index', () => ({ default: () => null }));
 vi.mock('./PerformanceResults', () => ({ default: () => null }));
 vi.mock('../general/PromptComponent', () => ({ default: React.forwardRef(() => null) }));
-vi.mock('../general/ViewSwitch', () => ({ default: () => null }));
+vi.mock('../general/ViewSwitch', () => ({
+  default: ({ changeView }: any) => (
+    <button data-testid="switch-to-table" onClick={() => changeView('table')}>
+      table
+    </button>
+  ),
+}));
 vi.mock('../general/error-404', () => ({ default: () => <div>no access</div> }));
 vi.mock('../connections/common', () => ({
   DefaultTableCell: () => null,
@@ -84,7 +90,32 @@ vi.mock('@sistent/sistent', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@sistent/sistent')>();
   return {
     ...actual,
-    ResponsiveDataTable: () => null,
+    useTheme: () => ({
+      palette: {
+        icon: { secondary: '#666' },
+      },
+    }),
+    IconButton: ({
+      children,
+      onClick,
+      'aria-label': ariaLabel,
+      permissionKey: _permissionKey,
+      ...props
+    }: any) => (
+      <button type="button" onClick={onClick} aria-label={ariaLabel} {...props}>
+        {children}
+      </button>
+    ),
+    CustomTooltip: ({ children }: any) => <>{children}</>,
+    ResponsiveDataTable: ({ columns, options }: any) => {
+      const actionsCol = columns?.find((c: any) => c.name === 'Actions');
+      return (
+        <div data-testid="profiles-table">
+          {actionsCol?.options?.customBodyRender?.(null, { rowIndex: 0 })}
+          {options?.customToolbarSelect?.({ data: [{ index: 0 }] }, [], () => {})}
+        </div>
+      );
+    },
     CustomColumnVisibilityControl: () => null,
     SearchBar: ({ onSearch }: any) => (
       <button data-testid="search-load" onClick={() => onSearch('load')}>
@@ -127,5 +158,16 @@ describe('PerformanceProfiles', () => {
       expect.anything(),
       expect.objectContaining({ skip: true }),
     );
+  });
+
+  it('exposes descriptive aria-labels on Edit, Run Test, and Delete IconButtons', async () => {
+    const user = userEvent.setup();
+    render(<PerformanceProfiles />);
+
+    await user.click(screen.getByTestId('switch-to-table'));
+
+    expect(screen.getByLabelText('Edit')).toBeInTheDocument();
+    expect(screen.getByLabelText('Run Test')).toBeInTheDocument();
+    expect(screen.getByLabelText('Delete')).toBeInTheDocument();
   });
 });
