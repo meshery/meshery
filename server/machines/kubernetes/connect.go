@@ -239,8 +239,10 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			// connection is still meant to be connected. If it transitioned away
 			// (e.g. Disconnect or Delete), abort the queued setup — unless a
 			// new retry was queued while GetConnectionByID was in flight.
+			var latestConn *connections.Connection
 			for {
-				latestConn, _, errConn := provider.GetConnectionByID(token, connectionID)
+				var errConn error
+				latestConn, _, errConn = provider.GetConnectionByID(token, connectionID)
 				if errConn == nil && isConnectionMeantToBeConnected(latestConn) {
 					break
 				}
@@ -260,6 +262,21 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				}
 				return
 			}
+			connMeta := connection.Metadata
+			if latestConn != nil {
+				connMeta = latestConn.Metadata
+			}
+			mergedControllersConfig, _, errResolve = machinectx.MesheryCtrlsHelper.ResolveControllersConfigForConnection(connMeta)
+			controllersConfigResolved = errResolve == nil
+			if errResolve != nil {
+				machinectx.log.Error(errResolve)
+				mergedControllersConfig = nil
+			}
+			meshsyncDeploymentMode = connections.ResolveDeploymentMode(
+				mergedControllersConfig,
+				connMeta,
+				connections.MeshsyncDeploymentModeFromString(viper.GetString("MESHSYNC_DEFAULT_DEPLOYMENT_MODE")),
+			).Mode
 		}
 	}()
 	return machines.NoOp, nil, nil
