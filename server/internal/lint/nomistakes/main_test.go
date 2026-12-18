@@ -49,6 +49,7 @@ func TestRunCLI_ArgValidation(t *testing.T) {
 func TestFilterGoFiles(t *testing.T) {
 	in := []string{
 		`server\handlers\load_test_handler.go`,
+		`server\handlers\backslash_only.go`,
 		`mesheryctl/internal/cli/root/system/check.go`,
 		`server/tools/gen.go`,
 		`server/policies/wasm/main.go`,
@@ -61,8 +62,27 @@ func TestFilterGoFiles(t *testing.T) {
 	got := filterGoFiles(in)
 	assert.Equal(t, []string{
 		"mesheryctl/internal/cli/root/system/check.go",
+		"server/handlers/backslash_only.go",
 		"server/handlers/load_test_handler.go",
 	}, got)
+}
+
+func TestPackageDirs_NormalizesBackslashes(t *testing.T) {
+	tmp := t.TempDir()
+	origWD, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(tmp))
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	pkgDir := filepath.Join(tmp, "server", "handlers")
+	require.NoError(t, os.MkdirAll(pkgDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "a.go"), []byte("package handlers\n"), 0o644))
+
+	dirs := packageDirs([]string{
+		`server\handlers\a.go`,
+		`server/handlers/b.go`,
+	})
+	assert.Equal(t, []string{"./server/handlers"}, dirs)
 }
 
 func TestRunLint_EmptyDiff(t *testing.T) {
