@@ -1,11 +1,15 @@
 package policies
 
 import (
-	"github.com/meshery/schemas/models/v1beta2/relationship"
+	"strings"
+
+	"github.com/Masterminds/semver/v3"
 	"github.com/meshery/schemas/models/v1beta1/component"
+	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
-// isRelationshipFeasible checks if a selector matches a component (kind + model name).
+// isRelationshipFeasible checks if a selector matches a component (kind + model name + model version).
 func isRelationshipFeasible(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
 	selKind := selectorItemKind(sel)
 	if !matchName(comp.Component.Kind, selKind) {
@@ -17,8 +21,90 @@ func isRelationshipFeasible(sel relationship.SelectorItem, comp *component.Compo
 		if sModelName != "" && !matchName(cModelName, sModelName) {
 			return false
 		}
+		if !relationshipModelVersionMatches(sel.Model, comp) {
+			return false
+		}
 	}
 	return true
+}
+
+// relationshipModelVersionMatches compares a selector's model version
+// constraint with the component's registered model version. An empty or "*"
+// selector version matches every version. Exact versions compare
+// semantically, while operator constraints such as >, >=, <, <=, =, and !=
+// are evaluated with semver. Non-semver selector versions fall back to an
+// exact string comparison so legacy definitions keep matching.
+func relationshipModelVersionMatches(model *modelv1beta1.ModelReference, comp *component.ComponentDefinition) bool {
+	if model == nil {
+		return true
+	}
+	selectorVersion := modelVersionConstraint(model)
+	if selectorVersion == "" || selectorVersion == "*" {
+		return true
+	}
+	componentVersion := componentModelVersion(comp)
+	if componentVersion == "" {
+		return false
+	}
+
+	if isVersionConstraintExpression(selectorVersion) {
+		constraint, err := semver.NewConstraint(selectorVersion)
+		if err != nil {
+			return selectorVersion == componentVersion
+		}
+		version, err := semver.NewVersion(componentVersion)
+		if err != nil {
+			return false
+		}
+		return constraint.Check(version)
+	}
+
+	want, err := semver.NewVersion(selectorVersion)
+	if err != nil {
+		return selectorVersion == componentVersion
+	}
+	got, err := semver.NewVersion(componentVersion)
+	if err != nil {
+		return selectorVersion == componentVersion
+	}
+	return want.Equal(got)
+}
+
+func modelVersionConstraint(model *modelv1beta1.ModelReference) string {
+	if model == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(string(model.Model.Version)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(string(model.Version))
+}
+
+func componentModelVersion(comp *component.ComponentDefinition) string {
+	if comp == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(string(comp.ModelReference.Model.Version)); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(string(comp.ModelReference.Version)); v != "" {
+		return v
+	}
+	if comp.Model != nil {
+		if v := strings.TrimSpace(string(comp.Model.Model.Version)); v != "" {
+			return v
+		}
+		return strings.TrimSpace(string(comp.Model.Version))
+	}
+	return ""
+}
+
+func isVersionConstraintExpression(version string) bool {
+	switch version[0] {
+	case '>', '<', '=', '!', '^', '~':
+		return true
+	}
+	return strings.ContainsAny(version, " ,")
 }
 
 // isRelationshipFeasibleTo checks if a component can be the "to" side of a relationship.
@@ -126,5 +212,5 @@ func selectorAndComponentModelMatches(sel relationship.SelectorItem, comp *compo
 			return false
 		}
 	}
-	return true
+	return relationshipModelVersionMatches(sel.Model, comp)
 }
