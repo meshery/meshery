@@ -552,19 +552,40 @@ func (mpp *MesheryPatternPersister) SaveMesheryPatterns(mesheryPatterns []Mesher
 // ReplaceSeededPatterns makes the published designs in the database mirror the
 // supplied set, which SeedContent derives from the on-disk catalog directory.
 //
-// Replacement rather than upsert, for two reasons: seeded designs are minted
-// with a fresh uuid.NewV4() on every pass, so re-saving them inserts duplicates
-// instead of overwriting; and deleting is what drops designs whose catalog file
-// has since been removed upstream, which an upsert would leave orphaned.
-//
-// Delete and inserts share one transaction so a failure part-way through rolls
-// back, rather than committing the delete and leaving the catalog empty.
+// A supplied design reuses an existing published design's row ID when they
+// share a name, so workspace mappings keyed by design_id keep resolving to the
+// reseeded design after a catalog reload. If duplicate published rows share a
+// name, each supplied design with that name reuses one of their IDs; remaining
+// IDs are dropped and mappings to them are remapped to the retained ID, or
+// removed if no supplied design uses the name. Replacement still drops designs
+// whose catalog file has since been removed upstream, which an upsert would
+// leave orphaned; delete and inserts share one transaction so a failure part-way
+// through rolls back, rather than committing the delete and leaving the catalog
+// empty.
 //
 // Safe to scope by visibility because a local user cannot create a published
 // design - PublishCatalogPattern returns ErrLocalProviderSupport - so published
 // rows here are always seeded, and private user-authored designs never match.
 func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPattern) error {
+	hasMappings := mpp.DB.Migrator().HasTable(&schemasWorkspace.WorkspacesDesignsMapping{})
 	return mpp.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("UPDATE meshery_patterns SET id = id WHERE 1 = 0").Error; err != nil {
+			return err
+		}
+		var existing []MesheryPattern
+		if err := tx.Where("visibility = ?", Published).Find(&existing).Error; err != nil {
+			return err
+		}
+		existingIDs := make(map[string][]uuid.UUID, len(existing))
+		reservedIDs := make(map[uuid.UUID]struct{}, len(existing))
+		for _, pattern := range existing {
+			if pattern.ID == nil || *pattern.ID == uuid.Nil {
+				continue
+			}
+			existingIDs[pattern.Name] = append(existingIDs[pattern.Name], *pattern.ID)
+			reservedIDs[*pattern.ID] = struct{}{}
+		}
+
 		if err := tx.Where("visibility = ?", Published).
 			Delete(&MesheryPattern{}).Error; err != nil {
 			return err
@@ -573,13 +594,96 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 		txPersister := &MesheryPatternPersister{
 			DB: &database.Handler{DB: tx, Mutex: &sync.Mutex{}},
 		}
+		usedIDs := make(map[uuid.UUID]struct{}, len(seeded))
+		retainedIDs := make(map[string]uuid.UUID, len(seeded))
 		for _, pattern := range seeded {
+			if pattern == nil {
+				continue
+			}
+			if ids := existingIDs[pattern.Name]; len(ids) > 0 {
+				id := ids[0]
+				existingIDs[pattern.Name] = ids[1:]
+				pattern.ID = &id
+				if _, ok := retainedIDs[pattern.Name]; !ok {
+					retainedIDs[pattern.Name] = id
+				}
+			} else if pattern.ID == nil || *pattern.ID == uuid.Nil {
+				pattern.ID = nil
+			} else if _, ok := reservedIDs[*pattern.ID]; ok {
+				pattern.ID = nil
+			} else if _, ok := usedIDs[*pattern.ID]; ok {
+				pattern.ID = nil
+			}
 			if _, err := txPersister.SaveMesheryPattern(pattern); err != nil {
 				return err
+			}
+			if pattern.ID != nil {
+				usedIDs[*pattern.ID] = struct{}{}
+			}
+		}
+
+		for name, ids := range existingIDs {
+			retained, ok := retainedIDs[name]
+			for _, id := range ids {
+				if ok {
+					if err := remapWorkspaceDesignMappings(tx, id, retained, hasMappings); err != nil {
+						return err
+					}
+				} else if err := deleteWorkspaceDesignMappings(tx, id, hasMappings); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
 	})
+}
+
+func deleteWorkspaceDesignMappings(tx *gorm.DB, designID uuid.UUID, hasMappings bool) error {
+	if !hasMappings {
+		return nil
+	}
+	return tx.Where("design_id = ?", designID).Delete(&schemasWorkspace.WorkspacesDesignsMapping{}).Error
+}
+
+func remapWorkspaceDesignMappings(tx *gorm.DB, fromID, toID uuid.UUID, hasMappings bool) error {
+	if !hasMappings || fromID == toID {
+		return nil
+	}
+	var mappings []schemasWorkspace.WorkspacesDesignsMapping
+	if err := tx.Where("design_id = ? AND deleted_at IS NULL", fromID).Find(&mappings).Error; err != nil {
+		return err
+	}
+	handled := make(map[uuid.UUID]bool, len(mappings))
+	for _, mapping := range mappings {
+		workspaceID := uuid.UUID(mapping.WorkspaceID)
+		if handled[workspaceID] {
+			if err := tx.Where("workspace_id = ? AND design_id = ?", workspaceID, fromID).
+				Delete(&schemasWorkspace.WorkspacesDesignsMapping{}).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		handled[workspaceID] = true
+		var existing int64
+		if err := tx.Model(&schemasWorkspace.WorkspacesDesignsMapping{}).
+			Where("workspace_id = ? AND design_id = ? AND deleted_at IS NULL", workspaceID, toID).
+			Count(&existing).Error; err != nil {
+			return err
+		}
+		if existing > 0 {
+			if err := tx.Where("workspace_id = ? AND design_id = ?", workspaceID, fromID).
+				Delete(&schemasWorkspace.WorkspacesDesignsMapping{}).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		if err := tx.Model(&schemasWorkspace.WorkspacesDesignsMapping{}).
+			Where("id = ?", mapping.ID).
+			Updates(map[string]interface{}{"design_id": toID, "updated_at": time.Now()}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // GetMesheryPattern returns the stored design. A design that does not exist
