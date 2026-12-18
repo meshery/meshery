@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -402,22 +403,10 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 	page, _ := strconv.Atoi(q.Get("page"))
 	order := q.Get("order")
 	search := q.Get("search")
-	// Canonical camelCase `pageSize` (matches the schemas wire contract); fall
-	// back to legacy lowercase `pagesize` for older clients.
-	pageSizeStr := q.Get("pageSize")
-	if pageSizeStr == "" {
-		pageSizeStr = q.Get("pagesize")
-	}
 	filter := q.Get("filter")
 	name := q.Get("name")
 
-	pageSize, _ := strconv.Atoi(pageSizeStr)
-	if pageSize > 100 {
-		pageSize = 100
-	}
-	if pageSize <= 0 {
-		pageSize = 10
-	}
+	pageSizeStr, pageSize := pageSizeParam(q, 100)
 	if page < 0 {
 		page = 0
 	}
@@ -466,6 +455,28 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
 		return
 	}
+}
+
+// pageSizeParam reads the canonical camelCase `pageSize` query parameter
+// (matching the schemas wire contract), falling back to the legacy lowercase
+// `pagesize` spelling for older clients. It returns the raw string so
+// GetConnections can still recognize `all`, plus the parsed size: unparsable or
+// non-positive values default to 10 and values above maxPageSize are capped at
+// maxPageSize. Both connections handlers read page size through this helper so
+// spelling, precedence, default, and cap behavior cannot drift between them.
+func pageSizeParam(q url.Values, maxPageSize int) (string, int) {
+	raw := q.Get("pageSize")
+	if raw == "" {
+		raw = q.Get("pagesize")
+	}
+	pageSize, _ := strconv.Atoi(raw)
+	if pageSize > maxPageSize {
+		pageSize = maxPageSize
+	}
+	if pageSize <= 0 {
+		pageSize = 10
+	}
+	return raw, pageSize
 }
 
 // nonEmptyValues drops empty and whitespace-only entries from a repeated query
@@ -591,20 +602,7 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 	page, _ := strconv.Atoi(q.Get("page"))
 	order := q.Get("order")
 	search := q.Get("search")
-	// Canonical camelCase `pageSize` (matches GetConnections); fall back to
-	// legacy lowercase `pagesize` for older clients.
-	pageSizeStr := q.Get("pageSize")
-	if pageSizeStr == "" {
-		pageSizeStr = q.Get("pagesize")
-	}
-	pageSize, _ := strconv.Atoi(pageSizeStr)
-
-	if pageSize > 25 {
-		pageSize = 25
-	}
-	if pageSize <= 0 {
-		pageSize = 10
-	}
+	_, pageSize := pageSizeParam(q, 25)
 	if page < 0 {
 		page = 0
 	}

@@ -39,6 +39,10 @@ func TestGetConnectionsByKindAcceptsPageSize(t *testing.T) {
 		{name: "canonical pageSize", query: "pageSize=25", wantPage: 0, wantPageSize: 25},
 		{name: "legacy pagesize", query: "pagesize=15", wantPage: 0, wantPageSize: 15},
 		{name: "canonical wins over legacy", query: "pageSize=25&pagesize=5", wantPage: 0, wantPageSize: 25},
+		// A non-empty canonical value wins even when it does not parse; the
+		// resulting zero falls back to the default 10 instead of consulting the
+		// legacy spelling, matching GetConnections via the shared pageSizeParam helper.
+		{name: "invalid canonical wins over valid legacy", query: "pageSize=abc&pagesize=15", wantPage: 0, wantPageSize: 10},
 		{name: "default when omitted", query: "", wantPage: 0, wantPageSize: 10},
 		{name: "cap above 25", query: "pageSize=100", wantPage: 0, wantPageSize: 25},
 		{name: "page is forwarded", query: "page=2&pageSize=20", wantPage: 2, wantPageSize: 20},
