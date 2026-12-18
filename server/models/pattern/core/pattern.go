@@ -210,9 +210,9 @@ func ToCytoscapeJS(patternFile *pattern.PatternFile, log logger.Handler) (cytosc
 	return cy, nil
 }
 
-// NewPatternFileFromCytoscapeJSJSON takes in CytoscapeJS JSON
-// and creates a PatternFile from it.
-// This function always returns meshkit error
+// NewPatternFileFromCytoscapeJSJSON builds a design from CytoscapeJS elements.
+// An element's position, when present, overrides the position in scratch._data.
+// Conversion failures return a MeshKit error and may leave a partial design.
 func NewPatternFileFromCytoscapeJSJSON(name string, byt []byte) (pattern.PatternFile, error) {
 	// Unmarshal data into cytoscape struct
 	var cy cytoscapejs.GraphElem
@@ -233,7 +233,6 @@ func NewPatternFileFromCytoscapeJSJSON(name string, byt []byte) (pattern.Pattern
 	}
 
 	countDuplicates := make(map[string]int)
-	//store the names of services and their count
 	err := processCytoElementsWithPattern(cy.Elements, func(comp component.ComponentDefinition, ele cytoscapejs.Element) error {
 		name := comp.DisplayName
 		countDuplicates[name]++
@@ -248,7 +247,7 @@ func NewPatternFileFromCytoscapeJSJSON(name string, byt []byte) (pattern.Pattern
 	return pf, nil
 }
 
-// processCytoElementsWithPattern iterates over all the cyto elements, convert each into a patternfile service and exposes a callback to handle that service
+// processCytoElementsWithPattern requires a named component in each element's scratch._data.
 func processCytoElementsWithPattern(eles []cytoscapejs.Element, callback func(svc component.ComponentDefinition, ele cytoscapejs.Element) error) error {
 	for _, elem := range eles {
 		// Try to create component.ComponentDefinition object from the elem.scratch's _data field
