@@ -8179,6 +8179,23 @@
       "suggestedRemediation": [
         "Make sure Meshery Server can write to its database, then restart Meshery Server"
       ]
+    },
+    {
+      "code": "meshery-server-1528",
+      "moniker": "ErrStartingMetricsServerCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1528",
+      "severity": "alert",
+      "shortDescription": "Error starting Prometheus metrics server",
+      "probableCause": [
+        "Check if METRICS_PORT is already bound to another process"
+      ],
+      "suggestedRemediation": [
+        "Specify an open port for METRICS_PORT or unset it to disable"
+      ]
     }
   ],
   "schemaVersion": 2
