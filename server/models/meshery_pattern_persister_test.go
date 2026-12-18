@@ -930,38 +930,63 @@ func TestPatternFileSerializersRejectNonObjects(t *testing.T) {
 		file string
 		call func(string) (string, error)
 	}{
-		{
-			name: "clone JSON null",
-			file: "null",
-			call: func(file string) (string, error) {
-				return clonedPatternFile(file, id, "copy", "0.0.1")
-			},
-		},
-		{
-			name: "clone YAML null",
-			file: "~",
-			call: func(file string) (string, error) {
-				return clonedPatternFile(file, id, "copy", "0.0.1")
-			},
-		},
-		{
-			name: "save JSON null",
-			file: "null",
-			call: func(file string) (string, error) {
-				return savedPatternFile(file, "0.0.1", nil)
-			},
-		},
-		{
-			name: "save YAML null",
-			file: "~",
-			call: func(file string) (string, error) {
-				return savedPatternFile(file, "0.0.1", nil)
-			},
-		},
+		{name: "clone JSON null", file: "null", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone JSON array", file: "[]", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone JSON string", file: `"design"`, call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone JSON number", file: "123", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone YAML null", file: "~", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone YAML array", file: "[]", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone YAML string", file: "design", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone YAML number", file: "123", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "save JSON null", file: "null", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save JSON array", file: "[]", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save JSON string", file: `"design"`, call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save JSON number", file: "123", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save YAML null", file: "~", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save YAML array", file: "[]", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save YAML string", file: "design", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save YAML number", file: "123", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save empty YAML", file: "", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := tc.call(tc.file); err == nil {
 				t.Fatal("expected a non-object design file to be rejected")
+			} else if code := mkerrors.GetCode(err); code != ErrInvalidDesignFileCode {
+				t.Fatalf("error code = %q, want %q; error: %v", code, ErrInvalidDesignFileCode, err)
 			}
 		})
 	}

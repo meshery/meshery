@@ -19,6 +19,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"gopkg.in/yaml.v2"
+	yamlv3 "gopkg.in/yaml.v3"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/encoding"
@@ -427,50 +428,56 @@ func setSavedVersion(pf *design.PatternFile, isNew bool) error {
 	return nil
 }
 
-// clonedPatternFile stamps the clone's id, name and version into the source
-// file without re-marshalling the parsed design. savedPatternFile only stamps
-// version; cloning also needs id and name, while keeping custom metadata that
-// the typed schema drops (PatternFile_Metadata.AdditionalProperties is yaml:"-").
-func clonedPatternFile(patternFile string, id uuid.UUID, name, version string) (string, error) {
+// stampPatternFile stamps fields into a design file without re-marshalling
+// its parsed schema. JSON uses RawMessage to preserve nested values and large
+// integers: map[string]interface{} decodes numbers as float64, which can corrupt
+// values such as buildId above 2^53. YAML retains the existing MeshKit decoding
+// and yaml marshaling path.
+func stampPatternFile(patternFile string, fields map[string]string) (string, error) {
 	if json.Valid([]byte(patternFile)) {
+		trimmed := strings.TrimSpace(patternFile)
+		if !strings.HasPrefix(trimmed, "{") {
+			return "", ErrInvalidDesignFile()
+		}
 		var doc map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(patternFile), &doc); err != nil {
 			return "", err
 		}
 		if doc == nil {
-			return "", fmt.Errorf("design file must be an object")
+			return "", ErrInvalidDesignFile()
 		}
-		idBytes, err := json.Marshal(id.String())
-		if err != nil {
-			return "", err
+		for key, value := range fields {
+			encoded, err := json.Marshal(value)
+			if err != nil {
+				return "", err
+			}
+			doc[key] = encoded
 		}
-		nameBytes, err := json.Marshal(name)
-		if err != nil {
-			return "", err
-		}
-		verBytes, err := json.Marshal(version)
-		if err != nil {
-			return "", err
-		}
-		doc["id"] = idBytes
-		doc["name"] = nameBytes
-		doc["version"] = verBytes
 		byt, err := json.Marshal(doc)
 		if err != nil {
 			return "", err
 		}
 		return string(byt), nil
 	}
+
+	var root yamlv3.Node
+	if err := encoding.Unmarshal([]byte(patternFile), &root); err != nil {
+		return "", err
+	}
+	if root.Kind != yamlv3.DocumentNode || len(root.Content) != 1 || root.Content[0].Kind != yamlv3.MappingNode {
+		return "", ErrInvalidDesignFile()
+	}
+
 	var doc map[string]interface{}
 	if err := encoding.Unmarshal([]byte(patternFile), &doc); err != nil {
 		return "", err
 	}
 	if doc == nil {
-		return "", fmt.Errorf("design file must be an object")
+		return "", ErrInvalidDesignFile()
 	}
-	doc["id"] = id.String()
-	doc["name"] = name
-	doc["version"] = version
+	for key, value := range fields {
+		doc[key] = value
+	}
 	byt, err := yaml.Marshal(doc)
 	if err != nil {
 		return "", err
@@ -478,60 +485,24 @@ func clonedPatternFile(patternFile string, id uuid.UUID, name, version string) (
 	return string(byt), nil
 }
 
+// clonedPatternFile stamps the clone's id, name and version into the source
+// file while preserving custom metadata not represented by the typed schema.
+func clonedPatternFile(patternFile string, id uuid.UUID, name, version string) (string, error) {
+	return stampPatternFile(patternFile, map[string]string{
+		"id":      id.String(),
+		"name":    name,
+		"version": version,
+	})
+}
+
 // savedPatternFile stamps the version and, for a new local user design, its ID
-// into the submitted file instead of re-marshalling the parsed design:
-// yaml.Marshal drops keys the schema leaves
-// unmodelled (PatternFile_Metadata.AdditionalProperties is yaml:"-"), so the
-// save would lose submitted metadata it does not know.
-//
-// JSON input is spliced as map[string]json.RawMessage, keeping every nested
-// value byte-identical: decoding into map[string]interface{} turns numbers
-// into float64, so a buildId above 2^53 was stored as 9.007199254740992e+15.
-// The stored file stays JSON; readers parse with meshkit encoding.Unmarshal,
-// which accepts JSON and YAML.
+// into the submitted file while preserving unmodelled metadata.
 func savedPatternFile(patternFile, version string, newID *core.Uuid) (string, error) {
-	if json.Valid([]byte(patternFile)) {
-		var doc map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(patternFile), &doc); err != nil {
-			return "", err
-		}
-		if doc == nil {
-			return "", fmt.Errorf("design file must be an object")
-		}
-		bytv, err := json.Marshal(version)
-		if err != nil {
-			return "", err
-		}
-		doc["version"] = bytv
-		if newID != nil {
-			id, err := json.Marshal(newID)
-			if err != nil {
-				return "", err
-			}
-			doc["id"] = id
-		}
-		byt, err := json.Marshal(doc)
-		if err != nil {
-			return "", err
-		}
-		return string(byt), nil
-	}
-	var doc map[string]interface{}
-	if err := encoding.Unmarshal([]byte(patternFile), &doc); err != nil {
-		return "", err
-	}
-	if doc == nil {
-		return "", fmt.Errorf("design file must be an object")
-	}
-	doc["version"] = version
+	fields := map[string]string{"version": version}
 	if newID != nil {
-		doc["id"] = newID.String()
+		fields["id"] = newID.String()
 	}
-	byt, err := yaml.Marshal(doc)
-	if err != nil {
-		return "", err
-	}
-	return string(byt), nil
+	return stampPatternFile(patternFile, fields)
 }
 
 // updateSavedColumns updates an existing design with the columns the save
