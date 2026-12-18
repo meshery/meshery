@@ -22,10 +22,38 @@ test.describe('Extensions Section Tests', () => {
     const extensionsPage = new ExtensionsPage(page);
     const [hasVisibleExtensions] = await Promise.all([
       extensionsPage.hasNavigatorExtensionsCapability(),
-      extensionsPage.goto(),
+      page.goto('/', { waitUntil: 'domcontentloaded' }),
     ]);
     test.skip(!hasVisibleExtensions, 'The provider has no visible Navigator extensions.');
     await extensionsPage.verifyExtensionNavItemsUseTopLevelLayout();
+  });
+
+  test('Verify Meshery Catalog Section Details', async ({ page }) => {
+    const extensionsPage = new ExtensionsPage(page);
+    await extensionsPage.openCatalog();
+    const initialChecked = (await extensionsPage.getCatalogPreference()) ?? true;
+    await expect(extensionsPage.catalogToggleSwitch).toBeChecked({ checked: initialChecked });
+
+    const restoreCatalog = async () => {
+      if ((await extensionsPage.catalogToggleSwitch.isChecked()) !== initialChecked) {
+        await extensionsPage.toggleCatalog(initialChecked);
+      }
+      expect(await extensionsPage.getCatalogPreference()).toBe(initialChecked);
+    };
+
+    try {
+      await extensionsPage.toggleCatalog(!initialChecked);
+      await extensionsPage.verifyNewTab(extensionsPage.catalogLink, URLS.MESHERY.CATALOG);
+    } catch (error) {
+      await restoreCatalog().catch((cleanupError) => {
+        test.info().annotations.push({
+          type: 'Catalog cleanup failure',
+          description: String(cleanupError),
+        });
+      });
+      throw error;
+    }
+    await restoreCatalog();
   });
 
   test.describe(() => {
@@ -66,33 +94,6 @@ test.describe('Extensions Section Tests', () => {
         extensionsPage.designEmbedLearnMoreBtn,
         URLS.DESIGNS.DESIGNER_EMBED,
       );
-    });
-
-    test('Verify Meshery Catalog Section Details', async () => {
-      await expect(extensionsPage.catalogSectionHeading).toBeVisible();
-      const initialChecked = (await extensionsPage.getCatalogPreference()) ?? true;
-      await expect(extensionsPage.catalogToggleSwitch).toBeChecked({ checked: initialChecked });
-
-      const restoreCatalog = async () => {
-        if ((await extensionsPage.catalogToggleSwitch.isChecked()) !== initialChecked) {
-          await extensionsPage.toggleCatalog(initialChecked);
-        }
-        expect(await extensionsPage.getCatalogPreference()).toBe(initialChecked);
-      };
-
-      try {
-        await extensionsPage.toggleCatalog(!initialChecked);
-        await extensionsPage.verifyNewTab(extensionsPage.catalogLink, URLS.MESHERY.CATALOG);
-      } catch (error) {
-        await restoreCatalog().catch((cleanupError) => {
-          test.info().annotations.push({
-            type: 'Catalog cleanup failure',
-            description: String(cleanupError),
-          });
-        });
-        throw error;
-      }
-      await restoreCatalog();
     });
 
     test('Verify Meshery Adapter for Istio Section', async () => {

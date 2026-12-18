@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page, type Request } from '@playwright/test';
 import { DashboardPage } from './DashboardPage';
 
 const USER_PREFERENCES_PATH = '/api/user/prefs';
@@ -52,6 +52,41 @@ export class ExtensionsPage {
     await dashboardPage.navigateToExtensions();
     await this.page.waitForURL((url) => url.pathname === '/extensions');
     await expect(this.page).toHaveTitle('Extensions | Meshery');
+  }
+
+  async openCatalog(): Promise<void> {
+    const startupWrites: Request[] = [];
+    const recordStartupWrite = (request: Request) => {
+      const path = new URL(request.url()).pathname;
+      const method = request.method();
+      if (
+        (method === 'GET' && path === '/api/system/sync') ||
+        (method === 'POST' && path === USER_PREFERENCES_PATH)
+      ) {
+        startupWrites.push(request);
+      }
+    };
+
+    this.page.on('request', recordStartupWrite);
+    try {
+      await this.goto();
+      await expect(this.catalogSectionHeading).toBeVisible();
+      await this.page.evaluate(
+        () => new Promise<void>((resolve) => requestIdleCallback(() => resolve())),
+      );
+
+      for (const request of startupWrites) {
+        const response = await request.response();
+        const description = `${request.method()} ${request.url()}`;
+        if (!response) {
+          throw new Error(`Startup request failed before its response: ${description}`);
+        }
+        const error = (await response.finished()) ?? request.failure();
+        expect(error, `Startup request failed: ${description}`).toBeNull();
+      }
+    } finally {
+      this.page.off('request', recordStartupWrite);
+    }
   }
 
   async hasNavigatorExtensionsCapability(): Promise<boolean> {
