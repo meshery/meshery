@@ -82,15 +82,16 @@ func readMeshmodelSVG(storedPath string) (string, error) {
 }
 
 // hydrateSVGField replaces *field with the SVG it points at. Empty fields and
-// fields that already hold inline SVG markup are left alone, and so is a field
-// whose path is rejected or unreadable: the stored value is then exported as
-// is, which is what the registry already returns for it.
+// fields that already hold inline SVG markup are left alone. A field whose
+// path is rejected or unreadable is cleared, so a hostile path is not carried
+// in the archive to a consumer that might later resolve it.
 func hydrateSVGField(field *string) error {
 	if field == nil || *field == "" || strings.HasPrefix(strings.TrimSpace(*field), "<") {
 		return nil
 	}
 	svg, err := readMeshmodelSVG(*field)
 	if err != nil {
+		*field = ""
 		return err
 	}
 	*field = svg

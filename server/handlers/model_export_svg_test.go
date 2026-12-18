@@ -98,7 +98,7 @@ func TestHydrateSVGs(t *testing.T) {
 	err := hydrateModelSVGs(m)
 	assert.Error(t, err)
 	assert.Equal(t, testSVG, m.Metadata.SvgColor)
-	assert.Equal(t, "../../../../../etc/passwd", m.Metadata.SvgWhite, "rejected path must be left unread")
+	assert.Empty(t, m.Metadata.SvgWhite, "rejected path must be cleared, not exported")
 
 	assert.NoError(t, hydrateModelSVGs(&model.ModelDefinition{}), "nil metadata must not panic")
 	assert.NoError(t, hydrateComponentSVGs(&compv1beta3.ComponentDefinition{}), "nil styles must not panic")
@@ -117,9 +117,18 @@ func TestHydrateSVGs(t *testing.T) {
 // leak the target file into the exported archive.
 func TestExportModel_SVGPathTraversal(t *testing.T) {
 	root, secretPath := setupSVGRoot(t)
-	rel, err := filepath.Rel(filepath.Dir(root), secretPath)
+	// legacy reaches the secret through the old reader, which read
+	// "../../" + path relative to the working directory, so this test fails
+	// if the unchecked ReplaceSVGData reads are restored.
+	cwd, err := os.Getwd()
 	require.NoError(t, err)
-	traversal := meshmodelSVGPathPrefix + "../" + filepath.ToSlash(rel)
+	legacyRel, err := filepath.Rel(filepath.Join(cwd, "..", ".."), secretPath)
+	require.NoError(t, err)
+	legacy := filepath.ToSlash(legacyRel)
+	// prefixed passes the prefix check and escapes the root with "..".
+	rootRel, err := filepath.Rel(filepath.Dir(root), secretPath)
+	require.NoError(t, err)
+	prefixed := meshmodelSVGPathPrefix + "../" + filepath.ToSlash(rootRel)
 
 	rm, _ := newTestRegistryDB(t)
 	modelName := "svg-traversal-model"
@@ -139,8 +148,8 @@ func TestExportModel_SVGPathTraversal(t *testing.T) {
 		Category:      category.CategoryDefinition{Name: "Orchestration"},
 		Status:        model.Enabled,
 		Metadata: &model.ModelDefinition_Metadata{
-			SvgColor: traversal,
-			SvgWhite: "../../" + secretPath,
+			SvgColor: legacy,
+			SvgWhite: prefixed,
 		},
 	}
 	id, err := m.GenerateID()
@@ -160,7 +169,7 @@ func TestExportModel_SVGPathTraversal(t *testing.T) {
 			Version:       "v1.0.0",
 			Model:         modelv1beta2.Model{Version: "v1.0.0"},
 		},
-		Styles: &core.ComponentStyles{SvgColor: traversal, SvgWhite: traversal, SvgComplete: traversal},
+		Styles: &core.ComponentStyles{SvgColor: legacy, SvgWhite: prefixed, SvgComplete: legacy},
 	}
 	_, _, err = rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), comp)
 	require.NoError(t, err)
@@ -194,6 +203,7 @@ func TestExportModel_SVGPathTraversal(t *testing.T) {
 		body, err := io.ReadAll(tr)
 		require.NoError(t, err)
 		assert.NotContains(t, string(body), testSecret, "archive entry %s leaked a file outside the svg root", hdr.Name)
+		assert.NotContains(t, string(body), legacy, "archive entry %s carried a rejected svg path", hdr.Name)
 		if strings.Contains(hdr.Name, "/components/") {
 			sawComponent = true
 		}

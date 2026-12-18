@@ -1430,7 +1430,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	// read to the meshmodels icon directory; the schemas ReplaceSVGData helper
 	// read any path a stored "../" string resolved to (CWE-22).
 	if err := hydrateModelSVGs(model); err != nil {
-		h.log.Warn(fmt.Errorf("model export: model svg hydration: %w", err))
+		h.log.Warn(ErrExportModel(err, "model svg hydration"))
 	}
 	// The model name is interpolated into filesystem paths below. Reject anything
 	// that is not a single path component so a hostile name cannot escape the
@@ -1523,7 +1523,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 
 	for _, comp := range components {
 		if err := hydrateComponentSVGs(&comp); err != nil {
-			h.log.Warn(fmt.Errorf("model export: component svg hydration: %w", err))
+			h.log.Warn(ErrExportModel(err, "component svg hydration"))
 		}
 		comp.Model = patternutils.ModelV1beta1ToV1beta2(model)
 		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
