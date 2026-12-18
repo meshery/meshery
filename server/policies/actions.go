@@ -146,7 +146,8 @@ func newAddRelationshipAction(rel *relationship.RelationshipDefinition) PolicyAc
 // isConfigurationPath reports whether a mutator/mutated reference addresses the
 // component's effective configuration rather than the component envelope. A
 // leading "configuration" segment descends into Configuration; an unprefixed
-// path addresses Configuration when it resolves only there, matching the target
+// path addresses Configuration when its value or its deepest existing prefix
+// resolves there rather than only in the envelope, matching the target
 // configurationForComponentAtPath reads through so applyComponentConfigPatches
 // writes and removes from the same object.
 func isConfigurationPath(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile) bool {
@@ -159,11 +160,33 @@ func isConfigurationPath(path []string, comp *component.ComponentDefinition, des
 	if comp == nil {
 		return false
 	}
-	envelope, err := toGenericMap(comp)
-	if err == nil && envelope != nil && objectGetNested(envelope, path, nil) != nil {
+	var envelope map[string]interface{}
+	if projected, err := toGenericMap(comp); err == nil {
+		envelope = projected
+	}
+	config := componentConfigMap(getComponentConfiguration(comp, design))
+	if objectGetNested(envelope, path, nil) != nil {
 		return false
 	}
-	return objectGetNested(getComponentConfiguration(comp, design), path, nil) != nil
+	if objectGetNested(config, path, nil) != nil {
+		return true
+	}
+	configDepth := deepestExistingPrefix(config, path)
+	if configDepth == 0 {
+		return false
+	}
+	return configDepth >= deepestExistingPrefix(envelope, path)
+}
+
+// deepestExistingPrefix returns the length of the longest proper prefix of path
+// that resolves to a non-nil value in obj.
+func deepestExistingPrefix(obj map[string]interface{}, path []string) int {
+	for depth := len(path) - 1; depth > 0; depth-- {
+		if objectGetNested(obj, path[:depth], nil) != nil {
+			return depth
+		}
+	}
+	return 0
 }
 
 // getComponentUpdateOp returns the appropriate update op based on whether the
