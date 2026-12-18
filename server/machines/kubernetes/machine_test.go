@@ -591,10 +591,13 @@ func TestDetachConcurrentWithConnectAndDeleteDoesNotRace(t *testing.T) {
 				_ = m.IsSetupInProgress()
 				_ = m.IsRetryPending()
 				_ = m.LifecycleContext()
-				_ = mch.GetControllerHandlersForEachContext()
+				for _, handler := range mch.GetControllerHandlersForEachContext() {
+					_ = handler
+				}
 				_ = mch.GetOperatorsStatusMap()
 			}
 		}(i)
 	}
 	wg.Wait()
+	m.detachWG.Wait()
 }

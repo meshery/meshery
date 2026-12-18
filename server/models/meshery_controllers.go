@@ -81,7 +81,8 @@ type MesheryControllersHelper struct {
 	lifecycleMu sync.Mutex
 
 	// meshsync data handler for a particular context
-	ctxMeshsyncDataHandler *MeshsyncDataHandler
+	ctxMeshsyncDataHandler     *MeshsyncDataHandler
+	ctxMeshsyncDataHandlerMode connections.MeshsyncDeploymentMode
 
 	// meshsyncConnectedEventEmitted tracks whether we already published the
 	// "MeshSync connected in <mode> mode" event for the current data-handler
@@ -262,7 +263,14 @@ func (mch *MesheryControllersHelper) GetOperatorChartError() error {
 func (mch *MesheryControllersHelper) GetControllerHandlersForEachContext() map[MesheryController]controllers.IMesheryController {
 	mch.ctrlMu.RLock()
 	defer mch.ctrlMu.RUnlock()
-	return mch.ctxControllerHandlers
+	if mch.ctxControllerHandlers == nil {
+		return nil
+	}
+	handlers := make(map[MesheryController]controllers.IMesheryController, len(mch.ctxControllerHandlers))
+	for ctrl, handler := range mch.ctxControllerHandlers {
+		handlers[ctrl] = handler
+	}
+	return handlers
 }
 
 func (mch *MesheryControllersHelper) GetMeshSyncDataHandlersForEachContext() *MeshsyncDataHandler {
@@ -411,6 +419,13 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 // connection in place.
 func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider) {
 	ctxID := k8scontext.ID
+	if mch.ctxMeshsyncDataHandler != nil && mch.ctxMeshsyncDataHandlerMode != mch.meshsyncDeploymentMode {
+		mch.log.Infof(
+			"MesheryControllersHelper::addMeshsyncDataHandlersLocked retiring stale MeshSync data handler for contextID = %s (old mode = %s, new mode = %s)",
+			ctxID, mch.ctxMeshsyncDataHandlerMode, mch.meshsyncDeploymentMode,
+		)
+		mch.removeMeshSyncDataHandlerLocked(ctxID)
+	}
 	if mch.ctxMeshsyncDataHandler == nil {
 		var brokerHandler broker.Handler
 		var target *brokerTarget
@@ -492,6 +507,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 			return
 		}
 		mch.ctxMeshsyncDataHandler = msDataHandler
+		mch.ctxMeshsyncDataHandlerMode = mch.meshsyncDeploymentMode
 		mch.log.Info(fmt.Sprintf("MeshSync connected for Kubernetes context (%s)", ctxID))
 		if target != nil {
 			// Rebuild with the same inputs. Only the context's values are kept:
@@ -908,7 +924,10 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Context, contextID string) {
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
+	mch.removeMeshSyncDataHandlerLocked(contextID)
+}
 
+func (mch *MesheryControllersHelper) removeMeshSyncDataHandlerLocked(contextID string) {
 	mch.stopBrokerSupervisorLocked()
 	// A rebuild may be waiting for its replacement to connect while its old
 	// handler is still alive: cancel the wait and stop the old handler here,
@@ -927,6 +946,7 @@ func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Conte
 		mch.log.Infof("MesheryControllersHelper::RemoveMeshSyncDataHandler for contextID = %s", contextID)
 		mch.ctxMeshsyncDataHandler.Stop()
 		mch.ctxMeshsyncDataHandler = nil
+		mch.ctxMeshsyncDataHandlerMode = ""
 	}
 	// Allow a fresh "MeshSync connected" event when a new handler is attached.
 	mch.meshsyncConnectedEventEmitted.Store(false)
@@ -1127,10 +1147,10 @@ func (mch *MesheryControllersHelper) operatorDeploymentConfig() controllers.Oper
 // The returned reason is empty unless a substitution happened; callers log it
 // and emit it so no correction is silent.
 func (mch *MesheryControllersHelper) pinnedOperatorDeploymentConfig() (depConfig controllers.OperatorDeploymentConfig, reason string, err error) {
-	depConfig = mch.operatorDeploymentConfig()
-
+	depConfig = mch.oprDepConfig
 	source := OperatorChartVersionDerived
-	if connections.OperatorChartVersionFromControllersConfig(mch.getControllersConfig()) != "" {
+	if version := connections.OperatorChartVersionFromControllersConfig(mch.getControllersConfig()); version != "" {
+		depConfig.MesheryReleaseVersion = version
 		source = OperatorChartVersionRequested
 	}
 
