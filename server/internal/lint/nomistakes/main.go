@@ -176,7 +176,7 @@ func runLint(r runner, stdout *os.File) error {
 			return err
 		}
 		if trimmed := strings.TrimSpace(string(unformatted)); trimmed != "" {
-			fmt.Fprintln(stdout, trimmed)
+			_, _ = fmt.Fprintln(stdout, trimmed)
 			return fmt.Errorf("gofmt found unformatted files")
 		}
 	}
