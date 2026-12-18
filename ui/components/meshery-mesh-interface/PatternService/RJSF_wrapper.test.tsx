@@ -90,8 +90,9 @@ describe('RJSFWrapper', () => {
     vi.useRealTimers();
   });
 
-  it('clears the loading timer on unmount', () => {
+  it('clears the 300ms loading timer on unmount', () => {
     vi.useFakeTimers();
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
     const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
     const { unmount } = render(
       <RJSFWrapper
@@ -101,9 +102,14 @@ describe('RJSFWrapper', () => {
       />,
     );
 
-    unmount();
-    expect(clearTimeoutSpy).toHaveBeenCalled();
+    const loadingTimerIndex = setTimeoutSpy.mock.calls.findIndex((call) => call[1] === 300);
+    expect(loadingTimerIndex).toBeGreaterThanOrEqual(0);
+    const loadingTimerId = setTimeoutSpy.mock.results[loadingTimerIndex].value;
 
+    unmount();
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(loadingTimerId);
+
+    setTimeoutSpy.mockRestore();
     clearTimeoutSpy.mockRestore();
     vi.useRealTimers();
   });
