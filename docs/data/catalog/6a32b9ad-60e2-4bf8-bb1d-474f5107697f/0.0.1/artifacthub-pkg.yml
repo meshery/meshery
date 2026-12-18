@@ -1,0 +1,20 @@
+version: 0.0.1
+name: nginx-behind-a-kubernetes-clusterip-service
+displayName: NGINX behind a Kubernetes ClusterIP Service
+createdAt: "2026-11-26T17:16:26Z"
+description: A Kubernetes Deployment runs two NGINX replicas. A ClusterIP Service selects pods labeled app=nginx-web and forwards HTTP traffic on port 80 to their named http port.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/6a32b9ad-60e2-4bf8-bb1d-474f5107697f/0.0.1/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "The Service is reachable inside the cluster. The nginx:stable-alpine tag can change between pulls. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 26eb0bf5-accd-4c8e-87e6-2d3a6bd0eba3
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png
