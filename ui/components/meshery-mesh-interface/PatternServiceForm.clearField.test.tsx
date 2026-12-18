@@ -122,13 +122,22 @@ async function clearField(user: ReturnType<typeof userEvent.setup>, input: HTMLI
 describe('clearing a component settings field', () => {
   it('leaves a defaulted field empty instead of restoring the default', async () => {
     const user = userEvent.setup();
-    await mountForm();
+    const onSettingsChange = await mountForm();
 
-    const name = screen.getByLabelText('name') as HTMLInputElement;
-    expect(name.value).toBe('');
+    const namespace = screen.getByLabelText('namespace') as HTMLInputElement;
+    expect(namespace.value).toBe('default');
 
-    await clearField(user, name);
-    expect(name.value).toBe('');
+    await clearField(user, namespace);
+    expect(namespace.value).toBe('');
+
+    await user.tab();
+    // The cleared value must reach the emitted settings, not just the input:
+    // without ui:emptyValue RJSF unsets the key and re-applies the schema
+    // default, so the design would still carry `namespace: default`.
+    await waitFor(
+      () => expect(onSettingsChange.mock.calls.at(-1)?.[0]).toMatchObject({ namespace: '' }),
+      { timeout: 5000 },
+    );
   });
 
   it('accepts a replacement value after clearing', async () => {

@@ -47,11 +47,9 @@ function RJSFWrapper(props) {
 
   React.useEffect(() => {
     if (!_.isEqual(schema, { rjsfSchema: {}, uiSchema: {} })) {
-      const timer = setTimeout(() => {
+      setTimeout(() => {
         setIsLoading(false);
       }, 300); // for showing circular progress
-
-      return () => clearTimeout(timer);
     }
   }, [schema]);
 

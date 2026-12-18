@@ -84,18 +84,13 @@ export default defineConfig({
       lib: path.resolve(__dirname, './lib'),
       css: path.resolve(__dirname, './css'),
       machines: path.resolve(__dirname, './machines'),
-      // tsconfig.json also declares these bare aliases; without them any test
-      // that mounts a component importing e.g. `utils/hooks/useNotification`
-      // fails to resolve.
+      // Bare specifiers the codebase imports directly (e.g.
+      // `utils/hooks/useNotification`). tsconfig.json resolves them through
+      // `baseUrl: "."`; without these aliases any test that mounts such a
+      // component fails to resolve.
       utils: path.resolve(__dirname, './utils'),
       assets: path.resolve(__dirname, './assets'),
-      components: path.resolve(__dirname, './components'),
-      graphql: path.resolve(__dirname, './graphql'),
       'rtk-query': path.resolve(__dirname, './rtk-query'),
-      constants: path.resolve(__dirname, './constants'),
-      api: path.resolve(__dirname, './api'),
-      theme: path.resolve(__dirname, './theme'),
-      store: path.resolve(__dirname, './store'),
     },
   },
 });
