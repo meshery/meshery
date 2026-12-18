@@ -117,9 +117,23 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 		return "", err
 	}
 	if len(again) != len(enabled) || !containsHelmResources(again, enabled, false) {
-		return "", nil
+		return "", errHelmRenderVaries
 	}
 	varies := !maps.Equal(enabled, again)
+	if varies {
+		// Candidates are compared with this render, so it must be reproducible.
+		text, err := renderHelmChart(ctx, raw, nil, true)
+		if err != nil {
+			return "", err
+		}
+		third, _, err := splitHelmManifest(ctx, text, parsed, budget)
+		if err != nil {
+			return "", err
+		}
+		if !maps.Equal(again, third) {
+			return "", errHelmRenderVaries
+		}
+	}
 	found := map[helmResourceID]bool{}
 	var disabled []string
 	for ok {
@@ -197,6 +211,8 @@ func containsHelmResources(docs, want map[helmResourceID]string, compareContent 
 	}
 	return true
 }
+
+var errHelmRenderVaries = errors.New("the chart renders differently each time")
 
 // Fix the output of direct randAlphaNum calls on a throwaway chart. The
 // resources saved in the design always come from the unmodified templates.
