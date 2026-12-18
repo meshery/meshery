@@ -34,6 +34,14 @@ func FuzzNewPatternFileFromCytoscapeJSJSON(f *testing.F) {
 	f.Add("my-design", []byte(`{"elements":[{"position":{"x":1,"y":2},"scratch":{"_data":{"displayName":"a"}}}]}`))
 
 	f.Fuzz(func(t *testing.T, name string, data []byte) {
-		_, _ = NewPatternFileFromCytoscapeJSJSON(name, data)
+		pf, err := NewPatternFileFromCytoscapeJSJSON(name, data)
+		if err != nil {
+			return
+		}
+		for i, c := range pf.Components {
+			if c == nil || c.DisplayName == "" {
+				t.Fatalf("component %d is nil or has an empty display name on success", i)
+			}
+		}
 	})
 }
