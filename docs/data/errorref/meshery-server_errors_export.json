@@ -4615,6 +4615,15 @@
         "short_description": "Meshery Server could not carry saved connection types into the type column",
         "probable_cause": "The database is read-only, locked by another process or not reachable",
         "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1527": {
+        "name": "ErrMigrateMeshSyncIndexesCode",
+        "code": "1527",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
       }
     }
   }
