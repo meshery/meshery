@@ -1014,6 +1014,179 @@ func TestReplaceSeededPatterns_DuplicatePublishedNamesPreserveEveryID(t *testing
 	}
 }
 
+func TestReplaceSeededPatterns_DuplicatePublishedNamesRemapMappings(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	if err := db.AutoMigrate(&schemasWorkspace.WorkspacesDesignsMapping{}); err != nil {
+		t.Fatalf("migrate workspace design mappings: %v", err)
+	}
+
+	duplicateIDs := []uuid.UUID{uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())}
+	for _, id := range duplicateIDs {
+		if err := db.Create(&MesheryPattern{
+			ID:          &id,
+			Name:        "catalog-demo",
+			PatternFile: persisterTestDesign,
+			Visibility:  Published,
+		}).Error; err != nil {
+			t.Fatalf("store duplicate published design: %v", err)
+		}
+	}
+	removedID := uuid.Must(uuid.NewV4())
+	if err := db.Create(&MesheryPattern{
+		ID:          &removedID,
+		Name:        "removed-demo",
+		PatternFile: persisterTestDesign,
+		Visibility:  Published,
+	}).Error; err != nil {
+		t.Fatalf("store removed published design: %v", err)
+	}
+
+	wp := &WorkspacePersister{DB: &database.Handler{DB: db}}
+	workspaces := []uuid.UUID{uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())}
+	removedWorkspace := uuid.Must(uuid.NewV4())
+	for i, mapping := range []struct {
+		workspaceID uuid.UUID
+		designID    uuid.UUID
+	}{
+		{workspaces[0], duplicateIDs[0]},
+		{workspaces[1], duplicateIDs[1]},
+		{workspaces[2], duplicateIDs[0]},
+		{workspaces[2], duplicateIDs[1]},
+		{removedWorkspace, removedID},
+	} {
+		if _, err := wp.AddDesignToWorkspace(mapping.workspaceID, mapping.designID); err != nil {
+			t.Fatalf("mapping #%d: %v", i, err)
+		}
+	}
+
+	seedID := uuid.Must(uuid.NewV4())
+	if err := mpp.ReplaceSeededPatterns([]*MesheryPattern{{
+		ID:          &seedID,
+		Name:        "catalog-demo",
+		PatternFile: persisterTestDesign,
+		Visibility:  Published,
+	}}); err != nil {
+		t.Fatalf("reseed catalog: %v", err)
+	}
+
+	var stored []MesheryPattern
+	if err := db.Where("visibility = ?", Published).Find(&stored).Error; err != nil {
+		t.Fatalf("load reseeded designs: %v", err)
+	}
+	if len(stored) != 1 || stored[0].ID == nil {
+		t.Fatalf("stored published designs = %d, want 1 with an id", len(stored))
+	}
+	retained := *stored[0].ID
+	if retained != duplicateIDs[0] && retained != duplicateIDs[1] {
+		t.Fatalf("retained id = %s, want one of the duplicate ids", retained)
+	}
+
+	for i, workspaceID := range workspaces {
+		var mappings []schemasWorkspace.WorkspacesDesignsMapping
+		if err := db.Where("workspace_id = ?", workspaceID).Find(&mappings).Error; err != nil {
+			t.Fatalf("workspace %d mappings: %v", i, err)
+		}
+		if len(mappings) != 1 || mappings[0].DesignID != retained {
+			t.Errorf("workspace %d mappings = %+v, want one mapping to retained id %s", i, mappings, retained)
+		}
+
+		raw, err := wp.GetWorkspaceDesigns(workspaceID, "", "", "0", "10", `{"assigned":true}`, nil)
+		if err != nil {
+			t.Fatalf("workspace %d designs: %v", i, err)
+		}
+		var page schemasWorkspace.MesheryDesignPage
+		if err := json.Unmarshal(raw, &page); err != nil {
+			t.Fatalf("decode workspace %d design page %s: %v", i, raw, err)
+		}
+		if page.TotalCount != 1 || len(page.Designs) != 1 {
+			t.Errorf("workspace %d designs = (totalCount=%d, len=%d), want (1, 1)", i, page.TotalCount, len(page.Designs))
+		}
+	}
+
+	var removedMappings int64
+	if err := db.Model(&schemasWorkspace.WorkspacesDesignsMapping{}).
+		Where("design_id = ?", removedID).Count(&removedMappings).Error; err != nil {
+		t.Fatalf("count removed design mappings: %v", err)
+	}
+	if removedMappings != 0 {
+		t.Errorf("removed design mappings = %d, want 0", removedMappings)
+	}
+}
+
+func TestReplaceSeededPatterns_ConcurrentWriterDoesNotFailReseed(t *testing.T) {
+	path := filepath.ToSlash(filepath.Join(t.TempDir(), "reseed.db"))
+	db, err := gorm.Open(sqlite.Open("file:"+path+"?_busy_timeout=10000&_journal_mode=WAL"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("sql db: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&MesheryPattern{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	writer, err := gorm.Open(sqlite.Open("file:"+path+"?_busy_timeout=0&_journal_mode=WAL"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open concurrent sqlite writer: %v", err)
+	}
+	writerSQL, err := writer.DB()
+	if err != nil {
+		t.Fatalf("concurrent writer sql db: %v", err)
+	}
+	t.Cleanup(func() { _ = writerSQL.Close() })
+
+	initialID := uuid.Must(uuid.NewV4())
+	if err := db.Create(&MesheryPattern{
+		ID:          &initialID,
+		Name:        "catalog-demo",
+		PatternFile: persisterTestDesign,
+		Visibility:  Published,
+	}).Error; err != nil {
+		t.Fatalf("store published design: %v", err)
+	}
+
+	fired := false
+	var concurrentWriteErr error
+	if err := db.Callback().Query().After("gorm:query").Register("test:reseed_concurrent_writer", func(tx *gorm.DB) {
+		if fired {
+			return
+		}
+		fired = true
+		writerID := uuid.Must(uuid.NewV4())
+		concurrentWriteErr = writer.Exec(
+			"INSERT INTO meshery_patterns (id, name, pattern_file, visibility, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			writerID, "concurrent", persisterTestDesign, Published, time.Now(), time.Now()).Error
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+
+	mpp := &MesheryPatternPersister{DB: &database.Handler{DB: db, Mutex: &sync.Mutex{}}}
+	freshID := uuid.Must(uuid.NewV4())
+	if err := mpp.ReplaceSeededPatterns([]*MesheryPattern{{
+		ID:          &freshID,
+		Name:        "catalog-demo",
+		PatternFile: persisterTestDesign,
+		Visibility:  Published,
+	}}); err != nil {
+		t.Fatalf("reseed catalog while another writer is active: %v", err)
+	}
+	if !fired {
+		t.Fatal("concurrent writer callback did not fire")
+	}
+	if concurrentWriteErr == nil {
+		t.Errorf("concurrent writer succeeded while reseed held the write lock; want it blocked")
+	}
+	var stored []MesheryPattern
+	if err := db.Find(&stored).Error; err != nil {
+		t.Fatalf("load stored designs: %v", err)
+	}
+	if len(stored) != 1 || stored[0].ID == nil || *stored[0].ID != initialID {
+		t.Errorf("stored designs = %d, want only the reseeded design with preserved id %s", len(stored), initialID)
+	}
+}
+
 func TestSaveMesheryPattern_DatabaseErrorIsMeshKitError(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 	id, _ := seedImportedPattern(t, db)
