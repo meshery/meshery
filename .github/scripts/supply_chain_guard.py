@@ -59,8 +59,24 @@ NPM_INSTALL_HOOKS = (
     "preprepare",
     "prepare",
     "postprepare",
+    "prepublishOnly",
+    "prepack",
+    "postpack",
+    # Runs whenever an npm command changes node_modules.
     "dependencies",
 )
+
+# The guard's own files. Any change to them, deletion included, is a finding,
+# so that weakening or removing the guard needs a maintainer to merge over a
+# failed check. Compared case-insensitively.
+GUARD_FILES = (
+    ".github/scripts/supply_chain_guard.py",
+    ".github/scripts/supply_chain_guard_test.py",
+    ".github/workflows/supply-chain-guard.yml",
+)
+# Set by the workflow when the base branch has no guard yet (the pull request
+# that first adds it). Only then are changes to GUARD_FILES not findings.
+BOOTSTRAP_ENV = "SUPPLY_CHAIN_GUARD_BOOTSTRAP"
 
 FONT_MAGIC = {
     ".ttf": (b"\x00\x01\x00\x00", b"true"),
@@ -76,7 +92,7 @@ FONT_DIR_COMPANION_NAMES = ("license", "licence", "readme", "ofl")
 FONT_DIR_COMPANION_NAME_SUFFIXES = ("", ".txt", ".md")
 FONT_DIR_NAMES = ("fonts", "webfonts")
 
-BLOCKED_BASENAMES = {
+BLOCKED_BASENAMES = {  # lowercase
     "conftest.py": "pytest loads conftest.py automatically; the malware uses it as a loader",
     "temp_auto_push.bat": "file name of the malware's git worm",
 }
@@ -106,6 +122,24 @@ def changed_paths(base: str, head: str) -> list[str]:
     return [p for p in out.decode("utf-8", "surrogateescape").split("\0") if p]
 
 
+def all_changed_paths(base: str, head: str) -> list[str]:
+    """Every path touched between base and head, deletions and old rename names included."""
+    out = git("diff", "--name-only", "-z", "--no-renames", base, head, "--")
+    return [p for p in out.decode("utf-8", "surrogateescape").split("\0") if p]
+
+
+def check_guard_files(base: str, head: str) -> list[Finding]:
+    if os.environ.get(BOOTSTRAP_ENV) == "1":
+        return []
+    guarded = {g.lower() for g in GUARD_FILES}
+    return [
+        Finding(path, "changes or deletes one of the supply-chain guard's own files; "
+                "a maintainer must review it and merge over this check")
+        for path in all_changed_paths(base, head)
+        if path.lower() in guarded
+    ]
+
+
 def blob(rev: str, path: str) -> bytes | None:
     proc = subprocess.run(
         ["git", "--literal-pathspecs", "show", f"{rev}:{path}"],
@@ -117,7 +151,9 @@ def blob(rev: str, path: str) -> bytes | None:
 
 def check_path(path: str) -> list[Finding]:
     """Findings that depend on the path alone."""
-    p = PurePosixPath(path)
+    # Lowercase: on case-insensitive filesystems (default macOS and Windows)
+    # `.VSCODE/tasks.json` or `Conftest.py` land in the same place.
+    p = PurePosixPath(path.lower())
     parts = p.parts
     findings = []
     if ".vscode" in parts[:-1]:
@@ -126,7 +162,7 @@ def check_path(path: str) -> list[Finding]:
             "adds or changes a .vscode/ file; editor task files can run code "
             "when the folder is opened, and .vscode/ is gitignored here",
         ))
-    if path == "init":
+    if str(p) == "init":
         findings.append(Finding(path, "adds a root `init` file, a known malware loader name"))
     if p.name in BLOCKED_BASENAMES:
         findings.append(Finding(path, BLOCKED_BASENAMES[p.name]))
@@ -252,15 +288,33 @@ def scan(base: str, head: str) -> list[Finding]:
             content = blob(head, path)
             if content is not None:
                 findings += check_font(path, content)
-        if p.name == "package.json":
+        if p.name.lower() == "package.json":
             findings += check_package_json(path, base, head)
     findings += check_leading_whitespace(base, head, paths)
+    findings += check_guard_files(base, head)
     return findings
 
 
+def escape_data(value: str) -> str:
+    """Escape a workflow command's message so a path cannot start a new command."""
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def escape_property(value: str) -> str:
+    return escape_data(value).replace(":", "%3A").replace(",", "%2C")
+
+
+def safe_path(path: str) -> str:
+    """A path for the Markdown summary: control characters and backticks escaped."""
+    return "".join(
+        c if c.isprintable() and c != "`" else f"\\x{ord(c):02x}" if ord(c) < 256 else f"\\u{ord(c):04x}"
+        for c in path
+    )
+
+
 def annotate(f: Finding) -> str:
-    loc = f"file={f.path}" + (f",line={f.line}" if f.line else "")
-    return f"::error {loc},title=Supply-chain guard::{f.path} {f.message}"
+    loc = f"file={escape_property(f.path)}" + (f",line={f.line}" if f.line else "")
+    return f"::error {loc},title=Supply-chain guard::{escape_data(f.path + ' ' + f.message)}"
 
 
 def main(argv: list[str]) -> int:
@@ -276,7 +330,7 @@ def main(argv: list[str]) -> int:
             if findings:
                 fh.write("## Supply-chain guard: findings\n\n")
                 for f in findings:
-                    where = f"{f.path}:{f.line}" if f.line else f.path
+                    where = f"{safe_path(f.path)}:{f.line}" if f.line else safe_path(f.path)
                     fh.write(f"- `{where}` {f.message}\n")
                 fh.write(
                     "\nDo not check this branch out locally or open it in an editor. "

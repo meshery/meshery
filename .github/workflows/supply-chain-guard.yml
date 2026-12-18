@@ -87,6 +87,7 @@ jobs:
           else
             echo "::notice title=Supply-chain guard::The base branch has no guard yet, so this run uses the copy being merged."
             echo "GUARD_DIR=$GITHUB_WORKSPACE/pr/.github/scripts" >> "$GITHUB_ENV"
+            echo "SUPPLY_CHAIN_GUARD_BOOTSTRAP=1" >> "$GITHUB_ENV"
           fi
 
       - name: Run guard unit tests

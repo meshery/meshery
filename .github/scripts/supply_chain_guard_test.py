@@ -165,6 +165,59 @@ class WhitespaceTests(RepoCase):
         self.assertClean({"docs/data/openapi.yml": b"a:\n" + b" " * 80 + b"b: 1\n"})
 
 
+class CaseTests(RepoCase):
+    def test_uppercase_variants(self):
+        found = self.findings_after({
+            ".VSCODE/tasks.json": b"{}",
+            "Conftest.py": b"x",
+            "INIT": b"x",
+            "Utils/Session.py": b"x",
+        })
+        self.assertEqual(sorted(f.path for f in found),
+                         sorted([".VSCODE/tasks.json", "Conftest.py", "INIT", "Utils/Session.py"]))
+
+    def test_uppercase_package_json_hook(self):
+        self.assertFlags({"tools/Package.json": json.dumps({"scripts": {"postinstall": "node x"}}).encode()},
+                         "tools/Package.json")
+
+
+class GuardFileTests(RepoCase):
+    def setUp(self):
+        super().setUp()
+        os.environ.pop(guard.BOOTSTRAP_ENV, None)
+        for g in guard.GUARD_FILES:
+            self.write(g, b"original\n")
+        self.base = self.commit("guard installed")
+
+    def tearDown(self):
+        os.environ.pop(guard.BOOTSTRAP_ENV, None)
+        super().tearDown()
+
+    def test_modifying_guard_is_a_finding(self):
+        self.assertFlags({".github/scripts/supply_chain_guard.py": b"weakened\n"},
+                         ".github/scripts/supply_chain_guard.py")
+
+    def test_deleting_guard_is_a_finding(self):
+        (self.repo / ".github/workflows/supply-chain-guard.yml").unlink()
+        head = self.commit("delete")
+        found = guard.scan(self.base, head)
+        self.assertIn(".github/workflows/supply-chain-guard.yml", [f.path for f in found])
+
+    def test_bootstrap_allows_adding_guard(self):
+        os.environ[guard.BOOTSTRAP_ENV] = "1"
+        self.assertClean({".github/scripts/supply_chain_guard_test.py": b"changed\n"})
+
+
+class EscapingTests(unittest.TestCase):
+    def test_annotation_cannot_inject_commands(self):
+        line = guard.annotate(guard.Finding("a\n::warning::x,y:z%.js", "msg"))
+        self.assertNotIn("\n", line)
+        self.assertIn("file=a%0A%3A%3Awarning%3A%3Ax%2Cy%3Az%25.js", line)
+
+    def test_summary_path_is_escaped(self):
+        self.assertEqual(guard.safe_path("a\n`b"), "a\\x0a\\x60b")
+
+
 class AmbiguousNameTests(RepoCase):
     def test_root_file_named_head(self):
         self.write("HEAD", b"x\n")
