@@ -32,6 +32,7 @@ import (
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 	meshkitutils "github.com/meshery/meshkit/utils"
 
+	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 	_models "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/schemas/models/v1alpha3/relationship"
 	schemav1beta1 "github.com/meshery/schemas/models/v1beta1"
@@ -929,7 +930,7 @@ func processComponentDefinitions(entities []entity.Entity) []component.Component
 		comp, ok := r.(*component.ComponentDefinition)
 		if ok {
 			if comp.Model != nil {
-				comp.ModelReference = comp.Model.ToReference()
+				comp.ModelReference = patternutils.ModelReferenceV1beta2ToV1beta1(comp.Model.ToReference())
 			}
 
 			comps = append(comps, *comp)
@@ -1524,7 +1525,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 
 	for _, comp := range components {
 		_ = comp.ReplaceSVGData("../../")
-		comp.Model = model
+		comp.Model = patternutils.ModelV1beta1ToV1beta2(model)
 		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
 		if err != nil {
 			h.log.Error(err)

@@ -247,6 +247,22 @@ func initConfig() {
 	}
 }
 
+// Cobra parses flags before running OnInitialize. Look up the selected
+// command so -o is interpreted according to its own flags (it can also
+// mean a file path or organization ID).
+func structuredOutputRequested(args []string) bool {
+	cmd, _, err := RootCmd.Find(args)
+	if err != nil {
+		return false
+	}
+	output := cmd.Flags().Lookup("output-format")
+	if output == nil || !output.Changed {
+		return false
+	}
+	format := output.Value.String()
+	return strings.EqualFold(format, "json") || strings.EqualFold(format, "yaml")
+}
+
 func setupLogger() {
 	// default log level is info
 	logLevel := logrus.InfoLevel
@@ -257,7 +273,7 @@ func setupLogger() {
 	}
 
 	utils.Log = mesheryctllogger.GetMeshkitLogger(logLevel)
-	if connections.DiagnosticsRequested() || system.SignupJSONOutputRequested() || !strings.EqualFold(versionOutputFormat, "table") {
+	if structuredOutputRequested(os.Args[1:]) || connections.DiagnosticsRequested() || system.SignupJSONOutputRequested() {
 		utils.Log.UpdateLogOutput(os.Stderr)
 	}
 }
