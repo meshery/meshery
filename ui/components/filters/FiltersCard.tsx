@@ -328,7 +328,7 @@ function FiltersCard_({
                 {/* Save button */}
                 <Tooltip title="Save" arrow interactive placement="bottom">
                   <IconButton
-                    aria-label="Save"
+                    aria-label={name ? `Save ${name}` : 'Save'}
                     permissionKey={Keys.CatalogManagementEditWasmFilter}
                     onClick={(ev) => genericClickHandler(ev, updateHandler)}
                   >
@@ -339,7 +339,7 @@ function FiltersCard_({
                 {/* Delete Button */}
                 <Tooltip title="Delete" arrow interactive placement="bottom">
                   <IconButton
-                    aria-label="Delete"
+                    aria-label={name ? `Delete ${name}` : 'Delete'}
                     permissionKey={Keys.CatalogManagementDeleteWasmFilter}
                     onClick={(ev) => genericClickHandler(ev, deleteHandler)}
                   >

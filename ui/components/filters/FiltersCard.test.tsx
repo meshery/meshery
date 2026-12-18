@@ -307,10 +307,10 @@ describe('FiltersCard', () => {
     expect(screen.getByRole('button', { name: 'Enter Fullscreen' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Exit Fullscreen' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: `Save ${baseProps.name}` }));
     expect(updateHandler).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: `Delete ${baseProps.name}` }));
     expect(deleteHandler).toHaveBeenCalledTimes(1);
   });
 });
