@@ -314,6 +314,21 @@ def safe_path(path: str) -> str:
     )
 
 
+def md_text(text: str) -> str:
+    """Inert Markdown for the summary: every ASCII punctuation mark is
+    backslash-escaped and control characters are spelled out, so values copied
+    from the PR (npm hook commands) cannot render as links, HTML or formatting."""
+    out = []
+    for c in text:
+        if not c.isprintable():
+            out.append(f"\\x{ord(c):02x}" if ord(c) < 256 else f"\\u{ord(c):04x}")
+        elif c.isascii() and not c.isalnum() and c != " ":
+            out.append("\\" + c)
+        else:
+            out.append(c)
+    return "".join(out)
+
+
 def annotate(f: Finding) -> str:
     loc = f"file={escape_property(f.path)}" + (f",line={f.line}" if f.line else "")
     return f"::error {loc},title=Supply-chain guard::{escape_data(f.path + ' ' + f.message)}"
@@ -333,7 +348,7 @@ def main(argv: list[str]) -> int:
                 fh.write("## Supply-chain guard: findings\n\n")
                 for f in findings:
                     where = f"{safe_path(f.path)}:{f.line}" if f.line else safe_path(f.path)
-                    fh.write(f"- `{where}` {f.message}\n")
+                    fh.write(f"- `{where}` {md_text(f.message)}\n")
                 fh.write(
                     "\nDo not check this branch out locally or open it in an editor. "
                     "See https://github.com/meshery/meshery/issues/24312.\n"

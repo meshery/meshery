@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -224,6 +225,13 @@ class EscapingTests(unittest.TestCase):
 
     def test_summary_path_is_escaped(self):
         self.assertEqual(guard.safe_path("a\n`b"), "a\\x0a\\x60b")
+
+    def test_summary_message_is_inert(self):
+        rendered = guard.md_text("now '[click](https://x.test) <img src=x> **b**\u202e'")
+        # Every Markdown-significant character is backslash-escaped.
+        self.assertIsNone(re.search(r"(?<!\\)[\[\]()<>*]", rendered), rendered)
+        self.assertIn("\\[click\\]", rendered)
+        self.assertIn("\\u202e", rendered)
 
 
 class AmbiguousNameTests(RepoCase):
