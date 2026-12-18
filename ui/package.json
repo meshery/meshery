@@ -25,7 +25,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "relay": "relay-compiler",
-    "prepare": "cd .. && { [ -e .git ] && husky ui/.husky || true; }",
+    "prepare": "node .husky/install.mjs",
     "postinstall": "patch-package",
     "clean": "rm -rf .next,out",
     "audit:mui": "node scripts/audit-mui.js",
