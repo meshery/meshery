@@ -915,6 +915,43 @@ func TestSaveMesheryPattern_ConcurrentFirstSaveKeepsWinnerFields(t *testing.T) {
 	}
 }
 
+func TestSaveMesheryPattern_ConcurrentFirstSaveKeepsStampedIdentity(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+
+	fired := false
+	if err := db.Callback().Create().Before("gorm:create").Register("test:concurrent_insert_identity", func(tx *gorm.DB) {
+		if fired {
+			return
+		}
+		fired = true
+		tx.Session(&gorm.Session{NewDB: true}).Exec(
+			"INSERT INTO meshery_patterns (id, name, pattern_file, visibility, created_at) VALUES (?, ?, ?, ?, ?)",
+			id, "winner", persisterTestDesign, Public, persisterTestCreatedAt)
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+
+	if _, err := mpp.SaveMesheryPattern(postStylePattern(id)); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if !fired {
+		t.Fatalf("insert path was not taken")
+	}
+
+	got := loadPattern(t, db, id)
+	file, err := patterns.GetPatternFormat(got.PatternFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.ID != id {
+		t.Errorf("file id = %s, want row id %s (conflict fallback must keep the stamped identity)", file.ID, id)
+	}
+	if string(file.Version) != "0.0.2" {
+		t.Errorf("version = %s, want 0.0.2", file.Version)
+	}
+}
+
 func TestSaveMesheryPattern_DeletedDuringSaveIsError(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 	id, _ := seedImportedPattern(t, db)
