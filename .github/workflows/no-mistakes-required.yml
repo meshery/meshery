@@ -82,4 +82,4 @@ jobs:
       # satisfied in the merge queue.
       - name: Merge queue pass-through
         if: github.event_name == 'merge_group'
-        run: echo "Merge queue run - this pull request passed the no-mistakes gate on its own head before entering the queue."
+        run: echo "Merge queue run - queued pull requests passed the no-mistakes gate on their own heads before entering the queue."
