@@ -367,9 +367,7 @@ func (h *Handler) applyControllersConfigToConnection(
 		// watch-list are re-read. Serialize the restart with disconnect so
 		// a config reapply cannot attach a new handler after teardown.
 		restarted := restartEmbeddedMeshSyncIfConnected(machineCtx, func(k8sCtx models.K8sContext) {
-			ctrlHelper.SetControllersConfig(merged)
-			ctrlHelper.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
-			ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userID, systemID, provider)
+			ctrlHelper.RestartMeshSyncDataHandlers(ctx, k8sCtx, merged, userID, systemID, provider)
 		})
 		if !restarted {
 			h.log.Debugf("controllers config: skipped embedded MeshSync restart for disconnected connection %s; configuration applies on next connect", connectionID)
