@@ -10,6 +10,7 @@ import (
 	"github.com/meshery/schemas/models/core"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/internal/sql"
 	"github.com/meshery/meshkit/database"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -243,6 +244,10 @@ func (mfp *MesheryFilterPersister) SaveMesheryFilter(filter *MesheryFilter) ([]b
 	if exists {
 		err = mfp.updateSavedColumns(filter)
 	} else {
+		// A new filter with no location is a local upload, same as before.
+		if len(filter.Location) == 0 {
+			filter.Location = sql.Map{"host": "", "path": "", "type": "local", "branch": ""}
+		}
 		suppliedVisibility := filter.Visibility
 		if filter.Visibility == "" {
 			filter.Visibility = Private
@@ -285,6 +290,9 @@ func (mfp *MesheryFilterPersister) updateSavedColumns(filter *MesheryFilter) err
 	omit := []string{"created_at"}
 	if len(filter.FilterFile) == 0 {
 		omit = append(omit, "filter_file")
+	}
+	if len(filter.Location) == 0 {
+		omit = append(omit, "location")
 	}
 	if len(filter.CatalogData) == 0 {
 		omit = append(omit, "catalog_data")

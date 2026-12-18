@@ -198,8 +198,10 @@ func (h *Handler) handleFilterPOST(
 		if parsedBody.FilterData.Name == "" {
 			parsedBody.FilterData.Name = "meshery-filter-" + utils.GetRandomAlphabetsOfDigit(5)
 		}
-		// Assign a location if no location is specified
-		if len(parsedBody.FilterData.Location) == 0 {
+		// A new upload with no location is a local file. An update that omits
+		// the location keeps the filter's stored source, so do not fill in a
+		// local one for an existing filter id.
+		if len(parsedBody.FilterData.Location) == 0 && parsedBody.FilterData.ID == nil {
 			parsedBody.FilterData.Location = map[string]interface{}{
 				"host":   "",
 				"path":   "",

@@ -466,3 +466,49 @@ func TestCloneMesheryFilterExisting(t *testing.T) {
 		t.Errorf("rows = %d, want 2 (source + clone)", n)
 	}
 }
+
+// TestSaveMesheryFilterUpdateKeepsStoredLocation checks that a configuration
+// save from the UI, which omits filterData.location, keeps the filter's
+// existing GitHub source instead of resetting it to local.
+func TestSaveMesheryFilterUpdateKeepsStoredLocation(t *testing.T) {
+	db, mfp := newFilterPersisterTestDB(t)
+	id := seedPublishedFilter(t, db)
+	githubLocation := isql.Map{
+		"host":   "github.com/example/filters",
+		"path":   "dist/limit.yaml",
+		"type":   "github",
+		"branch": "main",
+	}
+	if err := db.Model(&MesheryFilter{}).Where("id = ?", id).Update("location", githubLocation).Error; err != nil {
+		t.Fatalf("store github location: %v", err)
+	}
+
+	record := &MesheryFilter{ID: &id, Name: "stored", FilterFile: []byte("ratelimit: 50"), CatalogData: isql.Map{}}
+	if _, err := mfp.SaveMesheryFilter(record); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	got := loadFilter(t, db, id)
+	if got.Location["type"] != "github" || got.Location["host"] != "github.com/example/filters" {
+		t.Errorf("location = %v, want the stored GitHub source to survive the save", got.Location)
+	}
+	if !bytes.Equal(got.FilterFile, []byte("ratelimit: 50")) {
+		t.Errorf("filter_file = %q, want the new configuration", got.FilterFile)
+	}
+}
+
+// TestSaveMesheryFilterNewUploadDefaultsToLocal checks that a new filter that
+// carries no location is still stored as a local upload.
+func TestSaveMesheryFilterNewUploadDefaultsToLocal(t *testing.T) {
+	db, mfp := newFilterPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+
+	if _, err := mfp.SaveMesheryFilter(&MesheryFilter{ID: &id, Name: "upload", FilterFile: filterTestFile}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	got := loadFilter(t, db, id)
+	if got.Location["type"] != "local" {
+		t.Errorf("location = %v, want a local upload", got.Location)
+	}
+}
