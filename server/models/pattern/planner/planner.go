@@ -147,6 +147,8 @@ func validateComponentIDs(design string, components []*component.ComponentDefini
 }
 
 // CreatePlan takes in the application components and creates a plan of execution for it.
+// It returns ErrInvalidComponentID if any entry in design.Components is nil, has a
+// nil UUID, or shares a duplicate ID; annotations are not validated for IDs.
 //
 // A component's "dependsOn" entries name other components of the same design by
 // their name, while the plan is keyed by component id, so each declared
