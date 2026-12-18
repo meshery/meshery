@@ -3,9 +3,15 @@
 setup() {
     load "$E2E_HELPERS_PATH/bats_libraries"
     _load_bats_libraries
-    # registry generate requires the repository root; resolve the existing binary before changing directory.
-    export MESHERYCTL_BIN="$(cd "$(dirname "$MESHERYCTL_BIN")" && pwd)/$(basename "$MESHERYCTL_BIN")"
-    cd "$BATS_TEST_DIRNAME/../../../.."
+    # setup_suite.bash exports MESHERYCTL_BIN relative to mesheryctl/tests/e2e; resolve it before changing to the repository root.
+    if [ -z "${MESHERYCTL_BIN:-}" ]; then
+        export MESHERYCTL_BIN="$BATS_TEST_DIRNAME/../../../mesheryctl"
+    fi
+    case "$MESHERYCTL_BIN" in
+        /*) ;;
+        *) export MESHERYCTL_BIN="$(cd "$(dirname "$MESHERYCTL_BIN")" && pwd)/$(basename "$MESHERYCTL_BIN")" ;;
+    esac
+    cd "$BATS_TEST_DIRNAME/../../../.." || return 1
     export TESTDATA_DIR="$TEMP_DATA_DIR/testdata/registry"
     mkdir -p "$TESTDATA_DIR"  
     export FIXTURES_DIR="$BATS_TEST_DIRNAME/fixtures"
@@ -62,14 +68,14 @@ require_spreadsheet_credentials() {
 
 @test "given valid spreadsheet credentials and a model name when running mesheryctl registry generate then only that model is generated" {
     require_spreadsheet_credentials
-    run "$MESHERYCTL_BIN" registry generate --spreadsheet-id "$TEST_SPREADSHEET_ID" --spreadsheet-cred "$TEST_SPREADSHEET_CRED" --model "flyte"
+    run "$MESHERYCTL_BIN" registry generate --spreadsheet-id "$TEST_SPREADSHEET_ID" --spreadsheet-cred "$TEST_SPREADSHEET_CRED" --model "flyte" --output "$TESTDATA_DIR/models-flyte"
     assert_success
     common_outputs_on_success
 }
 
 @test "given valid spreadsheet credentials when running mesheryctl registry generate then models are generated successfully" {
     require_spreadsheet_credentials
-    run "$MESHERYCTL_BIN" registry generate --spreadsheet-id "$TEST_SPREADSHEET_ID" --spreadsheet-cred "$TEST_SPREADSHEET_CRED"
+    run "$MESHERYCTL_BIN" registry generate --spreadsheet-id "$TEST_SPREADSHEET_ID" --spreadsheet-cred "$TEST_SPREADSHEET_CRED" --output "$TESTDATA_DIR/models"
     assert_success
     common_outputs_on_success
 }
