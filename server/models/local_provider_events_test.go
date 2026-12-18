@@ -39,4 +39,18 @@ func TestGetEventsPopulatesReadCountAndPage(t *testing.T) {
 	if resp.TotalCount != 4 {
 		t.Errorf("TotalCount = %d, want 4", resp.TotalCount)
 	}
+
+	filtered, err := provider.GetEvents("", &events.EventsFilter{Limit: 10, Status: events.Unread}, 0, userID, sysID)
+	if err != nil {
+		t.Fatalf("GetEvents with unread filter: %v", err)
+	}
+	if filtered.ReadCount != 3 {
+		t.Errorf("ReadCount with unread filter = %d, want 3", filtered.ReadCount)
+	}
+	if filtered.TotalCount != 1 {
+		t.Errorf("TotalCount with unread filter = %d, want 1", filtered.TotalCount)
+	}
+	if len(filtered.Events) != 1 {
+		t.Errorf("len(Events) with unread filter = %d, want 1", len(filtered.Events))
+	}
 }
