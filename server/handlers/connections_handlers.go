@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -433,15 +434,16 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 
 	// Filters are passed as repeated query params — the standard convention
 	// across the API (e.g. ?kind=kubernetes&kind=meshery&status=connected). No
-	// per-param JSON decoding.
+	// per-param JSON decoding. An empty or whitespace-only value (`?status=`)
+	// means no filter, not a filter for that literal string.
 	queryParam := struct {
 		Status []string
 		Kind   []string
 		Type   []string
 	}{
-		Status: q["status"],
-		Kind:   q["kind"],
-		Type:   q["type"],
+		Status: nonEmptyValues(q["status"]),
+		Kind:   nonEmptyValues(q["kind"]),
+		Type:   nonEmptyValues(q["type"]),
 	}
 
 	var connectionsPage *connections.ConnectionPage
@@ -464,6 +466,13 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
 		return
 	}
+}
+
+// nonEmptyValues drops empty and whitespace-only entries from a repeated query
+// param. The slice comes from a fresh req.URL.Query() parse, so filtering it in
+// place is safe.
+func nonEmptyValues(values []string) []string {
+	return slices.DeleteFunc(values, func(v string) bool { return strings.TrimSpace(v) == "" })
 }
 
 // getAllConnections serves pageSize=all by walking the provider in pages of
@@ -989,7 +998,8 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	eventBuilder := events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(systemID).WithCategory("connection").WithAction("delete")
 
 	// A Kubernetes connection deleted while NOTFOUND retires its unreachable
-	// condition, so the deletion event resolves it.
+	// condition, so the deletion event resolves it. Read the status before the
+	// machine is retired below: its Delete transition rewrites the row.
 	resolvesUnreachable := false
 	existing, _, gerr := provider.GetConnectionByID(token, connectionID)
 	if gerr == nil && existing != nil {
@@ -1003,6 +1013,13 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	// the database.
 	isKubernetes := (gerr == nil && existing != nil && strings.EqualFold(existing.Kind, "kubernetes"))
 	var inst *machines.StateMachine
+	// retired reports that the Delete transition completed, so the row already
+	// reads "deleted" and the cluster-side teardown has started; teardownErr
+	// holds the reason it did not. Both are reported on the delete event below:
+	// a teardown that failed, or one that cannot be undone because the provider
+	// then refused the row delete, is invisible to the user otherwise.
+	var retired bool
+	var teardownErr error
 
 	if isKubernetes && h.ConnectionToStateMachineInstanceTracker != nil {
 		if tracked, ok := h.ConnectionToStateMachineInstanceTracker.Get(connectionID); ok && tracked != nil && helpers.HasMachineContext(tracked) {
@@ -1099,9 +1116,13 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 			defer cancel()
 			event, sendErr := inst.SendEvent(detachedCtx, machines.Delete, nil)
 			if sendErr != nil {
+				teardownErr = sendErr
 				h.log.Warnf("failed to transition Kubernetes connection %s to deleted during teardown: %v", connectionID, sendErr)
-			} else if event != nil && event.ResolvedAt != nil {
-				resolvesUnreachable = true
+			} else {
+				retired = true
+				if event != nil && event.ResolvedAt != nil {
+					resolvesUnreachable = true
+				}
 			}
 		}
 	}
@@ -1135,7 +1156,17 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		metadata := map[string]interface{}{
 			"error": _err,
 		}
-		event := eventBuilder.WithSeverity(events.Error).WithDescription("Error deleting connection").WithMetadata(metadata).Build()
+		description := "Error deleting connection"
+		if retired {
+			// The machine cannot be put back: its teardown has started and the
+			// row was left in the "deleted" state by the transition.
+			description = "Error deleting connection; it was already disconnected and marked deleted"
+			metadata["connectionRetired"] = true
+		}
+		if teardownErr != nil {
+			metadata["teardownError"] = teardownErr.Error() // an error value marshals to {}
+		}
+		event := eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(metadata).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
 		h.log.Error(_err)
@@ -1177,7 +1208,13 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	} else {
 		eventBuilder = eventBuilder.WithSeverity(events.Informational)
 	}
-	event := eventBuilder.WithDescription(description).Build()
+	eventBuilder = eventBuilder.WithDescription(description)
+	if teardownErr != nil {
+		eventBuilder = eventBuilder.WithSeverity(events.Warning).WithMetadata(map[string]interface{}{
+			"teardownError": teardownErr.Error(), // an error value marshals to {}
+		})
+	}
+	event := eventBuilder.Build()
 
 	h.persistAndPublish(provider, token, userID, event)
 
