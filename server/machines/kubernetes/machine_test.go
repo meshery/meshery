@@ -597,8 +597,4 @@ func TestDetachConcurrentWithConnectAndDeleteDoesNotRace(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-
-	// Drain any background detach/setup goroutines before the test exits.
-	m.controllerLock.Lock()
-	m.controllerLock.Unlock()
 }
