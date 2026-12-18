@@ -212,8 +212,6 @@ mesheryctl system context delete [context name]
 					}
 				}
 			}
-		}
-		if newContext != "" {
 			viper.Set("current-context", newContext)
 			snapshot.restoreCurrent = true
 			switchedCurrentContext = true

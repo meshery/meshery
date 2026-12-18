@@ -345,10 +345,10 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			wantRemaining: []string{"local", "local2"},
 		},
 		{
-			name:          "--set on a non-current context switches to it",
+			name:          "--set on a non-current context keeps the current context",
 			args:          []string{"context", "delete", "local2", "--set", "local3", "-y"},
 			extraContext:  true,
-			wantCurrent:   "local3",
+			wantCurrent:   "local",
 			wantRemaining: []string{"local", "local3"},
 		},
 	}
