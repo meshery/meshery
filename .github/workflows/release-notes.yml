@@ -1,0 +1,191 @@
+name: Release Notes Publisher
+
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      debug_mode:
+        description: Enable debug logging
+        required: false
+        default: false
+        type: boolean
+      release-tag:
+        description: Release tag to publish into docs
+        required: true
+        type: string
+      prerelease:
+        description: Whether this release is a prerelease
+        required: false
+        default: false
+        type: boolean
+      release-body:
+        description: Release notes markdown body to publish into docs
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-notes-publisher
+  cancel-in-progress: false
+
+jobs:
+  update_release_notes_docs:
+    runs-on: ubuntu-24.04
+    env:
+      MAIL_CONFIGURED: ${{ secrets.MAIL_USERNAME != '' && secrets.MAIL_PASSWORD != '' }}
+    steps:
+      - name: 🔍 Introspect Inputs
+        env:
+          DEBUG_MODE_INPUT: ${{ inputs.debug_mode || false }}
+          RELEASE_TAG_INPUT: ${{ inputs['release-tag'] || '' }}
+          PRERELEASE_INPUT: ${{ inputs.prerelease || false }}
+          ACTOR: ${{ github.actor }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_REF: ${{ github.ref }}
+          RELEASE_TAG_EVENT: ${{ github.event.release.tag_name || '' }}
+          RELEASE_PRERELEASE_EVENT: ${{ github.event.release.prerelease || false }}
+        run: |
+          echo "::group::Workflow Inputs"
+          printf 'Debug Mode: %s\n' "$DEBUG_MODE_INPUT"
+          printf 'Release Tag Input: %s\n' "$RELEASE_TAG_INPUT"
+          printf 'Prerelease Input: %s\n' "$PRERELEASE_INPUT"
+          printf 'Actor: %s\n' "$ACTOR"
+          printf 'Event Name: %s\n' "$EVENT_NAME"
+          printf 'Ref: %s\n' "$WORKFLOW_REF"
+          printf 'Release Tag From Event: %s\n' "$RELEASE_TAG_EVENT"
+          printf 'Release Prerelease From Event: %s\n' "$RELEASE_PRERELEASE_EVENT"
+          echo "::endgroup::"
+
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          token: ${{ secrets.RELEASE_NOTES_PAT }}
+          ref: master
+          fetch-depth: 0
+
+      - name: Prepare release notes file
+        id: prepare_release_notes
+        uses: actions/github-script@v8
+        env:
+          MANUAL_RELEASE_TAG: ${{ inputs['release-tag'] || '' }}
+          MANUAL_RELEASE_BODY: ${{ inputs['release-body'] || '' }}
+          MANUAL_PRERELEASE: ${{ inputs.prerelease || false }}
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+
+            const isManual = context.eventName === 'workflow_dispatch';
+            const tag = (isManual ? process.env.MANUAL_RELEASE_TAG : context.payload.release?.tag_name || '').trim();
+            const prerelease = isManual
+              ? `${process.env.MANUAL_PRERELEASE}`.toLowerCase() === 'true'
+              : Boolean(context.payload.release?.prerelease);
+            const body = isManual ? process.env.MANUAL_RELEASE_BODY : (context.payload.release?.body || '');
+
+            if (!tag) {
+              core.setFailed('Unable to determine the release tag for the docs update.');
+              return;
+            }
+            if (!/^[A-Za-z0-9._+-]+$/.test(tag) || tag === '.' || tag === '..' || tag.includes('..')) {
+              core.setFailed(`Invalid release tag for release notes filename: ${JSON.stringify(tag)}`);
+              return;
+            }
+            if (!body.trim()) {
+              core.setFailed(`Release body for ${tag} is empty; refusing to overwrite release notes with an empty body.`);
+              return;
+            }
+
+            const processedBody = body.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+            const content = [
+              '---',
+              `title: ${JSON.stringify(tag)}`,
+              `date: ${new Date().toISOString().slice(0, 10)}`,
+              `tag: ${JSON.stringify(tag)}`,
+              `prerelease: ${prerelease}`,
+              '---',
+              '',
+              processedBody,
+              '',
+            ].join('\n');
+
+            const releasesDir = path.resolve(process.env.GITHUB_WORKSPACE, 'docs', 'content', 'en', 'project', 'releases');
+            const releaseFile = path.resolve(releasesDir, `${tag}.md`);
+            if (!releaseFile.startsWith(releasesDir + path.sep)) {
+              core.setFailed(`Resolved release file escapes releases directory: ${releaseFile}`);
+              return;
+            }
+            const tempFile = path.join(process.env.RUNNER_TEMP, `release-notes-${tag}.md`);
+
+            fs.mkdirSync(releasesDir, { recursive: true });
+            fs.mkdirSync(path.dirname(tempFile), { recursive: true });
+            fs.writeFileSync(releaseFile, content, 'utf8');
+            fs.writeFileSync(tempFile, content, 'utf8');
+
+            core.info(`Prepared release notes for ${tag} at ${releaseFile}`);
+            core.setOutput('release_tag', tag);
+            core.setOutput('release_file', releaseFile);
+            core.setOutput('temp_file', tempFile);
+
+      - name: Commit and push release notes
+        env:
+          RELEASE_FILE: ${{ steps.prepare_release_notes.outputs.release_file }}
+          RELEASE_TAG: ${{ steps.prepare_release_notes.outputs.release_tag }}
+          TEMP_FILE: ${{ steps.prepare_release_notes.outputs.temp_file }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          git config user.name l5io
+          git config user.email ci@meshery.io
+
+          for attempt in 1 2 3; do
+            echo "Attempt ${attempt}: syncing release notes on top of origin/master"
+            git fetch origin master
+            git checkout master
+            git reset --hard origin/master
+
+            mkdir -p "$(dirname "$RELEASE_FILE")"
+            cp "$TEMP_FILE" "$RELEASE_FILE"
+            git add "$RELEASE_FILE"
+
+            if git diff --cached --quiet; then
+              echo "Release notes for ${RELEASE_TAG} are already up to date."
+              exit 0
+            fi
+
+            git commit --signoff -m "[Docs] Release Notes for Meshery ${RELEASE_TAG}" --author="${ACTOR} <${ACTOR}@users.noreply.github.com>"
+
+            if git push origin HEAD:master; then
+              exit 0
+            fi
+
+            git reset --hard origin/master
+            sleep $((attempt * 10))
+          done
+
+          echo "Failed to publish release notes for ${RELEASE_TAG} after repeated push retries."
+          exit 1
+
+      - name: 🚨 Email Alert on Failure
+        if: failure() && env.MAIL_CONFIGURED == 'true'
+        uses: dawidd6/action-send-mail@v7
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "Workflow Failed: ${{ github.workflow }}"
+          to: maintainers@meshery.io
+          from: support@meshery.io
+          secure: true
+          body: |
+            The release notes publishing workflow failed.
+            Repository: ${{ github.repository }}
+            Workflow: ${{ github.workflow }}
+            Run URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            Event: ${{ github.event_name }}
+            Release Tag: ${{ steps.prepare_release_notes.outputs.release_tag || github.event.release.tag_name || inputs['release-tag'] || 'unknown' }}

@@ -1,0 +1,20 @@
+version: 0.0.6
+name: ml-api-nginx-deployment
+displayName: ml-api-nginx-deployment
+createdAt: "2026-11-07T13:20:55Z"
+description: A minimal Kubernetes starter design. A Deployment runs one nginx replica and a ClusterIP Service exposes it on port 80. A good template for a small API or web service.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/d9eb8548-8578-4f67-b76e-32a97ab77b0f/0.0.6/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Uses a placeholder nginx image, so replace it with your own application image before real use. The Service is ClusterIP, so it is not reachable from outside the cluster unless you add an Ingress or change the Service type. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: f8bd70e5-b07d-4c19-aab3-d0aef7407b2a
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png
