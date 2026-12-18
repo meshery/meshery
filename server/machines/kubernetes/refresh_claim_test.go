@@ -316,7 +316,7 @@ func TestDiscoverAction_RejectedSaveChangesNothing(t *testing.T) {
 	// Use a provider that rejects the save
 	providerCtx := context.WithValue(context.Background(), models.ProviderCtxKey, &rejectingSaveProvider{})
 	providerCtx = context.WithValue(providerCtx, models.TokenCtxKey, "test-token")
-	
+
 	_, _, err = (&DiscoverAction{}).Execute(providerCtx, m, nil)
 	if err == nil {
 		t.Fatal("expected DiscoverAction to return an error when save is rejected")
@@ -375,7 +375,7 @@ func TestDiscoverAction_RefreshDuringSaveAppliesNothing(t *testing.T) {
 
 	ctxA := buildCtx("refreshed", serverA.URL, "t1", idA)
 	ctxB := buildCtx("refreshed", "https://b.example.invalid:6443", "t2", idB)
-	
+
 	ot := models.NewOperatorTracker(false)
 	seedClaim(log, ot, ctxA)
 	m := &MachineCtx{K8sContext: ctxA, OperatorTracker: ot, log: log, lastKnownServerID: &idA}
@@ -390,7 +390,7 @@ func TestDiscoverAction_RefreshDuringSaveAppliesNothing(t *testing.T) {
 	}
 	ctx := context.WithValue(context.Background(), models.ProviderCtxKey, refreshingProvider)
 	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
-	
+
 	_, _, err = (&DiscoverAction{}).Execute(ctx, m, nil)
 	if err != nil {
 		t.Fatalf("DiscoverAction.Execute: %v", err)
@@ -424,15 +424,15 @@ func TestRefreshK8sContext_ClusterMoveStopsMeshSyncHandler(t *testing.T) {
 
 	ctxA := buildCtx("refreshed", urlA, "t1", idA)
 	ctxB := buildCtx("refreshed", urlB, "t2", idB)
-	
+
 	ot := models.NewOperatorTracker(false)
 	seedClaim(log, ot, ctxA)
-	
+
 	var stopCount int
 	m := &MachineCtx{
-		K8sContext:      ctxA,
-		OperatorTracker: ot,
-		log:             log,
+		K8sContext:        ctxA,
+		OperatorTracker:   ot,
+		log:               log,
 		lastKnownServerID: &idA,
 		stopMeshSyncFn: func(_ context.Context, connID string) {
 			stopCount++
@@ -463,15 +463,15 @@ func TestRefreshK8sContext_ServerIDChangeStopsMeshSyncHandler(t *testing.T) {
 
 	ctxWithA := buildCtx("refreshed", url, "t1", idA)
 	ctxWithB := buildCtx("refreshed", url, "t2", idB)
-	
+
 	ot := models.NewOperatorTracker(false)
 	seedClaim(log, ot, ctxWithA)
-	
+
 	var stopCount int
 	m := &MachineCtx{
-		K8sContext:      ctxWithA,
-		OperatorTracker: ot,
-		log:             log,
+		K8sContext:        ctxWithA,
+		OperatorTracker:   ot,
+		log:               log,
 		lastKnownServerID: &idA,
 		stopMeshSyncFn: func(_ context.Context, connID string) {
 			stopCount++
@@ -501,15 +501,15 @@ func TestRefreshK8sContext_CredentialRotationDoesNotStopMeshSyncHandler(t *testi
 
 	ctx1 := buildCtx("refreshed", url, "t1", id)
 	ctx2 := buildCtx("refreshed", url, "t2", id) // same server, same ID, different token
-	
+
 	ot := models.NewOperatorTracker(false)
 	seedClaim(log, ot, ctx1)
-	
+
 	var stopCount int
 	m := &MachineCtx{
-		K8sContext:      ctx1,
-		OperatorTracker: ot,
-		log:             log,
+		K8sContext:        ctx1,
+		OperatorTracker:   ot,
+		log:               log,
 		lastKnownServerID: &id,
 		stopMeshSyncFn: func(_ context.Context, connID string) {
 			stopCount++
@@ -540,10 +540,10 @@ func TestRefreshK8sContext_LearningFirstIDDoesNotStopMeshSync(t *testing.T) {
 		c.KubernetesServerID = nil
 		return c
 	}
-	
+
 	ot := models.NewOperatorTracker(false)
 	seedClaim(log, ot, noID("t1"))
-	
+
 	var stopCount int
 	m := &MachineCtx{
 		K8sContext:      noID("t1"),
@@ -567,6 +567,107 @@ func TestRefreshK8sContext_LearningFirstIDDoesNotStopMeshSync(t *testing.T) {
 	if m.lastKnownServerID == nil || *m.lastKnownServerID != id {
 		t.Fatalf("lastKnownServerID = %v, want %v", m.lastKnownServerID, id)
 	}
+}
+
+func TestRefreshK8sContext_PrePopulatedMachineSeedsLastKnownServerID(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idA := core.Uuid(uuid.Must(uuid.NewV4()))
+	idB := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	t.Run("same-URL refresh with new server ID stops MeshSync", func(t *testing.T) {
+		const url = "https://a.example.invalid:6443"
+		ctxA := buildCtx("refreshed", url, "t1", idA)
+		ctxB := buildCtx("refreshed", url, "t2", idB)
+
+		ot := models.NewOperatorTracker(false)
+		seedClaim(log, ot, ctxA)
+
+		var stopCount int
+		m := &MachineCtx{
+			K8sContext:      ctxA,
+			OperatorTracker: ot,
+			log:             log,
+			stopMeshSyncFn: func(_ context.Context, connID string) {
+				stopCount++
+				if connID != ctxA.ID {
+					t.Errorf("stopMeshSyncFn called with connection ID %q, want %q", connID, ctxA.ID)
+				}
+			},
+		}
+
+		if _, err := m.RefreshK8sContext(ctxB, events.NewEvent(), log); err != nil {
+			t.Fatal(err)
+		}
+		if stopCount != 1 {
+			t.Fatalf("stopCount = %d, want 1", stopCount)
+		}
+		if m.lastKnownServerID == nil || *m.lastKnownServerID != idB {
+			t.Fatalf("lastKnownServerID = %v, want %v", m.lastKnownServerID, idB)
+		}
+	})
+
+	t.Run("same-URL refresh with nil ID then discovery of new ID stops MeshSync", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/namespaces/kube-system":
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"metadata": map[string]string{"uid": idB.String()},
+				})
+			case "/version":
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"major":      "1",
+					"minor":      "30",
+					"gitVersion": "v1.30.0",
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+
+		ctxA := buildCtx("refreshed", server.URL, "t1", idA)
+		ctxNil := buildCtx("refreshed", server.URL, "t2", idA)
+		ctxNil.KubernetesServerID = nil
+
+		ot := models.NewOperatorTracker(false)
+		seedClaim(log, ot, ctxA)
+
+		var stopCount int
+		m := &MachineCtx{
+			K8sContext:      ctxA,
+			OperatorTracker: ot,
+			log:             log,
+			stopMeshSyncFn: func(_ context.Context, connID string) {
+				stopCount++
+				if connID != ctxA.ID {
+					t.Errorf("stopMeshSyncFn called with connection ID %q, want %q", connID, ctxA.ID)
+				}
+			},
+		}
+
+		if _, err := m.RefreshK8sContext(ctxNil, events.NewEvent(), log); err != nil {
+			t.Fatal(err)
+		}
+		if stopCount != 0 {
+			t.Fatalf("stopCount after nil-ID refresh = %d, want 0", stopCount)
+		}
+
+		ctx := context.WithValue(context.Background(), models.ProviderCtxKey, &mockProviderForDiscoverTest{})
+		ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+		if _, _, err := (&DiscoverAction{}).Execute(ctx, m, nil); err != nil {
+			t.Fatalf("DiscoverAction.Execute: %v", err)
+		}
+		if stopCount != 1 {
+			t.Fatalf("stopCount after DiscoverAction = %d, want 1", stopCount)
+		}
+		if m.lastKnownServerID == nil || *m.lastKnownServerID != idB {
+			t.Fatalf("lastKnownServerID = %v, want %v", m.lastKnownServerID, idB)
+		}
+	})
 }
 
 func TestDiscoverAction_LearningFirstIDDoesNotStopMeshSync(t *testing.T) {
@@ -604,7 +705,7 @@ func TestDiscoverAction_LearningFirstIDDoesNotStopMeshSync(t *testing.T) {
 
 	ot := models.NewOperatorTracker(false)
 	seedClaim(log, ot, ctxNoID)
-	
+
 	var stopCount int
 	m := &MachineCtx{
 		K8sContext:      ctxNoID,
@@ -659,15 +760,4 @@ func (r *refreshDuringSaveProvider) SaveK8sContext(_ string, k8sContext models.K
 	seedClaim(r.log, r.ot, r.newCtx)
 	// Save succeeds, but the stale check after it should discard the result
 	return connections.Connection{ID: core.Uuid(uuid.Must(uuid.NewV4()))}, nil
-}
-
-// mockMesheryCtrlsHelper records RemoveMeshSyncDataHandler calls.
-type mockMesheryCtrlsHelper struct {
-	removeCalled   bool
-	removedConnID  string
-}
-
-func (m *mockMesheryCtrlsHelper) RemoveMeshSyncDataHandler(_ context.Context, connectionID string) {
-	m.removeCalled = true
-	m.removedConnID = connectionID
 }

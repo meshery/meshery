@@ -134,17 +134,7 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
 	machinectx.K8sContext.Version = k8sContext.Version
 	machinectx.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, machinectx.K8sContext)
-	// Update lastKnownServerID and stop MeshSync if the cluster identity changed
-	if k8sContext.KubernetesServerID != nil {
-		if machinectx.lastKnownServerID == nil {
-			// Learning the first ID: do not stop MeshSync
-			machinectx.lastKnownServerID = k8sContext.KubernetesServerID
-		} else if *machinectx.lastKnownServerID != *k8sContext.KubernetesServerID {
-			// Server ID changed: stop the MeshSync data handler bound to the old cluster
-			machinectx.stopMeshSyncHandler(ctx, machinectx.K8sContext.ID)
-			machinectx.lastKnownServerID = k8sContext.KubernetesServerID
-		}
-	}
+	machinectx.updateServerIDLocked(ctx, prev, k8sContext.KubernetesServerID)
 	machinectx.setupLock.Unlock()
 
 	// machinectx.log.Debug("exiting execute func from discovered state", connection)

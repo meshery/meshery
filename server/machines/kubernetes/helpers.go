@@ -117,17 +117,7 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 			prev := m.K8sContext
 			m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID
 			m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
-			// Update lastKnownServerID when we learn a non-nil ID
-			if newCtx.KubernetesServerID != nil {
-				if m.lastKnownServerID == nil {
-					// Learning the first ID: do not stop MeshSync
-					m.lastKnownServerID = newCtx.KubernetesServerID
-				} else if *m.lastKnownServerID != *newCtx.KubernetesServerID {
-					// Server ID changed: stop the MeshSync data handler bound to the old cluster
-					m.stopMeshSyncHandler(context.Background(), m.K8sContext.ID)
-					m.lastKnownServerID = newCtx.KubernetesServerID
-				}
-			}
+			m.updateServerIDLocked(context.Background(), prev, newCtx.KubernetesServerID)
 			return true, nil
 		}
 	}
@@ -146,22 +136,38 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 	m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, newCtx)
 	// Stop the MeshSync data handler if the connection moves to a different cluster
 	if prev.Server != newCtx.Server {
+		if m.lastKnownServerID == nil && prev.KubernetesServerID != nil {
+			m.lastKnownServerID = prev.KubernetesServerID
+		}
 		// Server URL changed: definitely a different cluster
 		m.stopMeshSyncHandler(context.Background(), m.K8sContext.ID)
 		if newCtx.KubernetesServerID != nil {
 			m.lastKnownServerID = newCtx.KubernetesServerID
 		}
-	} else if newCtx.KubernetesServerID != nil && m.lastKnownServerID != nil && *newCtx.KubernetesServerID != *m.lastKnownServerID {
-		// Same URL but different server ID: stop MeshSync
-		m.stopMeshSyncHandler(context.Background(), m.K8sContext.ID)
-		m.lastKnownServerID = newCtx.KubernetesServerID
-	} else if newCtx.KubernetesServerID != nil && m.lastKnownServerID == nil {
-		// Learning the first ID: do not stop MeshSync
-		m.lastKnownServerID = newCtx.KubernetesServerID
+	} else {
+		m.updateServerIDLocked(context.Background(), prev, newCtx.KubernetesServerID)
 	}
 	m.K8sContext = newCtx
 	m.clientset = handler
 	return true, nil
+}
+
+// updateServerIDLocked seeds lastKnownServerID from prev when unset, then
+// updates it from nextID and stops the MeshSync data handler if the cluster
+// identity changed. Callers must hold setupLock.
+func (m *MachineCtx) updateServerIDLocked(ctx context.Context, prev models.K8sContext, nextID *core.Uuid) {
+	if m.lastKnownServerID == nil && prev.KubernetesServerID != nil {
+		m.lastKnownServerID = prev.KubernetesServerID
+	}
+	if nextID == nil {
+		return
+	}
+	if m.lastKnownServerID == nil {
+		m.lastKnownServerID = nextID
+	} else if *m.lastKnownServerID != *nextID {
+		m.stopMeshSyncHandler(ctx, m.K8sContext.ID)
+		m.lastKnownServerID = nextID
+	}
 }
 
 // stopMeshSyncHandler stops the MeshSync data handler, using the test hook if set.
