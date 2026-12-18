@@ -250,28 +250,33 @@ func (d *driver) workloadSelector(ctx context.Context, resource string, target c
 }
 
 // selectPod picks the pod a console attaches to when an owner workload runs
-// several. Running pods win, so a terminal finds a process to attach to; among
-// them the most recently created wins, because after a rollout the pods created
-// last carry the current spec while the older ones are draining. Ties are broken
-// by name, so two consoles opened against one workload land on the same pod
-// rather than on whichever the API server happened to return first.
+// several. Running pods win, so a terminal finds a process to attach to; within
+// the same running state, pods without a DeletionTimestamp win over terminating
+// ones. Next, the most recently created replica wins, because after a rollout
+// the pods created last carry the current spec while older ones are draining.
+// Ties are broken by name, so two consoles opened against one workload land on
+// the same pod rather than on whichever the API server happened to return first.
 func selectPod(pods []corev1.Pod) *corev1.Pod {
 	best := &pods[0]
-	bestRunning := best.Status.Phase == corev1.PodRunning
 	for i := 1; i < len(pods); i++ {
-		candidate := &pods[i]
-		running := candidate.Status.Phase == corev1.PodRunning
-		switch {
-		case running && !bestRunning:
-			best, bestRunning = candidate, true
-		case running == bestRunning && isNewerPod(candidate, best):
-			best = candidate
+		if preferConsolePod(&pods[i], best) {
+			best = &pods[i]
 		}
 	}
 	return best
 }
 
-func isNewerPod(candidate, existing *corev1.Pod) bool {
+func preferConsolePod(candidate, existing *corev1.Pod) bool {
+	candidateRunning := candidate.Status.Phase == corev1.PodRunning
+	existingRunning := existing.Status.Phase == corev1.PodRunning
+	if candidateRunning != existingRunning {
+		return candidateRunning
+	}
+	candidateTerminating := !candidate.DeletionTimestamp.IsZero()
+	existingTerminating := !existing.DeletionTimestamp.IsZero()
+	if candidateTerminating != existingTerminating {
+		return !candidateTerminating
+	}
 	if !candidate.CreationTimestamp.Equal(&existing.CreationTimestamp) {
 		return candidate.CreationTimestamp.After(existing.CreationTimestamp.Time)
 	}

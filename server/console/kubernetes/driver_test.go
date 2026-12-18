@@ -2,7 +2,11 @@ package kubernetes
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +23,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8sclient "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 )
 
@@ -447,6 +453,212 @@ func TestSelectPod(t *testing.T) {
 	if got := selectPod(pods); got.Name != "aaa-running" {
 		t.Errorf("selectPod = %q, want the name tie-break to decide", got.Name)
 	}
+}
+
+func TestSelectPodPrefersNonTerminatingReplica(t *testing.T) {
+	labels := map[string]string{"app": "api"}
+	at := func(offset time.Duration) metav1.Time {
+		return metav1.NewTime(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).Add(offset))
+	}
+	deletingAt := at(2 * time.Hour)
+	zeroTime := metav1.Time{}
+
+	t.Run("prefers older live running pod over newer terminating running pod", func(t *testing.T) {
+		live := *labelledPod("api-live", "default", corev1.PodRunning, labels, "api")
+		live.CreationTimestamp = at(0)
+
+		terminating := *labelledPod("api-terminating", "default", corev1.PodRunning, labels, "api")
+		terminating.CreationTimestamp = at(time.Hour)
+		terminating.DeletionTimestamp = &deletingAt
+
+		for name, order := range map[string][]corev1.Pod{
+			"live first":        {live, terminating},
+			"terminating first": {terminating, live},
+		} {
+			t.Run(name, func(t *testing.T) {
+				if got := selectPod(order); got.Name != "api-live" {
+					t.Errorf("selectPod = %q, want %q", got.Name, "api-live")
+				}
+			})
+		}
+	})
+
+	t.Run("treats zero DeletionTimestamp as non-terminating", func(t *testing.T) {
+		older := *labelledPod("api-older", "default", corev1.PodRunning, labels, "api")
+		older.CreationTimestamp = at(0)
+
+		newer := *labelledPod("api-newer", "default", corev1.PodRunning, labels, "api")
+		newer.CreationTimestamp = at(time.Hour)
+		newer.DeletionTimestamp = &zeroTime
+
+		if got := selectPod([]corev1.Pod{older, newer}); got.Name != "api-newer" {
+			t.Errorf("selectPod = %q, want %q", got.Name, "api-newer")
+		}
+	})
+
+	t.Run("breaks ties by creation time when all running pods are terminating", func(t *testing.T) {
+		older := *labelledPod("api-old-term", "default", corev1.PodRunning, labels, "api")
+		older.CreationTimestamp = at(0)
+		older.DeletionTimestamp = &deletingAt
+
+		newer := *labelledPod("api-new-term", "default", corev1.PodRunning, labels, "api")
+		newer.CreationTimestamp = at(time.Hour)
+		newer.DeletionTimestamp = &deletingAt
+
+		if got := selectPod([]corev1.Pod{older, newer}); got.Name != "api-new-term" {
+			t.Errorf("selectPod = %q, want %q", got.Name, "api-new-term")
+		}
+	})
+
+	t.Run("still prefers terminating running pod over pending pod", func(t *testing.T) {
+		terminatingRunning := *labelledPod("api-term-running", "default", corev1.PodRunning, labels, "api")
+		terminatingRunning.CreationTimestamp = at(0)
+		terminatingRunning.DeletionTimestamp = &deletingAt
+
+		livePending := *labelledPod("api-live-pending", "default", corev1.PodPending, labels, "api")
+		livePending.CreationTimestamp = at(time.Hour)
+
+		if got := selectPod([]corev1.Pod{livePending, terminatingRunning}); got.Name != "api-term-running" {
+			t.Errorf("selectPod = %q, want %q", got.Name, "api-term-running")
+		}
+	})
+
+	t.Run("prefers non-terminating pod when no pods are running", func(t *testing.T) {
+		livePending := *labelledPod("api-live-pending", "default", corev1.PodPending, labels, "api")
+		livePending.CreationTimestamp = at(0)
+
+		terminatingPending := *labelledPod("api-term-pending", "default", corev1.PodPending, labels, "api")
+		terminatingPending.CreationTimestamp = at(time.Hour)
+		terminatingPending.DeletionTimestamp = &deletingAt
+
+		if got := selectPod([]corev1.Pod{terminatingPending, livePending}); got.Name != "api-live-pending" {
+			t.Errorf("selectPod = %q, want %q", got.Name, "api-live-pending")
+		}
+	})
+}
+
+func TestCapabilitiesPrefersLiveRunningReplica(t *testing.T) {
+	const ns = "default"
+	labels := map[string]string{"app": "api"}
+	now := time.Now()
+
+	live := labelledPod("api-serving", ns, corev1.PodRunning, labels, "live-container")
+	live.CreationTimestamp = metav1.NewTime(now.Add(-time.Hour))
+
+	exiting := labelledPod("api-scaling-down", ns, corev1.PodRunning, labels, "draining-container")
+	exiting.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	deletion := metav1.NewTime(now.Add(30 * time.Second))
+	exiting.DeletionTimestamp = &deletion
+
+	d := &driver{clientset: fake.NewSimpleClientset(
+		deployment("api", ns, labels),
+		live,
+		exiting,
+	)}
+
+	caps, err := d.Capabilities(context.Background(), console.TargetRef{
+		Resource: ResourceDeployment, Namespace: ns, Name: "api",
+	})
+	if err != nil {
+		t.Fatalf("Capabilities: %v", err)
+	}
+	if !caps.Terminal || !caps.Logs {
+		t.Errorf("caps = %+v, want terminal and logs enabled", caps)
+	}
+	if caps.DefaultContainer != "live-container" {
+		t.Errorf("DefaultContainer = %q, want %q from live replica", caps.DefaultContainer, "live-container")
+	}
+}
+
+// Regression test for meshery#25869: a workload log console must request logs
+// from a live running replica rather than a newer replica marked for deletion,
+// while targeting the terminating pod directly by name continues to reach it.
+func TestStreamLogsPrefersLiveRunningReplica(t *testing.T) {
+	const ns = "default"
+	labels := map[string]string{"app": "api"}
+	now := time.Now()
+
+	workload := deployment("api", ns, labels)
+	live := labelledPod("api-serving", ns, corev1.PodRunning, labels, "app")
+	live.CreationTimestamp = metav1.NewTime(now.Add(-time.Hour))
+
+	exiting := labelledPod("api-scaling-down", ns, corev1.PodRunning, labels, "app")
+	exiting.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	deletion := metav1.NewTime(now.Add(30 * time.Second))
+	exiting.DeletionTimestamp = &deletion
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/apis/apps/v1/namespaces/default/deployments/api":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(workload)
+		case "/api/v1/namespaces/default/pods":
+			if got := r.URL.Query().Get("labelSelector"); got != "app=api" {
+				t.Errorf("pod selector = %q, want app=api", got)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{*live, *exiting}})
+		case "/api/v1/namespaces/default/pods/api-scaling-down":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(exiting)
+		case "/api/v1/namespaces/default/pods/api-serving/log", "/api/v1/namespaces/default/pods/api-scaling-down/log":
+			_, _ = io.WriteString(w, r.URL.Path)
+		default:
+			t.Errorf("unexpected Kubernetes request %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+
+	client, err := k8sclient.NewForConfig(&rest.Config{Host: api.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &driver{clientset: client}
+
+	t.Run("deployment attaches to live replica", func(t *testing.T) {
+		stream, err := d.StreamLogs(context.Background(), console.TargetRef{
+			Resource: ResourceDeployment, Namespace: ns, Name: "api",
+		}, console.LogOptions{})
+		if err != nil {
+			t.Fatalf("StreamLogs: %v", err)
+		}
+		defer func() {
+			if err := stream.Close(); err != nil {
+				t.Errorf("stream.Close: %v", err)
+			}
+		}()
+
+		body, err := io.ReadAll(stream)
+		if err != nil {
+			t.Fatalf("reading log stream: %v", err)
+		}
+		if want := "/api/v1/namespaces/default/pods/api-serving/log"; string(body) != want {
+			t.Errorf("log request path = %q, want %q", string(body), want)
+		}
+	})
+
+	t.Run("direct pod target still reaches terminating pod", func(t *testing.T) {
+		stream, err := d.StreamLogs(context.Background(), console.TargetRef{
+			Resource: ResourcePod, Namespace: ns, Name: "api-scaling-down",
+		}, console.LogOptions{})
+		if err != nil {
+			t.Fatalf("StreamLogs direct pod: %v", err)
+		}
+		defer func() {
+			if err := stream.Close(); err != nil {
+				t.Errorf("stream.Close: %v", err)
+			}
+		}()
+
+		body, err := io.ReadAll(stream)
+		if err != nil {
+			t.Fatalf("reading log stream: %v", err)
+		}
+		if want := "/api/v1/namespaces/default/pods/api-scaling-down/log"; string(body) != want {
+			t.Errorf("log request path = %q, want %q", string(body), want)
+		}
+	})
 }
 
 func TestPodForResolvesWorkloadToPod(t *testing.T) {
