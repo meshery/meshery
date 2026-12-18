@@ -59,7 +59,6 @@ mesheryctl filter import [filepath | URI]
 		if filterFlagsProvided.Count {
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 			if err != nil {
-				utils.Log.Error(err)
 				return err
 			}
 			response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), "", filterListFlagsProvided.PageSize, 0)

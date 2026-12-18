@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	mesheryctllogger "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/logger"
@@ -38,6 +39,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/system"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/workspaces"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	logrus "github.com/sirupsen/logrus"
 
 	"github.com/spf13/cobra"
@@ -96,7 +98,31 @@ func Execute() error {
 	// Removing printing command usage on error
 	RootCmd.SilenceUsage = true
 	err := RootCmd.Execute()
+	logErrorCode(err)
 	return err
+}
+
+// logErrorCode prints the MeshKit error code of a failed command beneath the
+// "Error: <message>" line cobra has already printed for it.
+//
+// A MeshKit error's message already carries its probable cause and suggested
+// remediation, so cobra's line renders those; the code is the only structured
+// field it drops. The mesheryctl terminal log formatter drops it too, so
+// utils.Log.Error(err) would only repeat the message. Printing just the code
+// keeps the error rendered exactly once and leaves cobra's output, including
+// its usage hint for unknown commands, unchanged. Errors that are not MeshKit
+// errors carry no code and print nothing further.
+func logErrorCode(err error) {
+	if err == nil || utils.Log == nil {
+		return
+	}
+
+	code := meshkiterrors.GetCode(err)
+	if code == "" || code == strings.Join(meshkiterrors.NoneString, "") {
+		return
+	}
+
+	utils.Log.Errorf("Error code: %s", code)
 }
 
 func init() {
@@ -221,6 +247,22 @@ func initConfig() {
 	}
 }
 
+// Cobra parses flags before running OnInitialize. Look up the selected
+// command so -o is interpreted according to its own flags (it can also
+// mean a file path or organization ID).
+func structuredOutputRequested(args []string) bool {
+	cmd, _, err := RootCmd.Find(args)
+	if err != nil {
+		return false
+	}
+	output := cmd.Flags().Lookup("output-format")
+	if output == nil || !output.Changed {
+		return false
+	}
+	format := output.Value.String()
+	return strings.EqualFold(format, "json") || strings.EqualFold(format, "yaml")
+}
+
 func setupLogger() {
 	// default log level is info
 	logLevel := logrus.InfoLevel
@@ -231,4 +273,7 @@ func setupLogger() {
 	}
 
 	utils.Log = mesheryctllogger.GetMeshkitLogger(logLevel)
+	if structuredOutputRequested(os.Args[1:]) || connections.DiagnosticsRequested() || system.SignupJSONOutputRequested() {
+		utils.Log.UpdateLogOutput(os.Stderr)
+	}
 }

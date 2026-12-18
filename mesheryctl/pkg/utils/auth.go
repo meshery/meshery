@@ -353,7 +353,7 @@ func emptyLocalTokenObject() (map[string]string, bool) {
 
 func validateTokenObject(tokenObj map[string]string) error {
 	if len(strings.TrimSpace(tokenObj[tokenName])) != 0 {
-		return nil
+		return validateTokenProvider(tokenObj)
 	}
 	if !IsLocalProvider(tokenObj[providerName]) {
 		return ErrUnauthenticated()
@@ -379,6 +379,86 @@ func validateTokenObject(tokenObj map[string]string) error {
 		return ErrUnauthenticated()
 	}
 	return nil
+}
+
+// validateTokenProvider rejects a non-empty token when both the active context
+// and the token file explicitly specify differing providers. Local and legacy
+// "None" aliases are treated as equivalent.
+func validateTokenProvider(tokenObj map[string]string) error {
+	tokenProvider := strings.TrimSpace(tokenObj[providerName])
+	tokenObj[providerName] = tokenProvider
+	if tokenProvider == "" {
+		return nil
+	}
+	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		return fmt.Errorf("failed to load meshconfig while validating token provider: %w", err)
+	}
+	ctx, ok := mctlCfg.Contexts[mctlCfg.CurrentContext]
+	if !ok {
+		return nil
+	}
+	ctxProvider := strings.TrimSpace(ctx.GetProvider())
+	if ctxProvider == "" {
+		return nil
+	}
+	if IsLocalProvider(ctxProvider) && IsLocalProvider(tokenProvider) {
+		return nil
+	}
+	if ctxProvider == tokenProvider {
+		return nil
+	}
+	matched, err := providersMatchByRegistration(mctlCfg, ctxProvider, tokenProvider)
+	if err != nil {
+		return fmt.Errorf("failed to resolve provider %q against active context %q provider %q: %w", tokenProvider, mctlCfg.CurrentContext, ctxProvider, err)
+	}
+	if matched {
+		return nil
+	}
+	return fmt.Errorf(
+		"token provider %q does not match active context %q provider %q; switch context with `mesheryctl system context switch` or re-authenticate: %w",
+		tokenProvider,
+		mctlCfg.CurrentContext,
+		ctxProvider,
+		ErrUnauthenticated(),
+	)
+}
+
+func providersMatchByRegistration(mctlCfg *config.MesheryCtlConfig, ctxProvider, tokenProvider string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	providers, err := GetProviderInfoContext(ctx, mctlCfg)
+	if err != nil {
+		return false, err
+	}
+	ctxKey, ok := resolveProviderKey(providers, ctxProvider)
+	if !ok {
+		return false, nil
+	}
+	tokenKey, ok := resolveProviderKey(providers, tokenProvider)
+	if !ok {
+		return false, nil
+	}
+	return ctxKey == tokenKey, nil
+}
+
+func resolveProviderKey(providers map[string]Provider, value string) (string, bool) {
+	if _, ok := providers[value]; ok {
+		return value, true
+	}
+	var matchedKey string
+	for key, p := range providers {
+		if strings.TrimSpace(p.ProviderName) == value {
+			if matchedKey != "" {
+				return "", false
+			}
+			matchedKey = key
+		}
+	}
+	if matchedKey == "" {
+		return "", false
+	}
+	return matchedKey, true
 }
 
 // CreateTempAuthServer creates a temporary http server
@@ -456,10 +536,10 @@ func InitiateLogin(mctlCfg *config.MesheryCtlConfig, option string) ([]byte, err
 	}
 
 	// The server answers /api/token with the provider's display name in
-	// meshery-provider, and login persists that response unchanged for later
-	// requests (AddAuthDetails sends the persisted value as the cookie). A
-	// display name shared by two providers would route those later requests
-	// nondeterministically, so when --provider named a registration key,
+	// meshery-provider. parseTokenResponse validates and persists only
+	// meshery-provider and token, so AddAuthDetails sends the persisted value as
+	// the cookie. A display name shared by two providers would route those later
+	// requests nondeterministically, so when --provider named a registration key,
 	// persist the key instead: the key is what /api/providers is keyed by
 	// and what the server resolves first.
 	if providerKey != "" {
@@ -721,6 +801,8 @@ func createProviderURI(provider Provider, host string, port int) (string, error)
 	return uri.String(), nil
 }
 
+// getTokenObjFromMesheryServer exchanges the provider session for a token object
+// via /api/token and returns it only once parseTokenResponse has validated it.
 func getTokenObjFromMesheryServer(mctl *config.MesheryCtlConfig, provider, token string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, mctl.GetBaseMesheryURL()+"/api/token", nil)
 	if err != nil {
@@ -738,7 +820,11 @@ func getTokenObjFromMesheryServer(mctl *config.MesheryCtlConfig, provider, token
 		HttpOnly: true,
 	})
 
-	cli := &http.Client{}
+	// A redirect here means the server sent us to a login or provider page
+	// instead of issuing a token, so it must not be followed.
+	cli := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	resp, err := cli.Do(req)
 	if err != nil {
 		return nil, err
@@ -746,7 +832,60 @@ func getTokenObjFromMesheryServer(mctl *config.MesheryCtlConfig, provider, token
 
 	defer func() { _ = resp.Body.Close() }()
 
-	return io.ReadAll(resp.Body)
+	return parseTokenResponse(resp)
+}
+
+// maxTokenResponseBytes bounds how much of the /api/token response is read.
+const maxTokenResponseBytes = 1 << 20
+
+// maxErrorBodyBytes bounds how much of an error response is echoed back to the user.
+const maxErrorBodyBytes = 512
+
+// parseTokenResponse validates the /api/token response and returns the token
+// object to persist. Anything other than a 200 JSON body carrying a provider
+// name and a string token is rejected, so a failed login can never replace
+// existing credentials. An empty token is valid: the Local provider issues one.
+func parseTokenResponse(resp *http.Response) ([]byte, error) {
+	// Read one byte past the limit so an oversized body is rejected rather than
+	// silently truncated into something that might still parse.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponseBytes+1))
+	if err != nil {
+		return nil, ErrReadResponseBody(err)
+	}
+
+	// Any redirect means the server sent us to a login or provider page.
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, ErrInvalidToken()
+	}
+	if resp.StatusCode != http.StatusOK {
+		if len(body) > maxErrorBodyBytes {
+			body = body[:maxErrorBodyBytes]
+		}
+		return nil, ErrFailReqStatus(resp.StatusCode, string(body))
+	}
+	if ContentTypeIsHTML(resp) {
+		return nil, ErrUnauthenticated()
+	}
+	if len(body) > maxTokenResponseBytes {
+		return nil, ErrUnmarshal(errors.New("token response exceeds the maximum allowed size"))
+	}
+
+	var tokenObj struct {
+		Provider string  `json:"meshery-provider"`
+		Token    *string `json:"token"`
+	}
+	if err := json.Unmarshal(body, &tokenObj); err != nil {
+		return nil, ErrUnmarshal(err)
+	}
+	if tokenObj.Provider == "" || tokenObj.Token == nil {
+		return nil, ErrUnmarshal(errors.New(`token response must contain a "meshery-provider" name and a "token" string`))
+	}
+
+	// Persist only the two fields AddAuthDetails reads back.
+	return json.Marshal(map[string]string{
+		providerName: tokenObj.Provider,
+		tokenName:    *tokenObj.Token,
+	})
 }
 
 func IsServerRunning(serverAddr string) error {

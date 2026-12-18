@@ -192,9 +192,13 @@ export const LayoutActionButton = ({
     return null;
   }
 
+  // `describeChild` makes the tooltip the button's accessible description, not
+  // its name. Without it, CustomTooltip (which passes MUI a non-string title)
+  // sets aria-labelledby on the child while the tooltip is open, so hovering
+  // "Cancel" renames the button to its description text.
   if (!alwaysShowLabel && ((isSmallTablet && !isDrawerCollapsed) || isMobile)) {
     return (
-      <CustomTooltip title={description} variant="standard">
+      <CustomTooltip title={description} variant="standard" describeChild>
         <ActionButton
           variant="text"
           onClick={action}
@@ -207,7 +211,7 @@ export const LayoutActionButton = ({
 
   return (
     <ActionButton variant="text" onClick={action} endIcon={<Icon {...iconsProps} />}>
-      <CustomTooltip title={description} variant="standard">
+      <CustomTooltip title={description} variant="standard" describeChild>
         <div>{label}</div>
       </CustomTooltip>
     </ActionButton>

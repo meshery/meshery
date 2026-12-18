@@ -31,8 +31,8 @@ const TAGS = {
 // it. That string is truthy, so a naive by-id profile lookup fires a
 // guaranteed-miss request per resource. Guard against the nil UUID (and an
 // absent id) before dispatching the lookup.
-const NIL_UUID = '00000000-0000-0000-0000-000000000000';
-const isResolvableOwnerId = (id?: string): id is string => Boolean(id) && id !== NIL_UUID;
+export const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+export const isResolvableOwnerId = (id?: string): id is string => Boolean(id) && id !== NIL_UUID;
 
 // KNOWN DEAD CODE - meshery/meshery#21175.
 //

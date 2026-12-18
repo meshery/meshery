@@ -14,7 +14,11 @@ import {
 import { Keys } from '@meshery/schemas/permissions';
 import { ALL_VIEW } from './resources/config';
 import { FALLBACK_MESHERY_IMAGE_PATH } from '@/constants/common';
-import { normalizeStaticImagePath } from '@/utils/fallback';
+import {
+  getConnectionIconSrc,
+  normalizeStaticImagePath,
+  type ConnectionMetadataMap,
+} from '@/utils/fallback';
 import { iconXLarge } from 'css/icons.styles';
 import { getK8sContextFromClusterId } from '@/utils/multi-ctx';
 import useKubernetesHook from '@/utils/hooks/useKubernetesHook';
@@ -24,6 +28,7 @@ import { useRouter } from 'next/router';
 import GetKubernetesNodeIcon from './utils';
 import { CONNECTION_STATES, CoreConnectionKinds } from '@/utils/Enum';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
+import ConsoleActionsCell from '@/components/console/ConsoleActionsCell';
 
 const Container = styled('div')({
   margin: '1rem auto',
@@ -47,6 +52,13 @@ const HeaderLeft = styled('div')({
   alignItems: 'center',
 });
 
+/** The console actions, then the connection chip they act through. */
+const HeaderRight = styled('div')({
+  display: 'flex',
+  gap: '0.75rem',
+  alignItems: 'center',
+});
+
 const TitleContainer = styled('div')({
   color: 'inherit',
   cursor: 'pointer',
@@ -64,6 +76,7 @@ type DashboardViewProps = {
   setView: (view: string) => void;
   resource?: Record<string, any> | null;
   k8sConfig: unknown;
+  connectionMetadataState?: ConnectionMetadataMap;
 };
 
 type DashboardTitleProps = {
@@ -73,14 +86,69 @@ type DashboardTitleProps = {
   model?: string;
 };
 
-const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
+const View = ({ setView, resource, k8sConfig, connectionMetadataState }: DashboardViewProps) => {
   const ping = useKubernetesHook();
   const { getResourceCleanData } = useResourceCleanData();
   const router = useRouter();
-  const cleanData = useMemo(
-    () => getResourceCleanData({ resource, router }),
-    [getResourceCleanData, resource, router],
-  );
+  const cleanData = useMemo(() => {
+    let conditions: { type: string; status: string; reason?: string; message?: string }[] = [];
+    let safeResource = resource;
+    if (
+      (resource?.kind === 'Node' || resource?.component?.kind === 'Node') &&
+      typeof resource?.status?.attribute === 'string'
+    ) {
+      try {
+        const parsed = JSON.parse(resource.status.attribute);
+        if (Array.isArray(parsed?.conditions)) {
+          conditions = parsed.conditions.filter(
+            (entry): entry is { type: string; status: string; reason?: string; message?: string } =>
+              typeof entry?.type === 'string' && typeof entry?.status === 'string',
+          );
+          if (conditions.length !== parsed.conditions.length) {
+            safeResource = {
+              ...resource,
+              status: {
+                ...resource.status,
+                attribute: JSON.stringify({ ...parsed, conditions }),
+              },
+            };
+          }
+        } else if (parsed && typeof parsed === 'object') {
+          safeResource = {
+            ...resource,
+            status: {
+              ...resource.status,
+              attribute: JSON.stringify({ ...parsed, conditions: [] }),
+            },
+          };
+        } else {
+          safeResource = {
+            ...resource,
+            status: { ...resource.status, attribute: '{}' },
+          };
+        }
+      } catch {
+        safeResource = {
+          ...resource,
+          status: { ...resource.status, attribute: '{}' },
+        };
+      }
+    }
+
+    const data = getResourceCleanData({ resource: safeResource, router });
+    if (data.kind !== 'Node') return data;
+
+    const readiness = conditions.find(({ type }) => type === 'Ready')?.status;
+    const status = readiness === 'True' ? 'Ready' : readiness === 'False' ? 'NotReady' : 'Unknown';
+
+    return {
+      ...data,
+      status,
+      conditions: conditions.map(({ type, status, reason, message }) =>
+        [`${type}: ${status}`, reason, message].filter(Boolean).join(' - '),
+      ),
+    };
+  }, [getResourceCleanData, resource, router]);
 
   const canViewConnections = useHasPermission(Keys.WorkspaceManagementViewConnections);
 
@@ -134,17 +202,34 @@ const View = ({ setView, resource, k8sConfig }: DashboardViewProps) => {
               />
               <Typography variant="h6">{resource?.metadata?.name}</Typography>
             </HeaderLeft>
-            <TooltipWrappedConnectionChip
-              title={context?.name}
-              width="100%"
-              handlePing={
-                context?.connectionId
-                  ? () => ping(context?.name, context?.server, context?.connectionId)
-                  : undefined
-              }
-              status={connectionStatus}
-              iconSrc={'/static/img/integrations/kubernetes.svg'}
-            />
+            <HeaderRight>
+              {/*
+               * Consoles open in the shared panel rather than in a tab of their
+               * own, so a shell keeps running — and stays reachable — once the user
+               * navigates off this resource. It is also the only console surface
+               * that docks, floats and minimizes, and Kanvas already opens onto it.
+               */}
+              <ConsoleActionsCell resource={resource} k8sConfig={k8sConfig} />
+              <TooltipWrappedConnectionChip
+                title={context?.name}
+                width="100%"
+                handlePing={
+                  context?.connectionId
+                    ? () => ping(context?.name, context?.server, context?.connectionId)
+                    : undefined
+                }
+                status={connectionStatus}
+                iconSrc={getConnectionIconSrc(
+                  connection?.kind || CoreConnectionKinds.kubernetes,
+                  connectionMetadataState,
+                  normalizeStaticImagePath(
+                    (connection as { kindLogo?: string } | undefined)?.kindLogo,
+                  )
+                    ? (connection as { kindLogo?: string }).kindLogo
+                    : (context as { kindLogo?: string } | undefined)?.kindLogo,
+                )}
+              />
+            </HeaderRight>
           </Header>
           <ErrorBoundary>
             <OperatorDataFormatter

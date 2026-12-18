@@ -3,6 +3,7 @@ title: Performance Management with Meshery
 description: Run a load test against a service endpoint from Meshery UI, mesheryctl, or a CI pipeline, save it as a reusable performance profile, and compare results over time.
 aliases: 
 - /functionality/performance-management
+- /tasks/performance-management
 categories: [performance]
 command: perf
 ---
@@ -62,7 +63,9 @@ mesheryctl perf apply "istio soak test" --url http://localhost:2323/productpage 
   --concurrent-requests 2 --qps 10 --duration 15s --mesh istio
 ```
 
-Override any setting of an existing profile with the same flags. Pass extra fortio options with `--options` as a JSON string or a file, a request body with `--body`, and a CA certificate with `--cert-path`.
+For an existing profile, flags override saved settings for the current run only. Supplying `--header` replaces all saved headers, and supplying `--cookie` replaces all saved cookies. Repeat each flag for every entry you want to send. Omit either flag to keep its saved set.
+
+Pass extra fortio options with `--options` as a JSON string or a file, a request body with `--body`, its media type with `--content-type`, and a CA certificate with `--cert-path`.
 
 ### Use a test configuration file
 
@@ -87,7 +90,7 @@ mesh: istio
 `mesheryctl` reads this file with the field names of the current Meshery schema: `smpVersion`, `loadGenerator`, `endpointUrls`, and `contentType`. Older examples use snake_case keys such as `load_generator` and `endpoint_urls`. `mesheryctl` silently ignores those keys, so the test runs without the values you set.
 {{% /alert %}}
 
-Pass the file with a profile name. Flags override the values in the file:
+Pass the file with a profile name. Flags override the values in the file. A setting that is missing from both comes from the saved profile, or from the defaults when Meshery creates the profile. An explicit `0` for `rps` or `connections` counts as set:
 
 ```bash
 mesheryctl perf apply istio-perf -f perf-config.yaml

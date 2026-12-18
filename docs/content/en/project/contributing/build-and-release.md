@@ -25,9 +25,9 @@ Artifacts produced in the build processes are published and persisted in differe
 | ---------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Docker Hub | Meshery                                         | [https://hub.docker.com/r/meshery/meshery](https://hub.docker.com/r/meshery/meshery)                                   |
 | GitHub     | mesheryctl                                      | [https://github.com/meshery/meshery/releases](https://github.com/meshery/meshery/releases)                         |
-| Docker Hub | Meshery Adapter for \<adapter-name\>            | https://hub.docker.com/r/meshery/meshery-\<adapter-name>\>                                                             |
+| Docker Hub | Meshery Adapter for \<adapter-name\>            | https://hub.docker.com/r/meshery/meshery-\<adapter-name\>                                                             |
 | Docs       | Meshery Documentation                           | [https://docs.meshery.io](https://docs.meshery.io)                                                                   |
-| GitHub     | [Cloud Native Performance](https://smp-spec.io) | [https://github.com/service-mesh-performance](https://github.com/service-mesh-performance/service-mesh-performance)         |
+| GitHub     | [Cloud Native Performance](https://smp-spec.io) | [https://github.com/service-mesh-performance/service-mesh-performance](https://github.com/service-mesh-performance/service-mesh-performance)         |
 | Github     | Helm charts                                     | [https://github.com/meshery/meshery.io/tree/master/charts](https://github.com/meshery/meshery.io/tree/master/charts) |
 
 ## Secrets
@@ -53,9 +53,32 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 - `RELEASEDRAFTER_PAT`: Personal access token for Release Drafter, used for release notes generation
 - `REMOTE_PROVIDER_TEST_USER_TOKEN`: Maintained session token for the purpose-built remote-provider CI test user. This is the token the E2E workflow (`test-e2e.yml`, as `PROVIDER_TOKEN`) and the mesheryctl BATS suite (`mesheryctl-e2e.yaml`, as `MESHERY_PROVIDER_TOKEN`) authenticate with.
 - `REMOTE_PROVIDER_USER_EMAIL`: Email used for authentication in Playwright tests
-- `REMOTE_PROVIDER_USER_PASS`: Password used for authentication in Playwright tests. Note that `ui/tests/e2e/env.js` reads `REMOTE_PROVIDER_USER_PASSWORD`, so this secret's name does not match the variable it would have to fill; the email/password path is consequently not wired into CI, which authenticates by token instead.
+- `REMOTE_PROVIDER_USER_PASS`: Password used for authentication in Playwright tests. Note that `ui/tests/e2e/env.ts` reads `REMOTE_PROVIDER_USER_PASSWORD`, so this secret's name does not match the variable it would have to fill; the email/password path is consequently not wired into CI, which authenticates by token instead.
 
 The Docker Hub user, `mesheryci`, belongs to the "ciusers" team in Docker Hub and acts as the service account under which these automated builds are being pushed. Every time a new Docker Hub repository is created we have to grant “Admin” (in order to update the README in the Docker Hub repository) permissions to the ciusers team.
+
+## Workflows Triggered by `pull_request_target`
+
+GitHub blocks the `pull_request_target` event in public repositories unless a repository, organization or enterprise Actions policy allows it. GitHub began enforcing this default in December 2026. A blocked run ends in `startup_failure` with no jobs, and its only annotation reads "GitHub restricts `pull_request_target` on public repositories by default."
+
+In `meshery/meshery`, the repository Actions policy **Allow pull_request_target for triage workflows** (Settings, Actions, Policies) allows the `pull_request_target`, `issues` and `workflow_dispatch` events for these workflows only:
+
+| Workflow | Why it needs `pull_request_target` |
+| -------- | ---------------------------------- |
+| `labeler.yml` | Adds area labels to pull requests from forks |
+| `welcome-first-time-contributors.yml` | Comments on a contributor's first pull request |
+| `label-commenter.yml` | Comments when a label is added to a pull request |
+| `auto-merge-meeting-minutes.yml` | Merges pull requests that change only `docs/meetings/` |
+
+None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`. A manual `workflow_dispatch` run, which only people with write access can start, checks out and runs the validator from whichever branch it is dispatched on, so dispatch it from `master`.
+
+The policy is a repository setting, not a file, so a pull request cannot change it, and only a repository administrator can edit it. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. To add a workflow that uses `pull_request_target`, or another event to one listed above:
+
+1. Ask a repository administrator in the pull request that adds the workflow to add its path (or the event) to the policy. Use `pull_request` instead wherever the workflow needs neither a write token nor any secret on fork pull requests: a `pull_request` run from a fork gets a read-only token and no secrets, read-only ones included.
+2. The administrator updates the policy before the workflow merges, or right after it.
+3. After merge, the author opens or updates a test pull request and confirms the workflow's run starts and completes instead of ending in `startup_failure`.
+
+A `pull_request_target` workflow runs with the base repository's token and secrets, so it must never check out, build or run code from the pull request. Read [Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) before adding one.
 
 ## Checks and Tests
 
@@ -94,6 +117,8 @@ The workflow and the classifier script are loaded from the pull request revision
 Any other pull request must show a green no-mistakes run for the current head. The check calls the pinned [`require-no-mistakes`](https://github.com/kunchenguid/no-mistakes/tree/v1.106.1/.github/actions/require-no-mistakes) action, which passes only when the pull request body has the no-mistakes signature and a v1 pipeline attestation whose `head_sha` is the current head and whose `review`, `test`, and `document` steps are each `completed`. A skipped step, a failed step, or an attestation for an older commit fails the check. A test step approved over a failing configured test passes only when that attestation also carries `allow_test_command_override`. The action's README records that this is a contributor guardrail: the attestation is the pipeline's published declaration, not a cryptographic signature.
 
 The workflow always reports the check, including on exempt pull requests, so branch protection can require it. Requiring a check that does not run blocks the pull request. `master` branch protection today requires `DCO`. After this workflow is on `master`, add `PR must be raised via no-mistakes` beside it. Adding that context before the workflow is on `master` leaves every open pull request without a reported check.
+
+When the check fails on a pull request, `.github/workflows/no-mistakes-failure-help.yml` posts one comment on it with fix-it instructions for the common causes and a link to the contributor guide. It updates that comment on later failures and removes it once the check passes. It runs on `workflow_run`, so it can comment on pull requests from forks, and it never checks out pull request code: it only comments on the open pull request whose current head is the commit the failed run checked.
 
 Agents drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`. A clone without a `no-mistakes` remote needs `no-mistakes init` once, then `no-mistakes axi run --intent "<goal>"`.
 
@@ -146,7 +171,7 @@ tests in adapters are end-to-end tests and use patternfile. The reusable workflo
 ### Pre-requisite for referencing this workflow
 
 1. Using actions/upload-artifact@v2 a patternfile has to be uploaded as an artifact with the name as "patternfile".
-2. The name of the uploaded patterfile should be passed in
+2. The name of the uploaded patternfile should be passed in
 
 ---
 
@@ -298,9 +323,14 @@ Every PR which includes changes to the files under `install/kubernetes/` directo
 
 The same job additionally runs `install/scripts/check-operator-chart-appversions.sh`, which fails the PR when the `meshery-operator` chart and its `meshery-broker` and `meshery-meshsync` subcharts advertise different `appVersion` values. `helm lint` does not compare a parent chart's `appVersion` with its subcharts', so a subchart left behind on an older operator release passes lint while advertising an application it was never published alongside. Run the same check locally with `make helm-operator-lint`; the script's header explains what it accepts and why.
 
+The job also checks operator Ingress routing for both supported Ingress API
+versions. To run that check locally, use
+`python3 install/scripts/test_operator_ingress.py` with Helm on your path and
+PyYAML installed.
+
 ### Release Helm Charts to Github and Artifact Hub
 
-New Meshery Helm charts are published upon trigger of a release event in the `meshery/meshery` repo. New versions of Meshery's Helm charts are published to [Meshery's Helm charts release page](https://github.com/meshery/meshery.io/tree/master/charts). [Artifact Hub] (https://artifacthub.io/packages/helm/meshery/meshery) syncs with these updated Meshery Helm charts.
+New Meshery Helm charts are published upon trigger of a release event in the `meshery/meshery` repo. New versions of Meshery's Helm charts are published to [Meshery's Helm charts release page](https://github.com/meshery/meshery.io/tree/master/charts). [Artifact Hub](https://artifacthub.io/packages/helm/meshery/meshery) syncs with these updated Meshery Helm charts.
 
 ## Release Versioning
 
@@ -450,6 +480,8 @@ The sending of release notes is now automated as a step in the stable release ch
 
 A GitHub Issue labeler bot is configured to automatically assign labels to issues based on which files have changed in which directories. For example, a pull request with changes to files in the “/docs/\*\*” folder will receive the “area/docs” label. Presence of the “area/docs” label is used to trigger documentation builds and Netlify builds of the Meshery Docs. Similar labels are assigned and used to trigger workflows or used as conditional flags in workflows to determine which workflows or which steps in a workflows to run.
 
+The labeler runs on `pull_request_target`, which GitHub allows here only through a repository Actions policy. See [Workflows Triggered by `pull_request_target`](#workflows-triggered-by-pull_request_target).
+
 ## Release Channels
 
 Artifacts of the builds for Meshery and its components are published under two different release channels, so that improved controls may be provided to both Meshery users and Meshery developers. The two release channels are _edge_ and _stable_ release channels.
@@ -498,11 +530,11 @@ Users can use mesheryctl to switch between release channels, e.g. `mesheryctl sy
 
 #### Viewing Release Channel and Version Information in Meshery UI
 
-Users are shown their Meshery deployment’s release channel subscription enient new setting in the Preferences area of the Meshery UI, so that people can alternatively use the UI to switch between channels if they like. Version numbers for Meshery adapters are also shown in the UI.
+Users are shown their Meshery deployment’s release channel subscription setting in the Preferences area of the Meshery UI, so that people can alternatively use the UI to switch between channels if they like. Version numbers for Meshery adapters are also shown in the UI.
 
 ## Release Cadence
 
-Minor releases of the Meshery project are release frequently (on a monthly basis on average) with patch releases made on-demand in-between those times. The project does not have long term releases that are sustained with bug fixes, yet. Bug fixes and patches will be released as needed on the latest release version.
+Minor releases of the Meshery project are released frequently (on a monthly basis on average) with patch releases made on demand in between those times. The project does not have long-term releases that are sustained with bug fixes, yet. Bug fixes and patches will be released as needed on the latest release version.
 
 ### Release Support
 
@@ -514,7 +546,7 @@ Project focuses on functionality, quality and adoption, while retaining the flex
 
 #### Post v1.0
 
-Once a 1.0 release has been made, Around once a month or so, the project maintainers will take one of these daily builds and run it through a number of additional qualification tests and tag the build as a Stable release. Around once a quarter or so, the project maintainers take one of these Stable releases, run through a bunch more tests and tag the build as a Long Term Support (LTS) release. Finally, if we find something wrong with an LTS release, we issue patches.
+Once a 1.0 release has been made, around once a month or so, the project maintainers will take one of these daily builds and run it through a number of additional qualification tests and tag the build as a Stable release. Around once a quarter or so, the project maintainers take one of these Stable releases, run through a bunch more tests and tag the build as a Long Term Support (LTS) release. Finally, if we find something wrong with an LTS release, we issue patches.
 
 The different types (Daily, Stable, LTS) represent different product quality levels and different levels of support from the Meshery team. In this context, support means that we will produce patch releases for critical issues and offer technical assistance.
 
@@ -545,7 +577,7 @@ The Meshery documentation site is built with [Hugo](https://gohugo.io/) using th
 
 When a new major version is cut:
 
-1. Update the version metadata in `docs/config.toml` (or the corresponding Hugo `params` block) so the site footer and version selector reflect the new release line.
+1. Update the version metadata in `docs/hugo.toml` (or the corresponding Hugo `params` block) so the site footer and version selector reflect the new release line.
 1. Add or update the release notes file at `docs/content/en/project/releases/<version>.md` (one file per release; the [release-flow workflow](https://github.com/meshery/meshery/actions) drafts these for maintainer review).
 1. If deprecating a docs section, mark the affected page with `aliases:` / `expiryDate:` in its front matter so Hugo emits redirects rather than 404s.
 1. To preview locally, install Hugo (extended) and run `make docs` from the repo root — the Makefile target wraps `hugo server` with the project's content path.

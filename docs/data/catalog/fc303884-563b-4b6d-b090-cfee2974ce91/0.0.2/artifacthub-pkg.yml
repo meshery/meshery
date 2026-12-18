@@ -1,0 +1,29 @@
+version: 0.0.2
+name: secure-gitops-driven-kubernetes-design-with-observability
+displayName: Secure GitOps-Driven Kubernetes Design with Observability
+createdAt: "2026-12-04T15:32:52Z"
+description: |-
+    A cloud-native Kubernetes reference architecture demonstrating GitOps-driven application delivery, workload isolation, security controls, high availability, and observability.
+
+    The design integrates Argo CD for declarative application delivery, Kubernetes Ingress and Services for traffic routing, NetworkPolicies for workload isolation, and PodDisruptionBudgets for availability during voluntary disruptions.
+
+    Prometheus, Grafana, and Blackbox Exporter provide the foundation for monitoring, visualization, and endpoint availability checks.
+
+    The architecture separates application, GitOps, and monitoring resources into dedicated namespaces.
+
+    This reference design requires environment-specific Git repository configuration, credentials, supporting controllers, and runtime validation before production use.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/fc303884-563b-4b6d-b090-cfee2974ce91/0.0.2/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "This design is intended as an educational reference architecture and a foundation for cloud-native deployments.\n\nArgo CD, a compatible Ingress controller, and a CNI plugin supporting NetworkPolicies must be available in the target Kubernetes cluster.\n\nConfigure the Git repository URL, Grafana credentials, ingress hostname, and TLS settings before deployment. Resource allocations, monitoring retention, persistent storage, and security policies should be adjusted to suit the target environment.\n\nThe architecture has been modeled in Meshery Kanvas but has not been validated through a complete runtime deployment. Further testing and security hardening are required before production use. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: be6781fd-1dd0-45b2-9287-6840e050af77
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png
