@@ -1,0 +1,503 @@
+package handlers
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"iter"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	pCore "github.com/meshery/meshery/server/models/pattern/core"
+	"github.com/meshery/meshkit/files"
+	"github.com/meshery/meshkit/models/meshmodel/registry"
+	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta2/component"
+	"gopkg.in/yaml.v3"
+	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"k8s.io/apimachinery/pkg/runtime"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+)
+
+const disabledHelmSearchLimit = 20 * time.Second
+
+// Helm does not interrupt a running template. Keep its slot until it returns,
+// even if the caller has stopped waiting.
+var optionalHelmRenders = make(chan struct{}, 2)
+
+type helmResourceID struct {
+	APIVersion string `yaml:"apiVersion"`
+	Kind       string `yaml:"kind"`
+	Metadata   struct {
+		Name      string `yaml:"name"`
+		Namespace string `yaml:"namespace"`
+	} `yaml:"metadata"`
+}
+
+// Mark optional resources ignored so that export and deploy leave them out.
+func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest string, reg *registry.RegistryManager) ([]*component.ComponentDefinition, error) {
+	disabled, err := disabledHelmResources(ctx, ch, manifest, disabledHelmSearchLimit)
+	if err != nil || disabled == "" {
+		return nil, err
+	}
+
+	design, err := pCore.NewPatternFileFromK8sManifest(disabled, "", false, reg)
+	if err != nil {
+		return nil, err
+	}
+	for _, comp := range design.Components {
+		status := component.Ignored
+		comp.Status = &status
+	}
+
+	return design.Components, nil
+}
+
+// Try each setting on its own. A switch that replaces or reconfigures an
+// existing resource cannot be represented by an extra component in the design.
+func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string, limit time.Duration) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeoutCause(ctx, limit, fmt.Errorf("stopped rendering the chart after %s", limit))
+	defer cancel()
+
+	// The default render has already applied dependency conditions and aliases.
+	values, err := chartutil.CoalesceValues(ch, nil)
+	if err != nil {
+		return "", err
+	}
+
+	// Helm mutates the chart during install. Reuse the uncompressed files,
+	// including any subcharts the default render removed.
+	raw := make([]*loader.BufferedFile, len(ch.Raw))
+	for i, f := range ch.Raw {
+		raw[i] = &loader.BufferedFile{Name: f.Name, Data: f.Data}
+	}
+	settings, err := helmSettings(values, raw)
+	if err != nil {
+		return "", err
+	}
+	next, stop := iter.Pull(settings)
+	defer stop()
+	override, ok := next()
+	if !ok {
+		return "", nil
+	}
+
+	// Share the limit across Lists, YAML documents and all render attempts.
+	// yaml.v3's own limit only covers an individual Decode call.
+	budget := &helmAliasBudget{nodes: 400_000, bytes: 10 << 20}
+	enabled, _, err := splitHelmManifest(ctx, manifest, nil, budget)
+	if err != nil {
+		return "", err
+	}
+	parsed := make(map[string]helmResourceID, len(enabled))
+	for id, doc := range enabled {
+		parsed[doc] = id
+	}
+
+	// Compare with the same generated text on both sides. A change in
+	// the rest of the same field, such as an image tag, still matters.
+	rerendered, err := renderHelmChart(ctx, raw, nil, true)
+	if err != nil {
+		return "", err
+	}
+	again, _, err := splitHelmManifest(ctx, rerendered, parsed, budget)
+	if err != nil {
+		return "", err
+	}
+	if len(again) != len(enabled) || !containsHelmResources(again, enabled, false) {
+		return "", nil
+	}
+	varies := !maps.Equal(enabled, again)
+	found := map[helmResourceID]bool{}
+	var disabled []string
+	for ok {
+		if ctx.Err() != nil {
+			break
+		}
+
+		// Run at most two renders at a time. Read them in values order so
+		// the same component wins if two switches enable it.
+		var batch [2]struct {
+			override map[string]any
+			manifest string
+		}
+		var wg sync.WaitGroup
+		for i := range batch {
+			if !ok {
+				break
+			}
+			batch[i].override = override
+			wg.Go(func() {
+				// A chart can reject a setting without invalidating the rest.
+				batch[i].manifest, _ = renderHelmChart(ctx, raw, batch[i].override, false)
+			})
+			override, ok = next()
+		}
+		wg.Wait()
+		for _, candidate := range batch {
+			if candidate.manifest == "" {
+				continue
+			}
+			docs, order, err := splitHelmManifest(ctx, candidate.manifest, parsed, budget)
+			if err != nil {
+				return "", err
+			}
+			if len(docs) <= len(enabled) || !containsHelmResources(docs, enabled, !varies) {
+				continue
+			}
+			if varies {
+				text, err := renderHelmChart(ctx, raw, candidate.override, true)
+				if err != nil {
+					continue
+				}
+				comparison, _, err := splitHelmManifest(ctx, text, parsed, budget)
+				if err != nil {
+					return "", err
+				}
+				if !containsHelmResources(comparison, again, true) {
+					continue
+				}
+			}
+			for _, id := range order {
+				// Do not save disabled Secrets or pass a nested List to the
+				// importer, which could expand it into more Secrets.
+				if _, active := enabled[id]; active || found[id] || id.Kind == "Secret" || id.Kind == "List" {
+					continue
+				}
+				found[id] = true
+				// Keep just this document, not the entire rendered chart.
+				disabled = append(disabled, strings.Clone(docs[id]))
+			}
+		}
+	}
+
+	if err := context.Cause(ctx); err != nil {
+		return "", err
+	}
+	return strings.Join(disabled, "\n---\n"), nil
+}
+
+func containsHelmResources(docs, want map[helmResourceID]string, compareContent bool) bool {
+	for id, expected := range want {
+		if got, ok := docs[id]; !ok || (compareContent && got != expected) {
+			return false
+		}
+	}
+	return true
+}
+
+// Fix the output of direct randAlphaNum calls on a throwaway chart. The
+// resources saved in the design always come from the unmodified templates.
+var randomHelmText = regexp.MustCompile(`(\{\{-?\s*\(?\s*)randAlphaNum\s+([0-9]{1,4})(\s*\)?\s*(?:\||-?\}\}))`)
+
+func fixHelmComparisonValues(ch *chart.Chart) {
+	for _, t := range ch.Templates {
+		if bytes.Contains(t.Data, []byte("randAlphaNum")) {
+			t.Data = randomHelmText.ReplaceAll(t.Data, []byte(`${1}repeat ${2} "x"${3}`))
+		}
+	}
+	for _, child := range ch.Dependencies() {
+		fixHelmComparisonValues(child)
+	}
+}
+
+func renderHelmChart(ctx context.Context, raw []*loader.BufferedFile, override map[string]any, compare bool) (string, error) {
+	return runHelmRender(ctx, optionalHelmRenders, func() (string, error) {
+		chart, err := loader.LoadFiles(raw)
+		if err != nil {
+			return "", err
+		}
+		if compare {
+			fixHelmComparisonValues(chart)
+		}
+		// MergeTables modifies its first argument. An override may be rendered twice.
+		chart.Values = chartutil.MergeTables(runtime.DeepCopyJSON(override), chart.Values)
+		return files.ConvertHelmChartToKubernetesManifest(files.IdentifiedFile{Type: core.HelmChart, ParsedFile: chart})
+	})
+}
+
+func runHelmRender(ctx context.Context, slots chan struct{}, render func() (string, error)) (string, error) {
+	if err := context.Cause(ctx); err != nil {
+		return "", err
+	}
+	select {
+	case slots <- struct{}{}:
+	case <-ctx.Done():
+		return "", context.Cause(ctx)
+	}
+	done := make(chan struct{})
+	var text string
+	var err error
+	go func() {
+		defer close(done)
+		defer func() { <-slots }()
+		if ctx.Err() == nil {
+			text, err = render()
+		}
+	}()
+	select {
+	case <-done:
+		if ctx.Err() != nil {
+			return "", context.Cause(ctx)
+		}
+		return text, err
+	case <-ctx.Done():
+		return "", context.Cause(ctx)
+	}
+}
+
+// Count extra nodes and text copied from anchors, not ordinary List items.
+type helmAliasBudget struct {
+	nodes, bytes int
+}
+
+var errHelmAliasLimit = errors.New("alias expansion limit exceeded in Helm List")
+
+// Reuse the identity of unchanged documents instead of decoding them again.
+func splitHelmManifest(ctx context.Context, manifest string, parsed map[string]helmResourceID, budget *helmAliasBudget) (map[helmResourceID]string, []helmResourceID, error) {
+	docs := map[helmResourceID]string{}
+	var order []helmResourceID
+	add := func(id helmResourceID, doc string) {
+		if _, ok := docs[id]; !ok {
+			order = append(order, id)
+		}
+		docs[id] = doc
+	}
+	reader := utilyaml.NewYAMLReader(bufio.NewReader(strings.NewReader(manifest)))
+	for {
+		if err := context.Cause(ctx); err != nil {
+			return nil, nil, err
+		}
+		raw, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			return docs, order, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		// The reader keeps the separator that opens the stream. Drop it so a
+		// document reads the same wherever it appears.
+		if bytes.HasPrefix(raw, []byte("---")) {
+			_, raw, _ = bytes.Cut(raw, []byte("\n"))
+		}
+		raw = bytes.TrimSpace(raw)
+		if id, ok := parsed[string(raw)]; ok {
+			add(id, string(raw))
+			continue
+		}
+		var res struct {
+			helmResourceID `yaml:",inline"`
+			Items          yaml.Node `yaml:"items"`
+		}
+		if err := yaml.Unmarshal(raw, &res); err != nil {
+			return nil, nil, err
+		}
+		if res.Kind == "" {
+			continue
+		}
+		if res.Kind != "List" {
+			add(res.helmResourceID, string(raw))
+			continue
+		}
+		// The import adds each item of a List as its own resource.
+		items, shared := &res.Items, false
+		if items.Kind == yaml.AliasNode && items.Alias != nil {
+			items, shared = items.Alias, true
+		}
+		if items.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range items.Content {
+			// Expand before Decode so that it cannot follow aliases outside
+			// the shared budget. Invalid entries still don't affect their peers.
+			standalone, err := budget.withoutAliases(ctx, item, shared)
+			if err != nil {
+				return nil, nil, err
+			}
+			var id helmResourceID
+			if standalone == nil || standalone.Decode(new(any)) != nil || standalone.Decode(&id) != nil || id.Kind == "" {
+				continue
+			}
+			text, err := yaml.Marshal(standalone)
+			if err != nil {
+				continue
+			}
+			add(id, strings.TrimSpace(string(text)))
+		}
+	}
+}
+
+// An item can refer to anchors in other List entries. Copy the nodes to
+// preserve their tags and quoting. Skip the entire item on a circular alias.
+func (budget *helmAliasBudget) withoutAliases(ctx context.Context, item *yaml.Node, shared bool) (*yaml.Node, error) {
+	var err error
+	path := make(map[*yaml.Node]bool)
+	var copyNode func(*yaml.Node) *yaml.Node
+	copyNode = func(n *yaml.Node) *yaml.Node {
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+			return nil
+		}
+		if n.Kind == yaml.AliasNode {
+			n = n.Alias
+			if n == nil || path[n] {
+				return nil
+			}
+			path[n] = true
+			defer delete(path, n)
+		}
+		if shared || len(path) > 0 {
+			budget.nodes--
+			budget.bytes -= len(n.Value) + len(n.Tag) + len(n.HeadComment) + len(n.LineComment) + len(n.FootComment)
+			if budget.nodes < len(n.Content) || budget.bytes < 0 {
+				err = errHelmAliasLimit
+				return nil
+			}
+		}
+		c := *n
+		c.Anchor = ""
+		c.Content = make([]*yaml.Node, len(n.Content))
+		for i, child := range n.Content {
+			c.Content[i] = copyNode(child)
+			if c.Content[i] == nil {
+				return nil
+			}
+		}
+		return &c
+	}
+	standalone := copyNode(item)
+	return standalone, err
+}
+
+// Helm removes disabled dependencies from both the chart and its metadata.
+// Recover their conditions from the packaged chart before trying overrides.
+func helmSettings(values chartutil.Values, raw []*loader.BufferedFile) (iter.Seq[map[string]any], error) {
+	flags := enableEachDisabled(values)
+	if len(raw) == 0 {
+		return flags, nil
+	}
+	original, err := loader.LoadFiles(raw)
+	if err != nil {
+		return nil, err
+	}
+	// Let Helm apply aliases and subchart defaults without first pruning
+	// the dependencies whose conditions we need to inspect.
+	conditions := make(map[*chart.Dependency]string)
+	visitHelmDependencies(original, "", func(_ string, dep *chart.Dependency) {
+		if dep.Condition != "" {
+			conditions[dep] = dep.Condition
+		}
+		dep.Condition, dep.Tags = "", nil
+	})
+	if len(conditions) == 0 {
+		return flags, nil
+	}
+	if err := chartutil.ProcessDependenciesWithMerge(original, nil); err != nil {
+		return nil, err
+	}
+	all, err := chartutil.CoalesceValues(original, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	paths := make(map[string]bool)
+	visitHelmDependencies(original, "", func(prefix string, dep *chart.Dependency) {
+		// Helm uses the first path that resolves to a boolean.
+		for _, key := range strings.Split(strings.TrimSpace(conditions[dep]), ",") {
+			if key == "" {
+				continue
+			}
+			path := prefix + key
+			value, _ := all.PathValue(path)
+			enabled, ok := value.(bool)
+			if !ok {
+				continue
+			}
+			// Skip switches already covered by enableEachDisabled.
+			current, _ := values.PathValue(path)
+			standard := current == false && (path == "enabled" || strings.HasSuffix(path, ".enabled"))
+			if !enabled && !standard {
+				paths[path] = true
+			}
+			break
+		}
+	})
+	return func(yield func(map[string]any) bool) {
+		for setting := range flags {
+			if !yield(setting) {
+				return
+			}
+		}
+		for _, path := range slices.Sorted(maps.Keys(paths)) {
+			keys := strings.Split(path, ".")
+			override := map[string]any{keys[len(keys)-1]: true}
+			for _, key := range slices.Backward(keys[:len(keys)-1]) {
+				override = map[string]any{key: override}
+			}
+			if !yield(override) {
+				return
+			}
+		}
+	}, nil
+}
+
+func visitHelmDependencies(ch *chart.Chart, prefix string, visit func(string, *chart.Dependency)) {
+	for _, dep := range ch.Metadata.Dependencies {
+		visit(prefix, dep)
+	}
+	for _, child := range ch.Dependencies() {
+		visitHelmDependencies(child, prefix+child.Name()+".", visit)
+	}
+}
+
+// A setting inside a disabled block cannot take effect on its own.
+func enableEachDisabled(values map[string]any) iter.Seq[map[string]any] {
+	return func(yield func(map[string]any) bool) {
+		if values["disabled"] == true {
+			yield(map[string]any{"disabled": false})
+			return
+		}
+		if values["enabled"] == false {
+			yield(map[string]any{"enabled": true})
+			return
+		}
+
+		for _, key := range slices.Sorted(maps.Keys(values)) {
+			switch value := values[key].(type) {
+			case map[string]any:
+				for override := range enableEachDisabled(value) {
+					if !yield(map[string]any{key: override}) {
+						return
+					}
+				}
+			case []any:
+				// Helm replaces lists whole, so the override carries every entry.
+				for i, entry := range value {
+					table, ok := entry.(map[string]any)
+					if !ok {
+						continue
+					}
+					for override := range enableEachDisabled(table) {
+						list := slices.Clone(value)
+						list[i] = chartutil.MergeTables(override, maps.Clone(table))
+						if !yield(map[string]any{key: list}) {
+							return
+						}
+					}
+				}
+			}
+		}
+	}
+}

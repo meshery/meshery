@@ -1,0 +1,76 @@
+#!/usr/bin/env bats
+
+setup() {
+   load "$E2E_HELPERS_PATH/bats_libraries"
+	_load_bats_libraries
+
+  export TESTDATA_DIR="$TEMP_DATA_DIR/testdata/model"
+  mkdir -p "$TESTDATA_DIR"
+
+  export FIXTURES_DIR="$BATS_TEST_DIRNAME/fixtures"
+}
+
+
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export displays usage instructions when no model name provided" {
+  run $MESHERYCTL_BIN model export
+  assert_failure
+  
+  assert_output --partial "Please provide a model name."
+  assert_output --partial "Usage: mesheryctl model export [model-name]"
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export succeeds with default options" {
+  run $MESHERYCTL_BIN model export accurate -l "$TESTDATA_DIR"
+  assert_success
+
+  assert_output --partial "Exported model to $TESTDATA_DIR"
+  assert_file_exists "$TESTDATA_DIR/accurate.tar"
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export succeeds with tar output type" {
+  run $MESHERYCTL_BIN model export accurate -l $TESTDATA_DIR -o tar
+  assert_success
+
+  assert_output --partial "Exported model to $TESTDATA_DIR"
+  
+  assert_file_exists "$TESTDATA_DIR/accurate.tar.gz"
+
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export succeeds with json output format" {
+  run $MESHERYCTL_BIN model export accurate -t json -l $TESTDATA_DIR
+  assert_success
+
+  assert_output --partial "Exported model to $TESTDATA_DIR"
+  assert_file_exists "$TESTDATA_DIR/accurate.tar"
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export includes version when specified" {
+  run $MESHERYCTL_BIN model export accurate --version v2.1.0 -l $TESTDATA_DIR
+  assert_success
+
+  assert_output --partial "Exported model to $TESTDATA_DIR"
+  assert_file_exists "$TESTDATA_DIR/accurate-v2-1-0.tar"
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl exports the exact unprefixed meshery-core version" {
+  # A fresh registry seeds meshery-core 0.7.2. Keep this shared-registry check read-only.
+  local version=0.7.2
+  run "$MESHERYCTL_BIN" model export meshery-core --version "$version" -o tar -t json -l "$BATS_TEST_TMPDIR" --discard-components --discard-relationships
+  assert_success
+  run tar -xOzf "$BATS_TEST_TMPDIR/meshery-core-0-7-2.tar.gz" "$version/v1.0.0/model.json"
+  assert_success
+  run jq -r '.model.version' <<< "$output"
+  assert_success
+  assert_output "$version"
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export handles discard flags correctly" {
+  run "$MESHERYCTL_BIN" model export accurate --discard-components --discard-relationships -l "$BATS_TEST_TMPDIR"
+  assert_success
+
+  assert_output --partial "Exported model to $BATS_TEST_TMPDIR"
+  assert_file_exists "$BATS_TEST_TMPDIR/accurate.tar"
+
+}

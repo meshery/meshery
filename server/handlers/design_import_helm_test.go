@@ -1,0 +1,580 @@
+package handlers
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"fmt"
+	"maps"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/meshery/schemas/models/v1beta2/component"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
+	"helm.sh/helm/v3/pkg/chart/loader"
+)
+
+// packageHelmChart builds a chart archive from files keyed by their path in the chart.
+func packageHelmChart(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gz)
+	for name, content := range files {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: "shop/" + name, Mode: 0o600, Size: int64(len(content))}))
+		_, err := tw.Write([]byte(content))
+		require.NoError(t, err)
+	}
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+
+	return archive.Bytes()
+}
+
+func deploymentTemplate(name, image string) string {
+	return fmt.Sprintf(`---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: %[1]s}
+spec:
+  selector: {matchLabels: {app: %[1]s}}
+  template:
+    metadata: {labels: {app: %[1]s}}
+    spec:
+      containers:
+        - {name: app, image: "%[2]s"}
+`, name, image)
+}
+
+// listTemplate wraps the items in a Kubernetes List.
+func listTemplate(items ...string) string {
+	list := "---\napiVersion: v1\nkind: List\nitems:\n"
+	for _, item := range items {
+		if strings.HasPrefix(item, "{{") {
+			list += item + "\n"
+			continue
+		}
+		item = strings.TrimSuffix(strings.TrimPrefix(item, "---\n"), "\n")
+		list += "  - " + strings.ReplaceAll(item, "\n", "\n    ") + "\n"
+	}
+	return list
+}
+
+func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
+	api := deploymentTemplate("api", "api:1")
+	worker := deploymentTemplate("worker", "worker:1")
+	workerIfEnabled := "{{- if .Values.worker.enabled }}\n" + worker + "{{- end }}\n"
+
+	apiOnly := map[string]component.ComponentDefinitionStatus{"api": component.Enabled}
+	both := map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "worker": component.Ignored}
+	const workerOff = "worker:\n  enabled: false\n"
+	const unknown = "---\napiVersion: example.com/v1\nkind: ShopWorker\nmetadata: {name: other}\n"
+	annotated := func(image string) string {
+		return strings.Replace(deploymentTemplate("api", image), "metadata: {name: api}",
+			"metadata: {name: api, annotations: {token: \"{{ randAlphaNum 20 }}\"}}", 1)
+	}
+
+	tests := []struct {
+		name, values, template string
+		extra                  map[string]string
+		want                   map[string]component.ComponentDefinitionStatus
+		wantIncomplete         bool
+	}{
+		{
+			name:     "two Deployments, one disabled in values.yaml",
+			values:   "api:\n  enabled: true\n" + workerOff,
+			template: "{{- if .Values.api.enabled }}\n" + api + "{{- end }}\n" + workerIfEnabled,
+			want:     both,
+		},
+		{
+			name:     "disabled flag",
+			values:   "worker:\n  disabled: true\n",
+			template: api + "{{- if not .Values.worker.disabled }}\n" + worker + "{{- end }}\n",
+			want:     both,
+		},
+		{
+			name:   "every resource disabled",
+			values: workerOff, template: workerIfEnabled,
+			want: map[string]component.ComponentDefinitionStatus{"worker": component.Ignored},
+		},
+		{
+			name:   "disabled list entry",
+			values: "services:\n  - name: api\n    enabled: true\n  - name: worker\n    enabled: false\n",
+			template: "{{- range .Values.services }}\n{{- if .enabled }}\n" +
+				deploymentTemplate("{{ .name }}", "{{ .name }}:1") + "{{- end }}\n{{- end }}\n",
+			want: both,
+		},
+		{
+			name:   "disabled subchart",
+			values: "cache:\n  enabled: false\n", template: api,
+			extra: map[string]string{
+				"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\ndependencies:\n" +
+					"  - name: cache\n    version: 0.1.0\n    condition: cache.enabled\n",
+				"charts/cache/Chart.yaml":           "apiVersion: v2\nname: cache\nversion: 0.1.0\n",
+				"charts/cache/templates/cache.yaml": deploymentTemplate("cache", "cache:1"),
+			},
+			want: map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "cache": component.Ignored},
+		},
+		{
+			name:   "dependency with a custom condition",
+			values: "cache:\n  install: false\n", template: api,
+			extra: map[string]string{
+				"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\ndependencies:\n" +
+					"  - name: cache\n    version: 0.1.0\n    condition: cache.install\n",
+				"charts/cache/Chart.yaml":           "apiVersion: v2\nname: cache\nversion: 0.1.0\n",
+				"charts/cache/templates/cache.yaml": deploymentTemplate("cache", "cache:1"),
+			},
+			want: map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "cache": component.Ignored},
+		},
+		{
+			name:   "the first boolean condition on an aliased dependency",
+			values: "features: {fallback: true}\n", template: api,
+			extra: map[string]string{
+				"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\ndependencies:\n" +
+					"  - name: cache\n    alias: sessions\n    version: 0.1.0\n" +
+					"    condition: missing,sessions.install,features.fallback\n",
+				"charts/cache/values.yaml":          "install: false\n",
+				"charts/cache/Chart.yaml":           "apiVersion: v2\nname: cache\nversion: 0.1.0\n",
+				"charts/cache/templates/cache.yaml": worker,
+			},
+			want: both,
+		},
+		{
+			name:     "setting declared only in an aliased subchart",
+			template: api,
+			extra: map[string]string{
+				"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\ndependencies:\n" +
+					"  - name: cache\n    version: 0.1.0\n    alias: sessions\n",
+				"charts/cache/Chart.yaml":            "apiVersion: v2\nname: cache\nversion: 0.1.0\n",
+				"charts/cache/values.yaml":           workerOff,
+				"charts/cache/templates/worker.yaml": workerIfEnabled,
+			},
+			want: both,
+		},
+		{
+			name:   "generated values in an enabled resource",
+			values: workerOff, template: deploymentTemplate("api", "api:{{ randAlphaNum 20 }}") + workerIfEnabled,
+			want: both,
+		},
+		{
+			name:   "generated annotation in an enabled resource",
+			values: workerOff, template: annotated("api:1") + workerIfEnabled,
+			want: both,
+		},
+		{
+			name:   "a setting that changes a stable field next to a generated one",
+			values: workerOff, template: annotated("api:{{ .Values.worker.enabled }}") + workerIfEnabled,
+			want: apiOnly,
+		},
+		{
+			name:   "a setting that changes the image tag before a random suffix",
+			values: workerOff, template: deploymentTemplate("api", "api:{{ .Values.worker.enabled }}-{{ randAlphaNum 20 }}") + workerIfEnabled,
+			want: apiOnly,
+		},
+		{
+			name:   "a disabled Secret",
+			values: workerOff, template: api + "{{- if .Values.worker.enabled }}\n" + worker + secretTemplate("worker-token") + "{{- end }}\n",
+			want: both,
+		},
+		{
+			name:   "a disabled Secret in a List",
+			values: workerOff, template: listTemplate(api, "{{- if .Values.worker.enabled }}", worker, secretTemplate("worker-token"), "{{- end }}"),
+			want: both,
+		},
+		{
+			name:   "an enabled Secret",
+			values: workerOff, template: secretTemplate("api-token") + api + "{{- if .Values.worker.enabled }}\n" + worker + "{{- end }}\n",
+			want: map[string]component.ComponentDefinitionStatus{"api-token": component.Enabled, "api": component.Enabled, "worker": component.Ignored},
+		},
+		{
+			name:   "a ConfigMap that embeds a YAML stream",
+			values: workerOff, template: embeddedStreamConfigMap + "{{- if .Values.worker.enabled }}\n" + worker + "{{- end }}\n",
+			want: map[string]component.ComponentDefinitionStatus{"config": component.Enabled, "worker": component.Ignored},
+		},
+		{
+			name:     "disabled Secret in a nested List",
+			values:   workerOff,
+			template: api + "{{- if .Values.worker.enabled }}\n" + worker + listTemplate(listTemplate(secretTemplate("token"))) + "{{- end }}\n",
+			want:     both,
+		},
+		{
+			name:   "a List",
+			values: workerOff, template: listTemplate(api, "{{- if .Values.worker.enabled }}", worker, "{{- end }}"),
+			want: both,
+		},
+		{
+			name:   "several Lists share a resource",
+			values: workerOff,
+			template: listTemplate(api, "{{- if .Values.worker.enabled }}", worker, "{{- end }}") +
+				listTemplate(deploymentTemplate("db", "db:1"), "{{- if .Values.worker.enabled }}", worker, "{{- end }}"),
+			want: map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "db": component.Enabled, "worker": component.Ignored},
+		},
+		{
+			name:   "a List item that uses another item's anchor",
+			values: workerOff,
+			template: listTemplate(strings.Replace(api, "{labels: {app: api}}", "{labels: &labels {app: api}}", 1),
+				"{{- if .Values.worker.enabled }}", strings.Replace(worker, "{labels: {app: worker}}", "{labels: *labels}", 1), "{{- end }}"),
+			want: both,
+		},
+		{
+			name:   "a List with a setting that changes an enabled item",
+			values: workerOff,
+			template: listTemplate(deploymentTemplate("api", "api:{{ .Values.worker.enabled }}")) +
+				listTemplate("{{- if .Values.worker.enabled }}", worker, "{{- end }}"),
+			want: apiOnly,
+		},
+		{
+			name:   "a List with items from an anchored sequence",
+			values: workerOff,
+			template: strings.Replace(listTemplate(api, "{{- if .Values.worker.enabled }}", worker, "{{- end }}"),
+				"items:\n", "deployments: &deployments\n", 1) + "items: *deployments\n",
+			want: both,
+		},
+		{
+			name:   "an empty List by default",
+			values: workerOff, template: listTemplate("{{- if .Values.worker.enabled }}", worker, "{{- end }}"),
+			want: map[string]component.ComponentDefinitionStatus{"worker": component.Ignored},
+		},
+		{
+			name:   "a setting that replaces an enabled resource",
+			values: workerOff, template: "{{- if not .Values.worker.enabled }}\n" + api + "{{- end }}\n" + workerIfEnabled,
+			want: apiOnly,
+		},
+		{
+			name:   "a setting that also changes an enabled resource",
+			values: workerOff, template: deploymentTemplate("api", "api:{{ .Values.worker.enabled }}") + workerIfEnabled,
+			want: apiOnly,
+		},
+		{
+			name:     "an unregistered default kind does not prevent import",
+			values:   workerOff,
+			template: api + unknown + workerIfEnabled,
+			want:     both,
+		},
+		{
+			name:           "one setting adds a Deployment and an unregistered kind",
+			values:         workerOff,
+			template:       api + "{{ if .Values.worker.enabled }}\n" + worker + unknown + "{{ end }}",
+			want:           apiOnly,
+			wantIncomplete: true,
+		},
+		{
+			name:   "one setting adds a Deployment and a document with a duplicate key",
+			values: workerOff,
+			template: api + "{{ if .Values.worker.enabled }}\n" + worker +
+				"---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: other, name: another}\n{{ end }}",
+			want:           apiOnly,
+			wantIncomplete: true,
+		},
+		{
+			name:     "one invalid setting does not hide another resource",
+			values:   workerOff + "debug:\n  enabled: false\n",
+			template: api + workerIfEnabled + "{{- if .Values.debug.enabled }}{{ fail \"missing token\" }}{{- end }}\n",
+			want:     both,
+		},
+		{
+			name:     "unused and null settings",
+			values:   "tracing:\n  enabled: false\nworker:\n  enabled: null\n",
+			template: api + workerIfEnabled,
+			want:     apiOnly,
+		},
+		{
+			name:     "setting nested in a disabled block",
+			values:   workerOff + "  metrics:\n    enabled: false\n",
+			template: api + workerIfEnabled + "{{- if .Values.worker.metrics.enabled }}\n" + deploymentTemplate("metrics", "metrics:1") + "{{- end }}\n",
+			want:     both,
+		},
+		{
+			name:     "two settings enable the same resource",
+			values:   workerOff + "queues:\n  enabled: false\n",
+			template: api + "{{- if or .Values.worker.enabled .Values.queues.enabled }}\n" + worker + "{{- end }}\n",
+			want:     both,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rm, _ := newTestRegistryDB(t)
+			seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+			seedTestComponentOfKind(t, rm, "Secret", "v1")
+			seedTestComponentOfKind(t, rm, "ConfigMap", "v1")
+
+			files := map[string]string{
+				"Chart.yaml":                 "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+				"values.yaml":                tt.values,
+				"templates/deployments.yaml": tt.template,
+			}
+			maps.Copy(files, tt.extra)
+			design, _, err := ConvertFileToDesign(FileToImport{FileName: "shop.tgz", Data: packageHelmChart(t, files)}, rm, newTestLogger(t))
+			require.NoError(t, err)
+
+			got := map[string]component.ComponentDefinitionStatus{}
+			for _, comp := range design.Components {
+				require.NotNil(t, comp.Status)
+				got[comp.DisplayName] = *comp.Status
+				switch comp.DisplayName {
+				case "config":
+					assert.Contains(t, fmt.Sprint(comp.Configuration["data"]), "a: 1\n---\n")
+					assert.Contains(t, fmt.Sprint(comp.Configuration["data"]), "b: 2")
+				case "api-token":
+					assert.NotEmpty(t, comp.Configuration["stringData"])
+				default:
+					assert.NotEmpty(t, comp.Configuration["spec"])
+				}
+			}
+			assert.Equal(t, tt.want, got)
+			assert.Len(t, design.Components, len(tt.want))
+			var incomplete any
+			if design.Metadata != nil {
+				incomplete, _ = design.Metadata.Get("helmDiscoveryIncomplete")
+			}
+			assert.Equal(t, tt.wantIncomplete, incomplete == true)
+		})
+	}
+}
+
+func TestSplitHelmManifestListAliases(t *testing.T) {
+	manifest := `apiVersion: v1
+kind: List
+metadata: {labels: &shared {team: shop}}
+items:
+  - {apiVersion: v1, kind: ConfigMap, metadata: {name: api, labels: &labels {app: api, tier: "1"}}}
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: worker, labels: *labels, annotations: {<<: [*labels, *shared], size: 1.0}}
+  - {apiVersion: v1, kind: ConfigMap, metadata: &loop {name: loop, self: *loop}}
+  - {apiVersion: v1, kind: ConfigMap, metadata: {name: twice, name: again}}
+  - {apiVersion: v1, kind: List, metadata: {name: nested}, items: [{apiVersion: v1, kind: Secret, metadata: *labels}]}
+`
+	docs, order, err := splitHelmManifest(t.Context(), manifest, nil, &helmAliasBudget{nodes: 100, bytes: 1024})
+	require.NoError(t, err)
+
+	var names []string
+	for _, id := range order {
+		names = append(names, id.Kind+"/"+id.Metadata.Name)
+	}
+	// Skip a whole item that cannot be read on its own.
+	assert.Equal(t, []string{"ConfigMap/api", "ConfigMap/worker", "List/nested"}, names)
+
+	// Each item reads the same without the rest of the List.
+	want := []map[string]any{
+		{"name": "api", "labels": map[string]any{"app": "api", "tier": "1"}},
+		{
+			"name":        "worker",
+			"labels":      map[string]any{"app": "api", "tier": "1"},
+			"annotations": map[string]any{"app": "api", "tier": "1", "team": "shop", "size": 1.0},
+		},
+		{"name": "nested"},
+	}
+	for i, id := range order {
+		var item struct {
+			Metadata map[string]any `yaml:"metadata"`
+		}
+		require.NoError(t, yaml.Unmarshal([]byte(docs[id]), &item), docs[id])
+		assert.Equal(t, want[i], item.Metadata)
+	}
+	assert.Contains(t, docs[order[2]], "kind: Secret")
+	assert.NotContains(t, docs[order[2]], "*labels")
+}
+
+func TestHelmAliasPath(t *testing.T) {
+	labels := &yaml.Node{Kind: yaml.SequenceNode, Anchor: "labels"}
+	ref := &yaml.Node{Kind: yaml.AliasNode, Alias: labels}
+	item := &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{ref, ref}}
+
+	// Two references to the same anchor are valid on separate paths.
+	budget := &helmAliasBudget{nodes: 10, bytes: 100}
+	got, err := budget.withoutAliases(t.Context(), item, false)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Len(t, got.Content, 2)
+	for _, child := range got.Content {
+		assert.Equal(t, yaml.SequenceNode, child.Kind)
+		assert.Empty(t, child.Anchor)
+	}
+	assert.Equal(t, "labels", labels.Anchor)
+
+	// Reject the whole item if the anchor refers back to itself.
+	labels.Content = []*yaml.Node{ref}
+	got, err = budget.withoutAliases(t.Context(), item, false)
+	require.NoError(t, err)
+	assert.Nil(t, got)
+}
+
+func TestHelmListAliasBudget(t *testing.T) {
+	// The anchor takes one extra node per item. Each individual List fits.
+	list := func(prefix string) string {
+		var b strings.Builder
+		b.WriteString("apiVersion: v1\nkind: List\nresource: &resource ConfigMap\nitems:\n")
+		for i := range 8 {
+			fmt.Fprintf(&b, "  - {apiVersion: v1, kind: *resource, metadata: {name: %s%d}}\n", prefix, i)
+		}
+		return b.String()
+	}
+	first, second := list("a"), list("b")
+	budget := &helmAliasBudget{nodes: 8, bytes: 1024}
+	docs, _, err := splitHelmManifest(t.Context(), first, nil, budget)
+	require.NoError(t, err)
+	require.Len(t, docs, 8)
+	// A new render shares the same limit.
+	_, _, err = splitHelmManifest(t.Context(), second, nil, budget)
+	assert.ErrorIs(t, err, errHelmAliasLimit)
+
+	for _, limit := range []helmAliasBudget{{nodes: 15, bytes: 1024}, {nodes: 16, bytes: 1}} {
+		docs, order, err := splitHelmManifest(t.Context(), first+"---\n"+second, nil, &limit)
+		require.ErrorIs(t, err, errHelmAliasLimit)
+		assert.Empty(t, docs)
+		assert.Empty(t, order)
+	}
+
+	// Ordinary items do not spend the alias budget.
+	plain := strings.ReplaceAll(first, "*resource", "ConfigMap")
+	docs, _, err = splitHelmManifest(t.Context(), plain, nil, &helmAliasBudget{})
+	require.NoError(t, err)
+	assert.Len(t, docs, 8)
+}
+
+func TestSplitHelmManifestAliasedItems(t *testing.T) {
+	const api = "{apiVersion: v1, kind: ConfigMap, metadata: {name: api}}"
+	list := func(items string) string {
+		return "apiVersion: v1\nkind: List\nshared: &items\n  - " + api +
+			"\n  - {apiVersion: v1, kind: ConfigMap, metadata: &loop {name: loop, self: *loop}}\nitems: " + items + "\n"
+	}
+	inline, _, err := splitHelmManifest(t.Context(), list("["+api+"]"), nil, &helmAliasBudget{})
+	require.NoError(t, err)
+	require.Len(t, inline, 1)
+
+	budget := &helmAliasBudget{nodes: 100, bytes: 1024}
+	docs, order, err := splitHelmManifest(t.Context(), list("*items"), nil, budget)
+	require.NoError(t, err)
+	assert.Equal(t, inline, docs)
+	require.Len(t, order, 1)
+	assert.Equal(t, "api", order[0].Metadata.Name)
+	assert.Less(t, budget.nodes, 100)
+
+	const alias = "apiVersion: v1\nkind: List\napi: &api " + api + "\nshared: &items [*api]\nitems: *items\n"
+	docs, _, err = splitHelmManifest(t.Context(), alias, nil, &helmAliasBudget{nodes: 20, bytes: 1024})
+	require.NoError(t, err)
+	assert.Equal(t, inline, docs)
+
+	_, _, err = splitHelmManifest(t.Context(), list("*items"), nil, &helmAliasBudget{nodes: 20, bytes: 1024})
+	assert.ErrorIs(t, err, errHelmAliasLimit)
+}
+
+func TestUnregisteredHelmDefault(t *testing.T) {
+	// A default render that the importer rejects still fails the import.
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	file := FileToImport{FileName: "shop.tgz", Data: packageHelmChart(t, map[string]string{
+		"Chart.yaml":  "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"values.yaml": "worker:\n  enabled: false\n",
+		"templates/shop.yaml": "apiVersion: example.com/v1\nkind: ShopWorker\nmetadata: {name: api}\n" +
+			"{{- if .Values.worker.enabled }}\n" + deploymentTemplate("worker", "worker:1") + "{{- end }}\n",
+	})}
+	_, _, err := ConvertFileToDesign(file, rm, newTestLogger(t))
+	assert.ErrorContains(t, err, "ShopWorker")
+}
+
+func TestIncompleteHelmDiscovery(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	// The registry has the default Deployment but not the optional kind.
+	file := FileToImport{FileName: "shop.tgz", Data: packageHelmChart(t, map[string]string{
+		"Chart.yaml":  "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"values.yaml": "worker:\n  enabled: false\n",
+		"templates/shop.yaml": deploymentTemplate("api", "api:1") + `{{ if .Values.worker.enabled }}
+---
+apiVersion: example.com/v1
+kind: ShopWorker
+metadata: {name: worker}
+{{ end }}`,
+	})}
+	design, _, err := ConvertFileToDesign(file, rm, newTestLogger(t))
+	require.NoError(t, err)
+	require.Len(t, design.Components, 1)
+	assert.Equal(t, "api", design.Components[0].DisplayName)
+	require.NotNil(t, design.Metadata)
+	incomplete, ok := design.Metadata.Get("helmDiscoveryIncomplete")
+	assert.True(t, ok)
+	assert.Equal(t, true, incomplete)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	design, _, err = convertFileToDesign(ctx, file, rm, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, design.Components)
+}
+
+func TestDisabledHelmResourcesSearchBudget(t *testing.T) {
+	archive := packageHelmChart(t, map[string]string{
+		"Chart.yaml":  "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"values.yaml": "enabled: false\n",
+	})
+	ch, err := loader.LoadArchive(bytes.NewReader(archive))
+	require.NoError(t, err)
+	disabled, err := disabledHelmResources(t.Context(), ch, "", 0)
+	assert.ErrorContains(t, err, "stopped rendering the chart")
+	assert.Empty(t, disabled)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = disabledHelmResources(ctx, ch, "", disabledHelmSearchLimit)
+	assert.ErrorIs(t, err, context.Canceled)
+
+	// With no disabled settings, there is no second render.
+	ch.Values["enabled"] = true
+	ch.Raw = nil
+	_, err = disabledHelmResources(t.Context(), ch, "", 0)
+	require.NoError(t, err)
+}
+
+func secretTemplate(name string) string {
+	return fmt.Sprintf("---\napiVersion: v1\nkind: Secret\nmetadata: {name: %s}\nstringData: {password: \"{{ randAlphaNum 16 }}\"}\n", name)
+}
+
+// The value holds a YAML stream with its own document separator.
+const embeddedStreamConfigMap = `---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: config}
+data:
+  stream.yaml: |
+    a: 1
+    ---
+    -----BEGIN CERTIFICATE-----
+    b: 2
+`
+
+func TestSlowHelmRender(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slots := make(chan struct{}, 1)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start := time.Now()
+		_, err := runHelmRender(ctx, slots, func() (string, error) {
+			time.Sleep(time.Minute)
+			return "late", nil
+		})
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, time.Second, time.Since(start))
+
+		// The template still has the only slot. A second caller can time out
+		// waiting for it without starting another render.
+		waiting, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		_, err = runHelmRender(waiting, slots, func() (string, error) {
+			t.Error("started another render while the slot was busy")
+			return "", nil
+		})
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.Empty(t, slots)
+	})
+}

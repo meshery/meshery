@@ -1,0 +1,615 @@
+package models
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/controllers"
+	libmeshsync "github.com/meshery/meshsync/pkg/lib/meshsync"
+	"github.com/meshery/schemas/models/core"
+	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+func TestControllerEventActedUponPrefersConnectionID(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4())
+	connectionID := uuid.Must(uuid.NewV4())
+
+	actedUpon := controllerEventActedUpon(userID, map[string]any{
+		"connectionID": connectionID.String(),
+	})
+
+	if actedUpon != connectionID {
+		t.Fatalf("expected actedUpon to use connectionID, got %s", actedUpon)
+	}
+}
+
+func TestControllerEventActedUponFallsBackToUserID(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4())
+
+	actedUpon := controllerEventActedUpon(userID, map[string]any{
+		"connectionID": "not-a-uuid",
+	})
+
+	if actedUpon != userID {
+		t.Fatalf("expected actedUpon to fall back to userID, got %s", actedUpon)
+	}
+}
+
+func TestControllerEventActedUponReturnsNilWithoutValidIDs(t *testing.T) {
+	actedUpon := controllerEventActedUpon(uuid.Nil, map[string]any{
+		"connectionID": "",
+	})
+
+	if actedUpon != uuid.Nil {
+		t.Fatalf("expected actedUpon to be nil UUID, got %s", actedUpon)
+	}
+}
+
+func TestShouldPersistControllerEvent(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4())
+	resourceID := uuid.Must(uuid.NewV4())
+
+	if !shouldPersistControllerEvent(userID, resourceID) {
+		t.Fatal("expected controller event to be persisted when user and resource IDs are valid")
+	}
+
+	if shouldPersistControllerEvent(uuid.Nil, resourceID) {
+		t.Fatal("expected controller event persistence to be skipped when user ID is nil")
+	}
+
+	if shouldPersistControllerEvent(userID, uuid.Nil) {
+		t.Fatal("expected controller event persistence to be skipped when actedUpon is nil")
+	}
+}
+
+func TestAddCtxControllerHandlersReturnsEarlyOnInvalidConfig(t *testing.T) {
+	// Create an empty K8sContext which will result in an invalid kubeconfig
+	// and eventually a failure in mesherykube.New()
+	ctx := K8sContext{
+		ID:   "test-context",
+		Name: "test-cluster",
+	}
+
+	log, _ := logger.New("test", logger.Options{})
+
+	mch := NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+
+	// A successful execution of this function without panicking indicates the fix is working.
+	// We wrap in a defer-recover just to explicitly fail the test if a panic occurs.
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("AddCtxControllerHandlers panicked, indicating the nil pointer bug is still present: %v", r)
+		}
+	}()
+
+	mch.AddCtxControllerHandlers(ctx)
+
+	// Additionally, verify that ctxControllerHandlers is still empty/nil because it should have returned early
+	if len(mch.ctxControllerHandlers) != 0 {
+		t.Fatalf("expected ctxControllerHandlers to be empty, got %d", len(mch.ctxControllerHandlers))
+	}
+}
+
+// TestAddMeshsyncDataHandlers_ConcurrentCallsSerialized verifies that concurrent
+// invocations of AddMeshsyncDataHandlers are serialized by meshsyncMutex and do
+// not cause data races or overwrite handlers.
+func TestAddMeshsyncDataHandlers_ConcurrentCallsSerialized(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+	mch := NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+
+	k8sCtx := K8sContext{
+		ID:           "test-context-concurrent",
+		Name:         "test-cluster",
+		ConnectionID: uuid.Must(uuid.NewV4()).String(),
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			mch.AddMeshsyncDataHandlers(context.Background(), k8sCtx, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+		}()
+	}
+	wg.Wait()
+
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			mch.RemoveMeshSyncDataHandler(context.Background(), k8sCtx.ID)
+		}()
+	}
+	wg.Wait()
+}
+
+// TestAddMeshsyncDataHandlers_EmbeddedModeDoesNotDeadlock verifies that initializing
+// MeshSync data handlers in embedded mode does not trigger a recursive mutex deadlock
+// when meshsyncDataHandlersStartLibMeshsyncRun reads deployment mode under meshsyncMutex.
+func TestAddMeshsyncDataHandlers_EmbeddedModeDoesNotDeadlock(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+	mch := NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+
+	k8sCtx := K8sContext{
+		ID:           "test-context-embedded",
+		Name:         "test-cluster",
+		ConnectionID: uuid.Must(uuid.NewV4()).String(),
+		Cluster:      map[string]interface{}{"name": "test-cluster"},
+		Auth:         map[string]interface{}{"name": "test-user"},
+	}
+
+	done := make(chan struct{})
+	go func() {
+		mch.AddMeshsyncDataHandlers(context.Background(), k8sCtx, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("deadlock: AddMeshsyncDataHandlers blocked in embedded mode")
+	}
+}
+
+func TestResyncMeshsyncReturnsErrorWhenHandlerIsNil(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+
+	mch := NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+
+	err := mch.ResyncMeshsync(context.Background())
+	if err == nil {
+		t.Fatal("expected an error when MeshSync data handler is nil")
+	}
+}
+
+func TestFlushAndResyncMeshsyncPreservesCacheWhenHandlerIsNil(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+
+	mch := NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+
+	flushCalled := false
+	flushErr, resyncErr := mch.FlushAndResyncMeshsync(func() error {
+		flushCalled = true
+		return nil
+	})
+
+	if flushCalled {
+		t.Fatal("cache flush callback must not run when MeshSync handler is nil")
+	}
+	if flushErr != nil {
+		t.Fatalf("flush error = %v, want nil", flushErr)
+	}
+	if resyncErr == nil {
+		t.Fatal("expected an error when MeshSync data handler is nil")
+	}
+}
+
+func TestFlushAndResyncMeshsyncPreservesCacheWhenBrokerDisconnected(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+
+	testBroker := &testMeshsyncBroker{closed: true}
+	mch.ctxMeshsyncDataHandler = newTestMeshsyncHandler(t, testBroker, nil)
+
+	flushCalled := false
+	flushErr, resyncErr := mch.FlushAndResyncMeshsync(func() error {
+		flushCalled = true
+		return nil
+	})
+
+	if flushCalled {
+		t.Fatal("cache flush callback must not run when MeshSync broker is disconnected")
+	}
+	if flushErr != nil {
+		t.Fatalf("flush error = %v, want nil", flushErr)
+	}
+	if resyncErr == nil {
+		t.Fatal("expected an error when MeshSync broker is disconnected")
+	}
+}
+
+func TestFlushAndResyncMeshsyncFlushesAndPublishesResync(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+
+	testBroker := &testMeshsyncBroker{}
+	handler := newTestMeshsyncHandler(t, testBroker, nil)
+	mch.ctxMeshsyncDataHandler = handler
+
+	flushCalled := false
+	flushErr, resyncErr := mch.FlushAndResyncMeshsync(func() error {
+		if handler.dbHandler.TryLock() {
+			handler.dbHandler.Unlock()
+			t.Error("MeshSync event persistence lock was not held during cache flush")
+		}
+		testBroker.mu.Lock()
+		publishedBeforeFlush := testBroker.published
+		testBroker.mu.Unlock()
+		if publishedBeforeFlush != 1 {
+			t.Errorf("broker publish count before cache flush = %d, want 1", publishedBeforeFlush)
+		}
+		flushCalled = true
+		return nil
+	})
+
+	if !flushCalled {
+		t.Fatal("expected cache flush callback to run")
+	}
+	if flushErr != nil {
+		t.Fatalf("flush error = %v, want nil", flushErr)
+	}
+	if resyncErr != nil {
+		t.Fatalf("resync error = %v, want nil", resyncErr)
+	}
+	if !handler.dbHandler.TryLock() {
+		t.Fatal("MeshSync event persistence lock remained held after cache flush")
+	}
+	handler.dbHandler.Unlock()
+
+	testBroker.mu.Lock()
+	published := testBroker.published
+	testBroker.mu.Unlock()
+	if published != 1 {
+		t.Fatalf("broker publish count = %d, want 1", published)
+	}
+}
+
+func TestFlushAndResyncMeshsyncPreservesCacheWhenResyncPublishFails(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+
+	testBroker := &testMeshsyncBroker{publishErr: context.Canceled}
+	mch.ctxMeshsyncDataHandler = newTestMeshsyncHandler(t, testBroker, nil)
+
+	flushCalled := false
+	flushErr, resyncErr := mch.FlushAndResyncMeshsync(func() error {
+		flushCalled = true
+		return nil
+	})
+
+	if flushCalled {
+		t.Fatal("cache flush callback must not run when resync publish fails")
+	}
+	if flushErr != nil {
+		t.Fatalf("flush error = %v, want nil", flushErr)
+	}
+	if resyncErr == nil {
+		t.Fatal("expected a resync error when broker publish fails")
+	}
+}
+
+func TestMeshsyncDataHandlerResyncReturnsErrorWhenBrokerDisconnected(t *testing.T) {
+	testBroker := &testMeshsyncBroker{closed: true}
+	handler := newTestMeshsyncHandler(t, testBroker, nil)
+
+	if err := handler.Resync(); err == nil {
+		t.Fatal("expected Resync to return an error when broker is disconnected")
+	}
+}
+
+func TestFlushAndResyncMeshsyncAllowsNilDatabaseMutex(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+
+	testBroker := &testMeshsyncBroker{}
+	handler := newTestMeshsyncHandler(t, testBroker, nil)
+	handler.dbHandler.Mutex = nil
+	mch.ctxMeshsyncDataHandler = handler
+
+	flushCalled := false
+	flushErr, resyncErr := mch.FlushAndResyncMeshsync(func() error {
+		flushCalled = true
+		return nil
+	})
+
+	if !flushCalled {
+		t.Fatal("expected cache flush callback to run")
+	}
+	if flushErr != nil {
+		t.Fatalf("flush error = %v, want nil", flushErr)
+	}
+	if resyncErr != nil {
+		t.Fatalf("resync error = %v, want nil", resyncErr)
+	}
+
+	testBroker.mu.Lock()
+	published := testBroker.published
+	testBroker.mu.Unlock()
+	if published != 1 {
+		t.Fatalf("broker publish count = %d, want 1", published)
+	}
+}
+
+func TestMesheryControllersHelper_ConcurrentAttachDetachAndReadsDoNotRace(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	mch.chartVersions = func(_, _ string) ([]string, error) {
+		return []string{"v1.0.64"}, nil
+	}
+	ot := NewOperatorTracker(true)
+	k8sCtx := K8sContext{
+		ID:           "ctx-concurrent-mch",
+		Name:         "test-cluster",
+		ConnectionID: uuid.Must(uuid.NewV4()).String(),
+		Server:       "https://127.0.0.1:1",
+		Cluster: map[string]interface{}{
+			"name":    "test-cluster",
+			"cluster": map[string]interface{}{"server": "https://127.0.0.1:1"},
+		},
+		Auth: map[string]interface{}{
+			"name": "test-user",
+			"user": map[string]interface{}{"token": "test-token"},
+		},
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				switch (id + j) % 4 {
+				case 0:
+					mch.AttachCluster(context.Background(), ot, k8sCtx, nil, connections.MeshsyncDeploymentModeOperator, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+				case 1:
+					mch.DetachFromCluster(context.Background(), ot, k8sCtx)
+				case 2:
+					mch.ReconcileDeploymentMode(context.Background(), ot, k8sCtx, nil, connections.MeshsyncDeploymentModeOperator, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+				case 3:
+					_ = mch.GetControllerHandlersForEachContext()
+					_ = mch.GetOperatorsStatusMap()
+					_ = mch.GetMeshsyncDeploymentMode()
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+}
+
+func TestGetControllerHandlersForEachContext_ReturnsShallowCopy(t *testing.T) {
+	mch := newTestControllersHelper(t)
+	mch.AddCtxControllerHandlers(reachableK8sContext())
+
+	handlers := mch.GetControllerHandlersForEachContext()
+	if len(handlers) != 3 {
+		t.Fatalf("expected 3 controller handlers, got %d", len(handlers))
+	}
+
+	// Mutating the caller's returned map must not mutate mch's internal map.
+	delete(handlers, MesheryOperator)
+	handlers[Meshsync] = nil
+
+	again := mch.GetControllerHandlersForEachContext()
+	if again[MesheryOperator] == nil || again[Meshsync] == nil || again[MesheryBroker] == nil {
+		t.Fatalf("caller map mutation leaked into MesheryControllersHelper internal handlers: %+v", again)
+	}
+
+	mch.RemoveCtxControllerHandler(context.Background(), "ctx-1")
+	if cleared := mch.GetControllerHandlersForEachContext(); cleared != nil {
+		t.Fatalf("expected nil after RemoveCtxControllerHandler, got %+v", cleared)
+	}
+}
+
+func TestPinnedOperatorDeploymentConfig_SingleSnapshotConsistent(t *testing.T) {
+	mch := newTestControllersHelper(t)
+	mch.oprDepConfig.MesheryReleaseVersion = "v98.98.98"
+	mch.chartVersions = func(_, _ string) ([]string, error) {
+		return []string{"v1.0.64"}, nil
+	}
+
+	requestedVersion := "v99.99.99"
+	overrideCfg := &controllersconfig.MesheryControllersConfig{
+		Operator: &controllersconfig.MesheryOperatorConfig{
+			Version: &requestedVersion,
+		},
+	}
+
+	stop := make(chan struct{})
+	var writerWG sync.WaitGroup
+	writerWG.Add(1)
+	go func() {
+		defer writerWG.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if i%2 == 0 {
+				mch.SetControllersConfig(overrideCfg)
+			} else {
+				mch.SetControllersConfig(nil)
+			}
+		}
+	}()
+
+	var readerWG sync.WaitGroup
+	errCh := make(chan string, 16)
+	for g := 0; g < 4; g++ {
+		readerWG.Add(1)
+		go func() {
+			defer readerWG.Done()
+			for i := 0; i < 200; i++ {
+				depCfg, reason, err := mch.pinnedOperatorDeploymentConfig()
+				if err == nil {
+					if depCfg.MesheryReleaseVersion != "v1.0.64" {
+						select {
+						case errCh <- "unexpected resolved version " + depCfg.MesheryReleaseVersion:
+						default:
+						}
+						return
+					}
+					if strings.Contains(reason, requestedVersion) {
+						select {
+						case errCh <- "explicit requested version was wrongly treated as derived: " + reason:
+						default:
+						}
+						return
+					}
+				} else if !strings.Contains(err.Error(), requestedVersion) {
+					select {
+					case errCh <- "derived version was wrongly treated as requested: " + err.Error():
+					default:
+					}
+					return
+				}
+			}
+		}()
+	}
+
+	readerWG.Wait()
+	close(stop)
+	writerWG.Wait()
+
+	select {
+	case msg := <-errCh:
+		t.Fatal(msg)
+	default:
+	}
+}
+
+func TestAddMeshsyncDataHandlers_RetiresStaleModeHandlerOnReconnect(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	mch := newTestControllersHelper(t)
+	mch.dbHandler = &database.Handler{DB: db}
+	mch.hostCluster = newHostCluster("", "", nil)
+	mch.brokerRecheckInterval = time.Hour
+	mch.brokerStaleAfter = time.Minute
+
+	broker := &liveBroker{endpoint: oldBrokerEndpoint, token: "old-token", acceptedToken: "old-token"}
+	broker.setUp(true)
+	mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{MesheryBroker: broker}
+	mch.brokerReachable = broker.answers
+	dialer := &brokerDialer{acceptToken: broker.accepts}
+	mch.newBrokerConnection = dialer.dial
+
+	var libRuns atomic.Int32
+	libStarted := make(chan struct{})
+	libStopped := make(chan struct{}, 2)
+	mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		if libRuns.Add(1) == 1 {
+			close(libStarted)
+		}
+		go func() {
+			<-ctx.Done()
+			libStopped <- struct{}{}
+		}()
+		return nil
+	}
+
+	k8sCtx := reachableK8sContext()
+	k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+	userID := core.Uuid(uuid.Must(uuid.NewV4()))
+	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctx := context.Background()
+
+	// 1. Attach in operator mode.
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator).
+		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+	conns := dialer.opened()
+	if len(conns) != 1 {
+		t.Fatalf("expected 1 operator broker connection, got %d", len(conns))
+	}
+	if conns[0].isClosed() {
+		t.Fatal("expected operator broker connection to be open")
+	}
+
+	// 2. Reconnect in embedded mode without an explicit RemoveMeshSyncDataHandler:
+	// stale operator-mode handler must be retired and replaced.
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+	if !conns[0].isClosed() {
+		t.Fatal("expected stale operator-mode broker connection to be closed on mode switch")
+	}
+	select {
+	case <-libStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected embedded libmeshsync to start on mode switch")
+	}
+	if got := libRuns.Load(); got != 1 {
+		t.Fatalf("expected embedded libmeshsync to start once, got %d", got)
+	}
+	mch.meshsyncMutex.Lock()
+	modeAfterEmbedded := mch.ctxMeshsyncDataHandlerMode
+	mch.meshsyncMutex.Unlock()
+	if modeAfterEmbedded != connections.MeshsyncDeploymentModeEmbedded {
+		t.Fatalf("ctxMeshsyncDataHandlerMode = %q, want embedded", modeAfterEmbedded)
+	}
+
+	// 3. Reconnect back in operator mode without an explicit RemoveMeshSyncDataHandler:
+	// stale embedded-mode handler must be retired and replaced by a new operator handler.
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator).
+		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+	select {
+	case <-libStopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected stale embedded-mode libmeshsync run to be stopped on mode switch")
+	}
+	conns = dialer.opened()
+	if len(conns) != 2 {
+		t.Fatalf("expected 2 total operator broker connections after reconnect, got %d", len(conns))
+	}
+	if conns[1].isClosed() {
+		t.Fatal("expected new operator broker connection to be open")
+	}
+	mch.meshsyncMutex.Lock()
+	modeAfterOperator := mch.ctxMeshsyncDataHandlerMode
+	mch.meshsyncMutex.Unlock()
+	if modeAfterOperator != connections.MeshsyncDeploymentModeOperator {
+		t.Fatalf("ctxMeshsyncDataHandlerMode = %q, want operator", modeAfterOperator)
+	}
+
+	mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+}
