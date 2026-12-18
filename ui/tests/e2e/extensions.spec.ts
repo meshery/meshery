@@ -16,81 +16,94 @@ const URLS = {
 };
 
 test.describe('Extensions Section Tests', () => {
-  // The shared beforeEach calls extensionsPage.goto(), which in turn calls
-  // dashboardPage.navigateToDashboard() (two 120s visibility waits) and
-  // navigateToExtensions() (another 120s wait). Under the default
-  // BASE_TIMEOUT=60s the hook itself dies before those inner waits can
-  // resolve when CI is under load.
   test.describe.configure({ timeout: 180_000 });
 
-  let extensionsPage: ExtensionsPage;
-
-  test.beforeEach(async ({ page }) => {
-    extensionsPage = new ExtensionsPage(page);
-    await extensionsPage.goto();
-  });
-
-  test('Verify extension nav items use top-level layout', async () => {
-    test.skip(
-      !(await extensionsPage.hasNavigatorExtensionsCapability()),
-      'Navigator extensions are not configured for this provider.',
-    );
+  test('Verify extension nav items use top-level layout', async ({ page }) => {
+    const extensionsPage = new ExtensionsPage(page);
+    const [hasVisibleExtensions] = await Promise.all([
+      extensionsPage.hasNavigatorExtensionsCapability(),
+      extensionsPage.goto(),
+    ]);
+    test.skip(!hasVisibleExtensions, 'The provider has no visible Navigator extensions.');
     await extensionsPage.verifyExtensionNavItemsUseTopLevelLayout();
   });
 
-  test('Verify Performance Analysis Details', async () => {
-    test.skip(
-      !(await extensionsPage.hasPerformanceAnalysis()),
-      'Performance Analysis section is not rendered for this provider in CI.',
-    );
-    await extensionsPage.verifyPerformanceAnalysisDetails();
-  });
+  test.describe(() => {
+    let extensionsPage: ExtensionsPage;
 
-  test('Verify Meshery Docker Extension Details', async () => {
-    test.skip(
-      !(await extensionsPage.hasDockerExtension()),
-      'Docker extension section is not rendered for this provider in CI.',
-    );
-    await expect(extensionsPage.dockerExtensionHeading).toBeVisible();
-    await extensionsPage.verifyNewTab(
-      extensionsPage.dockerExtensionDownloadBtn,
-      URLS.DOCKER.EXTENSION,
-    );
-  });
+    test.beforeEach(async ({ page }) => {
+      extensionsPage = new ExtensionsPage(page);
+      await extensionsPage.goto();
+    });
 
-  test('Verify Meshery Design Embed Details', async () => {
-    test.skip(
-      !(await extensionsPage.hasDesignEmbed()),
-      'Design Embed section is not rendered for this provider in CI.',
-    );
-    await expect(extensionsPage.designEmbedLearnMoreBtn).toBeVisible();
-    await extensionsPage.verifyNewTab(
-      extensionsPage.designEmbedLearnMoreBtn,
-      URLS.DESIGNS.DESIGNER_EMBED,
-    );
-  });
+    test('Verify Performance Analysis Details', async () => {
+      test.skip(
+        !(await extensionsPage.hasPerformanceAnalysis()),
+        'Performance Analysis section is not rendered for this provider in CI.',
+      );
+      await extensionsPage.verifyPerformanceAnalysisDetails();
+    });
 
-  test('Verify Meshery Catalog Section Details', async () => {
-    await expect(extensionsPage.catalogSectionHeading).toBeVisible();
-    const initialChecked = await extensionsPage.catalogToggleSwitch.isChecked();
-    try {
-      await extensionsPage.toggleCatalog();
-      await extensionsPage.verifyNewTab(extensionsPage.catalogLink, URLS.MESHERY.CATALOG);
-    } finally {
-      if ((await extensionsPage.catalogToggleSwitch.isChecked()) !== initialChecked) {
-        await extensionsPage.toggleCatalog();
+    test('Verify Meshery Docker Extension Details', async () => {
+      test.skip(
+        !(await extensionsPage.hasDockerExtension()),
+        'Docker extension section is not rendered for this provider in CI.',
+      );
+      await expect(extensionsPage.dockerExtensionHeading).toBeVisible();
+      await extensionsPage.verifyNewTab(
+        extensionsPage.dockerExtensionDownloadBtn,
+        URLS.DOCKER.EXTENSION,
+      );
+    });
+
+    test('Verify Meshery Design Embed Details', async () => {
+      test.skip(
+        !(await extensionsPage.hasDesignEmbed()),
+        'Design Embed section is not rendered for this provider in CI.',
+      );
+      await expect(extensionsPage.designEmbedLearnMoreBtn).toBeVisible();
+      await extensionsPage.verifyNewTab(
+        extensionsPage.designEmbedLearnMoreBtn,
+        URLS.DESIGNS.DESIGNER_EMBED,
+      );
+    });
+
+    test('Verify Meshery Catalog Section Details', async () => {
+      await expect(extensionsPage.catalogSectionHeading).toBeVisible();
+      const initialChecked = (await extensionsPage.getCatalogPreference()) ?? true;
+      await expect(extensionsPage.catalogToggleSwitch).toBeChecked({ checked: initialChecked });
+
+      const restoreCatalog = async () => {
+        if ((await extensionsPage.catalogToggleSwitch.isChecked()) !== initialChecked) {
+          await extensionsPage.toggleCatalog(initialChecked);
+        }
+        expect(await extensionsPage.getCatalogPreference()).toBe(initialChecked);
+      };
+
+      try {
+        await extensionsPage.toggleCatalog(!initialChecked);
+        await extensionsPage.verifyNewTab(extensionsPage.catalogLink, URLS.MESHERY.CATALOG);
+      } catch (error) {
+        await restoreCatalog().catch((cleanupError) => {
+          test.info().annotations.push({
+            type: 'Catalog cleanup failure',
+            description: String(cleanupError),
+          });
+        });
+        throw error;
       }
-    }
-  });
+      await restoreCatalog();
+    });
 
-  test('Verify Meshery Adapter for Istio Section', async () => {
-    test.skip(
-      !(await extensionsPage.hasIstioAdapterDocs()),
-      'Istio adapter docs link is not rendered for this provider in CI.',
-    );
-    await extensionsPage.verifyNewTab(
-      extensionsPage.adapterDocsIstioLink,
-      URLS.MESHERY.ADAPTER_DOCS,
-    );
+    test('Verify Meshery Adapter for Istio Section', async () => {
+      test.skip(
+        !(await extensionsPage.hasIstioAdapterDocs()),
+        'Istio adapter docs link is not rendered for this provider in CI.',
+      );
+      await extensionsPage.verifyNewTab(
+        extensionsPage.adapterDocsIstioLink,
+        URLS.MESHERY.ADAPTER_DOCS,
+      );
+    });
   });
 });

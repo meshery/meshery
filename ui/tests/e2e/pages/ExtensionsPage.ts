@@ -1,6 +1,8 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { DashboardPage } from './DashboardPage';
 
+const USER_PREFERENCES_PATH = '/api/user/prefs';
+
 declare global {
   interface Window {
     __mesheryOpenedUrl?: string | null;
@@ -48,29 +50,22 @@ export class ExtensionsPage {
     const dashboardPage = new DashboardPage(this.page);
     await dashboardPage.navigateToDashboard();
     await dashboardPage.navigateToExtensions();
-    await this.page.waitForURL(/\/extensions/);
-    await expect(
-      this.performanceHeading
-        .or(this.dockerExtensionHeading)
-        .or(this.catalogSectionHeading)
-        .first(),
-    ).toBeVisible();
+    await this.page.waitForURL((url) => url.pathname === '/extensions');
+    await expect(this.page).toHaveTitle('Extensions | Meshery');
   }
 
   async hasNavigatorExtensionsCapability(): Promise<boolean> {
-    const response = await this.page.request.get('/api/provider/capabilities');
-    expect(response.ok()).toBeTruthy();
+    const response = await this.page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/provider/capabilities' &&
+        response.request().method() === 'GET',
+    );
+    expect(response.ok(), `Provider capabilities returned HTTP ${response.status()}`).toBe(true);
     const capabilities = await response.json();
     const navigatorExtensions = capabilities?.extensions?.navigator;
     return (
       Array.isArray(navigatorExtensions) &&
       navigatorExtensions.some((item: { show?: boolean } | null | undefined) => Boolean(item?.show))
-    );
-  }
-
-  async hasExtensionNavigation(): Promise<boolean> {
-    return (
-      (await this.extensionNavRegion.count()) > 0 && (await this.extensionRootNavItems.count()) > 0
     );
   }
 
@@ -90,25 +85,36 @@ export class ExtensionsPage {
     return (await this.adapterDocsIstioLink.count()) > 0;
   }
 
-  async hasCatalogSection(): Promise<boolean> {
-    return (await this.catalogSectionHeading.count()) > 0;
-  }
-
   async verifyPerformanceAnalysisDetails(): Promise<void> {
     await expect(this.performanceHeading).toBeVisible();
     await expect(this.performanceEnableBtn).toBeVisible();
     await expect(this.performanceEnableBtn).toBeEnabled();
   }
 
-  async toggleCatalog(): Promise<void> {
-    const wasChecked = await this.catalogToggleSwitch.isChecked();
-    const prefUpdate = this.page.waitForResponse(
-      (res) => res.url().includes('/api/user/prefs') && res.request().method() === 'POST',
-    );
-    await this.catalogToggleSwitch.click();
-    const response = await prefUpdate;
-    expect(response.ok()).toBeTruthy();
-    await expect(this.catalogToggleSwitch).toBeChecked({ checked: !wasChecked });
+  async getCatalogPreference(): Promise<boolean | undefined> {
+    const response = await this.page.request.get(USER_PREFERENCES_PATH);
+    await expect(response).toBeOK();
+    const preferences = await response.json();
+    return preferences?.usersExtensionPreferences?.catalogContent;
+  }
+
+  async toggleCatalog(checked: boolean): Promise<void> {
+    const preferencesUrl = new URL(USER_PREFERENCES_PATH, this.page.url()).href;
+    const [response] = await Promise.all([
+      this.page.waitForResponse((response) => {
+        const request = response.request();
+        return (
+          response.url() === preferencesUrl &&
+          request.method() === 'POST' &&
+          request.postDataJSON()?.usersExtensionPreferences?.catalogContent === checked
+        );
+      }),
+      this.catalogToggleSwitch.click(),
+    ]);
+    expect(response.ok(), `Catalog preference write returned HTTP ${response.status()}`).toBe(true);
+    const preferences = await response.json();
+    expect(preferences?.usersExtensionPreferences?.catalogContent).toBe(checked);
+    await expect(this.catalogToggleSwitch).toBeChecked({ checked });
   }
 
   async verifyExtensionNavItemsUseTopLevelLayout(): Promise<void> {
