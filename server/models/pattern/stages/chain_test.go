@@ -739,6 +739,11 @@ func TestUndeployDependencyOnIgnoredComponent(t *testing.T) {
 		want       []string
 		wantErr    string
 	}{
+		{"unrelated ignored component", []map[string]interface{}{chainComponent("api"), ignored(chainComponent("worker", "another"))}, []string{"api"}, ""},
+		{"ignored dependent", []map[string]interface{}{chainComponent("api"), ignored(chainComponent("worker", "api"))}, nil, "worker"},
+		{"ignored dependent through a reference", []map[string]interface{}{chainComponent("api"), ignored(chainComponent("worker", "$(#ref.components.0.displayName)"))}, nil, "worker"},
+		{"two ignored components", []map[string]interface{}{chainComponent("api"), ignored(chainComponent("worker", "cache")), ignored(chainComponent("cache"))}, []string{"api"}, ""},
+		{"indirect dependency", []map[string]interface{}{chainComponent("api"), ignored(chainComponent("worker", "cache")), ignored(chainComponent("cache", "api"))}, nil, "cache"},
 		{"enabled dependent", []map[string]interface{}{chainComponent("api", "worker"), ignored(chainComponent("worker"))}, []string{"api"}, ""},
 		{"order among enabled components", []map[string]interface{}{chainComponent("db"), chainComponent("api", "db", "cache"), ignored(chainComponent("cache"))}, []string{"api", "db"}, ""},
 		{"enabled and ignored share a name", []map[string]interface{}{chainComponent("api", "worker"), chainComponent("worker"), ignored(chainComponent("worker"))}, []string{"api", "worker"}, ""},
@@ -754,14 +759,14 @@ func TestUndeployDependencyOnIgnoredComponent(t *testing.T) {
 			undeploy := &stubInfoProvider{isDelete: true}
 			CreateChain().
 				Add(Format()).
-				Add(Filler(true)).
+				Add(FillerFor(undeploy, true)).
 				Add(Validator(undeploy, act, false)).
 				Add(Provision(undeploy, act, log)).
 				Process(data)
 			got := act.order()
 			if tt.wantErr != "" {
 				if act.terminated == nil || !strings.Contains(act.terminated.Error(), tt.wantErr) || len(got) != 0 {
-					t.Fatalf("undeployed %v with error %v, want an unresolved dependency on %s", got, act.terminated, tt.wantErr)
+					t.Fatalf("undeployed %v with error %v, want a dependency error naming %s", got, act.terminated, tt.wantErr)
 				}
 				return
 			}
@@ -769,5 +774,17 @@ func TestUndeployDependencyOnIgnoredComponent(t *testing.T) {
 				t.Fatalf("undeployed %v with error %v, want %v", got, act.terminated, tt.want)
 			}
 		})
+	}
+}
+
+func TestDryRunProtectsIgnoredDependency(t *testing.T) {
+	prov := &stubInfoProvider{isDelete: true}
+	act := newChainActionProvider(t)
+	worker := chainComponent("worker", "api")
+	worker["status"] = "ignored"
+	data := &Data{Pattern: decodeDesign(t, chainComponent("api"), worker), DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{}}
+	CreateChain().Add(Format()).Add(FillerFor(prov, true)).Add(Validator(prov, act, false)).Add(DryRun(prov, act)).Process(data)
+	if len(act.dryRun) != 0 || act.terminated == nil || !strings.Contains(act.terminated.Error(), "api") || !strings.Contains(act.terminated.Error(), "worker") {
+		t.Fatalf("dry run reached %v with %v, want both names and no cluster requests", act.dryRun, act.terminated)
 	}
 }
