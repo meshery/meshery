@@ -310,13 +310,34 @@ func splitHelmManifest(manifest string, parsed map[string]helmResourceID) (map[h
 		}
 		for _, item := range res.Items.Content {
 			var id helmResourceID
-			text, err := yaml.Marshal(item)
-			if err != nil || item.Decode(&id) != nil || id.Kind == "" {
+			// Decoding the whole item rejects an invalid or self-referencing
+			// item before its aliases are expanded.
+			if item.Decode(new(any)) != nil || item.Decode(&id) != nil || id.Kind == "" {
+				continue
+			}
+			// An item can use an anchor defined elsewhere in the List.
+			text, err := yaml.Marshal(withoutAliases(item))
+			if err != nil {
 				continue
 			}
 			add(id, strings.TrimSpace(string(text)))
 		}
 	}
+}
+
+// Copy a node with each alias replaced by the node it refers to, keeping
+// every tag and style.
+func withoutAliases(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	c := *n
+	c.Anchor = ""
+	c.Content = make([]*yaml.Node, len(n.Content))
+	for i, child := range n.Content {
+		c.Content[i] = withoutAliases(child)
+	}
+	return &c
 }
 
 // A setting inside a disabled block cannot take effect on its own.

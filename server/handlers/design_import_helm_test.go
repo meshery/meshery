@@ -15,6 +15,7 @@ import (
 	"github.com/meshery/schemas/models/v1beta2/component"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 	"helm.sh/helm/v3/pkg/chart/loader"
 )
 
@@ -184,6 +185,13 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 			want: map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "db": component.Enabled, "worker": component.Ignored},
 		},
 		{
+			name:   "a List item that uses another item's anchor",
+			values: workerOff,
+			template: listTemplate(strings.Replace(api, "{labels: {app: api}}", "{labels: &labels {app: api}}", 1),
+				"{{- if .Values.worker.enabled }}", strings.Replace(worker, "{labels: {app: worker}}", "{labels: *labels}", 1), "{{- end }}"),
+			want: both,
+		},
+		{
 			name:   "a List with a setting that changes an enabled item",
 			values: workerOff,
 			template: listTemplate(deploymentTemplate("api", "api:{{ .Values.worker.enabled }}")) +
@@ -260,6 +268,50 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 			assert.Len(t, design.Components, len(tt.want))
 		})
 	}
+}
+
+func TestSplitHelmManifestListAliases(t *testing.T) {
+	manifest := `apiVersion: v1
+kind: List
+metadata: {labels: &shared {team: shop}}
+items:
+  - {apiVersion: v1, kind: ConfigMap, metadata: {name: api, labels: &labels {app: api, tier: "1"}}}
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: worker, labels: *labels, annotations: {<<: [*labels, *shared], size: 1.0}}
+  - {apiVersion: v1, kind: ConfigMap, metadata: &loop {name: loop, self: *loop}}
+  - {apiVersion: v1, kind: ConfigMap, metadata: {name: twice, name: again}}
+  - {apiVersion: v1, kind: List, metadata: {name: nested}, items: [{apiVersion: v1, kind: Secret, metadata: *labels}]}
+`
+	docs, order, err := splitHelmManifest(manifest, nil)
+	require.NoError(t, err)
+
+	var names []string
+	for _, id := range order {
+		names = append(names, id.Kind+"/"+id.Metadata.Name)
+	}
+	// Skip a whole item that cannot be read on its own.
+	assert.Equal(t, []string{"ConfigMap/api", "ConfigMap/worker", "List/nested"}, names)
+
+	// Each item reads the same without the rest of the List.
+	want := []map[string]any{
+		{"name": "api", "labels": map[string]any{"app": "api", "tier": "1"}},
+		{
+			"name":        "worker",
+			"labels":      map[string]any{"app": "api", "tier": "1"},
+			"annotations": map[string]any{"app": "api", "tier": "1", "team": "shop", "size": 1.0},
+		},
+		{"name": "nested"},
+	}
+	for i, id := range order {
+		var item struct {
+			Metadata map[string]any `yaml:"metadata"`
+		}
+		require.NoError(t, yaml.Unmarshal([]byte(docs[id]), &item), docs[id])
+		assert.Equal(t, want[i], item.Metadata)
+	}
+	assert.Contains(t, docs[order[2]], "kind: Secret")
+	assert.NotContains(t, docs[order[2]], "*labels")
 }
 
 func TestDisabledHelmResourcesSearchBudget(t *testing.T) {

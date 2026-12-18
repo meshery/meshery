@@ -659,3 +659,53 @@ func TestChainKeepsDeclaredPositionsPastIgnoredComponents(t *testing.T) {
 		})
 	}
 }
+
+// An undeploy leaves ignored components in place, so a name that refers to one
+// orders nothing. It must not stop the enabled components from being removed.
+func TestUndeployDependencyOnIgnoredComponent(t *testing.T) {
+	log, err := logger.New("chain-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+	ignored := func(c map[string]interface{}) map[string]interface{} {
+		c["status"] = "ignored"
+		return c
+	}
+	for _, tt := range []struct {
+		name       string
+		components []map[string]interface{}
+		want       []string
+		wantErr    string
+	}{
+		{"enabled dependent", []map[string]interface{}{chainComponent("api", "worker"), ignored(chainComponent("worker"))}, []string{"api"}, ""},
+		{"order among enabled components", []map[string]interface{}{chainComponent("db"), chainComponent("api", "db", "cache"), ignored(chainComponent("cache"))}, []string{"api", "db"}, ""},
+		{"enabled and ignored share a name", []map[string]interface{}{chainComponent("api", "worker"), chainComponent("worker"), ignored(chainComponent("worker"))}, []string{"api", "worker"}, ""},
+		{"unknown name", []map[string]interface{}{chainComponent("api", "ghost"), ignored(chainComponent("worker"))}, nil, "ghost"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			data := &Data{
+				Pattern:                       decodeDesign(t, tt.components...),
+				DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+				Other:                         map[string]interface{}{},
+			}
+			undeploy := &stubInfoProvider{isDelete: true}
+			CreateChain().
+				Add(Format()).
+				Add(Filler(true)).
+				Add(Validator(undeploy, act, false)).
+				Add(Provision(undeploy, act, log)).
+				Process(data)
+			got := act.order()
+			if tt.wantErr != "" {
+				if act.terminated == nil || !strings.Contains(act.terminated.Error(), tt.wantErr) || len(got) != 0 {
+					t.Fatalf("undeployed %v with error %v, want an unresolved dependency on %s", got, act.terminated, tt.wantErr)
+				}
+				return
+			}
+			if act.terminated != nil || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("undeployed %v with error %v, want %v", got, act.terminated, tt.want)
+			}
+		})
+	}
+}

@@ -39,6 +39,11 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 		}
 
 		annotations := processAnnotations(data.Pattern)
+		// An undeploy leaves ignored components in place, so a dependency on
+		// one has nothing to wait for.
+		if prov.IsDelete() {
+			annotations = append(annotations, ignoredComponents(data.declared)...)
+		}
 
 		// Create provision plan
 		plan, err := planner.CreatePlan(*data.Pattern, annotations, prov.IsDelete())
@@ -315,6 +320,17 @@ func processAnnotations(pattern *pattern.PatternFile) []*component.ComponentDefi
 	pattern.Components = components
 
 	return annotations
+}
+
+func ignoredComponents(declared []*component.ComponentDefinition) []*component.ComponentDefinition {
+	ignored := []*component.ComponentDefinition{}
+	for _, c := range declared {
+		if c != nil && c.Status != nil && *c.Status == component.Ignored {
+			ignored = append(ignored, c)
+		}
+	}
+
+	return ignored
 }
 
 func generateHosts(cd component.ComponentDefinition, reg *meshmodel.RegistryManager) []connection.Connection {

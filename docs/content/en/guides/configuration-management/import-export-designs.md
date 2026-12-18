@@ -62,6 +62,28 @@ mesheryctl design import -f ./app-deployment.yaml -n my-app
 `mesheryctl` prints the new design's name and ID.
 {{< /tabs >}}
 
+### Disabled resources in a Helm chart
+
+**I have `worker.enabled` set to `false` in my values file. If I can see the
+worker in my design does that mean I'm going to end up deploying it too?**
+
+What does it say under status? If it's `ignored` you can leave it there.
+If you do want it, change it to `enabled` before you deploy. You only have
+to import the chart once.
+
+| Worker status | Deploy | Undeploy |
+| --- | --- | --- |
+| `ignored` | Skipped | Skipped, even if already running |
+| `enabled` | Included | Included |
+
+**Can someone I share my design with see the password I put in an
+environment variable on the worker?**
+
+Yes. If you can see the worker in your design so can they, right down to
+the value you put in there. The same goes for a ConfigMap. Keep the
+password out of the chart altogether and use `secretKeyRef` to refer to a
+Secret you already have on the cluster.
+
 ### Import a Kustomize package
 
 To import a Kustomize package, upload a `.zip`, `.tar`, `.tar.gz`, or `.tgz` archive with a file named `kustomization.yaml` at the root of the archive. Include the files it references in the same archive. For example:

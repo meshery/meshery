@@ -95,9 +95,9 @@ func DeclaredDependencies(design string, c *component.ComponentDefinition) ([]st
 // their name, while the plan is keyed by component id, so each declared
 // dependency is resolved to the id of the component it names.
 //
-// annotations carries the non-semantic components that were set aside before
-// planning. They are never deployed, so a dependency naming one is always
-// satisfied and contributes no edge.
+// annotations carries the components that were set aside before planning: the
+// non-semantic ones and, on undeploy, the ignored ones. They are not acted on,
+// so a dependency naming one is always satisfied and contributes no edge.
 func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDefinition, invert bool) (*Plan, error) {
 	g := NewGraph()
 
