@@ -70,7 +70,42 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 	api := deploymentTemplate("api", "api:1")
 	worker := deploymentTemplate("worker", "worker:1")
 	workerIfEnabled := "{{- if .Values.worker.enabled }}\n" + worker + "{{- end }}\n"
+	workerWithSettings := func(name, key string) string {
+		return fmt.Sprintf(`{{ if .Values.%[1]s.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: settings}
+data: {%[2]s: "on"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: %[1]s}
+spec:
+  selector: {matchLabels: {app: %[1]s}}
+  template:
+    metadata: {labels: {app: %[1]s}}
+    spec:
+      containers:
+      - name: app
+        image: %[1]s:1
+        env:
+        - name: MODE
+          valueFrom:
+            configMapKeyRef: {name: settings, key: %[2]s}
+{{ end }}
+`, name, key)
+	}
 
+	cacheDependency := func(attributes string) map[string]string {
+		return map[string]string{
+			"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\ndependencies:\n" +
+				"  - name: cache\n    version: 0.1.0\n    " + attributes + "\n",
+			"charts/cache/Chart.yaml":           "apiVersion: v2\nname: cache\nversion: 0.1.0\n",
+			"charts/cache/templates/cache.yaml": deploymentTemplate("cache", "cache:1"),
+		}
+	}
+	withCache := map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "cache": component.Ignored}
 	apiOnly := map[string]component.ComponentDefinitionStatus{"api": component.Enabled}
 	both := map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "worker": component.Ignored}
 	const workerOff = "worker:\n  enabled: false\n"
@@ -113,24 +148,29 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 		{
 			name:   "disabled subchart",
 			values: "cache:\n  enabled: false\n", template: api,
-			extra: map[string]string{
-				"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\ndependencies:\n" +
-					"  - name: cache\n    version: 0.1.0\n    condition: cache.enabled\n",
-				"charts/cache/Chart.yaml":           "apiVersion: v2\nname: cache\nversion: 0.1.0\n",
-				"charts/cache/templates/cache.yaml": deploymentTemplate("cache", "cache:1"),
-			},
-			want: map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "cache": component.Ignored},
+			extra: cacheDependency("condition: cache.enabled"), want: withCache,
 		},
 		{
 			name:   "dependency with a custom condition",
 			values: "cache:\n  install: false\n", template: api,
-			extra: map[string]string{
-				"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\ndependencies:\n" +
-					"  - name: cache\n    version: 0.1.0\n    condition: cache.install\n",
-				"charts/cache/Chart.yaml":           "apiVersion: v2\nname: cache\nversion: 0.1.0\n",
-				"charts/cache/templates/cache.yaml": deploymentTemplate("cache", "cache:1"),
-			},
-			want: map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "cache": component.Ignored},
+			extra: cacheDependency("condition: cache.install"), want: withCache,
+		},
+		{
+			name:   "dependency disabled by a tag",
+			values: "tags: {team.worker: false}\n", template: api,
+			extra: cacheDependency("tags: [team.worker]"), want: withCache,
+		},
+		{
+			name:   "a condition takes precedence over tags",
+			values: "tags: {worker: false}\ncache: {install: true}\n", template: api,
+			extra: cacheDependency("tags: [worker]\n    condition: cache.install"),
+			want:  map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "cache": component.Enabled},
+		},
+		{
+			name:     "only the second tag leaves the API unchanged",
+			values:   "tags: {server: false, worker: false}\n",
+			template: deploymentTemplate("api", "api:{{ .Values.tags.server }}"),
+			extra:    cacheDependency("tags: [server, worker]"), want: withCache,
 		},
 		{
 			name:   "the first boolean condition on an aliased dependency",
@@ -352,6 +392,34 @@ spec:
 			template: api + "{{- if or .Values.worker.enabled .Values.queues.enabled }}\n" + worker + "{{- end }}\n",
 			want:     both,
 		},
+		{
+			name:   "conflicting ConfigMaps in the implicit and explicit default namespace",
+			values: workerOff,
+			template: "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: keys}\ndata: {one: value}\n" +
+				"{{ if .Values.worker.enabled }}\n---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: keys, namespace: default}\ndata: {two: value}\n" +
+				worker + "{{ end }}\n",
+			want:           map[string]component.ComponentDefinitionStatus{"keys": component.Enabled},
+			wantIncomplete: true,
+		},
+		{
+			name:           "two workers require conflicting ConfigMaps",
+			values:         workerOff + "queues:\n  enabled: false\n",
+			template:       api + workerWithSettings("queues", "one") + workerWithSettings("worker", "two"),
+			want:           apiOnly,
+			wantIncomplete: true,
+		},
+		{
+			name:     "two templates give both workers the same ConfigMap",
+			values:   workerOff + "queues:\n  enabled: false\n",
+			template: api,
+			extra: map[string]string{
+				"templates/queues.yaml": workerWithSettings("queues", "one"),
+				"templates/worker.yaml": workerWithSettings("worker", "one"),
+			},
+			want: map[string]component.ComponentDefinitionStatus{
+				"api": component.Enabled, "settings": component.Ignored, "worker": component.Ignored, "queues": component.Ignored,
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -380,6 +448,8 @@ spec:
 					assert.Contains(t, fmt.Sprint(comp.Configuration["data"]), "b: 2")
 				case "keys":
 					assert.NotEmpty(t, comp.Configuration["data"])
+				case "settings":
+					assert.Equal(t, map[string]any{"one": "on"}, comp.Configuration["data"])
 				case "api-token":
 					assert.NotEmpty(t, comp.Configuration["stringData"])
 				default:
@@ -395,6 +465,27 @@ spec:
 			assert.Equal(t, tt.wantIncomplete, incomplete == true)
 		})
 	}
+}
+
+func TestHelmDuplicateDefaults(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	// Only the first declaration changes. The second one still matches.
+	api := deploymentTemplate("api", "api:{{ .Values.worker.enabled }}")
+	worker := "{{ if .Values.worker.enabled }}\n" + deploymentTemplate("worker", "worker:1") + "{{ end }}\n"
+	design, _, err := ConvertFileToDesign(FileToImport{FileName: "shop.tgz", Data: packageHelmChart(t, map[string]string{
+		"Chart.yaml":         "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"values.yaml":        "worker: {enabled: false}\n",
+		"templates/api.yaml": api + deploymentTemplate("api", "api:2") + worker,
+	})}, rm, newTestLogger(t))
+	require.NoError(t, err)
+	require.Len(t, design.Components, 2)
+	for _, comp := range design.Components {
+		assert.Equal(t, "api", comp.DisplayName)
+	}
+	require.NotNil(t, design.Metadata)
+	incomplete, _ := design.Metadata.Get("helmDiscoveryIncomplete")
+	assert.Equal(t, true, incomplete)
 }
 
 func TestHelmOptionalNamespaces(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"iter"
 	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -53,6 +54,17 @@ func helmComponentKey(c *component.ComponentDefinition) string {
 	return strings.Join([]string{c.Component.Version, c.Component.Kind, namespace, c.DisplayName}, "\x00")
 }
 
+// The key already compares namespaces, including an implicit "default".
+// Compare everything else without changing the saved configuration.
+func helmResourceContent(c *component.ComponentDefinition) map[string]any {
+	config := maps.Clone(c.Configuration)
+	metadata, _ := config["metadata"].(map[string]any)
+	metadata = maps.Clone(metadata)
+	delete(metadata, "namespace")
+	config["metadata"] = metadata
+	return config
+}
+
 // Mark optional resources ignored so that export and deploy leave them out.
 func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest string, reg *registry.RegistryManager, active []*component.ComponentDefinition) ([]*component.ComponentDefinition, error) {
 	disabled, err := disabledHelmResources(ctx, ch, manifest, disabledHelmSearchLimit)
@@ -65,17 +77,20 @@ func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest strin
 		return nil, err
 	}
 	// The chart can spell the same namespace explicitly or leave it out.
-	seen := make(map[string]bool, len(active)+len(design.Components))
+	seen := make(map[string]*component.ComponentDefinition, len(active)+len(design.Components))
 	for _, comp := range active {
-		seen[helmComponentKey(comp)] = true
+		seen[helmComponentKey(comp)] = comp
 	}
 	optional := design.Components[:0]
 	for _, comp := range design.Components {
 		key := helmComponentKey(comp)
-		if seen[key] {
+		if prev := seen[key]; prev != nil {
+			if !reflect.DeepEqual(helmResourceContent(prev), helmResourceContent(comp)) {
+				return nil, errHelmConflict
+			}
 			continue
 		}
-		seen[key] = true
+		seen[key] = comp
 		status := component.Ignored
 		comp.Status = &status
 		optional = append(optional, comp)
@@ -125,9 +140,14 @@ func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq
 	// Share the limit across Lists, YAML documents and all render attempts.
 	// yaml.v3's own limit only covers an individual Decode call.
 	budget := &helmAliasBudget{nodes: 400_000, bytes: 10 << 20}
-	enabled, _, err := splitHelmManifest(ctx, manifest, nil, budget)
+	enabled, declarations, err := splitHelmManifest(ctx, manifest, nil, budget)
 	if err != nil {
 		return "", err
+	}
+	// The design retains every default declaration. A single map entry
+	// cannot establish that a switch preserved both copies.
+	if len(declarations) != len(enabled) {
+		return "", errHelmConflict
 	}
 	parsed := make(map[string]helmResourceID, len(enabled))
 	for id, doc := range enabled {
@@ -168,15 +188,14 @@ func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq
 		}
 	}
 	var recheckDefaults bool
-	found := map[helmResourceID]bool{}
+	found := map[helmResourceID]int{}
 	var disabled []string
 	for ok {
 		if ctx.Err() != nil {
 			break
 		}
 
-		// Run at most two renders at a time. Read them in values order so
-		// the same component wins if two switches enable it.
+		// Run at most two renders at a time. Keep components in values order.
 		var batch [2]struct {
 			override map[string]any
 			manifest string
@@ -222,10 +241,17 @@ func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq
 				recheckDefaults = true
 				continue
 			}
+			// One setting may add a ConfigMap and the worker that reads it.
+			// On conflict, keep only the defaults, never a partial set.
+			for id, doc := range docs {
+				if i, ok := found[id]; ok && disabled[i] != doc {
+					return "", errHelmConflict
+				}
+			}
 			for _, id := range order {
 				// Do not save disabled Secrets or pass a nested List to the
 				// importer, which could expand it into more Secrets.
-				if _, active := enabled[id]; active || found[id] || id.Kind == "Secret" || id.Kind == "List" {
+				if _, active := enabled[id]; active || id.Kind == "Secret" || id.Kind == "List" {
 					continue
 				}
 				// A generated value in the default render may also be used
@@ -233,7 +259,10 @@ func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq
 				if varies && comparison[id] != docs[id] {
 					return "", errHelmRenderVaries
 				}
-				found[id] = true
+				if _, ok := found[id]; ok {
+					continue
+				}
+				found[id] = len(disabled)
 				// Keep just this document, not the entire rendered chart.
 				disabled = append(disabled, strings.Clone(docs[id]))
 			}
@@ -260,7 +289,10 @@ func containsHelmResources(docs, want map[helmResourceID]string, compareContent 
 	return true
 }
 
-var errHelmRenderVaries = errors.New("the chart renders differently each time")
+var (
+	errHelmRenderVaries = errors.New("the chart renders differently each time")
+	errHelmConflict     = errors.New("the chart contains conflicting definitions of the same resource")
+)
 
 // Fix the output of direct randAlphaNum calls on a throwaway chart. The
 // resources saved in the design always come from the unmodified templates.
@@ -335,9 +367,10 @@ func splitHelmManifest(ctx context.Context, manifest string, parsed map[string]h
 	var order []helmResourceID
 	var itemErr error
 	add := func(id helmResourceID, doc string) {
-		if _, ok := docs[id]; !ok {
-			order = append(order, id)
+		if previous, ok := docs[id]; ok && previous != doc {
+			itemErr = errHelmConflict
 		}
+		order = append(order, id)
 		docs[id] = doc
 	}
 	reader := utilyaml.NewYAMLReader(bufio.NewReader(strings.NewReader(manifest)))
@@ -358,6 +391,12 @@ func splitHelmManifest(ctx context.Context, manifest string, parsed map[string]h
 			_, raw, _ = bytes.Cut(raw, []byte("\n"))
 		}
 		raw = bytes.TrimSpace(raw)
+		// Helm prefixes each document with its template filename. Different
+		// templates can produce exactly the same resource.
+		if bytes.HasPrefix(raw, []byte("# Source: ")) {
+			_, raw, _ = bytes.Cut(raw, []byte("\n"))
+			raw = bytes.TrimSpace(raw)
+		}
 		if id, ok := parsed[string(raw)]; ok {
 			add(id, string(raw))
 			continue
@@ -448,7 +487,7 @@ func (budget *helmAliasBudget) withoutAliases(ctx context.Context, item *yaml.No
 }
 
 // Helm removes disabled dependencies from both the chart and its metadata.
-// Recover their conditions from the packaged chart before trying overrides.
+// Recover their conditions and tags from the packaged chart before trying overrides.
 func helmSettings(values chartutil.Values, raw []*loader.BufferedFile) (iter.Seq[map[string]any], error) {
 	flags := enableEachDisabled(values)
 	if len(raw) == 0 {
@@ -458,6 +497,10 @@ func helmSettings(values chartutil.Values, raw []*loader.BufferedFile) (iter.Seq
 	if err != nil {
 		return nil, err
 	}
+	// Helm reads tags before it imports subchart values, so take them now.
+	tags := make(map[*chart.Dependency][]string)
+	helmDependencyTags(original, nil, tags)
+
 	// Let Helm apply aliases and subchart defaults without first pruning
 	// the dependencies whose conditions we need to inspect.
 	conditions := make(map[*chart.Dependency]string)
@@ -467,7 +510,7 @@ func helmSettings(values chartutil.Values, raw []*loader.BufferedFile) (iter.Seq
 		}
 		dep.Condition, dep.Tags = "", nil
 	})
-	if len(conditions) == 0 {
+	if len(conditions) == 0 && len(tags) == 0 {
 		return flags, nil
 	}
 	if err := chartutil.ProcessDependenciesWithMerge(original, nil); err != nil {
@@ -478,7 +521,9 @@ func helmSettings(values chartutil.Values, raw []*loader.BufferedFile) (iter.Seq
 		return nil, err
 	}
 
-	paths := make(map[string]bool)
+	// Keyed by the joined keys: a tag name may itself contain a dot.
+	paths := make(map[string][]string)
+	rootTags, _ := values.Table("tags")
 	visitHelmDependencies(original, "", func(prefix string, dep *chart.Dependency) {
 		// Helm uses the first path that resolves to a boolean.
 		for _, key := range strings.Split(strings.TrimSpace(conditions[dep]), ",") {
@@ -495,9 +540,18 @@ func helmSettings(values chartutil.Values, raw []*loader.BufferedFile) (iter.Seq
 			current, _ := values.PathValue(path)
 			standard := current == false && (path == "enabled" || strings.HasSuffix(path, ".enabled"))
 			if !enabled && !standard {
-				paths[path] = true
+				keys := strings.Split(path, ".")
+				paths[strings.Join(keys, "\x00")] = keys
 			}
-			break
+			return
+		}
+
+		// A tag can also change another resource. Try each one separately.
+		for _, name := range tags[dep] {
+			if name == "enabled" && rootTags[name] == false {
+				continue
+			}
+			paths["tags\x00"+name] = []string{"tags", name}
 		}
 	})
 	return func(yield func(map[string]any) bool) {
@@ -507,7 +561,7 @@ func helmSettings(values chartutil.Values, raw []*loader.BufferedFile) (iter.Seq
 			}
 		}
 		for _, path := range slices.Sorted(maps.Keys(paths)) {
-			keys := strings.Split(path, ".")
+			keys := paths[path]
 			override := map[string]any{keys[len(keys)-1]: true}
 			for _, key := range slices.Backward(keys[:len(keys)-1]) {
 				override = map[string]any{key: override}
@@ -517,6 +571,39 @@ func helmSettings(values chartutil.Values, raw []*loader.BufferedFile) (iter.Seq
 			}
 		}
 	}, nil
+}
+
+// Each chart checks its dependencies' tags against the root tags, falling
+// back to its own defaults and those of the charts above it.
+func helmDependencyTags(ch *chart.Chart, inherited any, out map[*chart.Dependency][]string) {
+	tags := inherited
+	switch parent := inherited.(type) {
+	case nil:
+		tags = ch.Values["tags"]
+	case map[string]any:
+		if own, ok := ch.Values["tags"].(map[string]any); ok {
+			merged := maps.Clone(own)
+			maps.Copy(merged, parent)
+			tags = merged
+		}
+	}
+	table, _ := tags.(map[string]any)
+dependencies:
+	for _, dep := range ch.Metadata.Dependencies {
+		for _, name := range dep.Tags {
+			switch table[name] {
+			case false:
+				out[dep] = append(out[dep], name)
+			case true:
+				// One true tag already enables this dependency.
+				delete(out, dep)
+				continue dependencies
+			}
+		}
+	}
+	for _, child := range ch.Dependencies() {
+		helmDependencyTags(child, tags, out)
+	}
 }
 
 func visitHelmDependencies(ch *chart.Chart, prefix string, visit func(string, *chart.Dependency)) {
