@@ -1883,6 +1883,29 @@ func (mch *MesheryControllersHelper) AttachCluster(
 	mch.attachLocked(ctx, ot, k8sctx, cfg, true, mode, userID, mesheryInstanceID, provider)
 }
 
+// AttachClusterAtEpoch is AttachCluster for a connect pass that carries the
+// session epoch it snapshotted. The epoch is recorded under lifecycleMu and only
+// after the lifecycle check, so a pass whose lifecycle was already cancelled
+// cannot move the epoch that a live handler is compared against.
+func (mch *MesheryControllersHelper) AttachClusterAtEpoch(
+	ctx context.Context,
+	ot *OperatorTracker,
+	k8sctx K8sContext,
+	cfg *controllersconfig.MesheryControllersConfig,
+	mode connections.MeshsyncDeploymentMode,
+	epoch uint64,
+	userID, mesheryInstanceID core.Uuid,
+	provider Provider,
+) {
+	mch.lifecycleMu.Lock()
+	defer mch.lifecycleMu.Unlock()
+	if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
+		return
+	}
+	mch.SetMeshsyncSessionEpoch(epoch)
+	mch.attachLocked(ctx, ot, k8sctx, cfg, true, mode, userID, mesheryInstanceID, provider)
+}
+
 // ReconcileDeploymentMode atomically detaches the previous controller and
 // MeshSync handlers and re-attaches them for mode under lifecycleMu so a
 // concurrent disconnect or connect cannot interleave between teardown and

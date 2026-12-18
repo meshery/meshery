@@ -1932,3 +1932,28 @@ func TestAddMeshsyncDataHandlers_RoutineSyncByDifferentUserKeepsEmbeddedHandler(
 	mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
 	<-libStopped
 }
+
+// A connect pass whose lifecycle context is already cancelled must not move the
+// session epoch: a live handler attached by a newer lifecycle is compared
+// against it, so advancing it would make the next routine sync retire a healthy
+// run.
+func TestAttachClusterAtEpoch_CancelledLifecycleLeavesEpochUnchanged(t *testing.T) {
+	mch := newTestControllersHelper(t)
+	mch.SetMeshsyncSessionEpoch(2)
+
+	lifecycleCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ctx := WithLifecycleContext(context.Background(), lifecycleCtx)
+
+	k8sCtx := reachableK8sContext()
+	userID := core.Uuid(uuid.Must(uuid.NewV4()))
+	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+	mch.AttachClusterAtEpoch(ctx, nil, k8sCtx, nil, connections.MeshsyncDeploymentModeEmbedded, 1, userID, sysID, nil)
+
+	mch.meshsyncMutex.Lock()
+	got := mch.meshsyncSessionEpoch
+	mch.meshsyncMutex.Unlock()
+	if got != 2 {
+		t.Fatalf("expected a cancelled lifecycle to leave the session epoch at 2, got %d", got)
+	}
+}
