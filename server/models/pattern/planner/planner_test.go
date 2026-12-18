@@ -508,8 +508,11 @@ func TestCreatePlanRejectsNilComponentEntry(t *testing.T) {
 		}
 
 		desc := errors.GetLDescription(err)
-		if !strings.Contains(desc, "component at index 1") {
-			t.Errorf("CreatePlan(invert=%v) error description %q does not name \"component at index 1\"", invert, desc)
+		if !strings.Contains(desc, "the following component entry/entries are nil: component at index 1") {
+			t.Errorf("CreatePlan(invert=%v) error description %q does not report nil component entry \"component at index 1\"", invert, desc)
+		}
+		if strings.Contains(desc, "have no id (nil UUID)") {
+			t.Errorf("CreatePlan(invert=%v) error description %q misreports a nil component entry as a missing id", invert, desc)
 		}
 		if strings.Contains(desc, `"web-a"`) {
 			t.Errorf("CreatePlan(invert=%v) error description %q unexpectedly names valid component \"web-a\"", invert, desc)

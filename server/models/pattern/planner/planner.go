@@ -102,6 +102,7 @@ func componentLabel(c *component.ComponentDefinition, index int) string {
 }
 
 func validateComponentIDs(design string, components []*component.ComponentDefinition) error {
+	var nilEntries []string
 	var missing []string
 	firstSeen := make(map[uuid.UUID]string, len(components))
 	duplicates := map[uuid.UUID][]string{}
@@ -109,7 +110,7 @@ func validateComponentIDs(design string, components []*component.ComponentDefini
 
 	for i, comp := range components {
 		if comp == nil {
-			missing = append(missing, fmt.Sprintf("component at index %d", i))
+			nilEntries = append(nilEntries, fmt.Sprintf("component at index %d", i))
 			continue
 		}
 		label := componentLabel(comp, i)
@@ -129,6 +130,9 @@ func validateComponentIDs(design string, components []*component.ComponentDefini
 	}
 
 	var issues []string
+	if len(nilEntries) > 0 {
+		issues = append(issues, fmt.Sprintf("the following component entry/entries are nil: %s", strings.Join(nilEntries, ", ")))
+	}
 	if len(missing) > 0 {
 		issues = append(issues, fmt.Sprintf("the following component(s) have no id (nil UUID): %s", strings.Join(missing, ", ")))
 	}
