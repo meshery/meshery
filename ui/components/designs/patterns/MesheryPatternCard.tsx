@@ -49,6 +49,7 @@ import ActionButton from './ActionButton';
 import DryRunIcon from '@/assets/icons/DryRunIcon';
 import CheckIcon from '@/assets/icons/CheckIcon';
 import { VISIBILITY } from '@/utils/Enum';
+import { asObject } from '@/utils/objects';
 import PatternIcon from '@/assets/icons/Pattern';
 import { iconLarge, iconMedium } from 'css/icons.styles';
 import { VIEW_VISIBILITY } from '../../shared/Modal/Information/InfoModal';
@@ -95,8 +96,9 @@ function MesheryPatternCard_({
   };
 
   const { owner, hasCloudProfile } = useResourceOwner(pattern.userId, pattern.user);
-  const catalogContentKeys = Object.keys(description);
-  const catalogContentValues = Object.values(description);
+  const safeDescription = asObject(description);
+  const catalogContentKeys = Object.keys(safeDescription);
+  const catalogContentValues = Object.values(safeDescription);
   const theme = useTheme();
 
   const editInConfigurator = () => {
