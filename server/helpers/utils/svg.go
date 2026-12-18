@@ -128,6 +128,13 @@ func ReplaceModelSVGData(m *model.ModelDefinition) {
 	}
 	m.Metadata.SvgColor = resolveSVG(m.Metadata.SvgColor)
 	m.Metadata.SvgWhite = resolveSVG(m.Metadata.SvgWhite)
+	if m.Metadata.SvgComplete != nil {
+		resolved := resolveSVG(*m.Metadata.SvgComplete)
+		m.Metadata.SvgComplete = nil
+		if resolved != "" {
+			m.Metadata.SvgComplete = &resolved
+		}
+	}
 }
 
 // isSinglePathComponent reports whether s is a non-empty name that stays in

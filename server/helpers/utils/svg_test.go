@@ -88,11 +88,16 @@ func TestReplaceComponentSVGDataContainment(t *testing.T) {
 func TestReplaceModelSVGDataContainment(t *testing.T) {
 	setupSVGTree(t)
 
+	hostile := "../../secret.txt"
 	m := &model.ModelDefinition{Metadata: &model.ModelDefinition_Metadata{
-		SvgColor: "<svg>inline</svg>",
-		SvgWhite: svgAPIPrefix + "/../../secret.txt",
+		SvgColor:    "<svg>inline</svg>",
+		SvgWhite:    svgAPIPrefix + "/../../secret.txt",
+		SvgComplete: &hostile,
 	}}
 	ReplaceModelSVGData(m)
+	if m.Metadata.SvgComplete != nil {
+		t.Errorf("traversal svgComplete not cleared: %q", *m.Metadata.SvgComplete)
+	}
 	if m.Metadata.SvgColor != "<svg>inline</svg>" {
 		t.Errorf("inline SVG altered: %q", m.Metadata.SvgColor)
 	}
