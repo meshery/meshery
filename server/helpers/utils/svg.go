@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,28 +52,59 @@ func IsSafeSVGReference(v string) bool {
 	return ok
 }
 
+// maxSVGFileSize bounds how much of a stored SVG file an export inlines.
+const maxSVGFileSize = 1 << 20 // 1 MiB
+
 // resolveSVG returns the SVG content for a stored SVG field. Inline markup is
 // returned unchanged. A path is read only if it resolves inside the registry
-// SVG directory; the read goes through an os.Root so symlinks cannot escape
-// it either. Any other value is returned unchanged and is never read.
+// SVG directory and names a regular file of at most maxSVGFileSize; the read
+// goes through an os.Root so symlinks cannot escape the directory either.
+// Any other value is blanked, so a rejected path is neither read nor passed
+// on to consumers of the export.
 func resolveSVG(v string) string {
 	if v == "" || IsSVGMarkup(v) {
 		return v
 	}
 	rel, ok := svgPathWithinRoot(v)
 	if !ok {
-		return v
+		return ""
 	}
-	root, err := os.OpenRoot(UI)
+	data, err := readContainedSVG(rel)
 	if err != nil {
-		return v
-	}
-	defer func() { _ = root.Close() }()
-	data, err := root.ReadFile(rel)
-	if err != nil {
-		return v
+		return ""
 	}
 	return string(data)
+}
+
+func readContainedSVG(rel string) ([]byte, error) {
+	root, err := os.OpenRoot(UI)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("svg %q is not a regular file", rel)
+	}
+	if info.Size() > maxSVGFileSize {
+		return nil, fmt.Errorf("svg %q exceeds %d bytes", rel, maxSVGFileSize)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSVGFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSVGFileSize {
+		return nil, fmt.Errorf("svg %q exceeds %d bytes", rel, maxSVGFileSize)
+	}
+	return data, nil
 }
 
 // ReplaceComponentSVGData replaces SVG path references in a component's

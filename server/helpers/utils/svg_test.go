@@ -70,16 +70,16 @@ func TestReplaceComponentSVGDataContainment(t *testing.T) {
 	if c.Styles.SvgColor != "<svg>ok</svg>" {
 		t.Errorf("contained SVG not inlined: %q", c.Styles.SvgColor)
 	}
-	if c.Styles.SvgWhite != "../../secret.txt" || c.Styles.SvgComplete != secret {
-		t.Errorf("out-of-root path was read: white=%q complete=%q", c.Styles.SvgWhite, c.Styles.SvgComplete)
+	if c.Styles.SvgWhite != "" || c.Styles.SvgComplete != "" {
+		t.Errorf("out-of-root path not blanked: white=%q complete=%q", c.Styles.SvgWhite, c.Styles.SvgComplete)
 	}
 
 	link := &component.ComponentDefinition{Styles: &core.ComponentStyles{
 		SvgColor: svgAPIPrefix + "/istio/color/link-color.svg",
 	}}
 	ReplaceComponentSVGData(link)
-	if link.Styles.SvgColor == "TOP-SECRET" {
-		t.Error("symlink inside the SVG directory escaped it")
+	if link.Styles.SvgColor != "" {
+		t.Errorf("symlink inside the SVG directory escaped it: %q", link.Styles.SvgColor)
 	}
 
 	ReplaceComponentSVGData(&component.ComponentDefinition{}) // nil styles must not panic
@@ -96,11 +96,28 @@ func TestReplaceModelSVGDataContainment(t *testing.T) {
 	if m.Metadata.SvgColor != "<svg>inline</svg>" {
 		t.Errorf("inline SVG altered: %q", m.Metadata.SvgColor)
 	}
-	if m.Metadata.SvgWhite == "TOP-SECRET" {
-		t.Error("traversal path was read")
+	if m.Metadata.SvgWhite != "" {
+		t.Errorf("traversal path not blanked: %q", m.Metadata.SvgWhite)
 	}
 
 	ReplaceModelSVGData(&model.ModelDefinition{}) // nil metadata must not panic
+}
+
+func TestResolveSVGRejectsNonRegularAndOversize(t *testing.T) {
+	setupSVGTree(t)
+	dir := filepath.Join(UI, "istio", "color")
+	if err := os.Mkdir(filepath.Join(dir, "dir-color.svg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	big := make([]byte, maxSVGFileSize+1)
+	if err := os.WriteFile(filepath.Join(dir, "big-color.svg"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"dir-color.svg", "big-color.svg"} {
+		if got := resolveSVG(svgAPIPrefix + "/istio/color/" + name); got != "" {
+			t.Errorf("resolveSVG(%s) returned %d bytes, want blank", name, len(got))
+		}
+	}
 }
 
 func TestWriteSVGHelperRejectsTraversal(t *testing.T) {

@@ -812,7 +812,7 @@ func (h *Handler) RegisterMeshmodelComponents(rw http.ResponseWriter, r *http.Re
 		// registry SVG directory, so a hostile path planted here cannot be
 		// used to read arbitrary server files (CWE-22).
 		if !hasSafeSVGReferences(&c) {
-			err := fmt.Errorf("invalid SVG: svgColor, svgWhite and svgComplete must contain inline SVG markup")
+			err := fmt.Errorf("invalid SVG: svgColor, svgWhite and svgComplete must contain inline SVG markup or a path inside the registry SVG directory")
 			h.log.Error(ErrRequestBody(err))
 			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 			return
