@@ -279,13 +279,10 @@ func processCytoElementsWithPattern(eles []cytoscapejs.Element, callback func(sv
 			if declaration.Styles == nil {
 				declaration.Styles = &schemacore.ComponentStyles{}
 			}
-			posBytes, err := json.Marshal(map[string]float64{"x": elem.Position.X, "y": elem.Position.Y})
-			if err != nil {
-				return fmt.Errorf("failed to serialize element position")
-			}
-			if err := json.Unmarshal(posBytes, &declaration.Styles.Position); err != nil {
-				return fmt.Errorf("failed to set component position")
-			}
+			declaration.Styles.Position = &struct {
+				X float64 `json:"x" yaml:"x"`
+				Y float64 `json:"y" yaml:"y"`
+			}{X: elem.Position.X, Y: elem.Position.Y}
 		}
 		if declaration.DisplayName == "" {
 			return fmt.Errorf("cannot save design with empty name")
