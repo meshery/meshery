@@ -1171,6 +1171,18 @@ func (mch *MesheryControllersHelper) pinnedOperatorDeploymentConfig() (depConfig
 	return depConfig, reason, nil
 }
 
+func (mch *MesheryControllersHelper) getAttachedOperatorChartVersion() string {
+	mch.ctrlMu.RLock()
+	defer mch.ctrlMu.RUnlock()
+	return mch.attachedOperatorChartVersion
+}
+
+func (mch *MesheryControllersHelper) setAttachedOperatorChartVersion(version string) {
+	mch.ctrlMu.Lock()
+	defer mch.ctrlMu.Unlock()
+	mch.attachedOperatorChartVersion = version
+}
+
 // ReconcileOperatorChartVersion brings the operator running on this connection's
 // cluster into line with the chart version its resolved controllers
 // configuration asks for.
@@ -1187,18 +1199,6 @@ func (mch *MesheryControllersHelper) pinnedOperatorDeploymentConfig() (depConfig
 //   - the operator is disabled server-wide or was explicitly undeployed for
 //     this context, or
 //   - the resolved chart version already matches the attached handler's.
-func (mch *MesheryControllersHelper) getAttachedOperatorChartVersion() string {
-	mch.ctrlMu.RLock()
-	defer mch.ctrlMu.RUnlock()
-	return mch.attachedOperatorChartVersion
-}
-
-func (mch *MesheryControllersHelper) setAttachedOperatorChartVersion(version string) {
-	mch.ctrlMu.Lock()
-	defer mch.ctrlMu.Unlock()
-	mch.attachedOperatorChartVersion = version
-}
-
 func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sContext, ot *OperatorTracker) (chartVersion string, redeployed bool, err error) {
 	mch.lifecycleMu.Lock()
 	defer mch.lifecycleMu.Unlock()
