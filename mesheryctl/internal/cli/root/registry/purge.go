@@ -252,6 +252,9 @@ func hasPurgeModelDefinition(dir string) (bool, error) {
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return false, nil
+		}
 		return false, err
 	}
 	if slices.ContainsFunc(entries, isDefinition) {

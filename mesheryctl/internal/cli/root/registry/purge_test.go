@@ -188,6 +188,23 @@ func TestPlanModelVersionsUnreadableNestedDirectory(t *testing.T) {
 	assert.Equal(t, []string{"1.0.0"}, remove)
 }
 
+func TestPlanModelVersionsUnreadableVersionDirectory(t *testing.T) {
+	modelsDir := t.TempDir()
+	buildModelDir(t, modelsDir, "some-model", []string{"1.0.0", "2.0.0", "3.0.0"}, nil)
+	model := filepath.Join(modelsDir, "some-model")
+	unreadable := filepath.Join(model, "2.0.0")
+	require.NoError(t, os.Chmod(unreadable, 0))
+	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o755) })
+	if _, err := os.ReadDir(unreadable); err == nil {
+		t.Skip("directory permissions are not enforced")
+	}
+
+	retain, remove, err := planModelVersions(model, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"3.0.0"}, retain)
+	assert.Equal(t, []string{"1.0.0"}, remove)
+}
+
 func TestPlanModelVersionsIgnoresSymlinks(t *testing.T) {
 	modelsDir := t.TempDir()
 	buildModelDir(t, modelsDir, "some-model", []string{"v1.0.0", "v1.1.0"}, nil)
