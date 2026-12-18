@@ -115,10 +115,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 	machinectx.lifecycleLock.Lock()
 	machinectx.setupLock.Lock()
-	machinectx.disconnected = false
-	if machinectx.lifecycleCtx == nil || machinectx.lifecycleCtx.Err() != nil {
-		machinectx.resetLifecycleLocked()
-	}
+	machinectx.setDisconnectedLocked(false)
 	if machinectx.setupInProgress {
 		machinectx.retryPending = true
 		ctxName := machinectx.K8sContext.Name
@@ -144,33 +141,44 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		}()
 
 		for {
-			machinectx.setupLock.Lock()
-			if machinectx.disconnected {
-				machinectx.setupInProgress = false
-				workerExitedCleanly = true
+			var (
+				k8sCtx       models.K8sContext
+				lifecycleCtx context.Context
+				shouldExit   bool
+			)
+			func() {
+				machinectx.controllerLock.Lock()
+				defer machinectx.controllerLock.Unlock()
+
+				machinectx.setupLock.Lock()
+				if machinectx.disconnected {
+					machinectx.setupInProgress = false
+					workerExitedCleanly = true
+					machinectx.setupLock.Unlock()
+					shouldExit = true
+					return
+				}
+
+				// Snapshot the context for this setup pass: a credential
+				// refresh can replace machinectx.K8sContext while setup runs,
+				// so every read in this iteration uses one immutable copy
+				// instead of re-reading a field that may change mid-setup.
+				k8sCtx = machinectx.K8sContext
+				lifecycleCtx = machinectx.lifecycleContextLocked()
+				ctrlsHelper := machinectx.MesheryCtrlsHelper
+				operatorTracker := machinectx.OperatorTracker
 				machinectx.setupLock.Unlock()
+
+				if ctrlsHelper != nil {
+					// SetControllersConfig first: AddCtxControllerHandlers constructs the
+					// operator controller handler with the Helm chart version this document
+					// resolves to (operator.version), and captures it there.
+					ctrlsHelper.AttachCluster(ctx, operatorTracker, k8sCtx, mergedControllersConfig, meshsyncDeploymentMode, userUUID, systemID, provider)
+				}
+			}()
+			if shouldExit {
 				return
 			}
-
-			// Snapshot the context for this setup pass: a credential
-			// refresh can replace machinectx.K8sContext while setup runs,
-			// so every read in this iteration uses one immutable copy
-			// instead of re-reading a field that may change mid-setup.
-			k8sCtx := machinectx.K8sContext
-			lifecycleCtx := machinectx.lifecycleContextLocked()
-
-			// SetControllersConfig first: AddCtxControllerHandlers constructs the
-			// operator controller handler with the Helm chart version this document
-			// resolves to (operator.version), and captures it there.
-			ctrlHelper := machinectx.MesheryCtrlsHelper.
-				SetControllersConfig(mergedControllersConfig).
-				SetMeshsyncDeploymentMode(meshsyncDeploymentMode).
-				AddCtxControllerHandlers(k8sCtx).
-				UpdateOperatorsStatusMap(machinectx.OperatorTracker).
-				DeployUndeployedOperators(machinectx.OperatorTracker, k8sCtx)
-
-			ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userUUID, systemID, provider)
-			machinectx.setupLock.Unlock()
 
 			// Operator mode: best-effort apply of the explicitly-set
 			// configuration onto the cluster's MeshSync/Broker custom resources

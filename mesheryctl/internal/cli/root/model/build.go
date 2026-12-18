@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -147,7 +148,7 @@ mesheryctl model build [model-name]/[model-version]
 		imageName := buildModelCompileImageName(name, version, "tar")
 
 		utils.Log.Infof("Saving OCI artifact as %s", imageName)
-		if err := meshkitOci.SaveOCIArtifact(img, imageName, name); err != nil {
+		if err := meshkitOci.SaveOCIArtifact(img, imageName, ociRepositoryName(name)); err != nil {
 			return ErrModelBuild(err)
 		}
 
@@ -253,6 +254,37 @@ func buildModelCompileImageName(name string, version string, extension string) s
 		name,
 		extension,
 	)
+}
+
+var (
+	ociRepositoryNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$`)
+	ociRepositoryNameInvalid = regexp.MustCompile(`[^a-z0-9]+`)
+)
+
+const (
+	ociRepositoryNameMinLength = 2
+	ociRepositoryNameMaxLength = 255
+)
+
+// ociRepositoryName normalizes modelName into a valid OCI distribution
+// repository name so SaveOCIArtifact succeeds when the model directory name
+// contains spaces or other characters disallowed in image references.
+func ociRepositoryName(modelName string) string {
+	if len(modelName) >= ociRepositoryNameMinLength && len(modelName) <= ociRepositoryNameMaxLength &&
+		ociRepositoryNamePattern.MatchString(modelName) {
+		return modelName
+	}
+	sanitized := strings.Trim(ociRepositoryNameInvalid.ReplaceAllString(strings.ToLower(modelName), "-"), "-")
+	if len(sanitized) > ociRepositoryNameMaxLength {
+		sanitized = strings.TrimRight(sanitized[:ociRepositoryNameMaxLength], "-")
+	}
+	switch {
+	case sanitized == "":
+		return "model"
+	case len(sanitized) < ociRepositoryNameMinLength:
+		return sanitized + "-model"
+	}
+	return sanitized
 }
 
 // hasGitMetadata checks whether .git exists anywhere within src (as a file or directory).

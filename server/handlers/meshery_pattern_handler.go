@@ -42,7 +42,7 @@ import (
 	"github.com/meshery/schemas/models/v1beta2/component"
 	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 	design "github.com/meshery/schemas/models/v1beta3/design"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // MesheryPatternPOSTRequestBody refers to the type of request body that

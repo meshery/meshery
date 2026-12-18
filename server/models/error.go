@@ -187,6 +187,7 @@ const (
 	ErrUnregisteredEnforcedProviderCode   = "meshery-server-1521"
 	ErrAmbiguousEnforcedProviderCode      = "meshery-server-1522"
 	ErrMigrateConnectionTypeCode          = "meshery-server-1526"
+	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1527"
 )
 
 var (
@@ -1113,6 +1114,17 @@ func ErrMigrateConnectionType(err error) error {
 		ErrMigrateConnectionTypeCode,
 		errors.Alert,
 		[]string{"Meshery Server could not carry saved connection types into the type column"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
+func ErrMigrateMeshSyncIndexes(err error) error {
+	return errors.New(
+		ErrMigrateMeshSyncIndexesCode,
+		errors.Alert,
+		[]string{"Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use"},
 		[]string{err.Error()},
 		[]string{"The database is read-only, locked by another process or not reachable"},
 		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
