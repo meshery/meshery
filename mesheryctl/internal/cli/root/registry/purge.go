@@ -294,7 +294,7 @@ func planModelVersions(modelPath string, retain int) (retainNames, removeNames [
 		if !entry.IsDir() {
 			continue
 		}
-		v, err := semver.NewVersion(entry.Name())
+		v, err := semver.StrictNewVersion(strings.TrimPrefix(entry.Name(), "v"))
 		if err != nil {
 			continue
 		}

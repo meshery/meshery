@@ -148,7 +148,8 @@ func TestPlanModelVersionsRequiresDefinition(t *testing.T) {
 		"2.0.0/model.yaml",
 		"3.0.0/v1.0.0/model.yaml",
 		"4.0.0/docs/example/model.json",
-		"2026-12-17/example/model.json",
+		"2026-12-17/model.json",
+		"2026-12-18/v1.0.0/model.json",
 		"6.0.0/2026-12-17/model.json",
 		"0.2.0/1.0.0/model.json",
 	} {
