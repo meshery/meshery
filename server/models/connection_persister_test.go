@@ -101,8 +101,8 @@ func TestGetConnectionsExcludesSoftDeletedEnvironmentMappings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetConnections: %v", err)
 	}
-	if len(page.Connections) != 1 {
-		t.Fatalf("got %d connections, want 1", len(page.Connections))
+	if page.TotalCount != 1 || len(page.Connections) != 1 {
+		t.Fatalf("got totalCount=%d, %d connections, want 1", page.TotalCount, len(page.Connections))
 	}
 
 	gotEnvs := page.Connections[0].Environments
@@ -169,8 +169,8 @@ func TestGetConnectionsExcludesSoftDeletedAndMissingEnvironments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetConnections: %v", err)
 	}
-	if len(page.Connections) != 1 {
-		t.Fatalf("got %d connections, want 1", len(page.Connections))
+	if page.TotalCount != 1 || len(page.Connections) != 1 {
+		t.Fatalf("got totalCount=%d, %d connections, want 1", page.TotalCount, len(page.Connections))
 	}
 
 	gotEnvs := page.Connections[0].Environments
@@ -233,11 +233,8 @@ func TestGetConnectionsExcludesSoftDeletedConnections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetConnections: %v", err)
 	}
-	if page.TotalCount != 1 {
-		t.Fatalf("got TotalCount %d, want 1", page.TotalCount)
-	}
-	if len(page.Connections) != 1 {
-		t.Fatalf("got %d connections, want 1", len(page.Connections))
+	if page.TotalCount != 1 || len(page.Connections) != 1 {
+		t.Fatalf("got totalCount=%d, %d connections, want 1", page.TotalCount, len(page.Connections))
 	}
 	if page.Connections[0].ID != activeConn.ID {
 		t.Fatalf("got connection ID %s, want %s", page.Connections[0].ID, activeConn.ID)
