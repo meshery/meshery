@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -626,13 +627,23 @@ func TestAddMeshsyncDataHandlers_RestartsEmbeddedHandlerOnSameModeReconnect(t *t
 	mch.brokerStaleAfter = time.Minute
 
 	var libRuns atomic.Int32
-	libStopped := make(chan struct{}, 2)
+	libStarted := make(chan int32, 4)
+	libStopped := make(chan int32, 4)
+	var eventsMu sync.Mutex
+	var events []string
+	recordEvent := func(ev string) {
+		eventsMu.Lock()
+		events = append(events, ev)
+		eventsMu.Unlock()
+	}
+
 	mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
-		libRuns.Add(1)
-		go func() {
-			<-ctx.Done()
-			libStopped <- struct{}{}
-		}()
+		n := libRuns.Add(1)
+		recordEvent(fmt.Sprintf("start:%d", n))
+		libStarted <- n
+		<-ctx.Done()
+		recordEvent(fmt.Sprintf("stop:%d", n))
+		libStopped <- n
 		return nil
 	}
 
@@ -642,10 +653,19 @@ func TestAddMeshsyncDataHandlers_RestartsEmbeddedHandlerOnSameModeReconnect(t *t
 	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
 	ctx := context.Background()
 
-	// 1. Attach in embedded mode.
+	// 1. Initial attach in embedded mode.
 	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+		SetMeshsyncSessionEpoch(1).
 		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
 
+	select {
+	case run := <-libStarted:
+		if run != 1 {
+			t.Fatalf("expected initial run = 1, got %d", run)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial embedded libmeshsync start")
+	}
 	if got := libRuns.Load(); got != 1 {
 		t.Fatalf("expected initial embedded libmeshsync run = 1, got %d", got)
 	}
@@ -656,17 +676,56 @@ func TestAddMeshsyncDataHandlers_RestartsEmbeddedHandlerOnSameModeReconnect(t *t
 		t.Fatal("expected firstHandler to be stored after initial embedded attach")
 	}
 
-	// 2. Reconnect in the same embedded mode without an explicit RemoveMeshSyncDataHandler.
+	// 2. Routine same-mode reconcile with unchanged epoch, live run, and unchanged inputs
+	// must keep the running embedded handler untouched.
 	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+		SetMeshsyncSessionEpoch(1).
 		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
 
+	if got := libRuns.Load(); got != 1 {
+		t.Fatalf("expected routine sync to keep embedded libmeshsync runs = 1, got %d", got)
+	}
+	select {
+	case stopped := <-libStopped:
+		t.Fatalf("unexpected stop of embedded run %d on routine reconcile", stopped)
+	default:
+	}
+	mch.meshsyncMutex.Lock()
+	keptHandler := mch.ctxMeshsyncDataHandler
+	mch.meshsyncMutex.Unlock()
+	if keptHandler != firstHandler {
+		t.Fatal("expected routine same-mode reconcile to preserve firstHandler")
+	}
+
+	// 3. Reconnect in the same embedded mode (new session epoch) without an explicit RemoveMeshSyncDataHandler:
+	// first run must stop before the replacement starts.
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+		SetMeshsyncSessionEpoch(2).
+		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+	select {
+	case stopped := <-libStopped:
+		if stopped != 1 {
+			t.Fatalf("expected run 1 to stop, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected previous embedded libmeshsync run to be stopped on same-mode reconnect")
+	}
+	select {
+	case started := <-libStarted:
+		if started != 2 {
+			t.Fatalf("expected run 2 to start, got %d", started)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for restarted embedded libmeshsync run")
+	}
 	if got := libRuns.Load(); got != 2 {
 		t.Fatalf("expected embedded libmeshsync to restart (runs=2), got %d", got)
 	}
 	select {
-	case <-libStopped:
-	case <-time.After(time.Second):
-		t.Fatal("expected previous embedded libmeshsync run to be stopped on same-mode reconnect")
+	case <-firstHandler.stopSignal():
+	default:
+		t.Fatal("expected firstHandler to be stopped on same-mode embedded reconnect")
 	}
 	mch.meshsyncMutex.Lock()
 	secondHandler := mch.ctxMeshsyncDataHandler
@@ -675,5 +734,195 @@ func TestAddMeshsyncDataHandlers_RestartsEmbeddedHandlerOnSameModeReconnect(t *t
 		t.Fatal("expected a new MeshSync data handler instance after same-mode embedded reconnect")
 	}
 
+	eventsMu.Lock()
+	gotEvents := append([]string(nil), events...)
+	eventsMu.Unlock()
+	wantEvents := []string{"start:1", "stop:1", "start:2"}
+	if len(gotEvents) != len(wantEvents) {
+		t.Fatalf("events = %v, want %v", gotEvents, wantEvents)
+	}
+	for i := range wantEvents {
+		if gotEvents[i] != wantEvents[i] {
+			t.Fatalf("events[%d] = %q, want %q (all=%v)", i, gotEvents[i], wantEvents[i], gotEvents)
+		}
+	}
+
 	mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+	select {
+	case stopped := <-libStopped:
+		if stopped != 2 {
+			t.Fatalf("expected run 2 to stop on cleanup, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 2 cleanup stop")
+	}
+}
+
+func TestAddMeshsyncDataHandlers_RestartsEmbeddedHandlerWhenRunExitsOrInputsChange(t *testing.T) {
+	t.Run("restarts_exited_run", func(t *testing.T) {
+		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("failed to open in-memory database: %v", err)
+		}
+		mch := newTestControllersHelper(t)
+		mch.dbHandler = &database.Handler{DB: db}
+		mch.hostCluster = newHostCluster("", "", nil)
+		mch.brokerRecheckInterval = time.Hour
+		mch.brokerStaleAfter = time.Minute
+
+		var libRuns atomic.Int32
+		libStarted := make(chan int32, 4)
+		libStopped := make(chan int32, 4)
+		exitRun1 := make(chan struct{})
+
+		mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+			n := libRuns.Add(1)
+			libStarted <- n
+			if n == 1 {
+				select {
+				case <-exitRun1:
+				case <-ctx.Done():
+				}
+			} else {
+				<-ctx.Done()
+			}
+			libStopped <- n
+			return nil
+		}
+
+		k8sCtx := reachableK8sContext()
+		k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+		userID := core.Uuid(uuid.Must(uuid.NewV4()))
+		sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+		ctx := context.Background()
+
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+			SetMeshsyncSessionEpoch(1).
+			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+		if got := <-libStarted; got != 1 {
+			t.Fatalf("expected run 1, got %d", got)
+		}
+		mch.meshsyncMutex.Lock()
+		firstHandler := mch.ctxMeshsyncDataHandler
+		mch.meshsyncMutex.Unlock()
+
+		close(exitRun1)
+		select {
+		case stopped := <-libStopped:
+			if stopped != 1 {
+				t.Fatalf("expected run 1 to exit, got %d", stopped)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for run 1 to exit")
+		}
+		// Wait until meshsyncDataHandlersStartLibMeshsyncRun's defer closes embeddedRunDone.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			mch.meshsyncMutex.Lock()
+			exited := mch.embeddedRunExitedLocked()
+			mch.meshsyncMutex.Unlock()
+			if exited {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+			SetMeshsyncSessionEpoch(1).
+			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+		select {
+		case started := <-libStarted:
+			if started != 2 {
+				t.Fatalf("expected run 2 after exited run, got %d", started)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for run 2 after exited run")
+		}
+		mch.meshsyncMutex.Lock()
+		secondHandler := mch.ctxMeshsyncDataHandler
+		mch.meshsyncMutex.Unlock()
+		if secondHandler == nil || secondHandler == firstHandler {
+			t.Fatal("expected replacement handler after embedded run exited")
+		}
+
+		mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+		<-libStopped
+	})
+
+	t.Run("restarts_on_config_change", func(t *testing.T) {
+		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("failed to open in-memory database: %v", err)
+		}
+		mch := newTestControllersHelper(t)
+		mch.dbHandler = &database.Handler{DB: db}
+		mch.hostCluster = newHostCluster("", "", nil)
+		mch.brokerRecheckInterval = time.Hour
+		mch.brokerStaleAfter = time.Minute
+
+		var libRuns atomic.Int32
+		libStarted := make(chan int32, 4)
+		libStopped := make(chan int32, 4)
+		mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+			n := libRuns.Add(1)
+			libStarted <- n
+			<-ctx.Done()
+			libStopped <- n
+			return nil
+		}
+
+		k8sCtx := reachableK8sContext()
+		k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+		userID := core.Uuid(uuid.Must(uuid.NewV4()))
+		sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+		ctx := context.Background()
+
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+			SetMeshsyncSessionEpoch(1).
+			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+		if got := <-libStarted; got != 1 {
+			t.Fatalf("expected run 1, got %d", got)
+		}
+		mch.meshsyncMutex.Lock()
+		firstHandler := mch.ctxMeshsyncDataHandler
+		mch.meshsyncMutex.Unlock()
+
+		mch.SetControllersConfig(&controllersconfig.MesheryControllersConfig{
+			Meshsync: &controllersconfig.MeshSyncConfig{
+				OutputNamespaces: []string{"prod"},
+			},
+		})
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+			SetMeshsyncSessionEpoch(1).
+			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+		select {
+		case stopped := <-libStopped:
+			if stopped != 1 {
+				t.Fatalf("expected run 1 to stop on config change, got %d", stopped)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for run 1 stop on config change")
+		}
+		select {
+		case started := <-libStarted:
+			if started != 2 {
+				t.Fatalf("expected run 2 after config change, got %d", started)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for run 2 after config change")
+		}
+		mch.meshsyncMutex.Lock()
+		secondHandler := mch.ctxMeshsyncDataHandler
+		mch.meshsyncMutex.Unlock()
+		if secondHandler == nil || secondHandler == firstHandler {
+			t.Fatal("expected replacement handler after embedded config change")
+		}
+
+		mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+		<-libStopped
+	})
 }

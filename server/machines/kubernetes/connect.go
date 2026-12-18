@@ -115,7 +115,13 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 	machinectx.lifecycleLock.Lock()
 	machinectx.setupLock.Lock()
+	prevLifecycleEpoch := machinectx.lifecycleEpoch
 	machinectx.setDisconnectedLocked(false)
+	if !machinectx.setupInProgress &&
+		prevLifecycleEpoch == machinectx.lifecycleEpoch &&
+		connection.Status != connections.CONNECTED {
+		machinectx.sessionEpoch++
+	}
 	if machinectx.setupInProgress {
 		machinectx.retryPending = true
 		ctxName := machinectx.K8sContext.Name
@@ -144,6 +150,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			var (
 				k8sCtx       models.K8sContext
 				lifecycleCtx context.Context
+				sessionEpoch uint64
 				shouldExit   bool
 			)
 			func() {
@@ -165,6 +172,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				// instead of re-reading a field that may change mid-setup.
 				k8sCtx = machinectx.K8sContext
 				lifecycleCtx = machinectx.lifecycleContextLocked()
+				sessionEpoch = machinectx.sessionEpoch
 				ctrlsHelper := machinectx.MesheryCtrlsHelper
 				operatorTracker := machinectx.OperatorTracker
 				machinectx.setupLock.Unlock()
@@ -173,7 +181,8 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 					// SetControllersConfig first: AddCtxControllerHandlers constructs the
 					// operator controller handler with the Helm chart version this document
 					// resolves to (operator.version), and captures it there.
-					ctrlsHelper.AttachCluster(ctx, operatorTracker, k8sCtx, mergedControllersConfig, meshsyncDeploymentMode, userUUID, systemID, provider)
+					ctrlsHelper.SetMeshsyncSessionEpoch(sessionEpoch).
+						AttachCluster(ctx, operatorTracker, k8sCtx, mergedControllersConfig, meshsyncDeploymentMode, userUUID, systemID, provider)
 				}
 			}()
 			if shouldExit {

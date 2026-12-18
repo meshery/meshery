@@ -3,7 +3,9 @@ package kubernetes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,10 +13,14 @@ import (
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/models/events"
+	libmeshsync "github.com/meshery/meshsync/pkg/lib/meshsync"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 type mockConnectProvider struct {
@@ -648,4 +654,237 @@ func TestConnectAction_LostRetryDuringGetConnectionByID(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConnectAction_EmbeddedSameModeRoutineSyncPreservedAndReconnectRestarts(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system_settings: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	var statusMu sync.Mutex
+	conn := &connections.Connection{
+		ID:     connID,
+		Kind:   "kubernetes",
+		Status: connections.CONNECTED,
+		Metadata: core.Map{
+			connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+		},
+	}
+	provider := &mockConnectProvider{
+		lookup: func() (*connections.Connection, error) {
+			statusMu.Lock()
+			defer statusMu.Unlock()
+			copyConn := *conn
+			return &copyConn, nil
+		},
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		&database.Handler{DB: db, Mutex: &sync.Mutex{}},
+		nil,
+		provider,
+		nil,
+	)
+
+	var libRuns atomic.Int32
+	libStarted := make(chan int32, 4)
+	libStopped := make(chan int32, 4)
+	var eventsMu sync.Mutex
+	var runEvents []string
+	recordEvent := func(ev string) {
+		eventsMu.Lock()
+		runEvents = append(runEvents, ev)
+		eventsMu.Unlock()
+	}
+
+	mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		n := libRuns.Add(1)
+		recordEvent(fmt.Sprintf("start:%d", n))
+		libStarted <- n
+		<-ctx.Done()
+		recordEvent(fmt.Sprintf("stop:%d", n))
+		libStopped <- n
+		return nil
+	})
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-embedded-lifecycle",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+			Cluster: map[string]interface{}{
+				"name":    "test-cluster",
+				"cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"},
+			},
+			Auth: map[string]interface{}{
+				"name": "test-user",
+				"user": map[string]interface{}{"token": "test-token"},
+			},
+			Server: "https://127.0.0.1:6443",
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	da := &DisconnectAction{}
+
+	waitSetupDone := func() {
+		t.Helper()
+		for i := 0; i < 200; i++ {
+			if !machinectx.IsSetupInProgress() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for ConnectAction setup to finish")
+	}
+
+	// 1. Initial connect in embedded mode.
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("initial connect failed: %v", err)
+	}
+	select {
+	case run := <-libStarted:
+		if run != 1 {
+			t.Fatalf("expected run 1 to start, got %d", run)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial embedded run")
+	}
+	waitSetupDone()
+	firstHandler := mch.GetMeshSyncDataHandlersForEachContext()
+	if firstHandler == nil {
+		t.Fatal("expected initial handler to be attached")
+	}
+
+	// 2. Routine background discovery/sync re-drive while already CONNECTED must
+	// not stop or restart the running embedded handler.
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("routine connect failed: %v", err)
+	}
+	waitSetupDone()
+	if got := libRuns.Load(); got != 1 {
+		t.Fatalf("expected routine sync to keep embedded run count = 1, got %d", got)
+	}
+	select {
+	case stopped := <-libStopped:
+		t.Fatalf("unexpected stop of run %d during routine sync", stopped)
+	default:
+	}
+	if got := mch.GetMeshSyncDataHandlersForEachContext(); got != firstHandler {
+		t.Fatal("expected routine sync to keep firstHandler")
+	}
+
+	// 3. Rapid Disconnect -> Connect in the same embedded mode while controllerLock
+	// delays async detach so the old epoch's detach is superseded and skipped.
+	machinectx.controllerLock.Lock()
+	if _, _, err := da.Execute(ctx, machinectx, nil); err != nil {
+		machinectx.controllerLock.Unlock()
+		t.Fatalf("disconnect failed: %v", err)
+	}
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		machinectx.controllerLock.Unlock()
+		t.Fatalf("reconnect failed: %v", err)
+	}
+	machinectx.controllerLock.Unlock()
+
+	select {
+	case stopped := <-libStopped:
+		if stopped != 1 {
+			t.Fatalf("expected run 1 to stop on reconnect, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 1 to stop on reconnect")
+	}
+	select {
+	case started := <-libStarted:
+		if started != 2 {
+			t.Fatalf("expected run 2 to start on reconnect, got %d", started)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 2 to start on reconnect")
+	}
+	waitSetupDone()
+	machinectx.detachWG.Wait()
+
+	secondHandler := mch.GetMeshSyncDataHandlersForEachContext()
+	if secondHandler == nil || secondHandler == firstHandler {
+		t.Fatal("expected a fresh MeshSync handler after same-mode embedded reconnect")
+	}
+	select {
+	case stopped := <-libStopped:
+		t.Fatalf("superseded detach unexpectedly stopped run %d", stopped)
+	default:
+	}
+
+	// 4. NOTFOUND -> CONNECTED recovery must also retire and restart the handler.
+	statusMu.Lock()
+	conn.Status = connections.NOTFOUND
+	statusMu.Unlock()
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("NOTFOUND recovery connect failed: %v", err)
+	}
+	select {
+	case stopped := <-libStopped:
+		if stopped != 2 {
+			t.Fatalf("expected run 2 to stop on NOTFOUND recovery, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 2 stop on NOTFOUND recovery")
+	}
+	select {
+	case started := <-libStarted:
+		if started != 3 {
+			t.Fatalf("expected run 3 to start on NOTFOUND recovery, got %d", started)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 3 start on NOTFOUND recovery")
+	}
+	waitSetupDone()
+
+	eventsMu.Lock()
+	gotEvents := append([]string(nil), runEvents...)
+	eventsMu.Unlock()
+	wantEvents := []string{"start:1", "stop:1", "start:2", "stop:2", "start:3"}
+	if len(gotEvents) != len(wantEvents) {
+		t.Fatalf("events = %v, want %v", gotEvents, wantEvents)
+	}
+	for i := range wantEvents {
+		if gotEvents[i] != wantEvents[i] {
+			t.Fatalf("events[%d] = %q, want %q (all=%v)", i, gotEvents[i], wantEvents[i], gotEvents)
+		}
+	}
+
+	if _, _, err := da.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("cleanup disconnect failed: %v", err)
+	}
+	select {
+	case stopped := <-libStopped:
+		if stopped != 3 {
+			t.Fatalf("expected run 3 to stop on cleanup disconnect, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 3 cleanup stop")
+	}
+	machinectx.detachWG.Wait()
 }

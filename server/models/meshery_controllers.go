@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -81,8 +82,12 @@ type MesheryControllersHelper struct {
 	lifecycleMu sync.Mutex
 
 	// meshsync data handler for a particular context
-	ctxMeshsyncDataHandler     *MeshsyncDataHandler
-	ctxMeshsyncDataHandlerMode connections.MeshsyncDeploymentMode
+	ctxMeshsyncDataHandler      *MeshsyncDataHandler
+	ctxMeshsyncDataHandlerMode  connections.MeshsyncDeploymentMode
+	ctxMeshsyncDataHandlerEpoch uint64
+	meshsyncSessionEpoch        uint64
+	embeddedRunDone             <-chan struct{}
+	embeddedRunSignature        string
 
 	// meshsyncConnectedEventEmitted tracks whether we already published the
 	// "MeshSync connected in <mode> mode" event for the current data-handler
@@ -340,6 +345,15 @@ func (mch *MesheryControllersHelper) SetMeshsyncDeploymentMode(value connections
 	return mch
 }
 
+// SetMeshsyncSessionEpoch records the connection lifecycle epoch for the next
+// MeshSync handler attachment.
+func (mch *MesheryControllersHelper) SetMeshsyncSessionEpoch(epoch uint64) *MesheryControllersHelper {
+	mch.meshsyncMutex.Lock()
+	defer mch.meshsyncMutex.Unlock()
+	mch.meshsyncSessionEpoch = epoch
+	return mch
+}
+
 func (mch *MesheryControllersHelper) GetMeshsyncDeploymentMode() connections.MeshsyncDeploymentMode {
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
@@ -419,9 +433,7 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 // connection in place.
 func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider) {
 	ctxID := k8scontext.ID
-	if mch.ctxMeshsyncDataHandler != nil &&
-		(mch.ctxMeshsyncDataHandlerMode != mch.meshsyncDeploymentMode ||
-			mch.meshsyncDeploymentMode == connections.MeshsyncDeploymentModeEmbedded) {
+	if mch.ctxMeshsyncDataHandler != nil && mch.shouldRetireMeshsyncDataHandlerLocked(k8scontext, userID) {
 		mch.log.Infof(
 			"MesheryControllersHelper::addMeshsyncDataHandlersLocked retiring stale MeshSync data handler for contextID = %s (old mode = %s, new mode = %s)",
 			ctxID, mch.ctxMeshsyncDataHandlerMode, mch.meshsyncDeploymentMode,
@@ -432,6 +444,8 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 		var brokerHandler broker.Handler
 		var target *brokerTarget
 		var stopFunc func()
+		var runDone <-chan struct{}
+		var runSig string
 
 		switch mch.meshsyncDeploymentMode {
 		case connections.MeshsyncDeploymentModeOperator:
@@ -441,7 +455,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 			// use a standalone context here context.Background(), as
 			// meshsync run must be stopped only when meshsync data handler is deregistered
 			// and ctx which is passed from above, could be closed earlier
-			stop, err := mch.meshsyncDataHandlersStartLibMeshsyncRun(context.Background(), brokerHandler, k8scontext, userID)
+			stop, done, sig, err := mch.meshsyncDataHandlersStartLibMeshsyncRun(context.Background(), brokerHandler, k8scontext, userID)
 			if err != nil {
 				mch.log.Error(err)
 				mch.emitErrorEvent("Failed to start MeshSync library run", err, map[string]any{
@@ -453,6 +467,8 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 				return
 			}
 			stopFunc = stop
+			runDone = done
+			runSig = sig
 		default:
 			mch.log.Warnf(
 				"MesheryControllersHelper unsupported meshsyncDeploymentMode %s",
@@ -510,6 +526,9 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 		}
 		mch.ctxMeshsyncDataHandler = msDataHandler
 		mch.ctxMeshsyncDataHandlerMode = mch.meshsyncDeploymentMode
+		mch.ctxMeshsyncDataHandlerEpoch = mch.meshsyncSessionEpoch
+		mch.embeddedRunDone = runDone
+		mch.embeddedRunSignature = runSig
 		mch.log.Info(fmt.Sprintf("MeshSync connected for Kubernetes context (%s)", ctxID))
 		if target != nil {
 			// Rebuild with the same inputs. Only the context's values are kept:
@@ -849,6 +868,76 @@ func (mch *MesheryControllersHelper) SetLibMeshsyncRunner(
 	mch.runLibMeshsync = runner
 }
 
+func (mch *MesheryControllersHelper) shouldRetireMeshsyncDataHandlerLocked(k8scontext K8sContext, userID core.Uuid) bool {
+	if mch.ctxMeshsyncDataHandlerMode != mch.meshsyncDeploymentMode {
+		return true
+	}
+	if mch.meshsyncDeploymentMode != connections.MeshsyncDeploymentModeEmbedded {
+		return false
+	}
+	if mch.meshsyncSessionEpoch != mch.ctxMeshsyncDataHandlerEpoch {
+		return true
+	}
+	if mch.embeddedRunExitedLocked() {
+		return true
+	}
+	if _, _, sig, err := mch.embeddedRunInputs(k8scontext, userID); err == nil && sig != mch.embeddedRunSignature {
+		return true
+	}
+	return false
+}
+
+func (mch *MesheryControllersHelper) embeddedRunExitedLocked() bool {
+	if mch.embeddedRunDone == nil {
+		return true
+	}
+	select {
+	case <-mch.embeddedRunDone:
+		return true
+	default:
+		return false
+	}
+}
+
+func (mch *MesheryControllersHelper) embeddedRunInputs(
+	k8sContext K8sContext,
+	userID core.Uuid,
+) ([]byte, *controllersconfig.MesheryControllersConfig, string, error) {
+	kubeConfig, err := k8sContext.GenerateKubeConfig()
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("MesheryControllersHelper::meshsyncDataHandlersStartLibMeshsyncRun error generating kubeconfig from context: %v", err)
+	}
+	cfg := mch.getControllersConfig()
+	var namespaces, resources []string
+	if cfg != nil && cfg.Meshsync != nil {
+		if len(cfg.Meshsync.OutputNamespaces) > 0 {
+			namespaces = cfg.Meshsync.OutputNamespaces
+		}
+		if len(cfg.Meshsync.OutputResources) > 0 {
+			resources = cfg.Meshsync.OutputResources
+		}
+	}
+	sigBytes, err := json.Marshal(struct {
+		KubeConfig       string   `json:"kubeConfig"`
+		ContextID        string   `json:"contextId"`
+		ConnectionID     string   `json:"connectionId"`
+		UserID           string   `json:"userId"`
+		OutputNamespaces []string `json:"outputNamespaces,omitempty"`
+		OutputResources  []string `json:"outputResources,omitempty"`
+	}{
+		KubeConfig:       string(kubeConfig),
+		ContextID:        k8sContext.ID,
+		ConnectionID:     k8sContext.ConnectionID,
+		UserID:           userID.String(),
+		OutputNamespaces: namespaces,
+		OutputResources:  resources,
+	})
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return kubeConfig, cfg, string(sigBytes), nil
+}
+
 // meshsyncDataHandlersStartLibMeshsyncRun starts the libmeshsync run for the given context.
 // returns stop function to stop goroutine
 func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
@@ -856,10 +945,10 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 	brokerHandler broker.Handler,
 	k8sContext K8sContext,
 	userID core.Uuid,
-) (func(), error) {
-	kubeConfig, err := k8sContext.GenerateKubeConfig()
+) (func(), <-chan struct{}, string, error) {
+	kubeConfig, cfg, sig, err := mch.embeddedRunInputs(k8sContext, userID)
 	if err != nil {
-		return nil, fmt.Errorf("MesheryControllersHelper::meshsyncDataHandlersStartLibMeshsyncRun error generating kubeconfig from context: %v", err)
+		return nil, nil, "", err
 	}
 
 	cancelCtx, cancel := context.WithCancel(ctx)
@@ -877,7 +966,7 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 	// logging) follow the Meshery Server process environment in embedded
 	// mode, and the watch-list is read from the MeshSync CR when the target
 	// cluster has one. The run restarts whenever the configuration changes.
-	if cfg := mch.getControllersConfig(); cfg != nil && cfg.Meshsync != nil {
+	if cfg != nil && cfg.Meshsync != nil {
 		if len(cfg.Meshsync.OutputNamespaces) > 0 {
 			runOptions = append(runOptions, libmeshsync.WithOnlyK8sNamespaces(cfg.Meshsync.OutputNamespaces...))
 		}
@@ -920,7 +1009,7 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 		}
 	}
 
-	return stopFunc, nil
+	return stopFunc, done, sig, nil
 }
 
 func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Context, contextID string) {
@@ -949,6 +1038,9 @@ func (mch *MesheryControllersHelper) removeMeshSyncDataHandlerLocked(contextID s
 		mch.ctxMeshsyncDataHandler.Stop()
 		mch.ctxMeshsyncDataHandler = nil
 		mch.ctxMeshsyncDataHandlerMode = ""
+		mch.ctxMeshsyncDataHandlerEpoch = 0
+		mch.embeddedRunDone = nil
+		mch.embeddedRunSignature = ""
 	}
 	// Allow a fresh "MeshSync connected" event when a new handler is attached.
 	mch.meshsyncConnectedEventEmitted.Store(false)

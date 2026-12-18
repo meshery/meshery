@@ -133,6 +133,7 @@ type MachineCtx struct {
 	// disconnect/init so a queued detachFromClusterAsyncForEpoch skips teardown
 	// if a newer connected epoch has already started.
 	lifecycleEpoch      uint64
+	sessionEpoch        uint64
 	lifecycleCtx        context.Context
 	lifecycleCancel     context.CancelFunc
 	detachFromClusterFn func(context.Context, models.K8sContext)
@@ -249,6 +250,7 @@ func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	}
 	if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
 		m.lifecycleEpoch++
+		m.sessionEpoch++
 		m.resetLifecycleLocked()
 	}
 }
