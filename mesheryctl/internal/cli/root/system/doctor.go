@@ -85,7 +85,7 @@ mesheryctl system doctor --output-format json`,
 		structured := format != "text"
 		if structured {
 			if err := display.ValidateOutputFormat(format); err != nil {
-				return utils.ErrFlagsInvalid(fmt.Errorf("invalid output format %q: choose text, json, or yaml", doctorOutputFormat))
+				return utils.ErrInvalidArgument(fmt.Errorf("invalid output format %q: choose text, json, or yaml", doctorOutputFormat))
 			}
 		}
 
