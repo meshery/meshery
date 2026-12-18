@@ -775,7 +775,8 @@ func TestClaimOperator_RefreshToContextWithoutIDCanReclaim(t *testing.T) {
 	}
 	ot.mx.Unlock()
 
-	ot.claimOperator(withID) // discovery learns the ID again
+	ot.ReleaseOperatorClaimOnRefresh(noID, withID) // discovery lifts the departed block when it learns the ID again
+	ot.claimOperator(withID)                       // discovery learns the ID again
 
 	// Same-URL refresh without ID should keep the server-ID claim alive
 	if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &id}); !reflect.DeepEqual(got, []string{"refreshed"}) {
