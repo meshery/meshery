@@ -73,7 +73,7 @@ Each of these flags runs only its own check:
 | One Meshery Adapter | `mesheryctl system check --adapter meshery-istio`, or include the port: `--adapter meshery-istio:10000` |
 | Meshery Operator, MeshSync, and Meshery Broker (Kubernetes only) | `mesheryctl system check --operator` |
 
-When an adapter is not running or is not reachable, `--adapter`, `--adapters`, and `--components` exit with a non-zero status and error `mesheryctl-1283`, so a script or CI job can stop on the failure:
+When an adapter is not running or is not reachable, `--adapter`, `--adapters`, and `--components` exit with a non-zero status and error `mesheryctl-1284`, so a script or CI job can stop on the failure:
 
 ```bash
 mesheryctl system check --adapters || exit 1

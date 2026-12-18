@@ -2351,6 +2351,15 @@
         "short_description": "Failed to verify token file ACL restrictions",
         "probable_cause": "The token file access control list may have been modified by another process\nThe token file may inherit insecure permissions from its parent directory",
         "suggested_remediation": "Retry the operation\nEnsure the directory containing the token file is secure\nRun `mesheryctl system login` to re-authenticate"
+      },
+      "1284": {
+        "name": "ErrAdapterChecksFailedCode",
+        "code": "1284",
+        "severity": "Alert",
+        "long_description": "A configured Meshery adapter is not running or is not reachable",
+        "short_description": "One or more Meshery adapter checks failed",
+        "probable_cause": "The adapter is not deployed, has stopped, or Meshery Server cannot reach it.",
+        "suggested_remediation": "Fix the checks marked `!!` in the output above, then run `mesheryctl system check` again."
       }
     }
   }
