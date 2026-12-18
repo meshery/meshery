@@ -1,9 +1,12 @@
 package policies
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
@@ -1083,5 +1086,145 @@ func TestCopyMatchSelector_PreservesRefs(t *testing.T) {
 	(*copied.Refs)[0][0] = "mutated"
 	if refs[0][0] == "mutated" {
 		t.Error("modifying copied Refs affected original refs slice")
+	}
+}
+
+func TestRelationshipsAreSame_BindingMatchDistinction(t *testing.T) {
+	roleID := uuid.Must(uuid.NewV4())
+	saID := uuid.Must(uuid.NewV4())
+	rb1ID := uuid.Must(uuid.NewV4())
+	rb2ID := uuid.Must(uuid.NewV4())
+	roleKind := "Role"
+	saKind := "ServiceAccount"
+
+	makeBindingRel := func(matchFrom []relationship.MatchSelectorItem, matchTo []relationship.MatchSelectorItem) *relationship.RelationshipDefinition {
+		return &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "binding",
+			SubType:          "permission",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{
+							{
+								ID:   &roleID,
+								Kind: &roleKind,
+								Match: &relationship.MatchSelector{
+									From: &matchFrom,
+									To:   &matchTo,
+								},
+							},
+						},
+						To: []relationship.SelectorItem{
+							{
+								ID:   &saID,
+								Kind: &saKind,
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	rel1 := makeBindingRel(
+		[]relationship.MatchSelectorItem{{ID: &roleID, Kind: "self"}},
+		[]relationship.MatchSelectorItem{{ID: &rb1ID, Kind: "RoleBinding"}},
+	)
+	rel2 := makeBindingRel(
+		[]relationship.MatchSelectorItem{{ID: &roleID, Kind: "self"}},
+		[]relationship.MatchSelectorItem{{ID: &rb2ID, Kind: "RoleBinding"}},
+	)
+	if RelationshipsAreSame(rel1, rel2) {
+		t.Fatal("RelationshipsAreSame treated distinct binding Match selectors as identical")
+	}
+
+	rel3 := makeBindingRel(
+		[]relationship.MatchSelectorItem{{ID: &roleID, Kind: "self"}},
+		[]relationship.MatchSelectorItem{{ID: &rb1ID, Kind: "RoleBinding"}},
+	)
+	if !RelationshipsAreSame(rel1, rel3) {
+		t.Fatal("RelationshipsAreSame failed to match identical binding Match selectors")
+	}
+}
+
+func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
+	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/edge-binding-permission-homji.json")
+	if err != nil {
+		t.Fatalf("read binding relationship fixture: %v", err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal binding relationship fixture: %v", err)
+	}
+
+	makeComp := func(kind, name string, cfg map[string]any) *component.ComponentDefinition {
+		return &component.ComponentDefinition{
+			ID:          uuid.Must(uuid.NewV4()),
+			DisplayName: name,
+			Component:   component.Component{Kind: kind, Version: "v1"},
+			ModelReference: modelv1beta1.ModelReference{
+				Name:  "kubernetes",
+				Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"},
+			},
+			Configuration: cfg,
+		}
+	}
+	makeBinding := func(name, roleName, saName string) *component.ComponentDefinition {
+		return makeComp("RoleBinding", name, map[string]any{
+			"metadata": map[string]any{"namespace": "default"},
+			"spec": map[string]any{
+				"roleRef": map[string]any{"kind": "Role", "name": roleName},
+				"subjects": []any{
+					map[string]any{"kind": "ServiceAccount", "name": saName, "namespace": "default"},
+				},
+			},
+		})
+	}
+
+	role := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "default"}})
+	sa := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "default"}})
+	rb1 := makeBinding("rb-1", "role-a", "sa-1")
+	rb2 := makeBinding("rb-2", "role-a", "sa-1")
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+	engine := NewGoEngine(log)
+
+	design := pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "multi-binding-test",
+		Components:    []*component.ComponentDefinition{role, sa, rb1},
+	}
+	resp1, err := engine.EvaluateDesign(design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("first EvaluateDesign failed: %v", err)
+	}
+	if len(resp1.Design.Relationships) != 1 {
+		t.Fatalf("expected 1 relationship after first binding, got %d", len(resp1.Design.Relationships))
+	}
+
+	resp1.Design.Components = append(resp1.Design.Components, rb2)
+	resp2, err := engine.EvaluateDesign(resp1.Design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("second EvaluateDesign failed: %v", err)
+	}
+	if len(resp2.Design.Relationships) != 2 {
+		t.Fatalf("expected 2 relationships after adding second binding sharing (from, to), got %d", len(resp2.Design.Relationships))
+	}
+	if resp2.Design.Relationships[0].ID == resp2.Design.Relationships[1].ID {
+		t.Fatalf("expected distinct relationship IDs for rb-1 and rb-2, got duplicate %s", resp2.Design.Relationships[0].ID)
+	}
+
+	// Re-evaluating the same 2-binding design must remain idempotent.
+	resp3, err := engine.EvaluateDesign(resp2.Design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("third EvaluateDesign failed: %v", err)
+	}
+	if len(resp3.Design.Relationships) != 2 {
+		t.Fatalf("expected idempotent 2 relationships on re-evaluation, got %d", len(resp3.Design.Relationships))
 	}
 }
