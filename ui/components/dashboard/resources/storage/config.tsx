@@ -278,12 +278,29 @@ export const useStorageTableConfig = (
             customHeadRender: function CustomHead({ ...column }) {
               return <DefaultTableCell columnData={column} />;
             },
-            customBodyRender: function CustomBody(val) {
-              let attribute = JSON.parse(val);
-              let resources = attribute?.resources;
-              let requests = resources?.requests;
-              let storage = requests?.storage;
-              return <>{storage}</>;
+            customBodyRender: function CustomBody(val, tableMeta) {
+              const attribute = JSON.parse(val);
+              const requestedStorage = attribute?.resources?.requests?.storage;
+              const statusAttr = meshSyncResources?.[tableMeta?.rowIndex]?.status?.attribute;
+              let capacityStorage;
+              if (statusAttr) {
+                try {
+                  capacityStorage = JSON.parse(statusAttr)?.capacity?.storage;
+                } catch {
+                  capacityStorage = undefined;
+                }
+              }
+
+              if (capacityStorage && requestedStorage && capacityStorage !== requestedStorage) {
+                return <>{`${capacityStorage} (requested: ${requestedStorage})`}</>;
+              }
+              if (capacityStorage) {
+                return <>{capacityStorage}</>;
+              }
+              if (requestedStorage) {
+                return <>{`${requestedStorage} (pending)`}</>;
+              }
+              return <></>;
             },
           },
         },
