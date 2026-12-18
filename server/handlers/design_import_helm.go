@@ -45,13 +45,20 @@ type helmResourceID struct {
 }
 
 // Use the converted identity, including the namespace Kubernetes will use.
-func helmComponentKey(c *component.ComponentDefinition) string {
+func helmComponentID(c *component.ComponentDefinition) helmResourceID {
+	var id helmResourceID
+	id.APIVersion, id.Kind, id.Metadata.Name = c.Component.Version, c.Component.Kind, c.DisplayName
 	metadata, _ := c.Configuration["metadata"].(map[string]any)
-	namespace, _ := metadata["namespace"].(string)
-	if namespace == "" && c.Metadata.IsNamespaced {
-		namespace = "default"
+	id.Metadata.Namespace, _ = metadata["namespace"].(string)
+	if id.Metadata.Namespace == "" && c.Metadata.IsNamespaced {
+		id.Metadata.Namespace = "default"
 	}
-	return strings.Join([]string{c.Component.Version, c.Component.Kind, namespace, c.DisplayName}, "\x00")
+	return id
+}
+
+func helmComponentKey(c *component.ComponentDefinition) string {
+	id := helmComponentID(c)
+	return strings.Join([]string{id.APIVersion, id.Kind, id.Metadata.Namespace, id.Metadata.Name}, "\x00")
 }
 
 // The key already compares namespaces, including an implicit "default".
@@ -67,7 +74,13 @@ func helmResourceContent(c *component.ComponentDefinition) map[string]any {
 
 // Mark optional resources ignored so that export and deploy leave them out.
 func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest string, reg *registry.RegistryManager, active []*component.ComponentDefinition) ([]*component.ComponentDefinition, error) {
-	disabled, err := disabledHelmResources(ctx, ch, manifest, disabledHelmSearchLimit)
+	namespaced := make(map[helmResourceID]bool, len(active))
+	for _, comp := range active {
+		if comp.Metadata.IsNamespaced {
+			namespaced[helmComponentID(comp)] = true
+		}
+	}
+	disabled, err := disabledHelmResources(ctx, ch, manifest, namespaced, disabledHelmSearchLimit)
 	if err != nil || disabled == "" {
 		return nil, err
 	}
@@ -77,13 +90,13 @@ func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest strin
 		return nil, err
 	}
 	// The chart can spell the same namespace explicitly or leave it out.
-	seen := make(map[string]*component.ComponentDefinition, len(active)+len(design.Components))
+	seen := make(map[helmResourceID]*component.ComponentDefinition, len(active)+len(design.Components))
 	for _, comp := range active {
-		seen[helmComponentKey(comp)] = comp
+		seen[helmComponentID(comp)] = comp
 	}
 	optional := design.Components[:0]
 	for _, comp := range design.Components {
-		key := helmComponentKey(comp)
+		key := helmComponentID(comp)
 		if prev := seen[key]; prev != nil {
 			if !reflect.DeepEqual(helmResourceContent(prev), helmResourceContent(comp)) {
 				return nil, errHelmConflict
@@ -101,7 +114,7 @@ func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest strin
 
 // Try each setting on its own. A switch that replaces or reconfigures an
 // existing resource cannot be represented by an extra component in the design.
-func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string, limit time.Duration) (string, error) {
+func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string, namespaced map[helmResourceID]bool, limit time.Duration) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -124,12 +137,12 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 	if err != nil {
 		return "", err
 	}
-	return searchHelmResources(ctx, manifest, settings, func(override map[string]any, compare bool) (string, error) {
-		return renderHelmChart(ctx, raw, override, compare)
+	return searchHelmResources(ctx, manifest, namespaced, settings, func(override map[string]any, replacement string) (string, error) {
+		return renderHelmChart(ctx, raw, override, replacement)
 	})
 }
 
-func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq[map[string]any], render func(map[string]any, bool) (string, error)) (string, error) {
+func searchHelmResources(ctx context.Context, manifest string, namespaced map[helmResourceID]bool, settings iter.Seq[map[string]any], render func(map[string]any, string) (string, error)) (string, error) {
 	next, stop := iter.Pull(settings)
 	defer stop()
 	override, ok := next()
@@ -154,25 +167,29 @@ func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq
 		parsed[doc] = id
 	}
 
-	// Compare with the same generated text on both sides. A change in
-	// the rest of the same field, such as an image tag, still matters.
-	rerendered, err := render(nil, true)
+	// A literal tag can match one replacement for randAlphaNum. If the
+	// defaults vary, compare both charts again using a different value.
+	replacements := [...]string{"x", "y"}
+	defaults := func(replacement string) (map[helmResourceID]string, error) {
+		text, err := render(nil, replacement)
+		if err != nil {
+			return nil, err
+		}
+		docs, _, err := splitHelmManifest(ctx, text, parsed, budget)
+		if err != nil {
+			return nil, err
+		}
+		if len(docs) != len(enabled) || !containsHelmResources(docs, enabled, false) {
+			return nil, errHelmRenderVaries
+		}
+		return docs, nil
+	}
+	again, err := defaults(replacements[0])
 	if err != nil {
 		return "", err
-	}
-	again, _, err := splitHelmManifest(ctx, rerendered, parsed, budget)
-	if err != nil {
-		return "", err
-	}
-	if len(again) != len(enabled) || !containsHelmResources(again, enabled, false) {
-		return "", errHelmRenderVaries
 	}
 	checkDefaults := func() error {
-		text, err := render(nil, true)
-		if err != nil {
-			return err
-		}
-		current, _, err := splitHelmManifest(ctx, text, parsed, budget)
+		current, err := defaults(replacements[0])
 		if err != nil {
 			return err
 		}
@@ -181,7 +198,11 @@ func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq
 		}
 		return nil
 	}
-	varies := !maps.Equal(enabled, again)
+	alternate, err := defaults(replacements[1])
+	if err != nil {
+		return "", err
+	}
+	varies := !maps.Equal(enabled, again) || !maps.Equal(enabled, alternate)
 	if varies {
 		if err := checkDefaults(); err != nil {
 			return "", err
@@ -208,11 +229,12 @@ func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq
 			batch[i].override = override
 			wg.Go(func() {
 				// A chart can reject a setting without invalidating the rest.
-				batch[i].manifest, _ = render(batch[i].override, false)
+				batch[i].manifest, _ = render(batch[i].override, "")
 			})
 			override, ok = next()
 		}
 		wg.Wait()
+	candidates:
 		for _, candidate := range batch {
 			if candidate.manifest == "" {
 				continue
@@ -221,25 +243,42 @@ func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq
 			if err != nil {
 				return "", err
 			}
-			if len(docs) <= len(enabled) || !containsHelmResources(docs, enabled, false) {
+			if len(docs) <= len(enabled) {
 				continue
 			}
-			comparison := docs
-			if varies {
-				text, err := render(candidate.override, true)
-				if err != nil {
-					continue
-				}
-				comparison, _, err = splitHelmManifest(ctx, text, parsed, budget)
-				if err != nil {
-					return "", err
-				}
-			}
-			if !containsHelmResources(comparison, again, true) {
-				// A timestamp may have changed during the search. Check the
-				// defaults once at the end, regardless of how many switches failed.
+			alignHelmNamespaces(docs, enabled, namespaced)
+			if !containsHelmResources(docs, enabled, !varies) {
 				recheckDefaults = true
 				continue
+			}
+			var comparison [2]map[helmResourceID]string
+			if varies {
+				// Render the pair in the same two slots. Parse in sequence so
+				// the limits on YAML aliases apply across both documents.
+				var pair [2]string
+				for i, replacement := range replacements {
+					wg.Go(func() {
+						if text, err := render(candidate.override, replacement); err == nil {
+							pair[i] = text
+						}
+					})
+				}
+				wg.Wait()
+				for i, expected := range [2]map[helmResourceID]string{again, alternate} {
+					if pair[i] == "" {
+						continue candidates
+					}
+					comparison[i], _, err = splitHelmManifest(ctx, pair[i], parsed, budget)
+					if err != nil {
+						return "", err
+					}
+					alignHelmNamespaces(comparison[i], expected, namespaced)
+					if !containsHelmResources(comparison[i], expected, true) {
+						// A timestamp may have changed during the search.
+						recheckDefaults = true
+						continue candidates
+					}
+				}
 			}
 			// One setting may add a ConfigMap and the worker that reads it.
 			// On conflict, keep only the defaults, never a partial set.
@@ -251,12 +290,16 @@ func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq
 			for _, id := range order {
 				// Do not save disabled Secrets or pass a nested List to the
 				// importer, which could expand it into more Secrets.
-				if _, active := enabled[id]; active || id.Kind == "Secret" || id.Kind == "List" {
+				_, active := enabled[id]
+				if _, ok := docs[id]; !ok || active || id.Kind == "Secret" || id.Kind == "List" {
 					continue
+				}
+				if id.Metadata.Name == "" {
+					return "", errHelmUnnamed
 				}
 				// A generated value in the default render may also be used
 				// here, for example as a ConfigMap key. Never mix the two.
-				if varies && comparison[id] != docs[id] {
+				if varies && (comparison[0][id] != docs[id] || comparison[1][id] != docs[id]) {
 					return "", errHelmRenderVaries
 				}
 				if _, ok := found[id]; ok {
@@ -280,6 +323,63 @@ func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq
 	return strings.Join(disabled, "\n---\n"), nil
 }
 
+// Kubernetes places a namespaced resource without a namespace in "default".
+// Use the active copy when a setting only spells that namespace differently.
+func alignHelmNamespaces(docs, want map[helmResourceID]string, namespaced map[helmResourceID]bool) {
+	for id, expected := range want {
+		key, twin := id, id
+		switch id.Metadata.Namespace {
+		case "":
+			key.Metadata.Namespace, twin.Metadata.Namespace = "default", "default"
+		case "default":
+			twin.Metadata.Namespace = ""
+		default:
+			continue
+		}
+		if _, ok := docs[id]; ok || !namespaced[key] {
+			continue
+		}
+		got, ok := docs[twin]
+		if _, active := want[twin]; !ok || active {
+			continue
+		}
+		delete(docs, twin)
+		if a, b := withoutHelmNamespace(got), withoutHelmNamespace(expected); a != nil && bytes.Equal(a, b) {
+			got = expected
+		}
+		docs[id] = got
+	}
+}
+
+// Marshal the document without metadata.namespace. Aliases stay unexpanded.
+func withoutHelmNamespace(doc string) []byte {
+	var root yaml.Node
+	if yaml.Unmarshal([]byte(doc), &root) != nil || len(root.Content) != 1 || root.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	top := root.Content[0]
+	for i := 0; i+1 < len(top.Content); i += 2 {
+		if top.Content[i].Value != "metadata" {
+			continue
+		}
+		metadata := top.Content[i+1]
+		if metadata.Kind != yaml.MappingNode {
+			return nil
+		}
+		for j := 0; j+1 < len(metadata.Content); j += 2 {
+			if metadata.Content[j].Value == "namespace" {
+				metadata.Content = slices.Delete(metadata.Content, j, j+2)
+				break
+			}
+		}
+	}
+	out, err := yaml.Marshal(&root)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
 func containsHelmResources(docs, want map[helmResourceID]string, compareContent bool) bool {
 	for id, expected := range want {
 		if got, ok := docs[id]; !ok || (compareContent && got != expected) {
@@ -292,33 +392,34 @@ func containsHelmResources(docs, want map[helmResourceID]string, compareContent 
 var (
 	errHelmRenderVaries = errors.New("the chart renders differently each time")
 	errHelmConflict     = errors.New("the chart contains conflicting definitions of the same resource")
+	errHelmUnnamed      = errors.New("the chart contains a resource without a name")
 )
 
 // Fix the output of direct randAlphaNum calls on a throwaway chart. The
 // resources saved in the design always come from the unmodified templates.
 var randomHelmText = regexp.MustCompile(`(\{\{-?\s*\(?\s*)randAlphaNum\s+([0-9]{1,4})(\s*\)?\s*(?:\||-?\}\}))`)
 
-func fixHelmComparisonValues(ch *chart.Chart) {
+func fixHelmComparisonValues(ch *chart.Chart, replacement []byte) {
 	for _, t := range ch.Templates {
 		if bytes.Contains(t.Data, []byte("randAlphaNum")) {
-			t.Data = randomHelmText.ReplaceAll(t.Data, []byte(`${1}repeat ${2} "x"${3}`))
+			t.Data = randomHelmText.ReplaceAll(t.Data, replacement)
 		}
 	}
 	for _, child := range ch.Dependencies() {
-		fixHelmComparisonValues(child)
+		fixHelmComparisonValues(child, replacement)
 	}
 }
 
-func renderHelmChart(ctx context.Context, raw []*loader.BufferedFile, override map[string]any, compare bool) (string, error) {
+func renderHelmChart(ctx context.Context, raw []*loader.BufferedFile, override map[string]any, replacement string) (string, error) {
 	return runHelmRender(ctx, optionalHelmRenders, func() (string, error) {
 		chart, err := loader.LoadFiles(raw)
 		if err != nil {
 			return "", err
 		}
-		if compare {
-			fixHelmComparisonValues(chart)
+		if replacement != "" {
+			fixHelmComparisonValues(chart, []byte(fmt.Sprintf(`${1}repeat ${2} %q${3}`, replacement)))
 		}
-		// MergeTables modifies its first argument. An override may be rendered twice.
+		// MergeTables modifies its first argument. An override can be rendered more than once.
 		chart.Values = chartutil.MergeTables(runtime.DeepCopyJSON(override), chart.Values)
 		return files.ConvertHelmChartToKubernetesManifest(files.IdentifiedFile{Type: core.HelmChart, ParsedFile: chart})
 	})
@@ -502,13 +603,14 @@ func helmSettings(values chartutil.Values, raw []*loader.BufferedFile) (iter.Seq
 	helmDependencyTags(original, nil, tags)
 
 	// Let Helm apply aliases and subchart defaults without first pruning
-	// the dependencies whose conditions we need to inspect.
+	// the dependencies whose conditions we need to inspect. Helm checks
+	// conditions before importing values, so skip the imports too.
 	conditions := make(map[*chart.Dependency]string)
 	visitHelmDependencies(original, "", func(_ string, dep *chart.Dependency) {
 		if dep.Condition != "" {
 			conditions[dep] = dep.Condition
 		}
-		dep.Condition, dep.Tags = "", nil
+		dep.Condition, dep.Tags, dep.ImportValues = "", nil, nil
 	})
 	if len(conditions) == 0 && len(tags) == 0 {
 		return flags, nil
