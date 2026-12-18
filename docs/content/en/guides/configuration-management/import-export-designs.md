@@ -90,6 +90,22 @@ so you can tell it apart from the one you've been editing.
 | Extra nodes copied from YAML aliases in Lists | 400,000 |
 | Text copied from YAML aliases in Lists | 10 MiB |
 
+**I can't find `helmDiscoveryIncomplete` either. What am I missing?**
+
+How many things did you have to turn on to get the worker to show up in
+`helm template`? Say you had to put both `jobs.enabled` and
+`worker.enabled` in the values file and set them to `true`. Meshery tries
+one at a time. With both off it can get to the end without finding the
+worker or setting `helmDiscoveryIncomplete`. Try importing the chart with
+just `jobs.enabled` turned on.
+
+**Why did my dry run fail when I ignored the worker?**
+
+Have a look at `dependsOn` on the API. If you've got `dependsOn: [worker]`
+there, both the dry run and the deployment will fail before Meshery deploys
+the API. Enable the worker. If you do not want to run it, make sure the API
+can run on its own before you remove the dependency.
+
 **My API takes the name of a namespace from the worker. If I ignore the
 worker, will I still be able to undeploy the API?**
 
@@ -117,10 +133,13 @@ Secret you already have on the cluster.
 **What happens to my worker if I go back to an older Meshery Server?**
 
 It might get deployed. If you do have to go back, download the Kubernetes
-manifest before you switch servers. Have a look at the contents of the
+Manifest before you switch servers. Have a look at the contents of the
 file. You should see the API in there and no worker. Check the namespace
 too. You'll lose the `dependsOn` list on export, so make sure you can
 deploy what's left on its own before you import it as a new design.
+
+Deploy the new design. You still have the original and it still has the
+worker in it. Don't deploy that one on the older server.
 
 ### Import a Kustomize package
 
