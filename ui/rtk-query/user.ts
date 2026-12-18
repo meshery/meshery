@@ -3,7 +3,7 @@ import { useGetUsersForOrgQuery as useSchemasGetUsersForOrgQuery } from '@mesher
 import { api, mesheryApiPath } from './index';
 import { initiateQuery } from './utils';
 import { useGetOrgsQuery } from './organization';
-import { useGetWorkspacesQuery } from './workspace';
+import { isResolvableOwnerId, useGetWorkspacesQuery } from './workspace';
 import { normalizeLoadTestPrefs } from '../lib/load-test-prefs';
 import { normalizeLoggedInUser, normalizeProviderCapabilities } from './transforms';
 import { normalizeUserProfileSummary } from './userProfile';
@@ -321,12 +321,12 @@ export const useGetUserByIdQuery = (id, options = {}) =>
     {
       id,
     },
-    // Falsy id must always skip — a caller's explicit skip can tighten but
-    // not loosen that invariant. Merging options first and forcing skip last
-    // prevents `{skip: false}` in options from re-enabling the query with an
-    // empty/invalid UUID and reintroducing the 400/404 loop this wrapper
+    // Absent or nil-UUID ids must always skip — a caller's explicit skip can
+    // tighten but not loosen that invariant. Merging options first and forcing
+    // skip last prevents `{skip: false}` in options from re-enabling the query
+    // with an empty/zero UUID and reintroducing the 400/404 loop this wrapper
     // exists to prevent.
-    { ...options, skip: !id || options?.skip },
+    { ...options, skip: !isResolvableOwnerId(id) || options?.skip },
   );
 
 export const useGetUsersForOrgQuery = (queryArg, options) =>

@@ -32,6 +32,7 @@ class IntersectionObserverPolyfill {
 
 // Hoisted store-ish state we can swap between tests.
 const dispatchMock = vi.fn();
+const notifyMock = vi.fn();
 const fetchEventsMock = vi.fn();
 const deleteEventsMutation = vi.fn();
 const updateEventsMutation = vi.fn();
@@ -116,7 +117,7 @@ vi.mock('machines/operationsCenter', () => ({
 }));
 
 vi.mock('../../../utils/hooks/useNotification', () => ({
-  useNotification: () => ({ notify: vi.fn() }),
+  useNotification: () => ({ notify: notifyMock }),
 }));
 
 vi.mock('@sistent/sistent', () => ({
@@ -138,7 +139,12 @@ vi.mock('@sistent/sistent', () => ({
     />
   ),
   CircularProgress: () => <div data-testid="loading" />,
-  ClickAwayListener: ({ children }: any) => <>{children}</>,
+  ClickAwayListener: ({ children, onClickAway }: any) => (
+    <>
+      <div data-testid="outside-area" onClick={(e) => onClickAway?.(e)} />
+      {children}
+    </>
+  ),
   Collapse: ({ in: open, children }: any) =>
     open ? <div data-testid="collapse-open">{children}</div> : null,
   CustomTooltip: ({ children, title }: any) => (
@@ -276,6 +282,7 @@ import NotificationCenter, {
 
 beforeEach(() => {
   dispatchMock.mockReset();
+  notifyMock.mockReset();
   fetchEventsMock.mockReset();
   deleteEventsMutation.mockReset();
   updateEventsMutation.mockReset();
@@ -397,15 +404,73 @@ describe('Clear all notifications', () => {
     expect(lastLoadEventsArgs()?.slice(1)).toEqual([0, { status: 'read' }]);
   });
 
-  it('keeps "delete selected" scoped to the checked notifications', () => {
+  it('keeps "delete selected" scoped to the checked notifications', async () => {
     sliceState.checkedEvents = [{ id: 'e1' }];
     deleteEventsMutation.mockReturnValue(Promise.resolve({ data: null }));
     render(<NotificationCenter />);
 
-    fireEvent.click(selectedDeleteButton()!);
+    await act(async () => {
+      fireEvent.click(selectedDeleteButton()!);
+    });
 
     expect(deleteEventsMutation).toHaveBeenCalledWith({ ids: ['e1'] });
     expect(deleteAllRun.deleteAll).not.toHaveBeenCalled();
+    expect(dispatchMock).toHaveBeenCalledWith({
+      type: 'events/updateCheckAllEvents',
+      payload: false,
+    });
+  });
+
+  it('preserves selection and notifies when deleting selected notifications returns an error', async () => {
+    sliceState.checkedEvents = [{ id: 'e1' }];
+    deleteEventsMutation.mockReturnValue(Promise.resolve({ error: { status: 500 } }));
+    render(<NotificationCenter />);
+
+    await act(async () => {
+      fireEvent.click(selectedDeleteButton()!);
+    });
+
+    expect(dispatchMock).not.toHaveBeenCalledWith({
+      type: 'events/updateCheckAllEvents',
+      payload: false,
+    });
+    expect(notifyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Failed to delete selected notifications',
+        event_type: { type: 'error' },
+      }),
+    );
+  });
+
+  it('preserves selection on failed bulk status update and clears selection on success', async () => {
+    sliceState.checkedEvents = [{ id: 'e1' }];
+    updateEventsMutation.mockReturnValueOnce(Promise.resolve({ error: { status: 500 } }));
+    render(<NotificationCenter />);
+
+    const markReadBtn = screen.getByTestId('read-icon').closest('button')!;
+    await act(async () => {
+      fireEvent.click(markReadBtn);
+    });
+
+    expect(dispatchMock).not.toHaveBeenCalledWith({
+      type: 'events/updateCheckAllEvents',
+      payload: false,
+    });
+    expect(notifyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Failed to mark selected notifications as read',
+        event_type: { type: 'error' },
+      }),
+    );
+
+    updateEventsMutation.mockReturnValueOnce(Promise.resolve({ data: {} }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('read-icon').closest('button')!);
+    });
+    expect(dispatchMock).toHaveBeenCalledWith({
+      type: 'events/updateCheckAllEvents',
+      payload: false,
+    });
   });
 });
 
@@ -461,6 +526,14 @@ describe('NotificationCenter (default export)', () => {
     sliceState.events = [];
     render(<NotificationCenter />);
     expect(screen.getByText(/No notifications to show/i)).toBeInTheDocument();
+  });
+
+  it('handles click-away safely when toggleButtonRef or drawerRef is null', () => {
+    render(<NotificationCenter />);
+    fireEvent.click(screen.getByTestId('outside-area'));
+    expect(
+      dispatchMock.mock.calls.some(([action]) => action?.type === 'events/closeNotificationCenter'),
+    ).toBe(true);
   });
 });
 
