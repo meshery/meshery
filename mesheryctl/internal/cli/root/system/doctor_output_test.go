@@ -21,6 +21,8 @@ import (
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 func TestBuildDoctorResult(t *testing.T) {
@@ -123,6 +125,9 @@ func TestDoctorRejectsInvalidOutputFormat(t *testing.T) {
 	err := doctorCmd.RunE(doctorCmd, nil)
 	if err == nil {
 		t.Fatal("expected an error for an unsupported output format")
+	}
+	if got := meshkiterrors.GetCode(err); got != utils.ErrInvalidArgumentCode {
+		t.Fatalf("expected error code %s, got %s from %v", utils.ErrInvalidArgumentCode, got, err)
 	}
 	if !strings.Contains(err.Error(), "invalid output format") {
 		t.Fatalf("unexpected error: %v", err)
