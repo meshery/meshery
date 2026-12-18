@@ -232,8 +232,6 @@ func NewPatternFileFromCytoscapeJSJSON(name string, byt []byte) (pattern.Pattern
 		Components: []*component.ComponentDefinition{},
 	}
 
-	// dependsOnMap := make(map[string][]string, 0) //used to figure out dependencies from componentmetadata.additionalProperties["dependsOn"]
-	// eleToSvc := make(map[string]string)          //used to map cyto element ID uniquely to the name of the service created.
 	countDuplicates := make(map[string]int)
 	//store the names of services and their count
 	err := processCytoElementsWithPattern(cy.Elements, func(comp component.ComponentDefinition, ele cytoscapejs.Element) error {
@@ -247,47 +245,6 @@ func NewPatternFileFromCytoscapeJSJSON(name string, byt []byte) (pattern.Pattern
 		return pf, ErrPatternFromCytoscape(err)
 	}
 
-	//Populate the dependsOn field with appropriate unique service names
-	// err = processCytoElementsWithPattern(cy.Elements, func(declaration component.ComponentDefinition, ele cytoscapejs.Element) error {
-	//Extract dependsOn, if present
-
-	// dependencies, err := mutils.Cast[[]string](declaration.Metadata.AdditionalProperties["dependsOn"])
-
-	// if err == nil {
-	// 	declId := declaration.Id.String()
-	// 	dependsOnMap[declId] = append(dependsOnMap[declId], dependencies...)
-	// }
-
-	// As client and server both depends on Id for determining uniqueness.
-	// It isn't a problem if declaration have the same name.
-
-	// Only make the name unique when duplicates are encountered. This allows clients to preserve and propagate the unique name they want to give to their workload
-	// uniqueName := declaration.DisplayName
-	// if countDuplicates[uniqueName] > 1 {
-	// 	//set appropriate unique service name
-	// 	uniqueName = strings.ToLower(uniqueName)
-	// 	uniqueName += "-" + utils.GetRandomAlphabetsOfDigit(5)
-	// }
-	// eleToSvc[ele.Data.ID] = uniqueName //will be used while adding depends-on
-	// pf.Services[uniqueName] = &svc
-	// 	return nil
-	// })
-
-	// if err != nil {
-	// 	return pf, ErrPatternFromCytoscape(err)
-	// }
-
-	// // add depends-on field
-	// for child, parents := range dependsOnMap {
-	// 	childSvc := eleToSvc[child]
-	// 	if childSvc != "" {
-	// 		for _, parent := range parents {
-	// 			if eleToSvc[parent] != "" {
-	// 				pf.Services[childSvc].DependsOn = append(pf.Services[childSvc].DependsOn, eleToSvc[parent])
-	// 			}
-	// 		}
-	// 	}
-	// }
 	return pf, nil
 }
 
