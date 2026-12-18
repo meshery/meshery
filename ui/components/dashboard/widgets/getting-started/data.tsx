@@ -82,7 +82,7 @@ export const stepsData = [
         actionName: ActionName.SETUP,
         // make it dynmic for cloud and the meshery ui
         primaryAction: () => {
-          window.open(`${MESHERY_CLOUD_PROD}/connect/github/new`, '_blank');
+          window.open(`${MESHERY_CLOUD_PROD}/connect/github/new`, '_blank', 'noopener,noreferrer');
         },
       },
     ],
@@ -225,6 +225,7 @@ export const stepsData = [
           window.open(
             `${MESHERY_CLOUD_PROD}/academy/learning-paths/d011fd20-a3f5-4480-883b-dfb34321d168/mastering-meshery`,
             '_blank',
+            'noopener,noreferrer',
           );
         },
       },
