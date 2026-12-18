@@ -201,7 +201,11 @@ func initConfig() {
 	utils.SetKubeConfig()
 	// Allow user to override config file with use of --config global flag
 	if cfgFile != utils.DefaultConfigPath {
-		// Use config file from the flag.
+		// Use config file from the flag. It must exist: without it every
+		// command would run with an empty config and fail misleadingly.
+		if _, err := os.Stat(cfgFile); err != nil {
+			utils.Log.Fatal(utils.ErrReadConfigFile(err))
+		}
 		viper.SetConfigFile(cfgFile)
 		// Otherwise, use the default `config.yaml` config file
 	} else {
