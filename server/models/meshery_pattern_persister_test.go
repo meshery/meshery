@@ -854,6 +854,67 @@ func TestReplaceSeededPatterns_InsertsSeededDesigns(t *testing.T) {
 	}
 }
 
+// Reseeding the catalog must keep a published design's row ID when its catalog
+// name is unchanged, so workspace mappings keyed by design_id still resolve.
+func TestReplaceSeededPatterns_PreservesCatalogDesignIDs(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	if err := db.AutoMigrate(&schemasWorkspace.WorkspacesDesignsMapping{}); err != nil {
+		t.Fatalf("migrate workspace design mappings: %v", err)
+	}
+
+	firstID := uuid.Must(uuid.NewV4())
+	if err := mpp.ReplaceSeededPatterns([]*MesheryPattern{{
+		ID:          &firstID,
+		Name:        "catalog-demo",
+		PatternFile: persisterTestDesign,
+		Visibility:  Published,
+	}}); err != nil {
+		t.Fatalf("initial seed: %v", err)
+	}
+
+	workspaceID := uuid.Must(uuid.NewV4())
+	wp := &WorkspacePersister{DB: &database.Handler{DB: db}}
+	if _, err := wp.AddDesignToWorkspace(workspaceID, firstID); err != nil {
+		t.Fatalf("assign seeded design to workspace: %v", err)
+	}
+
+	freshID := uuid.Must(uuid.NewV4())
+	if err := mpp.ReplaceSeededPatterns([]*MesheryPattern{{
+		ID:          &freshID,
+		Name:        "catalog-demo",
+		PatternFile: persisterTestDesign,
+		Visibility:  Published,
+	}}); err != nil {
+		t.Fatalf("reseed catalog: %v", err)
+	}
+
+	if n := countPatterns(t, db); n != 1 {
+		t.Fatalf("rows = %d, want 1", n)
+	}
+	var stored MesheryPattern
+	if err := db.First(&stored, "name = ?", "catalog-demo").Error; err != nil {
+		t.Fatalf("load reseeded design: %v", err)
+	}
+	if stored.ID == nil || *stored.ID != firstID {
+		t.Fatalf("reseeded design id = %v, want preserved id %s", stored.ID, firstID)
+	}
+	if *stored.ID == freshID {
+		t.Fatalf("reseeded design used fresh id %s instead of preserved id %s", freshID, firstID)
+	}
+
+	raw, err := wp.GetWorkspaceDesigns(workspaceID, "", "", "0", "10", `{"assigned":true}`, nil)
+	if err != nil {
+		t.Fatalf("list workspace designs: %v", err)
+	}
+	var page schemasWorkspace.MesheryDesignPage
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatalf("decode workspace design page %s: %v", raw, err)
+	}
+	if page.TotalCount != 1 || len(page.Designs) != 1 {
+		t.Fatalf("workspace designs after reseed = (totalCount=%d, len=%d), want (1, 1)", page.TotalCount, len(page.Designs))
+	}
+}
+
 func TestSaveMesheryPattern_DatabaseErrorIsMeshKitError(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 	id, _ := seedImportedPattern(t, db)

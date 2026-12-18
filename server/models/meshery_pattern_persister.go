@@ -552,19 +552,33 @@ func (mpp *MesheryPatternPersister) SaveMesheryPatterns(mesheryPatterns []Mesher
 // ReplaceSeededPatterns makes the published designs in the database mirror the
 // supplied set, which SeedContent derives from the on-disk catalog directory.
 //
-// Replacement rather than upsert, for two reasons: seeded designs are minted
-// with a fresh uuid.NewV4() on every pass, so re-saving them inserts duplicates
-// instead of overwriting; and deleting is what drops designs whose catalog file
-// has since been removed upstream, which an upsert would leave orphaned.
-//
-// Delete and inserts share one transaction so a failure part-way through rolls
-// back, rather than committing the delete and leaving the catalog empty.
+// Existing published designs keep their row ID when a supplied design has the
+// same name, so workspace mappings keyed by design_id keep resolving to the
+// reseeded design after a catalog reload. Replacement still drops designs whose
+// catalog file has since been removed upstream, which an upsert would leave
+// orphaned; delete and inserts share one transaction so a failure part-way
+// through rolls back, rather than committing the delete and leaving the catalog
+// empty.
 //
 // Safe to scope by visibility because a local user cannot create a published
 // design - PublishCatalogPattern returns ErrLocalProviderSupport - so published
 // rows here are always seeded, and private user-authored designs never match.
 func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPattern) error {
 	return mpp.DB.Transaction(func(tx *gorm.DB) error {
+		var existing []MesheryPattern
+		if err := tx.Where("visibility = ?", Published).Find(&existing).Error; err != nil {
+			return err
+		}
+		existingIDs := make(map[string]uuid.UUID, len(existing))
+		for _, pattern := range existing {
+			if pattern.ID == nil || *pattern.ID == uuid.Nil {
+				continue
+			}
+			if _, exists := existingIDs[pattern.Name]; !exists {
+				existingIDs[pattern.Name] = *pattern.ID
+			}
+		}
+
 		if err := tx.Where("visibility = ?", Published).
 			Delete(&MesheryPattern{}).Error; err != nil {
 			return err
@@ -574,6 +588,12 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 			DB: &database.Handler{DB: tx, Mutex: &sync.Mutex{}},
 		}
 		for _, pattern := range seeded {
+			if pattern == nil {
+				continue
+			}
+			if id, ok := existingIDs[pattern.Name]; ok {
+				pattern.ID = &id
+			}
 			if _, err := txPersister.SaveMesheryPattern(pattern); err != nil {
 				return err
 			}
