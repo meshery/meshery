@@ -493,9 +493,7 @@ func (h *Handler) VerifyAndConvertToDesign(
 		}
 
 		// This function requires a valid file extension in the filename to work.
-		// Note: Assuming MesheryPattern is already sanitized and identified, we are again going through
-		// sanitization and identification (which is a redundant step but it's a one off)
-		design, _, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log)
+		design, sourceType, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log)
 		if err != nil {
 			// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
 			// errors depending on which import-pipeline stage failed. Wrap
@@ -509,6 +507,10 @@ func (h *Handler) VerifyAndConvertToDesign(
 			return ErrEncodePattern(err)
 		}
 		mesheryPattern.PatternFile = string(bytPattern)
+		if sourceType == core.HelmChart {
+			// Saving this snapshot after discovery could undo an edit or recreate a deleted design.
+			return nil
+		}
 
 		resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
 		if err != nil {

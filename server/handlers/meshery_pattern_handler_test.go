@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,8 +14,10 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/errors"
 	_events "github.com/meshery/meshkit/models/events"
+	"github.com/meshery/schemas/models/core"
 	component "github.com/meshery/schemas/models/v1beta2/component"
 	relationship "github.com/meshery/schemas/models/v1beta2/relationship"
 	design "github.com/meshery/schemas/models/v1beta3/design"
@@ -560,6 +563,54 @@ func TestMesheryPatternUPDATERequestBody_UnmarshalResetsOnReuse(t *testing.T) {
 // MesheryPattern field type resolves without introducing import churn
 // if the test file grows additional model-backed cases later.
 var _ = models.MesheryPattern{}
+
+type legacyHelmProvider struct {
+	*mockPatternSourceProvider
+	stored *models.MesheryPattern
+}
+
+func (p *legacyHelmProvider) SaveMesheryPattern(_ string, pattern *models.MesheryPattern) ([]byte, error) {
+	p.stored = pattern
+	return json.Marshal([]*models.MesheryPattern{pattern})
+}
+
+func TestVerifyAndConvertToDesignDoesNotSaveStaleHelmChart(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	h := &Handler{registryManager: rm, log: newTestLogger(t)}
+	ctx := context.WithValue(t.Context(), models.TokenCtxKey, "test-token")
+	id := uuid.Must(uuid.NewV4())
+	source := packageHelmChart(t, map[string]string{
+		"Chart.yaml":  "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"values.yaml": "worker:\n  enabled: false\n",
+		"templates/shop.yaml": deploymentTemplate("api", "api:1") +
+			"{{ if .Values.worker.enabled }}\n" + deploymentTemplate("worker", "worker:1") + "{{ end }}\n",
+	})
+	for name, current := range map[string]*models.MesheryPattern{
+		"edited":  {ID: &id, PatternFile: "newer edit"},
+		"deleted": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			snapshot := &models.MesheryPattern{
+				ID: &id, Name: "shop.tgz",
+				Type: sql.NullString{String: string(core.HelmChart), Valid: true},
+			}
+			provider := &legacyHelmProvider{
+				mockPatternSourceProvider: &mockPatternSourceProvider{sourceContent: source},
+				stored:                    current,
+			}
+			require.NoError(t, h.VerifyAndConvertToDesign(ctx, snapshot, provider))
+			assert.True(t, provider.stored == current, "read replaced the %s design", name)
+			assert.Equal(t, source, snapshot.SourceContent)
+			var file design.PatternFile
+			require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
+			require.Len(t, file.Components, 2)
+			assert.Equal(t, "worker", file.Components[1].DisplayName)
+			require.NotNil(t, file.Components[1].Status)
+			assert.Equal(t, component.Ignored, *file.Components[1].Status)
+		})
+	}
+}
 
 // TestConvertFileToDesign_UnsupportedExtensionWrappedAsErrConvertToDesign
 // guards the contract that VerifyAndConvertToDesign promotes raw
