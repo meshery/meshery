@@ -520,6 +520,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 			if stopFunc != nil {
 				stopFunc()
 			}
+			mch.recordPendingRetiredEmbeddedRunLocked(runDone)
 			return
 		}
 		token, _ := ctx.Value(TokenCtxKey).(string)
@@ -530,6 +531,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 			// reconnects forever otherwise, and every later connect cycle used to
 			// leak another one.
 			msDataHandler.Stop()
+			mch.recordPendingRetiredEmbeddedRunLocked(runDone)
 			mch.log.Warn(err)
 			mch.log.Info(fmt.Sprintf("Unable to connect MeshSync for Kubernetes context (%s) due to: %s", ctxID, err.Error()))
 			mch.emitErrorEvent("Unable to connect MeshSync", err, map[string]any{
@@ -910,15 +912,25 @@ func (mch *MesheryControllersHelper) shouldRetireMeshsyncDataHandlerLocked(k8sco
 	return false
 }
 
-func (mch *MesheryControllersHelper) embeddedRunExitedLocked() bool {
-	if mch.embeddedRunDone == nil {
+func embeddedRunChanExited(done <-chan struct{}) bool {
+	if done == nil {
 		return true
 	}
 	select {
-	case <-mch.embeddedRunDone:
+	case <-done:
 		return true
 	default:
 		return false
+	}
+}
+
+func (mch *MesheryControllersHelper) embeddedRunExitedLocked() bool {
+	return embeddedRunChanExited(mch.embeddedRunDone)
+}
+
+func (mch *MesheryControllersHelper) recordPendingRetiredEmbeddedRunLocked(done <-chan struct{}) {
+	if !embeddedRunChanExited(done) {
+		mch.pendingRetiredEmbeddedRunDone = done
 	}
 }
 
@@ -1060,6 +1072,7 @@ func (mch *MesheryControllersHelper) removeMeshSyncDataHandlerLocked(contextID s
 	if mch.ctxMeshsyncDataHandler != nil {
 		mch.log.Infof("MesheryControllersHelper::RemoveMeshSyncDataHandler for contextID = %s", contextID)
 		mch.ctxMeshsyncDataHandler.Stop()
+		mch.recordPendingRetiredEmbeddedRunLocked(mch.embeddedRunDone)
 		mch.ctxMeshsyncDataHandler = nil
 		mch.ctxMeshsyncDataHandlerMode = ""
 		mch.ctxMeshsyncDataHandlerEpoch = 0
