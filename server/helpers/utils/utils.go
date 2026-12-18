@@ -154,6 +154,11 @@ var UISVGPaths = make([]string, 1)
 func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename string) (svgColorPath, svgWhitePath, svgCompletePath string) {
 
 	filename = strings.ToLower(filename)
+	// dirname (model name) and filename (component kind) come from the
+	// registration request; refuse anything that could leave the SVG directory.
+	if !isSinglePathComponent(dirname) || !isSinglePathComponent(filename) {
+		return
+	}
 	successCreatingDirectory := false
 	defer func() {
 		if successCreatingDirectory {
@@ -421,57 +426,18 @@ func ConvertToJSONCompatible(data interface{}) interface{} {
 	}
 	return data
 }
-func ReplaceSVGData(model *model.ModelDefinition) error {
-	// Function to read SVG data from file
-	readSVGData := func(path string) (string, error) {
-		path = "../../" + path
-		svgData, err := os.ReadFile(path)
-		if err != nil {
-			return "", err
-		}
-		return string(svgData), nil
-	}
 
-	// Replace SVG paths with actual data in metadata
-	metadata := model.Metadata
-	if metadata.SvgColor != "" {
-		svgData, err := readSVGData(metadata.SvgColor)
-		if err == nil {
-			metadata.SvgColor = svgData
-		} else {
-			return err
-		}
-	}
-	if metadata.SvgWhite != "" {
-		svgData, err := readSVGData(metadata.SvgWhite)
-		if err == nil {
-			metadata.SvgWhite = svgData
-		} else {
-			return err
-		}
-	}
+// ReplaceSVGData replaces SVG path references in a model and its components
+// with the referenced SVG content. Paths are read only from the registry SVG
+// directory, never from an arbitrary caller-supplied location (CWE-22).
+func ReplaceSVGData(model *model.ModelDefinition) error {
 	components, ok := model.Components.([]component.ComponentDefinition)
 	if !ok {
 		return fmt.Errorf("invalid type for Components field")
 	}
-	// Replace SVG paths with actual data in components
+	ReplaceModelSVGData(model)
 	for i := range components {
-		compStyle := components[i].Styles
-		if compStyle != nil {
-			svgColor, err := readSVGData(compStyle.SvgColor)
-			if err == nil {
-				compStyle.SvgColor = svgColor
-			} else {
-				return err
-			}
-			svgWhite, err := readSVGData(compStyle.SvgWhite)
-			if err == nil {
-				compStyle.SvgWhite = svgWhite
-			} else {
-				return err
-			}
-		}
-		components[i].Styles = compStyle
+		ReplaceComponentSVGData(&components[i])
 	}
 	model.Components = components
 	return nil

@@ -807,6 +807,16 @@ func (h *Handler) RegisterMeshmodelComponents(rw http.ResponseWriter, r *http.Re
 			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 			return
 		}
+		// SVG fields are dereferenced as filesystem paths when the model is
+		// exported. Accept only inline SVG markup or a path inside the
+		// registry SVG directory, so a hostile path planted here cannot be
+		// used to read arbitrary server files (CWE-22).
+		if !hasSafeSVGReferences(&c) {
+			err := fmt.Errorf("invalid SVG: svgColor, svgWhite and svgComplete must contain inline SVG markup")
+			h.log.Error(ErrRequestBody(err))
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+			return
+		}
 		utils.WriteSVGsOnFileSystem(&c)
 		isRegistranError, isModelError, err = h.registryManager.RegisterEntity(cc.Connection, &c)
 		helpers.HandleError(registry.RegistrantHostToV1beta1(cc.Connection), &c, err, isModelError, isRegistranError)
@@ -1358,6 +1368,27 @@ func isSafePathComponent(s string) bool {
 	return s != "." && s != ".." && filepath.Base(s) == s
 }
 
+// hasSafeSVGReferences reports whether every SVG field of a component
+// definition, and of its embedded model, is safe to persist in the registry.
+func hasSafeSVGReferences(c *component.ComponentDefinition) bool {
+	var values []string
+	if c.Styles != nil {
+		values = append(values, c.Styles.SvgColor, c.Styles.SvgWhite, c.Styles.SvgComplete)
+	}
+	if c.Model != nil && c.Model.Metadata != nil {
+		values = append(values, c.Model.Metadata.SvgColor, c.Model.Metadata.SvgWhite)
+		if c.Model.Metadata.SvgComplete != nil {
+			values = append(values, *c.Model.Metadata.SvgComplete)
+		}
+	}
+	for _, v := range values {
+		if !utils.IsSafeSVGReference(v) {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	modelId := r.URL.Query().Get("id")
 	name := r.URL.Query().Get("name")
@@ -1430,10 +1461,11 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	//This is for relative path as we are inside meshery/server/cmd/main.go
 	//File is stored in Ui folder so we need to move 2 directories back
 	//We do this because we use this in mesheryctl as well
-	err = model.ReplaceSVGData("../../")
-	if err != nil {
-		h.log.Error(err)
-	}
+	// Inline stored SVG path references. Only files inside the registry SVG
+	// directory are read: the stored values are caller-supplied at
+	// registration, so they must never reach an unconstrained os.ReadFile
+	// (CWE-22).
+	utils.ReplaceModelSVGData(model)
 	// The model name is interpolated into filesystem paths below. Reject anything
 	// that is not a single path component so a hostile name cannot escape the
 	// per-request temp directory (CWE-22).
@@ -1524,7 +1556,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	relationshipsDir := filepath.Join(versionDir, "relationships")
 
 	for _, comp := range components {
-		_ = comp.ReplaceSVGData("../../")
+		utils.ReplaceComponentSVGData(&comp)
 		comp.Model = patternutils.ModelV1beta1ToV1beta2(model)
 		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
 		if err != nil {
