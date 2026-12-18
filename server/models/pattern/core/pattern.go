@@ -15,6 +15,7 @@ import (
 	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
 	mutils "github.com/meshery/meshkit/utils"
 	"github.com/meshery/meshkit/utils/manifests"
+	schemacore "github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1beta1/capability"
 	"github.com/meshery/schemas/models/v1beta2/component"
 	schemav1beta3 "github.com/meshery/schemas/models/v1beta3"
@@ -315,12 +316,22 @@ func processCytoElementsWithPattern(eles []cytoscapejs.Element, callback func(sv
 			Configuration: map[string]interface{}{},
 		}
 
-		// Add position
-		declaration.Styles.Position.X = elem.Position.X
-		declaration.Styles.Position.Y = elem.Position.Y
-
 		if err := json.Unmarshal(declarationByt, &declaration); err != nil {
 			return fmt.Errorf("failed to create component declaration from the metadata in the scratch")
+		}
+
+		// Add position only when the element carries one; Styles may be nil
+		if elem.Position != nil {
+			if declaration.Styles == nil {
+				declaration.Styles = &schemacore.ComponentStyles{}
+			}
+			posBytes, err := json.Marshal(map[string]float64{"x": elem.Position.X, "y": elem.Position.Y})
+			if err != nil {
+				return fmt.Errorf("failed to serialize element position")
+			}
+			if err := json.Unmarshal(posBytes, &declaration.Styles.Position); err != nil {
+				return fmt.Errorf("failed to set component position")
+			}
 		}
 		if declaration.DisplayName == "" {
 			return fmt.Errorf("cannot save design with empty name")
