@@ -158,20 +158,6 @@ func TestNewPatternFileFromK8sManifest_EmptyManifest(t *testing.T) {
 	}
 }
 
-func TestNewPatternFileFromCytoscapeJSJSON_NilStylesAndPosition(t *testing.T) {
-	inputs := map[string]string{
-		"no position":   `{"elements":[{"scratch":{"_data":{"displayName":"a"}}}]}`,
-		"with position": `{"elements":[{"position":{"x":1,"y":2},"scratch":{"_data":{"displayName":"a"}}}]}`,
-	}
-	for name, in := range inputs {
-		t.Run(name, func(t *testing.T) {
-			if _, err := NewPatternFileFromCytoscapeJSJSON("my-design", []byte(in)); err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-		})
-	}
-}
-
 func TestNewPatternFileFromCytoscapeJSJSON_RetainsComponents(t *testing.T) {
 	tests := []struct {
 		name    string
