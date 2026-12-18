@@ -111,21 +111,27 @@ func Initial() machines.State {
 }
 
 type MachineCtx struct {
-	K8sContext          models.K8sContext
-	MesheryCtrlsHelper  *models.MesheryControllersHelper
-	K8sCompRegHelper    *models.ComponentsRegistrationHelper
-	EventBroadcaster    *models.Broadcast
-	clientset           *kubernetes.Client
-	log                 logger.Handler
-	OperatorTracker     *models.OperatorTracker
-	K8scontextChannel   *models.K8scontextChan
-	RegistryManager     *meshmodel.RegistryManager
-	setupLock           sync.Mutex
-	controllerLock      sync.Mutex
-	lifecycleLock       sync.Mutex
-	setupInProgress     bool
-	retryPending        bool
-	disconnected        bool
+	K8sContext         models.K8sContext
+	MesheryCtrlsHelper *models.MesheryControllersHelper
+	K8sCompRegHelper   *models.ComponentsRegistrationHelper
+	EventBroadcaster   *models.Broadcast
+	clientset          *kubernetes.Client
+	log                logger.Handler
+	OperatorTracker    *models.OperatorTracker
+	K8scontextChannel  *models.K8scontextChan
+	RegistryManager    *meshmodel.RegistryManager
+	setupLock          sync.Mutex
+	// controllerLock serializes connect attach and async detach work without
+	// holding setupLock across I/O. Lock order: controllerLock -> setupLock,
+	// and controllerLock -> MesheryControllersHelper.lifecycleMu.
+	controllerLock  sync.Mutex
+	lifecycleLock   sync.Mutex
+	setupInProgress bool
+	retryPending    bool
+	disconnected    bool
+	// lifecycleEpoch increments when a new lifecycle context begins after
+	// disconnect/init so a queued detachFromClusterAsyncForEpoch skips teardown
+	// if a newer connected epoch has already started.
 	lifecycleEpoch      uint64
 	lifecycleCtx        context.Context
 	lifecycleCancel     context.CancelFunc

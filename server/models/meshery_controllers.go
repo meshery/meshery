@@ -1648,6 +1648,9 @@ func (mch *MesheryControllersHelper) attachLocked(
 		AddMeshsyncDataHandlers(ctx, k8sctx, userID, mesheryInstanceID, provider)
 }
 
+// AttachCluster applies cfg, sets the deployment mode, attaches controller
+// handlers, deploys any undeployed operator, and starts MeshSync data handlers
+// atomically under lifecycleMu.
 func (mch *MesheryControllersHelper) AttachCluster(
 	ctx context.Context,
 	ot *OperatorTracker,
@@ -1662,6 +1665,10 @@ func (mch *MesheryControllersHelper) AttachCluster(
 	mch.attachLocked(ctx, ot, k8sctx, cfg, true, mode, userID, mesheryInstanceID, provider)
 }
 
+// ReconcileDeploymentMode atomically detaches the previous controller and
+// MeshSync handlers and re-attaches them for mode under lifecycleMu so a
+// concurrent disconnect or connect cannot interleave between teardown and
+// re-attach.
 func (mch *MesheryControllersHelper) ReconcileDeploymentMode(
 	ctx context.Context,
 	ot *OperatorTracker,
@@ -1677,6 +1684,8 @@ func (mch *MesheryControllersHelper) ReconcileDeploymentMode(
 	mch.attachLocked(ctx, ot, k8sctx, cfg, cfg != nil, mode, userID, mesheryInstanceID, provider)
 }
 
+// RestartMeshSyncDataHandlers updates the resolved controllers config and
+// restarts the MeshSync data handler atomically under lifecycleMu.
 func (mch *MesheryControllersHelper) RestartMeshSyncDataHandlers(
 	ctx context.Context,
 	k8sctx K8sContext,
@@ -1691,8 +1700,8 @@ func (mch *MesheryControllersHelper) RestartMeshSyncDataHandlers(
 	mch.AddMeshsyncDataHandlers(ctx, k8sctx, userID, mesheryInstanceID, provider)
 }
 
-// DetachFromCluster is the teardown every implicit connection transition runs -
-// disconnect, delete, and the first half of a MeshSync deployment-mode switch.
+// DetachFromCluster is the teardown run by disconnect and delete (and shared
+// via detachFromClusterLocked with ReconcileDeploymentMode) under lifecycleMu.
 // It releases the connection's claim on the cluster's operator, drops the
 // controller handlers, and stops the MeshSync data handler (and with it the
 // managed broker port-forward). Nothing is removed from the cluster.
