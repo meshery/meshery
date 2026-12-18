@@ -207,6 +207,7 @@ func seedTestComponentOfKind(t *testing.T, rm *registry.RegistryManager, kind, a
 	shape := core.Shape("round-rectangle")
 	comp := v1beta3comp.ComponentDefinition{
 		DisplayName:   kind,
+		Metadata:      v1beta3comp.ComponentDefinition_Metadata{IsNamespaced: true},
 		SchemaVersion: "core.meshery.io/v1beta1",
 		Status:        &enabled,
 		Component: v1beta3comp.Component{

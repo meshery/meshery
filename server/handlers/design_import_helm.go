@@ -43,8 +43,18 @@ type helmResourceID struct {
 	} `yaml:"metadata"`
 }
 
+// Use the converted identity, including the namespace Kubernetes will use.
+func helmComponentKey(c *component.ComponentDefinition) string {
+	metadata, _ := c.Configuration["metadata"].(map[string]any)
+	namespace, _ := metadata["namespace"].(string)
+	if namespace == "" && c.Metadata.IsNamespaced {
+		namespace = "default"
+	}
+	return strings.Join([]string{c.Component.Version, c.Component.Kind, namespace, c.DisplayName}, "\x00")
+}
+
 // Mark optional resources ignored so that export and deploy leave them out.
-func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest string, reg *registry.RegistryManager) ([]*component.ComponentDefinition, error) {
+func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest string, reg *registry.RegistryManager, active []*component.ComponentDefinition) ([]*component.ComponentDefinition, error) {
 	disabled, err := disabledHelmResources(ctx, ch, manifest, disabledHelmSearchLimit)
 	if err != nil || disabled == "" {
 		return nil, err
@@ -54,12 +64,24 @@ func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest strin
 	if err != nil {
 		return nil, err
 	}
+	// The chart can spell the same namespace explicitly or leave it out.
+	seen := make(map[string]bool, len(active)+len(design.Components))
+	for _, comp := range active {
+		seen[helmComponentKey(comp)] = true
+	}
+	optional := design.Components[:0]
 	for _, comp := range design.Components {
+		key := helmComponentKey(comp)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		status := component.Ignored
 		comp.Status = &status
+		optional = append(optional, comp)
 	}
 
-	return design.Components, nil
+	return optional, nil
 }
 
 // Try each setting on its own. A switch that replaces or reconfigures an
@@ -206,6 +228,11 @@ func searchHelmResources(ctx context.Context, manifest string, settings iter.Seq
 				if _, active := enabled[id]; active || found[id] || id.Kind == "Secret" || id.Kind == "List" {
 					continue
 				}
+				// A generated value in the default render may also be used
+				// here, for example as a ConfigMap key. Never mix the two.
+				if varies && comparison[id] != docs[id] {
+					return "", errHelmRenderVaries
+				}
 				found[id] = true
 				// Keep just this document, not the entire rendered chart.
 				disabled = append(disabled, strings.Clone(docs[id]))
@@ -306,6 +333,7 @@ var errHelmAliasLimit = errors.New("alias expansion limit exceeded in Helm List"
 func splitHelmManifest(ctx context.Context, manifest string, parsed map[string]helmResourceID, budget *helmAliasBudget) (map[helmResourceID]string, []helmResourceID, error) {
 	docs := map[helmResourceID]string{}
 	var order []helmResourceID
+	var itemErr error
 	add := func(id helmResourceID, doc string) {
 		if _, ok := docs[id]; !ok {
 			order = append(order, id)
@@ -319,7 +347,7 @@ func splitHelmManifest(ctx context.Context, manifest string, parsed map[string]h
 		}
 		raw, err := reader.Read()
 		if errors.Is(err, io.EOF) {
-			return docs, order, nil
+			return docs, order, itemErr
 		}
 		if err != nil {
 			return nil, nil, err
@@ -356,20 +384,21 @@ func splitHelmManifest(ctx context.Context, manifest string, parsed map[string]h
 		if items.Kind != yaml.SequenceNode {
 			continue
 		}
-		for _, item := range items.Content {
+		for i, item := range items.Content {
 			// Expand before Decode so that it cannot follow aliases outside
-			// the shared budget. Invalid entries still don't affect their peers.
+			// the shared budget. Discovery needs every item or none of them.
 			standalone, err := budget.withoutAliases(ctx, item, shared)
 			if err != nil {
 				return nil, nil, err
 			}
 			var id helmResourceID
 			if standalone == nil || standalone.Decode(new(any)) != nil || standalone.Decode(&id) != nil || id.Kind == "" {
+				itemErr = fmt.Errorf("cannot read item %d in Helm List", i+1)
 				continue
 			}
 			text, err := yaml.Marshal(standalone)
 			if err != nil {
-				continue
+				return nil, nil, err
 			}
 			add(id, strings.TrimSpace(string(text)))
 		}
@@ -499,15 +528,13 @@ func visitHelmDependencies(ch *chart.Chart, prefix string, visit func(string, *c
 	}
 }
 
-// A setting inside a disabled block cannot take effect on its own.
+// Templates can check a nested flag independently of its parent.
 func enableEachDisabled(values map[string]any) iter.Seq[map[string]any] {
 	return func(yield func(map[string]any) bool) {
-		if values["disabled"] == true {
-			yield(map[string]any{"disabled": false})
+		if values["disabled"] == true && !yield(map[string]any{"disabled": false}) {
 			return
 		}
-		if values["enabled"] == false {
-			yield(map[string]any{"enabled": true})
+		if values["enabled"] == false && !yield(map[string]any{"enabled": true}) {
 			return
 		}
 

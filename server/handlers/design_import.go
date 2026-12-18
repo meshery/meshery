@@ -266,7 +266,7 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 	}
 	if isChart && mode == helmDiscoverDisabled && (err == nil || empty) {
 		now = time.Now()
-		disabled, discoveryErr := disabledHelmComponents(ctx, ch, manifest, registry)
+		disabled, discoveryErr := disabledHelmComponents(ctx, ch, manifest, registry, design.Components)
 		trackTime(logger, now, "FindDisabledHelmResources")
 		if err := context.Cause(ctx); err != nil {
 			return emptyDesign, "", err
