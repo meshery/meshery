@@ -1977,8 +1977,8 @@ func (l *DefaultLocalProvider) GetUserCredentials(_ *http.Request, userID string
 		return nil, result.Error
 	}
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		result = result.Where("(lower(name) like ?)", like)
+		like := containsLikePattern(search)
+		result = result.Where(`(lower(name) like ? escape '\')`, like)
 	}
 
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
@@ -2492,7 +2492,7 @@ func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.Even
 	}
 
 	if eventsFilter.Search != "" {
-		finder = finder.Where("description LIKE ?", "%"+eventsFilter.Search+"%")
+		finder = finder.Where(`description LIKE ? ESCAPE '\'`, LiteralContainsPattern(eventsFilter.Search))
 	}
 
 	if eventsFilter.Status != "" {

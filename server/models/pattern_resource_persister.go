@@ -1,8 +1,6 @@
 package models
 
 import (
-	"strings"
-
 	"errors"
 	"gorm.io/gorm"
 
@@ -101,8 +99,8 @@ func (prp *PatternResourcePersister) GetPatternResources(search, order, name, na
 	query := prp.DB.Order(order).Where("deleted = false")
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("(lower(pattern_resources.name) like ?)", like)
+		like := containsLikePattern(search)
+		query = query.Where(`(lower(pattern_resources.name) like ? escape '\')`, like)
 	}
 	if name != "" {
 		query = query.Where("name = ?", name)
