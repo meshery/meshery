@@ -92,10 +92,16 @@ as well. Deleting shop will take the worker down with it.
 **I've imported the chart and there's no worker. Will it show up if I open
 the design again?**
 
-No. Look for `metadata.helmDiscoveryIncomplete` in the design. If it's set
-to `true`, Meshery got as far as importing the default resources. You can
-import the same chart multiple times. Give the new design a different name
-so you can tell it apart from the one you've been editing.
+No. Look for `metadata.helmDiscoveryIncomplete` in the design.
+Did you get `true` there? See how far you get with `helm template`
+and the same settings in the values file. Say you can turn on
+the worker but as soon as you turn on debugging Helm wants to
+know where to put the log. You'd get the flag in that case, even
+if you got the worker too.
+
+You can import the same chart more than once. Give the new design
+a different name so you can tell it apart from the one you've
+been editing.
 
 | Search limit per chart import | Maximum |
 | --- | --- |
@@ -120,6 +126,16 @@ If you didn't have it to start with and the two copies disagree,
 you get the defaults and `metadata.helmDiscoveryIncomplete` will be set
 to `true`. If both workers get the same ConfigMap, you'll see both
 workers and just the one ConfigMap in the design.
+
+**What if I already had the ConfigMap and I got the flag anyway?**
+
+Look for the name of the ConfigMap under `metadata` in the
+output of `helm template`. Say you started with one copy of
+`settings`. Does turning on the worker give you a second one?
+Have a look at the namespace on each. If one says `default` and
+the other leaves it out you've got two copies in the same
+namespace. If they disagree, Meshery keeps the defaults and
+sets `metadata.helmDiscoveryIncomplete` to `true`.
 
 **I can't find `helmDiscoveryIncomplete` either. What am I missing?**
 
