@@ -295,10 +295,56 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 			want:     apiOnly,
 		},
 		{
-			name:     "setting nested in a disabled block",
+			name:     "independent setting nested in a disabled block",
 			values:   workerOff + "  metrics:\n    enabled: false\n",
 			template: api + workerIfEnabled + "{{- if .Values.worker.metrics.enabled }}\n" + deploymentTemplate("metrics", "metrics:1") + "{{- end }}\n",
+			want:     map[string]component.ComponentDefinitionStatus{"api": component.Enabled, "worker": component.Ignored, "metrics": component.Ignored},
+		},
+		{
+			name:     "both settings are required",
+			values:   workerOff + "  metrics:\n    enabled: false\n",
+			template: api + workerIfEnabled + "{{- if and .Values.worker.enabled .Values.worker.metrics.enabled }}\n" + deploymentTemplate("metrics", "metrics:1") + "{{- end }}\n",
 			want:     both,
+		},
+		{
+			name:     "two flags in the same block",
+			values:   workerOff + "  disabled: true\n",
+			template: api + workerIfEnabled,
+			want:     both,
+		},
+		{
+			name:     "an unreadable optional List item",
+			values:   workerOff,
+			template: api + "{{ if .Values.worker.enabled }}\n" + worker + listTemplate("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: one, name: two}\n") + "{{ end }}\n",
+			want:     apiOnly, wantIncomplete: true,
+		},
+		{
+			name:   "a generated ConfigMap key shared with the worker",
+			values: workerOff,
+			template: `{{- define "shop.key" -}}{{ randAlphaNum 20 }}{{- end -}}
+{{- $key := include "shop.key" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: keys}
+data: {"{{ $key }}": "on"}
+{{ if .Values.worker.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker}
+spec:
+  template:
+    spec:
+      containers:
+      - name: worker
+        image: worker:1
+        env:
+        - name: MODE
+          valueFrom:
+            configMapKeyRef: {name: keys, key: "{{ $key }}"}
+{{ end }}
+`,
+			want: map[string]component.ComponentDefinitionStatus{"keys": component.Enabled}, wantIncomplete: true,
 		},
 		{
 			name:     "two settings enable the same resource",
@@ -332,6 +378,8 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 				case "config":
 					assert.Contains(t, fmt.Sprint(comp.Configuration["data"]), "a: 1\n---\n")
 					assert.Contains(t, fmt.Sprint(comp.Configuration["data"]), "b: 2")
+				case "keys":
+					assert.NotEmpty(t, comp.Configuration["data"])
 				case "api-token":
 					assert.NotEmpty(t, comp.Configuration["stringData"])
 				default:
@@ -349,6 +397,29 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 	}
 }
 
+func TestHelmOptionalNamespaces(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "ConfigMap", "v1")
+	config := func(namespace string) string {
+		return "---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: worker" + namespace + "}\n"
+	}
+	file := FileToImport{FileName: "shop.tgz", Data: packageHelmChart(t, map[string]string{
+		"Chart.yaml":            "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"values.yaml":           "worker: {enabled: false}\n",
+		"templates/config.yaml": config("") + "{{ if .Values.worker.enabled }}\n" + config(", namespace: default") + config(", namespace: shop") + "{{ end }}\n",
+	})}
+	design, _, err := ConvertFileToDesign(file, rm, newTestLogger(t))
+	require.NoError(t, err)
+	require.Len(t, design.Components, 2)
+	require.NotNil(t, design.Components[0].Status)
+	require.NotNil(t, design.Components[1].Status)
+	assert.Equal(t, component.Enabled, *design.Components[0].Status)
+	assert.Equal(t, component.Ignored, *design.Components[1].Status)
+	metadata, ok := design.Components[1].Configuration["metadata"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "shop", metadata["namespace"])
+}
+
 func TestSplitHelmManifestListAliases(t *testing.T) {
 	manifest := `apiVersion: v1
 kind: List
@@ -363,7 +434,7 @@ items:
   - {apiVersion: v1, kind: List, metadata: {name: nested}, items: [{apiVersion: v1, kind: Secret, metadata: *labels}]}
 `
 	docs, order, err := splitHelmManifest(t.Context(), manifest, nil, &helmAliasBudget{nodes: 100, bytes: 1024})
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "item")
 
 	var names []string
 	for _, id := range order {
@@ -462,7 +533,7 @@ func TestSplitHelmManifestAliasedItems(t *testing.T) {
 
 	budget := &helmAliasBudget{nodes: 100, bytes: 1024}
 	docs, order, err := splitHelmManifest(t.Context(), list("*items"), nil, budget)
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "item 2")
 	assert.Equal(t, inline, docs)
 	require.Len(t, order, 1)
 	assert.Equal(t, "api", order[0].Metadata.Name)
