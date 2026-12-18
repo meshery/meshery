@@ -22,9 +22,9 @@ Stage explicit paths rather than `git add -A`, and run `git checkout -- ui/tscon
 
 ## `next build` exports every page, then exits 1 with `SecurityFatalError`
 
-A production build of `ui/` or `provider-ui/` that compiles and exports all its pages, then ends in `SecurityFatalError: Your version of Next.js is affected by a known security vulnerability`, has not failed on the code. Next.js looks up its own version in the npm advisory database after the build, and stops the command when it detects that a coding agent is running it. A person's terminal shows an upgrade prompt instead, and CI is not stopped, so the same commit can be green there.
+A production build of `ui/` or `provider-ui/` that compiles and exports all its pages, then ends in `SecurityFatalError: Your version of Next.js is affected by a known security vulnerability`, has not failed on the code. After the build, Next.js checks its own version against published security advisories, and the installed release is affected. Whether that check ends the command depends on where the build runs, so the same commit can pass in CI.
 
-Running the same build again within five minutes passes, because Next.js shows the stop once per retry window. That is not a fix. Upgrade `next` in both `ui/` and `provider-ui/` to a release that `npm audit` no longer lists.
+Running the same build again may pass. That is not a fix. Upgrade `next` in both `ui/` and `provider-ui/` to a release that `npm audit` no longer lists.
 
 Regenerate the two lock files with npm 11, such as `npx npm@11 install next@<version>`. npm 10 silently drops the `libc` fields from every platform-specific package.
 
