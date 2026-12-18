@@ -489,7 +489,14 @@ func (h *Handler) VerifyAndConvertToDesign(
 
 		fileToImport := FileToImport{
 			Data:     sourceContent,
-			FileName: mesheryPattern.Name, // Use pattern name as filename, make sure extension is there
+			FileName: mesheryPattern.Name,
+		}
+
+		// A design's display name can lack the extension of the original chart.
+		inferChart := mesheryPattern.Type.String == string(core.HelmChart) &&
+			filepath.Ext(mesheryPattern.Name) == "" && detectFileType(sourceContent) == ".tar.gz"
+		if inferChart {
+			fileToImport.FileName += ".tgz"
 		}
 
 		// Opening or downloading a legacy chart shouldn't wait for an import's optional renders.
@@ -500,6 +507,20 @@ func (h *Handler) VerifyAndConvertToDesign(
 			// so the caller's JSON error envelope always carries MeshKit
 			// metadata, regardless of which stage surfaced the failure.
 			return ErrConvertToDesign(err)
+		}
+
+		if inferChart && sourceType != core.HelmChart {
+			return ErrConvertToDesign(fmt.Errorf("expected a Helm chart for %q", mesheryPattern.Name))
+		}
+		if sourceType == core.HelmChart && mesheryPattern.ID != nil {
+			// A read-only snapshot should give the same resource the same ID
+			// on the next read. Keep duplicate declarations distinct.
+			seen := make(map[string]int, len(design.Components))
+			for _, comp := range design.Components {
+				key := helmComponentKey(comp)
+				comp.ID = uuid.NewV5(*mesheryPattern.ID, fmt.Sprintf("%s#%d", key, seen[key]))
+				seen[key]++
+			}
 		}
 
 		bytPattern, err := encoding.Marshal(design)

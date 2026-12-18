@@ -617,6 +617,56 @@ func TestVerifyAndConvertToDesignDoesNotSaveStaleHelmChart(t *testing.T) {
 	}
 }
 
+func TestVerifyAndConvertToDesignKeepsHelmComponentIDsAcrossReads(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	h := &Handler{registryManager: rm, log: newTestLogger(t)}
+	ctx := context.WithValue(t.Context(), models.TokenCtxKey, "test-token")
+	source := packageHelmChart(t, map[string]string{
+		"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"templates/shop.yaml": deploymentTemplate("api", "api:1") + deploymentTemplate("api", "api:2") +
+			deploymentTemplate("web", "web:1") +
+			"---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: api, namespace: other}\n",
+	})
+
+	read := func(id uuid.UUID, name string) []uuid.UUID {
+		snapshot := &models.MesheryPattern{
+			ID: &id, Name: name,
+			Type: sql.NullString{String: string(core.HelmChart), Valid: true},
+		}
+		provider := &legacyHelmProvider{mockPatternSourceProvider: &mockPatternSourceProvider{sourceContent: source}}
+		require.NoError(t, h.VerifyAndConvertToDesign(ctx, snapshot, provider))
+		assert.Nil(t, provider.stored, "a read saved the design")
+		var file design.PatternFile
+		require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
+		ids := make([]uuid.UUID, 0, len(file.Components))
+		for _, c := range file.Components {
+			ids = append(ids, c.ID)
+		}
+		return ids
+	}
+
+	id := uuid.Must(uuid.NewV4())
+	first := read(id, "shop.tgz")
+	require.Len(t, first, 4)
+	unique := map[uuid.UUID]struct{}{}
+	for _, cid := range first {
+		unique[cid] = struct{}{}
+	}
+	assert.Len(t, unique, 4, "resources share a component ID")
+	assert.Equal(t, first, read(id, "shop.tgz"))
+	assert.Equal(t, first, read(id, "shop"))
+	for _, cid := range read(uuid.Must(uuid.NewV4()), "shop.tgz") {
+		assert.NotContains(t, first, cid, "another design reused a component ID")
+	}
+
+	imported, _, err := ConvertFileToDesign(FileToImport{FileName: "shop.tgz", Data: source}, rm, h.log)
+	require.NoError(t, err)
+	again, _, err := ConvertFileToDesign(FileToImport{FileName: "shop.tgz", Data: source}, rm, h.log)
+	require.NoError(t, err)
+	assert.NotEqual(t, imported.Components[0].ID, again.Components[0].ID, "an import reused a component ID")
+}
+
 // TestConvertFileToDesign_UnsupportedExtensionWrappedAsErrConvertToDesign
 // guards the contract that VerifyAndConvertToDesign promotes raw
 // ConvertFileToDesign failures into MeshKit-wrapped errors. Without a
