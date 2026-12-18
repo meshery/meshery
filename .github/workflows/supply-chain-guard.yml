@@ -12,8 +12,9 @@ run-name: "PR #${{ github.event.pull_request.number }} supply-chain guard (run $
 # Runs on pull_request, so a fork's run gets a read-only token and no
 # secrets. The guard script and its tests are taken from the base branch,
 # not from the pull request, so a pull request cannot weaken the script that
-# checks it. Nothing from the pull request is executed or installed: the
-# guard reads git objects only.
+# checks it. The one exception is the pull request that first adds the guard,
+# when the base branch has no copy yet. Nothing else from the pull request
+# is executed or installed: the guard reads git objects only.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -33,7 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Check out guard from base branch
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: guard
@@ -43,19 +44,29 @@ jobs:
             .github/scripts/supply_chain_guard_test.py
           sparse-checkout-cone-mode: false
 
-      - name: Run guard unit tests
-        working-directory: guard/.github/scripts
-        run: python3 -m unittest supply_chain_guard_test.py -v
-
       # The merge commit is what would land on master. Its first parent is
       # the base tip, so HEAD^1..HEAD is exactly the change being merged.
       - name: Check out pull request merge commit
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           path: pr
           fetch-depth: 2
           persist-credentials: false
 
+      # Bootstrap: until the guard is on the base branch, use the pull
+      # request's copy. Once it is on the base branch this never triggers.
+      - name: Select guard source
+        run: |
+          if [ -f guard/.github/scripts/supply_chain_guard.py ]; then
+            echo "GUARD_DIR=$GITHUB_WORKSPACE/guard/.github/scripts" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=Supply-chain guard::The base branch has no guard yet, so this run uses the pull request's copy."
+            echo "GUARD_DIR=$GITHUB_WORKSPACE/pr/.github/scripts" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run guard unit tests
+        run: cd "$GUARD_DIR" && python3 -m unittest supply_chain_guard_test.py -v
+
       - name: Scan the change
         working-directory: pr
-        run: python3 "$GITHUB_WORKSPACE/guard/.github/scripts/supply_chain_guard.py" HEAD^1 HEAD
+        run: python3 "$GUARD_DIR/supply_chain_guard.py" HEAD^1 HEAD
