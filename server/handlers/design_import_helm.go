@@ -318,13 +318,17 @@ func splitHelmManifest(ctx context.Context, manifest string, parsed map[string]h
 			continue
 		}
 		// The import adds each item of a List as its own resource.
-		if res.Items.Kind != yaml.SequenceNode {
+		items, shared := &res.Items, false
+		if items.Kind == yaml.AliasNode && items.Alias != nil {
+			items, shared = items.Alias, true
+		}
+		if items.Kind != yaml.SequenceNode {
 			continue
 		}
-		for _, item := range res.Items.Content {
+		for _, item := range items.Content {
 			// Expand before Decode so that it cannot follow aliases outside
 			// the shared budget. Invalid entries still don't affect their peers.
-			standalone, err := budget.withoutAliases(ctx, item)
+			standalone, err := budget.withoutAliases(ctx, item, shared)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -343,7 +347,7 @@ func splitHelmManifest(ctx context.Context, manifest string, parsed map[string]h
 
 // An item can refer to anchors in other List entries. Copy the nodes to
 // preserve their tags and quoting. Skip the entire item on a circular alias.
-func (budget *helmAliasBudget) withoutAliases(ctx context.Context, item *yaml.Node) (*yaml.Node, error) {
+func (budget *helmAliasBudget) withoutAliases(ctx context.Context, item *yaml.Node, shared bool) (*yaml.Node, error) {
 	var err error
 	path := make(map[*yaml.Node]bool)
 	var copyNode func(*yaml.Node) *yaml.Node
@@ -360,7 +364,7 @@ func (budget *helmAliasBudget) withoutAliases(ctx context.Context, item *yaml.No
 			path[n] = true
 			defer delete(path, n)
 		}
-		if len(path) > 0 {
+		if shared || len(path) > 0 {
 			budget.nodes--
 			budget.bytes -= len(n.Value) + len(n.Tag) + len(n.HeadComment) + len(n.LineComment) + len(n.FootComment)
 			if budget.nodes < len(n.Content) || budget.bytes < 0 {

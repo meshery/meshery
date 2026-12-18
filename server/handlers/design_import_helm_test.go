@@ -199,6 +199,18 @@ func TestConvertFileToDesign_HelmDisabledResources(t *testing.T) {
 			want: apiOnly,
 		},
 		{
+			name:   "a List with items from an anchored sequence",
+			values: workerOff,
+			template: strings.Replace(listTemplate(api, "{{- if .Values.worker.enabled }}", worker, "{{- end }}"),
+				"items:\n", "deployments: &deployments\n", 1) + "items: *deployments\n",
+			want: both,
+		},
+		{
+			name:   "an empty List by default",
+			values: workerOff, template: listTemplate("{{- if .Values.worker.enabled }}", worker, "{{- end }}"),
+			want: map[string]component.ComponentDefinitionStatus{"worker": component.Ignored},
+		},
+		{
 			name:   "a setting that replaces an enabled resource",
 			values: workerOff, template: "{{- if not .Values.worker.enabled }}\n" + api + "{{- end }}\n" + workerIfEnabled,
 			want: apiOnly,
@@ -321,7 +333,7 @@ func TestHelmAliasPath(t *testing.T) {
 
 	// Two references to the same anchor are valid on separate paths.
 	budget := &helmAliasBudget{nodes: 10, bytes: 100}
-	got, err := budget.withoutAliases(t.Context(), item)
+	got, err := budget.withoutAliases(t.Context(), item, false)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.Len(t, got.Content, 2)
@@ -333,7 +345,7 @@ func TestHelmAliasPath(t *testing.T) {
 
 	// Reject the whole item if the anchor refers back to itself.
 	labels.Content = []*yaml.Node{ref}
-	got, err = budget.withoutAliases(t.Context(), item)
+	got, err = budget.withoutAliases(t.Context(), item, false)
 	require.NoError(t, err)
 	assert.Nil(t, got)
 }
@@ -369,6 +381,47 @@ func TestHelmListAliasBudget(t *testing.T) {
 	docs, _, err = splitHelmManifest(t.Context(), plain, nil, &helmAliasBudget{})
 	require.NoError(t, err)
 	assert.Len(t, docs, 8)
+}
+
+func TestSplitHelmManifestAliasedItems(t *testing.T) {
+	const api = "{apiVersion: v1, kind: ConfigMap, metadata: {name: api}}"
+	list := func(items string) string {
+		return "apiVersion: v1\nkind: List\nshared: &items\n  - " + api +
+			"\n  - {apiVersion: v1, kind: ConfigMap, metadata: &loop {name: loop, self: *loop}}\nitems: " + items + "\n"
+	}
+	inline, _, err := splitHelmManifest(t.Context(), list("["+api+"]"), nil, &helmAliasBudget{})
+	require.NoError(t, err)
+	require.Len(t, inline, 1)
+
+	budget := &helmAliasBudget{nodes: 100, bytes: 1024}
+	docs, order, err := splitHelmManifest(t.Context(), list("*items"), nil, budget)
+	require.NoError(t, err)
+	assert.Equal(t, inline, docs)
+	require.Len(t, order, 1)
+	assert.Equal(t, "api", order[0].Metadata.Name)
+	assert.Less(t, budget.nodes, 100)
+
+	const alias = "apiVersion: v1\nkind: List\napi: &api " + api + "\nshared: &items [*api]\nitems: *items\n"
+	docs, _, err = splitHelmManifest(t.Context(), alias, nil, &helmAliasBudget{nodes: 20, bytes: 1024})
+	require.NoError(t, err)
+	assert.Equal(t, inline, docs)
+
+	_, _, err = splitHelmManifest(t.Context(), list("*items"), nil, &helmAliasBudget{nodes: 20, bytes: 1024})
+	assert.ErrorIs(t, err, errHelmAliasLimit)
+}
+
+func TestUnregisteredHelmDefault(t *testing.T) {
+	// A default render that the importer rejects still fails the import.
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	file := FileToImport{FileName: "shop.tgz", Data: packageHelmChart(t, map[string]string{
+		"Chart.yaml":  "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"values.yaml": "worker:\n  enabled: false\n",
+		"templates/shop.yaml": "apiVersion: example.com/v1\nkind: ShopWorker\nmetadata: {name: api}\n" +
+			"{{- if .Values.worker.enabled }}\n" + deploymentTemplate("worker", "worker:1") + "{{- end }}\n",
+	})}
+	_, _, err := ConvertFileToDesign(file, rm, newTestLogger(t))
+	assert.ErrorContains(t, err, "ShopWorker")
 }
 
 func TestIncompleteHelmDiscovery(t *testing.T) {

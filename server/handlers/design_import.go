@@ -249,7 +249,9 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 	design, err := pCore.NewPatternFileFromK8sManifest(manifest, fileToImport.FileName, true, registry)
 	trackTime(logger, now, "ConvertManifestToDesign")
 
-	if ch, ok := identifiedFile.ParsedFile.(*chart.Chart); ok && (err == nil || manifest == "") {
+	ch, isChart := identifiedFile.ParsedFile.(*chart.Chart)
+	empty := errors.Is(err, pCore.ErrEmptyK8sManifest)
+	if isChart && (err == nil || empty) {
 		now = time.Now()
 		disabled, discoveryErr := disabledHelmComponents(ctx, ch, manifest, registry)
 		trackTime(logger, now, "FindDisabledHelmResources")
@@ -259,7 +261,7 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 		if discoveryErr != nil {
 			// Preserve a usable default render, never a partial set of
 			// disabled resources. Reopening a saved design won't retry the search.
-			if manifest == "" {
+			if empty {
 				return emptyDesign, "", discoveryErr
 			}
 			if design.Metadata == nil {
@@ -272,7 +274,7 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 		}
 
 		// A chart can have every resource disabled and still be worth importing.
-		if len(disabled) > 0 && manifest == "" {
+		if len(disabled) > 0 && empty {
 			err = nil
 		}
 		design.Components = append(design.Components, disabled...)
