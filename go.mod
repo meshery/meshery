@@ -61,7 +61,7 @@ require (
 	github.com/jinzhu/copier v0.4.0
 	github.com/manifoldco/promptui v0.9.0
 	github.com/meshery/meshery-operator v1.0.3
-	github.com/meshery/meshkit v1.0.33-0.20261214072419-e77b0aec75d1
+	github.com/meshery/meshkit v1.0.33
 	github.com/meshery/meshsync v1.0.3
 	github.com/meshery/schemas v1.3.153
 	github.com/nsf/termbox-go v1.1.1
