@@ -465,6 +465,9 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 // already holds meshsyncMutex - the broker supervisor, when it rebuilds a
 // connection in place.
 func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider) {
+	if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
+		return
+	}
 	ctxID := k8scontext.ID
 	if mch.ctxMeshsyncDataHandler != nil && mch.shouldRetireMeshsyncDataHandlerLocked(k8scontext, userID) {
 		mch.log.Infof(
@@ -1847,6 +1850,9 @@ func (mch *MesheryControllersHelper) attachLocked(
 	userID, mesheryInstanceID core.Uuid,
 	provider Provider,
 ) {
+	if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
+		return
+	}
 	if updateConfig {
 		mch.SetControllersConfig(cfg)
 	}
@@ -1889,6 +1895,9 @@ func (mch *MesheryControllersHelper) ReconcileDeploymentMode(
 ) {
 	mch.lifecycleMu.Lock()
 	defer mch.lifecycleMu.Unlock()
+	if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
+		return
+	}
 	mch.detachFromClusterLocked(ctx, ot, k8sctx)
 	mch.attachLocked(ctx, ot, k8sctx, cfg, cfg != nil, mode, userID, mesheryInstanceID, provider)
 }
@@ -1904,6 +1913,9 @@ func (mch *MesheryControllersHelper) RestartMeshSyncDataHandlers(
 ) bool {
 	mch.lifecycleMu.Lock()
 	defer mch.lifecycleMu.Unlock()
+	if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
+		return false
+	}
 	mch.SetControllersConfig(cfg)
 	mch.RemoveMeshSyncDataHandler(ctx, k8sctx.ID)
 	mch.AddMeshsyncDataHandlers(ctx, k8sctx, userID, mesheryInstanceID, provider)

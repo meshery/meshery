@@ -1784,4 +1784,68 @@ func TestAddMeshsyncDataHandlers_RedriveLifecycleAndInputs(t *testing.T) {
 		mch.RemoveMeshSyncDataHandler(liveCtx, k8sCtx.ID)
 		<-libStopped
 	})
+
+	t.Run("stale_cancelled_caller_does_not_retire_live_handler", func(t *testing.T) {
+		mch := newHelper(t)
+		var libRuns atomic.Int32
+		libStarted := make(chan int32, 4)
+		libStopped := make(chan int32, 4)
+
+		mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+			n := libRuns.Add(1)
+			libStarted <- n
+			<-ctx.Done()
+			libStopped <- n
+			return nil
+		}
+
+		k8sCtxLive := reachableK8sContext()
+		k8sCtxLive.ConnectionID = uuid.Must(uuid.NewV4()).String()
+		k8sCtxLive.Auth = map[string]interface{}{"name": "test-user", "user": map[string]interface{}{"token": "kube-live"}}
+		k8sCtxStale := k8sCtxLive
+		k8sCtxStale.Auth = map[string]interface{}{"name": "test-user", "user": map[string]interface{}{"token": "kube-stale"}}
+
+		userID := core.Uuid(uuid.Must(uuid.NewV4()))
+		sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+		liveLifecycleCtx, cancelLive := context.WithCancel(context.Background())
+		defer cancelLive()
+		liveCtx := WithLifecycleContext(context.WithValue(context.Background(), TokenCtxKey, "token-live"), liveLifecycleCtx)
+		staleLifecycleCtx, cancelStale := context.WithCancel(context.Background())
+		cancelStale()
+		staleCtx := WithLifecycleContext(context.WithValue(context.Background(), TokenCtxKey, "token-stale"), staleLifecycleCtx)
+
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+			SetMeshsyncSessionEpoch(2).
+			AddMeshsyncDataHandlers(liveCtx, k8sCtxLive, userID, sysID, nil)
+		if got := <-libStarted; got != 1 {
+			t.Fatalf("expected run 1, got %d", got)
+		}
+
+		mch.meshsyncMutex.Lock()
+		liveHandler := mch.ctxMeshsyncDataHandler
+		liveSig := mch.embeddedRunSignature
+		mch.meshsyncMutex.Unlock()
+
+		mch.SetMeshsyncSessionEpoch(1).
+			AddMeshsyncDataHandlers(staleCtx, k8sCtxStale, userID, sysID, nil)
+		if restarted := mch.RestartMeshSyncDataHandlers(staleCtx, k8sCtxStale, nil, userID, sysID, nil); restarted {
+			t.Fatal("expected RestartMeshSyncDataHandlers with cancelled lifecycle to return false")
+		}
+
+		mch.meshsyncMutex.Lock()
+		handlerAfter := mch.ctxMeshsyncDataHandler
+		sigAfter := mch.embeddedRunSignature
+		mch.meshsyncMutex.Unlock()
+		if handlerAfter != liveHandler || sigAfter != liveSig || libRuns.Load() != 1 {
+			t.Fatalf("expected live handler untouched, sameHandler=%v sameSig=%v runs=%d", handlerAfter == liveHandler, sigAfter == liveSig, libRuns.Load())
+		}
+		select {
+		case stopped := <-libStopped:
+			t.Fatalf("expected live run 1 not to be stopped by stale cancelled caller, got %d", stopped)
+		default:
+		}
+
+		mch.RemoveMeshSyncDataHandler(liveCtx, k8sCtxLive.ID)
+		<-libStopped
+	})
 }

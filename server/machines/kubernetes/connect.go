@@ -188,7 +188,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				operatorTracker := machinectx.OperatorTracker
 				machinectx.setupLock.Unlock()
 
-				if ctrlsHelper != nil {
+				if ctrlsHelper != nil && lifecycleCtx.Err() == nil {
 					// SetControllersConfig first: AddCtxControllerHandlers constructs the
 					// operator controller handler with the Helm chart version this document
 					// resolves to (operator.version), and captures it there.
