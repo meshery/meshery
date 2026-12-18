@@ -81,7 +81,7 @@ mesheryctl system context view test
 
 ### What does the `--config` flag do?
 
-`--config` is a global flag that every `mesheryctl` command accepts. It points `mesheryctl` at a meshconfig other than `~/.meshery/config.yaml`, which is useful when you keep a separate meshconfig per project or per CI job.
+`--config` is a global flag that every `mesheryctl` command accepts. It points `mesheryctl` at a meshconfig other than `~/.meshery/config.yaml`, which is useful when you keep a separate meshconfig per project or per CI job. The file must already exist: if `mesheryctl` cannot find it, the command fails with an error that names the path. Only the default `~/.meshery/config.yaml` is created for you when it is missing.
 
 ### How do endpoints work in meshconfig?
 
