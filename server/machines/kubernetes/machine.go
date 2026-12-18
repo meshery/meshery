@@ -167,18 +167,22 @@ func (m *MachineCtx) detachFromClusterAsync(ctx context.Context, k8sCtx models.K
 	detachBaseCtx := context.WithoutCancel(ctx)
 	go func() {
 		m.setupLock.Lock()
-		defer m.setupLock.Unlock()
+		detachFn := m.detachFromClusterFn
+		ctrlsHelper := m.MesheryCtrlsHelper
+		operatorTracker := m.OperatorTracker
+		m.setupLock.Unlock()
+
 		detachCtx, cancelDetach := context.WithTimeout(detachBaseCtx, 30*time.Second)
 		defer cancelDetach()
-		if m.detachFromClusterFn != nil {
-			m.detachFromClusterFn(detachCtx, k8sCtx)
+		if detachFn != nil {
+			detachFn(detachCtx, k8sCtx)
 			return
 		}
-		if m.MesheryCtrlsHelper != nil {
+		if ctrlsHelper != nil {
 			// Releases this connection's claim on the cluster's Meshery Operator
 			// without uninstalling it: the operator is cluster-scoped and other
 			// connections may still depend on it.
-			m.MesheryCtrlsHelper.DetachFromCluster(detachCtx, m.OperatorTracker, k8sCtx)
+			ctrlsHelper.DetachFromCluster(detachCtx, operatorTracker, k8sCtx)
 		}
 	}()
 }

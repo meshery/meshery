@@ -438,3 +438,31 @@ func TestDisconnectAndDeleteDetachHTTPCancellation(t *testing.T) {
 		t.Fatal("timed out waiting for DeleteAction FlushMeshSyncData goroutine")
 	}
 }
+
+func TestDetachFromClusterAsyncDoesNotHoldSetupLock(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	m := &MachineCtx{
+		K8sContext: models.K8sContext{ID: "ctx-lock-repro"},
+		detachFromClusterFn: func(context.Context, models.K8sContext) {
+			close(started)
+			<-release
+		},
+	}
+
+	m.detachFromClusterAsync(context.Background(), m.K8sContext)
+	<-started
+	defer close(release)
+
+	done := make(chan struct{})
+	go func() {
+		_ = m.IsSetupInProgress()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("IsSetupInProgress blocked on setupLock while detachFromClusterAsync was running")
+	}
+}
