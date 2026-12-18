@@ -31,7 +31,6 @@ import (
 	"github.com/meshery/meshery/server/router"
 	"github.com/meshery/meshkit/broker/nats"
 	"github.com/meshery/meshkit/logger"
-	"github.com/meshery/meshkit/models/meshmodel/core/policies"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/tracing"
 	"github.com/meshery/meshkit/utils/broadcast"
@@ -329,9 +328,8 @@ func main() {
 		log.Error(ErrInitializingKeysRegistration(err))
 		os.Exit(1)
 	}
-	//seed the local meshmodel components
-	rego := policies.Rego{}
-
+	// Seed the local meshmodel components.
+	//
 	// Seeding runs off the request path, in its own goroutine, so a fault in
 	// any stage must degrade the server rather than terminate it: an
 	// unrecovered panic here would take the HTTP listener down with it. Each
@@ -345,15 +343,6 @@ func main() {
 		// This is where models are seeded from meshmodel directory to registry
 		models.RunSeedStage(log, "models", func() {
 			models.SeedComponents(log, hc, regManager, dbHandler)
-		})
-		// Rego is intialized for passing of policy if the policies are made to be per model base this needs to be removed.
-		models.RunSeedStage(log, "policies", func() {
-			r, err := policies.NewRegoInstance(models.PoliciesPath, regManager)
-			if err != nil {
-				log.Warn(handlers.ErrCreatingOPAInstance(err))
-			} else {
-				rego = *r
-			}
 		})
 	}()
 
@@ -446,9 +435,7 @@ func main() {
 
 	models.InitMeshSyncRegistrationQueue()
 	mhelpers.InitRegistrationHelperSingleton(dbHandler, log, &connToInstanceTracker, hc.EventBroadcaster)
-	policies.SyncRelationship.Lock()
-	h := handlers.NewHandlerInstance(hc, meshsyncCh, log, brokerConn, k8sComponentsRegistrationHelper, mctrlHelper, dbHandler, events.NewEventStreamer(), regManager, providerEnvVar, &rego, &connToInstanceTracker, meshsyncDefaultDeploymentMode)
-	policies.SyncRelationship.Unlock()
+	h := handlers.NewHandlerInstance(hc, meshsyncCh, log, brokerConn, k8sComponentsRegistrationHelper, mctrlHelper, dbHandler, events.NewEventStreamer(), regManager, providerEnvVar, &connToInstanceTracker, meshsyncDefaultDeploymentMode)
 
 	b := broadcast.NewBroadcaster(100)
 	defer func() {
