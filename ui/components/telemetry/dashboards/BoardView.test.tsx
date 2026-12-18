@@ -14,6 +14,16 @@ vi.mock('@sistent/sistent', () => {
   const Container = ({ children, role }: React.ComponentProps<'div'>) => (
     <div role={role}>{children}</div>
   );
+  const IconButton = ({
+    children,
+    onClick,
+    disabled,
+    'aria-label': ariaLabel,
+  }: React.ComponentProps<'button'>) => (
+    <button type="button" aria-label={ariaLabel} disabled={disabled} onClick={onClick}>
+      {children}
+    </button>
+  );
   return {
     Box: Container,
     Card: ({ children }: React.PropsWithChildren) => <article>{children}</article>,
@@ -24,7 +34,7 @@ vi.mock('@sistent/sistent', () => {
     Collapse: Container,
     DeleteIcon: () => null,
     ExpandMoreIcon: () => null,
-    IconButton: Container,
+    IconButton,
     Tooltip: Container,
     Typography: Container,
     WarningIcon: () => null,
@@ -105,4 +115,24 @@ it.each([
     expect(screen.getByText('Datasource unavailable')).toBeVisible();
   }
   expect(batches).toBe(2);
+});
+
+it('exposes accessible name on the remove button', () => {
+  vi.stubGlobal('fetch', async () => Response.json([]));
+  const store = configureStore({
+    reducer: { [api.reducerPath]: api.reducer },
+    middleware: (defaults) => defaults().concat(api.middleware),
+  });
+  render(
+    <Provider store={store}>
+      <BoardView
+        connectionID="21dd6b64-38c6-410a-a061-e8da403cd3b9"
+        board={{ uid: 'node', title: 'Node' }}
+        timeWindow={{ start: 100, end: 400, step: 15 }}
+        onRemove={vi.fn()}
+      />
+    </Provider>,
+  );
+
+  expect(screen.getByRole('button', { name: 'Remove from telemetry' })).toBeInTheDocument();
 });

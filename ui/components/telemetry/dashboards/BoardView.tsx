@@ -205,6 +205,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         <Tooltip title="Remove from telemetry">
           <IconButton
             size="small"
+            aria-label="Remove from telemetry"
             disabled={!onRemove}
             onClick={(e) => {
               e.stopPropagation();

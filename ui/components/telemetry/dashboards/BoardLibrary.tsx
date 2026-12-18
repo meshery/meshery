@@ -138,6 +138,7 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
                 <Tooltip title={isPinned ? 'Remove from telemetry' : 'Add to telemetry'}>
                   <IconButton
                     size="small"
+                    aria-label={isPinned ? 'Remove from telemetry' : 'Add to telemetry'}
                     disabled={!canEdit || isFetching}
                     color={isPinned ? 'primary' : 'default'}
                     onClick={() => onTogglePin({ uid: board.uid, title: board.title }, !isPinned)}
