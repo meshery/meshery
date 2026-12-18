@@ -257,7 +257,7 @@ assert_model_archive() {
         --path "$MODEL_DIR"
 
     assert_failure 1
-    assert_output --partial "Command does not support multiple versions build under one image"
+    assert_output --partial "no version directory containing a model definition (model.json or model.yaml) found in $MODEL_DIR/$MODEL_NAME"
 
     assert_no_model_archives
 }
