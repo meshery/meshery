@@ -83,11 +83,15 @@ func mergeBase(r runner) (string, error) {
 	return "", fmt.Errorf("failed to determine base commit: %w", lastErr)
 }
 
+func toSlash(p string) string {
+	return strings.ReplaceAll(p, "\\", "/")
+}
+
 func filterGoFiles(paths []string) []string {
 	seen := make(map[string]struct{}, len(paths))
 	var out []string
 	for _, raw := range paths {
-		p := strings.TrimSpace(filepath.ToSlash(raw))
+		p := strings.TrimSpace(toSlash(raw))
 		if p == "" || !strings.HasSuffix(p, ".go") {
 			continue
 		}
@@ -124,7 +128,8 @@ func splitLines(b []byte) []string {
 
 func existingFiles(paths []string) []string {
 	var out []string
-	for _, p := range paths {
+	for _, raw := range paths {
+		p := toSlash(raw)
 		if info, err := os.Stat(filepath.FromSlash(p)); err == nil && !info.IsDir() {
 			out = append(out, p)
 		}
@@ -136,7 +141,7 @@ func packageDirs(paths []string) []string {
 	seen := make(map[string]struct{})
 	var dirs []string
 	for _, p := range paths {
-		d := path.Dir(filepath.ToSlash(p))
+		d := path.Dir(toSlash(p))
 		if _, ok := seen[d]; ok {
 			continue
 		}
