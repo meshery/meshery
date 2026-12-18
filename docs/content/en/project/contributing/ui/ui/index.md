@@ -86,6 +86,35 @@ When contributing to Meshery UI, it is advisable to:
 - Use prettier plugin for Visual Studio Code.
 - Disable plugins other than `prettier` and `eslint` for formatting and linting, if any.
 
+#### Automated UI Audits and ESLint Guardrails
+
+`ui/package.json` separates informational trend-tracking audits from ESLint and test checks that can fail CI:
+
+**Informational audit scripts (always exit `0` by default; do not block merges):**
+
+| Command | Script | What it checks |
+| ------- | ------ | -------------- |
+| `npm run audit:mui` | `scripts/audit-mui.js` | Non-allowlisted imports from `@mui/*`, `@material-ui/*`, and `@rjsf/mui` |
+| `npm run audit:hex` | `scripts/audit-hex.js` | Hardcoded hex (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`) and `rgb()`/`rgba()` color literals |
+| `npm run audit:size` | `scripts/audit-size.js` | Files in `ui/` (`components`, `pages`, `utils`, `store`, `rtk-query`, `machines`, `hooks`, `api`, `theme`, `lib`) reaching **600+** significant lines (warn threshold) or **1000+** significant lines (which triggers a `!!` hard-threshold marker in the audit output), excluding blank lines and comments. `audit:size` always exits with code `0` and does not enforce either threshold as a CI-blocking failure |
+| `npm run audit:all` | — | Runs `audit:mui`, `audit:hex`, and `audit:size` sequentially |
+
+**Lint and script-test checks:**
+
+| Command | What it runs | CI workflow & behavior |
+| ------- | ------------ | ---------------------- |
+| `npm run lint:ui-kit` | `eslint --cache --quiet --ext .js,.jsx,.ts,.tsx .` | Runs in `.github/workflows/ui-audits.yml`; `--quiet` suppresses ESLint warnings (including `max-lines` at 600 lines, `no-restricted-imports`, and `no-restricted-syntax`) and fails only on ESLint errors |
+| `npm run lint` | `eslint --cache --ext .js,.jsx,.ts,.tsx .` | Runs in `.github/workflows/eslint-gh.yml`; prints warnings and fails on ESLint errors |
+| `npm run test:scripts` | `node --test scripts/audit-size.test.js scripts/audit-mui.test.js scripts/audit-hex.test.js` | Runs unit tests for the audit scripts; executed via `npm test` in `.github/workflows/eslint-gh.yml` (`ui-unit-tests` job), where failures fail the build |
+
+Run the audits and UI-kit lint check from `ui/`:
+
+{{< code code=`cd ui
+npm run audit:all
+npm run lint:ui-kit` >}}
+
+For guidance on migrating `@mui/*` imports and color literals to `@sistent/sistent`, see [Contributing to Meshery UI - Sistent]({{< ref "project/contributing/ui/sistent" >}}#design-system-and-theme-guardrails).
+
 ### Install UI dependencies
 
 To install/update the UI dependencies:
