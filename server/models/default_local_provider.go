@@ -1270,6 +1270,9 @@ func (l *DefaultLocalProvider) DeleteMesheryPatternResource(_, resourceID string
 
 // SaveMesheryPattern saves given pattern with the provider
 func (l *DefaultLocalProvider) SaveMesheryPattern(_ string, pattern *MesheryPattern) ([]byte, error) {
+	if pattern != nil && pattern.Visibility == Published {
+		return nil, fmt.Errorf("visibility %q is reserved for catalog designs on the local provider", Published)
+	}
 	return l.MesheryPatternPersister.SaveMesheryPattern(pattern)
 }
 
