@@ -824,9 +824,11 @@ func (l *DefaultLocalProvider) GetK8sContext(_, id string) (K8sContext, error) {
 	return K8sContext{}, err
 }
 
+const loadAllK8sContextPageSize = 25
+
 func (l *DefaultLocalProvider) LoadAllK8sContext(token string) ([]*K8sContext, error) {
 	page := 0
-	pageSize := 25
+	pageSize := loadAllK8sContextPageSize
 	results := []*K8sContext{}
 
 	for {
@@ -843,7 +845,16 @@ func (l *DefaultLocalProvider) LoadAllK8sContext(token string) ([]*K8sContext, e
 		}
 		results = append(results, k8scontext.Contexts...)
 
-		if len(k8scontext.Contexts) == 0 || (page+1)*pageSize >= k8scontext.TotalCount {
+		if len(k8scontext.Contexts) == 0 {
+			// Stop on an empty page rather than issuing further empty fetches
+			// if rows were removed/disconnected between pages, and log if
+			// TotalCount still indicated remaining items.
+			if (page+1)*pageSize < k8scontext.TotalCount && l.Log != nil {
+				l.Log.Warnf("LoadAllK8sContext stopped early on empty page %d (loaded %d of %d)", page, len(results), k8scontext.TotalCount)
+			}
+			break
+		}
+		if (page+1)*pageSize >= k8scontext.TotalCount {
 			break
 		}
 
