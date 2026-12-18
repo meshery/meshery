@@ -95,9 +95,10 @@ the design again?**
 No. Look for `metadata.helmDiscoveryIncomplete` in the design.
 Did you get `true` there? See how far you get with `helm template`
 and the same settings in the values file. Say you can turn on
-the worker but as soon as you turn on debugging Helm wants to
-know where to put the log. You'd get the flag in that case, even
-if you got the worker too.
+the worker but as soon as you set `debugging.enabled` to `true`
+Helm wants to know where to put the log. Was it set to `false`
+when you imported the chart? If so Meshery tries it too. You'd get
+the flag in that case, even if you got the worker too.
 
 You can import the same chart more than once. Give the new design
 a different name so you can tell it apart from the one you've

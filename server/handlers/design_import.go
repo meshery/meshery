@@ -245,7 +245,15 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 	}
 
 	now = time.Now()
-	manifest, err := ConvertFileToManifest(identifiedFile, fileToImport)
+	render := func() (string, error) {
+		return ConvertFileToManifest(identifiedFile, fileToImport)
+	}
+	var manifest string
+	if mode == helmDefaultsOnly && identifiedFile.Type == core.HelmChart {
+		manifest, err = runHelmRender(ctx, legacyHelmRenders, render)
+	} else {
+		manifest, err = render()
+	}
 	trackTime(logger, now, "ConvertFileToManifest")
 
 	if err != nil {
