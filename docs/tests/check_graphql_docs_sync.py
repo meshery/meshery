@@ -199,13 +199,20 @@ def _split_top_sections(doc_text: str) -> dict[str, str]:
     return sections
 
 
-def _split_h3_sections(section_text: str) -> dict[str, str]:
+def _split_h3_sections(
+    sections: dict[str, str], heading: str, errors: list[str]
+) -> dict[str, str]:
+    section_text = sections.get(heading, "")
     subs: dict[str, str] = {}
     matches = list(re.finditer(r"^###\s+`([^`]+)`\s*$", section_text, re.M))
     for i, m in enumerate(matches):
         start = m.end()
         end = matches[i + 1].start() if i + 1 < len(matches) else len(section_text)
-        subs[m.group(1).strip()] = section_text[start:end]
+        name = m.group(1).strip()
+        if name in subs:
+            errors.append(f"{heading}: duplicate section `{name}`")
+            continue
+        subs[name] = section_text[start:end]
     return subs
 
 
@@ -262,7 +269,7 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
     errors: list[str] = []
 
     # 1. Queries
-    q_subs = _split_h3_sections(sections.get("`Query` type", ""))
+    q_subs = _split_h3_sections(sections, "`Query` type", errors)
     expected_queries = {f"Query.{k}": v for k, v in schema.queries.items()}
     for qname, (ret_type, args) in sorted(expected_queries.items()):
         if qname not in q_subs:
@@ -278,7 +285,7 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
         errors.append(f"Queries: stale section `{extra}` not present in schema")
 
     # 2. Mutations (their arguments document their single input type inline)
-    m_subs = _split_h3_sections(sections.get("`Mutation` type", ""))
+    m_subs = _split_h3_sections(sections, "`Mutation` type", errors)
     expected_mutations = {f"Mutation.{k}": v for k, v in schema.mutations.items()}
     mutation_input_types: set[str] = set()
     for mname, (ret_type, args) in sorted(expected_mutations.items()):
@@ -311,7 +318,7 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
         errors.append(f"Mutations: stale section `{extra}` not present in schema")
 
     # 3. Object types
-    obj_subs = _split_h3_sections(sections.get("Object types", ""))
+    obj_subs = _split_h3_sections(sections, "Object types", errors)
     for tname, fields in sorted(schema.objects.items()):
         if tname not in obj_subs:
             errors.append(f"Object types: missing section `### `{tname}``")
@@ -321,7 +328,7 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
         errors.append(f"Object types: stale section `{extra}` not present in schema")
 
     # 4. Enumeration types
-    enum_subs = _split_h3_sections(sections.get("Enumeration types", ""))
+    enum_subs = _split_h3_sections(sections, "Enumeration types", errors)
     for ename, vals in sorted(schema.enums.items()):
         if ename not in enum_subs:
             errors.append(f"Enumeration types: missing section `### `{ename}``")
@@ -335,7 +342,7 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
         errors.append(f"Enumeration types: stale section `{extra}` not present in schema")
 
     # 5. Scalar types (custom scalars in schema + built-in GraphQL scalars)
-    scalar_subs = _split_h3_sections(sections.get("Scalar types", ""))
+    scalar_subs = _split_h3_sections(sections, "Scalar types", errors)
     for sname in sorted(schema.scalars):
         if sname not in scalar_subs:
             errors.append(f"Scalar types: missing section `### `{sname}``")
@@ -344,7 +351,7 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
         errors.append(f"Scalar types: stale section `{extra}` not present in schema")
 
     # 6. General-use Input types (mutation-only inputs are verified inline above)
-    input_subs = _split_h3_sections(sections.get("Input types", ""))
+    input_subs = _split_h3_sections(sections, "Input types", errors)
     expected_inputs = {
         k: v for k, v in schema.inputs.items() if k not in mutation_input_types
     }

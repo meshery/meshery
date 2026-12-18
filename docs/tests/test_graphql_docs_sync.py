@@ -70,6 +70,30 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         errors = check_sync(self.schema_text, doc)
         self.assertIn("Enum MeshSyncEventType: duplicate row for `DELETED`", errors)
 
+    def test_detects_duplicate_object_sections_in_either_order(self) -> None:
+        start = self.doc_text.index("### `PerfProfile`")
+        end = self.doc_text.index("\n### ", start)
+        section = self.doc_text[start:end]
+        stale = section.replace("`owner` | [`String!`]", "`owner` | [`String`]")
+        self.assertNotEqual(section, stale)
+        for first, second in ((section, section), (stale, section), (section, stale)):
+            with self.subTest(stale_first=first == stale, stale_second=second == stale):
+                doc = self.doc_text.replace(section, f"{first}\n{second}", 1)
+                errors = check_sync(self.schema_text, doc)
+                expected = ["Object types: duplicate section `PerfProfile`"]
+                if first == stale:
+                    expected.append("PerfProfile.owner: documented type `String` != schema `String!`")
+                self.assertCountEqual(errors, expected)
+
+    def test_detects_duplicate_sections_with_an_empty_first_entry(self) -> None:
+        for group, name in (("`Query` type", "Query.fetchResults"), ("Scalar types", "Any")):
+            with self.subTest(name=name):
+                heading = f"### `{name}`"
+                self.assertIn(heading, self.doc_text)
+                doc = self.doc_text.replace(heading, f"{heading}\n\n{heading}", 1)
+                errors = check_sync(self.schema_text, doc)
+                self.assertIn(f"{group}: duplicate section `{name}`", errors)
+
     def test_detects_stale_removed_object_type(self) -> None:
         stale_section = (
             "\n### `Resource`\n\n#### **Fields**\n\n"
