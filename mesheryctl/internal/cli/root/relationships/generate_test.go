@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -13,6 +14,7 @@ import (
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/sheets/v4"
 )
@@ -286,6 +288,33 @@ func TestGenerateCSVDataOutput(t *testing.T) {
 			assert.JSONEqf(t, string(expectedRelationshipData), string(relationshipData), "Generated JSON data from CSV does not match expected data.\n Difference: %s", cmp.Diff(relationshipData, expectedRelationshipData))
 		})
 		t.Log("Generate CSV relationship test passed")
+	}
+}
+
+func TestGenerateDefaultOutputPath(t *testing.T) {
+	header := strings.Repeat("column,", 14) + "column\n"
+	csvData := header + header + "aws" + strings.Repeat(",value", 14) + "\n"
+
+	for _, dir := range []string{".", "mesheryctl"} {
+		t.Run("run from "+dir, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "docs", "data"), 0o755))
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "mesheryctl"), 0o755))
+			csvPath := filepath.Join(root, "relationships.csv")
+			require.NoError(t, os.WriteFile(csvPath, []byte(csvData), 0o600))
+
+			t.Chdir(filepath.Join(root, dir))
+			utils.SetupMeshkitLoggerTesting(t, false)
+			utils.ResetCommandFlags(RelationshipCmd, t)
+			defer utils.ResetCommandFlags(RelationshipCmd, t)
+			mesheryctlflags.InitValidators(RelationshipCmd)
+			RelationshipCmd.SetArgs([]string{"generate", "--file", csvPath})
+			require.NoError(t, RelationshipCmd.Execute())
+
+			data, err := os.ReadFile(filepath.Join(root, "docs", "data", "RelationshipsData.json"))
+			require.NoError(t, err)
+			assert.Contains(t, string(data), `"aws"`)
+		})
 	}
 }
 

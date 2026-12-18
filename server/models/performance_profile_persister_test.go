@@ -85,6 +85,45 @@ func TestGetPerformanceProfilesReadsMigratedColumns(t *testing.T) {
 	}
 }
 
+func TestGetPerformanceProfilesIncludesSchedule(t *testing.T) {
+	db := newMigratedDB(t)
+	ppp := &PerformanceProfilePersister{DB: db}
+
+	schedule := mustUUID(t)
+	profile := &PerformanceProfile{
+		ID:       mustUUID(t),
+		Name:     "scheduled-profile",
+		Owner:    mustUUID(t),
+		Schedule: &schedule,
+	}
+	if err := ppp.SavePerformanceProfile(profile.ID, profile); err != nil {
+		t.Fatalf("SavePerformanceProfile: %v", err)
+	}
+
+	byID, err := ppp.GetPerformanceProfile(profile.ID)
+	if err != nil {
+		t.Fatalf("GetPerformanceProfile: %v", err)
+	}
+	if byID.Schedule == nil || *byID.Schedule != schedule {
+		t.Fatalf("GetPerformanceProfile schedule = %v, want %s", byID.Schedule, schedule)
+	}
+
+	raw, err := ppp.GetPerformanceProfiles("", "", "", 0, 10)
+	if err != nil {
+		t.Fatalf("GetPerformanceProfiles: %v", err)
+	}
+	var page PerformanceProfilePage
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatalf("unmarshal page: %v", err)
+	}
+	if len(page.Profiles) != 1 || page.Profiles[0].ID != profile.ID {
+		t.Fatalf("saved profile did not come back: body=%s", raw)
+	}
+	if got := page.Profiles[0].Schedule; got == nil || *got != schedule {
+		t.Errorf("listed schedule = %v, want %s", got, schedule)
+	}
+}
+
 // TestGetPerformanceProfileReadsMigratedColumns covers the single-profile read,
 // which carried the same pre-rename column name. Unlike the list path it does
 // surface the error, so this one 500'd rather than lying - both are fixed by

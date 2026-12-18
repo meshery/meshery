@@ -2,15 +2,22 @@ package models
 
 import (
 	"context"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
+	libmeshsync "github.com/meshery/meshsync/pkg/lib/meshsync"
 	"github.com/meshery/schemas/models/core"
+	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestControllerEventActedUponPrefersConnectionID(t *testing.T) {
@@ -357,4 +364,252 @@ func TestFlushAndResyncMeshsyncAllowsNilDatabaseMutex(t *testing.T) {
 	if published != 1 {
 		t.Fatalf("broker publish count = %d, want 1", published)
 	}
+}
+
+func TestMesheryControllersHelper_ConcurrentAttachDetachAndReadsDoNotRace(t *testing.T) {
+	log, _ := logger.New("test", logger.Options{})
+	mch := NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	mch.chartVersions = func(_, _ string) ([]string, error) {
+		return []string{"v1.0.64"}, nil
+	}
+	ot := NewOperatorTracker(true)
+	k8sCtx := K8sContext{
+		ID:           "ctx-concurrent-mch",
+		Name:         "test-cluster",
+		ConnectionID: uuid.Must(uuid.NewV4()).String(),
+		Server:       "https://127.0.0.1:1",
+		Cluster: map[string]interface{}{
+			"name":    "test-cluster",
+			"cluster": map[string]interface{}{"server": "https://127.0.0.1:1"},
+		},
+		Auth: map[string]interface{}{
+			"name": "test-user",
+			"user": map[string]interface{}{"token": "test-token"},
+		},
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				switch (id + j) % 4 {
+				case 0:
+					mch.AttachCluster(context.Background(), ot, k8sCtx, nil, connections.MeshsyncDeploymentModeOperator, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+				case 1:
+					mch.DetachFromCluster(context.Background(), ot, k8sCtx)
+				case 2:
+					mch.ReconcileDeploymentMode(context.Background(), ot, k8sCtx, nil, connections.MeshsyncDeploymentModeOperator, core.Uuid(uuid.Nil), core.Uuid(uuid.Nil), nil)
+				case 3:
+					_ = mch.GetControllerHandlersForEachContext()
+					_ = mch.GetOperatorsStatusMap()
+					_ = mch.GetMeshsyncDeploymentMode()
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+}
+
+func TestGetControllerHandlersForEachContext_ReturnsShallowCopy(t *testing.T) {
+	mch := newTestControllersHelper(t)
+	mch.AddCtxControllerHandlers(reachableK8sContext())
+
+	handlers := mch.GetControllerHandlersForEachContext()
+	if len(handlers) != 3 {
+		t.Fatalf("expected 3 controller handlers, got %d", len(handlers))
+	}
+
+	// Mutating the caller's returned map must not mutate mch's internal map.
+	delete(handlers, MesheryOperator)
+	handlers[Meshsync] = nil
+
+	again := mch.GetControllerHandlersForEachContext()
+	if again[MesheryOperator] == nil || again[Meshsync] == nil || again[MesheryBroker] == nil {
+		t.Fatalf("caller map mutation leaked into MesheryControllersHelper internal handlers: %+v", again)
+	}
+
+	mch.RemoveCtxControllerHandler(context.Background(), "ctx-1")
+	if cleared := mch.GetControllerHandlersForEachContext(); cleared != nil {
+		t.Fatalf("expected nil after RemoveCtxControllerHandler, got %+v", cleared)
+	}
+}
+
+func TestPinnedOperatorDeploymentConfig_SingleSnapshotConsistent(t *testing.T) {
+	mch := newTestControllersHelper(t)
+	mch.oprDepConfig.MesheryReleaseVersion = "v98.98.98"
+	mch.chartVersions = func(_, _ string) ([]string, error) {
+		return []string{"v1.0.64"}, nil
+	}
+
+	requestedVersion := "v99.99.99"
+	overrideCfg := &controllersconfig.MesheryControllersConfig{
+		Operator: &controllersconfig.MesheryOperatorConfig{
+			Version: &requestedVersion,
+		},
+	}
+
+	stop := make(chan struct{})
+	var writerWG sync.WaitGroup
+	writerWG.Add(1)
+	go func() {
+		defer writerWG.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if i%2 == 0 {
+				mch.SetControllersConfig(overrideCfg)
+			} else {
+				mch.SetControllersConfig(nil)
+			}
+		}
+	}()
+
+	var readerWG sync.WaitGroup
+	errCh := make(chan string, 16)
+	for g := 0; g < 4; g++ {
+		readerWG.Add(1)
+		go func() {
+			defer readerWG.Done()
+			for i := 0; i < 200; i++ {
+				depCfg, reason, err := mch.pinnedOperatorDeploymentConfig()
+				if err == nil {
+					if depCfg.MesheryReleaseVersion != "v1.0.64" {
+						select {
+						case errCh <- "unexpected resolved version " + depCfg.MesheryReleaseVersion:
+						default:
+						}
+						return
+					}
+					if strings.Contains(reason, requestedVersion) {
+						select {
+						case errCh <- "explicit requested version was wrongly treated as derived: " + reason:
+						default:
+						}
+						return
+					}
+				} else if !strings.Contains(err.Error(), requestedVersion) {
+					select {
+					case errCh <- "derived version was wrongly treated as requested: " + err.Error():
+					default:
+					}
+					return
+				}
+			}
+		}()
+	}
+
+	readerWG.Wait()
+	close(stop)
+	writerWG.Wait()
+
+	select {
+	case msg := <-errCh:
+		t.Fatal(msg)
+	default:
+	}
+}
+
+func TestAddMeshsyncDataHandlers_RetiresStaleModeHandlerOnReconnect(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	mch := newTestControllersHelper(t)
+	mch.dbHandler = &database.Handler{DB: db}
+	mch.hostCluster = newHostCluster("", "", nil)
+	mch.brokerRecheckInterval = time.Hour
+	mch.brokerStaleAfter = time.Minute
+
+	broker := &liveBroker{endpoint: oldBrokerEndpoint, token: "old-token", acceptedToken: "old-token"}
+	broker.setUp(true)
+	mch.ctxControllerHandlers = map[MesheryController]controllers.IMesheryController{MesheryBroker: broker}
+	mch.brokerReachable = broker.answers
+	dialer := &brokerDialer{acceptToken: broker.accepts}
+	mch.newBrokerConnection = dialer.dial
+
+	var libRuns atomic.Int32
+	libStarted := make(chan struct{})
+	libStopped := make(chan struct{}, 2)
+	mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		if libRuns.Add(1) == 1 {
+			close(libStarted)
+		}
+		go func() {
+			<-ctx.Done()
+			libStopped <- struct{}{}
+		}()
+		return nil
+	}
+
+	k8sCtx := reachableK8sContext()
+	k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+	userID := core.Uuid(uuid.Must(uuid.NewV4()))
+	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctx := context.Background()
+
+	// 1. Attach in operator mode.
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator).
+		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+	conns := dialer.opened()
+	if len(conns) != 1 {
+		t.Fatalf("expected 1 operator broker connection, got %d", len(conns))
+	}
+	if conns[0].isClosed() {
+		t.Fatal("expected operator broker connection to be open")
+	}
+
+	// 2. Reconnect in embedded mode without an explicit RemoveMeshSyncDataHandler:
+	// stale operator-mode handler must be retired and replaced.
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+	if !conns[0].isClosed() {
+		t.Fatal("expected stale operator-mode broker connection to be closed on mode switch")
+	}
+	select {
+	case <-libStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected embedded libmeshsync to start on mode switch")
+	}
+	if got := libRuns.Load(); got != 1 {
+		t.Fatalf("expected embedded libmeshsync to start once, got %d", got)
+	}
+	mch.meshsyncMutex.Lock()
+	modeAfterEmbedded := mch.ctxMeshsyncDataHandlerMode
+	mch.meshsyncMutex.Unlock()
+	if modeAfterEmbedded != connections.MeshsyncDeploymentModeEmbedded {
+		t.Fatalf("ctxMeshsyncDataHandlerMode = %q, want embedded", modeAfterEmbedded)
+	}
+
+	// 3. Reconnect back in operator mode without an explicit RemoveMeshSyncDataHandler:
+	// stale embedded-mode handler must be retired and replaced by a new operator handler.
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator).
+		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+	select {
+	case <-libStopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected stale embedded-mode libmeshsync run to be stopped on mode switch")
+	}
+	conns = dialer.opened()
+	if len(conns) != 2 {
+		t.Fatalf("expected 2 total operator broker connections after reconnect, got %d", len(conns))
+	}
+	if conns[1].isClosed() {
+		t.Fatal("expected new operator broker connection to be open")
+	}
+	mch.meshsyncMutex.Lock()
+	modeAfterOperator := mch.ctxMeshsyncDataHandlerMode
+	mch.meshsyncMutex.Unlock()
+	if modeAfterOperator != connections.MeshsyncDeploymentModeOperator {
+		t.Fatalf("ctxMeshsyncDataHandlerMode = %q, want operator", modeAfterOperator)
+	}
+
+	mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
 }

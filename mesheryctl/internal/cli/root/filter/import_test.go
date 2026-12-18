@@ -46,10 +46,47 @@ func TestImportCmdLocalRelativeFile(t *testing.T) {
 	require.NoError(t, FilterCmd.Execute())
 
 	require.NotContains(t, request, "url")
+	// Without --wasm-config the request omits config, so the server keeps
+	// any configuration it already stores.
+	require.NotContains(t, request, "config")
 	filterData, ok := request["filterData"].(map[string]interface{})
 	require.True(t, ok)
 	require.Equal(t, fileName, filterData["name"])
 	require.Equal(t, base64.StdEncoding.EncodeToString(fileContent), filterData["filterFile"])
+}
+
+func TestImportCmdSendsInlineWASMConfig(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	defer utils.ResetCommandFlags(FilterCmd, t)
+
+	utils.TokenFlag = utils.GetToken(t)
+	previousDir, err := os.Getwd()
+	require.NoError(t, err)
+	tempDir := t.TempDir()
+	require.NoError(t, os.Chdir(tempDir))
+	t.Cleanup(func() { require.NoError(t, os.Chdir(previousDir)) })
+
+	const fileName = "my-filter.wasm"
+	require.NoError(t, os.WriteFile(fileName, []byte("wasm filter bytes"), 0600))
+
+	var request map[string]interface{}
+	httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/filter", func(req *http.Request) (*http.Response, error) {
+		payload, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(payload, &request); err != nil {
+			return nil, err
+		}
+		return httpmock.NewStringResponse(200, "{}"), nil
+	})
+
+	FilterCmd.SetArgs([]string{"import", fileName, "--wasm-config", "ratelimit: 100"})
+	require.NoError(t, FilterCmd.Execute())
+
+	require.Equal(t, "ratelimit: 100", request["config"])
 }
 
 func TestImportCmdRemoteURL(t *testing.T) {

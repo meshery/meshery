@@ -3,14 +3,17 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 // notificationCenter.ts imports from '../store/slices/events'. Mock the action
 // creators so we don't need a real store. Use vi.hoisted so the factory can
 // safely reference the actions (vi.mock is hoisted above plain consts).
-const { eventActions } = vi.hoisted(() => ({
-  eventActions: {
-    deleteEvent: vi.fn((p) => ({ type: 'events/deleteEvent', payload: p })),
-    deleteEvents: vi.fn((p) => ({ type: 'events/deleteEvents', payload: p })),
-    updateEventStatus: vi.fn((p) => ({ type: 'events/updateEventStatus', payload: p })),
-    updateEvents: vi.fn((p) => ({ type: 'events/updateEvents', payload: p })),
-  },
-}));
+const { eventActions } = vi.hoisted(() => {
+  process.env.RTK_MESHERY_ENDPOINT_PREFIX ??= 'http://localhost';
+  return {
+    eventActions: {
+      deleteEvent: vi.fn((p) => ({ type: 'events/deleteEvent', payload: p })),
+      deleteEvents: vi.fn((p) => ({ type: 'events/deleteEvents', payload: p })),
+      updateEventStatus: vi.fn((p) => ({ type: 'events/updateEventStatus', payload: p })),
+      updateEvents: vi.fn((p) => ({ type: 'events/updateEvents', payload: p })),
+    },
+  };
+});
 vi.mock('../../store/slices/events', () => eventActions);
 vi.mock('../store/slices/events', () => eventActions);
 
@@ -195,6 +198,38 @@ describe('notificationCenter – HTTP contracts', () => {
 
     const resp = await fetch('/api/system/events?page=0', { method: 'GET' });
     expect(resp.ok).toBe(false);
+  });
+
+  it('updateEventConfig dispatches cleanly through the RTK Query endpoint without throwing', async () => {
+    const { configureStore } = await import('@reduxjs/toolkit');
+    const { api } = await import('../index');
+
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      status: 200,
+      redirected: false,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      url: 'http://localhost/api/system/events/config',
+      text: () => Promise.resolve('{}'),
+      json: () => Promise.resolve({}),
+      clone() {
+        return this;
+      },
+    });
+
+    const store = configureStore({
+      reducer: { [api.reducerPath]: api.reducer },
+      middleware: (g) => g().concat(api.middleware),
+    });
+
+    const result = await store.dispatch(
+      notificationCenterApi.endpoints.updateEventConfig.initiate('debug'),
+    );
+    expect(result).not.toHaveProperty('error');
+    const req = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as Request;
+    expect(req.method).toBe('PUT');
+    expect(req.url).toContain('/api/system/events/config');
+    expect(JSON.parse(await req.text())).toEqual({ eventLogLevel: 'debug' });
   });
 });
 

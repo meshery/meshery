@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/encoding"
 
 	meshsyncmodel "github.com/meshery/meshsync/pkg/model"
@@ -100,74 +101,94 @@ func appendProxyContainers(proxies []*Container, podName string, containers []co
 	return proxies
 }
 
+// queryDataPlanePods fetches Pod rows for clusterIDs within allNamespaces that carry proxy
+// attributes in both Spec and Status using SQL pushdown.
+func queryDataPlanePods(ctx context.Context, persister *database.Handler, clusterIDs, allNamespaces []string) ([]meshsyncmodel.KubernetesResource, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var object []meshsyncmodel.KubernetesResource
+	result := persister.WithContext(ctx).Model(&meshsyncmodel.KubernetesResource{}).
+		Preload("KubernetesResourceMeta", "namespace IN ?", allNamespaces).
+		Preload("Status").
+		Preload("Spec").
+		Where("cluster_id IN (?)", clusterIDs).
+		Where("EXISTS(SELECT 1 FROM kubernetes_resource_object_meta rom WHERE rom.id = kubernetes_resources.id AND rom.namespace IN ?)", allNamespaces).
+		Where("EXISTS(SELECT 1 FROM kubernetes_resource_specs rsp WHERE rsp.attribute LIKE ? AND rsp.id = kubernetes_resources.id)", `%proxy%`).
+		Where("EXISTS(SELECT 1 FROM kubernetes_resource_statuses rst WHERE rst.attribute LIKE ? AND rst.id = kubernetes_resources.id)", `%proxy%`).
+		Find(&object, "kind = ?", "Pod")
+	if result.Error != nil {
+		return nil, ErrQuery(result.Error)
+	}
+	return object, nil
+}
+
 // GetDataPlaneState fetches data-plane proxy containers for the given mesh
 // selectors (deduplicated, preserving order) and cluster IDs. It emits at
 // most one entry per selector, and only when at least one pod matched the
 // mesh namespace and cluster filter; such an entry may have no proxies when
 // matched pods yield no extracted proxy containers.
 func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*DataPlane, error) {
-	if len(selectors) > 0 {
-		seenSel := make(map[MeshType]struct{}, len(selectors))
-		uniqSel := make([]MeshType, 0, len(selectors))
-		for _, s := range selectors {
-			if _, ok := seenSel[s]; !ok {
-				seenSel[s] = struct{}{}
-				uniqSel = append(uniqSel, s)
-			}
-		}
-		selectors = uniqSel
+	cid = dedupeNonEmptyStrings(cid)
+	selectors = dedupeMeshTypes(selectors)
+	dataPlaneList := make([]*DataPlane, 0)
+	if provider == nil || provider.GetGenericPersister() == nil || len(cid) == 0 || len(selectors) == 0 {
+		return dataPlaneList, nil
 	}
 
-	dataPlaneList := make([]*DataPlane, 0)
-	cidMap := make(map[string]bool)
+	allNamespaces, nsToMeshTypes := collectMeshNamespaces(selectors)
+	if len(allNamespaces) == 0 {
+		return dataPlaneList, nil
+	}
 
+	object, err := queryDataPlanePods(ctx, provider.GetGenericPersister(), cid, allNamespaces)
+	if err != nil {
+		return nil, err
+	}
+
+	matchedSelectors := make(map[MeshType]bool, len(selectors))
+	proxiesBySelector := make(map[MeshType][]*Container, len(selectors))
+	cidMap := make(map[string]bool, len(cid))
 	for _, c := range cid {
 		cidMap[c] = true
 	}
 
-	if provider == nil || provider.GetGenericPersister() == nil {
-		return dataPlaneList, nil
+	for _, obj := range object {
+		if !cidMap[obj.ClusterID] || !meshsyncmodel.IsObject(obj) {
+			continue
+		}
+		affectedSelectors := nsToMeshTypes[obj.KubernetesResourceMeta.Namespace]
+		if len(affectedSelectors) == 0 {
+			continue
+		}
+		for _, meshType := range affectedSelectors {
+			matchedSelectors[meshType] = true
+		}
+		podProxies, err := extractProxyContainers(obj)
+		if err != nil {
+			return nil, err
+		}
+		for _, meshType := range affectedSelectors {
+			proxiesBySelector[meshType] = append(proxiesBySelector[meshType], podProxies...)
+		}
 	}
 
+	// Emit one DataPlane entry per selector whenever at least one pod matched
+	// the mesh namespace and cluster filter, even if no proxy containers were
+	// extracted (e.g. mismatched container/status slices), matching the
+	// existing contract pinned by TestGetDataPlaneState_ContainerStartedStates.
 	for _, selector := range selectors {
-		object := []meshsyncmodel.KubernetesResource{}
-		result := provider.GetGenericPersister().Model(&meshsyncmodel.KubernetesResource{}).
-			Preload("KubernetesResourceMeta", "namespace IN ?", controlPlaneNamespace[MeshType(selector)]).
-			Preload("Status").
-			Preload("Spec"). // get only resources specs that has proxy string inside its attributes
-			Where("EXISTS(SELECT 1 FROM kubernetes_resource_specs rsp WHERE rsp.attribute LIKE ? AND rsp.id = kubernetes_resources.id)", `%proxy%`).
-			// get only resources statuses that has proxy string inside its attributes
-			Where("EXISTS(SELECT 1 FROM kubernetes_resource_statuses rst WHERE rst.attribute LIKE ? AND rst.id = kubernetes_resources.id)", `%proxy%`).
-			Find(&object, "kind = ?", "Pod")
-
-		if result.Error != nil {
-			return nil, ErrQuery(result.Error)
+		if !matchedSelectors[selector] {
+			continue
 		}
-		proxies := make([]*Container, 0)
-		hasMatchingPod := false
-		for _, obj := range object {
-			if !cidMap[obj.ClusterID] {
-				continue
-			}
-			if meshsyncmodel.IsObject(obj) {
-				hasMatchingPod = true
-				podProxies, err := extractProxyContainers(obj)
-				if err != nil {
-					return nil, err
-				}
-				proxies = append(proxies, podProxies...)
-			}
+		proxies := proxiesBySelector[selector]
+		if proxies == nil {
+			proxies = make([]*Container, 0)
 		}
-		// Emit one DataPlane entry per selector whenever at least one pod matched
-		// the mesh namespace and cluster filter, even if no proxy containers were
-		// extracted (e.g. mismatched container/status slices), matching the
-		// existing contract pinned by TestGetDataPlaneState_ContainerStartedStates.
-		if hasMatchingPod {
-			dataPlaneList = append(dataPlaneList, &DataPlane{
-				Name:    strings.ToLower(selector.String()),
-				Proxies: proxies,
-			})
-		}
+		dataPlaneList = append(dataPlaneList, &DataPlane{
+			Name:    strings.ToLower(selector.String()),
+			Proxies: proxies,
+		})
 	}
 
 	return dataPlaneList, nil
@@ -202,31 +223,8 @@ func BatchGetDataPlaneState(ctx context.Context, selectors []MeshType, provider 
 // BatchGetDataPlaneStateDetailed fetches data-plane proxy containers for multiple clusters and mesh
 // selectors in a single batched SQL query, scoping Pod decode errors to the affected cluster and selectors.
 func BatchGetDataPlaneStateDetailed(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string]*DataPlaneClusterResult, error) {
-	if len(clusterIDs) > 0 {
-		seen := make(map[string]struct{}, len(clusterIDs))
-		uniq := make([]string, 0, len(clusterIDs))
-		for _, c := range clusterIDs {
-			if c == "" {
-				continue
-			}
-			if _, ok := seen[c]; !ok {
-				seen[c] = struct{}{}
-				uniq = append(uniq, c)
-			}
-		}
-		clusterIDs = uniq
-	}
-	if len(selectors) > 0 {
-		seenSel := make(map[MeshType]struct{}, len(selectors))
-		uniqSel := make([]MeshType, 0, len(selectors))
-		for _, s := range selectors {
-			if _, ok := seenSel[s]; !ok {
-				seenSel[s] = struct{}{}
-				uniqSel = append(uniqSel, s)
-			}
-		}
-		selectors = uniqSel
-	}
+	clusterIDs = dedupeNonEmptyStrings(clusterIDs)
+	selectors = dedupeMeshTypes(selectors)
 
 	resultMap := make(map[string]*DataPlaneClusterResult, len(clusterIDs))
 	for _, cid := range clusterIDs {
@@ -240,18 +238,7 @@ func BatchGetDataPlaneStateDetailed(ctx context.Context, selectors []MeshType, p
 		return resultMap, nil
 	}
 
-	nsSeen := make(map[string]struct{})
-	allNamespaces := make([]string, 0)
-	nsToMeshTypes := make(map[string][]MeshType)
-	for _, selector := range selectors {
-		for _, ns := range controlPlaneNamespace[selector] {
-			nsToMeshTypes[ns] = append(nsToMeshTypes[ns], selector)
-			if _, ok := nsSeen[ns]; !ok {
-				nsSeen[ns] = struct{}{}
-				allNamespaces = append(allNamespaces, ns)
-			}
-		}
-	}
+	allNamespaces, nsToMeshTypes := collectMeshNamespaces(selectors)
 
 	proxiesByCluster := make(map[string]map[MeshType][]*Container, len(clusterIDs))
 	for _, cid := range clusterIDs {
@@ -259,21 +246,9 @@ func BatchGetDataPlaneStateDetailed(ctx context.Context, selectors []MeshType, p
 	}
 
 	if len(allNamespaces) > 0 {
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		var object []meshsyncmodel.KubernetesResource
-		result := provider.GetGenericPersister().WithContext(ctx).Model(&meshsyncmodel.KubernetesResource{}).
-			Preload("KubernetesResourceMeta", "namespace IN ?", allNamespaces).
-			Preload("Status").
-			Preload("Spec").
-			Where("cluster_id IN (?)", clusterIDs).
-			Where("EXISTS(SELECT 1 FROM kubernetes_resource_object_meta rom WHERE rom.id = kubernetes_resources.id AND rom.namespace IN ?)", allNamespaces).
-			Where("EXISTS(SELECT 1 FROM kubernetes_resource_specs rsp WHERE rsp.attribute LIKE ? AND rsp.id = kubernetes_resources.id)", `%proxy%`).
-			Where("EXISTS(SELECT 1 FROM kubernetes_resource_statuses rst WHERE rst.attribute LIKE ? AND rst.id = kubernetes_resources.id)", `%proxy%`).
-			Find(&object, "kind = ?", "Pod")
-		if result.Error != nil {
-			return nil, ErrQuery(result.Error)
+		object, err := queryDataPlanePods(ctx, provider.GetGenericPersister(), clusterIDs, allNamespaces)
+		if err != nil {
+			return nil, err
 		}
 
 		for _, obj := range object {

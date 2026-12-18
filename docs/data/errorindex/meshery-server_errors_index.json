@@ -1754,28 +1754,6 @@
       ]
     },
     {
-      "code": "meshery-server-1108",
-      "moniker": "ErrResolvingRelationshipCode",
-      "component": {
-        "name": "meshery-server",
-        "type": "component"
-      },
-      "numericCode": "1108",
-      "severity": "alert",
-      "shortDescription": "could not resolve rego relationship",
-      "probableCause": [
-        "The rego evaluation engine failed to resolve policies",
-        "Design-File/Application-File is in incorrect format",
-        "The policy query is invalid",
-        "The evaluation engine response is unexpected for the code written"
-      ],
-      "suggestedRemediation": [
-        "Make sure the design-file/application-file is a valid yaml",
-        "Make sure you're providing correct rego query",
-        "Make sure the server is evaluating the query correctly, add some logs"
-      ]
-    },
-    {
       "code": "meshery-server-1109",
       "moniker": "ErrGetLatestVersionCode",
       "component": {
@@ -5394,23 +5372,6 @@
       ]
     },
     {
-      "code": "meshery-server-1367",
-      "moniker": "ErrCreatingOPAInstanceCode",
-      "component": {
-        "name": "meshery-server",
-        "type": "component"
-      },
-      "numericCode": "1367",
-      "severity": "alert",
-      "shortDescription": "Error creating OPA Instance.",
-      "probableCause": [
-        "Unable to create OPA instance, policies will not be evaluated."
-      ],
-      "suggestedRemediation": [
-        "Ensure relationships are registered"
-      ]
-    },
-    {
       "code": "meshery-server-1368",
       "moniker": "ErrStatusCodeCode",
       "component": {
@@ -6260,7 +6221,7 @@
       "shortDescription": "Relationship policy evaluation timed out",
       "probableCause": [
         "The design is large enough that the policy engine needs more than the configured timeout.",
-        "One of the Rego/Go policies under evaluation is in a slow path or infinite loop."
+        "One of the relationship policies under evaluation is in a slow path or infinite loop."
       ],
       "suggestedRemediation": [
         "Increase the POLICY_EVAL_TIMEOUT setting (default 3m) if the design genuinely needs more time, or retry with a smaller design."
@@ -8200,6 +8161,40 @@
       ],
       "suggestedRemediation": [
         "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1527",
+      "moniker": "ErrMigrateMeshSyncIndexesCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1527",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1528",
+      "moniker": "ErrIgnoredDependencyCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1528",
+      "severity": "alert",
+      "shortDescription": "An ignored component depends on a component being removed",
+      "probableCause": [
+        "The component you are removing is still in the dependsOn list of the ignored component"
+      ],
+      "suggestedRemediation": [
+        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
       ]
     }
   ],

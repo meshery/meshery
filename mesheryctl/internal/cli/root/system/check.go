@@ -37,7 +37,7 @@ import (
 	"github.com/meshery/meshery/server/handlers"
 	"github.com/meshery/meshery/server/models"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
-	v1core "k8s.io/api/core/v1"
+	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -676,36 +676,78 @@ func isBrokerPodName(cleanedName string) bool {
 
 // isPodHealthy reports whether a pod is Running with a true Ready condition.
 // Presence of a pod is not enough: a Pending or Failed pod is not healthy.
-func isPodHealthy(pod v1core.Pod) bool {
-	if pod.Status.Phase != v1core.PodRunning {
+func isPodHealthy(pod corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodRunning {
 		return false
 	}
 	for _, cond := range pod.Status.Conditions {
-		if cond.Type == v1core.PodReady {
-			return cond.Status == v1core.ConditionTrue
+		if cond.Type == corev1.PodReady {
+			return cond.Status == corev1.ConditionTrue
 		}
 	}
 	return false
 }
 
-// componentPodStatus reports whether the Meshery operator, broker and meshsync
-// each have a healthy pod. A component is only counted when its pod is Running
-// and Ready, so a Pending or Failed pod never yields a healthy verdict.
-func componentPodStatus(pods []v1core.Pod) (operator, broker, meshsync bool) {
-	for i := range pods {
-		if !isPodHealthy(pods[i]) {
+func isMesheryOperatorPod(pod *corev1.Pod, owner *v1.OwnerReference, cleanName string) bool {
+	if owner == nil || owner.APIVersion != "apps/v1" || owner.Kind != "ReplicaSet" {
+		return false
+	}
+
+	const operatorRepository = "meshery/meshery-operator"
+	hasOperatorName := cleanName == operatorPod || pod.Labels["app.kubernetes.io/name"] == operatorPod
+
+	return slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
+		repository, _, _ := strings.Cut(container.Image, "@")
+		if tag := strings.LastIndex(repository, ":"); tag > strings.LastIndex(repository, "/") {
+			repository = repository[:tag]
+		}
+
+		mirroredImage := strings.HasSuffix(repository, "/"+operatorRepository)
+		if strings.TrimPrefix(repository, "docker.io/") == operatorRepository ||
+			(hasOperatorName && mirroredImage) {
+			return true
+		}
+
+		return slices.Equal(container.Command, []string{"/manager"}) &&
+			(hasOperatorName || (container.Name == "manager" && mirroredImage))
+	})
+}
+
+const (
+	operatorPod = "meshery-operator"
+	meshSyncPod = "meshery-meshsync"
+	brokerPod   = "meshery-broker"
+)
+
+func componentPodStatus(pods []corev1.Pod) map[string]bool {
+	// A missing key means no pod matched. Keep a component ready if any of its
+	// replicas is ready, regardless of the order in which the pods are listed.
+	podReadiness := make(map[string]bool)
+	for _, pod := range pods {
+		owner := v1.GetControllerOfNoCopy(&pod)
+		if owner != nil && owner.Kind == "Job" {
 			continue
 		}
-		switch name := utils.GetCleanPodName(pods[i].GetName()); {
-		case name == "meshery-operator":
-			operator = true
+
+		name := utils.GetCleanPodName(pod.GetName())
+		switch {
+		case isMesheryOperatorPod(&pod, owner, name):
+			name = operatorPod
+		case slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
+			return container.Name == "meshery"
+		}):
+			continue
 		case isBrokerPodName(name):
-			broker = true
-		case name == "meshery-meshsync":
-			meshsync = true
+			name = brokerPod
+		case name == meshSyncPod:
+		default:
+			continue
+		}
+		if !podReadiness[name] {
+			podReadiness[name] = pod.DeletionTimestamp == nil && isPodHealthy(pod)
 		}
 	}
-	return operator, broker, meshsync
+	return podReadiness
 }
 
 // runOperatorHealthChecks executes health-checks for Operators
@@ -724,30 +766,32 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		return err
 	}
 
-	// Presence of a pod by name is not proof of health: a Pending or Failed pod
-	// must not be reported as running. componentPodStatus only counts a
-	// component whose pod is Running with a Ready condition.
-	operatorCheck, brokerCheck, meshsyncCheck := componentPodStatus(podList.Items)
-
-	if !operatorCheck {
-		utils.Log.Info("!! Meshery Operator is not running")
-	} else {
-		utils.Log.Info("✓ Meshery Operator is running")
+	podReadiness := componentPodStatus(podList.Items)
+	if ready, found := podReadiness[operatorPod]; !ready {
+		if found {
+			return ErrOperatorPodsUnready()
+		}
+		return ErrOperatorPodsMissing()
 	}
+	utils.Log.Info("✓ Meshery Operator is running")
 
-	if !meshsyncCheck {
-		failure++
-		utils.Log.Info("!! Meshsync is not running")
-	} else {
-		utils.Log.Info("✓ Meshsync is running")
+	checkDependency := func(name, component string) bool {
+		ready, found := podReadiness[name]
+		switch {
+		case ready:
+			utils.Log.Infof("✓ %s is running", component)
+		case found:
+			utils.Log.Infof("!! %s has no ready pods", component)
+		default:
+			utils.Log.Infof("!! %s is not running", component)
+		}
+		if !ready {
+			failure++
+		}
+		return ready
 	}
-
-	if !brokerCheck {
-		failure++
-		utils.Log.Info("!! Meshery Broker is not running")
-	} else {
-		utils.Log.Info("✓ Meshery Broker is running")
-
+	checkDependency(meshSyncPod, "Meshsync")
+	if checkDependency(brokerPod, "Meshery Broker") {
 		// Check if broker CR contains Status.Endpoint object with External and Internal parts
 		const (
 			brokerGroup    = "meshery.io"
@@ -804,13 +848,6 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		}
 	}
 
-	// Return an error at the system check boundary so `mesheryctl system check`
-	// and `--operator` still exit non-zero when the operator is absent. doctor
-	// collects this single error (it does not also increment failure), so the
-	// issue is counted exactly once there.
-	if !operatorCheck {
-		return errors.New("!! Meshery Operator is not running")
-	}
 	return nil
 }
 
