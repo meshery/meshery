@@ -78,6 +78,20 @@ and set it to `false`? Neither used to matter. If embedded MeshSync is using the
 server's account, you'll need `rbac.nodes: true` or it'll keep waiting for the
 list of nodes.
 
+**Where's the list of nodes in my load test results? I can see them in
+MeshSync.**
+
+Can you list the nodes with the credentials you used for the load test?
+Try it before you run the test. MeshSync may be using a separate service
+account altogether.
+
+```text
+kubectl --context <load-test-context> auth can-i list nodes
+```
+
+If the answer is no, the test can still go through. You'll have to run it
+again once you have access if you want the nodes in the results.
+
 ### API groups in the server role
 
 **I installed Istio after I installed Meshery. Do I have to install Meshery all
