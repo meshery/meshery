@@ -62,7 +62,11 @@ MeshSync's code performs no writes against your cluster - it lists and watches. 
 - **Operator mode** installs the meshery-operator Helm chart, which gives the operator and MeshSync separate roles. The operator's own `meshery-operator-role` is deliberately narrow - no wildcards: it manages core `configmaps`, `secrets`, and `services`, `deployments` and `statefulsets` (apps), and its own `brokers.meshery.io` and `meshsyncs.meshery.io` custom resources - the objects it needs to run Broker and MeshSync - and grants no reads of the rest of the cluster.
 
   MeshSync reads through the read-only `meshery-meshsync-role`: `list` and `watch` on every resource type (the watch-list is yours to configure, so the role cannot know in advance which types it covers), plus `get` on its own MeshSync resource, Namespaces, and `pods/log`. It holds no write verbs and no wildcard `get`, which would also open the exec, attach, port-forward, and proxy subresources. Narrow discovery with the watch-list; to bound it by RBAC instead, use embedded mode with a read-only identity scoped to the namespaces and types you want discovered. Operator releases up to 1.0.6 run MeshSync as `meshery-operator`, so the chart binds that role to `meshery-operator`; with an operator release that supports `MESHSYNC_SERVICE_ACCOUNT` and the chart's `meshsync.serviceAccount.dedicated` on, MeshSync runs as its own `meshery-meshsync` ServiceAccount instead, and only then is its read-only posture enforced by RBAC rather than by its code alone - as `meshery-operator` it also holds the operator's write permissions (see the [chart README](https://github.com/meshery/meshery/tree/master/install/kubernetes/helm/meshery-operator#meshsync-identity-and-rbac)).
-- **In-cluster Meshery Server** (the `meshery` Helm chart) is the opposite end of the spectrum: its ServiceAccount is bound to a ClusterRole granting `*` on `*`. If Meshery Server itself runs in a cluster, discovery of that local cluster is effectively unrestricted, and the server holds write access it uses for deploying designs. Factor this into which cluster hosts your Meshery Server.
+- **In-cluster Meshery Server**. The server can create and delete pods in any
+  namespace. So why can't it list the nodes in the very same cluster? Check your
+  Helm values. If you use the server's own ServiceAccount to watch the nodes,
+  you'll need `rbac.nodes: true` in the `meshery` chart. See
+  [Node access]({{< ref "security-hardening.md#node-access" >}}).
 
 ### Network reachability
 
