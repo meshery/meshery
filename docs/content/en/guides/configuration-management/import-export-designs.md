@@ -99,6 +99,16 @@ one at a time. With both off it can get to the end without finding the
 worker or setting `helmDiscoveryIncomplete`. Try importing the chart with
 just `jobs.enabled` turned on.
 
+**I only had to turn on `worker.enabled`. Why didn't I get the worker?**
+
+Have a look at the other Deployment in the output of `helm template`.
+What image did you get for the API with `worker.enabled` set to `false`?
+Try it again with `true`. Did the tag change? You can't get the worker
+that way and keep the API the way it was. Meshery leaves the worker
+out in that case, and if the API disappears altogether. If it's the
+second image you want, import the chart with `worker.enabled` set to
+`true`.
+
 **Why did my dry run fail when I ignored the worker?**
 
 Have a look at `dependsOn` on the API. If you've got `dependsOn: [worker]`
