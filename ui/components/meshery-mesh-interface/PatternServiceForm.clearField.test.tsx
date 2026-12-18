@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'node:url';
 
 // The form does not depend on store state, and the real store drags in the
 // navigator and its raw-JSX SVG assets, which the test runner cannot transform.
@@ -64,7 +65,10 @@ function compareVersions(a: string, b: string): number {
 }
 
 function resolveConfigMapPath(): string {
-  const modelsDir = path.resolve(__dirname, '../../../models/kubernetes');
+  const modelsDir = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../../models/kubernetes',
+  );
   const expected = 'models/kubernetes/<version>/v1.0.0/components/ConfigMap.json';
 
   const versions = fs
