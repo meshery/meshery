@@ -85,15 +85,18 @@ mesheryctl system token create my-token -f [token-path] --set
 		if err := config.AddTokenToConfig(token, configPath); err != nil {
 			return errors.Wrap(err, "Could not create specified token to config")
 		}
-		utils.Log.Info(fmt.Sprintf("Token %s created.", tokenName))
-		if set {
-			targetContext := resolveTokenTargetContext(cmd, configPath)
-			if err = assignTokenWithRollback(tokenName, configPath, targetContext, config.SetTokenToConfig, config.DeleteTokenFromConfig); err != nil {
-				utils.Log.Error(err)
-				return err
-			}
-			utils.Log.Info(fmt.Sprintf("Token: %s set on context %s.", tokenName, targetContext))
+		if !set {
+			utils.Log.Info(fmt.Sprintf("Token %s created.", tokenName))
+			return nil
 		}
+		// A failed --set removes the token again, so report it as created
+		// only once it is set.
+		targetContext := resolveTokenTargetContext(cmd, configPath)
+		if err = assignTokenWithRollback(tokenName, configPath, targetContext, config.SetTokenToConfig, config.DeleteTokenFromConfig); err != nil {
+			return err
+		}
+		utils.Log.Info(fmt.Sprintf("Token %s created.", tokenName))
+		utils.Log.Info(fmt.Sprintf("Token: %s set on context %s.", tokenName, targetContext))
 		return nil
 	},
 }
@@ -130,9 +133,7 @@ mesheryctl system token set my-token
 		targetContext := resolveTokenTargetContext(cmd, configPath)
 
 		if err = config.SetTokenToConfig(tokenName, configPath, targetContext); err != nil {
-			assignErr := ErrAssignToken(err, tokenName, targetContext)
-			utils.Log.Error(assignErr)
-			return assignErr
+			return ErrAssignToken(err, tokenName, targetContext)
 		}
 		utils.Log.Infof("Token %s set for context %s", tokenName, targetContext)
 		return nil
