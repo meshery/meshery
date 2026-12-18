@@ -202,30 +202,32 @@ func buildDoctorResult(name string, ctx *config.Context, failures int, checkErro
 	}
 
 	messages := []string{}
-	seen := map[string]bool{}
-	add := func(line string) {
-		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "!!"))
-		if ctx.Token != "" {
-			line = strings.ReplaceAll(line, ctx.Token, "[REDACTED]")
-		}
-		if line == "" || seen[line] {
-			return
-		}
-		seen[line] = true
-		messages = append(messages, line)
+	clean := func(line string) string {
+		return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "!!"))
 	}
 
+	// Logged failures are kept as-is, including repeats: two checks that log
+	// the identical line are two issues and must be two messages.
+	loggedSet := map[string]bool{}
 	for _, line := range strings.Split(logged, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "!!") {
-			add(line)
+		if !strings.HasPrefix(strings.TrimSpace(line), "!!") {
+			continue
+		}
+		if m := clean(line); m != "" {
+			loggedSet[m] = true
+			messages = append(messages, m)
 		}
 	}
+	// A returned error line is dropped only when the same failure was already
+	// logged (the cross-source duplicate).
 	for _, e := range checkErrors {
 		if e == nil {
 			continue
 		}
 		for _, line := range strings.Split(e.Error(), "\n") {
-			add(line)
+			if m := clean(line); m != "" && !loggedSet[m] {
+				messages = append(messages, m)
+			}
 		}
 	}
 
