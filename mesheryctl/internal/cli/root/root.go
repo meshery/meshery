@@ -281,11 +281,9 @@ func configFreeCommand(args []string) bool {
 	if err != nil {
 		return false
 	}
-	switch cmd.Name() {
-	case "help", "completion", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
-		return true
-	}
-	return false
+	// Without a subcommand, mesheryctl only prints help. Shell completion
+	// (__complete) disables flag parsing, so --config never reaches here.
+	return cmd == RootCmd || cmd.Name() == "help" || cmd.Name() == "completion"
 }
 
 // Cobra parses flags before running OnInitialize. Look up the selected
