@@ -339,8 +339,10 @@ func TestPromptAsyncPagination(t *testing.T) {
 				&result,
 			)
 
-			switch {
-			case tt.errIs != nil || tt.errContains != "" || tt.errCode != "":
+			if tt.expectError {
+				if !assert.Error(t, err) {
+					return
+				}
 				if tt.errIs != nil {
 					assert.ErrorIs(t, err, tt.errIs)
 				}
@@ -350,9 +352,7 @@ func TestPromptAsyncPagination(t *testing.T) {
 				if tt.errCode != "" {
 					assert.Equal(t, tt.errCode, errors.GetCode(err))
 				}
-			case tt.expectError:
-				assert.Error(t, err)
-			default:
+			} else {
 				assert.NoError(t, err)
 				if tt.expectItem != nil {
 					assert.Equal(t, tt.expectItem.ID, result.ID)
