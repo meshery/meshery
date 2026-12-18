@@ -105,6 +105,19 @@ describe('useNodeTableConfig', () => {
     expect(container.textContent).toContain('-');
   });
 
+  it.each([
+    ['False', 'NotReady'],
+    ['Unknown', 'Unknown'],
+  ])('reports Ready=%s in Conditions', (status, expected) => {
+    const column = config.columns.find((c) => c.label === 'Conditions')!;
+    const conditions = [
+      { type: 'MemoryPressure', status: 'False' },
+      { type: 'Ready', status },
+    ];
+    const cell = column.options.customBodyRender!(JSON.stringify({ conditions }), { rowIndex: 0 });
+    expect(render(<>{cell}</>).container.textContent).toBe(expected);
+  });
+
   it('renders the conditions cell using getStatus output when present', () => {
     const conditionsCol = config.columns[9];
     const { container } = render(conditionsCol.options.customBodyRender('Ready'));
