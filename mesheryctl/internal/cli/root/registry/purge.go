@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -238,11 +239,37 @@ type namedVersion struct {
 	version *semver.Version
 }
 
-// planModelVersions decides which version directories under modelPath to
-// retain (the retain most recent, by real semver ordering) and which to
-// remove. Directory entries that are not directories, or whose name does not
-// parse as a semver version, are left out of both lists entirely - they are
-// never counted toward the retain budget and never removed.
+// hasPurgeModelDefinition recognizes the same layouts as model build, but
+// requires a regular file so a symlink cannot make a directory purgeable.
+func hasPurgeModelDefinition(dir string) (bool, error) {
+	isDefinition := func(entry os.DirEntry) bool {
+		return entry.Type().IsRegular() && (entry.Name() == "model.json" || entry.Name() == "model.yaml")
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(entries, isDefinition) {
+		return true, nil
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		children, err := os.ReadDir(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(children, isDefinition) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// planModelVersions keeps the newest retain versions by semver. Only
+// directories containing a model definition are eligible for either list.
 func planModelVersions(modelPath string, retain int) (retainNames, removeNames []string, err error) {
 	entries, err := os.ReadDir(modelPath)
 	if err != nil {
@@ -256,6 +283,13 @@ func planModelVersions(modelPath string, retain int) (retainNames, removeNames [
 		}
 		v, err := semver.NewVersion(entry.Name())
 		if err != nil {
+			continue
+		}
+		hasDefinition, err := hasPurgeModelDefinition(filepath.Join(modelPath, entry.Name()))
+		if err != nil {
+			return nil, nil, err
+		}
+		if !hasDefinition {
 			continue
 		}
 		versions = append(versions, namedVersion{name: entry.Name(), version: v})
@@ -296,7 +330,7 @@ func printPurgePlan(plan *purgePlan) {
 	if len(plan.noVersionModels) > 0 {
 		noVersion := append([]string(nil), plan.noVersionModels...)
 		sort.Strings(noVersion)
-		utils.Log.Warn(fmt.Errorf("models with no parseable version directories (left untouched): %s", strings.Join(noVersion, ", ")))
+		utils.Log.Warn(fmt.Errorf("models with no eligible version directories (left untouched): %s", strings.Join(noVersion, ", ")))
 	}
 
 	names := make([]string, 0, len(plan.models))

@@ -15,6 +15,7 @@
 package registry
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,15 +27,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// buildModelDir creates modelsDir/name containing one directory per entry in
-// versionDirs plus one empty file per entry in extraFiles (used to simulate
-// stray non-version entries like model_template.json or .DS_Store).
+// buildModelDir creates repository-style model versions and optional stray files.
 func buildModelDir(t *testing.T, modelsDir, name string, versionDirs, extraFiles []string) {
 	t.Helper()
 	modelPath := filepath.Join(modelsDir, name)
 	require.NoError(t, os.MkdirAll(modelPath, 0o755))
+	definition := fmt.Sprintf(`{"schemaVersion":"models.meshery.io/v1beta2","name":%q,"version":"v1.0.0"}`, name)
 	for _, v := range versionDirs {
-		require.NoError(t, os.MkdirAll(filepath.Join(modelPath, v, "v1.0.0"), 0o755))
+		dir := filepath.Join(modelPath, v, "v1.0.0")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "model.json"), []byte(definition), 0o644))
 	}
 	for _, f := range extraFiles {
 		require.NoError(t, os.WriteFile(filepath.Join(modelPath, f), []byte("x"), 0o644))
@@ -115,14 +117,63 @@ func TestPlanModelVersions(t *testing.T) {
 	}
 }
 
+func TestPurgeIgnoresNotesDirectory(t *testing.T) {
+	resetPurgeFlags(t)
+	root := t.TempDir()
+	modelsDir := filepath.Join(root, "models")
+	const name = "aad-pod-identity"
+	buildModelDir(t, modelsDir, name, []string{"4.1.18"}, nil)
+	modelPath := filepath.Join(modelsDir, name)
+	notes := filepath.Join(modelPath, "2026-12-17", "notes.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(notes), 0o755))
+	require.NoError(t, os.WriteFile(notes, []byte("notes"), 0o644))
+
+	retain, remove, err := planModelVersions(modelPath, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"4.1.18"}, retain)
+	assert.Empty(t, remove)
+
+	t.Chdir(root)
+	utils.SilentFlag = true
+	require.NoError(t, purgeCmd.RunE(purgeCmd, nil))
+	assert.FileExists(t, filepath.Join(modelPath, "4.1.18", "v1.0.0", "model.json"))
+	assert.FileExists(t, notes)
+}
+
+func TestPlanModelVersionsRequiresDefinition(t *testing.T) {
+	dir := t.TempDir()
+	for _, file := range []string{
+		"0.1.0/notes.txt",
+		"1.0.0/model.json",
+		"2.0.0/model.yaml",
+		"3.0.0/v1.0.0/model.yaml",
+		"4.0.0/docs/example/model.json",
+	} {
+		path := filepath.Join(dir, file)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(`{"name":"test-model"}`), 0o644))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "5.0.0", "model.json"), 0o755))
+
+	retain, remove, err := planModelVersions(dir, 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"2.0.0", "3.0.0"}, retain)
+	assert.Equal(t, []string{"1.0.0"}, remove)
+}
+
 func TestPlanModelVersionsIgnoresSymlinks(t *testing.T) {
 	modelsDir := t.TempDir()
 	buildModelDir(t, modelsDir, "some-model", []string{"v1.0.0", "v1.1.0"}, nil)
 
 	outside := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(outside, "v9.9.9"), 0o755))
+	buildModelDir(t, outside, "other", []string{"v9.9.9"}, nil)
+	target := filepath.Join(outside, "other", "v9.9.9")
 	link := filepath.Join(modelsDir, "some-model", "v9.9.9")
-	require.NoError(t, os.Symlink(filepath.Join(outside, "v9.9.9"), link))
+	require.NoError(t, os.Symlink(target, link))
+	fake := filepath.Join(modelsDir, "some-model", "v8.0.0")
+	require.NoError(t, os.Mkdir(fake, 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(target, "v1.0.0"), filepath.Join(fake, "v1.0.0")))
+	require.NoError(t, os.Symlink(filepath.Join(target, "v1.0.0", "model.json"), filepath.Join(fake, "model.json")))
 
 	retain, remove, err := planModelVersions(filepath.Join(modelsDir, "some-model"), 1)
 	require.NoError(t, err)
