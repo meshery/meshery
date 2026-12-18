@@ -208,17 +208,26 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 			// A retry was queued. Before re-running setup, verify that the
 			// connection is still meant to be connected. If it transitioned away
-			// (e.g. Disconnect or Delete), abort the queued setup.
-			latestConn, _, errConn := provider.GetConnectionByID(token, connectionID)
-			if errConn != nil || !isConnectionMeantToBeConnected(latestConn) {
-				if machinectx.log != nil {
-					machinectx.log.Infof("Skipping queued Kubernetes connection setup for %s: connection is no longer connected", k8sCtx.Name)
+			// (e.g. Disconnect or Delete), abort the queued setup — unless a
+			// new retry was queued while GetConnectionByID was in flight.
+			for {
+				latestConn, _, errConn := provider.GetConnectionByID(token, connectionID)
+				if errConn == nil && isConnectionMeantToBeConnected(latestConn) {
+					break
 				}
 				machinectx.setupLock.Lock()
+				if !machinectx.disconnected && machinectx.retryPending {
+					machinectx.retryPending = false
+					machinectx.setupLock.Unlock()
+					continue
+				}
 				machinectx.retryPending = false
 				machinectx.setupInProgress = false
 				workerExitedCleanly = true
 				machinectx.setupLock.Unlock()
+				if machinectx.log != nil {
+					machinectx.log.Infof("Skipping queued Kubernetes connection setup for %s: connection is no longer connected", k8sCtx.Name)
+				}
 				return
 			}
 		}
