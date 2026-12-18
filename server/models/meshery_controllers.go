@@ -1915,6 +1915,15 @@ func (mch *MesheryControllersHelper) AttachClusterAtEpoch(
 	if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
 		return
 	}
+	if !updateConfig {
+		mch.meshsyncMutex.Lock()
+		if mch.ctxMeshsyncDataHandler != nil && mch.ctxMeshsyncDataHandlerMode != "" {
+			mode = mch.ctxMeshsyncDataHandlerMode
+		} else if !embeddedRunChanExited(mch.pendingRetiredEmbeddedRunDone) && mch.meshsyncDeploymentMode != "" {
+			mode = mch.meshsyncDeploymentMode
+		}
+		mch.meshsyncMutex.Unlock()
+	}
 	mch.SetMeshsyncSessionEpoch(epoch)
 	mch.attachLocked(ctx, ot, k8sctx, cfg, updateConfig, mode, userID, mesheryInstanceID, provider)
 }
