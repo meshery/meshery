@@ -1887,11 +1887,17 @@ func (mch *MesheryControllersHelper) AttachCluster(
 // session epoch it snapshotted. The epoch is recorded under lifecycleMu and only
 // after the lifecycle check, so a pass whose lifecycle was already cancelled
 // cannot move the epoch that a live handler is compared against.
+//
+// updateConfig is false when the pass could not resolve the controllers
+// configuration. The helper then keeps the configuration it already holds, so a
+// failed read of the defaults store is not mistaken for a removed filter and
+// does not restart a running embedded handler.
 func (mch *MesheryControllersHelper) AttachClusterAtEpoch(
 	ctx context.Context,
 	ot *OperatorTracker,
 	k8sctx K8sContext,
 	cfg *controllersconfig.MesheryControllersConfig,
+	updateConfig bool,
 	mode connections.MeshsyncDeploymentMode,
 	epoch uint64,
 	userID, mesheryInstanceID core.Uuid,
@@ -1903,7 +1909,7 @@ func (mch *MesheryControllersHelper) AttachClusterAtEpoch(
 		return
 	}
 	mch.SetMeshsyncSessionEpoch(epoch)
-	mch.attachLocked(ctx, ot, k8sctx, cfg, true, mode, userID, mesheryInstanceID, provider)
+	mch.attachLocked(ctx, ot, k8sctx, cfg, updateConfig, mode, userID, mesheryInstanceID, provider)
 }
 
 // ReconcileDeploymentMode atomically detaches the previous controller and

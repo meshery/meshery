@@ -1948,7 +1948,7 @@ func TestAttachClusterAtEpoch_CancelledLifecycleLeavesEpochUnchanged(t *testing.
 	k8sCtx := reachableK8sContext()
 	userID := core.Uuid(uuid.Must(uuid.NewV4()))
 	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
-	mch.AttachClusterAtEpoch(ctx, nil, k8sCtx, nil, connections.MeshsyncDeploymentModeEmbedded, 1, userID, sysID, nil)
+	mch.AttachClusterAtEpoch(ctx, nil, k8sCtx, nil, true, connections.MeshsyncDeploymentModeEmbedded, 1, userID, sysID, nil)
 
 	mch.meshsyncMutex.Lock()
 	got := mch.meshsyncSessionEpoch
