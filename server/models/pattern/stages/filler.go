@@ -42,20 +42,34 @@ func Filler(skipPrintLogs bool) ChainStageFunction {
 	return FillerFor(nil, skipPrintLogs)
 }
 
-// FillerFor can read an ignored declaration on undeploy. Only the active
-// components are filled, validated and sent to the cluster.
+// Undeploy may need an ignored component's values and dependencies.
+// Only active components are validated and sent to the cluster.
 func FillerFor(prov ServiceInfoProvider, skipPrintLogs bool) ChainStageFunction {
 	return func(data *Data, err error, next ChainStageNextFunction) {
 		if err != nil {
 			next(data, err)
 			return
 		}
-		lookup := referenceable(data, prov != nil && prov.IsDelete())
+		isDelete := prov != nil && prov.IsDelete()
+		lookup := referenceable(data, isDelete)
 		flattenedComponent := map[string]interface{}{}
 		utils.FlattenMap("", utils.ToMapStringInterface(lookup), flattenedComponent)
 		// Never print the contents of ignored declarations.
 		if !skipPrintLogs && lookup == data.Pattern {
 			fmt.Printf("%+#v\n", flattenedComponent)
+		}
+		// Only dependsOn can keep us from removing an ignored component's
+		// prerequisites. Leave its other references alone.
+		if isDelete && len(data.Pattern.Components) > 0 {
+			for _, c := range ignoredComponents(data.declared) {
+				if c.Metadata.IsAnnotation {
+					continue
+				}
+				if err := fillDependsOn(data.Pattern.Name, c, flattenedComponent); err != nil {
+					next(data, resolveReferenceError(err))
+					return
+				}
+			}
 		}
 		err = fill(data.Pattern, flattenedComponent)
 		if next != nil {
