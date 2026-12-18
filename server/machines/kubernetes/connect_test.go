@@ -862,10 +862,111 @@ func TestConnectAction_EmbeddedSameModeRoutineSyncPreservedAndReconnectRestarts(
 	}
 	waitSetupDone()
 
+	// 5. Manual reconnect via WithPriorStatus(NOTFOUND) after Status=CONNECTED
+	// was already persisted must also retire and restart the handler.
+	statusMu.Lock()
+	conn.Status = connections.CONNECTED
+	statusMu.Unlock()
+	manualReconnectCtx := machines.WithPriorStatus(ctx, connections.NOTFOUND)
+	if _, _, err := ca.Execute(manualReconnectCtx, machinectx, nil); err != nil {
+		t.Fatalf("manual WithPriorStatus reconnect failed: %v", err)
+	}
+	select {
+	case stopped := <-libStopped:
+		if stopped != 3 {
+			t.Fatalf("expected run 3 to stop on manual reconnect, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 3 stop on manual reconnect")
+	}
+	select {
+	case started := <-libStarted:
+		if started != 4 {
+			t.Fatalf("expected run 4 to start on manual reconnect, got %d", started)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 4 start on manual reconnect")
+	}
+	waitSetupDone()
+
+	// 6. Overlapping reconnect while a routine CONNECTED setup is in flight must
+	// bump sessionEpoch for the queued retry without double-restarting.
+	machinectx.controllerLock.Lock()
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		machinectx.controllerLock.Unlock()
+		t.Fatalf("in-flight routine connect failed: %v", err)
+	}
+	if _, _, err := ca.Execute(manualReconnectCtx, machinectx, nil); err != nil {
+		machinectx.controllerLock.Unlock()
+		t.Fatalf("overlapping manual reconnect failed: %v", err)
+	}
+	machinectx.controllerLock.Unlock()
+
+	select {
+	case stopped := <-libStopped:
+		if stopped != 4 {
+			t.Fatalf("expected run 4 to stop on overlapping reconnect, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 4 stop on overlapping reconnect")
+	}
+	select {
+	case started := <-libStarted:
+		if started != 5 {
+			t.Fatalf("expected run 5 to start on overlapping reconnect, got %d", started)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 5 start on overlapping reconnect")
+	}
+	waitSetupDone()
+	if got := libRuns.Load(); got != 5 {
+		t.Fatalf("expected overlapping reconnect to restart once (runs=5), got %d", got)
+	}
+
+	// 7. Duplicate overlapping non-CONNECTED connect while an already-bumped setup
+	// is in flight must not bump sessionEpoch a second time or double-restart.
+	statusMu.Lock()
+	conn.Status = connections.NOTFOUND
+	statusMu.Unlock()
+	machinectx.controllerLock.Lock()
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		machinectx.controllerLock.Unlock()
+		t.Fatalf("first NOTFOUND connect failed: %v", err)
+	}
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		machinectx.controllerLock.Unlock()
+		t.Fatalf("overlapping NOTFOUND connect failed: %v", err)
+	}
+	machinectx.controllerLock.Unlock()
+
+	select {
+	case stopped := <-libStopped:
+		if stopped != 5 {
+			t.Fatalf("expected run 5 to stop on NOTFOUND connect, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 5 stop on NOTFOUND connect")
+	}
+	select {
+	case started := <-libStarted:
+		if started != 6 {
+			t.Fatalf("expected run 6 to start on NOTFOUND connect, got %d", started)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 6 start on NOTFOUND connect")
+	}
+	waitSetupDone()
+	if got := libRuns.Load(); got != 6 {
+		t.Fatalf("expected duplicate overlapping NOTFOUND connect not to double-restart (runs=6), got %d", got)
+	}
+
 	eventsMu.Lock()
 	gotEvents := append([]string(nil), runEvents...)
 	eventsMu.Unlock()
-	wantEvents := []string{"start:1", "stop:1", "start:2", "stop:2", "start:3"}
+	wantEvents := []string{
+		"start:1", "stop:1", "start:2", "stop:2", "start:3",
+		"stop:3", "start:4", "stop:4", "start:5", "stop:5", "start:6",
+	}
 	if len(gotEvents) != len(wantEvents) {
 		t.Fatalf("events = %v, want %v", gotEvents, wantEvents)
 	}
@@ -880,11 +981,11 @@ func TestConnectAction_EmbeddedSameModeRoutineSyncPreservedAndReconnectRestarts(
 	}
 	select {
 	case stopped := <-libStopped:
-		if stopped != 3 {
-			t.Fatalf("expected run 3 to stop on cleanup disconnect, got %d", stopped)
+		if stopped != 6 {
+			t.Fatalf("expected run 6 to stop on cleanup disconnect, got %d", stopped)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for run 3 cleanup stop")
+		t.Fatal("timed out waiting for run 6 cleanup stop")
 	}
 	machinectx.detachWG.Wait()
 }

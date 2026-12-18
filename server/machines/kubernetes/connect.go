@@ -113,14 +113,22 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		connections.MeshsyncDeploymentModeFromString(viper.GetString("MESHSYNC_DEFAULT_DEPLOYMENT_MODE")),
 	).Mode
 
+	preConnectStatus := connection.Status
+	if prior, ok := machines.PriorStatusFrom(ctx); ok {
+		preConnectStatus = prior
+	}
+
 	machinectx.lifecycleLock.Lock()
 	machinectx.setupLock.Lock()
 	prevLifecycleEpoch := machinectx.lifecycleEpoch
 	machinectx.setDisconnectedLocked(false)
-	if !machinectx.setupInProgress &&
-		prevLifecycleEpoch == machinectx.lifecycleEpoch &&
-		connection.Status != connections.CONNECTED {
+	lifecycleBumped := prevLifecycleEpoch != machinectx.lifecycleEpoch
+	needsReconnectEpoch := lifecycleBumped || preConnectStatus != connections.CONNECTED
+	if !lifecycleBumped && needsReconnectEpoch && !machinectx.setupBumpedEpoch {
 		machinectx.sessionEpoch++
+	}
+	if needsReconnectEpoch {
+		machinectx.setupBumpedEpoch = true
 	}
 	if machinectx.setupInProgress {
 		machinectx.retryPending = true
@@ -142,6 +150,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			if !workerExitedCleanly {
 				machinectx.setupLock.Lock()
 				machinectx.setupInProgress = false
+				machinectx.setupBumpedEpoch = false
 				machinectx.setupLock.Unlock()
 			}
 		}()
@@ -160,6 +169,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				machinectx.setupLock.Lock()
 				if machinectx.disconnected {
 					machinectx.setupInProgress = false
+					machinectx.setupBumpedEpoch = false
 					workerExitedCleanly = true
 					machinectx.setupLock.Unlock()
 					shouldExit = true
@@ -216,6 +226,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			if machinectx.disconnected || !machinectx.retryPending {
 				machinectx.retryPending = false
 				machinectx.setupInProgress = false
+				machinectx.setupBumpedEpoch = false
 				workerExitedCleanly = true
 				machinectx.setupLock.Unlock()
 				return
@@ -240,6 +251,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				}
 				machinectx.retryPending = false
 				machinectx.setupInProgress = false
+				machinectx.setupBumpedEpoch = false
 				workerExitedCleanly = true
 				machinectx.setupLock.Unlock()
 				if machinectx.log != nil {
