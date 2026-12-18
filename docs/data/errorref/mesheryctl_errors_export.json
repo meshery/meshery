@@ -2333,6 +2333,24 @@
         "short_description": "Meshery Operator has no ready pods",
         "probable_cause": "The Operator pods may be starting, restarting, or terminating.",
         "suggested_remediation": "Check the Operator pod events and logs, then rerun mesheryctl system check --operator."
+      },
+      "1282": {
+        "name": "ErrDesignInvalidSelectionCode",
+        "code": "1282",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid design selection",
+        "probable_cause": "The selection prompt returned a design that was not offered",
+        "suggested_remediation": "Please run the command again and select one of the listed designs"
+      },
+      "1283": {
+        "name": "ErrVerifyTokenFileACLCode",
+        "code": "1283",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to verify token file ACL restrictions",
+        "probable_cause": "The token file access control list may have been modified by another process\nThe token file may inherit insecure permissions from its parent directory",
+        "suggested_remediation": "Retry the operation\nEnsure the directory containing the token file is secure\nRun `mesheryctl system login` to re-authenticate"
       }
     }
   }

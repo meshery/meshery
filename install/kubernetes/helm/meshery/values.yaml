@@ -55,8 +55,8 @@ imagePullSecrets: []
 nameOverride: ""
 fullnameOverride: ""
 
-# For AKS AWS GCP to get the permissions to watch the nodes
 rbac:
+  # -- Allow Meshery Server and adapters that share its ServiceAccount to get, list and watch nodes.
   nodes: false
 
 serviceAccount:

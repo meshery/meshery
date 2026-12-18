@@ -181,3 +181,79 @@ func TestAutoMigrateSystemTablesMigratesPurposeOnExistingTable(t *testing.T) {
 		t.Fatalf("expected EffectivePurpose() to be %q, got %q", environment.EnvironmentPurposeUser, got)
 	}
 }
+
+// TestAutoMigrateSystemTablesIndexesMeshSyncQueries verifies that AutoMigrateSystemTables
+// creates the MeshSync composite indexes idempotently across repeated migrations and that
+// SQLite's query planner uses them on GraphQL / MeshSync lookup queries.
+func TestAutoMigrateSystemTablesIndexesMeshSyncQueries(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+
+	for i := 0; i < 2; i++ {
+		if err := AutoMigrateSystemTables(&db); err != nil {
+			t.Fatalf("AutoMigrateSystemTables run %d: %v", i+1, err)
+		}
+	}
+
+	expectedIndexes := []struct {
+		table string
+		name  string
+	}{
+		{"kubernetes_resources", "idx_kubernetes_resources_cluster_id_kind"},
+		{"kubernetes_resource_object_meta", "idx_kubernetes_resource_object_meta_namespace_name"},
+		{"kubernetes_key_values", "idx_kubernetes_key_values_id_kind"},
+	}
+	for _, idx := range expectedIndexes {
+		if !db.Migrator().HasIndex(idx.table, idx.name) {
+			t.Errorf("AutoMigrateSystemTables did not create index %q on %q", idx.name, idx.table)
+		}
+	}
+
+	planQueries := []struct {
+		name          string
+		sql           string
+		expectedIndex string
+	}{
+		{
+			name:          "kubernetes_resources cluster_id and kind lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT id FROM kubernetes_resources WHERE cluster_id IN ('c1', 'c2') AND kind = 'Pod'",
+			expectedIndex: "idx_kubernetes_resources_cluster_id_kind",
+		},
+		{
+			name:          "kubernetes_resource_object_meta namespace and name lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT id FROM kubernetes_resource_object_meta WHERE namespace = 'istio-system' AND name = 'istiod'",
+			expectedIndex: "idx_kubernetes_resource_object_meta_namespace_name",
+		},
+		{
+			name:          "kubernetes_key_values id and kind lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT id, kind FROM kubernetes_key_values WHERE id = 'res-1' AND kind = 'label'",
+			expectedIndex: "idx_kubernetes_key_values_id_kind",
+		},
+		{
+			name:          "joined kubernetes_resources and kubernetes_resource_object_meta lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT kr.id FROM kubernetes_resources kr WHERE kr.cluster_id IN ('c1', 'c2') AND kr.kind = 'Pod' AND EXISTS (SELECT 1 FROM kubernetes_resource_object_meta om WHERE om.id = kr.id AND om.namespace IN ('istio-system'))",
+			expectedIndex: "idx_kubernetes_resources_cluster_id_kind",
+		},
+	}
+
+	for _, pq := range planQueries {
+		t.Run(pq.name, func(t *testing.T) {
+			var plan []struct{ Detail string }
+			if err := db.Raw(pq.sql).Scan(&plan).Error; err != nil {
+				t.Fatalf("explain %s: %v", pq.name, err)
+			}
+			matched := false
+			for _, step := range plan {
+				if strings.Contains(step.Detail, pq.expectedIndex) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Fatalf("%s did not use expected index %q; plan: %+v", pq.name, pq.expectedIndex, plan)
+			}
+		})
+	}
+}

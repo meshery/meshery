@@ -321,7 +321,7 @@ func resolveCreateTokenLocation(rawPath string) string {
 
 func init() {
 	tokenCmd.AddCommand(createTokenCmd, deleteTokenCmd, setTokenCmd, listTokenCmd, viewTokenCmd)
-	createTokenCmd.Flags().StringVarP(&tokenPath, "filepath", "f", "", "Add the token location")
+	createTokenCmd.Flags().StringVarP(&tokenPath, "filepath", "f", "", "Path to the token file. A relative path is looked up in the current directory first, then in ~/.meshery (default auth.json in ~/.meshery)")
 	createTokenCmd.Flags().BoolVarP(&set, "set", "s", false, "Set as current token")
 	viewTokenCmd.Flags().BoolVar(&viewAllTokens, "all", false, "set the flag to view all the tokens.")
 }
