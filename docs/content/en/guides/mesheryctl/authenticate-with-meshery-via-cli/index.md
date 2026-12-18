@@ -66,6 +66,8 @@ If `mesheryctl` runs on a machine with no browser, such as a remote server or a 
     mesheryctl system token create my-token -f /path/to/auth.json --set
     ```
 
+    When the active context has a provider set, its provider must match the `meshery-provider` value in the token file. If they differ, switch to a context for the token's provider or re-authenticate. Local and its legacy `None` alias are treated as the same provider.
+
 5. Run `mesheryctl system check` and confirm that it reports no authentication error.
 
 ## Create an account from the CLI
@@ -83,7 +85,9 @@ mesheryctl system signup -p Meshery
 
 The token is a Layer5 Cloud API token that Cloud names after the client, `mesheryctl`. The sign-up contract does not set an expiry for it: a Cloud API token expires only if it carries an `expiresAt`, and one without it never expires. Cloud API tokens can be revoked; manage your tokens on the Cloud [tokens page](https://cloud.meshery.io/security/tokens). `mesheryctl system logout` only empties the local token file; it does not revoke the token.
 
-If an account already exists for the email address, the command stops and tells you to run `mesheryctl system login`. If the command stops after the code was sent, finish through the link in the verification email and then run `mesheryctl system login`; starting `signup` again for the same address is refused.
+If an account already exists for the email address, the command stops and tells you to run `mesheryctl system login`. If the interactive command stops after the code was sent, finish through the link in the verification email and then run `mesheryctl system login`; starting `signup` again for the same address is refused.
+
+For non-interactive scripts or automation, use the split-step subcommands [`mesheryctl system signup start`]({{< ref "reference/mesheryctl/system/signup/start.md" >}}) (which accepts `--password-file` or `--password-stdin` and `-o json`), [`verify`]({{< ref "reference/mesheryctl/system/signup/verify.md" >}}), and [`resend`]({{< ref "reference/mesheryctl/system/signup/resend.md" >}}). See the [`mesheryctl system signup` reference]({{< ref "reference/mesheryctl/system/signup/_index.md" >}}) for all flags and examples.
 
 ## Log out
 

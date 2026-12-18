@@ -114,7 +114,7 @@ mesheryctl filter list 'Test Filter'
 			utils.PrintToTable(header, data, footer)
 			return nil
 		}
-		err = utils.HandlePagination(filterListFlagsProvided.PageSize, "filter files", data, header, footer)
+		err = utils.HandlePagination(filterListFlagsProvided.PageSize, "filter", int64(response.TotalCount), data, header, footer)
 		if err != nil {
 			return utils.ErrHandlePagination(err)
 		}
@@ -181,7 +181,7 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 	var data [][]string
 	for _, v := range response.Filters {
 		filterID := utils.FormatUUID(v.ID, "N/A")
-		if !isVerbose || !isLocal {
+		if !isVerbose {
 			filterID = utils.TruncateID(filterID)
 		}
 		filterName := utils.TrimFileExtension(v.Name)

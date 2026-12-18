@@ -30,3 +30,16 @@ export const addWidgetToLayouts = <T extends LayoutItem>(
       items.some((item) => item.i === widget.i) ? items : [...items, { ...widget }],
     ]),
   );
+
+// Keeps the first entry of each widget per breakpoint. Layouts saved before #24615 was
+// fixed can hold a re-added widget twice, which renders it twice and gives two grid
+// items the same key.
+export const dedupeLayoutWidgets = <T extends LayoutItem>(layouts: Layouts<T>): Layouts<T> =>
+  Object.fromEntries(
+    Object.entries(layouts).map(([breakpoint, items]) => [
+      breakpoint,
+      Array.isArray(items)
+        ? items.filter((item, index) => items.findIndex((other) => other.i === item.i) === index)
+        : items,
+    ]),
+  );

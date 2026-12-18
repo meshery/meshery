@@ -1,0 +1,20 @@
+version: 0.0.59
+name: cloud-native-microservices-platform
+displayName: Cloud-Native Microservices Platform
+createdAt: "2026-12-03T17:35:00Z"
+description: Cloud-native microservices architecture using Kubernetes Deployments and Services within a Namespace.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/aed35098-a5e1-4f4f-bc32-2a9dc104ba01/0.0.59/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Illustrative design; validate component configuration before deployment. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: ee35900f-01cc-4876-8626-b5cf59c29e5b
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png
