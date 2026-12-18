@@ -156,10 +156,12 @@ def check_path(path: str) -> list[Finding]:
     p = PurePosixPath(path.lower())
     parts = p.parts
     findings = []
-    if ".vscode" in parts[:-1]:
+    # The entry itself counts too: a `.vscode` symlink to another directory
+    # exposes that directory's tasks.json without any path under `.vscode/`.
+    if ".vscode" in parts:
         findings.append(Finding(
             path,
-            "adds or changes a .vscode/ file; editor task files can run code "
+            "adds or changes a .vscode entry; editor task files can run code "
             "when the folder is opened, and .vscode/ is gitignored here",
         ))
     if str(p) == "init":

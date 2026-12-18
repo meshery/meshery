@@ -68,6 +68,14 @@ class PathTests(RepoCase):
     def test_vscode_files_anywhere(self):
         self.assertFlags({".vscode/tasks.json": b"{}"}, ".vscode/tasks.json")
 
+    def test_vscode_symlink(self):
+        self.write("editor-config/tasks.json", b"{}")
+        os.symlink("editor-config", self.repo / ".vscode")
+        self.assertFlags({}, ".vscode")
+
+    def test_vscode_plain_file(self):
+        self.assertFlags({"ui/.VSCode": b"x"}, "ui/.VSCode")
+
     def test_nested_vscode_and_extensionless_loader(self):
         self.assertFlags({"ui/.vscode/inq": b"x"}, "ui/.vscode/inq")
 

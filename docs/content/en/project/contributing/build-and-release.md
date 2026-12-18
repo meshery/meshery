@@ -101,7 +101,7 @@ Collectively, Meshery repositories will generally have CI workflow for commits a
 
 `.github/workflows/supply-chain-guard.yml` runs on every pull request into `master` and fails when the change carries the file patterns of repo-hijacking malware such as PolinRider / EtherHiding ([meshery/meshery#24312](https://github.com/meshery/meshery/issues/24312)). That malware infects a contributor's machine and then pushes a loader into every repository it can reach with the contributor's own credentials. The guard fails a pull request that:
 
-- adds or changes any file under a `.vscode/` directory (editor tasks can run code when a folder is opened, and `.vscode/` is gitignored here);
+- adds or changes a `.vscode` entry or any file under a `.vscode/` directory, including a `.vscode` symlink (editor tasks can run code when a folder is opened, and `.vscode/` is gitignored here);
 - adds a root `init` file, any `conftest.py`, `utils/session.py`, or `temp_auto_push.bat`;
 - adds a `.ttf`, `.otf`, `.woff`, `.woff2` or `.eot` file that does not start with that font's signature, an `.lkf` file, or any file in a `fonts/` or `webfonts/` directory that is neither a font, a stylesheet, an SVG, nor a license or readme with no extension or a `.txt` or `.md` one;
 - adds a line with 60 or more leading tabs or spaces followed by any non-blank content, outside YAML, JSON, SVG, XML, HTML, Markdown, CSV, golden and binary asset files (the diff is read as text, so `.gitattributes` cannot hide lines);
