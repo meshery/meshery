@@ -76,6 +76,20 @@ to import the chart once.
 | `ignored` | Skipped | Skipped, even if already running |
 | `enabled` | Included | Included |
 
+**I've imported the chart and there's no worker. Will it show up if I open
+the design again?**
+
+No. Look for `metadata.helmDiscoveryIncomplete` in the design. If it's set
+to `true`, Meshery got as far as importing the default resources. You can
+import the same chart multiple times. Give the new design a different name
+so you can tell it apart from the one you've been editing.
+
+| Search limit per chart import | Maximum |
+| --- | --- |
+| Time waiting for optional renders | 20 seconds |
+| Extra nodes copied from YAML aliases in Lists | 400,000 |
+| Text copied from YAML aliases in Lists | 10 MiB |
+
 **My API takes the name of a namespace from the worker. If I ignore the
 worker, will I still be able to undeploy the API?**
 
@@ -99,6 +113,14 @@ Yes. If you can see the worker in your design so can they, right down to
 the value you put in there. The same goes for a ConfigMap. Keep the
 password out of the chart altogether and use `secretKeyRef` to refer to a
 Secret you already have on the cluster.
+
+**What happens to my worker if I go back to an older Meshery Server?**
+
+It might get deployed. If you do have to go back, download the Kubernetes
+manifest before you switch servers. Have a look at the contents of the
+file. You should see the API in there and no worker. Check the namespace
+too. You'll lose the `dependsOn` list on export, so make sure you can
+deploy what's left on its own before you import it as a new design.
 
 ### Import a Kustomize package
 

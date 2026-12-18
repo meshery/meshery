@@ -704,8 +704,8 @@ func TestUndeployReadsIgnoredDeclaration(t *testing.T) {
 	act := newChainActionProvider(t)
 	worker, api := chainComponent("worker"), chainComponent("api")
 	worker["status"] = "ignored"
-	worker["configuration"] = map[string]any{"spec": map[string]any{"port": 8080}, "unused": "$(#ref.nowhere)"}
-	api["configuration"] = map[string]any{"spec": map[string]any{"targetPort": "$(#ref.components.0.configuration.spec.port)"}}
+	worker["configuration"] = map[string]any{"spec": map[string]any{"target Port": 8080}, "unused": "$(#ref.nowhere)"}
+	api["configuration"] = map[string]any{"spec": map[string]any{"targetPort": "$(#ref.components.0.configuration.spec.targetPort)"}}
 	data := &Data{
 		Pattern:                       decodeDesign(t, worker, api),
 		DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},

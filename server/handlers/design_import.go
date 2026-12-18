@@ -251,8 +251,25 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 
 	if ch, ok := identifiedFile.ParsedFile.(*chart.Chart); ok && (err == nil || manifest == "") {
 		now = time.Now()
-		disabled := disabledHelmComponents(ctx, ch, manifest, registry, logger)
+		disabled, discoveryErr := disabledHelmComponents(ctx, ch, manifest, registry)
 		trackTime(logger, now, "FindDisabledHelmResources")
+		if err := context.Cause(ctx); err != nil {
+			return emptyDesign, "", err
+		}
+		if discoveryErr != nil {
+			// Preserve a usable default render, never a partial set of
+			// disabled resources. Reopening a saved design won't retry the search.
+			if manifest == "" {
+				return emptyDesign, "", discoveryErr
+			}
+			if design.Metadata == nil {
+				design.Metadata = &pattern.PatternFile_Metadata{}
+			}
+			design.Metadata.Set("helmDiscoveryIncomplete", true)
+			if logger != nil {
+				logger.Warn(fmt.Errorf("disabled resources of the Helm chart were not imported: %w", discoveryErr))
+			}
+		}
 
 		// A chart can have every resource disabled and still be worth importing.
 		if len(disabled) > 0 && manifest == "" {

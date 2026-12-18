@@ -283,7 +283,7 @@ items:
   - {apiVersion: v1, kind: ConfigMap, metadata: {name: twice, name: again}}
   - {apiVersion: v1, kind: List, metadata: {name: nested}, items: [{apiVersion: v1, kind: Secret, metadata: *labels}]}
 `
-	docs, order, err := splitHelmManifest(manifest, nil)
+	docs, order, err := splitHelmManifest(t.Context(), manifest, nil, &helmAliasBudget{nodes: 100, bytes: 1024})
 	require.NoError(t, err)
 
 	var names []string
@@ -320,7 +320,9 @@ func TestHelmAliasPath(t *testing.T) {
 	item := &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{ref, ref}}
 
 	// Two references to the same anchor are valid on separate paths.
-	got := withoutAliases(item)
+	budget := &helmAliasBudget{nodes: 10, bytes: 100}
+	got, err := budget.withoutAliases(t.Context(), item)
+	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.Len(t, got.Content, 2)
 	for _, child := range got.Content {
@@ -331,7 +333,72 @@ func TestHelmAliasPath(t *testing.T) {
 
 	// Reject the whole item if the anchor refers back to itself.
 	labels.Content = []*yaml.Node{ref}
-	assert.Nil(t, withoutAliases(item))
+	got, err = budget.withoutAliases(t.Context(), item)
+	require.NoError(t, err)
+	assert.Nil(t, got)
+}
+
+func TestHelmListAliasBudget(t *testing.T) {
+	// The anchor takes one extra node per item. Each individual List fits.
+	list := func(prefix string) string {
+		var b strings.Builder
+		b.WriteString("apiVersion: v1\nkind: List\nresource: &resource ConfigMap\nitems:\n")
+		for i := range 8 {
+			fmt.Fprintf(&b, "  - {apiVersion: v1, kind: *resource, metadata: {name: %s%d}}\n", prefix, i)
+		}
+		return b.String()
+	}
+	first, second := list("a"), list("b")
+	budget := &helmAliasBudget{nodes: 8, bytes: 1024}
+	docs, _, err := splitHelmManifest(t.Context(), first, nil, budget)
+	require.NoError(t, err)
+	require.Len(t, docs, 8)
+	// A new render shares the same limit.
+	_, _, err = splitHelmManifest(t.Context(), second, nil, budget)
+	assert.ErrorIs(t, err, errHelmAliasLimit)
+
+	for _, limit := range []helmAliasBudget{{nodes: 15, bytes: 1024}, {nodes: 16, bytes: 1}} {
+		docs, order, err := splitHelmManifest(t.Context(), first+"---\n"+second, nil, &limit)
+		require.ErrorIs(t, err, errHelmAliasLimit)
+		assert.Empty(t, docs)
+		assert.Empty(t, order)
+	}
+
+	// Ordinary items do not spend the alias budget.
+	plain := strings.ReplaceAll(first, "*resource", "ConfigMap")
+	docs, _, err = splitHelmManifest(t.Context(), plain, nil, &helmAliasBudget{})
+	require.NoError(t, err)
+	assert.Len(t, docs, 8)
+}
+
+func TestIncompleteHelmDiscovery(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	// The registry has the default Deployment but not the optional kind.
+	file := FileToImport{FileName: "shop.tgz", Data: packageHelmChart(t, map[string]string{
+		"Chart.yaml":  "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"values.yaml": "worker:\n  enabled: false\n",
+		"templates/shop.yaml": deploymentTemplate("api", "api:1") + `{{ if .Values.worker.enabled }}
+---
+apiVersion: example.com/v1
+kind: ShopWorker
+metadata: {name: worker}
+{{ end }}`,
+	})}
+	design, _, err := ConvertFileToDesign(file, rm, newTestLogger(t))
+	require.NoError(t, err)
+	require.Len(t, design.Components, 1)
+	assert.Equal(t, "api", design.Components[0].DisplayName)
+	require.NotNil(t, design.Metadata)
+	incomplete, ok := design.Metadata.Get("helmDiscoveryIncomplete")
+	assert.True(t, ok)
+	assert.Equal(t, true, incomplete)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	design, _, err = convertFileToDesign(ctx, file, rm, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, design.Components)
 }
 
 func TestDisabledHelmResourcesSearchBudget(t *testing.T) {

@@ -14,14 +14,15 @@ func Format() ChainStageFunction {
 			next(data, err)
 			return
 		}
-		// Exclude ignored components before resolving references and validating
-		// the design. Both deployment and dry run start here.
-		data.declared = data.Pattern.Components
-		patterns.ProcessComponentStatus(data.Pattern)
 		fmt.Println("Deprettifying the pattern file")
 		for _, component := range data.Pattern.Components {
 			component.Configuration = core.Format.DePrettify(component.Configuration, false)
 		}
+
+		// Undeploy can refer to a normalized field in an ignored component.
+		// Keep the original positions for lookups, then filter the execution set.
+		data.declared = data.Pattern.Components
+		patterns.ProcessComponentStatus(data.Pattern)
 
 		if next != nil {
 			next(data, nil)

@@ -17,7 +17,6 @@ import (
 
 	pCore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshkit/files"
-	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1beta2/component"
@@ -44,27 +43,22 @@ type helmResourceID struct {
 }
 
 // Mark optional resources ignored so that export and deploy leave them out.
-func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest string, reg *registry.RegistryManager, log logger.Handler) []*component.ComponentDefinition {
-	warn := func(err error) {
-		if err != nil && log != nil {
-			log.Warn(fmt.Errorf("some disabled resources of the Helm chart were not imported: %w", err))
-		}
-	}
-
+func disabledHelmComponents(ctx context.Context, ch *chart.Chart, manifest string, reg *registry.RegistryManager) ([]*component.ComponentDefinition, error) {
 	disabled, err := disabledHelmResources(ctx, ch, manifest, disabledHelmSearchLimit)
-	warn(err)
-	if disabled == "" {
-		return nil
+	if err != nil || disabled == "" {
+		return nil, err
 	}
 
 	design, err := pCore.NewPatternFileFromK8sManifest(disabled, "", true, reg)
-	warn(err)
+	if err != nil {
+		return nil, err
+	}
 	for _, comp := range design.Components {
 		status := component.Ignored
 		comp.Status = &status
 	}
 
-	return design.Components
+	return design.Components, nil
 }
 
 // Try each setting on its own. A switch that replaces or reconfigures an
@@ -95,7 +89,10 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 	for i, f := range ch.Raw {
 		raw[i] = &loader.BufferedFile{Name: f.Name, Data: f.Data}
 	}
-	enabled, _, err := splitHelmManifest(manifest, nil)
+	// Share the limit across Lists, YAML documents and all render attempts.
+	// yaml.v3's own limit only covers an individual Decode call.
+	budget := &helmAliasBudget{nodes: 400_000, bytes: 10 << 20}
+	enabled, _, err := splitHelmManifest(ctx, manifest, nil, budget)
 	if err != nil {
 		return "", err
 	}
@@ -109,7 +106,7 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 	if err != nil {
 		return "", err
 	}
-	again, _, err := splitHelmManifest(rerendered, parsed)
+	again, _, err := splitHelmManifest(ctx, rerendered, parsed, budget)
 	if err != nil {
 		return "", err
 	}
@@ -140,7 +137,10 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 			if rendered == "" {
 				continue
 			}
-			docs, order, err := splitHelmManifest(rendered, parsed)
+			docs, order, err := splitHelmManifest(ctx, rendered, parsed, budget)
+			if errors.Is(err, errHelmAliasLimit) {
+				return "", err
+			}
 			if err != nil || !keepsHelmResources(docs, enabled, again) {
 				continue
 			}
@@ -157,7 +157,10 @@ func disabledHelmResources(ctx context.Context, ch *chart.Chart, manifest string
 		}
 	}
 
-	return strings.Join(disabled, "\n---\n"), context.Cause(ctx)
+	if err := context.Cause(ctx); err != nil {
+		return "", err
+	}
+	return strings.Join(disabled, "\n---\n"), nil
 }
 
 func keepsHelmResources(docs, enabled, again map[helmResourceID]string) bool {
@@ -261,8 +264,15 @@ func runHelmRender(ctx context.Context, slots chan struct{}, render func() (stri
 	}
 }
 
+// Count extra nodes and text copied from anchors, not ordinary List items.
+type helmAliasBudget struct {
+	nodes, bytes int
+}
+
+var errHelmAliasLimit = errors.New("alias expansion limit exceeded in Helm List")
+
 // Reuse the identity of unchanged documents instead of decoding them again.
-func splitHelmManifest(manifest string, parsed map[string]helmResourceID) (map[helmResourceID]string, []helmResourceID, error) {
+func splitHelmManifest(ctx context.Context, manifest string, parsed map[string]helmResourceID, budget *helmAliasBudget) (map[helmResourceID]string, []helmResourceID, error) {
 	docs := map[helmResourceID]string{}
 	var order []helmResourceID
 	add := func(id helmResourceID, doc string) {
@@ -273,6 +283,9 @@ func splitHelmManifest(manifest string, parsed map[string]helmResourceID) (map[h
 	}
 	reader := utilyaml.NewYAMLReader(bufio.NewReader(strings.NewReader(manifest)))
 	for {
+		if err := context.Cause(ctx); err != nil {
+			return nil, nil, err
+		}
 		raw, err := reader.Read()
 		if errors.Is(err, io.EOF) {
 			return docs, order, nil
@@ -309,14 +322,14 @@ func splitHelmManifest(manifest string, parsed map[string]helmResourceID) (map[h
 			continue
 		}
 		for _, item := range res.Items.Content {
-			var id helmResourceID
-			// A merge may hide a field from Decode, so check the aliases
-			// as we copy the item out of its List as well.
-			if item.Decode(new(any)) != nil || item.Decode(&id) != nil || id.Kind == "" {
-				continue
+			// Expand before Decode so that it cannot follow aliases outside
+			// the shared budget. Invalid entries still don't affect their peers.
+			standalone, err := budget.withoutAliases(ctx, item)
+			if err != nil {
+				return nil, nil, err
 			}
-			standalone := withoutAliases(item)
-			if standalone == nil {
+			var id helmResourceID
+			if standalone == nil || standalone.Decode(new(any)) != nil || standalone.Decode(&id) != nil || id.Kind == "" {
 				continue
 			}
 			text, err := yaml.Marshal(standalone)
@@ -330,13 +343,15 @@ func splitHelmManifest(manifest string, parsed map[string]helmResourceID) (map[h
 
 // An item can refer to anchors in other List entries. Copy the nodes to
 // preserve their tags and quoting. Skip the entire item on a circular alias.
-func withoutAliases(item *yaml.Node) *yaml.Node {
-	// Bound extra copies even for merge values skipped by Decode. Use the
-	// threshold at which yaml.v3 starts restricting alias expansion.
-	remaining := 400_000
+func (budget *helmAliasBudget) withoutAliases(ctx context.Context, item *yaml.Node) (*yaml.Node, error) {
+	var err error
 	path := make(map[*yaml.Node]bool)
 	var copyNode func(*yaml.Node) *yaml.Node
 	copyNode = func(n *yaml.Node) *yaml.Node {
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+			return nil
+		}
 		if n.Kind == yaml.AliasNode {
 			n = n.Alias
 			if n == nil || path[n] {
@@ -346,10 +361,12 @@ func withoutAliases(item *yaml.Node) *yaml.Node {
 			defer delete(path, n)
 		}
 		if len(path) > 0 {
-			if remaining == 0 {
+			budget.nodes--
+			budget.bytes -= len(n.Value) + len(n.Tag) + len(n.HeadComment) + len(n.LineComment) + len(n.FootComment)
+			if budget.nodes < len(n.Content) || budget.bytes < 0 {
+				err = errHelmAliasLimit
 				return nil
 			}
-			remaining--
 		}
 		c := *n
 		c.Anchor = ""
@@ -362,7 +379,8 @@ func withoutAliases(item *yaml.Node) *yaml.Node {
 		}
 		return &c
 	}
-	return copyNode(item)
+	standalone := copyNode(item)
+	return standalone, err
 }
 
 // A setting inside a disabled block cannot take effect on its own.
