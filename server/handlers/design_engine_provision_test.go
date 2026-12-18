@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -19,11 +20,15 @@ import (
 // provisionAdapter is an in-process adapter that counts its open client connections.
 type provisionAdapter struct {
 	meshes.UnimplementedMeshServiceServer
-	openConns   atomic.Int32
-	onProvision func()
+	openConns      atomic.Int32
+	onProvision    func()
+	onProvisionCtx func(context.Context)
 }
 
-func (a *provisionAdapter) Provision(context.Context, *meshes.ProvisionRequest) (*meshes.ProvisionResponse, error) {
+func (a *provisionAdapter) Provision(ctx context.Context, _ *meshes.ProvisionRequest) (*meshes.ProvisionResponse, error) {
+	if a.onProvisionCtx != nil {
+		a.onProvisionCtx(ctx)
+	}
 	if a.onProvision != nil {
 		a.onProvision()
 	}
@@ -120,4 +125,140 @@ func TestProvisionClosesEachAdapterClientBeforeTheNextHost(t *testing.T) {
 			t.Errorf("the %s adapter still holds %d client connection(s) after Provision returned, want 0", name, open)
 		}
 	}
+}
+
+func TestProvisionPropagatesSapContextWhenCompConfigContextNil(t *testing.T) {
+	log, err := logger.New("provision-ctx-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	comp := mutateTestComponent("workload", "Deployment")
+	comp.Model = &modelv1beta1.ModelDefinition{Name: "kubernetes"}
+
+	t.Run("local path propagates canceled sap.ctx to patterns.Process", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		sap := &serviceActionProvider{ctx: ctx, log: log, userID: "user", patternName: "design"}
+		_, err := sap.Provision(stages.CompConfigPair{
+			Component: *comp,
+			Hosts:     []connection.Connection{{Kind: "kubernetes"}},
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled from patterns.Process, got: %v", err)
+		}
+	})
+
+	t.Run("adapter path propagates sap.ctx deadline and cancellation when ccp.Context is nil", func(t *testing.T) {
+		adapter, host := startProvisionAdapter(t)
+		var sawDeadline atomic.Bool
+		adapter.onProvisionCtx = func(ctx context.Context) {
+			_, ok := ctx.Deadline()
+			sawDeadline.Store(ok)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		sap := &serviceActionProvider{ctx: ctx, log: log, userID: "user", patternName: "design"}
+		msgs, err := sap.Provision(stages.CompConfigPair{
+			Component: *comp,
+			Hosts:     []connection.Connection{host},
+		})
+		if err != nil {
+			t.Fatalf("Provision returned unexpected error: %v", err)
+		}
+		if len(msgs) != 1 || len(msgs[0].Summary) != 1 || !msgs[0].Summary[0].Success {
+			t.Fatalf("expected successful provision message, got %+v", msgs)
+		}
+		if !sawDeadline.Load() {
+			t.Fatalf("expected gRPC adapter to observe deadline propagated from sap.ctx")
+		}
+
+		// Canceled sap.ctx should abort the downstream adapter RPC rather than using context.TODO().
+		cancel()
+		var calledAfterCancel atomic.Bool
+		adapter.onProvisionCtx = func(context.Context) {
+			calledAfterCancel.Store(true)
+		}
+		msgs, err = sap.Provision(stages.CompConfigPair{
+			Component: *comp,
+			Hosts:     []connection.Connection{host},
+		})
+		if err != nil {
+			t.Fatalf("Provision wrapper returned unexpected error on canceled RPC: %v", err)
+		}
+		if len(msgs) != 1 || len(msgs[0].Summary) != 1 || msgs[0].Summary[0].Success {
+			t.Fatalf("expected failed adapter summary when sap.ctx is canceled, got %+v", msgs)
+		}
+		if calledAfterCancel.Load() {
+			t.Fatalf("expected canceled sap.ctx to abort adapter call before server handler ran")
+		}
+	})
+
+	t.Run("direct provisionOnAdapter nil ctx uses sap.ctx", func(t *testing.T) {
+		adapter, host := startProvisionAdapter(t)
+		var sawDeadline atomic.Bool
+		adapter.onProvisionCtx = func(ctx context.Context) {
+			_, ok := ctx.Deadline()
+			sawDeadline.Store(ok)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		sap := &serviceActionProvider{ctx: ctx, log: log, userID: "user", patternName: "design"}
+		hostName := host.Metadata["host_name"].(string)
+		hostPort := host.Metadata["port"].(int)
+		//nolint:staticcheck // Intentionally passing nil to verify fallback to sap.ctx.
+		msg, err := sap.provisionOnAdapter(nil, hostName, hostPort, *comp)
+		if err != nil {
+			t.Fatalf("provisionOnAdapter returned unexpected error: %v", err)
+		}
+		if len(msg.Summary) != 1 || !msg.Summary[0].Success {
+			t.Fatalf("expected successful provision summary, got %+v", msg)
+		}
+		if !sawDeadline.Load() {
+			t.Fatalf("expected provisionOnAdapter(nil, ...) to propagate deadline from sap.ctx")
+		}
+	})
+
+	t.Run("explicit ccp.Context overrides sap.ctx", func(t *testing.T) {
+		adapter, host := startProvisionAdapter(t)
+		var sawDeadline atomic.Bool
+		adapter.onProvisionCtx = func(ctx context.Context) {
+			_, ok := ctx.Deadline()
+			sawDeadline.Store(ok)
+		}
+
+		cancelledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		activeCtx, activeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer activeCancel()
+
+		sap := &serviceActionProvider{ctx: cancelledCtx, log: log, userID: "user", patternName: "design"}
+		msgs, err := sap.Provision(stages.CompConfigPair{
+			Context:   activeCtx,
+			Component: *comp,
+			Hosts:     []connection.Connection{host},
+		})
+		if err != nil {
+			t.Fatalf("Provision returned unexpected error: %v", err)
+		}
+		if len(msgs) != 1 || len(msgs[0].Summary) != 1 || !msgs[0].Summary[0].Success {
+			t.Fatalf("expected explicit ccp.Context to succeed even when sap.ctx is canceled, got %+v", msgs)
+		}
+		if !sawDeadline.Load() {
+			t.Fatalf("expected gRPC adapter to receive explicit ccp.Context deadline")
+		}
+	})
+
+	t.Run("both explicit ctx and sap.ctx nil fall back to Background", func(t *testing.T) {
+		sap := &serviceActionProvider{}
+		//nolint:staticcheck // Intentionally passing nil to verify context.Background() fallback.
+		if got := sap.operationContext(nil); got == nil {
+			t.Fatalf("expected non-nil fallback context when both explicit ctx and sap.ctx are nil")
+		}
+	})
 }

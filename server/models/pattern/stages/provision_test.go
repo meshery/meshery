@@ -1,10 +1,12 @@
 package stages
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
@@ -53,6 +55,7 @@ type stubActionProvider struct {
 
 	mx         sync.Mutex
 	dispatched []string
+	contexts   []context.Context
 	terminated error
 }
 
@@ -78,6 +81,7 @@ func (s *stubActionProvider) Provision(ccp CompConfigPair) ([]patterns.Deploymen
 
 	s.mx.Lock()
 	s.dispatched = append(s.dispatched, name)
+	s.contexts = append(s.contexts, ccp.Context)
 	shouldPanic := s.panics[name]
 	s.mx.Unlock()
 
@@ -700,5 +704,57 @@ func TestProvisionNeverDispatchesAnnotations(t *testing.T) {
 
 	if !dispatched(order, "b") {
 		t.Errorf("dispatched %v, want \"b\" dispatched: a dependency on an annotation is always satisfied", order)
+	}
+}
+
+func TestProvisionPreservesNilDataContextForProviderFallback(t *testing.T) {
+	act := newStubActionProvider(t)
+	runProvision(t, act, newDesignComponent("svc"))
+
+	act.mx.Lock()
+	defer act.mx.Unlock()
+	if len(act.contexts) != 1 {
+		t.Fatalf("expected 1 dispatched context, got %d", len(act.contexts))
+	}
+	if act.contexts[0] != nil {
+		t.Fatalf("expected nil ccp.Context when Data.Ctx is nil so provider fallback can fire, got %v", act.contexts[0])
+	}
+}
+
+func TestProvisionPropagatesNonNilDataContext(t *testing.T) {
+	act := newStubActionProvider(t)
+	log, err := logger.New("provision-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	comp := newDesignComponent("svc")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	data := &Data{
+		Ctx: ctx,
+		Pattern: &pattern.PatternFile{
+			ID:         uuid.Must(uuid.NewV4()),
+			Name:       "provision-ctx-test",
+			Version:    "1.0.0",
+			Components: []*component.ComponentDefinition{comp},
+		},
+		Other:                         map[string]interface{}{},
+		DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{comp.ID: *comp},
+	}
+
+	Provision(&stubInfoProvider{}, act, log)(data, nil, nil)
+
+	act.mx.Lock()
+	defer act.mx.Unlock()
+	if len(act.contexts) != 1 {
+		t.Fatalf("expected 1 dispatched context, got %d", len(act.contexts))
+	}
+	if act.contexts[0] == nil {
+		t.Fatalf("expected non-nil ccp.Context when Data.Ctx is set")
+	}
+	if _, hasDeadline := act.contexts[0].Deadline(); !hasDeadline {
+		t.Fatalf("expected Data.Ctx deadline to be preserved on ccp.Context")
 	}
 }
