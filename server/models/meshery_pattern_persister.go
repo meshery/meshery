@@ -231,7 +231,7 @@ func (mpp *MesheryPatternPersister) CloneMesheryPattern(patternID string, cloneP
 	pf.ID = id
 	pf.Name = clonePatternRequest.Name
 	patterns.AssignVersion(pf)
-	patternFile, err := yaml.Marshal(pf)
+	patternFile, err := clonedPatternFile(mesheryPattern.PatternFile, id, clonePatternRequest.Name, pf.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -420,6 +420,57 @@ func setSavedVersion(pf *design.PatternFile, isNew bool) error {
 	}
 	pf.Version = next
 	return nil
+}
+
+// clonedPatternFile stamps the clone's id, name and version into the source
+// file without re-marshalling the parsed design. savedPatternFile only stamps
+// version; cloning also needs id and name, while keeping custom metadata that
+// the typed schema drops (PatternFile_Metadata.AdditionalProperties is yaml:"-").
+func clonedPatternFile(patternFile string, id uuid.UUID, name, version string) (string, error) {
+	if json.Valid([]byte(patternFile)) {
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(patternFile), &doc); err != nil {
+			return "", err
+		}
+		if doc == nil {
+			doc = map[string]json.RawMessage{}
+		}
+		idBytes, err := json.Marshal(id.String())
+		if err != nil {
+			return "", err
+		}
+		nameBytes, err := json.Marshal(name)
+		if err != nil {
+			return "", err
+		}
+		verBytes, err := json.Marshal(version)
+		if err != nil {
+			return "", err
+		}
+		doc["id"] = idBytes
+		doc["name"] = nameBytes
+		doc["version"] = verBytes
+		byt, err := json.Marshal(doc)
+		if err != nil {
+			return "", err
+		}
+		return string(byt), nil
+	}
+	var doc map[string]interface{}
+	if err := encoding.Unmarshal([]byte(patternFile), &doc); err != nil {
+		return "", err
+	}
+	if doc == nil {
+		doc = map[string]interface{}{}
+	}
+	doc["id"] = id.String()
+	doc["name"] = name
+	doc["version"] = version
+	byt, err := yaml.Marshal(doc)
+	if err != nil {
+		return "", err
+	}
+	return string(byt), nil
 }
 
 // savedPatternFile stamps the version into the submitted file instead of
