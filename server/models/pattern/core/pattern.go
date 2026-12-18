@@ -232,10 +232,7 @@ func NewPatternFileFromCytoscapeJSJSON(name string, byt []byte) (pattern.Pattern
 		Components: []*component.ComponentDefinition{},
 	}
 
-	countDuplicates := make(map[string]int)
 	err := processCytoElementsWithPattern(cy.Elements, func(comp component.ComponentDefinition, ele cytoscapejs.Element) error {
-		name := comp.DisplayName
-		countDuplicates[name]++
 		pf.Components = append(pf.Components, &comp)
 		return nil
 	})
