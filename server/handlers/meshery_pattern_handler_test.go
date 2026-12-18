@@ -586,6 +586,13 @@ func TestVerifyAndConvertToDesignDoesNotSaveStaleHelmChart(t *testing.T) {
 		"templates/shop.yaml": deploymentTemplate("api", "api:1") +
 			"{{ if .Values.worker.enabled }}\n" + deploymentTemplate("worker", "worker:1") + "{{ end }}\n",
 	})
+	imported, _, err := ConvertFileToDesign(FileToImport{FileName: "shop.tgz", Data: source}, rm, h.log)
+	require.NoError(t, err)
+	require.Len(t, imported.Components, 2)
+	assert.Equal(t, "worker", imported.Components[1].DisplayName)
+	require.NotNil(t, imported.Components[1].Status)
+	assert.Equal(t, component.Ignored, *imported.Components[1].Status)
+
 	for name, current := range map[string]*models.MesheryPattern{
 		"edited":  {ID: &id, PatternFile: "newer edit"},
 		"deleted": nil,
@@ -604,10 +611,8 @@ func TestVerifyAndConvertToDesignDoesNotSaveStaleHelmChart(t *testing.T) {
 			assert.Equal(t, source, snapshot.SourceContent)
 			var file design.PatternFile
 			require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
-			require.Len(t, file.Components, 2)
-			assert.Equal(t, "worker", file.Components[1].DisplayName)
-			require.NotNil(t, file.Components[1].Status)
-			assert.Equal(t, component.Ignored, *file.Components[1].Status)
+			require.Len(t, file.Components, 1)
+			assert.Equal(t, "api", file.Components[0].DisplayName)
 		})
 	}
 }
