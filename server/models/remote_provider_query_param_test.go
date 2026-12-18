@@ -9,7 +9,6 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/schemas/models/core"
-	"github.com/spf13/viper"
 )
 
 // TestGetMesheryPatternResources_SendsCanonicalOamTypeParam pins the
@@ -159,18 +158,9 @@ func TestRemoteProvider_FetchCapabilities_EscapesQueryParams(t *testing.T) {
 		testVersion    = "v1.2.3"
 	)
 
-	origOS := viper.GetString("OS")
-	origPlayground := viper.GetString("PLAYGROUND")
-	origBuild := viper.GetString("BUILD")
-	t.Cleanup(func() {
-		viper.Set("OS", origOS)
-		viper.Set("PLAYGROUND", origPlayground)
-		viper.Set("BUILD", origBuild)
-	})
-
-	viper.Set("OS", testOS)
-	viper.Set("PLAYGROUND", testPlayground)
-	viper.Set("BUILD", testVersion)
+	setViperKeyForRemoteAuthTest(t, "OS", testOS)
+	setViperKeyForRemoteAuthTest(t, "PLAYGROUND", testPlayground)
+	setViperKeyForRemoteAuthTest(t, "BUILD", testVersion)
 
 	tests := []struct {
 		name      string
