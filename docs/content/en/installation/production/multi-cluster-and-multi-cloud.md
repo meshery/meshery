@@ -119,9 +119,9 @@ Validate Broker reachability from the Server for **every** cluster you add.
 The architecture is identical across clouds; these are the per-provider details
 that matter:
 
-- **Node-watch RBAC.** Full discovery on AKS, AWS, and GCP may require
-  permission to watch nodes. Enable `rbac.nodes: true` on those clusters (it
-  defaults to `false`). Grant it only where needed.
+- **Node discovery.** Set `rbac.nodes: true` where embedded MeshSync uses the
+  server's ServiceAccount to watch the nodes. It defaults to `false`. See
+  [Node access]({{< ref "./security-hardening.md#node-access" >}}).
 - **Load-balanced Broker endpoints.** Clouds differ in whether a `LoadBalancer`
   Service surfaces a **hostname** (commonly AWS ELB) or an **IP** (commonly GCP/
   Azure). The Operator's endpoint selection handles both, but your firewall and

@@ -29,7 +29,7 @@ interface BoardViewProps {
   connectionID: string;
   board: PinnedBoard;
   timeWindow: TimeWindow;
-  onRemove: (board: PinnedBoard) => void;
+  onRemove?: (board: PinnedBoard) => void;
 }
 
 // One resolved query for the batch request, plus the client-side context needed
@@ -205,9 +205,10 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         <Tooltip title="Remove from telemetry">
           <IconButton
             size="small"
+            disabled={!onRemove}
             onClick={(e) => {
               e.stopPropagation();
-              onRemove(board);
+              onRemove?.(board);
             }}
           >
             <DeleteIcon />

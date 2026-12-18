@@ -55,8 +55,8 @@ imagePullSecrets: []
 nameOverride: ""
 fullnameOverride: ""
 
-# For AKS AWS GCP to get the permissions to watch the nodes
 rbac:
+  # -- Allow Meshery Server and adapters that share its ServiceAccount to get, list and watch nodes.
   nodes: false
 
 serviceAccount:
@@ -82,6 +82,7 @@ securityContext:
 service:
   type: LoadBalancer
   port: 9081
+  # -- Meshery container port used by the Service and health probes. For a custom listener port, set `env.PORT` to the same value.
   target_port: 8080
   annotations: {}
 

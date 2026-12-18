@@ -594,7 +594,7 @@ func (o *panickingOperator) Undeploy() error { panic("helm uninstall faulted") }
 // TestPanickingHelmActionReleasesTheClusterLock: the cluster Helm lock is
 // scoped to the Helm call alone, so a call that panics must still release it.
 // Otherwise every later connection to that cluster blocks forever on connect,
-// holding its own setupLock.
+// holding its own controllerLock and lifecycleMu.
 func TestPanickingHelmActionReleasesTheClusterLock(t *testing.T) {
 	ot := NewOperatorTracker(false)
 	cluster := newFakeCluster()
