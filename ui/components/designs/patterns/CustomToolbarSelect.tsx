@@ -33,6 +33,7 @@ const CustomToolbarSelect = ({
       <CustomTooltip title={'Delete'}>
         <div>
           <IconButton
+            aria-label="Delete"
             onClick={handleClickDelete}
             permissionKey={Keys.CatalogManagementDeleteADesign}
           >

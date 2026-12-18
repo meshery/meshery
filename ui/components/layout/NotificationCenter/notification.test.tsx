@@ -421,4 +421,15 @@ describe('Notification component', () => {
     render(<Notification event_id="evt-1" />);
     expect(screen.getByText('History Title')).toBeInTheDocument();
   });
+
+  it('returns null safely when event is missing or disappears mid-render', () => {
+    useGetUserByIdQueryMock.mockClear();
+    const { rerender, container } = render(<Notification event_id="evt-1" />);
+    expect(screen.getByTestId('notification-summary')).toBeInTheDocument();
+
+    selectors.event = undefined as any;
+    rerender(<Notification event_id="evt-1" />);
+    expect(container).toBeEmptyDOMElement();
+    expect(useGetUserByIdQueryMock).toHaveBeenLastCalledWith(undefined);
+  });
 });
