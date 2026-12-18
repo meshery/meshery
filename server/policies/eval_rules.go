@@ -505,7 +505,8 @@ func sameMatchSelectorItem(a, b relationship.MatchSelectorItem) bool {
 		sameStringMatrix(a.MutatorRef, b.MutatorRef)
 }
 
-// sameMatchSelectorSlice checks if two MatchSelectorItem slices match in multiset comparison.
+// sameMatchSelectorSlice checks if two MatchSelectorItem slices match in multiset comparison,
+// treating nil and empty slices equally.
 func sameMatchSelectorSlice(sliceA, sliceB *[]relationship.MatchSelectorItem) bool {
 	var a, b []relationship.MatchSelectorItem
 	if sliceA != nil {
@@ -534,7 +535,8 @@ func sameMatchSelectorSlice(sliceA, sliceB *[]relationship.MatchSelectorItem) bo
 	return true
 }
 
-// sameMatchSelector checks if two MatchSelector values reference the same binding match clauses.
+// sameMatchSelector checks if two MatchSelector values are equivalent,
+// treating nil and empty selectors equally.
 func sameMatchSelector(a, b *relationship.MatchSelector) bool {
 	if a == nil {
 		a = &relationship.MatchSelector{}
@@ -547,7 +549,7 @@ func sameMatchSelector(a, b *relationship.MatchSelector) bool {
 		sameStringMatrix(a.Refs, b.Refs)
 }
 
-// sameRelationshipSelectorClause checks if two selector items reference the same component.
+// sameRelationshipSelectorClause checks if two selector items match across component, patch, and match clauses.
 func sameRelationshipSelectorClause(a, b relationship.SelectorItem) bool {
 	return selectorItemKind(a) == selectorItemKind(b) &&
 		selectorItemID(a) == selectorItemID(b) &&
