@@ -728,5 +728,3 @@ func TestProcessConnectionRegistration_KubernetesKindFullLifecycleFromSaveK8sCon
 		t.Fatal("expected newly initialized machine to be registered in tracker")
 	}
 }
-
-
