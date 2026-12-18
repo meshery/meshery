@@ -533,9 +533,12 @@ func TestAddMeshsyncDataHandlers_RetiresStaleModeHandlerOnReconnect(t *testing.T
 	mch.newBrokerConnection = dialer.dial
 
 	var libRuns atomic.Int32
+	libStarted := make(chan struct{})
 	libStopped := make(chan struct{}, 2)
 	mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
-		libRuns.Add(1)
+		if libRuns.Add(1) == 1 {
+			close(libStarted)
+		}
 		go func() {
 			<-ctx.Done()
 			libStopped <- struct{}{}
@@ -568,6 +571,11 @@ func TestAddMeshsyncDataHandlers_RetiresStaleModeHandlerOnReconnect(t *testing.T
 
 	if !conns[0].isClosed() {
 		t.Fatal("expected stale operator-mode broker connection to be closed on mode switch")
+	}
+	select {
+	case <-libStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected embedded libmeshsync to start on mode switch")
 	}
 	if got := libRuns.Load(); got != 1 {
 		t.Fatalf("expected embedded libmeshsync to start once, got %d", got)
