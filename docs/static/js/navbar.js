@@ -124,11 +124,13 @@ document.addEventListener("keydown", function (event) {
     !event.altKey &&
     !isEditable
   ) {
-    event.preventDefault();
     const sidebar = searchInput.closest(".left-container");
     if (sidebar && !sidebar.classList.contains("left-container--active")) {
-      document.getElementById("toggleBtnSidebarNav")?.click();
+      const toggle = document.getElementById("toggleBtnSidebarNav");
+      if (!toggle) return;
+      toggle.click();
     }
+    event.preventDefault();
     searchInput.focus();
   }
 });
