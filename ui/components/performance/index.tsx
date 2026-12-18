@@ -437,9 +437,9 @@ const MesheryPerformanceComponent_ = (props) => {
 
   const scanForMeshes = () => {
     meshScanSubscriptionRef.current?.unsubscribe?.();
+    setAvailableAdapters((prev) => (prev.length === 0 ? prev : []));
+    setSelectedMesh((prev) => (prev === '' ? prev : ''));
     if (k8sClusterIDs.length === 0) {
-      setAvailableAdapters((prev) => (prev.length === 0 ? prev : []));
-      setSelectedMesh((prev) => (prev === '' ? prev : ''));
       return;
     }
     /**

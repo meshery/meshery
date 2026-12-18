@@ -581,4 +581,51 @@ describe('MesheryPerformanceComponent service mesh payload resolution', () => {
       }),
     ).not.toThrow();
   });
+
+  it('clears previously discovered mesh when switching clusters and the new scan errors', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      fetchControlPlanesMock
+        .mockImplementationOnce(() => ({
+          subscribe: ({ next }: { next: (res: unknown) => void }) => {
+            next({ controlPlanesState: [{ name: 'istio', members: [{ name: 'istiod' }] }] });
+            return { unsubscribe: vi.fn() };
+          },
+        }))
+        .mockImplementationOnce(() => ({
+          subscribe: ({ error }: { error?: (err: unknown) => void }) => {
+            error?.(new Error('scan failed'));
+            return { unsubscribe: vi.fn() };
+          },
+        }));
+
+      const { rerender } = renderWithTheme(
+        <MesheryPerformanceComponent url="https://example.com" />,
+      );
+      await waitFor(() => {
+        expect(getMeshInput().value).toBe('istio');
+      });
+
+      reduxStateHolder.current = {
+        ui: {
+          selectedK8sContexts: ['ctx-2'],
+          k8sConfig: [
+            { id: 'ctx-1', kubernetesServerId: 'srv-1' },
+            { id: 'ctx-2', kubernetesServerId: 'srv-2' },
+          ],
+        },
+      };
+      rerender(
+        <SistentThemeProvider initialMode="light">
+          <MesheryPerformanceComponent url="https://example.com" />
+        </SistentThemeProvider>,
+      );
+
+      await waitFor(() => {
+        expect(getMeshInput().value).toBe('');
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });
