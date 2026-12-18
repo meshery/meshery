@@ -84,8 +84,8 @@ func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider mo
 				}
 				imageOrgs := make(map[string]bool)
 				for _, c := range objspec.Containers {
-					if parts := strings.Split(c.Image, "/"); len(parts) > 1 {
-						imageOrgs[parts[1]] = true
+					if org := imageOrg(c.Image); org != "" {
+						imageOrgs[org] = true
 					}
 				}
 				version := "unknown"
@@ -229,8 +229,8 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 			}
 			imageOrgs := make(map[string]bool)
 			for _, c := range objspec.Containers {
-				if parts := strings.Split(c.Image, "/"); len(parts) > 1 {
-					imageOrgs[parts[1]] = true
+				if org := imageOrg(c.Image); org != "" {
+					imageOrgs[org] = true
 				}
 			}
 			version := "unknown"
@@ -269,6 +269,26 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 	}
 
 	return resultMap, nil
+}
+
+// imageOrg returns the organisation segment of a container image reference.
+// Registry hosts are optional, so the org is the segment before the image
+// name, not simply the second path segment: "cilium/cilium:v1.15.6" and
+// "docker.io/cilium/cilium:v1.15.6" both yield "cilium". Images without an
+// organisation segment yield an empty string.
+func imageOrg(image string) string {
+	name := image
+	if i := strings.Index(name, "@"); i >= 0 {
+		name = name[:i]
+	}
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		name = name[:i]
+	}
+	parts := strings.Split(name, "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[len(parts)-2]
 }
 
 // haveCommonElements returns true if any element of slice a exists in map b.
