@@ -385,12 +385,6 @@ func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) 
 		if res.RowsAffected == 0 {
 			// A concurrent save inserted this ID first: update it like any
 			// existing row, without the insert-only visibility default.
-			if newID != nil {
-				pattern.PatternFile, err = savedPatternFile(submittedFile, pf.Version, nil)
-				if err != nil {
-					return nil, err
-				}
-			}
 			pattern.Visibility = suppliedVisibility
 			updated = true
 			err = mpp.updateSavedColumns(pattern)
