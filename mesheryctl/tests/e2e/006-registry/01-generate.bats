@@ -3,6 +3,9 @@
 setup() {
     load "$E2E_HELPERS_PATH/bats_libraries"
     _load_bats_libraries
+    # registry generate requires the repository root; resolve the binary before changing directory.
+    export MESHERYCTL_BIN="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)/mesheryctl"
+    cd "$BATS_TEST_DIRNAME/../../../.."
     export TESTDATA_DIR="$TEMP_DATA_DIR/testdata/registry"
     mkdir -p "$TESTDATA_DIR"  
     export FIXTURES_DIR="$BATS_TEST_DIRNAME/fixtures"
