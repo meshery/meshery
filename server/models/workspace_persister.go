@@ -586,6 +586,10 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 		query = query.Where("lower(d.name) LIKE ?", like)
 	}
 
+	if len(visibility) > 0 {
+		query = query.Where("d.visibility IN (?)", visibility)
+	}
+
 	dynamicKeys := []string{"owner", "organization_id"}
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
 	query = query.Order(order)
