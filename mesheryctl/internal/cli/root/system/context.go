@@ -158,7 +158,7 @@ mesheryctl system context delete [context name]
 			switchedCurrentContext bool
 			switchedToContext      string
 		)
-		newContext := contextDeleteFlags.Set
+		newContext := strings.ToLower(contextDeleteFlags.Set)
 		if newContext != "" {
 			if _, exists := configuration.Contexts[newContext]; !exists {
 				return ErrSetCurrentContext(fmt.Errorf("new context wrongly set"))

@@ -351,6 +351,13 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			wantCurrent:   "local",
 			wantRemaining: []string{"local", "local3"},
 		},
+		{
+			name:          "--set matches context names case-insensitively",
+			args:          []string{"context", "delete", "local", "--set", "Local2", "-y"},
+			extraContext:  true,
+			wantCurrent:   "local2",
+			wantRemaining: []string{"local2", "local3"},
+		},
 	}
 
 	mesheryctlflags.InitValidators(SystemCmd)
