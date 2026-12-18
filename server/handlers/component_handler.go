@@ -1426,13 +1426,11 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	model := e[0].(*_model.ModelDefinition)
-	//This path is used to so that the function can be aware of where the svg file is
-	//This is for relative path as we are inside meshery/server/cmd/main.go
-	//File is stored in Ui folder so we need to move 2 directories back
-	//We do this because we use this in mesheryctl as well
-	err = model.ReplaceSVGData("../../")
-	if err != nil {
-		h.log.Error(err)
+	// Inline the SVG files the model points at. hydrateModelSVGs confines the
+	// read to the meshmodels icon directory; the schemas ReplaceSVGData helper
+	// read any path a stored "../" string resolved to (CWE-22).
+	if err := hydrateModelSVGs(model); err != nil {
+		h.log.Warn(fmt.Errorf("model export: model svg hydration: %w", err))
 	}
 	// The model name is interpolated into filesystem paths below. Reject anything
 	// that is not a single path component so a hostile name cannot escape the
@@ -1524,7 +1522,9 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	relationshipsDir := filepath.Join(versionDir, "relationships")
 
 	for _, comp := range components {
-		_ = comp.ReplaceSVGData("../../")
+		if err := hydrateComponentSVGs(&comp); err != nil {
+			h.log.Warn(fmt.Errorf("model export: component svg hydration: %w", err))
+		}
 		comp.Model = patternutils.ModelV1beta1ToV1beta2(model)
 		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
 		if err != nil {
