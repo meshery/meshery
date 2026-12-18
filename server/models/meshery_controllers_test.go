@@ -1708,4 +1708,80 @@ func TestAddMeshsyncDataHandlers_RedriveLifecycleAndInputs(t *testing.T) {
 			t.Fatalf("expected pending state cleared after waiter exit, pending=%v active=%v", pendingAfter != nil, activeAfter)
 		}
 	})
+
+	t.Run("stale_cancelled_caller_does_not_wipe_live_redrive", func(t *testing.T) {
+		mch := newHelper(t)
+		var libRuns atomic.Int32
+		libStarted := make(chan int32, 4)
+		libStopped := make(chan int32, 4)
+		releaseRun1 := make(chan struct{})
+
+		mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+			n := libRuns.Add(1)
+			libStarted <- n
+			if n == 1 {
+				<-releaseRun1
+			} else {
+				<-ctx.Done()
+			}
+			libStopped <- n
+			return nil
+		}
+
+		k8sCtx := reachableK8sContext()
+		k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+		userID := core.Uuid(uuid.Must(uuid.NewV4()))
+		sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+		staleLifecycleCtx, cancelStale := context.WithCancel(context.Background())
+		staleCtx := WithLifecycleContext(context.WithValue(context.Background(), TokenCtxKey, "token-stale-epoch1"), staleLifecycleCtx)
+		liveLifecycleCtx, cancelLive := context.WithCancel(context.Background())
+		defer cancelLive()
+		liveCtx := WithLifecycleContext(context.WithValue(context.Background(), TokenCtxKey, "token-live-epoch2"), liveLifecycleCtx)
+
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+			SetMeshsyncSessionEpoch(1).
+			AddMeshsyncDataHandlers(staleCtx, k8sCtx, userID, sysID, nil)
+		if got := <-libStarted; got != 1 {
+			t.Fatalf("expected run 1, got %d", got)
+		}
+
+		cancelStale()
+		mch.SetMeshsyncSessionEpoch(2).
+			AddMeshsyncDataHandlers(liveCtx, k8sCtx, userID, sysID, nil)
+
+		mch.AddMeshsyncDataHandlers(staleCtx, k8sCtx, userID, sysID, nil)
+
+		close(releaseRun1)
+		select {
+		case stopped := <-libStopped:
+			if stopped != 1 {
+				t.Fatalf("expected run 1 to stop, got %d", stopped)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for run 1 to exit")
+		}
+		select {
+		case started := <-libStarted:
+			if started != 2 {
+				t.Fatalf("expected live redrive to start run 2, got %d", started)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for live redrive to start run 2")
+		}
+
+		mch.meshsyncMutex.Lock()
+		handler := mch.ctxMeshsyncDataHandler
+		mch.meshsyncMutex.Unlock()
+		if handler == nil || handler.Token != "token-live-epoch2" {
+			gotToken := ""
+			if handler != nil {
+				gotToken = handler.Token
+			}
+			t.Fatalf("expected live epoch 2 handler token %q, got %q", "token-live-epoch2", gotToken)
+		}
+
+		mch.RemoveMeshSyncDataHandler(liveCtx, k8sCtx.ID)
+		<-libStopped
+	})
 }

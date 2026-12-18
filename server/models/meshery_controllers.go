@@ -495,7 +495,6 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 						ctxID,
 					)
 					if lc := lifecycleContextFrom(ctx); lc != nil && lc.Err() != nil {
-						mch.invalidatePendingRetiredRedriveLocked()
 						return
 					}
 					mch.pendingRetiredRedrive = &embeddedRedriveArgs{
