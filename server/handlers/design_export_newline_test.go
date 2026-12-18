@@ -52,65 +52,94 @@ func TestDownloadDesignKeepsLeadingNewline(t *testing.T) {
 	}}
 
 	for _, format := range []string{"pkg", "oci"} {
-		req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+patternID.String()+"?"+format+"=true", nil)
-		req = mux.SetURLVars(req, map[string]string{"id": patternID.String()})
-		req.Header.Set("token", "test-token")
-		rec := httptest.NewRecorder()
-		h.DownloadMesheryPatternHandler(rec, req, nil, &models.User{ID: userID}, provider)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s HTTP %d %s", format, rec.Code, rec.Body.String())
-		}
-		var archive io.Reader = bytes.NewReader(rec.Body.Bytes())
-		if format == "oci" {
-			data := rec.Body.Bytes()
-			img, err := tarball.Image(func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }, nil)
-			if err != nil {
-				t.Fatal(err)
+		t.Run(format, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+patternID.String()+"?"+format+"=true", nil)
+			req = mux.SetURLVars(req, map[string]string{"id": patternID.String()})
+			req.Header.Set("token", "test-token")
+			rec := httptest.NewRecorder()
+			h.DownloadMesheryPatternHandler(rec, req, nil, &models.User{ID: userID}, provider)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("HTTP %d %s", rec.Code, rec.Body.String())
 			}
-			layers, err := img.Layers()
-			if err != nil {
-				t.Fatal(err)
-			}
-			layer, err := layers[0].Uncompressed()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = layer.Close() }()
-			archive = layer
-		}
-		reader := tar.NewReader(archive)
-		checked := 0
-		for {
-			header, err := reader.Next()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if header.Typeflag != tar.TypeReg {
-				continue
-			}
-			raw, err := io.ReadAll(reader)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var doc map[string]any
-			if err := yaml.Unmarshal(raw, &doc); err != nil {
-				t.Fatalf("%s %s: %v", format, header.Name, err)
-			}
-			if components, ok := doc["components"].([]any); ok {
-				data := components[0].(map[string]any)["configuration"].(map[string]any)["data"].(map[string]any)
-				if data["script"] != "\nabc\n" {
-					t.Errorf("%s %s: script = %q", format, header.Name, data["script"])
+			var archive io.Reader = bytes.NewReader(rec.Body.Bytes())
+			if format == "oci" {
+				data := rec.Body.Bytes()
+				img, err := tarball.Image(func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }, nil)
+				if err != nil {
+					t.Fatal(err)
 				}
-			} else if doc["description"] != "\nabc\n" {
-				t.Errorf("%s %s: description = %q", format, header.Name, doc["description"])
+				layers, err := img.Layers()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(layers) == 0 {
+					t.Fatal("oci image has no layers")
+				}
+				layer, err := layers[0].Uncompressed()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = layer.Close() })
+				archive = layer
 			}
-			checked++
-		}
-		if checked != 2 {
-			t.Errorf("%s: checked %d files, want the design and artifacthub-pkg.yml", format, checked)
-		}
+			reader := tar.NewReader(archive)
+			checked := 0
+			for {
+				header, err := reader.Next()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if header.Typeflag != tar.TypeReg {
+					continue
+				}
+				raw, err := io.ReadAll(reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var doc map[string]any
+				if err := yaml.Unmarshal(raw, &doc); err != nil {
+					t.Fatalf("%s: %v", header.Name, err)
+				}
+				if components, ok := doc["components"].([]any); ok {
+					script, ok := scriptOf(components)
+					if !ok {
+						t.Fatalf("%s: no components[0].configuration.data.script in %v", header.Name, doc["components"])
+					}
+					if script != "\nabc\n" {
+						t.Errorf("%s: script = %q", header.Name, script)
+					}
+				} else if doc["description"] != "\nabc\n" {
+					t.Errorf("%s: description = %q", header.Name, doc["description"])
+				}
+				checked++
+			}
+			if checked != 2 {
+				t.Errorf("checked %d files, want the design and artifacthub-pkg.yml", checked)
+			}
+		})
 	}
+}
+
+// scriptOf reads components[0].configuration.data.script without panicking when the shape changes.
+func scriptOf(components []any) (any, bool) {
+	if len(components) == 0 {
+		return nil, false
+	}
+	component, ok := components[0].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	configuration, ok := component["configuration"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	data, ok := configuration["data"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	script, ok := data["script"]
+	return script, ok
 }
