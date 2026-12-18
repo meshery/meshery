@@ -467,19 +467,61 @@ func sameRelationshipIdentifier(relA, relB *relationship.RelationshipDefinition)
 		strings.EqualFold(relA.SubType, relB.SubType)
 }
 
-// sameMatchSelectorSlice checks if two MatchSelectorItem slices match in multiset comparison.
-func sameMatchSelectorSlice(sliceA, sliceB *[]relationship.MatchSelectorItem) bool {
-	if sliceA == nil || sliceB == nil {
-		return sliceA == sliceB
+// sameStringMatrix checks if two *[][]string values match, treating nil and empty slices equally.
+func sameStringMatrix(a, b *[][]string) bool {
+	var matA, matB [][]string
+	if a != nil {
+		matA = *a
 	}
-	if len(*sliceA) != len(*sliceB) {
+	if b != nil {
+		matB = *b
+	}
+	if len(matA) != len(matB) {
 		return false
 	}
-	used := make([]bool, len(*sliceB))
-	for _, itemA := range *sliceA {
+	for i := range matA {
+		if len(matA[i]) != len(matB[i]) {
+			return false
+		}
+		for j := range matA[i] {
+			if matA[i][j] != matB[i][j] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// sameMatchSelectorItem checks if two MatchSelectorItem values match.
+func sameMatchSelectorItem(a, b relationship.MatchSelectorItem) bool {
+	if (a.ID == nil) != (b.ID == nil) {
+		return false
+	}
+	if a.ID != nil && *a.ID != *b.ID {
+		return false
+	}
+	return a.Kind == b.Kind &&
+		sameStringMatrix(a.MutatedRef, b.MutatedRef) &&
+		sameStringMatrix(a.MutatorRef, b.MutatorRef)
+}
+
+// sameMatchSelectorSlice checks if two MatchSelectorItem slices match in multiset comparison.
+func sameMatchSelectorSlice(sliceA, sliceB *[]relationship.MatchSelectorItem) bool {
+	var a, b []relationship.MatchSelectorItem
+	if sliceA != nil {
+		a = *sliceA
+	}
+	if sliceB != nil {
+		b = *sliceB
+	}
+	if len(a) != len(b) {
+		return false
+	}
+	used := make([]bool, len(b))
+	for _, itemA := range a {
 		matched := false
-		for j, itemB := range *sliceB {
-			if !used[j] && deepEqual(itemA, itemB) {
+		for j, itemB := range b {
+			if !used[j] && sameMatchSelectorItem(itemA, itemB) {
 				used[j] = true
 				matched = true
 				break
@@ -494,12 +536,15 @@ func sameMatchSelectorSlice(sliceA, sliceB *[]relationship.MatchSelectorItem) bo
 
 // sameMatchSelector checks if two MatchSelector values reference the same binding match clauses.
 func sameMatchSelector(a, b *relationship.MatchSelector) bool {
-	if a == nil || b == nil {
-		return a == b
+	if a == nil {
+		a = &relationship.MatchSelector{}
+	}
+	if b == nil {
+		b = &relationship.MatchSelector{}
 	}
 	return sameMatchSelectorSlice(a.From, b.From) &&
 		sameMatchSelectorSlice(a.To, b.To) &&
-		deepEqual(a.Refs, b.Refs)
+		sameStringMatrix(a.Refs, b.Refs)
 }
 
 // sameRelationshipSelectorClause checks if two selector items reference the same component.
