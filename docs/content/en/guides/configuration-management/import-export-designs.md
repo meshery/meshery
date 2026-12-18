@@ -90,6 +90,17 @@ so you can tell it apart from the one you've been editing.
 | Extra nodes copied from YAML aliases in Lists | 400,000 |
 | Text copied from YAML aliases in Lists | 10 MiB |
 
+**Both workers use the same ConfigMap. Why didn't I get either of them?**
+
+Turn on one worker in the values file and run `helm template`. What's
+in the ConfigMap? Now turn that worker off and try the other one.
+Did you get a different set of keys under the same name in the same
+namespace? Which copy would you keep?
+
+Meshery leaves both out in that case. You'll get the default resources
+and `metadata.helmDiscoveryIncomplete` will be set to `true`. If both
+workers get the same ConfigMap, you'll see it just once in the design.
+
 **I can't find `helmDiscoveryIncomplete` either. What am I missing?**
 
 How many things did you have to turn on to get the worker to show up in
