@@ -604,8 +604,8 @@ func snapshotActiveRelationships(relationships []*relationship.RelationshipDefin
 	return snapshots, nil
 }
 
-// projectEvaluationDiff runs after the final pass. Rego does not populate the
-// relationship trace, so use the evaluated design to determine the net changes.
+// projectEvaluationDiff runs after the final Go engine pass, comparing the
+// pre-evaluation active snapshot with the evaluated design to determine net changes.
 func projectEvaluationDiff(response *pattern.EvaluationResponse, original []relationshipSnapshot, hydratedAdditionIDs map[legacycoremodel.Uuid]bool) error {
 	before := make(map[legacycoremodel.Uuid][]byte, len(original))
 	for _, rel := range original {

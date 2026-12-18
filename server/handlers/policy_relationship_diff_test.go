@@ -12,7 +12,6 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
 	gp "github.com/meshery/meshery/server/policies"
-	rp "github.com/meshery/meshkit/models/meshmodel/core/policies"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	rf "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
 	"github.com/meshery/schemas/models/v1alpha3/relationship"
@@ -28,130 +27,125 @@ func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 	seedNamespaceComponent(t, rm)
 	raw, e := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/hierarchical-parent-inventory-kmjea.json")
 	require.NoError(t, e)
-	var rel relationship.RelationshipDefinition
-	require.NoError(t, json.Unmarshal(raw, &rel))
+	var registeredRel relationship.RelationshipDefinition
+	require.NoError(t, json.Unmarshal(raw, &registeredRel))
 	cs, _, _, e := rm.GetEntities(&rf.ComponentFilter{Name: "Namespace"})
 	require.NoError(t, e)
 	require.NotEmpty(t, cs)
-	rel.ModelId = cs[0].(*vc.ComponentDefinition).ModelID
-	rel.Model.Model.Version = "v1.25.0"
-	rel.ID = uuid.Must(uuid.NewV4())
-	_, _, e = rm.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{Name: "test", Kind: "github", Type: "source"}), &rel)
+	registeredRel.ModelId = cs[0].(*vc.ComponentDefinition).ModelID
+	registeredRel.Model.Model.Version = "v1.25.0"
+	registeredRel.ID = uuid.Must(uuid.NewV4())
+	_, _, e = rm.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{Name: "test", Kind: "github", Type: "source"}), &registeredRel)
 	require.NoError(t, e)
 	raw, e = os.ReadFile("../../ui/tests/e2e/fixtures/relationships/namespace-hierarchical-parent-inventory-fixture.json")
 	require.NoError(t, e)
-	r, e := rp.NewRegoInstance("../../models/meshery-core/0.7.2/v1.0.0/policies", rm)
-	require.NoError(t, e)
-	for _, enabled := range []bool{true, false} {
-		setViperForTest(t, "USE_GO_POLICY_ENGINE", enabled)
-		l := newTestLogger(t)
-		h := &Handler{log: l, registryManager: rm, evalTracker: newEvaluationTracker(), GoEngine: gp.NewGoEngine(l), Rego: r}
-		p := &models.DefaultLocalProvider{}
-		p.Initialize()
-		mux := http.NewServeMux()
-		mux.HandleFunc("POST /api/registry/relationships/evaluate", func(w http.ResponseWriter, r *http.Request) {
-			h.EvaluateRelationshipPolicy(w, r, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, p)
-		})
-		s := httptest.NewServer(mux)
-		t.Cleanup(s.Close)
-		evaluate := func(req pattern.EvaluationRequest) pattern.EvaluationResponse {
-			b, e := json.Marshal(req)
-			require.NoError(t, e)
-			res, e := s.Client().Post(s.URL+"/api/registry/relationships/evaluate", "application/json", bytes.NewReader(b))
-			require.NoError(t, e)
-			var got pattern.EvaluationResponse
-			decodeErr := json.NewDecoder(res.Body).Decode(&got)
-			closeErr := res.Body.Close()
-			require.NoError(t, errors.Join(decodeErr, closeErr))
-			require.Equal(t, http.StatusOK, res.StatusCode)
-			return got
-		}
-		var existing pattern.EvaluationRequest
-		for _, missing := range []bool{false, true} {
-			for _, diff := range []bool{false, true} {
-				var req pattern.EvaluationRequest
-				require.NoError(t, json.Unmarshal(raw, &req.Design))
-				req.Design.Relationships = nil
-				require.NotEmpty(t, req.Design.Components)
-				for _, c := range req.Design.Components {
-					require.NotNil(t, c)
-					c.ModelReference.Model.Version = "v1.25.0"
-					modelRaw, err := json.Marshal(c.ModelReference)
-					require.NoError(t, err)
-					payload, err := json.Marshal(map[string]json.RawMessage{"model": modelRaw})
-					require.NoError(t, err)
-					require.NoError(t, json.Unmarshal(payload, c))
-				}
-				if missing {
-					req.Design.Components = req.Design.Components[:1]
-				}
-				yes := true
-				req.Options = &pattern.Options{ReturnDiffOnly: &diff, EnableTrace: &yes}
-				got := evaluate(req)
-				require.Len(t, got.Design.Relationships, 1, "go=%v missingNamespace=%v diff=%v", enabled, missing, diff)
-				require.NotNil(t, got.Design.Relationships[0])
-				selectors := got.Design.Relationships[0].Selectors
-				require.NotNil(t, selectors)
-				require.NotEmpty(t, *selectors)
-				group := (*selectors)[0]
-				require.NotEmpty(t, group.Allow.From)
-				require.NotNil(t, group.Allow.From[0].ID)
-				require.Equal(t, req.Design.Components[0].ID, *group.Allow.From[0].ID)
-				if missing {
-					require.Len(t, got.Trace.ComponentsAdded, 1)
-					namespaceID := got.Trace.ComponentsAdded[0].ID
-					require.Condition(t, func() bool {
-						for _, comp := range got.Design.Components {
-							if comp.ID == namespaceID {
-								return comp.Styles != nil
-							}
-						}
-						return false
-					}, "hydrated namespace %s must appear in the design", namespaceID)
-				} else if !diff {
-					// Resubmit the evaluated relationship with its original endpoints.
-					// A stable relationship must not be reported as a change.
-					roundTrip := req
-					roundTrip.Design.Relationships = got.Design.Relationships
-					diffOnly := true
-					roundTrip.Options = &pattern.Options{ReturnDiffOnly: &diffOnly}
-					require.Empty(t, evaluate(roundTrip).Design.Relationships, "unchanged relationship, Go engine=%v", enabled)
-
-					existing = req
-					require.NoError(t, json.Unmarshal(raw, &existing.Design))
-					existing.Design.Components = req.Design.Components
-				}
-			}
-		}
-		require.NotEmpty(t, existing.Design.Relationships)
-		rel := existing.Design.Relationships[0]
-		require.NotNil(t, rel)
-		diff := true
-		existing.Options.ReturnDiffOnly = &diff
-		identified := policyrelationship.RelationshipDefinitionStatus("identified")
-		rel.Status = &identified
-		rel.RelationshipMetadata.IsAnnotation = new(true)
-		updated := evaluate(existing)
-		var approved *policyrelationship.RelationshipDefinition
-		for _, candidate := range updated.Design.Relationships {
-			require.NotNil(t, candidate, "go=%v", enabled)
-			if approved == nil && candidate.ID == rel.ID {
-				approved = candidate
-			}
-		}
-		require.NotNil(t, approved, "go=%v", enabled)
-		require.NotNil(t, approved.Status)
-		require.Equal(t, policyrelationship.Approved, *approved.Status)
-
-		existing.Design.Relationships = []*policyrelationship.RelationshipDefinition{approved}
-		existing.Design.Components = existing.Design.Components[1:]
-		removed := evaluate(existing)
-		require.Len(t, removed.Design.Relationships, 1, "go=%v", enabled)
-		require.NotNil(t, removed.Design.Relationships[0])
-		require.Equal(t, rel.ID, removed.Design.Relationships[0].ID)
-		require.NotNil(t, removed.Design.Relationships[0].Status)
-		require.Equal(t, policyrelationship.Deleted, *removed.Design.Relationships[0].Status)
+	l := newTestLogger(t)
+	h := &Handler{log: l, registryManager: rm, evalTracker: newEvaluationTracker(), GoEngine: gp.NewGoEngine(l)}
+	p := &models.DefaultLocalProvider{}
+	p.Initialize()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/registry/relationships/evaluate", func(w http.ResponseWriter, r *http.Request) {
+		h.EvaluateRelationshipPolicy(w, r, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, p)
+	})
+	s := httptest.NewServer(mux)
+	t.Cleanup(s.Close)
+	evaluate := func(req pattern.EvaluationRequest) pattern.EvaluationResponse {
+		b, e := json.Marshal(req)
+		require.NoError(t, e)
+		res, e := s.Client().Post(s.URL+"/api/registry/relationships/evaluate", "application/json", bytes.NewReader(b))
+		require.NoError(t, e)
+		var got pattern.EvaluationResponse
+		decodeErr := json.NewDecoder(res.Body).Decode(&got)
+		closeErr := res.Body.Close()
+		require.NoError(t, errors.Join(decodeErr, closeErr))
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		return got
 	}
+	var existing pattern.EvaluationRequest
+	for _, missing := range []bool{false, true} {
+		for _, diff := range []bool{false, true} {
+			var req pattern.EvaluationRequest
+			require.NoError(t, json.Unmarshal(raw, &req.Design))
+			req.Design.Relationships = nil
+			require.NotEmpty(t, req.Design.Components)
+			for _, c := range req.Design.Components {
+				require.NotNil(t, c)
+				c.ModelReference.Model.Version = "v1.25.0"
+				modelRaw, err := json.Marshal(c.ModelReference)
+				require.NoError(t, err)
+				payload, err := json.Marshal(map[string]json.RawMessage{"model": modelRaw})
+				require.NoError(t, err)
+				require.NoError(t, json.Unmarshal(payload, c))
+			}
+			if missing {
+				req.Design.Components = req.Design.Components[:1]
+			}
+			yes := true
+			req.Options = &pattern.Options{ReturnDiffOnly: &diff, EnableTrace: &yes}
+			got := evaluate(req)
+			require.Len(t, got.Design.Relationships, 1, "missingNamespace=%v diff=%v", missing, diff)
+			require.NotNil(t, got.Design.Relationships[0])
+			selectors := got.Design.Relationships[0].Selectors
+			require.NotNil(t, selectors)
+			require.NotEmpty(t, *selectors)
+			group := (*selectors)[0]
+			require.NotEmpty(t, group.Allow.From)
+			require.NotNil(t, group.Allow.From[0].ID)
+			require.Equal(t, req.Design.Components[0].ID, *group.Allow.From[0].ID)
+			if missing {
+				require.Len(t, got.Trace.ComponentsAdded, 1)
+				namespaceID := got.Trace.ComponentsAdded[0].ID
+				require.Condition(t, func() bool {
+					for _, comp := range got.Design.Components {
+						if comp.ID == namespaceID {
+							return comp.Styles != nil
+						}
+					}
+					return false
+				}, "hydrated namespace %s must appear in the design", namespaceID)
+			} else if !diff {
+				// Resubmit the evaluated relationship with its original endpoints.
+				// A stable relationship must not be reported as a change.
+				roundTrip := req
+				roundTrip.Design.Relationships = got.Design.Relationships
+				diffOnly := true
+				roundTrip.Options = &pattern.Options{ReturnDiffOnly: &diffOnly}
+				require.Empty(t, evaluate(roundTrip).Design.Relationships, "unchanged relationship")
+
+				existing = req
+				require.NoError(t, json.Unmarshal(raw, &existing.Design))
+				existing.Design.Components = req.Design.Components
+			}
+		}
+	}
+	require.NotEmpty(t, existing.Design.Relationships)
+	rel := existing.Design.Relationships[0]
+	require.NotNil(t, rel)
+	diff := true
+	existing.Options.ReturnDiffOnly = &diff
+	identified := policyrelationship.RelationshipDefinitionStatus("identified")
+	rel.Status = &identified
+	rel.RelationshipMetadata.IsAnnotation = new(true)
+	updated := evaluate(existing)
+	var approved *policyrelationship.RelationshipDefinition
+	for _, candidate := range updated.Design.Relationships {
+		require.NotNil(t, candidate)
+		if approved == nil && candidate.ID == rel.ID {
+			approved = candidate
+		}
+	}
+	require.NotNil(t, approved)
+	require.NotNil(t, approved.Status)
+	require.Equal(t, policyrelationship.Approved, *approved.Status)
+
+	existing.Design.Relationships = []*policyrelationship.RelationshipDefinition{approved}
+	existing.Design.Components = existing.Design.Components[1:]
+	removed := evaluate(existing)
+	require.Len(t, removed.Design.Relationships, 1)
+	require.NotNil(t, removed.Design.Relationships[0])
+	require.Equal(t, rel.ID, removed.Design.Relationships[0].ID)
+	require.NotNil(t, removed.Design.Relationships[0].Status)
+	require.Equal(t, policyrelationship.Deleted, *removed.Design.Relationships[0].Status)
 }
 
 func TestProjectEvaluationRelationshipDiff(t *testing.T) {
