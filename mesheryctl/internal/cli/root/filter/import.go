@@ -116,11 +116,11 @@ mesheryctl filter import /path/to/filter.wasm --name [string]
 				}
 
 				content := string(cfgFile)
-				body.Config = content
+				body.Config = &content
 			} else {
 				utils.Log.Info("config: ")
 				utils.Log.Info(cfg)
-				body.Config = cfg
+				body.Config = &cfg
 			}
 		}
 
