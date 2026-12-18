@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"github.com/meshery/meshery/server/internal/graphql/model"
-	corev1 "k8s.io/api/core/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // TestGetControlPlaneState_ImageOrgWithoutRegistryHost covers the Cilium image
@@ -22,6 +22,12 @@ func TestGetControlPlaneState_ImageOrgWithoutRegistryHost(t *testing.T) {
 		{name: "without registry host", image: "cilium/cilium:v1.15.6", kept: true},
 		{name: "with registry host", image: "docker.io/cilium/cilium:v1.15.6", kept: true},
 		{name: "with registry host and port", image: "localhost:5000/cilium/cilium:v1.15.6", kept: true},
+		{name: "localhost registry", image: "localhost/cilium/cilium:v1", kept: true},
+		{name: "nested repository", image: "docker.io/cilium/sub/image:v1", kept: true},
+		{name: "nested repository without registry", image: "cilium/sub/image:v1", kept: true},
+		{name: "org only in nested path", image: "example.com/someone/cilium/cilium:v1", kept: false},
+		{name: "no org", image: "cilium:v1", kept: false},
+		{name: "registry with no org", image: "docker.io/cilium:v1", kept: false},
 		{name: "without tag", image: "cilium/cilium", kept: true},
 		{name: "digest pinned", image: "cilium/cilium@sha256:9f2c1e5b8a7d4f6c0b3e2a1d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b", kept: true},
 		{name: "unrelated image", image: "docker.io/library/nginx:1.25", kept: false},
@@ -56,23 +62,25 @@ func TestGetControlPlaneState_ImageOrgWithoutRegistryHost(t *testing.T) {
 			)
 
 			provider := &mockPersister{dbHandler: db}
-			res, err := model.GetControlPlaneState(
-				context.Background(),
-				[]model.MeshType{model.MeshTypeCiliumServiceMesh},
-				provider,
-				[]string{"cluster-1"},
-			)
-
+			selectors := []model.MeshType{model.MeshTypeCiliumServiceMesh}
+			clusters := []string{"cluster-1"}
+			res, err := model.GetControlPlaneState(context.Background(), selectors, provider, clusters)
 			require.NoError(t, err)
 			require.Len(t, res, 1)
 			if tc.kept {
-				assert.Equal(t, 1, len(res[0].Members))
-				if len(res[0].Members) == 1 {
-					assert.Equal(t, "cilium-abc", res[0].Members[0].Name)
-				}
+				require.Len(t, res[0].Members, 1)
+				assert.Equal(t, "cilium-abc", res[0].Members[0].Name)
 			} else {
 				assert.Empty(t, res[0].Members)
 			}
+
+			batch, err := model.BatchGetControlPlaneStateDetailed(context.Background(), selectors, provider, clusters)
+			require.NoError(t, err)
+			cluster := batch["cluster-1"]
+			require.NotNil(t, cluster)
+			require.NoError(t, cluster.Err)
+			require.Len(t, cluster.Data, 1)
+			assert.ElementsMatch(t, res[0].Members, cluster.Data[0].Members)
 		})
 	}
 }
