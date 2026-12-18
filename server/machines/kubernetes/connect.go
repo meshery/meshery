@@ -91,10 +91,10 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 	mergedControllersConfig, _, errResolve := machinectx.MesheryCtrlsHelper.ResolveControllersConfigForConnection(connection.Metadata)
 	controllersConfigResolved := errResolve == nil
 	if errResolve != nil {
-		// The defaults store failed (a malformed override alone degrades
-		// inside the resolver and still yields the Settings defaults):
-		// connect with layer-free defaults and skip the cluster apply
-		// below, since the intended configuration is unknown.
+		// The configuration could not be resolved (the defaults store failed
+		// or the stored override is unreadable): connect with layer-free
+		// defaults, keep the running configuration and skip the cluster
+		// apply below, since the intended configuration is unknown.
 		machinectx.log.Error(errResolve)
 		mergedControllersConfig = nil
 	}

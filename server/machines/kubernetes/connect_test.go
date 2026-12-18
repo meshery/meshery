@@ -1558,3 +1558,150 @@ func TestConnectAction_RoutineSyncKeepsRunningFiltersWhenConfigResolutionFails(t
 	}
 	machinectx.detachWG.Wait()
 }
+
+// An override that cannot be parsed is unknown intent, not absent intent. A
+// routine sync must keep the run it already has, with its output filters,
+// instead of replacing it with a run resolved from the server-wide defaults.
+func TestConnectAction_RoutineSyncKeepsRunningFiltersWhenOverrideIsUnreadable(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to get SQL database: %v", err)
+	}
+	// An in-memory sqlite database exists per connection, so keep one.
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system_settings: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	systemID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	conn := &connections.Connection{
+		ID:     connID,
+		Kind:   "kubernetes",
+		Status: connections.CONNECTED,
+		Metadata: core.Map{
+			connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+			connections.ControllersConfigMetadataKey:      `{"meshsync":{"outputNamespaces":["default"]}}`,
+		},
+	}
+	provider := &mockConnectProvider{
+		lookup: func() (*connections.Connection, error) {
+			copyConn := *conn
+			return &copyConn, nil
+		},
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		&database.Handler{DB: db, Mutex: &sync.Mutex{}},
+		models.NewBroadcaster("test"),
+		provider,
+		&systemID,
+	)
+
+	var libRuns atomic.Int32
+	libStarted := make(chan int32, 4)
+	libStopped := make(chan int32, 4)
+	mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		n := libRuns.Add(1)
+		libStarted <- n
+		<-ctx.Done()
+		libStopped <- n
+		return nil
+	})
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-unreadable-override",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+			Cluster: map[string]interface{}{
+				"name":    "test-cluster",
+				"cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"},
+			},
+			Auth: map[string]interface{}{
+				"name": "test-user",
+				"user": map[string]interface{}{"token": "test-token"},
+			},
+			Server: "https://127.0.0.1:6443",
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	da := &DisconnectAction{}
+	waitSetupDone := func() {
+		t.Helper()
+		for i := 0; i < 200; i++ {
+			if !machinectx.IsSetupInProgress() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for setup to finish")
+	}
+
+	// 1. The first connect starts run 1 with the per-connection filter.
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("initial connect failed: %v", err)
+	}
+	select {
+	case run := <-libStarted:
+		if run != 1 {
+			t.Fatalf("expected run 1 to start, got %d", run)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 1 start")
+	}
+	waitSetupDone()
+
+	// 2. The stored override becomes unreadable, then a routine sync arrives.
+	conn.Metadata[connections.ControllersConfigMetadataKey] = "{not json"
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("routine sync with an unreadable override failed: %v", err)
+	}
+	waitSetupDone()
+
+	// 3. The running handler keeps its filters: no restart.
+	select {
+	case n := <-libStarted:
+		t.Fatalf("expected an unreadable override not to restart the run, got run %d", n)
+	case n := <-libStopped:
+		t.Fatalf("expected the run to keep running when the override could not be read, run %d stopped", n)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := libRuns.Load(); got != 1 {
+		t.Fatalf("expected one embedded run, got %d", got)
+	}
+
+	if _, _, err := da.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("cleanup disconnect failed: %v", err)
+	}
+	select {
+	case stopped := <-libStopped:
+		if stopped != 1 {
+			t.Fatalf("expected run 1 to stop on cleanup disconnect, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 1 cleanup stop")
+	}
+	machinectx.detachWG.Wait()
+}
