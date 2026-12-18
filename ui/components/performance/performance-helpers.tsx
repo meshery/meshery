@@ -33,7 +33,7 @@ export function generatePerformanceProfile(data) {
     ...(id && { id }),
     name: performanceProfileName,
     loadGenerators: [loadGenerator],
-  endpoints: endpoints?.length ? [endpoint, ...endpoints.slice(1)] : [endpoint],
+    endpoints: endpoints?.length ? [endpoint, ...endpoints.slice(1)] : [endpoint],
     ...(schedule !== undefined && { schedule }),
     serviceMesh,
     concurrentRequest,

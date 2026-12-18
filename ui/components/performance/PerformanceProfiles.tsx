@@ -102,8 +102,15 @@ function PerformanceProfile() {
       skip: !canViewPerformanceProfiles,
     },
   );
-  const { currentData: selectedProfileDetails, isFetching: isFetchingProfileDetails } =
-    useGetPerformanceProfileByIdQuery({ id: profileForModal?.id }, { skip: !profileForModal?.id });
+  const {
+    currentData: selectedProfileDetails,
+    isFetching: isFetchingProfileDetails,
+    isError: isProfileDetailsError,
+    refetch: refetchProfileDetails,
+  } = useGetPerformanceProfileByIdQuery(
+    { id: profileForModal?.id },
+    { skip: !profileForModal?.id },
+  );
 
   useEffect(() => {
     dispatch(updateProgressAction({ showProgress: isFetchingProfiles }));
@@ -591,13 +598,32 @@ function PerformanceProfile() {
             </ProfileContainer>
           </Paper>
         )}
+
         <Modal
           open={!!profileForModal}
           title="Performance Profile Wizard"
           closeModal={() => setProfileForModal(undefined)}
           maxWidth="md"
         >
-          {!isFetchingProfileDetails && selectedProfileDetails && (
+          {profileForModal && !profileForModal.id && (
+            <MesheryPerformanceComponent
+              loadAsPerformanceProfile
+              closeModal={() => setProfileForModal(undefined)}
+            />
+          )}
+
+          {profileForModal?.id && isFetchingProfileDetails && !selectedProfileDetails && (
+            <Typography>Loading performance profile...</Typography>
+          )}
+
+          {profileForModal?.id && isProfileDetailsError && !selectedProfileDetails && (
+            <div>
+              <Typography color="error">Failed to load performance profile details.</Typography>
+              <Button onClick={() => refetchProfileDetails()}>Retry</Button>
+            </div>
+          )}
+
+          {profileForModal?.id && selectedProfileDetails && (
             <MesheryPerformanceComponent
               key={selectedProfileDetails.id}
               loadAsPerformanceProfile
@@ -615,7 +641,7 @@ function PerformanceProfile() {
               headers={selectedProfileDetails.requestHeaders}
               cookies={selectedProfileDetails.requestCookies}
               contentType={selectedProfileDetails.contentType}
-              runTestOnMount={!!profileForModal?.runTest}
+              runTestOnMount={!!profileForModal.runTest}
               metadata={selectedProfileDetails.metadata}
               closeModal={() => setProfileForModal(undefined)}
             />
