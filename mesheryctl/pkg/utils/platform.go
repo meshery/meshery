@@ -31,6 +31,7 @@ import (
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/kubernetes"
 	typedappsv1 "k8s.io/client-go/kubernetes/typed/apps/v1"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 var (
@@ -863,6 +864,12 @@ func SetKubeConfig() {
 	} else {
 		ConfigPath = filepath.Join(usr.HomeDir, ".meshery", KubeConfigYaml)
 		KubeConfig = filepath.Join(usr.HomeDir, ".kube", "config")
+	}
+
+	// KUBECONFIG takes precedence, as in kubectl. When it lists several files,
+	// the first one that exists is used.
+	if os.Getenv(clientcmd.RecommendedConfigPathEnvVar) != "" {
+		KubeConfig = clientcmd.NewDefaultPathOptions().GetDefaultFilename()
 	}
 }
 
