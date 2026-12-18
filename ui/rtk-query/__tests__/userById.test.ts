@@ -1,7 +1,7 @@
 import React from 'react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/utils/utils', () => ({
@@ -67,6 +67,7 @@ describe('useGetUserByIdQuery', () => {
       () => userMod.useGetUserByIdQuery('00000000-0000-0000-0000-000000000000', { skip: false }),
       { wrapper },
     );
+    await act(async () => {});
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
