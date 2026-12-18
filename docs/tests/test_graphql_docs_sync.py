@@ -70,29 +70,51 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         errors = check_sync(self.schema_text, doc)
         self.assertIn("Enum MeshSyncEventType: duplicate row for `DELETED`", errors)
 
+    def test_detects_duplicate_groups_in_either_order(self) -> None:
+        self._check_duplicate_sections(
+            "## Object types", "\n## ", "GraphQL reference: duplicate section `Object types`"
+        )
+
     def test_detects_duplicate_object_sections_in_either_order(self) -> None:
-        start = self.doc_text.index("### `PerfProfile`")
-        end = self.doc_text.index("\n### ", start)
+        self._check_duplicate_sections(
+            "### `PerfProfile`", "\n### ", "Object types: duplicate section `PerfProfile`"
+        )
+
+    def _check_duplicate_sections(self, heading: str, boundary: str, duplicate: str) -> None:
+        start = self.doc_text.index(heading)
+        end = self.doc_text.index(boundary, start)
         section = self.doc_text[start:end]
-        stale = section.replace("`owner` | [`String!`]", "`owner` | [`String`]")
+        stale = section.replace(
+            'id="perfprofileowner"></a>`owner` | [`String!`]',
+            'id="perfprofileowner"></a>`owner` | [`String`]',
+        )
         self.assertNotEqual(section, stale)
         for first, second in ((section, section), (stale, section), (section, stale)):
             with self.subTest(stale_first=first == stale, stale_second=second == stale):
                 doc = self.doc_text.replace(section, f"{first}\n{second}", 1)
                 errors = check_sync(self.schema_text, doc)
-                expected = ["Object types: duplicate section `PerfProfile`"]
+                expected = [duplicate]
                 if first == stale:
                     expected.append("PerfProfile.owner: documented type `String` != schema `String!`")
                 self.assertCountEqual(errors, expected)
 
     def test_detects_duplicate_sections_with_an_empty_first_entry(self) -> None:
-        for group, name in (("`Query` type", "Query.fetchResults"), ("Scalar types", "Any")):
+        cases = {
+            "Query.fetchResults": [
+                "`Query` type: duplicate section `Query.fetchResults`",
+                "Query.fetchResults: documented return `<missing>` != schema `PerfPageResult!`",
+                "Query.fetchResults: missing field `profileID` (`String!`)",
+                "Query.fetchResults: missing field `selector` (`PageFilter!`)",
+            ],
+            "Any": ["Scalar types: duplicate section `Any`"],
+        }
+        for name, expected in cases.items():
             with self.subTest(name=name):
                 heading = f"### `{name}`"
                 self.assertIn(heading, self.doc_text)
                 doc = self.doc_text.replace(heading, f"{heading}\n\n{heading}", 1)
                 errors = check_sync(self.schema_text, doc)
-                self.assertIn(f"{group}: duplicate section `{name}`", errors)
+                self.assertCountEqual(errors, expected)
 
     def test_detects_stale_removed_object_type(self) -> None:
         stale_section = (

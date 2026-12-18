@@ -189,31 +189,25 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
     return GraphQLSchema(scalars, enums, objects, inputs, queries, mutations)
 
 
-def _split_top_sections(doc_text: str) -> dict[str, str]:
+def _split_sections(
+    text: str, pattern: str, label: str, errors: list[str]
+) -> dict[str, str]:
     sections: dict[str, str] = {}
-    matches = list(re.finditer(r"^##\s+(.+)$", doc_text, re.M))
+    matches = list(re.finditer(pattern, text, re.M))
     for i, m in enumerate(matches):
-        start = m.end()
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(doc_text)
-        sections[m.group(1).strip()] = doc_text[start:end]
+        name = m.group(1).strip()
+        if name in sections:
+            errors.append(f"{label}: duplicate section `{name}`")
+            continue
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        sections[name] = text[m.end():end]
     return sections
 
 
 def _split_h3_sections(
     sections: dict[str, str], heading: str, errors: list[str]
 ) -> dict[str, str]:
-    section_text = sections.get(heading, "")
-    subs: dict[str, str] = {}
-    matches = list(re.finditer(r"^###\s+`([^`]+)`\s*$", section_text, re.M))
-    for i, m in enumerate(matches):
-        start = m.end()
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(section_text)
-        name = m.group(1).strip()
-        if name in subs:
-            errors.append(f"{heading}: duplicate section `{name}`")
-            continue
-        subs[name] = section_text[start:end]
-    return subs
+    return _split_sections(sections.get(heading, ""), r"^###\s+`([^`]+)`\s*$", heading, errors)
 
 
 def _parse_table_rows(
@@ -265,8 +259,8 @@ def _compare_field_table(
 
 def check_sync(schema_text: str, doc_text: str) -> list[str]:
     schema = parse_schema(schema_text)
-    sections = _split_top_sections(doc_text)
     errors: list[str] = []
+    sections = _split_sections(doc_text, r"^##\s+(.+)$", "GraphQL reference", errors)
 
     # 1. Queries
     q_subs = _split_h3_sections(sections, "`Query` type", errors)
