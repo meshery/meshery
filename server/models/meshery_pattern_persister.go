@@ -438,7 +438,7 @@ func clonedPatternFile(patternFile string, id uuid.UUID, name, version string) (
 			return "", err
 		}
 		if doc == nil {
-			doc = map[string]json.RawMessage{}
+			return "", fmt.Errorf("design file must be an object")
 		}
 		idBytes, err := json.Marshal(id.String())
 		if err != nil {
@@ -466,7 +466,7 @@ func clonedPatternFile(patternFile string, id uuid.UUID, name, version string) (
 		return "", err
 	}
 	if doc == nil {
-		doc = map[string]interface{}{}
+		return "", fmt.Errorf("design file must be an object")
 	}
 	doc["id"] = id.String()
 	doc["name"] = name
@@ -496,7 +496,7 @@ func savedPatternFile(patternFile, version string, newID *core.Uuid) (string, er
 			return "", err
 		}
 		if doc == nil {
-			doc = map[string]json.RawMessage{}
+			return "", fmt.Errorf("design file must be an object")
 		}
 		bytv, err := json.Marshal(version)
 		if err != nil {
@@ -521,7 +521,7 @@ func savedPatternFile(patternFile, version string, newID *core.Uuid) (string, er
 		return "", err
 	}
 	if doc == nil {
-		doc = map[string]interface{}{}
+		return "", fmt.Errorf("design file must be an object")
 	}
 	doc["version"] = version
 	if newID != nil {

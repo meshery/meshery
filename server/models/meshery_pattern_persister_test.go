@@ -913,6 +913,56 @@ customTopLevel:
 			if doc["id"] != clone.ID.String() {
 				t.Errorf("clone design id = %v, want %s", doc["id"], clone.ID)
 			}
+			if doc["version"] != "0.0.1" {
+				t.Errorf("clone design version = %v, want 0.0.1", doc["version"])
+			}
+			if doc["schemaVersion"] != "designs.meshery.io/v1beta1" {
+				t.Errorf("clone design schemaVersion = %v, want designs.meshery.io/v1beta1", doc["schemaVersion"])
+			}
+		})
+	}
+}
+
+func TestPatternFileSerializersRejectNonObjects(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	for _, tc := range []struct {
+		name string
+		file string
+		call func(string) (string, error)
+	}{
+		{
+			name: "clone JSON null",
+			file: "null",
+			call: func(file string) (string, error) {
+				return clonedPatternFile(file, id, "copy", "0.0.1")
+			},
+		},
+		{
+			name: "clone YAML null",
+			file: "~",
+			call: func(file string) (string, error) {
+				return clonedPatternFile(file, id, "copy", "0.0.1")
+			},
+		},
+		{
+			name: "save JSON null",
+			file: "null",
+			call: func(file string) (string, error) {
+				return savedPatternFile(file, "0.0.1", nil)
+			},
+		},
+		{
+			name: "save YAML null",
+			file: "~",
+			call: func(file string) (string, error) {
+				return savedPatternFile(file, "0.0.1", nil)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.call(tc.file); err == nil {
+				t.Fatal("expected a non-object design file to be rejected")
+			}
 		})
 	}
 }
