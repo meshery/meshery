@@ -467,11 +467,47 @@ func sameRelationshipIdentifier(relA, relB *relationship.RelationshipDefinition)
 		strings.EqualFold(relA.SubType, relB.SubType)
 }
 
+// sameMatchSelectorSlice checks if two MatchSelectorItem slices match in multiset comparison.
+func sameMatchSelectorSlice(sliceA, sliceB *[]relationship.MatchSelectorItem) bool {
+	if sliceA == nil || sliceB == nil {
+		return sliceA == sliceB
+	}
+	if len(*sliceA) != len(*sliceB) {
+		return false
+	}
+	used := make([]bool, len(*sliceB))
+	for _, itemA := range *sliceA {
+		matched := false
+		for j, itemB := range *sliceB {
+			if !used[j] && deepEqual(itemA, itemB) {
+				used[j] = true
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+// sameMatchSelector checks if two MatchSelector values reference the same binding match clauses.
+func sameMatchSelector(a, b *relationship.MatchSelector) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return sameMatchSelectorSlice(a.From, b.From) &&
+		sameMatchSelectorSlice(a.To, b.To) &&
+		deepEqual(a.Refs, b.Refs)
+}
+
 // sameRelationshipSelectorClause checks if two selector items reference the same component.
 func sameRelationshipSelectorClause(a, b relationship.SelectorItem) bool {
 	return selectorItemKind(a) == selectorItemKind(b) &&
 		selectorItemID(a) == selectorItemID(b) &&
-		deepEqual(a.RelationshipDefinitionSelectorsPatch, b.RelationshipDefinitionSelectorsPatch)
+		deepEqual(a.RelationshipDefinitionSelectorsPatch, b.RelationshipDefinitionSelectorsPatch) &&
+		sameMatchSelector(a.Match, b.Match)
 }
 
 // sameSelectorSlice checks if two slices of SelectorItem match in multiset comparison.
