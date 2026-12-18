@@ -96,6 +96,11 @@ run_installer() {
     fi
 }
 
+assert_started_once() {
+    run grep -E '^system start( |$)' "$MESHERYCTL_CALL_LOG"
+    assert_output "system start --yes --platform $PLATFORM_UNDER_TEST"
+}
+
 # assert_installed_with_components <sorted json array>
 assert_installed_with_components() {
     assert_file_executable "$INSTALL_DIR/mesheryctl"
@@ -106,8 +111,7 @@ assert_installed_with_components() {
     run yq -o=json -I=0 '.contexts.custom.components | sort' "$INSTALLED_CONFIG"
     assert_output "$1"
 
-    run grep -E '^system start( |$)' "$MESHERYCTL_CALL_LOG"
-    assert_output "system start --yes --platform $PLATFORM_UNDER_TEST"
+    assert_started_once
 }
 
 @test "[TC-6][cut=Installer / Bash Script][tg=Installation] given each supported adapter in ADAPTERS when running the installer then mesheryctl is installed and started with a new context holding only that adapter" {
@@ -156,7 +160,7 @@ assert_installed_with_components() {
 
     run cat "$MESHERYCTL_CALL_LOG"
     refute_line --partial "system context create"
-    assert_line "system start --yes --platform $PLATFORM_UNDER_TEST"
+    assert_started_once
 }
 
 @test "[TC-6][cut=Installer / Bash Script][tg=Installation] given ADAPTERS without PLATFORM when running the installer then it prompts for a platform before installing mesheryctl" {
