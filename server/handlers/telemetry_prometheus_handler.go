@@ -441,10 +441,29 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 		writeMeshkitError(w, err, statusCode)
 		return
 	}
-	panels := []prometheus.MetricPanel{}
-	if err := json.Unmarshal(body, &panels); err != nil {
+	var rawPanels []*prometheus.MetricPanel
+	if err := json.Unmarshal(body, &rawPanels); err != nil {
 		writeMeshkitError(w, models.ErrUnmarshal(err, "prometheus panels"), http.StatusBadRequest)
 		return
+	}
+	if rawPanels == nil {
+		writeMeshkitError(w, models.ErrUnmarshal(fmt.Errorf("panels must be a JSON array, not null"), "prometheus panels"), http.StatusBadRequest)
+		return
+	}
+
+	panels := make([]prometheus.MetricPanel, 0, len(rawPanels))
+	seenIDs := make(map[string]struct{}, len(rawPanels))
+	for i, panel := range rawPanels {
+		if panel == nil {
+			writeMeshkitError(w, models.ErrUnmarshal(fmt.Errorf("panel at index %d cannot be null", i), "prometheus panels"), http.StatusBadRequest)
+			return
+		}
+		if _, exists := seenIDs[panel.ID]; exists {
+			writeMeshkitError(w, models.ErrUnmarshal(fmt.Errorf("duplicate panel id %q", panel.ID), "prometheus panels"), http.StatusBadRequest)
+			return
+		}
+		seenIDs[panel.ID] = struct{}{}
+		panels = append(panels, *panel)
 	}
 
 	if connection.Metadata == nil {
