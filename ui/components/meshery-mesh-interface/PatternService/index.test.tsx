@@ -100,6 +100,19 @@ describe('PatternService', () => {
     expect(rjsfWrapperMock).not.toHaveBeenCalled();
   });
 
+  it('returns null without throwing when jsonSchema.properties is a string', () => {
+    const { container } = render(
+      <PatternService
+        type="workload"
+        jsonSchema={{ properties: 'invalid' }}
+        onChange={vi.fn()}
+        formData={{}}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(rjsfWrapperMock).not.toHaveBeenCalled();
+  });
+
   it('renders the RJSFWrapper when the schema has at least one property', () => {
     render(
       <PatternService
