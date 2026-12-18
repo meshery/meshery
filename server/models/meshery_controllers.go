@@ -2,6 +2,8 @@ package models
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -82,12 +84,13 @@ type MesheryControllersHelper struct {
 	lifecycleMu sync.Mutex
 
 	// meshsync data handler for a particular context
-	ctxMeshsyncDataHandler      *MeshsyncDataHandler
-	ctxMeshsyncDataHandlerMode  connections.MeshsyncDeploymentMode
-	ctxMeshsyncDataHandlerEpoch uint64
-	meshsyncSessionEpoch        uint64
-	embeddedRunDone             <-chan struct{}
-	embeddedRunSignature        string
+	ctxMeshsyncDataHandler        *MeshsyncDataHandler
+	ctxMeshsyncDataHandlerMode    connections.MeshsyncDeploymentMode
+	ctxMeshsyncDataHandlerEpoch   uint64
+	meshsyncSessionEpoch          uint64
+	embeddedRunDone               <-chan struct{}
+	embeddedRunSignature          string
+	pendingRetiredEmbeddedRunDone <-chan struct{}
 
 	// meshsyncConnectedEventEmitted tracks whether we already published the
 	// "MeshSync connected in <mode> mode" event for the current data-handler
@@ -451,6 +454,18 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 		case connections.MeshsyncDeploymentModeOperator:
 			brokerHandler, target = mch.meshsyncDataHandlersNatsBroker(k8scontext, userID)
 		case connections.MeshsyncDeploymentModeEmbedded:
+			if mch.pendingRetiredEmbeddedRunDone != nil {
+				select {
+				case <-mch.pendingRetiredEmbeddedRunDone:
+					mch.pendingRetiredEmbeddedRunDone = nil
+				default:
+					mch.log.Warnf(
+						"MesheryControllersHelper::addMeshsyncDataHandlersLocked skipping embedded restart for contextID = %s while prior run is still exiting",
+						ctxID,
+					)
+					return
+				}
+			}
 			brokerHandler = channelBroker.NewChannelBrokerHandler()
 			// use a standalone context here context.Background(), as
 			// meshsync run must be stopped only when meshsync data handler is deregistered
@@ -881,7 +896,15 @@ func (mch *MesheryControllersHelper) shouldRetireMeshsyncDataHandlerLocked(k8sco
 	if mch.embeddedRunExitedLocked() {
 		return true
 	}
-	if _, _, sig, err := mch.embeddedRunInputs(k8scontext, userID); err == nil && sig != mch.embeddedRunSignature {
+	_, _, sig, err := mch.embeddedRunInputs(k8scontext, userID)
+	if err != nil {
+		mch.log.Warnf(
+			"MesheryControllersHelper::shouldRetireMeshsyncDataHandlerLocked retiring handler for contextID = %s due to input error: %v",
+			k8scontext.ID, err,
+		)
+		return true
+	}
+	if sig != mch.embeddedRunSignature {
 		return true
 	}
 	return false
@@ -935,7 +958,8 @@ func (mch *MesheryControllersHelper) embeddedRunInputs(
 	if err != nil {
 		return nil, nil, "", err
 	}
-	return kubeConfig, cfg, string(sigBytes), nil
+	sum := sha256.Sum256(sigBytes)
+	return kubeConfig, cfg, hex.EncodeToString(sum[:]), nil
 }
 
 // meshsyncDataHandlersStartLibMeshsyncRun starts the libmeshsync run for the given context.
