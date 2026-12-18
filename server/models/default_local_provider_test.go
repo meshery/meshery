@@ -585,6 +585,13 @@ func newK8sContextTestDB(t *testing.T, total int) *gorm.DB {
 	if err != nil {
 		t.Fatalf("failed to open in-memory database: %v", err)
 	}
+	// Each pooled connection to ":memory:" gets its own empty database.
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to access underlying sql.DB: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&K8sContext{}, &connections.Connection{}); err != nil {
 		t.Fatalf("failed to migrate schemas: %v", err)
 	}
