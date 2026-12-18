@@ -170,7 +170,6 @@ server: dep-check
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=$(PORT) \
 	DEBUG=true \
-	USE_GO_POLICY_ENGINE=$(USE_GO_POLICY_ENGINE) \
 	OTEL_CONFIG=$(OTEL_CONFIG) \
 	PROVIDER_CAPABILITIES_FILEPATH=$(PROVIDER_CAPABILITIES_FILEPATH) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
@@ -470,20 +469,13 @@ test-e2e-ci:
 	 @set -a; source .env; cd ui; set +a; npm run test:e2e:ci ; cd ..
 
 #-----------------------------------------------------------------------------
-# Rego Policies
+# Relationship Policies
 #-----------------------------------------------------------------------------
-.PHONY: policy-test policy-lint
+.PHONY: policy-test
 
-## Format and lint Rego policy files
-policy-lint:
-	@echo "Formatting Rego files..."
-	@opa fmt --write .
-	@echo "Linting Rego files..."
-	@regal lint --config-file ./server/policies/.regal/config.yaml ./models/meshery-core/0.7.2/v1.0.0/policies
-
-## Run Rego policy unit tests using OPA and Go test runner
+## Run the relationship evaluation engine tests
 policy-test:
-	@echo "Running OPA Rego policy tests..."
+	@echo "Running relationship policy tests..."
 	@cd server/policies && go test -v ./...
 
 ## Build the Go relationship engine as a wasm binary for browser/extension use

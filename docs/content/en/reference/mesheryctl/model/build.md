@@ -18,7 +18,8 @@ Create an OCI-compliant package from the model files.
 Model files are taken from [path]/[model-name]/[model-version] folder.
 Expects input to be in the format scaffolded by the model init command.
 When only [model-name] is provided, the model directory must contain exactly one version directory.
-Root-level files such as README.md, .gitignore, and LICENSE do not affect this validation.
+A version directory is a subdirectory holding model.json or model.yaml, directly or one level down.
+Root-level files such as README.md, .gitignore, and LICENSE, and other subdirectories such as docs, do not affect this validation.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
