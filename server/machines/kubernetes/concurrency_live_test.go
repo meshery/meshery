@@ -189,9 +189,8 @@ func TestConcurrency_DiscoverActionAndRefreshRaceFree(t *testing.T) {
 // RefreshK8sContext snapshots a context with matching credentials and nil
 // KubernetesServerID, and a concurrent update changes m.K8sContext before the
 // fast path acquires setupLock, RefreshK8sContext unlocks setupLock exactly
-// once, falls through to a full refresh (returning (true, nil) and updating
-// m.K8sContext to newCtx) when credentials changed, or returns (false, nil)
-// when only KubernetesServerID was populated, leaving the lock intact.
+// once, discards the stale enrichment (returning (false, nil) and leaving
+// m.K8sContext and m.clientset untouched), and leaves the lock intact.
 func TestConcurrency_RefreshK8sContextDoubleUnlockGuard(t *testing.T) {
 	log, err := logger.New("test", logger.Options{})
 	if err != nil {
@@ -214,28 +213,36 @@ func TestConcurrency_RefreshK8sContextDoubleUnlockGuard(t *testing.T) {
 	ctxOtherCluster := buildCtx("conn-1", otherURL, "token-other", otherClusterID)
 
 	cases := []struct {
-		name              string
-		concurrentCtx     models.K8sContext
-		expectFallThrough bool
+		name          string
+		concurrentCtx models.K8sContext
+		wantServer    string
+		wantToken     string
+		wantID        *core.Uuid
 	}{
 		{
-			name:              "concurrent credential rotation with nil server ID avoids double unlock",
-			concurrentCtx:     ctxRotatedNilID,
-			expectFallThrough: true,
+			name:          "concurrent credential rotation with nil server ID avoids double unlock",
+			concurrentCtx: ctxRotatedNilID,
+			wantServer:    clusterURL,
+			wantToken:     "token-2",
+			wantID:        nil,
 		},
 		{
-			name:              "concurrent cluster switch with non-nil server ID avoids double unlock",
-			concurrentCtx:     ctxOtherCluster,
-			expectFallThrough: true,
+			name:          "concurrent cluster switch with non-nil server ID avoids double unlock",
+			concurrentCtx: ctxOtherCluster,
+			wantServer:    otherURL,
+			wantToken:     "token-other",
+			wantID:        &otherClusterID,
 		},
 		{
-			name:              "concurrent server ID enrichment on same credentials unlocks cleanly",
-			concurrentCtx:     ctxWithID,
-			expectFallThrough: false,
+			name:          "concurrent server ID enrichment on same credentials unlocks cleanly",
+			concurrentCtx: ctxWithID,
+			wantServer:    clusterURL,
+			wantToken:     "token-1",
+			wantID:        &clusterID,
 		},
 	}
 
-	assertSnap := func(t *testing.T, snap models.K8sContext, wantServer, wantToken string, wantID core.Uuid) {
+	assertSnap := func(t *testing.T, snap models.K8sContext, wantServer, wantToken string, wantID *core.Uuid) {
 		t.Helper()
 		if snap.Server != wantServer {
 			t.Fatalf("snapshot Server = %q, want %q", snap.Server, wantServer)
@@ -243,8 +250,12 @@ func TestConcurrency_RefreshK8sContextDoubleUnlockGuard(t *testing.T) {
 		if userMap, _ := snap.Auth["user"].(map[string]interface{}); userMap["token"] != wantToken {
 			t.Fatalf("snapshot token = %v, want %q", userMap["token"], wantToken)
 		}
-		if snap.KubernetesServerID == nil || *snap.KubernetesServerID != wantID {
-			t.Fatalf("snapshot KubernetesServerID = %v, want %s", snap.KubernetesServerID, wantID)
+		if wantID == nil {
+			if snap.KubernetesServerID != nil {
+				t.Fatalf("snapshot KubernetesServerID = %v, want nil", snap.KubernetesServerID)
+			}
+		} else if snap.KubernetesServerID == nil || *snap.KubernetesServerID != *wantID {
+			t.Fatalf("snapshot KubernetesServerID = %v, want %s", snap.KubernetesServerID, *wantID)
 		}
 	}
 
@@ -292,22 +303,13 @@ func TestConcurrency_RefreshK8sContextDoubleUnlockGuard(t *testing.T) {
 			cs := m.clientset
 			m.setupLock.Unlock()
 
-			if tc.expectFallThrough {
-				if !changed {
-					t.Fatal("expected changed == true on fall-through refresh, got false")
-				}
-				if cs == nil {
-					t.Fatal("expected non-nil clientset after fall-through refresh")
-				}
-			} else {
-				if changed {
-					t.Fatal("expected changed == false when server ID was already populated, got true")
-				}
-				if cs != nil {
-					t.Fatal("expected nil clientset on fast-path no-op return")
-				}
+			if changed {
+				t.Fatal("expected changed == false when concurrent update preempted fast path, got true")
 			}
-			assertSnap(t, snap, clusterURL, "token-1", clusterID)
+			if cs != nil {
+				t.Fatal("expected nil clientset on fast-path no-op return")
+			}
+			assertSnap(t, snap, tc.wantServer, tc.wantToken, tc.wantID)
 			if snap.ConnectionID != "conn-1" {
 				t.Fatalf("unexpected ConnectionID after race: %q", snap.ConnectionID)
 			}
