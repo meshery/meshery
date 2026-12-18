@@ -594,12 +594,12 @@ func TestLoadAllK8sContext_Pagination(t *testing.T) {
 		},
 		{
 			name:        "exact page size fetches one page",
-			total:       25,
+			total:       loadAllK8sContextPageSize,
 			wantQueries: 1,
 		},
 		{
 			name:        "one past page size fetches two pages",
-			total:       26,
+			total:       loadAllK8sContextPageSize + 1,
 			wantQueries: 2,
 		},
 	}
@@ -662,6 +662,13 @@ func TestLoadAllK8sContext_Pagination(t *testing.T) {
 			}
 			if len(got) != tc.total {
 				t.Fatalf("got %d contexts, want %d", len(got), tc.total)
+			}
+			seen := make(map[string]bool, len(got))
+			for _, ctx := range got {
+				if seen[ctx.ID] {
+					t.Fatalf("duplicate context %q in results", ctx.ID)
+				}
+				seen[ctx.ID] = true
 			}
 			if findQueries != tc.wantQueries {
 				t.Fatalf("executed %d paginated Find queries, want %d", findQueries, tc.wantQueries)
