@@ -261,6 +261,9 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 		return emptyDesign, "", context.Cause(ctx)
 	}
 	empty := errors.Is(err, pCore.ErrEmptyK8sManifest)
+	if isChart && mode == helmDefaultsOnly && empty {
+		return design, identifiedFile.Type, nil
+	}
 	if isChart && mode == helmDiscoverDisabled && (err == nil || empty) {
 		now = time.Now()
 		disabled, discoveryErr := disabledHelmComponents(ctx, ch, manifest, registry)
