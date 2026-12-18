@@ -2,6 +2,8 @@ package models
 
 import (
 	"context"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -925,6 +927,98 @@ func TestAddMeshsyncDataHandlers_RestartsEmbeddedHandlerWhenRunExitsOrInputsChan
 		mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
 		<-libStopped
 	})
+
+	t.Run("restarts_on_kubeconfig_change_and_hashes_signature", func(t *testing.T) {
+		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("failed to open in-memory database: %v", err)
+		}
+		mch := newTestControllersHelper(t)
+		mch.dbHandler = &database.Handler{DB: db}
+		mch.hostCluster = newHostCluster("", "", nil)
+		mch.brokerRecheckInterval = time.Hour
+		mch.brokerStaleAfter = time.Minute
+
+		var libRuns atomic.Int32
+		libStarted := make(chan int32, 4)
+		libStopped := make(chan int32, 4)
+		mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+			n := libRuns.Add(1)
+			libStarted <- n
+			<-ctx.Done()
+			libStopped <- n
+			return nil
+		}
+
+		k8sCtx := reachableK8sContext()
+		k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+		k8sCtx.Auth = map[string]interface{}{
+			"name": "test-user",
+			"user": map[string]interface{}{"token": "secret-token-v1"},
+		}
+		userID := core.Uuid(uuid.Must(uuid.NewV4()))
+		sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+		ctx := context.Background()
+
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+			SetMeshsyncSessionEpoch(1).
+			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+		if got := <-libStarted; got != 1 {
+			t.Fatalf("expected run 1, got %d", got)
+		}
+		mch.meshsyncMutex.Lock()
+		firstHandler := mch.ctxMeshsyncDataHandler
+		firstSig := mch.embeddedRunSignature
+		mch.meshsyncMutex.Unlock()
+
+		decoded, err := hex.DecodeString(firstSig)
+		if err != nil || len(decoded) != 32 {
+			t.Fatalf("expected 32-byte SHA-256 hex digest for embeddedRunSignature, got %q (err=%v)", firstSig, err)
+		}
+		if strings.Contains(firstSig, "secret-token-v1") {
+			t.Fatal("expected embeddedRunSignature not to contain raw kubeconfig secrets")
+		}
+
+		// Rotating the kubeconfig token with identical epoch must retire run 1 and start run 2.
+		k8sCtx.Auth = map[string]interface{}{
+			"name": "test-user",
+			"user": map[string]interface{}{"token": "secret-token-v2"},
+		}
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+			SetMeshsyncSessionEpoch(1).
+			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+		select {
+		case stopped := <-libStopped:
+			if stopped != 1 {
+				t.Fatalf("expected run 1 to stop on kubeconfig change, got %d", stopped)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for run 1 stop on kubeconfig change")
+		}
+		select {
+		case started := <-libStarted:
+			if started != 2 {
+				t.Fatalf("expected run 2 after kubeconfig change, got %d", started)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for run 2 after kubeconfig change")
+		}
+		mch.meshsyncMutex.Lock()
+		secondHandler := mch.ctxMeshsyncDataHandler
+		secondSig := mch.embeddedRunSignature
+		mch.meshsyncMutex.Unlock()
+		if secondHandler == nil || secondHandler == firstHandler {
+			t.Fatal("expected replacement handler after kubeconfig change")
+		}
+		if secondSig == firstSig || len(secondSig) != 64 {
+			t.Fatalf("expected updated 64-char SHA-256 signature after kubeconfig change, got %q (prev %q)", secondSig, firstSig)
+		}
+
+		mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
+		<-libStopped
+	})
 }
 
 func TestAddMeshsyncDataHandlers_SlowExitingRetiredRunBlocksRestartUntilDone(t *testing.T) {
@@ -1148,4 +1242,86 @@ func TestAddMeshsyncDataHandlers_SlowExitingRetiredRunBlocksRestartUntilDone(t *
 		mch.RemoveMeshSyncDataHandler(ctx, k8sCtx.ID)
 		<-libStopped
 	})
+}
+
+type failingYAMLMarshaler struct{}
+
+func (failingYAMLMarshaler) MarshalYAML() (interface{}, error) {
+	return nil, errors.New("broken kubeconfig field")
+}
+
+func TestAddMeshsyncDataHandlers_RetiresEmbeddedHandlerOnInputError(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	mch := newTestControllersHelper(t)
+	mch.dbHandler = &database.Handler{DB: db}
+	mch.hostCluster = newHostCluster("", "", nil)
+	mch.brokerRecheckInterval = time.Hour
+	mch.brokerStaleAfter = time.Minute
+
+	var libRuns atomic.Int32
+	libStarted := make(chan int32, 4)
+	libStopped := make(chan int32, 4)
+	mch.runLibMeshsync = func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		n := libRuns.Add(1)
+		libStarted <- n
+		<-ctx.Done()
+		libStopped <- n
+		return nil
+	}
+
+	k8sCtx := reachableK8sContext()
+	k8sCtx.ConnectionID = uuid.Must(uuid.NewV4()).String()
+	userID := core.Uuid(uuid.Must(uuid.NewV4()))
+	sysID := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctx := context.Background()
+
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+		SetMeshsyncSessionEpoch(1).
+		AddMeshsyncDataHandlers(ctx, k8sCtx, userID, sysID, nil)
+
+	if got := <-libStarted; got != 1 {
+		t.Fatalf("expected run 1, got %d", got)
+	}
+	mch.meshsyncMutex.Lock()
+	firstHandler := mch.ctxMeshsyncDataHandler
+	mch.meshsyncMutex.Unlock()
+	if firstHandler == nil {
+		t.Fatal("expected firstHandler to be attached")
+	}
+
+	// Corrupt the kubeconfig input so embeddedRunInputs fails during reconcile.
+	badCtx := k8sCtx
+	badCtx.Cluster = map[string]interface{}{
+		"name":    "broken-cluster",
+		"cluster": failingYAMLMarshaler{},
+	}
+	mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded).
+		SetMeshsyncSessionEpoch(1).
+		AddMeshsyncDataHandlers(ctx, badCtx, userID, sysID, nil)
+
+	select {
+	case stopped := <-libStopped:
+		if stopped != 1 {
+			t.Fatalf("expected run 1 to stop on input error, got %d", stopped)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for run 1 to stop on input error")
+	}
+	select {
+	case <-firstHandler.stopSignal():
+	default:
+		t.Fatal("expected firstHandler to be stopped on input error")
+	}
+	if got := libRuns.Load(); got != 1 {
+		t.Fatalf("expected no replacement run when inputs are invalid, got runs=%d", got)
+	}
+	mch.meshsyncMutex.Lock()
+	handlerAfterErr := mch.ctxMeshsyncDataHandler
+	mch.meshsyncMutex.Unlock()
+	if handlerAfterErr != nil {
+		t.Fatal("expected ctxMeshsyncDataHandler to be cleared after input error retirement")
+	}
 }
