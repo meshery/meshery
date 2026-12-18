@@ -56,7 +56,9 @@ export class ExtensionsPage {
     this.designEmbedLearnMoreBtn = page.getByTestId('design-embed-learn-more-btn');
 
     this.catalogSectionHeading = page.getByTestId('catalog-section-heading');
-    this.catalogToggleSwitch = this.catalogSectionHeading.locator('..').getByRole('switch');
+    this.catalogToggleSwitch = this.catalogSectionHeading
+      .locator('..')
+      .locator('input[name="OperatorSwitch"]');
     this.catalogLink = page.getByTestId('catalog-link');
 
     this.adapterDocsIstioLink = page.getByTestId('adapter-docs-istio');
@@ -72,6 +74,14 @@ export class ExtensionsPage {
     await dashboardPage.navigateToExtensions();
     await this.page.waitForURL((url) => url.pathname === '/extensions');
     await expect(this.page).toHaveTitle('Extensions | Meshery');
+    await expect(
+      this.performanceHeading
+        .or(this.dockerExtensionHeading)
+        .or(this.designEmbedLearnMoreBtn)
+        .or(this.catalogSectionHeading)
+        .or(this.adapterDocsIstioLink)
+        .first(),
+    ).toBeVisible();
   }
 
   async openCatalog(): Promise<void> {
@@ -95,10 +105,7 @@ export class ExtensionsPage {
       await waitForPreferenceWrite(dashboardSync);
       startupWrites.delete(dashboardSync);
 
-      await Promise.all([
-        this.page.waitForResponse((response) => isSystemSync(response.request())),
-        this.navigateToExtensions(dashboardPage),
-      ]);
+      await this.navigateToExtensions(dashboardPage);
       await expect(this.catalogSectionHeading).toBeVisible();
 
       for (const request of startupWrites) {
