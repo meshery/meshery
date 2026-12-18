@@ -220,11 +220,14 @@ func (mpp *MesheryPatternPersister) CloneMesheryPattern(patternID string, cloneP
 		return nil, fmt.Errorf("unable to get design: %w", err)
 	}
 
+	if err := validatePatternFileRoot(mesheryPattern.PatternFile); err != nil {
+		return nil, err
+	}
+
 	id, err := uuid.NewV4()
 	if err != nil {
 		return nil, err
 	}
-
 	pf, err := patterns.GetPatternFormat(mesheryPattern.PatternFile)
 	if err != nil {
 		return nil, err
@@ -324,6 +327,9 @@ func (mpp *MesheryPatternPersister) DeleteMesheryPatterns(patterns MesheryPatter
 // its file carries (0.0.1 when it carries none); a save with an ID (an update,
 // or a clone/seed that minted its own ID) bumps the patch of the file's version.
 func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
+	if err := validatePatternFileRoot(pattern.PatternFile); err != nil {
+		return nil, err
+	}
 	pf, err := patterns.GetPatternFormat(pattern.PatternFile)
 	if err != nil {
 		return nil, err
@@ -425,6 +431,32 @@ func setSavedVersion(pf *design.PatternFile, isNew bool) error {
 		return ErrInvalidDesignVersion(supplied, err)
 	}
 	pf.Version = next
+	return nil
+}
+
+// validatePatternFileRoot rejects non-object design roots before typed decoding.
+func validatePatternFileRoot(patternFile string) error {
+	if json.Valid([]byte(patternFile)) {
+		if !strings.HasPrefix(strings.TrimSpace(patternFile), "{") {
+			return ErrInvalidDesignFile()
+		}
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(patternFile), &doc); err != nil {
+			return err
+		}
+		if doc == nil {
+			return ErrInvalidDesignFile()
+		}
+		return nil
+	}
+
+	var root yamlv3.Node
+	if err := encoding.Unmarshal([]byte(patternFile), &root); err != nil {
+		return err
+	}
+	if root.Kind != yamlv3.DocumentNode || len(root.Content) != 1 || root.Content[0].Kind != yamlv3.MappingNode {
+		return ErrInvalidDesignFile()
+	}
 	return nil
 }
 
@@ -533,6 +565,9 @@ func (mpp *MesheryPatternPersister) SaveMesheryPatterns(mesheryPatterns []Mesher
 	finalPatterns := []MesheryPattern{}
 	for _, pattern := range mesheryPatterns {
 
+		if err := validatePatternFileRoot(pattern.PatternFile); err != nil {
+			return nil, err
+		}
 		pf, err := patterns.GetPatternFormat(pattern.PatternFile)
 		if err != nil {
 			return nil, err

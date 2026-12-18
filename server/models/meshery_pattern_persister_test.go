@@ -789,6 +789,51 @@ func TestSaveMesheryPatterns_InvalidVersionReturnsErrorBody(t *testing.T) {
 
 // A clone is a new design: it takes the source's content, but not its creation
 // time, usage counters, catalog data or design-file identity.
+func TestPatternPersisterEntrypointsRejectNonObjectRoots(t *testing.T) {
+	t.Run("single save", func(t *testing.T) {
+		db, mpp := newPatternPersisterTestDB(t)
+		_, err := mpp.SaveMesheryPattern(&MesheryPattern{
+			Name: "invalid-root", PatternFile: `[]`,
+		})
+		if code := mkerrors.GetCode(err); code != ErrInvalidDesignFileCode {
+			t.Fatalf("error code = %q, want %q (err: %v)", code, ErrInvalidDesignFileCode, err)
+		}
+		if n := countPatterns(t, db); n != 0 {
+			t.Errorf("rows = %d, want 0", n)
+		}
+	})
+
+	t.Run("batch save", func(t *testing.T) {
+		db, mpp := newPatternPersisterTestDB(t)
+		_, err := mpp.SaveMesheryPatterns([]MesheryPattern{{
+			Name: "invalid-root", PatternFile: `[]`,
+		}})
+		if code := mkerrors.GetCode(err); code != ErrInvalidDesignFileCode {
+			t.Fatalf("error code = %q, want %q (err: %v)", code, ErrInvalidDesignFileCode, err)
+		}
+		if n := countPatterns(t, db); n != 0 {
+			t.Errorf("rows = %d, want 0", n)
+		}
+	})
+
+	t.Run("clone", func(t *testing.T) {
+		db, mpp := newPatternPersisterTestDB(t)
+		id, _ := seedImportedPattern(t, db)
+		if err := db.Model(&MesheryPattern{}).Where("id = ?", id).
+			Update("pattern_file", `[]`).Error; err != nil {
+			t.Fatalf("set invalid source design file: %v", err)
+		}
+
+		_, err := mpp.CloneMesheryPattern(id.String(), &MesheryClonePatternRequestBody{Name: "invalid-copy"})
+		if code := mkerrors.GetCode(err); code != ErrInvalidDesignFileCode {
+			t.Fatalf("error code = %q, want %q (err: %v)", code, ErrInvalidDesignFileCode, err)
+		}
+		if n := countPatterns(t, db); n != 1 {
+			t.Errorf("rows = %d, want 1", n)
+		}
+	})
+}
+
 func TestCloneMesheryPattern_InsertsNewRow(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 	id, seed := seedImportedPattern(t, db)
