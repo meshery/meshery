@@ -458,6 +458,10 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 			writeMeshkitError(w, models.ErrUnmarshal(fmt.Errorf("panel at index %d cannot be null", i), "prometheus panels"), http.StatusBadRequest)
 			return
 		}
+		if panel.ID == "" {
+			writeMeshkitError(w, models.ErrUnmarshal(fmt.Errorf("panel at index %d must have an id", i), "prometheus panels"), http.StatusBadRequest)
+			return
+		}
 		if _, exists := seenIDs[panel.ID]; exists {
 			writeMeshkitError(w, models.ErrUnmarshal(fmt.Errorf("duplicate panel id %q", panel.ID), "prometheus panels"), http.StatusBadRequest)
 			return
