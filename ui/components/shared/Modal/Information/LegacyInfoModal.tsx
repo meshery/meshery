@@ -80,7 +80,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   const formRef = useRef<Form>(null);
   const technologyEdited = useRef(false);
   const previousCompatibility = useRef<string[]>([]);
-  const [isCatalogDataEqual, setIsCatalogDataEqual] = useState(false);
+  const [isCatalogDataEqual, setIsCatalogDataEqual] = useState(true);
   const [dataIsUpdated, setDataIsUpdated] = useState(false);
   const [visibility, setVisibility] = useState(selectedResource?.visibility);
   const [saveFormLoading, setSaveFormLoading] = useState(false);
