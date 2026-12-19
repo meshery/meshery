@@ -62,6 +62,43 @@ replacement `$name$__interval` produces `api15s`. Both `${name$__interval}`
 and `${name${__interval}}` produce the literal label value `${name15s}`.
 Writing the leading dollar as `$$` gives the same label value.
 
+Pass the exact name in the `label` query parameter of the telemetry
+`label_values` endpoint. Meshery looks up unambiguous legacy names such as
+`job` and `U__6a_ob` directly. When the spelling depends on the backend’s
+decoder, Meshery checks its build information.
+
+- If the backend reports a Prometheus compatibility version older than 3.0.1,
+  Meshery looks up names such as `service.tier` and `service-tier` literally.
+  VictoriaMetrics v1.122.0 reports version 2.24.0 when its build information
+  is accessible. With a reported version older than 3.0.1, Meshery
+  returns HTTP 502 for names containing a slash (such as `app.kubernetes.io/name`)
+  and for the names `.` and `..`, because they require encoding.
+- When Prometheus reports version 3.0.1 or newer, Meshery uses the encoded name when the
+  decoder supports it. If a Unicode escape exceeds that version’s limit,
+  Meshery uses the literal name when it fits in one path segment and the
+  decoder preserves it. For example, when Prometheus reports 3.0.1, Meshery
+  looks up `service🚀` literally. It returns HTTP 502 for `service/🚀`
+  because the slash requires encoding and 3.0.1 cannot decode the emoji escape.
+  Meshery also returns HTTP 502 if the decoder would change the fallback name.
+- If build information is unavailable, the version is unknown, or the backend
+  identifies itself as a product other than Prometheus, Meshery sends names
+  such as `service.tier` literally when they form a safe path segment and
+  decoding preserves the name. If decoding changes a path-safe name such as
+  `U__service.tier`, Meshery returns HTTP 502 before requesting values.
+  For names containing a slash and for `.` or `..`, Meshery tries the encoded
+  lookup if decoding the path locally reproduces the original name. Otherwise
+  it returns HTTP 502. If build information is hidden, Prometheus 3.0.0 treats
+  encoded names literally. Prometheus 3.0.1 also treats `U__service_2f__1f680_`
+  (the encoded form of `service/🚀`) literally because the emoji escape has
+  five hex digits. In either case, the lookup can return an empty list or
+  values for a different label with the encoded spelling.
+
+For example, Meshery sends `U__6a__` literally when Prometheus reports a version
+older than 3.0.1. When it reports 3.0.1 or newer, that spelling would select `6a_`, so Meshery
+sends `U__U____6a____` to select the requested label. If Meshery cannot
+identify the decoder, it returns HTTP 502 before requesting values for this
+ambiguous name.
+
 ## Save panels
 
 When a query is showing what you want:
