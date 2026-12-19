@@ -41,11 +41,15 @@ func ErrReadFilepath(err error) error {
 }
 
 func ErrNoProfileName() error {
+	return errNoProfileName(cmdUsed)
+}
+
+func errNoProfileName(cmd string) error {
 	return errors.New(ErrNoProfileNameCode, errors.Alert,
 		[]string{"No profile name"},
 		[]string{"No profile name provided"},
 		[]string{"No profile name provided to perform test"},
-		[]string{"Provide a profile-name", formatErrorWithReference()})
+		[]string{"Provide a profile-name", formatErrorWithReferenceForCmd(cmd)})
 }
 
 func ErrNoTestURL() error {
@@ -114,8 +118,12 @@ func ErrInvalidTestConfigFile() error {
 }
 
 func formatErrorWithReference() string {
+	return formatErrorWithReferenceForCmd(cmdUsed)
+}
+
+func formatErrorWithReferenceForCmd(cmd string) string {
 	baseURL := "https://docs.meshery.io/reference/mesheryctl/perf"
-	switch cmdUsed {
+	switch cmd {
 	case "apply":
 		return fmt.Sprintf("\nSee %s for usage details\n", baseURL+"/apply")
 	case "profile":
@@ -127,12 +135,16 @@ func formatErrorWithReference() string {
 }
 
 func ErrorArgumentOverflow() error {
+	return errorArgumentOverflow(cmdUsed)
+}
+
+func errorArgumentOverflow(cmd string) error {
 	return errors.New(ErrArgumentOverflowCode,
 		errors.Alert,
 		[]string{"Invalid arguments"},
 		[]string{"Invalid number of arguments"},
 		[]string{"Too many arguments passed"},
-		[]string{"Use `mesheryctl perf --help` to display usage guide.", formatErrorWithReference()})
+		[]string{"Use `mesheryctl perf --help` to display usage guide.", formatErrorWithReferenceForCmd(cmd)})
 }
 
 func ErrInvalidJSONFile() error {
