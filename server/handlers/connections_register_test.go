@@ -729,8 +729,6 @@ func TestProcessConnectionRegistration_KubernetesKindFullLifecycleFromSaveK8sCon
 	}
 }
 
-
-
 // stubK8sContextProvider wraps DefaultLocalProvider and returns a canned
 // K8sContext from GetK8sContext, independent of DB state. Lets us exercise
 // the race-condition code paths in ProcessConnectionRegistration where the
