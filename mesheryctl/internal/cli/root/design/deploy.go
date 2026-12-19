@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -187,9 +188,13 @@ mesheryctl design deploy [design-name]
 			return utils.ErrReadFromBody(err)
 		}
 
-		if res.StatusCode == 200 {
-			utils.Log.Info("design deployed")
+		if res.StatusCode != http.StatusOK {
+			err := utils.ErrFailReqStatus(res.StatusCode, string(body))
+			utils.Log.Error(err)
+			return err
 		}
+
+		utils.Log.Info("design deployed")
 		utils.Log.Info(string(body))
 		return nil
 
