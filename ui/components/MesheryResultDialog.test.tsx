@@ -44,4 +44,17 @@ describe('MesheryResultDialog', () => {
     expect(screen.getByText('Service Mesh 1')).toBeTruthy();
     expect(screen.getByText('Service Mesh 2')).toBeTruthy();
   });
+
+  it('shows no numbered service mesh row when a single mesh is detected', () => {
+    const rowData = {
+      name: 'test',
+      runner_results: {
+        DurationHistogram: { Avg: 1, Max: 2 },
+        kubernetes: { server_version: 'v1', nodes: [{ uniqueID: 'a' }] },
+        'detected-meshes': { istio: '1.0' },
+      },
+    };
+    render(<MesheryResultDialog rowData={rowData} close={() => {}} />);
+    expect(screen.queryByText('Service Mesh 1')).toBeNull();
+  });
 });
