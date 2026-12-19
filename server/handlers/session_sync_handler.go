@@ -47,7 +47,7 @@ func (h *Handler) SessionSyncHandler(w http.ResponseWriter, req *http.Request, p
 	err := provider.RecordPreferences(req, user.ID.String(), prefObj)
 	if err != nil { // ignoring errors in this context
 		h.log.Error(ErrSaveSession(err))
-	} else if prefObj != nil {
+	} else {
 		updated := *prefObj
 		updated.UpdatedAt = time.Now()
 		respPref = &updated
