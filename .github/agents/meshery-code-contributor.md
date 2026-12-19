@@ -373,14 +373,14 @@ git push origin feature/my-contribution
 
 ```bash
 # Go linting
-make lint-server
+make golangci
 cd mesheryctl && make lint
 
 # UI linting
 cd ui && npm run lint
 
 # Run tests
-make test-server
+go test --short ./server/...
 cd mesheryctl && go test --short ./...
 cd ui && npm test
 ```
@@ -560,14 +560,14 @@ make docker-build        # Build container
 
 ### Test Commands
 ```bash
-make test-server                    # Server tests
+go test --short ./server/...        # Server tests
 cd mesheryctl && go test ./...      # CLI tests
 cd ui && npm test                   # UI tests
 ```
 
 ### Lint Commands
 ```bash
-make lint-server                    # Go linting
+make golangci                       # Go linting
 cd mesheryctl && make lint          # CLI linting
 cd ui && npm run lint               # UI linting
 ```
