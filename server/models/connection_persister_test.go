@@ -4,7 +4,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
+	mkerrors "github.com/meshery/meshkit/errors"
 )
 
 // TestGetConnectionsFiltersByConnectionType checks that the `type` query
@@ -44,5 +46,192 @@ func TestGetConnectionsFiltersByConnectionType(t *testing.T) {
 		if c.ConnectionType != "telemetry" {
 			t.Errorf("connection %q has type %q, want telemetry", c.Name, c.ConnectionType)
 		}
+	}
+}
+
+func countPersistedConnections(t *testing.T, cp *ConnectionPersister) int64 {
+	t.Helper()
+	var n int64
+	if err := cp.DB.Model(&connections.Connection{}).Count(&n).Error; err != nil {
+		t.Fatalf("count connections: %v", err)
+	}
+	return n
+}
+
+func TestUpdateConnectionByID_UnknownIDReturnsNotFoundWithoutInsert(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	provider := &DefaultLocalProvider{ConnectionPersister: cp}
+	unknownID := mustUUID(t)
+
+	cases := []struct {
+		name string
+		call func() error
+	}{
+		{
+			name: "ConnectionPersister.UpdateConnectionByID unknown UUID",
+			call: func() error {
+				_, err := cp.UpdateConnectionByID(&connections.Connection{
+					ID:     unknownID,
+					Name:   "phantom",
+					Kind:   "prometheus",
+					Status: connections.CONNECTED,
+				})
+				return err
+			},
+		},
+		{
+			name: "ConnectionPersister.UpdateConnectionByID nil UUID",
+			call: func() error {
+				_, err := cp.UpdateConnectionByID(&connections.Connection{
+					ID:   uuid.Nil,
+					Name: "phantom",
+				})
+				return err
+			},
+		},
+		{
+			name: "DefaultLocalProvider.UpdateConnection unknown UUID",
+			call: func() error {
+				_, err := provider.UpdateConnection(nil, &connections.Connection{
+					ID:   unknownID,
+					Name: "phantom",
+				})
+				return err
+			},
+		},
+		{
+			name: "DefaultLocalProvider.UpdateConnectionById unknown UUID",
+			call: func() error {
+				_, err := provider.UpdateConnectionById("", &connections.ConnectionPayload{
+					Status: connections.CONNECTED,
+				}, unknownID.String())
+				return err
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.call()
+			if err == nil {
+				t.Fatalf("expected ErrResultNotFound, got nil")
+			}
+			if got := mkerrors.GetCode(err); got != ErrResultNotFoundCode {
+				t.Errorf("error code = %q, want %q (err: %v)", got, ErrResultNotFoundCode, err)
+			}
+			if n := countPersistedConnections(t, cp); n != 0 {
+				t.Errorf("connections count = %d, want 0 (update must not insert)", n)
+			}
+		})
+	}
+}
+
+func TestUpdateConnectionByID_DeletedConnectionNotResurrected(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	provider := &DefaultLocalProvider{ConnectionPersister: cp}
+
+	saved, err := cp.SaveConnection(&connections.Connection{
+		ID:             mustUUID(t),
+		Name:           "prom",
+		Kind:           "prometheus",
+		ConnectionType: "observability",
+		Status:         connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+	if _, err := cp.DeleteConnectionById(saved.ID); err != nil {
+		t.Fatalf("delete connection: %v", err)
+	}
+
+	if _, err := cp.UpdateConnectionByID(&connections.Connection{
+		ID:     saved.ID,
+		Name:   "resurrected",
+		Kind:   "prometheus",
+		Status: connections.CONNECTED,
+	}); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+		t.Fatalf("UpdateConnectionByID after delete: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
+	}
+
+	if _, err := provider.UpdateConnectionById("", &connections.ConnectionPayload{
+		Status: connections.MAINTENANCE,
+	}, saved.ID.String()); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+		t.Fatalf("UpdateConnectionById after delete: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
+	}
+
+	if n := countPersistedConnections(t, cp); n != 0 {
+		t.Fatalf("connections count = %d, want 0 (deleted connection must not be resurrected)", n)
+	}
+}
+
+func TestUpdateConnectionByID_DBReadErrorSurfacesAsErrDBRead(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	provider := &DefaultLocalProvider{ConnectionPersister: cp}
+	if err := db.DBClose(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+
+	id := mustUUID(t)
+	if _, err := cp.UpdateConnectionByID(&connections.Connection{ID: id, Name: "prom"}); mkerrors.GetCode(err) != ErrDBReadCode {
+		t.Errorf("UpdateConnectionByID on closed DB: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrDBReadCode, err)
+	}
+	if _, err := provider.UpdateConnectionById("", &connections.ConnectionPayload{Status: connections.CONNECTED}, id.String()); mkerrors.GetCode(err) != ErrDBReadCode {
+		t.Errorf("UpdateConnectionById on closed DB: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrDBReadCode, err)
+	}
+}
+
+func TestUpdateConnectionByID_ExistingPreservesCreatedAtAndOwner(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	provider := &DefaultLocalProvider{ConnectionPersister: cp}
+	ownerID := mustUUID(t)
+	created := time.Date(2026, 11, 1, 9, 30, 0, 0, time.UTC)
+
+	saved, err := cp.SaveConnection(&connections.Connection{
+		ID:             mustUUID(t),
+		Name:           "prom",
+		Kind:           "prometheus",
+		ConnectionType: "observability",
+		SubType:        "metrics",
+		Status:         connections.CONNECTED,
+		Owner:          &ownerID,
+		CreatedAt:      created,
+		UpdatedAt:      created,
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	// No-op update with zero CreatedAt must not overwrite created_at.
+	noChange := *saved
+	noChange.CreatedAt = time.Time{}
+	got, err := cp.UpdateConnectionByID(&noChange)
+	if err != nil {
+		t.Fatalf("UpdateConnectionByID no-change: %v", err)
+	}
+	if !got.CreatedAt.Equal(created) {
+		t.Errorf("CreatedAt = %v, want %v", got.CreatedAt, created)
+	}
+	if got.Owner == nil || *got.Owner != ownerID {
+		t.Errorf("Owner = %v, want %v", got.Owner, ownerID)
+	}
+
+	updated, err := provider.UpdateConnectionById("", &connections.ConnectionPayload{
+		Name: "prom-renamed",
+	}, saved.ID.String())
+	if err != nil {
+		t.Fatalf("UpdateConnectionById rename: %v", err)
+	}
+	if updated.Name != "prom-renamed" {
+		t.Errorf("Name = %q, want %q", updated.Name, "prom-renamed")
+	}
+	if !updated.CreatedAt.Equal(created) {
+		t.Errorf("CreatedAt after rename = %v, want %v", updated.CreatedAt, created)
+	}
+	if n := countPersistedConnections(t, cp); n != 1 {
+		t.Errorf("connections count = %d, want 1", n)
 	}
 }

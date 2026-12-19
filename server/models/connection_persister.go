@@ -319,21 +319,39 @@ func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, 
 // UpdateConnectionByID persists updates to an existing connection while
 // preserving its original created_at timestamp, and returns the stored row.
 func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Connection) (*connections.Connection, error) {
-	res := cp.DB.Model(connection).Select("*").Omit("created_at").Updates(connection)
-	if res.Error != nil {
-		return nil, ErrDBPut(res.Error)
+	if cp == nil || cp.DB == nil {
+		return nil, ErrDBConnection
 	}
-	if res.RowsAffected == 0 {
-		if err := cp.DB.Save(connection).Error; err != nil {
-			return nil, ErrDBPut(err)
-		}
+	if connection == nil {
+		return nil, ErrDBPut(errors.New("connection cannot be nil"))
+	}
+	if connection.ID == uuid.Nil {
+		return nil, ErrResultNotFound(gorm.ErrRecordNotFound)
 	}
 
 	updatedConnection := connections.Connection{}
-	err := cp.DB.Model(&updatedConnection).Where("id = ?", connection.ID).First(&updatedConnection).Error
+	err := cp.DB.Transaction(func(tx *gorm.DB) error {
+		var existing connections.Connection
+		if err := tx.Where("id = ?", connection.ID).First(&existing).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrResultNotFound(err)
+			}
+			return ErrDBRead(err)
+		}
+
+		if err := tx.Model(connection).Select("*").Omit("created_at").Updates(connection).Error; err != nil {
+			return ErrDBPut(err)
+		}
+
+		if err := tx.Model(&updatedConnection).Where("id = ?", connection.ID).First(&updatedConnection).Error; err != nil {
+			return ErrDBRead(err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, ErrDBRead(err)
+		return nil, err
 	}
+
 	*connection = updatedConnection
 	return connection, nil
 }
