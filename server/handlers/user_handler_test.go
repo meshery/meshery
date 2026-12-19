@@ -501,21 +501,19 @@ func TestUserPrefsHandlerReturns503WhenRemoteSyncIsNotQueued(t *testing.T) {
 
 type readBackSpyProvider struct {
 	*models.DefaultLocalProvider
+	readCalls int
 	readErr   error
-	returnNil bool
 }
 
 func (p *readBackSpyProvider) ReadFromPersister(userID string) (*models.Preference, error) {
+	p.readCalls++
 	if p.readErr != nil {
 		return nil, p.readErr
-	}
-	if p.returnNil {
-		return nil, nil
 	}
 	return p.DefaultLocalProvider.ReadFromPersister(userID)
 }
 
-func TestUserPrefsHandlerReturnsPersistedUpdatedAtWithoutMutatingInput(t *testing.T) {
+func TestUserPrefsHandlerReturnsFreshUpdatedAtWithoutMutatingInput(t *testing.T) {
 	staleTime := time.Date(2025, time.January, 15, 10, 30, 0, 0, time.UTC)
 
 	tests := []struct {
@@ -541,7 +539,10 @@ func TestUserPrefsHandlerReturnsPersistedUpdatedAtWithoutMutatingInput(t *testin
 			if err != nil {
 				t.Fatalf("NewMapPreferencePersister() error = %v", err)
 			}
-			provider := &models.DefaultLocalProvider{MapPreferencePersister: persister}
+			provider := &readBackSpyProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{MapPreferencePersister: persister},
+				readErr:              fmt.Errorf("should not read back after write"),
+			}
 			user := &models.User{ID: uuid.Must(uuid.NewV4())}
 			submitted := &models.Preference{
 				AnonymousUsageStats:  true,
@@ -559,6 +560,9 @@ func TestUserPrefsHandlerReturnsPersistedUpdatedAtWithoutMutatingInput(t *testin
 
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+			}
+			if provider.readCalls != 0 {
+				t.Errorf("ReadFromPersister called %d times after RecordPreferences, want 0", provider.readCalls)
 			}
 
 			var respPref models.Preference
@@ -580,78 +584,11 @@ func TestUserPrefsHandlerReturnsPersistedUpdatedAtWithoutMutatingInput(t *testin
 			if err != nil {
 				t.Fatalf("ReadFromPersister() error = %v", err)
 			}
-			if !respPref.UpdatedAt.Equal(persisted.UpdatedAt) {
-				t.Errorf("response updatedAt = %v, want persisted %v", respPref.UpdatedAt, persisted.UpdatedAt)
+			if persisted.UpdatedAt.Before(startedAt) || persisted.UpdatedAt.After(finishedAt) {
+				t.Errorf("persisted updatedAt = %v, want between %v and %v", persisted.UpdatedAt, startedAt, finishedAt)
 			}
 			if !submitted.UpdatedAt.Equal(tc.expectedUpdatedAt) {
 				t.Errorf("submitted UpdatedAt mutated to %v, want %v", submitted.UpdatedAt, tc.expectedUpdatedAt)
-			}
-		})
-	}
-}
-
-func TestUserPrefsHandlerReadBackFailureReturns500(t *testing.T) {
-	staleTime := time.Date(2025, time.January, 15, 10, 30, 0, 0, time.UTC)
-
-	tests := []struct {
-		name      string
-		readErr   error
-		returnNil bool
-		handler   func(t *testing.T) *Handler
-	}{
-		{
-			name:    "read error",
-			readErr: fmt.Errorf("persister unavailable"),
-			handler: func(t *testing.T) *Handler {
-				return newTestHandler(t, map[string]models.Provider{}, "")
-			},
-		},
-		{
-			name:      "nil preference",
-			returnNil: true,
-			handler: func(t *testing.T) *Handler {
-				return newTestHandler(t, map[string]models.Provider{}, "")
-			},
-		},
-		{
-			name:    "read error with nil logger",
-			readErr: fmt.Errorf("persister unavailable"),
-			handler: func(_ *testing.T) *Handler {
-				return &Handler{}
-			},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			persister, err := models.NewMapPreferencePersister()
-			if err != nil {
-				t.Fatalf("NewMapPreferencePersister() error = %v", err)
-			}
-			provider := &readBackSpyProvider{
-				DefaultLocalProvider: &models.DefaultLocalProvider{MapPreferencePersister: persister},
-				readErr:              tc.readErr,
-				returnNil:            tc.returnNil,
-			}
-			user := &models.User{ID: uuid.Must(uuid.NewV4())}
-			submitted := &models.Preference{
-				AnonymousUsageStats: true,
-				UpdatedAt:           staleTime,
-			}
-
-			req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(`{"anonymousUsageStats":false}`))
-			rec := httptest.NewRecorder()
-
-			tc.handler(t).UserPrefsHandler(rec, req, submitted, user, provider)
-
-			if rec.Code != http.StatusInternalServerError {
-				t.Fatalf("status = %d, want 500; body: %s", rec.Code, rec.Body.String())
-			}
-			if !strings.Contains(rec.Body.String(), ErrSavingUserPreferenceCode) {
-				t.Errorf("body = %q, want code %s", rec.Body.String(), ErrSavingUserPreferenceCode)
-			}
-			if strings.Contains(rec.Body.String(), staleTime.Format(time.RFC3339)) {
-				t.Errorf("body leaked stale updatedAt: %s", rec.Body.String())
 			}
 		})
 	}
