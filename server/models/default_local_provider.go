@@ -72,9 +72,11 @@ type DefaultLocalProvider struct {
 
 	MeshsyncDefaultDeploymentMode connections.MeshsyncDeploymentMode
 
-	// mu guards concurrent access to Extensions: InstallExtension and
-	// RemoveExtension take the write lock to mutate it, while readers such as
-	// GetProviderCapabilities/GetProviderProperties take the read lock.
+	// mu guards concurrent access to ProviderProperties (including Extensions):
+	// writers such as Initialize, InstallExtension, RemoveExtension, and
+	// SetProviderProperties take the write lock, while readers such as Name,
+	// Description, GetProviderType, PackageLocation, GetProviderCapabilities,
+	// and GetProviderProperties take the read lock.
 	mu sync.RWMutex
 	// downloadMu serializes provider package downloads so concurrent installs
 	// don't race on the shared on-disk package location.
@@ -89,6 +91,10 @@ type DefaultLocalProvider struct {
 	// extensionsRestored is true once the stored extensions were loaded, or
 	// there was nothing to load. Guarded by restoreMu.
 	extensionsRestored bool
+	// persistMu serializes snapshot-and-persist sequences for user capabilities
+	// so concurrent mutations cannot overwrite newer DB state with an older
+	// ProviderProperties snapshot. Never acquire persistMu while holding mu.
+	persistMu sync.Mutex
 }
 
 // LocalProviderName is the canonical name of the built-in local provider.
@@ -315,6 +321,13 @@ func (l *DefaultLocalProvider) WithExtensionMutation(update func() error) error 
 
 // Initialize will initialize the local provider
 func (l *DefaultLocalProvider) Initialize() {
+	l.extensionMutationMu.Lock()
+	defer l.extensionMutationMu.Unlock()
+	l.restoreMu.Lock()
+	defer l.restoreMu.Unlock()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
 	l.ProviderName = LocalProviderName
 	l.ProviderDescription = []string{
 		"Built-in - no external services required",
@@ -325,7 +338,11 @@ func (l *DefaultLocalProvider) Initialize() {
 	l.ProviderType = LocalProviderType
 	l.PackageVersion = viper.GetString("BUILD")
 	l.PackageURL = ""
-	l.ResetExtensions()
+	l.Extensions = Extensions{
+		Navigator: NavigatorExtensions{},
+		Account:   AccountExtensions{},
+	}
+	l.extensionsRestored = false
 
 	l.Capabilities = Capabilities{
 		{Feature: PersistMesheryPatterns},
@@ -445,6 +462,8 @@ func (l *DefaultLocalProvider) RestoreExtensions() error {
 
 // Name - Returns Provider's friendly name
 func (l *DefaultLocalProvider) Name() string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	return l.ProviderName
 }
 
@@ -454,11 +473,15 @@ func (l *DefaultLocalProvider) GetProviderURL() string {
 
 // Description - returns a short description of the provider for display in the Provider UI
 func (l *DefaultLocalProvider) Description() []string {
-	return l.ProviderDescription
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return cloneSlice(l.ProviderDescription)
 }
 
 // GetProviderType - Returns ProviderType
 func (l *DefaultLocalProvider) GetProviderType() ProviderType {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	return l.ProviderType
 }
 
@@ -516,19 +539,40 @@ func (l *DefaultLocalProvider) DownloadProviderExtensionPackageFromURL(packageUr
 }
 
 func (l *DefaultLocalProvider) SetProviderProperties(providerProperties ProviderProperties) {
-	l.ProviderProperties = providerProperties
+	clonedProperties := cloneProviderProperties(providerProperties)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ProviderProperties = clonedProperties
 }
 
 // GetProviderProperties - Returns all the provider properties required
 func (l *DefaultLocalProvider) GetProviderProperties() ProviderProperties {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	return l.ProviderProperties
+	return cloneProviderProperties(l.ProviderProperties)
+}
+
+// PersistCapabilitiesForUser snapshots the provider's current ProviderProperties
+// and writes them for userID, serialized so concurrent callers persist the latest
+// in-memory state last.
+func (l *DefaultLocalProvider) PersistCapabilitiesForUser(userID string) error {
+	if l == nil {
+		return ErrDBConnection
+	}
+
+	l.persistMu.Lock()
+	defer l.persistMu.Unlock()
+
+	props := l.GetProviderProperties()
+	return l.WriteCapabilitiesForUser(userID, &props)
 }
 
 // PackageLocation returns the location of where the package for the current
 // provider is located
 func (l *DefaultLocalProvider) PackageLocation() string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	return filepath.Join(homedir.HomeDir(), ".meshery", "provider", l.ProviderName, l.PackageVersion)
 }
 

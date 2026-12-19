@@ -5,12 +5,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/database"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 // newTestLocalProvider returns an initialized DefaultLocalProvider with
@@ -415,4 +421,119 @@ func TestPersistLocalProviderCapabilitiesForUser_NilSafety(t *testing.T) {
 	if err := persistLocalProviderCapabilitiesForUser(nilUser, nil); err != nil {
 		t.Fatalf("expected nil error for zero-UUID user, got %v", err)
 	}
+}
+
+func TestInstallExtensionHandler_ConcurrentPersistCapabilities_NoRace(t *testing.T) {
+	dsn := "file:ext_install_race_" + uuid.Must(uuid.NewV4()).String() + "?mode=memory&cache=shared"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&models.UserCapabilities{}))
+
+	lp := newTestLocalProvider()
+	lp.UserCapabilitiesPersister = &models.UserCapabilitiesPersister{DB: &database.Handler{DB: db}}
+	h := newTestHandler(t, map[string]models.Provider{"Local": lp}, "")
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	const workers = 4
+	const iterations = 20
+	codes := make(chan int, workers*iterations)
+
+	var wg sync.WaitGroup
+	for g := 0; g < workers; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				payload := `{"extType":"account","extensionMetadata":{"title":"Custom Account Extension"}}`
+				req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(payload))
+				rec := httptest.NewRecorder()
+				h.InstallExtensionHandler(rec, req, nil, user, lp)
+				codes <- rec.Code
+			}
+		}()
+	}
+	wg.Wait()
+	close(codes)
+
+	for code := range codes {
+		require.Equal(t, http.StatusOK, code)
+	}
+}
+
+func TestExtensionHandlers_ConcurrentPersistDoesNotOverwriteWithStaleSnapshot(t *testing.T) {
+	dsn := "file:ext_persist_order_" + uuid.Must(uuid.NewV4()).String() + "?mode=memory&cache=shared"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&models.UserCapabilities{}))
+
+	lp := newTestLocalProvider()
+	lp.UserCapabilitiesPersister = &models.UserCapabilitiesPersister{DB: &database.Handler{DB: db}}
+	h := newTestHandler(t, map[string]models.Provider{"Local": lp}, "")
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	seedReq := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(`{"extType":"account","extensionMetadata":{"title":"ExtA"}}`))
+	seedRec := httptest.NewRecorder()
+	h.InstallExtensionHandler(seedRec, seedReq, nil, user, lp)
+	require.Equal(t, http.StatusOK, seedRec.Code)
+
+	write1Started := make(chan struct{})
+	req2Done := make(chan struct{})
+	var arrivals atomic.Int32
+	require.NoError(t, db.Callback().Update().Before("gorm:begin_transaction").Register("test:stale-persist-order", func(tx *gorm.DB) {
+		if arrivals.Add(1) == 1 {
+			close(write1Started)
+			select {
+			case <-req2Done:
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}))
+
+	var rec1Code, rec2Code int
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/install", strings.NewReader(`{"extType":"account","extensionMetadata":{"title":"ExtB"}}`))
+		rec := httptest.NewRecorder()
+		h.InstallExtensionHandler(rec, req, nil, user, lp)
+		rec1Code = rec.Code
+	}()
+
+	select {
+	case <-write1Started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first DB write never started")
+	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer close(req2Done)
+		req := httptest.NewRequest(http.MethodPost, "/api/provider/extension/remove", strings.NewReader(`{"extType":"account","title":"ExtB"}`))
+		rec := httptest.NewRecorder()
+		h.RemoveExtensionHandler(rec, req, nil, user, lp)
+		rec2Code = rec.Code
+	}()
+
+	wg.Wait()
+	require.Equal(t, http.StatusOK, rec1Code)
+	require.Equal(t, http.StatusOK, rec2Code)
+
+	inMemory := lp.GetProviderProperties()
+	require.Len(t, inMemory.Extensions.Account, 1)
+	require.Equal(t, "ExtA", inMemory.Extensions.Account[0].Title)
+
+	persisted, err := lp.ReadCapabilitiesForUser(user.ID.String())
+	require.NoError(t, err)
+	require.Len(t, persisted.Extensions.Account, 1)
+	assert.Equal(t, "ExtA", persisted.Extensions.Account[0].Title)
 }
