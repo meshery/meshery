@@ -35,8 +35,9 @@ Once the panels load, select **Add metric**. If loading fails, select **Retry**.
 1. **Search metrics** - type to filter the list of available metric names
    served by your Prometheus.
 2. **Inspect metadata** - select a metric to see its type (counter, gauge,
-   histogram, ...), help text, and unit. If the expression is empty, selecting
-   a metric fills it with an exact selector, such as `{__name__="queue-depth"}`.
+   histogram, ...), help text, and unit. The explorer uses the discovered name
+   to look up metadata and fills an empty panel title with that name. It fills
+   an empty expression with an exact selector, such as `{__name__="queue-depth"}`.
 3. **Write PromQL** - enter an expression and select **Preview** to chart it
    over the current time range.
 

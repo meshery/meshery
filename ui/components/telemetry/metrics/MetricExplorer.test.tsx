@@ -5,16 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MetricExplorer from './MetricExplorer';
 import MetricsGrid from './MetricsGrid';
 
-const { previewHook, metricsHook, batchHook } = vi.hoisted(() => ({
+const { previewHook, metricsHook, metadataHook, batchHook } = vi.hoisted(() => ({
   previewHook: vi.fn(),
   metricsHook: vi.fn(),
+  metadataHook: vi.fn(() => ({})),
   batchHook: vi.fn(() => ({})),
 }));
 vi.mock('@/rtk-query/telemetryPrometheus', () => ({
   useLazyQueryPrometheusRangeQuery: previewHook,
   useQueryPrometheusRangeBatchQuery: batchHook,
   useListPrometheusMetricsQuery: metricsHook,
-  usePrometheusMetricMetadataQuery: () => ({}),
+  usePrometheusMetricMetadataQuery: metadataHook,
 }));
 vi.mock('../common/TimeSeriesChart', () => ({ default: () => null }));
 
@@ -80,6 +81,7 @@ describe('MetricExplorer response errors', () => {
 
 it.each([
   ['queue-depth', '{__name__="queue-depth"}'],
+  [' queue-depth ', '{__name__=" queue-depth "}'],
   ['offset', '{__name__="offset"}'],
   ['温度."room"\\$__interval', '{__name__="温度.\\"room\\"\\\\\\u0024__interval"}'],
 ])('previews and saves the exact metric selected from discovery: %s', async (name, selector) => {
@@ -88,11 +90,18 @@ it.each([
   metricsHook.mockReturnValue({ data: [name, 'another_metric'] });
   const onAdd = vi.fn();
   renderExplorer(onAdd);
-  fireEvent.click(screen.getByRole('button', { name }));
+  fireEvent.click(screen.getByRole('button', { name: name.trim() }));
+  expect(metadataHook).toHaveBeenLastCalledWith(
+    { connectionID: 'prometheus-connection', metric: name },
+    { skip: false },
+  );
+  expect(screen.getByLabelText('Panel title')).toHaveValue(name);
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Preview' })));
   expect(trigger).toHaveBeenCalledWith(expect.objectContaining({ query: selector }));
   fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
-  expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ title: name, expr: selector }));
+  expect(onAdd).toHaveBeenCalledWith(
+    expect.objectContaining({ title: name.trim(), expr: selector }),
+  );
 
   fireEvent.change(screen.getByPlaceholderText('PromQL expression'), {
     target: { value: 'sum(up)' },
