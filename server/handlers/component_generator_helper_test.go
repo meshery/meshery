@@ -88,6 +88,7 @@ func TestValidateModelSourceURL(t *testing.T) {
 		{"artifact hub http", "artifacthub", "http://artifacthub.io/packages/search?ts_query_web=x", true},
 		{"userinfo", "github", "https://user@raw.githubusercontent.com/owner/repo/main/x.yaml", true},
 		{"userinfo with password", "github", "https://user:hunter2@raw.githubusercontent.com/owner/repo/main/x.yaml", true},
+		{"malformed url with password", "github", "https://user:hunter2@%zz/x.yaml", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -127,6 +128,7 @@ func TestValidateModelCSV(t *testing.T) {
 		{"duplicate sourceURL column", "sheet preamble\nregistrant,model,sourceURL,publishToRegistry,sourceURL\ngithub,probe,https://raw.githubusercontent.com/o/r/main/x.yaml,true,http://169.254.169.254/x.yaml\n", "", true},
 		{"duplicate publishToRegistry column", "sheet preamble\nregistrant,model,sourceURL,publishToRegistry,publishToRegistry\ngithub,../../evil,git://github.com/o/r/b/p,false,true\n", "", true},
 		{"duplicate model column case variant", "sheet preamble\nregistrant,model,sourceURL,publishToRegistry,MODEL\ngithub,probe,git://github.com/o/r/b/p,true,../../evil\n", "", true},
+		{"duplicate sourceURL column unicode fold", "sheet preamble\nregistrant,model,sourceURL,publishToRegistry,ſourceURL\ngithub,probe,https://raw.githubusercontent.com/o/r/main/x.yaml,true,http://169.254.169.254/x.yaml\n", "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

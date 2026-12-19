@@ -265,7 +265,8 @@ func validateModelSourceURL(registrant, rawURL string) error {
 	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("invalid source URL: %w", err)
+		// Do not wrap the parser error: it embeds the raw URL.
+		return fmt.Errorf("invalid source URL")
 	}
 	if parsed.User != nil {
 		return fmt.Errorf("invalid source URL: userinfo is not permitted")
@@ -342,7 +343,10 @@ func validateModelCSV(data []byte, selectedModel string) error {
 	}
 	columns := make(map[string]int, len(header))
 	for i, name := range header {
-		name = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(name, "\ufeff")))
+		// MeshKit lowercases headers and JSON-decodes rows into ModelCSV,
+		// whose field matching folds ſ to s; normalize the same way so a
+		// Unicode-folded alias cannot shadow a validated column.
+		name = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(strings.TrimPrefix(name, "\ufeff"))), "ſ", "s")
 		// MeshKit's parser lets the last occurrence of a column win, so a
 		// duplicated validated column would reach generation unchecked.
 		// Reject duplicates of the validated columns; duplicate blank or
