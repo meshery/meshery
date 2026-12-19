@@ -542,6 +542,23 @@ func TestQueryRangeBatch(t *testing.T) {
 	}
 }
 
+func TestQueryRangeBatchValidUIDSkipsDiscovery(t *testing.T) {
+	const data = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/datasources/proxy/uid/prom-main/api/v1/query_range" {
+			t.Errorf("unexpected request to %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(data))
+	}))
+	defer srv.Close()
+	results := New(srv.URL, "", nil).QueryRangeBatch(context.Background(), "1", "2", "1", []BatchQuery{{ID: "A", DS: "prom-main", Query: "up"}})
+	if len(results) != 1 || results[0].Err != nil || string(results[0].Body) != data {
+		t.Fatalf("unexpected results: %+v", results)
+	}
+}
+
 func TestQueryRangeBatchEmpty(t *testing.T) {
 	c := New("http://example.invalid", "", nil)
 	if got := c.QueryRangeBatch(context.Background(), "1", "2", "15", nil); len(got) != 0 {
