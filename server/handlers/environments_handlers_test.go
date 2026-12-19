@@ -167,6 +167,30 @@ func TestEnvironmentPayloadWire_MarshalsCanonicalCamelCase(t *testing.T) {
 // environmentFailingProvider embeds DefaultLocalProvider and fails every
 // environment call with a caller-supplied error, so the tests below can assert
 // what the handler does with a provider failure.
+type environmentSpyProvider struct {
+	*models.DefaultLocalProvider
+	observedPageSize string
+	called           bool
+}
+
+func newEnvironmentSpyProvider() *environmentSpyProvider {
+	base := &models.DefaultLocalProvider{}
+	base.Initialize()
+	return &environmentSpyProvider{DefaultLocalProvider: base}
+}
+
+func (m *environmentSpyProvider) GetEnvironments(_, _, pageSize, _, _, _, _ string) ([]byte, error) {
+	m.called = true
+	m.observedPageSize = pageSize
+	return []byte(`{"page":0,"page_size":10,"total_count":0,"environments":[]}`), nil
+}
+
+func (m *environmentSpyProvider) GetConnectionsOfEnvironment(_ *http.Request, _, _, pageSize, _, _, _ string) ([]byte, error) {
+	m.called = true
+	m.observedPageSize = pageSize
+	return []byte(`{"page":0,"page_size":10,"total_count":0,"connections":[]}`), nil
+}
+
 type environmentFailingProvider struct {
 	*models.DefaultLocalProvider
 	err error
@@ -409,6 +433,124 @@ func TestGetEnvironmentsHandler_InvalidPagination_ReturnsBadRequest(t *testing.T
 
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestGetEnvironmentsHandler_AcceptsPageSizeAndLegacyPagesize asserts that the
+// canonical `pageSize` query parameter is preferred, AND that the legacy
+// `pagesize` spelling is still accepted as a dual-accept fallback.
+func TestGetEnvironmentsHandler_AcceptsPageSizeAndLegacyPagesize(t *testing.T) {
+	cases := []struct {
+		name         string
+		rawQuery     string
+		wantPageSize string
+	}{
+		{
+			name:         "canonical pageSize is accepted",
+			rawQuery:     "pageSize=20",
+			wantPageSize: "20",
+		},
+		{
+			name:         "legacy pagesize is accepted as fallback",
+			rawQuery:     "pagesize=15",
+			wantPageSize: "15",
+		},
+		{
+			name:         "canonical pageSize wins when both are provided",
+			rawQuery:     "pageSize=25&pagesize=10",
+			wantPageSize: "25",
+		},
+		{
+			name:         "pageSize all is accepted",
+			rawQuery:     "pageSize=all",
+			wantPageSize: "all",
+		},
+		{
+			name:         "empty query yields empty pageSize string to provider",
+			rawQuery:     "",
+			wantPageSize: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newEnvironmentSpyProvider()
+
+			query := "orgId=11111111-1111-1111-1111-111111111111"
+			if tc.rawQuery != "" {
+				query += "&" + tc.rawQuery
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/environments?"+query, nil)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rec := httptest.NewRecorder()
+
+			h.GetEnvironments(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status %d, got %d (body=%q)", http.StatusOK, rec.Code, rec.Body.String())
+			}
+
+			if !provider.called {
+				t.Fatalf("expected provider to be called")
+			}
+
+			if provider.observedPageSize != tc.wantPageSize {
+				t.Errorf("provider received pageSize=%q, want %q", provider.observedPageSize, tc.wantPageSize)
+			}
+		})
+	}
+}
+
+// TestGetConnectionsOfEnvironmentHandler_AcceptsPageSizeAndLegacyPagesize asserts
+// that GetConnectionsOfEnvironmentHandler also accepts both pageSize and pagesize.
+func TestGetConnectionsOfEnvironmentHandler_AcceptsPageSizeAndLegacyPagesize(t *testing.T) {
+	cases := []struct {
+		name         string
+		rawQuery     string
+		wantPageSize string
+	}{
+		{
+			name:         "canonical pageSize is accepted",
+			rawQuery:     "pageSize=20",
+			wantPageSize: "20",
+		},
+		{
+			name:         "legacy pagesize is accepted as fallback",
+			rawQuery:     "pagesize=15",
+			wantPageSize: "15",
+		},
+		{
+			name:         "canonical pageSize wins when both are provided",
+			rawQuery:     "pageSize=30&pagesize=10",
+			wantPageSize: "30",
+		},
+	}
+
+	const envID = "11111111-1111-1111-1111-111111111111"
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newEnvironmentSpyProvider()
+
+			req := httptest.NewRequest(http.MethodGet, "/api/environments/"+envID+"/connections?"+tc.rawQuery, nil)
+			req = mux.SetURLVars(req, map[string]string{"environmentID": envID})
+			rec := httptest.NewRecorder()
+
+			h.GetConnectionsOfEnvironmentHandler(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status %d, got %d (body=%q)", http.StatusOK, rec.Code, rec.Body.String())
+			}
+
+			if !provider.called {
+				t.Fatalf("expected provider to be called")
+			}
+
+			if provider.observedPageSize != tc.wantPageSize {
+				t.Errorf("provider received pageSize=%q, want %q", provider.observedPageSize, tc.wantPageSize)
 			}
 		})
 	}
