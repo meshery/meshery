@@ -189,8 +189,10 @@ func TestConcurrency_DiscoverActionAndRefreshRaceFree(t *testing.T) {
 // RefreshK8sContext snapshots a context with matching credentials and nil
 // KubernetesServerID, and a concurrent update changes m.K8sContext before the
 // fast path acquires setupLock, RefreshK8sContext unlocks setupLock exactly
-// once, discards the stale enrichment (returning (false, nil) and leaving
-// m.K8sContext and m.clientset untouched), and leaves the lock intact.
+// once without panicking: falling through to full refresh (returning (true, nil)
+// with a non-nil clientset and updated m.K8sContext) when credentials changed,
+// or returning (false, nil) with nil clientset when KubernetesServerID was
+// already enriched on matching credentials.
 func TestConcurrency_RefreshK8sContextDoubleUnlockGuard(t *testing.T) {
 	log, err := logger.New("test", logger.Options{})
 	if err != nil {
@@ -215,6 +217,7 @@ func TestConcurrency_RefreshK8sContextDoubleUnlockGuard(t *testing.T) {
 	cases := []struct {
 		name          string
 		concurrentCtx models.K8sContext
+		wantChanged   bool
 		wantServer    string
 		wantToken     string
 		wantID        *core.Uuid
@@ -222,20 +225,23 @@ func TestConcurrency_RefreshK8sContextDoubleUnlockGuard(t *testing.T) {
 		{
 			name:          "concurrent credential rotation with nil server ID avoids double unlock",
 			concurrentCtx: ctxRotatedNilID,
+			wantChanged:   true,
 			wantServer:    clusterURL,
-			wantToken:     "token-2",
-			wantID:        nil,
+			wantToken:     "token-1",
+			wantID:        &clusterID,
 		},
 		{
 			name:          "concurrent cluster switch with non-nil server ID avoids double unlock",
 			concurrentCtx: ctxOtherCluster,
-			wantServer:    otherURL,
-			wantToken:     "token-other",
-			wantID:        &otherClusterID,
+			wantChanged:   true,
+			wantServer:    clusterURL,
+			wantToken:     "token-1",
+			wantID:        &clusterID,
 		},
 		{
 			name:          "concurrent server ID enrichment on same credentials unlocks cleanly",
 			concurrentCtx: ctxWithID,
+			wantChanged:   false,
 			wantServer:    clusterURL,
 			wantToken:     "token-1",
 			wantID:        &clusterID,
@@ -303,10 +309,14 @@ func TestConcurrency_RefreshK8sContextDoubleUnlockGuard(t *testing.T) {
 			cs := m.clientset
 			m.setupLock.Unlock()
 
-			if changed {
-				t.Fatal("expected changed == false when concurrent update preempted fast path, got true")
+			if changed != tc.wantChanged {
+				t.Fatalf("changed = %v, want %v", changed, tc.wantChanged)
 			}
-			if cs != nil {
+			if tc.wantChanged {
+				if cs == nil {
+					t.Fatal("expected non-nil clientset after fall-through refresh")
+				}
+			} else if cs != nil {
 				t.Fatal("expected nil clientset on fast-path no-op return")
 			}
 			assertSnap(t, snap, tc.wantServer, tc.wantToken, tc.wantID)
