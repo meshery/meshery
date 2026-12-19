@@ -113,10 +113,13 @@ Wait for a fresh list to add or remove panels. Panels stay with the connection.
 
 ## Read the grid
 
-- The grid renders all saved panels, fetching their data in a single batched
-  request per refresh.
+- The grid renders all saved panels, fetching their queries in sequential
+  batches of up to 200 per request on each refresh.
 - The shared **time range** picker and **refresh** controls apply to the whole grid.
-- A failing panel shows its error inline without affecting the others.
+- A failing panel shows its error inline without affecting the others. If a
+  batch fails or returns a missing or invalid result while other queries return
+  data or an error, the affected panels show "Failed to load panel data" inline
+  without discarding the other results.
 
 Each response from Prometheus is limited to 16 MiB. Larger responses return an
 explicit error instead of partial JSON. If a query exceeds this limit, shorten
