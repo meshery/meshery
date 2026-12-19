@@ -166,6 +166,33 @@ func TestUpdateConnectionByID_DeletedConnectionNotResurrected(t *testing.T) {
 	}
 }
 
+func TestUpdateConnectionByID_DeletedDuringUpdateReturnsNotFound(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	saved, err := cp.SaveConnection(&connections.Connection{
+		ID:     mustUUID(t),
+		Name:   "prom",
+		Kind:   "prometheus",
+		Status: connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+	if err := db.Exec("CREATE TRIGGER delete_connection_after_update AFTER UPDATE ON connections BEGIN DELETE FROM connections WHERE id = NEW.id; END").Error; err != nil {
+		t.Fatalf("create delete trigger: %v", err)
+	}
+
+	_, err = cp.UpdateConnectionByID(&connections.Connection{
+		ID:     saved.ID,
+		Name:   "updated",
+		Kind:   "prometheus",
+		Status: connections.CONNECTED,
+	})
+	if got := mkerrors.GetCode(err); got != ErrResultNotFoundCode {
+		t.Fatalf("UpdateConnectionByID after concurrent delete: code = %q, want %q (err: %v)", got, ErrResultNotFoundCode, err)
+	}
+}
+
 func TestUpdateConnectionByID_DBReadErrorSurfacesAsErrDBRead(t *testing.T) {
 	db := newMigratedDB(t)
 	cp := &ConnectionPersister{DB: db}

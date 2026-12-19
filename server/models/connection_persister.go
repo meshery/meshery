@@ -348,6 +348,9 @@ func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Conn
 		}
 
 		if err := tx.Model(&updatedConnection).Where("id = ?", connection.ID).First(&updatedConnection).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrResultNotFound(err)
+			}
 			return ErrDBRead(err)
 		}
 		return nil
