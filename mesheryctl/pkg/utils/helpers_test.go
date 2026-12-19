@@ -753,6 +753,22 @@ func TestValidId(t *testing.T) {
 			wantRequests: 1,
 		},
 		{
+			name:         "given a UUID-shaped input with | in the variant position when ValidId then it is not an ID",
+			ids:          []string{idA, idB, idC},
+			input:        "d0a51e8c-7d2f-4b8a-|c3e-1f2a3b4c5d6e",
+			wantID:       "d0a51e8c-7d2f-4b8a-|c3e-1f2a3b4c5d6e",
+			wantIsID:     false,
+			wantRequests: 1,
+		},
+		{
+			name:         "given a well-formed v4 UUID matching no stored ID when ValidId then it is still an ID",
+			ids:          []string{idA, idB, idC},
+			input:        "d0a51e8c-7d2f-4b8a-Bc3e-1f2a3b4c5d6e",
+			wantID:       "d0a51e8c-7d2f-4b8a-Bc3e-1f2a3b4c5d6e",
+			wantIsID:     true,
+			wantRequests: 1,
+		},
+		{
 			name:         "given an empty ID list when ValidId then the input is returned unchanged",
 			ids:          []string{},
 			input:        "d",
