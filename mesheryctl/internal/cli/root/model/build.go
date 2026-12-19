@@ -35,6 +35,7 @@ Expects input to be in the format scaffolded by the model init command.
 When only [model-name] is provided, the model directory must contain exactly one version directory.
 A version directory is a subdirectory holding model.json or model.yaml, directly or one level down.
 Root-level files such as README.md, .gitignore, and LICENSE, and other subdirectories such as docs, do not affect this validation.
+A path to a model directory, such as models/knative-serving, is refused as [model-name]/[model-version]; pass its parent directory with --path instead, as in: mesheryctl model build knative-serving --path models
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/build`,
 	Example: `
 // Create an OCI-compliant package from the model files
