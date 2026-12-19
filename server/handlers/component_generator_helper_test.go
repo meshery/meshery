@@ -9,42 +9,91 @@ import (
 )
 
 // TestCreateTemp pins the contract the model import handler relies on: the
-// returned path holds exactly the given bytes, the file is already closed, and
-// the caller owns only its removal. The handler used to receive an *os.File it
-// closed a second time, logging "file already closed" at error severity on
-// every model import.
+// returned path holds exactly the given bytes, the file is already closed, the
+// caller owns only its removal, and the original extension survives the random
+// temp-file suffix. The handler used to receive an *os.File it closed a second
+// time, logging "file already closed" at error severity on every model import,
+// and os.CreateTemp without a wildcard appended random digits after the
+// extension ("model.json123456"), which registration rejected.
 func TestCreateTemp(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	data := []byte("model archive bytes")
+	tests := []struct {
+		name       string
+		filename   string
+		wantPrefix string
+		wantExt    string
+	}{
+		{name: "json extension preserved", filename: "sample-model.json", wantPrefix: "sample-model-", wantExt: ".json"},
+		{name: "yaml extension preserved", filename: "component.yaml", wantPrefix: "component-", wantExt: ".yaml"},
+		{name: "tar extension preserved", filename: "kubecon-logo.tar", wantPrefix: "kubecon-logo-", wantExt: ".tar"},
+		{name: "compound tar.gz extension preserved", filename: "model.tar.gz", wantPrefix: "model-", wantExt: ".tar.gz"},
+		{name: "compound tar.tgz extension preserved", filename: "model.tar.tgz", wantPrefix: "model-", wantExt: ".tar.tgz"},
+		{name: "filename without extension", filename: "model", wantPrefix: "model-", wantExt: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("TMPDIR", dir)
+			data := []byte("model archive bytes")
 
-	path, err := CreateTemp("kubecon-logo.tar", data)
+			path, err := CreateTemp(tt.filename, data)
+			if err != nil {
+				t.Fatalf("CreateTemp: %v", err)
+			}
+			t.Cleanup(func() { _ = os.Remove(path) })
+
+			base := filepath.Base(path)
+			if !strings.HasPrefix(base, tt.wantPrefix) {
+				t.Errorf("temp file %q does not carry requested name prefix %q", base, tt.wantPrefix)
+			}
+			if tt.wantExt == "" {
+				if filepath.Ext(base) != "" {
+					t.Errorf("temp file %q unexpectedly has extension %q", base, filepath.Ext(base))
+				}
+			} else if !strings.HasSuffix(base, tt.wantExt) {
+				t.Errorf("temp file %q does not end with requested extension %q", base, tt.wantExt)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading temp file: %v", err)
+			}
+			if string(got) != string(data) {
+				t.Errorf("temp file content = %q, want %q", got, data)
+			}
+			if err := os.Remove(path); err != nil {
+				t.Errorf("caller must be able to remove the temp file: %v", err)
+			}
+		})
+	}
+}
+
+func TestCreateTempSanitizesFileName(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+
+	path, err := CreateTemp("../../sample-model.json", []byte("{}"))
 	if err != nil {
 		t.Fatalf("CreateTemp: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Remove(path) })
 
-	if !strings.HasPrefix(filepath.Base(path), "kubecon-logo.tar") {
-		t.Errorf("temp file %q does not carry the requested name prefix", path)
+	if filepath.Dir(path) != dir {
+		t.Errorf("temp file %q escaped temp directory %q", path, dir)
 	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("reading temp file: %v", err)
+	base := filepath.Base(path)
+	if strings.Contains(base, "..") || strings.ContainsAny(base, `/\`) {
+		t.Errorf("temp file base name %q contains path components", base)
 	}
-	if string(got) != string(data) {
-		t.Errorf("temp file content = %q, want %q", got, data)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Errorf("caller must be able to remove the temp file: %v", err)
+	if !strings.HasSuffix(base, ".json") {
+		t.Errorf("temp file %q does not preserve .json extension", base)
 	}
 }
 
 func TestCreateTempFailureLeavesNoFile(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("TMPDIR", dir)
+	t.Setenv("TMPDIR", filepath.Join(dir, "missing-temp-dir"))
 
-	// A path separator in the pattern is rejected by os.CreateTemp.
-	if _, err := CreateTemp("bad/name", []byte("x")); err == nil {
-		t.Fatal("CreateTemp with a path separator in the pattern must fail")
+	if _, err := CreateTemp("sample-model.json", []byte("x")); err == nil {
+		t.Fatal("CreateTemp must fail when the temp directory does not exist")
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {

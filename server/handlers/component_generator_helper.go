@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/schemas/models/core"
 
@@ -235,8 +236,11 @@ func ModelNames(response *models.RegistryAPIResponse) string {
 // CreateTemp writes data to a new temporary file whose name is derived from
 // filename and returns the file's path. The file is closed before returning, so
 // callers own only its removal; on any failure the partial file is removed.
+// The wildcard is inserted before the file extension so os.CreateTemp keeps the
+// extension intact instead of appending random digits after it; registration
+// inspects the extension, so a name like "model.json123456" is rejected.
 func CreateTemp(filename string, data []byte) (string, error) {
-	tempFile, err := os.CreateTemp("", filename)
+	tempFile, err := os.CreateTemp("", utils.SanitizeFileName(filename))
 	if err != nil {
 		return "", meshkitutils.ErrCreateFile(err, "Error creating temp file")
 	}

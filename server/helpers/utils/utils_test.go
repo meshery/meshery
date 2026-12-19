@@ -95,6 +95,21 @@ func TestSanitizeFileName(t *testing.T) {
 			want:     "my.ca.bundle-*.pem",
 		},
 		{
+			name:     "compound tar.gz extension stays intact",
+			fileName: "my-chart.tar.gz",
+			want:     "my-chart-*.tar.gz",
+		},
+		{
+			name:     "compound tar.tgz extension stays intact",
+			fileName: "my-chart.tar.tgz",
+			want:     "my-chart-*.tar.tgz",
+		},
+		{
+			name:     "compound extension preserves case",
+			fileName: "MY-CHART.TAR.GZ",
+			want:     "MY-CHART-*.TAR.GZ",
+		},
+		{
 			name:     "leading dot",
 			fileName: ".pem",
 			want:     "-*.pem",
