@@ -50,7 +50,13 @@ jobs:
             const { data: pulls } = await github.rest.pulls.list({
               owner, repo, state: 'open', head: `${headOwner}:${run.head_branch}`, per_page: 10,
             });
-            const pr = pulls.find((p) => p.head.sha === run.head_sha);
+            const matches = pulls.filter((p) => p.head.sha === run.head_sha);
+            if (matches.length > 1) {
+              // The run does not say which of them it measured.
+              core.notice(`${matches.length} open pull requests have head ${run.head_sha}; not commenting.`);
+              return;
+            }
+            const [pr] = matches;
             if (!pr) {
               core.info(`No open pull request has head ${run.head_sha}; the run is stale or the PR closed.`);
               return;

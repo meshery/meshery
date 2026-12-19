@@ -109,7 +109,7 @@ test('fails when one chunk is over its limit and says by how much', (t) => {
   assert.equal(run.status, 1, run.stderr);
   assert.match(
     run.stdout,
-    /Chunk huge\.js is 1,420 bytes, over the 1,000 bytes limit by 420 bytes\./,
+    /Chunk `huge\.js` is 1,420 bytes, over the 1,000 bytes limit by 420 bytes\./,
   );
   assert.equal(lastLine(run.stdout), 'AUDIT bundle largest=1420 total=1430 status=fail');
 });
@@ -249,6 +249,13 @@ test('treats a report as untrusted input when rendering it', () => {
   const markdown = renderMarkdown(parseReport(report, 'report'));
   assert.match(markdown, /Status: \*\*FAIL\*\*/);
   assert.doesNotMatch(markdown, /@everyone|\[x\]|<img/);
+
+  // A bare host name would be autolinked outside a code span.
+  report.current.largest.name = 'www.example.com/login';
+  assert.match(
+    renderMarkdown(parseReport(report, 'report')),
+    /Chunk `www\.example\.com\/login` is/,
+  );
 
   for (const totalBytes of ['1500', 0, -5, '| injected |']) {
     const invalid = { ...report, current: { ...report.current, totalBytes } };

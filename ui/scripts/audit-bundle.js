@@ -152,7 +152,7 @@ function evaluate({ current, base, budget }) {
       current.largest.rawBytes,
       base?.largest.rawBytes,
       budget.maxChunkBytes,
-      `Chunk ${current.largest.name}`,
+      `Chunk \`${current.largest.name}\``,
     ),
     sizeCheck(
       'Total JavaScript',
