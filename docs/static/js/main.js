@@ -103,7 +103,7 @@ var clipboard = new Clipboard('.clipbtn', {
         var container = trigger.closest('pre') || trigger.closest('.highlight') || trigger.closest('.rest-api-try-item__url-wrap');
         var content = container ? container.querySelector('.clipboardjs') : null;
         var text = content ? content.textContent : '';
-        return text.trim().replace(/^\s*\$\s+/gm, '');
+        return text.trim().replace(/^[ \t]*\$[ \t]+/gm, '');
     }
 });
 
