@@ -306,3 +306,59 @@ func TestProcessEnvironmentData_EmptyDescriptionFallback(t *testing.T) {
 		t.Fatalf("expected preserved description 'Production Environment', got %q", rows[2][3])
 	}
 }
+
+// TestListEnvironmentPreservesLargeIntegers pins that structured output keeps
+// JSON numbers intact. Decoding the page into map[string]any turned every
+// number into float64, so a metadata value such as 9007199254740993 was
+// printed as 9007199254740992 without any error.
+func TestListEnvironmentPreservesLargeIntegers(t *testing.T) {
+	if args := flag.Args(); len(args) >= 4 && args[0] == "environment-list-bigint" {
+		configPath, body, format := args[1], args[2], args[3]
+		utils.SetupCustomContextEnv(t, configPath)
+		utils.StartMockery(t)
+		utils.TokenFlag = utils.GetToken(t)
+		utils.Log = mesheryctllogger.GetMeshkitLogger(logrus.InfoLevel)
+		orgID := testConstants["orgId"]
+		url := fmt.Sprintf("%s/%s?orgId=%s&page=0&pagesize=10", utils.MesheryEndpoint, environmentApiPath, orgID)
+		httpmock.RegisterResponder(http.MethodGet, url, httpmock.NewStringResponder(http.StatusOK, body))
+		mesheryctlflags.InitValidators(EnvironmentCmd)
+		EnvironmentCmd.SilenceUsage = true
+		EnvironmentCmd.SetArgs([]string{"list", "--orgId", orgID, "-o", format})
+		if err := EnvironmentCmd.Execute(); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	configPath := utils.CopyMeshconfigFixture(t, utils.SharedTestConfigPath(t))
+	body := `{"page":0,"pageSize":1,"totalCount":1,"environments":[{"id":"0dd47d1a-d1c9-47dc-897c-40bf4a71d96b","name":"example","organizationId":"da154170-4582-46d7-8c0f-ea5f1964776d","createdAt":"2025-01-02T03:04:05Z","updatedAt":"2025-01-02T03:04:05Z","metadata":{"build":9007199254740993}}]}`
+
+	run := func(t *testing.T, format, responseBody string) ([]byte, string, error) {
+		t.Helper()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestListEnvironmentPreservesLargeIntegers$", "--", "environment-list-bigint", configPath, responseBody, format)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		output, err := cmd.Output()
+		return output, stderr.String(), err
+	}
+
+	t.Run("json keeps the number as a JSON number", func(t *testing.T) {
+		output, stderr, err := run(t, "json", body)
+		require.NoError(t, err, stderr)
+		require.Contains(t, string(output), `"build": 9007199254740993`)
+		require.NotContains(t, string(output), "9007199254740992")
+	})
+
+	t.Run("yaml keeps the number exact", func(t *testing.T) {
+		output, stderr, err := run(t, "yaml", body)
+		require.NoError(t, err, stderr)
+		require.Contains(t, string(output), "build: 9007199254740993")
+		require.NotContains(t, string(output), "9007199254740992")
+	})
+
+	t.Run("trailing data after the page object is rejected", func(t *testing.T) {
+		_, stderr, err := run(t, "json", body+"garbage")
+		require.Error(t, err)
+		require.Contains(t, stderr, "unexpected data after the environments page object")
+	})
+}
