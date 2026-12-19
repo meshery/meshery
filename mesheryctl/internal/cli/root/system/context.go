@@ -372,7 +372,7 @@ mesheryctl system context view --all
 		// Context names are stored in lowercase, so normalize the name given
 		// through --context the same way as the positional argument.
 		contextViewFlags.Context = strings.ToLower(contextViewFlags.Context)
-		currentContext := viper.GetString("current-context")
+		currentContext := strings.ToLower(viper.GetString("current-context"))
 		if contextViewFlags.Context == "" {
 			contextViewFlags.Context = currentContext
 		}
