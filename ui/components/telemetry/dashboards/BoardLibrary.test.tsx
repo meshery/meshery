@@ -17,20 +17,36 @@ function renderBoard(baseURL: string, url: string) {
 }
 
 it.each([
-  ['/grafana', '/grafana/d/new'],
-  ['/grafana/', '/grafana/d/new'],
-  ['/grafana', '/d/new'],
-  ['', '/grafana/d/new'],
-])('opens the dashboard at its public path for base %j and search URL %j', (base, path) => {
-  renderBoard('https://grafana.example' + base, path);
-  expect(screen.getByRole('link', { name: 'Open dashboard in Grafana' })).toHaveAttribute(
-    'href',
-    'https://grafana.example/grafana/d/new',
-  );
-});
+  ['/grafana', '/grafana/d/new', '/grafana/d/new'],
+  ['/grafana/', '/grafana/d/new', '/grafana/d/new'],
+  ['/grafana', '/d/new', '/grafana/d/new'],
+  ['', '/grafana/d/new', '/grafana/d/new'],
+  ['', '/d/new/node', '/d/new/node'],
+  ['/d', '/d/new/node', '/d/d/new/node'],
+  [
+    '/metrics/grafana',
+    '/grafana/d/new/node?orgId=1#panel',
+    '/metrics/grafana/d/new/node?orgId=1#panel',
+  ],
+])(
+  'opens the dashboard at its public path for base %j and search URL %j',
+  (base, path, expected) => {
+    renderBoard('https://grafana.example' + base, path);
+    expect(screen.getByRole('link', { name: 'Open dashboard in Grafana' })).toHaveAttribute(
+      'href',
+      'https://grafana.example' + expected,
+    );
+  },
+);
 
-it('keeps the dashboard available without linking to a different origin', () => {
-  renderBoard('https://grafana.example', '//other.example/d/new');
+it.each([
+  'd/new',
+  'https://grafana.example/d/new',
+  '//grafana.example/d/new',
+  '//other.example/d/new',
+  '/d/newer/node',
+])('keeps the dashboard available without linking to %j', (path) => {
+  renderBoard('https://grafana.example', path);
   expect(screen.getByText('New dashboard')).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Open dashboard in Grafana' })).toBeNull();
 });

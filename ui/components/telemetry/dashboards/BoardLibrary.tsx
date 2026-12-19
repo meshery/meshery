@@ -28,19 +28,23 @@ interface BoardLibraryProps {
   onTogglePin: (board: PinnedBoard, shouldPin: boolean) => void;
 }
 
-function dashboardHref(baseURL?: string, path?: string): string | undefined {
-  if (!baseURL || !path) return undefined;
+function dashboardHref(
+  baseURL: string | undefined,
+  { uid, url }: BoardSummary,
+): string | undefined {
+  if (!baseURL || !uid || !url?.startsWith('/') || url.startsWith('//')) return undefined;
   try {
     const base = new URL(baseURL);
     if (base.protocol !== 'http:' && base.protocol !== 'https:') return undefined;
-    const dashboard = new URL(path, base.origin);
-    if (dashboard.origin !== base.origin) return undefined;
+    const dashboard = new URL(base.origin + url);
+    if (dashboard.origin !== base.origin || dashboard.pathname.startsWith('//')) return undefined;
 
-    // Grafana includes its configured subpath in search hits. A proxy may supply the prefix instead.
+    const route = `/d/${encodeURIComponent(uid)}/`;
+    const routeStart = (dashboard.pathname + '/').lastIndexOf(route);
+    if (routeStart < 0) return undefined;
+
     const prefix = base.pathname.replace(/\/+$/, '');
-    if (dashboard.pathname !== prefix && !dashboard.pathname.startsWith(prefix + '/')) {
-      dashboard.pathname = prefix + dashboard.pathname;
-    }
+    if (prefix) dashboard.pathname = prefix + dashboard.pathname.slice(routeStart);
     return dashboard.href;
   } catch {
     return undefined;
@@ -128,7 +132,7 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
         <List>
           {boards.map((board) => {
             const isPinned = pinnedUIDs.has(board.uid);
-            const href = dashboardHref(baseURL, board.url);
+            const href = dashboardHref(baseURL, board);
             return (
               <Row key={board.uid}>
                 <Box sx={{ flex: 1, minWidth: 0 }}>
