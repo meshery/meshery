@@ -121,7 +121,6 @@ const extractFallbackMessage = (error: unknown): string | undefined => {
   if (!error || typeof error !== 'object') return undefined;
 
   // RTK FetchBaseQueryError shape: { status, data }
-
   const data = readProperty(error, 'data');
   const dataMessage = nonEmptyString(data);
   if (dataMessage) return dataMessage;
