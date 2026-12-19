@@ -129,7 +129,7 @@ vi.mock('@/assets/icons', () => ({
 vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async () => {
   const { optionsList } = await import('@rjsf/utils');
   return {
-    default: function MockCatalogForm({ formData, formRef, jsonSchema, onChange, uiSchema }: any) {
+    default: function MockCatalogForm({ formData, formRef, jsonSchema, onChange, uiSchema, debounceChanges }: any) {
       const [data, setData] = React.useState(formData);
       const schemaRef = React.useRef({ ...jsonSchema });
       React.useEffect(() => {
@@ -157,6 +157,7 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
 
       React.useEffect(() => {
         if (data === formData) return;
+        if (!debounceChanges) return;
         const timer = setTimeout(() => onChange(data), 400);
         return () => clearTimeout(timer);
       }, [data, formData, onChange]);
@@ -167,24 +168,34 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
           <input
             aria-label="Catalog description"
             value={data?.patternInfo ?? ''}
-            onChange={(event) => setData({ ...data, patternInfo: event.target.value })}
+            onChange={(event) => {
+              const nextData = { ...data, patternInfo: event.target.value };
+              setData(nextData);
+              if (!debounceChanges) onChange(nextData);
+            }}
           />
           <input
             aria-label="Catalog caveats"
             value={data?.patternCaveats ?? ''}
-            onChange={(event) => setData({ ...data, patternCaveats: event.target.value })}
+            onChange={(event) => {
+              const nextData = { ...data, patternCaveats: event.target.value };
+              setData(nextData);
+              if (!debounceChanges) onChange(nextData);
+            }}
           />
           <select
             multiple
             aria-label="Technology"
             value={data?.compatibility ?? []}
             disabled={uiSchema?.compatibility?.['ui:disabled']}
-            onChange={(event) =>
-              setData({
+            onChange={(event) => {
+              const nextData = {
                 ...data,
                 compatibility: Array.from(event.target.selectedOptions, (option) => option.value),
-              })
-            }
+              };
+              setData(nextData);
+              if (!debounceChanges) onChange(nextData);
+            }}
           >
             {choices?.map(({ label, value }) => (
               <option key={String(value)} value={String(value)}>
@@ -1041,4 +1052,38 @@ describe('InfoModal', () => {
     await user.click(screen.getByTestId('publish-btn'));
     expect(publishMock).not.toHaveBeenCalled();
   });
+
+  it.each(['Save', 'Publish to Catalog'])(
+    'honors an explicit Technology clear on %s with a partial registry',
+    async (action) => {
+      const user = userEvent.setup();
+      mockGetMeshModels.mockResolvedValueOnce({
+        models: [{ name: 'kubernetes', displayName: 'Kubernetes' }],
+      });
+      render(
+        <InfoModal
+          infoModalOpen={true}
+          handleInfoModalClose={vi.fn()}
+          resourceOwnerID="u1"
+          selectedResource={{
+            ...baseSelectedResource,
+            catalogData: { ...baseSelectedResource.catalogData, compatibility: ['unlisted-model'] },
+          }}
+          patternFetcher={vi.fn()}
+        />,
+      );
+      const technology = await screen.findByRole('listbox', { name: 'Technology' });
+      await screen.findByRole('option', { name: 'Kubernetes' });
+      await user.selectOptions(technology, 'Kubernetes');
+      await user.deselectOptions(technology, 'Kubernetes');
+      await user.click(screen.getByRole('button', { name: action }));
+      if (action === 'Save') {
+        await waitFor(() => expect(updatePatternMock).toHaveBeenCalledTimes(1));
+        expect(JSON.parse(updatePatternMock.mock.calls[0]![0].updateBody).catalogData.compatibility).toEqual([]);
+      } else {
+        expect(publishMock).not.toHaveBeenCalled();
+      }
+    },
+  );
+
 });
