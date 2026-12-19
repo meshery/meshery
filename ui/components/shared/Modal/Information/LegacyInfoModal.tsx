@@ -78,6 +78,8 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
 
   const { user: currentUser } = useSelector((state) => state.ui);
   const formRef = useRef<Form>(null);
+  const technologyEdited = useRef(false);
+  const previousCompatibility = useRef<string[]>([]);
   const [isCatalogDataEqual, setIsCatalogDataEqual] = useState(false);
   const [dataIsUpdated, setDataIsUpdated] = useState(false);
   const [visibility, setVisibility] = useState(selectedResource?.visibility);
@@ -144,6 +146,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   }, [hasTechnologyChoices, initialCompatibility, technologyModels]);
 
   useLayoutEffect(() => {
+    previousCompatibility.current = initialCompatibility;
     if (hasTechnologyChoices) formRef.current?.setFieldValue('compatibility', initialCompatibility);
   }, [hasTechnologyChoices, initialCompatibility]);
 
@@ -171,7 +174,8 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   const [publishCatalog] = usePublishPatternMutation();
 
   const isCompatibilityChanged = (labels: string[] = []) =>
-    hasTechnologyChoices && _.xor(labels, initialCompatibility).length > 0;
+    hasTechnologyChoices &&
+    (technologyEdited.current || _.xor(labels, initialCompatibility).length > 0);
 
   const getCompatibilityNames = (labels: string[] = []) => {
     if (!isCompatibilityChanged(labels)) return savedCompatibility ?? [];
@@ -271,6 +275,11 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       });
   };
   const handleFormChange = (data) => {
+    const labels = data.compatibility ?? [];
+    if (hasTechnologyChoices && _.xor(labels, previousCompatibility.current).length > 0) {
+      technologyEdited.current = true;
+    }
+    previousCompatibility.current = labels;
     setIsCatalogDataEqual(
       (catalogData?.patternCaveats ?? '') === (data.patternCaveats ?? '') &&
         (catalogData?.patternInfo ?? '') === (data.patternInfo ?? '') &&
@@ -485,6 +494,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
                     jsonSchema={catalogSchema}
                     uiSchema={uiSchema}
                     onChange={handleFormChange}
+                    debounceChanges={false}
                     liveValidate={false}
                     formRef={formRef}
                     hideTitle={true}
