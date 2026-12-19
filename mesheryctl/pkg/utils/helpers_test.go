@@ -459,6 +459,11 @@ func TestValidateURL(t *testing.T) {
 			wantErr: ErrParsingUrl(fmt.Errorf("http:9081 has no host; start the URL with http:// or https://")),
 		},
 		{
+			name:    "port without a host",
+			url:     "http://:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("http://:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
 			name:    "invalid URL",
 			url:     "meshery.io",
 			wantErr: ErrParsingUrl(fmt.Errorf("parse \"meshery.io\": invalid URI for request")),

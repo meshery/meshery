@@ -648,8 +648,8 @@ func ValidateURL(URL string) error {
 		return ErrParsingUrl(err)
 	}
 	// Without "//", a host:port such as localhost:9081 parses as scheme
-	// "localhost" and no host.
-	if ParsedURL.Host == "" {
+	// "localhost" and no host. Host keeps the port, so check Hostname.
+	if ParsedURL.Hostname() == "" {
 		return ErrParsingUrl(fmt.Errorf("%s has no host; start the URL with http:// or https://", URL))
 	}
 	if ParsedURL.Scheme != "http" && ParsedURL.Scheme != "https" {
