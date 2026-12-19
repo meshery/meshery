@@ -1,6 +1,7 @@
 package helpers
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -124,24 +125,47 @@ func (r *HTTPRunnerResults) UnmarshalJSON(data []byte) error {
 		HTTPRunnerResultsAlias: (*HTTPRunnerResultsAlias)(r),
 	}
 
-	if err := json.Unmarshal(data, &rr); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&rr); err != nil {
 		return err
 	}
 	r.RequestedQPS = fmt.Sprint(rr.RequestedQPS)
 
 	updatedMap := make(map[int]int64)
-	marshalledMap := rr.RetCodes.(map[string]interface{})
-
-	for k, v := range marshalledMap {
-		key, _ := strconv.Atoi(k)
-		val, ok := v.(uint64)
-		if ok {
-			updatedMap[key] = int64(val)
+	if rr.RetCodes != nil {
+		marshalledMap, ok := rr.RetCodes.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("invalid RetCodes field type %T", rr.RetCodes)
+		}
+		for k, v := range marshalledMap {
+			key, err := strconv.Atoi(k)
+			if err != nil {
+				return fmt.Errorf("invalid RetCodes key %q: %w", k, err)
+			}
+			num, ok := v.(json.Number)
+			if !ok {
+				return fmt.Errorf("invalid RetCodes value type %T for key %q", v, k)
+			}
+			val, err := num.Int64()
+			if err != nil {
+				return fmt.Errorf("invalid RetCodes count %q for key %q: %w", num.String(), k, err)
+			}
+			updatedMap[key] = val
 		}
 	}
 
-	duration := rr.ActualDuration.(float64)
-	r.ActualDuration = time.Duration(duration * 1e9)
+	if rr.ActualDuration != nil {
+		num, ok := rr.ActualDuration.(json.Number)
+		if !ok {
+			return fmt.Errorf("invalid ActualDuration field type %T", rr.ActualDuration)
+		}
+		duration, err := num.Float64()
+		if err != nil {
+			return fmt.Errorf("invalid ActualDuration value %q: %w", num.String(), err)
+		}
+		r.ActualDuration = time.Duration(duration * 1e9)
+	}
 	r.RetCodes = updatedMap
 	return nil
 }
