@@ -198,7 +198,7 @@ func ErrApplyOperatorManifest(err error, deleteStatus, updateStatus bool) error 
 }
 
 func ErrCreateDir(err error, obj string) error {
-	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory ", obj}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrCreateDirCode, errors.Alert, []string{fmt.Sprintf("Error creating directory %s", obj)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrSystemAzureCliNotFound(err error) error {

@@ -26,4 +26,7 @@ func TestErrorSentencesAreNotSplit(t *testing.T) {
 
 	operatorErr := ErrApplyOperatorManifest(fmt.Errorf("boom"), true, false)
 	assert.Equal(t, "Error applying operator manifests with update: false and delete: true", errors.GetSDescription(operatorErr))
+
+	dirErr := ErrCreateDir(fmt.Errorf("boom"), "/tmp/meshery")
+	assert.Equal(t, "Error creating directory /tmp/meshery", errors.GetSDescription(dirErr))
 }
