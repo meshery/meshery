@@ -58,6 +58,11 @@ func TestContextViewCmd(t *testing.T) {
 			ExpectedResponse: "viewWithContextExpected.golden",
 		},
 		{
+			Name:             "view with current context specified as argument",
+			Args:             []string{"context", "view", "local"},
+			ExpectedResponse: "view.golden",
+		},
+		{
 			Name:             "view with specified context as argument and --all=false",
 			Args:             []string{"context", "view", "local2", "--all=false"},
 			ExpectedResponse: "viewWithContextExpected.golden",

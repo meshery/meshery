@@ -372,8 +372,9 @@ mesheryctl system context view --all
 		// Context names are stored in lowercase, so normalize the name given
 		// through --context the same way as the positional argument.
 		contextViewFlags.Context = strings.ToLower(contextViewFlags.Context)
+		currentContext := viper.GetString("current-context")
 		if contextViewFlags.Context == "" {
-			contextViewFlags.Context = viper.GetString("current-context")
+			contextViewFlags.Context = currentContext
 		}
 		if contextViewFlags.Context == "" {
 			return ErrContextNotExists(fmt.Errorf("current context not set"))
@@ -389,13 +390,17 @@ mesheryctl system context view --all
 			)
 		}
 
+		label := "Context"
+		if contextViewFlags.Context == currentContext {
+			label = "Current Context"
+		}
+		utils.Log.Infof("\n%s: %s\n", label, contextViewFlags.Context)
+
 		if contextData.Token == "" {
 			utils.Log.Warnf("[Warning]: Token not specified/empty for context \"%s\"", contextViewFlags.Context)
-			utils.Log.Infof("\nCurrent Context: %s\n", contextViewFlags.Context)
 			utils.Log.Info(getYAML(contextData))
 		} else {
 			temp, ok := getContextWithTokenLocation(&contextData)
-			utils.Log.Infof("\nCurrent Context: %s\n", contextViewFlags.Context)
 			if !ok {
 				utils.Log.Warnf("[Warning]: Token \"%s\" could not be found! for context \"%s\"", temp.Token, contextViewFlags.Context)
 			}
