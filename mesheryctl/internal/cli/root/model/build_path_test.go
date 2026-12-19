@@ -16,9 +16,23 @@ import (
 // given in place of [model-name]/[model-version]. It used to skip the version check and package
 // every version of the model into one archive.
 func TestModelBuildModelPathAsVersion(t *testing.T) {
-	refused := func(arg, version, parent string) func(path string) error {
+	// quote is the quote the suggested command uses for a word holding a space
+	quote := "'"
+	if runtime.GOOS == "windows" {
+		quote = `"`
+	}
+	// command returns the suggested command for a --path, from a format with %s for the parent directory
+	command := func(format, parent string) func(path string) string {
+		return func(path string) string {
+			return fmt.Sprintf(format, filepath.Join(path, parent))
+		}
+	}
+	refused := func(arg, version string, suggestion func(path string) string) func(path string) error {
 		return func(path string) error {
-			return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildModelPathAsVersion, arg, version, shellQuote(version), shellQuote(filepath.Join(path, parent))))
+			return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(
+				"\n%s is a path to a model directory, not [model-name]/[model-version]\nTo build model %s, pass its parent directory with --path:\n%s",
+				arg, version, suggestion(path),
+			))
 		}
 	}
 
@@ -44,32 +58,32 @@ func TestModelBuildModelPathAsVersion(t *testing.T) {
 				"parent/demo/v2.0.0/model.json": "demo",
 			},
 			Arg:           "parent/demo",
-			ExpectedError: refused("parent/demo", "demo", "parent"),
+			ExpectedError: refused("parent/demo", "demo", command("mesheryctl model build demo --path %s", "parent")),
 		},
 		{
 			Name:          "given model directory with one version as model path when model build then throw error",
 			Definitions:   map[string]string{"parent/demo/v1.0.0/model.json": "demo"},
 			Arg:           "parent/demo",
-			ExpectedError: refused("parent/demo", "demo", "parent"),
+			ExpectedError: refused("parent/demo", "demo", command("mesheryctl model build demo --path %s", "parent")),
 		},
 		{
 			Name:          "given model directory with yaml definition as model path when model build then throw error",
 			Definitions:   map[string]string{"parent/demo/v1.0.0/model.yaml": "demo"},
 			Arg:           "parent/demo",
-			ExpectedError: refused("parent/demo", "demo", "parent"),
+			ExpectedError: refused("parent/demo", "demo", command("mesheryctl model build demo --path %s", "parent")),
 		},
 		{
 			Name:          "given model directory as model path and --path with a space when model build then suggested --path is quoted",
 			Path:          "with space",
 			Definitions:   map[string]string{"parent/demo/v1.0.0/model.json": "demo"},
 			Arg:           "parent/demo",
-			ExpectedError: refused("parent/demo", "demo", "parent"),
+			ExpectedError: refused("parent/demo", "demo", command("mesheryctl model build demo --path "+quote+"%s"+quote, "parent")),
 		},
 		{
 			Name:          "given model directory with a space in its name as model path when model build then suggested model name is quoted",
 			Definitions:   map[string]string{"parent/my model/v1.0.0/model.json": "my model"},
 			Arg:           "parent/my model",
-			ExpectedError: refused("parent/my model", "my model", "parent"),
+			ExpectedError: refused("parent/my model", "my model", command("mesheryctl model build "+quote+"my model"+quote+" --path %s", "parent")),
 		},
 		{
 			Name: "given model directory with several versions one level down as model path when model build then throw error",
@@ -78,13 +92,13 @@ func TestModelBuildModelPathAsVersion(t *testing.T) {
 				"models/knative-serving/v1.24.2/v1.0.0/model.json": "knative-serving",
 			},
 			Arg:           "models/knative-serving",
-			ExpectedError: refused("models/knative-serving", "knative-serving", "models"),
+			ExpectedError: refused("models/knative-serving", "knative-serving", command("mesheryctl model build knative-serving --path %s", "models")),
 		},
 		{
 			Name:          "given model directory with one version one level down as model path when model build then throw error",
 			Definitions:   map[string]string{"models/aad-pod-identity/4.1.18/v1.0.0/model.json": "aad-pod-identity"},
 			Arg:           "models/aad-pod-identity",
-			ExpectedError: refused("models/aad-pod-identity", "aad-pod-identity", "models"),
+			ExpectedError: refused("models/aad-pod-identity", "aad-pod-identity", command("mesheryctl model build aad-pod-identity --path %s", "models")),
 		},
 		{
 			Name: "given name and version when model build then only that version is built",
