@@ -372,17 +372,21 @@ git push origin feature/my-contribution
 ### 4. Quality Assurance
 
 ```bash
+# Run every command from the repository root; subshells keep `cd` from leaking.
+
 # Go linting
 make golangci
-cd mesheryctl && make lint
+(cd mesheryctl && make lint)
 
 # UI linting
-cd ui && npm run lint
+(cd ui && npm run lint)
 
 # Run tests
+# server/ and mesheryctl/ share the root go.mod, so both Go test commands
+# use root-relative package paths, as .github/workflows/go-testing-ci.yml does.
 go test --short ./server/...
-cd mesheryctl && go test --short ./...
-cd ui && npm test
+go test --short ./mesheryctl/...
+(cd ui && npm test)
 ```
 
 ## Common Development Tasks
@@ -561,7 +565,7 @@ make docker-build        # Build container
 ### Test Commands
 ```bash
 go test --short ./server/...        # Server tests
-cd mesheryctl && go test ./...      # CLI tests
+go test --short ./mesheryctl/...    # CLI tests (root-relative, same module)
 cd ui && npm test                   # UI tests
 ```
 
