@@ -168,15 +168,18 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   }, [hasTechnologyChoices, initialCompatibility]);
 
   const TechnologyWidget = useMemo(
-    () => (props) => (
-      <CustomSelectWidget
-        {...props}
-        onChange={(value) => {
-          technologyEdited.current = true;
-          props.onChange(value);
-        }}
-      />
-    ),
+    () =>
+      function TechnologyWidget(props) {
+        return (
+          <CustomSelectWidget
+            {...props}
+            onChange={(value) => {
+              technologyEdited.current = true;
+              props.onChange(value);
+            }}
+          />
+        );
+      },
     [],
   );
 

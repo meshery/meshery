@@ -126,26 +126,29 @@ vi.mock('@/assets/icons', () => ({
   Public: () => <svg data-testid="public-icon" />,
 }));
 
-vi.mock('@/components/meshery-mesh-interface/PatternService/RJSFCustomComponents/CustomSelectWidget', () => ({
-  default: ({ value, disabled, options, onChange }: any) => (
-    <select
-      multiple
-      aria-label="Technology"
-      value={value ?? []}
-      disabled={disabled}
-      onChange={(event) => {
-        event.stopPropagation();
-        onChange(Array.from(event.target.selectedOptions, (option) => option.value));
-      }}
-    >
-      {options.enumOptions?.map(({ label, value }: any) => (
-        <option key={String(value)} value={String(value)}>
-          {label}
-        </option>
-      ))}
-    </select>
-  ),
-}));
+vi.mock(
+  '@/components/meshery-mesh-interface/PatternService/RJSFCustomComponents/CustomSelectWidget',
+  () => ({
+    default: ({ value, disabled, options, onChange }: any) => (
+      <select
+        multiple
+        aria-label="Technology"
+        value={value ?? []}
+        disabled={disabled}
+        onChange={(event) => {
+          event.stopPropagation();
+          onChange(Array.from(event.target.selectedOptions, (option) => option.value));
+        }}
+      >
+        {options.enumOptions?.map(({ label, value }: any) => (
+          <option key={String(value)} value={String(value)}>
+            {label}
+          </option>
+        ))}
+      </select>
+    ),
+  }),
+);
 
 vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async () => {
   const { optionsList } = await import('@rjsf/utils');
