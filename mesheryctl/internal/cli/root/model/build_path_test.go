@@ -18,7 +18,7 @@ import (
 func TestModelBuildModelPathAsVersion(t *testing.T) {
 	refused := func(arg, version, parent string) func(path string) error {
 		return func(path string) error {
-			return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildModelPathAsVersion, arg, version, version, filepath.Join(path, parent)))
+			return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildModelPathAsVersion, arg, version, shellQuote(version), shellQuote(filepath.Join(path, parent))))
 		}
 	}
 
@@ -59,22 +59,17 @@ func TestModelBuildModelPathAsVersion(t *testing.T) {
 			ExpectedError: refused("parent/demo", "demo", "parent"),
 		},
 		{
-			Name:        "given model directory as model path and --path with a space when model build then suggested --path is quoted",
-			Path:        "with space",
-			Definitions: map[string]string{"parent/demo/v1.0.0/model.json": "demo"},
-			Arg:         "parent/demo",
-			ExpectedError: func(path string) error {
-				suggested := "'" + filepath.Join(path, "parent") + "'"
-				return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildModelPathAsVersion, "parent/demo", "demo", "demo", suggested))
-			},
+			Name:          "given model directory as model path and --path with a space when model build then suggested --path is quoted",
+			Path:          "with space",
+			Definitions:   map[string]string{"parent/demo/v1.0.0/model.json": "demo"},
+			Arg:           "parent/demo",
+			ExpectedError: refused("parent/demo", "demo", "parent"),
 		},
 		{
-			Name:        "given model directory with a space in its name as model path when model build then suggested model name is quoted",
-			Definitions: map[string]string{"parent/my model/v1.0.0/model.json": "my model"},
-			Arg:         "parent/my model",
-			ExpectedError: func(path string) error {
-				return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildModelPathAsVersion, "parent/my model", "my model", "'my model'", filepath.Join(path, "parent")))
-			},
+			Name:          "given model directory with a space in its name as model path when model build then suggested model name is quoted",
+			Definitions:   map[string]string{"parent/my model/v1.0.0/model.json": "my model"},
+			Arg:           "parent/my model",
+			ExpectedError: refused("parent/my model", "my model", "parent"),
 		},
 		{
 			Name: "given model directory with several versions one level down as model path when model build then throw error",
@@ -195,23 +190,30 @@ func TestModelBuildModelPathAsVersion(t *testing.T) {
 	}
 }
 
-func TestShellQuote(t *testing.T) {
+func TestShellQuoteFor(t *testing.T) {
 	tests := []struct {
 		Name     string
+		GOOS     string
 		Input    string
 		Expected string
 	}{
-		{Name: "given plain relative path then unchanged", Input: "models", Expected: "models"},
-		{Name: "given plain absolute path then unchanged", Input: "/tmp/models-1.0_x", Expected: "/tmp/models-1.0_x"},
-		{Name: "given path with a space then single quoted", Input: "with space/parent", Expected: "'with space/parent'"},
-		{Name: "given path with shell-special characters then single quoted", Input: "a$b;c", Expected: "'a$b;c'"},
-		{Name: "given path with a single quote then quote is escaped", Input: "it's", Expected: `'it'\''s'`},
-		{Name: "given empty path then empty quotes", Input: "", Expected: "''"},
+		{Name: "given plain relative path on linux then unchanged", GOOS: "linux", Input: "models", Expected: "models"},
+		{Name: "given plain absolute path on linux then unchanged", GOOS: "linux", Input: "/tmp/models-1.0_x", Expected: "/tmp/models-1.0_x"},
+		{Name: "given path with a space on linux then single quoted", GOOS: "linux", Input: "with space/parent", Expected: "'with space/parent'"},
+		{Name: "given model name with a space on darwin then single quoted", GOOS: "darwin", Input: "my model", Expected: "'my model'"},
+		{Name: "given path with shell-special characters on linux then single quoted", GOOS: "linux", Input: "a$b;c", Expected: "'a$b;c'"},
+		{Name: "given path with a single quote on linux then quote is escaped", GOOS: "linux", Input: "it's", Expected: `'it'\''s'`},
+		{Name: "given empty path on linux then empty quotes", GOOS: "linux", Input: "", Expected: "''"},
+		{Name: "given plain windows path on windows then unchanged", GOOS: "windows", Input: `C:\models\parent`, Expected: `C:\models\parent`},
+		{Name: "given path with a space on windows then double quoted", GOOS: "windows", Input: `C:\my models\parent`, Expected: `"C:\my models\parent"`},
+		{Name: "given model name with a space on windows then double quoted", GOOS: "windows", Input: "my model", Expected: `"my model"`},
+		{Name: "given path with a single quote on windows then double quoted", GOOS: "windows", Input: "it's", Expected: `"it's"`},
+		{Name: "given empty path on windows then empty quotes", GOOS: "windows", Input: "", Expected: `""`},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.Name, func(t *testing.T) {
-			require.Equal(t, tc.Expected, shellQuote(tc.Input))
+			require.Equal(t, tc.Expected, shellQuoteFor(tc.GOOS, tc.Input))
 		})
 	}
 }

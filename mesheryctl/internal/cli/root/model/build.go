@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -290,9 +291,23 @@ func isModelDirectory(versionDir, name, version string) (bool, error) {
 	return slices.Contains(declared, version), nil
 }
 
-// shellQuote returns s as a single shell word, wrapping it in single quotes
-// only when it holds whitespace or characters special to the shell.
+// shellQuote returns s as a single word of the suggested command, quoted only when it holds
+// whitespace or characters special to the shell, for the shell of the platform mesheryctl runs on.
 func shellQuote(s string) string {
+	return shellQuoteFor(runtime.GOOS, s)
+}
+
+// shellQuoteFor quotes s for the shells of goos. On Windows it uses double quotes, which group
+// a word in cmd.exe, PowerShell and Git Bash alike and need no escaping, as Windows paths cannot
+// contain a double quote; % (cmd.exe) and $ or ` (PowerShell) are still expanded inside them.
+// Elsewhere it uses POSIX single quotes (sh, bash, zsh), inside which nothing is expanded.
+func shellQuoteFor(goos, s string) string {
+	if goos == "windows" {
+		if s != "" && windowsShellSafe.MatchString(s) {
+			return s
+		}
+		return `"` + s + `"`
+	}
 	if s != "" && shellSafe.MatchString(s) {
 		return s
 	}
@@ -384,6 +399,7 @@ var (
 	ociRepositoryNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$`)
 	ociRepositoryNameInvalid = regexp.MustCompile(`[^a-z0-9]+`)
 	shellSafe                = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+	windowsShellSafe         = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./\\-]+$`)
 )
 
 const (
