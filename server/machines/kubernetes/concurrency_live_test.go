@@ -73,6 +73,7 @@ func TestConcurrency_DiscoverActionSameURLCredentialRefreshDiscardsStaleDiscover
 	ot := models.NewOperatorTracker(false)
 	initialCtx := buildCtx("conn-1", server.URL, "token-old", oldClusterID)
 	initialCtx.KubernetesServerID = nil
+	mockProvider := &threadSafeMockProviderForDiscoverTest{}
 	m := &MachineCtx{
 		K8sContext:      initialCtx,
 		clientset:       &mkkube.Client{KubeClient: clientset},
@@ -80,7 +81,7 @@ func TestConcurrency_DiscoverActionSameURLCredentialRefreshDiscardsStaleDiscover
 		log:             log,
 	}
 
-	ctx := context.WithValue(context.Background(), models.ProviderCtxKey, &threadSafeMockProviderForDiscoverTest{})
+	ctx := context.WithValue(context.Background(), models.ProviderCtxKey, mockProvider)
 	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
 
 	var wg sync.WaitGroup
@@ -92,7 +93,14 @@ func TestConcurrency_DiscoverActionSameURLCredentialRefreshDiscardsStaleDiscover
 		nextEvt, _, execErr = (&DiscoverAction{}).Execute(ctx, m, nil)
 	}()
 
-	<-inDiscovery
+	select {
+	case <-inDiscovery:
+		// kube-system request arrived, proceed with refresh
+	case <-time.After(5 * time.Second):
+		close(releaseDiscovery)
+		t.Fatal("timed out waiting for discovery to reach kube-system request")
+	}
+
 	// Concurrent refresh at the SAME URL with rotated credentials and new server ID.
 	refreshedCtx := buildCtx("conn-1", server.URL, "token-new", newClusterID)
 	changed, refreshErr := m.RefreshK8sContext(refreshedCtx, events.NewEvent(), log)
@@ -119,6 +127,14 @@ func TestConcurrency_DiscoverActionSameURLCredentialRefreshDiscardsStaleDiscover
 	}
 	if consumers := ot.OperatorConsumers(models.K8sContext{ID: "probe-old", KubernetesServerID: &oldClusterID}); len(consumers) != 0 {
 		t.Fatalf("expected no operator consumer under stale oldClusterID, got %v", consumers)
+	}
+
+	// Assert that the stale discovery never persisted to the provider
+	mockProvider.mu.Lock()
+	savedCtx := mockProvider.savedContext
+	mockProvider.mu.Unlock()
+	if savedCtx.ConnectionID != "" {
+		t.Fatalf("expected stale discovery to skip SaveK8sContext, but savedContext.ConnectionID = %q", savedCtx.ConnectionID)
 	}
 }
 

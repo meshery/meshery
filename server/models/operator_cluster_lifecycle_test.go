@@ -767,6 +767,11 @@ func TestClaimOperator_RefreshToContextWithoutIDCanReclaim(t *testing.T) {
 
 	ot.ReleaseOperatorClaimOnRefresh(withID, noID) // credentials reloaded from a row without the ID
 
+	// Assert claim remains immediately after ID-less refresh
+	if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &id}); !reflect.DeepEqual(got, []string{"refreshed"}) {
+		t.Fatalf("server-ID claim lost immediately after same-URL refresh without ID = %v, want [refreshed]", got)
+	}
+
 	// Remove the retained consumer entry without clearing the departed block to
 	// verify that ReleaseOperatorClaimOnRefresh handles this correctly.
 	ot.mx.Lock()
@@ -778,9 +783,9 @@ func TestClaimOperator_RefreshToContextWithoutIDCanReclaim(t *testing.T) {
 	ot.ReleaseOperatorClaimOnRefresh(noID, withID) // discovery lifts the departed block when it learns the ID again
 	ot.claimOperator(withID)                       // discovery learns the ID again
 
-	// Same-URL refresh without ID should keep the server-ID claim alive
+	// Assert claim restored after rediscovery
 	if got := ot.OperatorConsumers(K8sContext{ID: "probe-id", KubernetesServerID: &id}); !reflect.DeepEqual(got, []string{"refreshed"}) {
-		t.Fatalf("server-ID claim lost after same-URL refresh without ID = %v, want [refreshed]", got)
+		t.Fatalf("server-ID claim lost after rediscovery = %v, want [refreshed]", got)
 	}
 
 	ot.claimOperator(withID) // ensure the entry is recreated if needed
