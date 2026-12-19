@@ -71,12 +71,23 @@ mesheryctl filter list --page 2
 mesheryctl filter list --count
 ```
 
-View one filter by name, ID, or a unique prefix of either, or view them all:
+Use a full filter name, an ID, or a unique ID prefix to view one filter.
+Use `--all` to view all filters.
 
 ```bash
 mesheryctl filter view "rate-limit"
 mesheryctl filter view --all --output-format json --save
 ```
+
+If several filters match the same name, `mesheryctl` prompts you to choose by ID.
+The prompt lists each ID once, in the order the server first returned it.
+
+When you search by name, `mesheryctl` counts distinct IDs across pages until
+it reaches the highest total the server has reported. It ignores filters with
+missing or all-zero IDs. The search stops after 50 pages or if a page adds
+no new IDs or reports a page size of zero. If the results are incomplete
+when the search stops, `mesheryctl` reports `incomplete filter search results`
+without displaying or saving partial results.
 
 `--output-format` accepts `yaml` (the default) or `json`. `--save` writes the output to a file.
 {{% /tab %}}

@@ -21,14 +21,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/meshery/meshery/server/models"
-
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
-
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/viewoutput"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -121,7 +121,7 @@ mesheryctl filter view "filter name"
 			if filterViewFlagsProvided.ViewAllFlag {
 				page, err = api.Fetch[models.MesheryFilterPage](urlString)
 			} else {
-				page, err = fetchFilterSearch(filter, api.Fetch[models.MesheryFilterPage])
+				page, err = fetchFilterSearch(filter)
 			}
 			if err != nil {
 				return err
@@ -183,34 +183,81 @@ mesheryctl filter view "filter name"
 	},
 }
 
-// fetchFilterSearch collects every page so that selection can consider exact
-// matches and duplicates even when the provider caps the requested page size.
-func fetchFilterSearch(name string, fetch func(string) (*models.MesheryFilterPage, error)) (*models.MesheryFilterPage, error) {
+type filterSearchPage struct {
+	models.MesheryFilterPage
+	PageSize         *uint64 `json:"pageSize"`
+	LegacyPageSize   uint64  `json:"page_size"`
+	TotalCount       *int    `json:"totalCount"`
+	LegacyTotalCount *int    `json:"total_count"`
+}
+
+// fetchFilterSearch counts distinct, nonzero IDs across overlapping pages.
+// A lower total on a later page must not hide a stalled search, so selection
+// requires as many IDs as the highest total the provider reported.
+func fetchFilterSearch(name string) (*models.MesheryFilterPage, error) {
 	const requestedPageSize = 10000
+	const maxPages = 50 // Match utils.GetID if the provider keeps increasing the total.
 	result := &models.MesheryFilterPage{}
+	seen := make(map[core.Uuid]struct{})
 	var pageSize uint64
-	for pageNum := uint64(0); ; pageNum++ {
+	for pageNum := uint64(0); pageNum < maxPages; pageNum++ {
 		query := fmt.Sprintf("api/filter?pagesize=%d&search=%s&page=%d", requestedPageSize, url.QueryEscape(name), pageNum)
-		page, err := fetch(query)
+		response, err := api.Fetch[*filterSearchPage](query)
 		if err != nil {
 			return nil, err
 		}
+		page := *response
 		if page == nil {
-			return nil, fmt.Errorf("empty filter search response")
+			if pageNum == 0 {
+				return result, nil
+			}
+			return nil, incompleteFilterSearch(pageNum, "empty response")
+		}
+		size := page.LegacyPageSize
+		if page.PageSize != nil {
+			size = *page.PageSize
 		}
 		if pageNum == 0 {
-			pageSize = page.PageSize
-		} else if page.PageSize != pageSize {
-			return nil, fmt.Errorf("filter search page size changed")
+			pageSize = size
+		} else if size != pageSize {
+			return nil, incompleteFilterSearch(pageNum, "page size changed")
 		}
-		result.Filters = append(result.Filters, page.Filters...)
-		if len(result.Filters) >= page.TotalCount {
+		total := page.TotalCount
+		if total == nil {
+			total = page.LegacyTotalCount
+		}
+		if total == nil {
+			return nil, incompleteFilterSearch(pageNum, "missing total count")
+		}
+		if *total < 0 {
+			return nil, incompleteFilterSearch(pageNum, "negative total count")
+		}
+		result.TotalCount = max(result.TotalCount, *total)
+		before := len(seen)
+		for _, filter := range page.Filters {
+			if filter == nil || filter.ID == nil || filter.ID.IsNil() {
+				continue
+			}
+			id := *filter.ID
+			if _, exists := seen[id]; exists {
+				continue
+			}
+			seen[id] = struct{}{}
+			result.Filters = append(result.Filters, filter)
+		}
+		found := len(seen)
+		if found == result.TotalCount {
 			return result, nil
 		}
-		if pageSize == 0 || len(page.Filters) == 0 {
-			return nil, fmt.Errorf("incomplete filter search results")
+		if pageSize == 0 || found > result.TotalCount || found == before {
+			return nil, incompleteFilterSearch(pageNum, fmt.Sprintf("unique filter count %d differs from advertised total %d", found, result.TotalCount))
 		}
 	}
+	return nil, incompleteFilterSearch(maxPages-1, fmt.Sprintf("reached the %d-page limit with %d of %d unique filters", maxPages, len(seen), result.TotalCount))
+}
+
+func incompleteFilterSearch(page uint64, reason string) error {
+	return display.ErrPagination(fmt.Errorf("incomplete filter search results: %s", reason), int(page))
 }
 
 var runFilterSelectPrompt = utils.RunSelectPrompt
