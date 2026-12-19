@@ -337,17 +337,17 @@ func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Conn
 	updatedConnection := connections.Connection{}
 	err := cp.DB.Transaction(func(tx *gorm.DB) error {
 		// Issue the UPDATE first so SQLite WAL takes a write lock immediately
-		// without upgrading an earlier read snapshot, and omit owner when nil
-		// so direct callers cannot clear stored ownership.
-		omitCols := []string{"created_at"}
+		// without upgrading an earlier read snapshot, reject soft-deleted rows,
+		// and omit owner when nil so direct callers cannot clear stored ownership.
+		omitCols := []string{"created_at", "deleted_at"}
 		if connection.Owner == nil {
 			omitCols = append(omitCols, "owner")
 		}
-		if err := tx.Model(connection).Select("*").Omit(omitCols...).Updates(connection).Error; err != nil {
+		if err := tx.Model(connection).Where("id = ? AND deleted_at IS NULL", connection.ID).Select("*").Omit(omitCols...).Updates(connection).Error; err != nil {
 			return ErrDBPut(err)
 		}
 
-		if err := tx.Model(&updatedConnection).Where("id = ?", connection.ID).First(&updatedConnection).Error; err != nil {
+		if err := tx.Model(&updatedConnection).Where("id = ? AND deleted_at IS NULL", connection.ID).First(&updatedConnection).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrResultNotFound(err)
 			}

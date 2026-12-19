@@ -322,3 +322,47 @@ func TestUpdateConnectionByID_DirectCallWithNilOwnerPreservesStoredOwner(t *test
 		t.Errorf("connections count = %d, want 1", n)
 	}
 }
+
+func TestUpdateConnectionByID_SoftDeletedConnectionNotResurrected(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	provider := &DefaultLocalProvider{ConnectionPersister: cp}
+
+	saved, err := cp.SaveConnection(&connections.Connection{
+		ID:     mustUUID(t),
+		Name:   "prom",
+		Kind:   "prometheus",
+		Status: connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+	deletedAt := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	if err := db.Table("connections").Where("id = ?", saved.ID).Update("deleted_at", deletedAt).Error; err != nil {
+		t.Fatalf("soft-delete connection: %v", err)
+	}
+
+	if _, err := cp.UpdateConnectionByID(&connections.Connection{
+		ID:     saved.ID,
+		Name:   "resurrected",
+		Kind:   saved.Kind,
+		Status: connections.CONNECTED,
+	}); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+		t.Fatalf("UpdateConnectionByID on soft-deleted row: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
+	}
+
+	if _, err := provider.UpdateConnectionById("", &connections.ConnectionPayload{
+		Name:   "resurrected-provider",
+		Status: connections.DISCONNECTED,
+	}, saved.ID.String()); mkerrors.GetCode(err) != ErrResultNotFoundCode {
+		t.Fatalf("UpdateConnectionById on soft-deleted row: code = %q, want %q (err: %v)", mkerrors.GetCode(err), ErrResultNotFoundCode, err)
+	}
+
+	var activeCount int64
+	if err := db.Table("connections").Where("id = ? AND deleted_at IS NULL", saved.ID).Count(&activeCount).Error; err != nil {
+		t.Fatalf("count active connections: %v", err)
+	}
+	if activeCount != 0 {
+		t.Fatalf("active connections count = %d, want 0 (soft-deleted connection must not be resurrected)", activeCount)
+	}
+}

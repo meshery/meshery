@@ -1776,6 +1776,9 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 		}
 		return nil, ErrDBRead(gerr)
 	}
+	if existing != nil && existing.DeletedAt.Valid {
+		return nil, ErrResultNotFound(gorm.ErrRecordNotFound)
+	}
 	createdAt := time.Now()
 	var owner *core.Uuid
 	if existing != nil {
