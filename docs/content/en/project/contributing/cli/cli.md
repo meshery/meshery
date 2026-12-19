@@ -22,11 +22,27 @@ The [Meshery CLI Style Guide]({{< ref "project/contributing/cli/ux-guide" >}}) o
 
 The [`/mesheryctl`](https://github.com/meshery/meshery/tree/master/mesheryctl) folder contains the complete code for `mesheryctl`. Fork and clone the Meshery repo, then run `cd meshery/mesheryctl` from the directory containing your clone. After making changes, run `make` in the `mesheryctl` folder to build the binary. You can then use the binary by, say, `./mesheryctl system start`.
 
-### Understand Model and Configuration Data
+### Read the local configuration
 
-A central `struct` is maintained in the `mesheryctl/internal/cli/root/config/config.go` file. These are updated and should be used for getting the Meshery configuration.
+Use `config.GetMesheryCtl` to read the CLI configuration and `GetCurrentContext` to retrieve the active context. After changing a `Context` with its setters, call `config.UpdateContextInConfig` to save it to the active config file (by default, `~/.meshery/config.yaml`). These functions and the `MesheryCtlConfig` type live in `mesheryctl/internal/cli/root/config/config.go`.
 
-Updates to this central `struct` is made through updates in `Context` with setter functions. The changes made in this central `struct` are reflected back in the Meshery configuration file (`.meshery/config.yaml`).
+### Choose an API response type
+
+For API responses, use the Go models from the version of `github.com/meshery/schemas` pinned in the repository's `go.mod`.
+
+In `mesheryctl/internal/cli/root/connections/list.go`, the table and count paths pass `processConnectionData` to `display.ListAsyncPagination`. The callback's `*connection.ConnectionPage` parameter tells the pagination helper which type to decode.
+
+To find direct imports of `server/models` in the design commands and their tests, run this command from the repository root.
+
+{{< code code=`git grep -nF '"github.com/meshery/meshery/server/models"' -- 'mesheryctl/internal/cli/root/design/*.go'` >}}
+
+Compare the command's API responses in `fixtures/` with the expected output in `testdata/`. Check the following before switching types.
+
+- **Pagination.** The `design/fixtures/list.design.api.response.golden` fixture contains 25 designs and reports `totalCount: 343`. Use the total from the response for the count, even when the current page has fewer rows.
+- **Missing fields.** Check empty pages and omitted IDs and timestamps. `TestProcessDesignDataNilFields` in `design/list_test.go` shows the expected output for local and remote providers.
+- **Older servers.** `server/models/organization.go` accepts both `totalCount` and `total_count`. Test both spellings before replacing a decoder that supports older responses.
+
+If the generated type lacks a field the command needs, follow the [Meshery Schemas contributor guide]({{< ref "project/contributing/contributing-schemas.md" >}}) to update the API definition.
 
 ### Logging
 
