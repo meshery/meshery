@@ -1688,4 +1688,36 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		}
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
+
+	t.Run("non-200 status returns error and closes body", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"not found"}`)
+		}))
+		defer server.Close()
+		setupAuthenticatedContext(t, server.URL)
+		transport := installTrackingTransport(t)
+		err := DeleteConfiguration(server.URL, "test-id", "pattern")
+		if err == nil {
+			t.Fatal("expected error on non-200 response, got nil")
+		}
+		assertBodyClosed(t, transport, "expected response body to be closed on non-200 response")
+	})
+
+	// MakeRequest already turns 4xx/5xx responses into errors, so only the
+	// statuses it treats as success (201/204) reach DeleteConfiguration's own
+	// status check. Cover one of those to exercise the new guard.
+	t.Run("204 status returns error and closes body", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer server.Close()
+		setupAuthenticatedContext(t, server.URL)
+		transport := installTrackingTransport(t)
+		err := DeleteConfiguration(server.URL, "test-id", "pattern")
+		if err == nil {
+			t.Fatal("expected error on non-200 response, got nil")
+		}
+		assertBodyClosed(t, transport, "expected response body to be closed on non-200 response")
+	})
 }
