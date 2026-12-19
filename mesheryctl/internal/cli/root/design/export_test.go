@@ -1,6 +1,8 @@
 package design
 
 import (
+	"archive/tar"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -285,7 +287,7 @@ func TestGenerateFilename(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.designType+"/"+tt.sourceType, func(t *testing.T) {
-			if got := generateFilename("my-design", id, tt.designType, tt.sourceType); got != tt.want {
+			if got := generateFilename("my-design", id, tt.designType, tt.sourceType, ""); got != tt.want {
 				t.Fatalf("generateFilename(%q, %q) = %q, want %q", tt.designType, tt.sourceType, got, tt.want)
 			}
 		})
@@ -301,25 +303,62 @@ func TestExportDesignFileExtension(t *testing.T) {
 	utils.TokenFlag = utils.GetToken(t)
 
 	const design = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
-	tests := []struct {
-		name, designType, sourceType, downloadPath, wantFile string
-	}{
-		{"oci image is a tar", "oci", string(models.Design), "?oci=true", "my-design_ef1234567890.tar"},
-		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml"},
-		{"original helm chart is a gzipped tar", "original", string(models.HelmChart), "/Helm%20Chart", "my-design_ef1234567890.tar.gz"},
+
+	// The CLI does not parse OCI archives, but must preserve binary tar bytes.
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	payload := []byte{0, 0xff, 0x80, 0x01, 0x02}
+	if err := tw.WriteHeader(&tar.Header{Name: "payload", Mode: 0o644, Size: int64(len(payload))}); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := tw.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name, designType, sourceType, downloadPath, wantFile, contentType string
+	}{
+		{"oci image is a tar", "oci", string(models.Design), "?oci=true", "my-design_ef1234567890.tar", ""},
+		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", ""},
+		{"original helm chart is a gzipped tar", "original", string(models.HelmChart), "/Helm%20Chart", "my-design_ef1234567890.tar.gz", "application/x-tar"},
+		{"original OCI archive is a tar", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.tar", "application/x-tar"},
+		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml"},
+	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pattern := models.MesheryPattern{Name: "my-design"}
 			pattern.Type.String, pattern.Type.Valid = tt.sourceType, true
+
 			patternBytes, err := json.Marshal(pattern)
 			if err != nil {
 				t.Fatal(err)
 			}
-			httpmock.RegisterResponder("GET", fmt.Sprintf("%s/api/pattern/%s", testContext.BaseURL, design),
-				httpmock.NewBytesResponder(http.StatusOK, patternBytes))
-			httpmock.RegisterResponder("GET", fmt.Sprintf("%s/api/pattern/download/%s%s", testContext.BaseURL, design, tt.downloadPath),
-				httpmock.NewStringResponder(http.StatusOK, "content"))
+
+			httpmock.RegisterResponder(
+				"GET",
+				fmt.Sprintf("%s/api/pattern/%s", testContext.BaseURL, design),
+				httpmock.NewBytesResponder(http.StatusOK, patternBytes),
+			)
+
+			content := []byte("content")
+			if tt.wantFile == "my-design_ef1234567890.tar" {
+				content = archive.Bytes()
+			}
+			response := httpmock.NewBytesResponse(http.StatusOK, content)
+
+			if tt.contentType != "" {
+				response.Header.Set("Content-Type", tt.contentType)
+			}
+
+			httpmock.RegisterResponder(
+				"GET",
+				fmt.Sprintf("%s/api/pattern/download/%s%s", testContext.BaseURL, design, tt.downloadPath),
+				httpmock.ResponderFromResponse(response),
+			)
 
 			prevOutputDir := outputDir
 			outputDir = t.TempDir()
@@ -328,13 +367,20 @@ func TestExportDesignFileExtension(t *testing.T) {
 			if err := exportDesign(testContext.BaseURL, design, tt.designType); err != nil {
 				t.Fatalf("exportDesign: %v", err)
 			}
-			if _, err := os.Stat(filepath.Join(outputDir, tt.wantFile)); err != nil {
+
+			gotContent, err := os.ReadFile(filepath.Join(outputDir, tt.wantFile))
+			if err != nil {
 				entries, _ := os.ReadDir(outputDir)
 				var got []string
+
 				for _, e := range entries {
 					got = append(got, e.Name())
 				}
+
 				t.Fatalf("expected %s to be written, directory has %v", tt.wantFile, got)
+			}
+			if !bytes.Equal(gotContent, content) {
+				t.Fatal("exported file content differs from the downloaded source")
 			}
 		})
 	}

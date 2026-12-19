@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -175,7 +176,7 @@ func exportDesign(baseUrl, design, designType string) error {
 		return utils.ErrReadFromBody(err)
 	}
 
-	filename := generateFilename(pattern.Name, design, designType, pattern.Type.String)
+	filename := generateFilename(pattern.Name, design, designType, pattern.Type.String, resp.Header.Get("Content-Type"))
 	outputFilePath := filepath.Join(outputDir, filename)
 	outputFilePath = getUniqueFilename(outputFilePath)
 
@@ -220,19 +221,22 @@ func makeRequest(method, url string) (*http.Response, error) {
 
 // generateFilename names the exported file after what the server sends back:
 // an OCI image tarball for "oci", the uploaded source for "original" (a
-// packaged chart for Helm, YAML for Kubernetes manifests and Docker Compose),
+// packaged chart for Helm, tar for OCI archives, or YAML for text designs),
 // and a Meshery design YAML for "current".
-func generateFilename(patternName, design, designType, sourceType string) string {
+func generateFilename(patternName, design, designType, sourceType, contentType string) string {
 	lastPartOfID := strings.Split(design, "-")[len(strings.Split(design, "-"))-1]
 	// The design name comes from the server and may contain path separators
 	// or "..", so sanitize it to keep the file inside the output directory.
 	filename := fmt.Sprintf("%s_%s", utils.SanitizeFileName(patternName), lastPartOfID)
+	mediaType, _, _ := mime.ParseMediaType(contentType)
 	switch designType {
 	case "oci":
 		filename += ".tar"
 	case "original":
 		if models.DesignType(sourceType) == models.HelmChart {
 			filename += ".tar.gz"
+		} else if mediaType == "application/x-tar" {
+			filename += ".tar"
 		} else {
 			filename += ".yaml"
 		}

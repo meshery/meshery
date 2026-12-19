@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"database/sql"
@@ -2353,8 +2354,13 @@ func (h *Handler) GetMesheryPatternSourceHandler(
 	switch models.DesignType(sourcetype) {
 	case models.HelmChart, "helmchart", "helm-chart":
 		mimeType = "application/x-tar"
-	default: // docker-compose, k8smanifest
+	default:
 		mimeType = "application/x-yaml"
+		// Original Meshery designs may be text documents or tar archives.
+		// Check the first tar header without modifying the original bytes.
+		if _, err := tar.NewReader(bytes.NewReader(resp)).Next(); err == nil {
+			mimeType = "application/x-tar"
+		}
 	}
 
 	reader := bytes.NewReader(resp)

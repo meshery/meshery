@@ -189,3 +189,42 @@ func TestGetMesheryPatternSourceHandler_InternalServerError_Returns500(t *testin
 		t.Fatalf("expected status 500 Internal Server Error, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
 }
+
+// Original Meshery designs can contain either a text document or an OCI archive.
+// The source type alone is not sufficient to determine the response media type.
+func TestGetMesheryPatternSourceHandler_Success_OriginalDesign(t *testing.T) {
+	archive := legacyOCIExport(t)
+	tests := []struct {
+		name        string
+		content     []byte
+		contentType string
+	}{
+		{"OCI archive", archive, "application/x-tar"},
+		{"text design", []byte(legacyDesignJSON), "application/x-yaml"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			patID := uuid.Must(uuid.NewV4())
+			authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+			provider := newMockPatternSourceProvider("test-token", tc.content, nil)
+
+			req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/pattern/download/%s/meshery-design", patID.String()), nil)
+			req = mux.SetURLVars(req, map[string]string{"id": patID.String(), "sourcetype": "meshery-design"})
+			rec := httptest.NewRecorder()
+
+			h.GetMesheryPatternSourceHandler(rec, req, nil, authUser, provider)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("Content-Type"); got != tc.contentType {
+				t.Errorf("expected Content-Type %q, got %q", tc.contentType, got)
+			}
+			if !bytes.Equal(rec.Body.Bytes(), tc.content) {
+				t.Errorf("downloaded bytes differ from the original source")
+			}
+		})
+	}
+}

@@ -414,3 +414,113 @@ func TestPackagedDesignYAMLCollectionAliases(t *testing.T) {
 		})
 	}
 }
+
+// originalSourceRoundtripProvider reads the source bytes stored by the import
+// handler through the existing roundtrip provider's in-memory pattern store.
+type originalSourceRoundtripProvider struct {
+	*roundtripProvider
+}
+
+func (p *originalSourceRoundtripProvider) GetDesignSourceContent(_, designID string) ([]byte, error) {
+	pat, ok := p.patterns[designID]
+	if !ok {
+		return nil, models.ErrResultNotFound(fmt.Errorf("pattern %s not found", designID))
+	}
+	return pat.SourceContent, nil
+}
+
+// TestOriginalOCIExportImportRoundtrip covers importing an OCI image tarball,
+// downloading its original source, and reimporting the unchanged archive.
+// The CLI's file extension and byte preservation are tested separately in
+// TestExportDesignFileExtension.
+func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
+	archive := legacyOCIExport(t)
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.New(database.Options{
+		Engine:   database.SQLITE,
+		Filename: filepath.Join(t.TempDir(), "original-oci.db"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(events.Event{}, models.MesheryPattern{}); err != nil {
+		t.Fatal(err)
+	}
+	rm, err := registry.NewRegistryManager(&db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	systemID := uuid.Must(uuid.NewV4())
+	user := &models.User{ID: uuid.Must(uuid.NewV4()), FirstName: "Test", LastName: "User"}
+	h := &Handler{
+		config:          &models.HandlerConfig{EventBroadcaster: models.NewBroadcaster("Events")},
+		log:             log,
+		SystemID:        &systemID,
+		registryManager: rm,
+	}
+	prov := &originalSourceRoundtripProvider{roundtripProvider: &roundtripProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{
+			EventsPersister:  &models.EventsPersister{DB: &db},
+			GenericPersister: &db,
+		},
+		patterns: make(map[string]*models.MesheryPattern),
+	}}
+
+	importArchive := func(name, filename string, content []byte) {
+		t.Helper()
+		var body pattern.MesheryPatternImportRequestBody
+		if err := body.FromMesheryPatternImportFilePayload(pattern.MesheryPatternImportFilePayload{
+			Name: &name, FileName: filename, File: content,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(data))
+		req.Header.Set("token", "test-token")
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		rec := httptest.NewRecorder()
+		h.DesignFileImportHandler(rec, req, nil, user, prov)
+		if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
+			t.Fatalf("import %s: status=%d, body=%s", filename, rec.Code, rec.Body.String())
+		}
+	}
+
+	importArchive("original-oci", "source.tar", archive)
+	if len(prov.patterns) != 1 {
+		t.Fatalf("expected one imported design, got %d", len(prov.patterns))
+	}
+	var id string
+	var saved *models.MesheryPattern
+	for id, saved = range prov.patterns {
+		break
+	}
+	if !bytes.Equal(saved.SourceContent, archive) {
+		t.Fatal("initial import did not preserve the original archive")
+	}
+	if !saved.Type.Valid || saved.Type.String == "" {
+		t.Fatal("imported design has no source type")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+id+"/"+saved.Type.String, nil)
+	req = mux.SetURLVars(req, map[string]string{"id": id, "sourcetype": saved.Type.String})
+	rec := httptest.NewRecorder()
+	h.GetMesheryPatternSourceHandler(rec, req, nil, user, prov)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("original source download: status=%d, body=%s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/x-tar" {
+		t.Fatalf("original source Content-Type = %q, want application/x-tar", got)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), archive) {
+		t.Fatal("original export changed the archive bytes")
+	}
+
+	// The CLI uses the verified tar content type to choose this extension.
+	importArchive("reimported-oci", "exported.tar", rec.Body.Bytes())
+}
