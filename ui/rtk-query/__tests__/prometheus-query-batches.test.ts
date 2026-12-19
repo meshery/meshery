@@ -180,6 +180,7 @@ describe('Prometheus panel query batches', () => {
     );
     controller.signal.addEventListener('abort', () => sub.abort());
     await expect(sub.unwrap()).rejects.toBeDefined();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(requests).toHaveLength(1);
   });
 });
