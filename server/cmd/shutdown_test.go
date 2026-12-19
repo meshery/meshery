@@ -55,3 +55,22 @@ func TestListenErrorTriggersGracefulCleanup(t *testing.T) {
 		t.Fatalf("expected stopShutdownNotify to be called on listener error")
 	}
 }
+
+func TestShutdownSignalReturnsNilAndStopsNotify(t *testing.T) {
+	log, err := logger.New("meshery-test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+	shutdown := make(chan os.Signal, 1)
+	listenErrCh := make(chan error, 1)
+	stopped := false
+	shutdown <- syscall.SIGTERM
+
+	gotErr := waitForShutdownOrListenError(shutdown, listenErrCh, func() { stopped = true }, log)
+	if gotErr != nil {
+		t.Fatalf("got error %v, want nil on shutdown signal", gotErr)
+	}
+	if !stopped {
+		t.Fatalf("expected stopShutdownNotify to be called on shutdown signal")
+	}
+}

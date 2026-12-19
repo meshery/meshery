@@ -93,7 +93,7 @@ func runServer() int {
 	log, err := logger.New("meshery", logOption)
 	if err != nil {
 		logrus.Error(err)
-		os.Exit(1)
+		return 1
 	}
 
 	viper.OnConfigChange(func(event fsnotify.Event) {
@@ -106,7 +106,7 @@ func runServer() int {
 	instanceID, err := configureInstanceID(viper.GetViper(), log)
 	if err != nil {
 		log.Error(ErrCreatingUUIDInstance(err))
-		os.Exit(1)
+		return 1
 	}
 
 	// operatingSystem, err := exec.Command("uname", "-s").Output()
@@ -173,7 +173,7 @@ func runServer() int {
 	if viper.GetString("USER_DATA_FOLDER") == "" {
 		if err != nil {
 			log.Error(ErrRetrievingUserHomeDirectory(err))
-			os.Exit(1)
+			return 1
 		}
 		viper.SetDefault("USER_DATA_FOLDER", path.Join(home, ".meshery", "config"))
 	}
@@ -181,7 +181,7 @@ func runServer() int {
 	errDir := os.MkdirAll(viper.GetString("USER_DATA_FOLDER"), 0755)
 	if errDir != nil {
 		log.Error(ErrCreatingUserDataDirectory(viper.GetString("USER_DATA_FOLDER")))
-		os.Exit(1)
+		return 1
 	}
 	logDir := path.Join(home, ".meshery", "logs", "registry")
 	errDir = os.MkdirAll(logDir, 0755)
@@ -206,7 +206,7 @@ func runServer() int {
 	if viper.GetString("KUBECONFIG_FOLDER") == "" {
 		if err != nil {
 			log.Error(ErrRetrievingUserHomeDirectory(err))
-			os.Exit(1)
+			return 1
 		}
 		viper.SetDefault("KUBECONFIG_FOLDER", path.Join(home, ".kube"))
 	}
@@ -227,19 +227,19 @@ func runServer() int {
 	preferencePersister, err := models.NewMapPreferencePersister()
 	if err != nil {
 		log.Error(ErrCreatingMapPreferencePersisterInstance(err))
-		os.Exit(1)
+		return 1
 	}
 	defer preferencePersister.ClosePersister()
 
 	dbHandler, err := models.GetNewDBInstance()
 	if err != nil {
 		log.Error(err)
-		os.Exit(1)
+		return 1
 	}
 	regManager, err := meshmodel.NewRegistryManager(dbHandler)
 	if err != nil {
 		log.Error(ErrInitializingRegistryManager(err))
-		os.Exit(1)
+		return 1
 	}
 	meshsyncCh := make(chan struct{}, 10)
 	brokerConn := nats.NewEmptyConnection
@@ -251,7 +251,7 @@ func runServer() int {
 	err = models.AutoMigrateSystemTables(dbHandler)
 	if err != nil {
 		log.Error(ErrDatabaseAutoMigration(err))
-		os.Exit(1)
+		return 1
 	}
 
 	meshsyncDefaultDeploymentMode := connections.MeshsyncDeploymentModeFromString(
@@ -326,7 +326,7 @@ func runServer() int {
 	krh, err := models.NewKeysRegistrationHelper(dbHandler, log)
 	if err != nil {
 		log.Error(ErrInitializingKeysRegistration(err))
-		os.Exit(1)
+		return 1
 	}
 	//seed the local meshmodel components
 	rego := policies.Rego{}
@@ -383,7 +383,7 @@ func runServer() int {
 		}
 		if err != nil {
 			log.Error(err)
-			os.Exit(1)
+			return 1
 		}
 		providerEnvVar = resolvedProviderKey
 		log.Infof("PROVIDER is pinned to %q; unregistering every other provider (including Local)", providerEnvVar)
