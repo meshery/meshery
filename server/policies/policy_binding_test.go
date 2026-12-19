@@ -170,6 +170,89 @@ func TestIdentifyBindingRelationshipsWildcardResolution(t *testing.T) {
 	}
 }
 
+// TestIdentifyBindingRelationshipsUnprefixedConfigurationPaths verifies that
+// legacy unprefixed paths that resolve only in configuration still validate
+// binding match fields and resolve wildcards against each component's arrays.
+func TestIdentifyBindingRelationshipsUnprefixedConfigurationPaths(t *testing.T) {
+	const n = 4
+	design, relDef := buildWildcardBindingFixture(n, map[string]int{})
+
+	strip := func(ref [][]string) {
+		for i := range ref {
+			if len(ref[i]) > 0 && ref[i][0] == "configuration" {
+				ref[i] = ref[i][1:]
+			}
+		}
+	}
+	for si := range *relDef.Selectors {
+		ss := &(*relDef.Selectors)[si]
+		for _, sels := range [][]relationship.SelectorItem{ss.Allow.From, ss.Allow.To} {
+			for i := range sels {
+				m := sels[i].Match
+				if m == nil {
+					continue
+				}
+				for _, items := range []*[]relationship.MatchSelectorItem{m.From, m.To} {
+					if items == nil {
+						continue
+					}
+					for j := range *items {
+						item := &(*items)[j]
+						if item.MutatorRef != nil {
+							strip(*item.MutatorRef)
+						}
+						if item.MutatedRef != nil {
+							strip(*item.MutatedRef)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	got := identifiedTriples(t, identifyBindingRelationships(relDef, design), design)
+	want := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		want = append(want, fmt.Sprintf("role-%d->rb(role-%d)->sa-%d", i, i, i))
+	}
+	sort.Strings(want)
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("identified relationships mismatch\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestIsValidBindingUnprefixedConfigurationMatch(t *testing.T) {
+	role := newTestComponent("role", "Role")
+	role.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"labels": map[string]interface{}{"app": "web"}},
+	}
+	sa := newTestComponent("sa", "ServiceAccount")
+	sa.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"labels": map[string]interface{}{"app": "web"}},
+	}
+	design := &pattern.PatternFile{Components: []*component.ComponentDefinition{role, sa}}
+
+	mutatorPath := relationship.MutatorRef{{"metadata", "labels"}}
+	mutatedPath := relationship.MutatedRef{{"metadata", "labels"}}
+	sel := relationship.SelectorItem{
+		Kind: strPtr("Role"),
+		Match: &relationship.MatchSelector{
+			From: &[]relationship.MatchSelectorItem{{Kind: "self", MutatorRef: &mutatorPath}},
+			To:   &[]relationship.MatchSelectorItem{{Kind: "ServiceAccount", MutatedRef: &mutatedPath}},
+		},
+	}
+
+	if !isValidBindingTyped(role, sa, sel, design) {
+		t.Fatal("expected matching unprefixed configuration labels to form a valid binding")
+	}
+	sa.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"labels": map[string]interface{}{"app": "api"}},
+	}
+	if isValidBindingTyped(role, sa, sel, design) {
+		t.Fatal("mismatching unprefixed configuration labels must not form a valid binding")
+	}
+}
+
 // TestIdentifyBindingRelationshipsWildcardPerComponentArrayLength makes sure
 // a shared conversion is keyed by component: RoleBindings whose subjects
 // arrays have different lengths must each resolve "_" to their own last index.
