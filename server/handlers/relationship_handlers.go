@@ -24,6 +24,7 @@ func (h *Handler) GetMeshmodelRelationshipByName(rw http.ResponseWriter, r *http
 		greedy = true
 	}
 
+	order, sort = sanitizeRegistryOrder(order, sort, relationshipOrderColumns)
 	entities, count, _, err := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{
 		Version:   r.URL.Query().Get("version"),
 		Kind:      name,
@@ -70,6 +71,7 @@ func (h *Handler) GetAllMeshmodelRelationships(rw http.ResponseWriter, r *http.R
 	page, offset, limit, _, order, sort, _ := getPaginationParams(r)
 	typ := mux.Vars(r)["model"]
 
+	order, sort = sanitizeRegistryOrder(order, sort, relationshipOrderColumns)
 	entities, count, _, err := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{
 		Id:               r.URL.Query().Get("id"),
 		Version:          r.URL.Query().Get("version"),
