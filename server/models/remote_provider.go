@@ -1146,6 +1146,9 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 	// Nothing to merge or persist in that case.
 	if up.Preferences != nil {
 		prefLocal, err := l.ReadFromPersister(up.ID.String())
+		// Skip merging on non-unmarshal read errors so a nil prefLocal does
+		// not overwrite newer local preferences. Still let ErrUnmarshalCode
+		// through so a corrupt local row can be replaced by the remote copy.
 		if err != nil && meshkiterrors.GetCode(err) != ErrUnmarshalCode {
 			l.Log.Warn(err)
 		} else if merged, ok := mergeRemoteUserPreferences(prefLocal, up.Preferences); ok {
