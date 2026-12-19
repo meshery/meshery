@@ -949,7 +949,7 @@ func TestUninstallForceKeepsOtherRelease(t *testing.T) {
 	})
 	forceDelete, utils.KeepNamespace = true, true
 	apiExtensionsClient = func(*rest.Config) (apiextension.Interface, error) {
-		return apiextensionfake.NewSimpleClientset(), nil
+		return apiextensionfake.NewClientset(), nil
 	}
 
 	ns := utils.MesheryNamespace
