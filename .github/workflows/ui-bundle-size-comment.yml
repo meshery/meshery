@@ -64,6 +64,19 @@ jobs:
               core.info(`No open pull request has head ${run.head_sha}; the run is stale or the PR closed.`);
               return;
             }
+            // Runs for the same commit (for example, after reopening the pull request)
+            // can finish out of order, so let only the newest one write the comment.
+            const { data: sameCommit } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: run.workflow_id, head_sha: run.head_sha, event: 'pull_request', per_page: 50,
+            });
+            const newer = sameCommit.workflow_runs.find(
+              (r) => r.run_number > run.run_number && r.head_branch === run.head_branch
+                && r.head_repository?.full_name === run.head_repository.full_name,
+            );
+            if (newer) {
+              core.info(`Run ${run.id} is superseded by newer run ${newer.id} for ${run.head_sha}; skipping.`);
+              return;
+            }
             const { data } = await github.rest.actions.listWorkflowRunArtifacts({
               owner, repo, run_id: run.id, name: 'ui-bundle-report',
             });
