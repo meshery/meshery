@@ -22,6 +22,7 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
@@ -372,7 +373,9 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		h.persistAndPublish(provider, token, userID, event)
 
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		// Write _err, which names the failed save, but take the status and
+		// the Retry-After from the provider's own err, which carries them.
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(_err, err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -809,7 +812,9 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		h.persistAndPublish(provider, token, userID, event)
 
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		// Write _err, which names the failed save, but take the status and
+		// the Retry-After from the provider's own err, which carries them.
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(_err, err), providerStatusOrInternal(err))
 		return
 	}
 
