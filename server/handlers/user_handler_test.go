@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
@@ -495,5 +496,163 @@ func TestUserPrefsHandlerReturns503WhenRemoteSyncIsNotQueued(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "remote synchronization was not queued") {
 		t.Errorf("response does not explain that remote synchronization was not queued: %s", rec.Body.String())
+	}
+}
+
+type readBackSpyProvider struct {
+	*models.DefaultLocalProvider
+	readErr   error
+	returnNil bool
+}
+
+func (p *readBackSpyProvider) ReadFromPersister(userID string) (*models.Preference, error) {
+	if p.readErr != nil {
+		return nil, p.readErr
+	}
+	if p.returnNil {
+		return nil, nil
+	}
+	return p.DefaultLocalProvider.ReadFromPersister(userID)
+}
+
+func TestUserPrefsHandlerReturnsPersistedUpdatedAtWithoutMutatingInput(t *testing.T) {
+	staleTime := time.Date(2025, time.January, 15, 10, 30, 0, 0, time.UTC)
+
+	tests := []struct {
+		name              string
+		initialUpdatedAt  time.Time
+		expectedUpdatedAt time.Time
+	}{
+		{
+			name:              "zero initial updatedAt",
+			initialUpdatedAt:  time.Time{},
+			expectedUpdatedAt: time.Time{},
+		},
+		{
+			name:              "stale initial updatedAt",
+			initialUpdatedAt:  staleTime,
+			expectedUpdatedAt: staleTime,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			persister, err := models.NewMapPreferencePersister()
+			if err != nil {
+				t.Fatalf("NewMapPreferencePersister() error = %v", err)
+			}
+			provider := &models.DefaultLocalProvider{MapPreferencePersister: persister}
+			user := &models.User{ID: uuid.Must(uuid.NewV4())}
+			submitted := &models.Preference{
+				AnonymousUsageStats:  true,
+				AnonymousPerfResults: true,
+				UpdatedAt:            tc.initialUpdatedAt,
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(`{"anonymousUsageStats":false}`))
+			rec := httptest.NewRecorder()
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+
+			startedAt := time.Now()
+			h.UserPrefsHandler(rec, req, submitted, user, provider)
+			finishedAt := time.Now()
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+			}
+
+			var respPref models.Preference
+			if err := json.NewDecoder(rec.Body).Decode(&respPref); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+
+			if respPref.AnonymousUsageStats {
+				t.Error("expected response anonymousUsageStats to be false")
+			}
+			if respPref.UpdatedAt.IsZero() {
+				t.Fatal("expected response updatedAt to be set")
+			}
+			if respPref.UpdatedAt.Before(startedAt) || respPref.UpdatedAt.After(finishedAt) {
+				t.Errorf("response updatedAt = %v, want between %v and %v", respPref.UpdatedAt, startedAt, finishedAt)
+			}
+
+			persisted, err := persister.ReadFromPersister(user.ID.String())
+			if err != nil {
+				t.Fatalf("ReadFromPersister() error = %v", err)
+			}
+			if !respPref.UpdatedAt.Equal(persisted.UpdatedAt) {
+				t.Errorf("response updatedAt = %v, want persisted %v", respPref.UpdatedAt, persisted.UpdatedAt)
+			}
+			if !submitted.UpdatedAt.Equal(tc.expectedUpdatedAt) {
+				t.Errorf("submitted UpdatedAt mutated to %v, want %v", submitted.UpdatedAt, tc.expectedUpdatedAt)
+			}
+		})
+	}
+}
+
+func TestUserPrefsHandlerReadBackFailureReturns500(t *testing.T) {
+	staleTime := time.Date(2025, time.January, 15, 10, 30, 0, 0, time.UTC)
+
+	tests := []struct {
+		name      string
+		readErr   error
+		returnNil bool
+		handler   func(t *testing.T) *Handler
+	}{
+		{
+			name:    "read error",
+			readErr: fmt.Errorf("persister unavailable"),
+			handler: func(t *testing.T) *Handler {
+				return newTestHandler(t, map[string]models.Provider{}, "")
+			},
+		},
+		{
+			name:      "nil preference",
+			returnNil: true,
+			handler: func(t *testing.T) *Handler {
+				return newTestHandler(t, map[string]models.Provider{}, "")
+			},
+		},
+		{
+			name:    "read error with nil logger",
+			readErr: fmt.Errorf("persister unavailable"),
+			handler: func(_ *testing.T) *Handler {
+				return &Handler{}
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			persister, err := models.NewMapPreferencePersister()
+			if err != nil {
+				t.Fatalf("NewMapPreferencePersister() error = %v", err)
+			}
+			provider := &readBackSpyProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{MapPreferencePersister: persister},
+				readErr:              tc.readErr,
+				returnNil:            tc.returnNil,
+			}
+			user := &models.User{ID: uuid.Must(uuid.NewV4())}
+			submitted := &models.Preference{
+				AnonymousUsageStats: true,
+				UpdatedAt:           staleTime,
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(`{"anonymousUsageStats":false}`))
+			rec := httptest.NewRecorder()
+
+			tc.handler(t).UserPrefsHandler(rec, req, submitted, user, provider)
+
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500; body: %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), ErrSavingUserPreferenceCode) {
+				t.Errorf("body = %q, want code %s", rec.Body.String(), ErrSavingUserPreferenceCode)
+			}
+			if strings.Contains(rec.Body.String(), staleTime.Format(time.RFC3339)) {
+				t.Errorf("body leaked stale updatedAt: %s", rec.Body.String())
+			}
+		})
 	}
 }

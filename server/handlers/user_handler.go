@@ -245,8 +245,21 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		return
 	}
 
+	persistedPref, err := provider.ReadFromPersister(user.ID.String())
+	if err != nil || persistedPref == nil {
+		readErr := fmt.Errorf("unable to read saved user preferences: persister returned nil")
+		if err != nil {
+			readErr = fmt.Errorf("unable to read saved user preferences: %w", err)
+		}
+		if h != nil && h.log != nil {
+			h.log.Error(ErrSavingUserPreference(readErr))
+		}
+		writeMeshkitError(w, ErrSavingUserPreference(readErr), http.StatusInternalServerError)
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(prefObj); err != nil {
+	if err := json.NewEncoder(w).Encode(persistedPref); err != nil {
 		obj := "user preferences"
 		if h != nil && h.log != nil {
 			h.log.Error(models.ErrEncoding(err, obj))
