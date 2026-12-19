@@ -27,10 +27,11 @@ var ErrResponseTooLarge = telemetry.ErrResponseTooLarge
 // scoped to a single Grafana instance + credential and is safe for concurrent
 // use.
 type Client struct {
-	baseURL    string
-	authHeader string
-	httpClient *http.Client
-	log        logger.Handler
+	baseURL      string
+	authHeader   string
+	httpClient   *http.Client
+	log          logger.Handler
+	requestSlots chan struct{}
 }
 
 // New builds a Client for the given Grafana base URL and secret.
@@ -129,6 +130,14 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 		req.Header.Set("Authorization", c.authHeader)
 	}
 
+	if c.requestSlots != nil {
+		select {
+		case c.requestSlots <- struct{}{}:
+			defer func() { <-c.requestSlots }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("grafana: request to %s failed: %w", path, err)
@@ -309,31 +318,26 @@ func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, q
 		return results
 	}
 
+	batchClient := *c
+	batchClient.requestSlots = make(chan struct{}, batchConcurrency)
+
 	// Only a plain 404 needs name resolution. Share the first lookup across this batch.
 	listSources := sync.OnceValues(func() ([]Datasource, error) {
-		return c.ListDatasources(ctx)
+		return batchClient.ListDatasources(ctx)
 	})
 
-	sem := make(chan struct{}, batchConcurrency)
 	var wg sync.WaitGroup
 	for i, q := range queries {
 		wg.Add(1)
 		go func(i int, q BatchQuery) {
 			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				results[i] = BatchResult{ID: q.ID, Err: ctx.Err()}
-				return
-			}
-			defer func() { <-sem }()
 			params := url.Values{
 				"query": {q.Query},
 				"start": {start},
 				"end":   {end},
 				"step":  {step},
 			}
-			body, err := c.queryRangeWith(ctx, q.DS, params, listSources)
+			body, err := batchClient.queryRangeWith(ctx, q.DS, params, listSources)
 			if err == nil && !telemetry.IsJSONObject(body) {
 				body = nil
 				err = fmt.Errorf("grafana: invalid JSON object response from datasource query")

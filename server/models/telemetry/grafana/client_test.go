@@ -11,7 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestQueryRangeResponseSizeLimit(t *testing.T) {
@@ -556,6 +558,81 @@ func TestQueryRangeBatchValidUIDSkipsDiscovery(t *testing.T) {
 	results := New(srv.URL, "", nil).QueryRangeBatch(context.Background(), "1", "2", "1", []BatchQuery{{ID: "A", DS: "prom-main", Query: "up"}})
 	if len(results) != 1 || results[0].Err != nil || string(results[0].Body) != data {
 		t.Fatalf("unexpected results: %+v", results)
+	}
+}
+
+func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var attempts atomic.Int32
+	var discoveryCalls atomic.Int32
+	directUID := make(chan string, 1)
+	discoveryStarted := make(chan struct{})
+	releaseDiscovery := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/datasources" {
+			if discoveryCalls.Add(1) > 1 {
+				t.Error("batch requested discovery more than once")
+			} else {
+				close(discoveryStarted)
+			}
+			select {
+			case <-releaseDiscovery:
+				_, _ = w.Write([]byte(`[]`))
+			case <-r.Context().Done():
+			}
+			return
+		}
+		if attempts.Add(1) <= batchConcurrency {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case <-discoveryStarted:
+		case <-r.Context().Done():
+			return
+		}
+		directUID <- strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/datasources/proxy/uid/"), "/api/v1/query_range")
+		_, _ = w.Write([]byte(`{"status":"success"}`))
+	}))
+	defer srv.Close()
+
+	queries := make([]BatchQuery, batchConcurrency+1)
+	for i := range queries {
+		ref := "ds-" + strconv.Itoa(i)
+		queries[i] = BatchQuery{ID: ref, DS: ref, Query: "up"}
+	}
+	done := make(chan []BatchResult, 1)
+	go func() {
+		done <- New(srv.URL, "", nil).QueryRangeBatch(ctx, "1", "2", "1", queries)
+	}()
+
+	var uid string
+	select {
+	case uid = <-directUID:
+	case <-ctx.Done():
+		t.Fatal("the direct UID did not reach the proxy while discovery was blocked")
+	}
+	close(releaseDiscovery)
+	results := <-done
+	if len(results) != len(queries) {
+		t.Fatalf("got %d results for %d queries", len(results), len(queries))
+	}
+	for i, result := range results {
+		if result.ID != queries[i].ID {
+			t.Fatalf("result %d has ID %q, want %q", i, result.ID, queries[i].ID)
+		}
+		if result.ID == uid {
+			if result.Err != nil || string(result.Body) != `{"status":"success"}` {
+				t.Errorf("direct UID %s: %+v", uid, result)
+			}
+		} else {
+			var missing *DatasourceNotFoundError
+			if !errors.As(result.Err, &missing) || missing.Ref != result.ID {
+				t.Errorf("unresolved reference %s: %v", result.ID, result.Err)
+			}
+		}
 	}
 }
 
