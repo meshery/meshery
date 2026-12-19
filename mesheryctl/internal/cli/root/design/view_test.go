@@ -1,6 +1,7 @@
 package design
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,7 +16,36 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/pkg/errors"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 )
+
+func TestViewDesignByNameReturnsDesignFile(t *testing.T) {
+	ctx := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+	oldToken, oldFlags := utils.TokenFlag, designViewFlagsProvided
+	t.Cleanup(func() { utils.TokenFlag, designViewFlagsProvided = oldToken, oldFlags })
+	utils.TokenFlag = utils.GetToken(t)
+	designViewFlagsProvided = designViewFlags{OutputFormat: "json"}
+
+	content := string(sampleDesign(t))
+	design := map[string]string{"name": "SampleApp", "patternFile": content, "id": "3817ec9a-1d83-4f6f-9154-0fd4408ba9f0"}
+	page := map[string]any{"patterns": []any{design}, "totalCount": 1}
+	base := ctx.BaseURL + "/api/pattern?populate=pattern_file&"
+	for _, query := range []string{"pagesize=10000", "search=SampleApp"} {
+		httpmock.RegisterResponder("GET", base+query, httpmock.NewJsonResponderOrPanic(http.StatusOK, page))
+	}
+
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	require.NoError(t, viewCmd.RunE(cmd, []string{"SampleApp"}))
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(out.Bytes(), &got))
+	require.Equal(t, "SampleApp", got["name"])
+	require.Equal(t, content, got["patternFile"])
+}
 
 func TestDesignView(t *testing.T) {
 	// create a test helper

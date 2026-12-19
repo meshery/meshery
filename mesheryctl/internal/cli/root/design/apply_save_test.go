@@ -2,6 +2,7 @@ package design
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -16,8 +17,9 @@ import (
 )
 
 const (
-	githubBlobURL = "https://github.com/meshery/meshery/blob/master/designs/sample.yaml"
-	githubRawURL  = "https://raw.githubusercontent.com/meshery/meshery/master/designs/sample.yaml"
+	githubBlobURL   = "https://github.com/meshery/meshery/blob/master/designs/sample.yaml"
+	githubRawURL    = "https://raw.githubusercontent.com/meshery/meshery/master/designs/sample.yaml"
+	remoteDesignURL = "https://example.com/designs/sample.yaml"
 )
 
 // designRequests records the requests a design command sends to the server.
@@ -70,6 +72,7 @@ func mockDesignServer(t *testing.T, baseURL string, content []byte) *designReque
 	httpmock.RegisterResponder("POST", baseURL+"/api/pattern/deploy", record("deploy", http.StatusOK, `{}`))
 	httpmock.RegisterResponder("DELETE", baseURL+"/api/pattern/deploy", record("undeploy", http.StatusOK, `{}`))
 	httpmock.RegisterResponder("GET", githubRawURL, record("github", http.StatusOK, string(content)))
+	httpmock.RegisterResponder("GET", remoteDesignURL, record("download", http.StatusOK, string(content)))
 	return requests
 }
 
@@ -91,6 +94,7 @@ func TestApplyRunsAgainstTheServer(t *testing.T) {
 		{name: "local file with --skip-save is only deployed", file: localFile, skipSave: true, calls: []string{"deploy"}},
 		{name: "github url is downloaded, saved then deployed", file: githubBlobURL, calls: []string{"github", "import", "deploy"}, savedName: "sample.yaml"},
 		{name: "github url with --skip-save is downloaded and deployed", file: githubBlobURL, skipSave: true, calls: []string{"github", "deploy"}},
+		{name: "remote url is downloaded, saved then deployed", file: remoteDesignURL, calls: []string{"download", "import", "deploy"}, savedName: "sample.yaml"},
 	}
 
 	for _, tt := range tests {
@@ -121,6 +125,53 @@ func TestApplyRunsAgainstTheServer(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRemoteDesignDownloadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{
+		{"apply", http.StatusNotFound},
+		{"delete", http.StatusNotFound},
+		{"delete", http.StatusBadGateway},
+	} {
+		t.Run(tc.name+"/"+http.StatusText(tc.status), func(t *testing.T) {
+			ctx := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			utils.SetupMeshkitLoggerTesting(t, false)
+			oldFile, oldToken := file, utils.TokenFlag
+			t.Cleanup(func() { file, utils.TokenFlag = oldFile, oldToken })
+			file, utils.TokenFlag = remoteDesignURL, utils.GetToken(t)
+			requests := mockDesignServer(t, ctx.BaseURL, sampleDesign(t))
+			httpmock.RegisterResponder("GET", remoteDesignURL, httpmock.NewStringResponder(tc.status, "download failed"))
+
+			cmd := deleteCmd
+			if tc.name == "apply" {
+				cmd = applyCmd
+			}
+			err := cmd.RunE(cmd, nil)
+			require.Error(t, err)
+			utils.AssertMeshkitErrorsEqual(t, err, utils.ErrResponseStatus(tc.status))
+			assert.Empty(t, requests.calls, "a failed download must not change the design on the server")
+		})
+	}
+}
+
+func TestImportMissingRemoteDesign(t *testing.T) {
+	ctx := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+	oldToken := utils.TokenFlag
+	t.Cleanup(func() { utils.TokenFlag = oldToken })
+	utils.TokenFlag = utils.GetToken(t)
+	endpoint := ctx.BaseURL + "/api/pattern/import"
+	httpmock.RegisterResponder("POST", endpoint, httpmock.NewStringResponder(http.StatusNotFound, "remote design not found"))
+
+	imported, err := importPattern("", remoteDesignURL, endpoint)
+	require.Error(t, err)
+	assert.Nil(t, imported)
+	utils.AssertMeshkitErrorsEqual(t, err, utils.ErrRequestResponse(utils.ErrNotFound(errors.New("remote design not found"))))
 }
 
 // TestDeleteWithGithubURLUndeploysTheDownloadedDesign verifies that a design
