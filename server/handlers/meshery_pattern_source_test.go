@@ -196,11 +196,17 @@ func TestGetMesheryPatternSourceHandler_Success_OriginalDesign(t *testing.T) {
 	archive := legacyOCIExport(t)
 	tests := []struct {
 		name        string
+		sourceType  string
 		content     []byte
 		contentType string
 	}{
-		{"OCI archive", archive, "application/x-tar"},
-		{"text design", []byte(legacyDesignJSON), "application/x-yaml"},
+		{"OCI archive", "meshery-design", archive, "application/x-tar"},
+		{"Design archive", string(models.Design), archive, "application/x-tar"},
+		{"text design", "meshery-design", []byte(legacyDesignJSON), "application/x-yaml"},
+		{"Kubernetes Manifest archive", string(models.K8sManifest), archive, "application/x-yaml"},
+		{"Docker Compose archive", string(models.DockerCompose), archive, "application/x-yaml"},
+		{"other source archive", "other", archive, "application/x-yaml"},
+		{"Helm Chart text", string(models.HelmChart), []byte(legacyDesignJSON), "application/x-tar"},
 	}
 
 	for _, tc := range tests {
@@ -210,8 +216,8 @@ func TestGetMesheryPatternSourceHandler_Success_OriginalDesign(t *testing.T) {
 			authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
 			provider := newMockPatternSourceProvider("test-token", tc.content, nil)
 
-			req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/pattern/download/%s/meshery-design", patID.String()), nil)
-			req = mux.SetURLVars(req, map[string]string{"id": patID.String(), "sourcetype": "meshery-design"})
+			req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/pattern/download/%s/source", patID.String()), nil)
+			req = mux.SetURLVars(req, map[string]string{"id": patID.String(), "sourcetype": tc.sourceType})
 			rec := httptest.NewRecorder()
 
 			h.GetMesheryPatternSourceHandler(rec, req, nil, authUser, provider)

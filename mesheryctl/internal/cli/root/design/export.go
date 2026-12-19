@@ -235,7 +235,7 @@ func generateFilename(patternName, design, designType, sourceType, contentType s
 	case "original":
 		if models.DesignType(sourceType) == models.HelmChart {
 			filename += ".tar.gz"
-		} else if mediaType == "application/x-tar" {
+		} else if (models.DesignType(sourceType) == models.Design || sourceType == "meshery-design") && mediaType == "application/x-tar" {
 			filename += ".tar"
 		} else {
 			filename += ".yaml"

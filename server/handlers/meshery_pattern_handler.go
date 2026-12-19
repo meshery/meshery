@@ -2354,13 +2354,13 @@ func (h *Handler) GetMesheryPatternSourceHandler(
 	switch models.DesignType(sourcetype) {
 	case models.HelmChart, "helmchart", "helm-chart":
 		mimeType = "application/x-tar"
-	default:
+	case models.Design, "meshery-design":
 		mimeType = "application/x-yaml"
-		// Original Meshery designs may be text documents or tar archives.
-		// Check the first tar header without modifying the original bytes.
 		if _, err := tar.NewReader(bytes.NewReader(resp)).Next(); err == nil {
 			mimeType = "application/x-tar"
 		}
+	default:
+		mimeType = "application/x-yaml"
 	}
 
 	reader := bytes.NewReader(resp)
