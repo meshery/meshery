@@ -1038,3 +1038,87 @@ func TestProcessConnectionRegistration_KubernetesKind_PersistUpdateErrorReturns5
 		t.Fatal("state machine was registered despite failed persistence")
 	}
 }
+
+// Covers the nil-persister branch: GetGenericPersister returns nil, so the
+// handler cannot write connection_id at all. Must return 500 +
+// ErrUpdateConnection and not register the state machine. The three
+// persist tests landed in #26071 cover DB error / 0-rows race (same+
+// different id), but exercise the branch above this one where the
+// persister is present and the Update itself fails; this test exercises
+// the earlier guard directly.
+func TestProcessConnectionRegistration_KubernetesKind_PersistNilPersisterReturns500(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "test.db")})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.DBClose() })
+	if err := db.AutoMigrate(connections.Connection{}, events.Event{}, models.Credential{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	tracker := &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+	}
+	h := &Handler{
+		config:                                  &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+		log:                                     newTestLogger(t),
+		SystemID:                                &systemID,
+		ConnectionToStateMachineInstanceTracker: tracker,
+	}
+	// GenericPersister explicitly nil to trigger the no-persister branch.
+	// The other persisters stay populated so the connection-save and event
+	// paths that run before the persistence block still succeed, isolating
+	// this test to the branch under test.
+	base := &models.DefaultLocalProvider{
+		ConnectionPersister:        &models.ConnectionPersister{DB: &db},
+		EventsPersister:            &models.EventsPersister{DB: &db},
+		MesheryK8sContextPersister: &models.MesheryK8sContextPersister{DB: &db},
+		GenericPersister:           nil,
+	}
+	ctxID := "ctx-nilpersister-id"
+	provider := &stubK8sContextProvider{
+		DefaultLocalProvider: base,
+		stubContext:          models.K8sContext{ID: ctxID, Name: "k8s-nilpersister", ConnectionID: ""},
+	}
+
+	trackerID := core.Uuid(uuid.Must(uuid.NewV4()))
+	userUUID := uuid.Must(uuid.NewV4())
+	if _, err := base.ConnectionPersister.SaveConnection(&connections.Connection{
+		ID: trackerID, Name: "my-k8s", Kind: "kubernetes", Status: connections.DISCOVERED,
+	}); err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	body, err := json.Marshal(connectionv1beta3.ConnectionRegistrationEvent{
+		ID: &trackerID, Kind: "kubernetes", Name: "my-k8s",
+		Metadata:                   core.Map{"contextId": ctxID},
+		Status:                     connectionv1beta3.ConnectionRegistrationEventStatusRegister,
+		SkipCredentialVerification: true,
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	user := &models.User{ID: userUUID}
+	ctx := context.WithValue(context.Background(), models.UserCtxKey, user)
+	ctx = context.WithValue(ctx, models.SystemIDKey, h.SystemID)
+	req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", bytes.NewReader(body)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	h.ProcessConnectionRegistration(rec, req, nil, user, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d. body: %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	var resp map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal error response: %v", err)
+	}
+	if code, _ := resp["code"].(string); code != ErrUpdateConnectionCode {
+		t.Fatalf("expected error code %s (ErrUpdateConnection), got %s; body = %s", ErrUpdateConnectionCode, code, rec.Body.String())
+	}
+	// Machine must NOT have been registered - handler aborted before init.
+	if _, ok := tracker.Get(trackerID); ok {
+		t.Fatal("state machine was registered despite nil persister")
+	}
+}
