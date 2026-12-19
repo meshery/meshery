@@ -26,11 +26,14 @@ func (s *Selector) GetDefinition(name string, version string, modelName string, 
 		return componentv1beta2.ComponentDefinition{}, fmt.Errorf("apiVersion is required")
 	}
 
-	entities, _, _, _ := s.registry.GetEntities(&regv1beta1.ComponentFilter{
+	entities, _, _, err := s.registry.GetEntities(&regv1beta1.ComponentFilter{
 		Name:       name,
 		ModelName:  modelName,
 		APIVersion: apiVersion,
 	})
+	if err != nil {
+		return componentv1beta2.ComponentDefinition{}, fmt.Errorf("failed to look up component with name: %s, model: %s, apiVersion: %s: %w", name, modelName, apiVersion, err)
+	}
 
 	comp, found := FindCompDefinitionWithVersion(entities, version)
 	if !found || comp == nil {
