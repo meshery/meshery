@@ -19,13 +19,13 @@ vi.mock('@/rtk-query/telemetryPrometheus', () => ({
 vi.mock('../common/TimeSeriesChart', () => ({ default: () => null }));
 
 const sizeError = "Telemetry response exceeds Meshery's 16 MiB limit";
-const renderExplorer = () =>
+const renderExplorer = (onAdd = vi.fn()) =>
   render(
     <SistentThemeProvider initialMode="light">
       <MetricExplorer
         connectionID="prometheus-connection"
         timeWindow={{ start: 1, end: 2, step: 15 }}
-        onAdd={vi.fn()}
+        onAdd={onAdd}
       />
     </SistentThemeProvider>,
   );
@@ -76,6 +76,30 @@ describe('MetricExplorer response errors', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(sizeError);
     expect(screen.queryByText('Type to search metric names')).not.toBeInTheDocument();
   });
+});
+
+it.each([
+  ['queue-depth', '{__name__="queue-depth"}'],
+  ['offset', '{__name__="offset"}'],
+  ['温度."room"\\$__interval', '{__name__="温度.\\"room\\"\\\\\\u0024__interval"}'],
+])('previews and saves the exact metric selected from discovery: %s', async (name, selector) => {
+  const trigger = vi.fn(() => ({ unwrap: async () => ({ data: { result: [] } }) }));
+  previewHook.mockReturnValue([trigger, { isFetching: false }]);
+  metricsHook.mockReturnValue({ data: [name, 'another_metric'] });
+  const onAdd = vi.fn();
+  renderExplorer(onAdd);
+  fireEvent.click(screen.getByRole('button', { name }));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Preview' })));
+  expect(trigger).toHaveBeenCalledWith(expect.objectContaining({ query: selector }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
+  expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ title: name, expr: selector }));
+
+  fireEvent.change(screen.getByPlaceholderText('PromQL expression'), {
+    target: { value: 'sum(up)' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'another_metric' }));
+  expect(screen.getByPlaceholderText('PromQL expression')).toHaveValue('sum(up)');
+  expect(screen.getByLabelText('Panel title')).toHaveValue(name);
 });
 
 it('keeps PromQL captures and expands time macros in preview and saved panel requests', async () => {
