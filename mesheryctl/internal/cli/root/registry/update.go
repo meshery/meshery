@@ -39,6 +39,8 @@ var (
 	logDirPath               = filepath.Join(mutils.GetHome(), ".meshery", "logs", "registry")
 )
 
+var updateUsageMsg = "Usage: mesheryctl registry update [flags]\nRun 'mesheryctl registry update --help' to see detailed help message"
+
 // This command is used for retreving the information of components based on the sheet. It updates the components with the actual values of the fetched for sheet.
 // Look the utils.ComponentCSV to see the values fetched.
 var updateCmd = &cobra.Command{
@@ -46,6 +48,12 @@ var updateCmd = &cobra.Command{
 	Short: "Update the registry with latest data.",
 	Long: `Updates the component metadata (SVGs, shapes, styles and other) by referring from a Google Spreadsheet.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/update`,
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", updateUsageMsg))
+		}
+		return nil
+	},
 	Example: `
 // Update models from Meshery Integration Spreadsheet
 mesheryctl registry update --spreadsheet-id [id] --spreadsheet-cred "$CRED" -i [path to the directory containing models].
