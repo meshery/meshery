@@ -171,8 +171,10 @@ Four consequences worth knowing:
   matching entry here.
 - **The `@mui/icons-material` root is a curated subset.** It provides only the icons listed
   under that key, not the whole package. Any other icon imported from the package root is
-  `undefined` in the extension, with no resolver error. Add the icon to that entry, or import
-  it by path (`@mui/icons-material/<Name>`) with a matching per-icon key.
+  `undefined` in the extension, with no resolver error. Add the icon to that entry and to the
+  snapshot in `ui/__tests__/architecture/remote-icons-entry.test.ts`, which must match it
+  exactly, or import the icon by path (`@mui/icons-material/<Name>`) with a matching per-icon
+  key.
 - **CSS subpath imports need stub entries.** Bundles do side-effect-only imports such as
   `require('@xterm/xterm/css/xterm.css')`. The actual stylesheets are injected globally in
   `ui/pages/_app.tsx`, so the config maps those subpaths to `{}` — a key must exist or the
