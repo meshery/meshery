@@ -156,7 +156,10 @@ export function normalizeUnit(resourceType, quantity) {
         const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
         const k = 1000;
         const dm = 2;
-        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        const i = Math.min(
+          sizes.length - 1,
+          Math.max(0, Math.floor(Math.log(bytes) / Math.log(k))),
+        );
         console.debug('debug bytes:', bytes, i, sizes);
         normalizedQuantity = parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
       }
