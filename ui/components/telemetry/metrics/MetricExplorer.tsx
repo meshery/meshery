@@ -133,7 +133,7 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
 
   const handleAdd = () => {
     if (!canAdd) return;
-    onAdd({ title: title.trim(), expr: expr.trim(), type, unit: unit.trim() || undefined });
+    onAdd({ title, expr: expr.trim(), type, unit: unit.trim() || undefined });
   };
 
   return (

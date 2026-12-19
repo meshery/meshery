@@ -99,9 +99,7 @@ it.each([
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Preview' })));
   expect(trigger).toHaveBeenCalledWith(expect.objectContaining({ query: selector }));
   fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
-  expect(onAdd).toHaveBeenCalledWith(
-    expect.objectContaining({ title: name.trim(), expr: selector }),
-  );
+  expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ title: name, expr: selector }));
 
   fireEvent.change(screen.getByPlaceholderText('PromQL expression'), {
     target: { value: 'sum(up)' },
