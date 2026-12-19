@@ -565,12 +565,37 @@ func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	var active, peak atomic.Int32
+	saturated := make(chan struct{})
+	overLimit := make(chan struct{}, 1)
+	releaseProxy := make(chan struct{})
 	var attempts atomic.Int32
 	var discoveryCalls atomic.Int32
 	directUID := make(chan string, 1)
 	discoveryStarted := make(chan struct{})
 	releaseDiscovery := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := active.Add(1)
+		defer active.Add(-1)
+		for prev := peak.Load(); n > prev; prev = peak.Load() {
+			if peak.CompareAndSwap(prev, n) {
+				if n == batchConcurrency {
+					close(saturated)
+				}
+				if n > batchConcurrency {
+					select {
+					case overLimit <- struct{}{}:
+					default:
+					}
+				}
+				break
+			}
+		}
+		select {
+		case <-releaseProxy:
+		case <-r.Context().Done():
+			return
+		}
 		if r.URL.Path == "/api/datasources" {
 			if discoveryCalls.Add(1) > 1 {
 				t.Error("batch requested discovery more than once")
@@ -608,6 +633,17 @@ func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
 		done <- New(srv.URL, "", nil).QueryRangeBatch(ctx, "1", "2", "1", queries)
 	}()
 
+	// Hold the first wave open so an extra proxy call would exceed the limit.
+	select {
+	case <-saturated:
+	case <-ctx.Done():
+		t.Fatal("batch did not fill its request slots")
+	}
+	select {
+	case <-overLimit:
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(releaseProxy)
 	var uid string
 	select {
 	case uid = <-directUID:
@@ -616,6 +652,9 @@ func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
 	}
 	close(releaseDiscovery)
 	results := <-done
+	if got := peak.Load(); got > batchConcurrency {
+		t.Errorf("peak concurrent requests = %d, limit %d", got, batchConcurrency)
+	}
 	if len(results) != len(queries) {
 		t.Fatalf("got %d results for %d queries", len(results), len(queries))
 	}
@@ -654,9 +693,8 @@ func TestQueryRangeCanceledDuringDiscovery(t *testing.T) {
 			c := New(srv.URL, "", nil)
 			if mode == "single" {
 				_, err := c.QueryRange(ctx, "missing", nil)
-				var missing *DatasourceNotFoundError
-				if !errors.As(err, &missing) || missing.Ref != "missing" {
-					t.Fatalf("single query error = %v, want missing datasource", err)
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("single query error = %v, want cancellation", err)
 				}
 				return
 			}
