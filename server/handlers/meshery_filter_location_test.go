@@ -124,14 +124,17 @@ func TestFilterPOSTUnknownIDDefaultsToLocalLocation(t *testing.T) {
 		"an id the provider does not hold is a new filter and takes the local default")
 }
 
-// failingFilterLookupProvider makes the existence check fail the way a
-// transient provider error does, rather than reporting not-found.
-type failingFilterLookupProvider struct {
+// failingLocationLookupProvider makes the existence check fail the way a
+// transient provider error does, rather than reporting not-found. The name is
+// distinct from the config suite's failingFilterLookupProvider, which covers
+// the same shape for the config half and lives in
+// meshery_filter_preserve_config_test.go.
+type failingLocationLookupProvider struct {
 	models.Provider
 	err error
 }
 
-func (p failingFilterLookupProvider) GetMesheryFilter(_ *http.Request, _ string) ([]byte, error) {
+func (p failingLocationLookupProvider) GetMesheryFilter(_ *http.Request, _ string) ([]byte, error) {
 	return nil, p.err
 }
 
@@ -162,7 +165,7 @@ func TestFilterPOSTLookupFailureKeepsStoredLocation(t *testing.T) {
 	id := createdFilters[0].ID
 	require.NotNil(t, id)
 
-	broken := failingFilterLookupProvider{Provider: provider, err: errors.New("provider temporarily unavailable")}
+	broken := failingLocationLookupProvider{Provider: provider, err: errors.New("provider temporarily unavailable")}
 	updated := postFilter(t, h, broken, models.MesheryFilterRequestBody{
 		Save: true,
 		FilterData: &models.MesheryFilterPayload{
@@ -207,7 +210,7 @@ func TestFilterPOSTWithoutSaveDoesNotReadTheProvider(t *testing.T) {
 	id := createdFilters[0].ID
 	require.NotNil(t, id)
 
-	broken := failingFilterLookupProvider{Provider: provider, err: errors.New("provider temporarily unavailable")}
+	broken := failingLocationLookupProvider{Provider: provider, err: errors.New("provider temporarily unavailable")}
 	rec := postFilter(t, h, broken, models.MesheryFilterRequestBody{
 		Save: false,
 		FilterData: &models.MesheryFilterPayload{
