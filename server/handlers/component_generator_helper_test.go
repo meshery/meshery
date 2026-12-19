@@ -65,6 +65,7 @@ func TestValidateModelSourceURL(t *testing.T) {
 		wantErr    bool
 	}{
 		{"git github repo", "github", "git://github.com/cert-manager/cert-manager/master/deploy/crds", false},
+		{"git github repo trailing slash", "github", "git://github.com/cert-manager/cert-manager/master/deploy/crds/", false},
 		{"artifact hub search", "artifacthub", "https://artifacthub.io/packages/search?ts_query_web=meshery-operator", false},
 		{"artifact hub package", "Artifact Hub", "https://artifacthub.io/packages/helm/meshery/meshery-operator", false},
 		{"raw manifest", "github", "https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/main/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml", false},
@@ -101,7 +102,7 @@ func TestValidateModelSourceURL(t *testing.T) {
 }
 
 func TestValidateModelCSV(t *testing.T) {
-	header := "registrant,model,sourceURL,publishToRegistry\n"
+	header := "sheet preamble\nregistrant,model,sourceURL,publishToRegistry\n"
 	tests := []struct {
 		name     string
 		csv      string
@@ -116,9 +117,12 @@ func TestValidateModelCSV(t *testing.T) {
 		{"unpublished row not processed", header + "github,../../evil,http://169.254.169.254/x.yaml,false\n", "", false},
 		{"selected row processed despite unpublished", header + "github,../../evil,git://github.com/o/r/b/p,false\n", "../../evil", true},
 		{"unselected row not processed", header + "github,../../evil,git://github.com/o/r/b/p,true\ngithub,istio-base,git://github.com/istio/istio/master/manifests,true\n", "istio-base", false},
-		{"missing column", "registrant,model\ngithub,istio-base\n", "", true},
+		{"missing column", "sheet preamble\nregistrant,model\ngithub,istio-base\n", "", true},
 		{"unknown registrant", header + "gitlab,probe,git://github.com/o/r/b/p,true\n", "", true},
 		{"empty model", header + "github,,git://github.com/o/r/b/p,true\n", "", true},
+		{"duplicate sourceURL column", "sheet preamble\nregistrant,model,sourceURL,publishToRegistry,sourceURL\ngithub,probe,https://raw.githubusercontent.com/o/r/main/x.yaml,true,http://169.254.169.254/x.yaml\n", "", true},
+		{"duplicate publishToRegistry column", "sheet preamble\nregistrant,model,sourceURL,publishToRegistry,publishToRegistry\ngithub,../../evil,git://github.com/o/r/b/p,false,true\n", "", true},
+		{"duplicate model column case variant", "sheet preamble\nregistrant,model,sourceURL,publishToRegistry,MODEL\ngithub,probe,git://github.com/o/r/b/p,true,../../evil\n", "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

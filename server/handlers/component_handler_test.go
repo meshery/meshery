@@ -625,7 +625,7 @@ func TestRegisterMeshmodels_CSVValidation(t *testing.T) {
 	setRegistryLogger = func(bool) error { return nil }
 	t.Cleanup(func() { setRegistryLogger = orig })
 
-	header := "registrant,model,sourceURL,publishToRegistry\n"
+	header := "sheet preamble\nregistrant,model,sourceURL,publishToRegistry\n"
 	tests := []struct {
 		name    string
 		row     string

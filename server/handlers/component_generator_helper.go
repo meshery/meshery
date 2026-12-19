@@ -290,7 +290,7 @@ func validateModelSourceURL(registrant, rawURL string) error {
 				return fmt.Errorf("invalid GitHub source URL %q: query and fragment are not permitted", rawURL)
 			}
 			// git://github.com/<owner>/<repo>/<branch>/<path...>
-			segments := strings.Split(strings.TrimPrefix(parsed.Path, "/"), "/")
+			segments := strings.Split(strings.TrimSuffix(strings.TrimPrefix(parsed.Path, "/"), "/"), "/")
 			if len(segments) < 4 {
 				return fmt.Errorf("invalid GitHub source URL %q: must specify owner, repository, branch, and path", rawURL)
 			}
@@ -305,7 +305,7 @@ func validateModelSourceURL(registrant, rawURL string) error {
 				return err
 			}
 			if host != "github.com" && host != "raw.githubusercontent.com" {
-				return fmt.Errorf("invalid GitHub source URL %q: direct manifest URLs are limited to github.com and raw.githubusercontent.com; use URL import for other hosts", rawURL)
+				return fmt.Errorf("invalid GitHub source URL %q: direct manifest URLs are limited to github.com and raw.githubusercontent.com; rehost the manifest on GitHub or use a git:// source (URL import registers an already-built model file, it does not generate a model from a manifest)", rawURL)
 			}
 			return nil
 		default:
@@ -327,6 +327,13 @@ func validateModelSourceURL(registrant, rawURL string) error {
 func validateModelCSV(data []byte, selectedModel string) error {
 	reader := csv.NewReader(bytes.NewReader(data))
 	reader.FieldsPerRecord = -1
+	// MeshKit's CSV parser treats the second record as the header row: the
+	// first record of a sheet-exported model CSV is a preamble (counts and
+	// instructions). Mirror that exactly, so validation reads the same
+	// columns generation will.
+	if _, err := reader.Read(); err != nil {
+		return fmt.Errorf("invalid model CSV: %w", err)
+	}
 	header, err := reader.Read()
 	if err != nil {
 		return fmt.Errorf("invalid model CSV: %w", err)
@@ -334,6 +341,16 @@ func validateModelCSV(data []byte, selectedModel string) error {
 	columns := make(map[string]int, len(header))
 	for i, name := range header {
 		name = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(name, "\ufeff")))
+		// MeshKit's parser lets the last occurrence of a column win, so a
+		// duplicated validated column would reach generation unchecked.
+		// Reject duplicates of the validated columns; duplicate blank or
+		// unknown spreadsheet columns stay tolerated.
+		switch name {
+		case "model", "registrant", "sourceurl", "publishtoregistry":
+			if _, exists := columns[name]; exists {
+				return fmt.Errorf("invalid model CSV: duplicate %q column", name)
+			}
+		}
 		if _, exists := columns[name]; !exists {
 			columns[name] = i
 		}
@@ -350,7 +367,7 @@ func validateModelCSV(data []byte, selectedModel string) error {
 		return ""
 	}
 
-	for row := 2; ; row++ {
+	for row := 3; ; row++ {
 		record, err := reader.Read()
 		if err == io.EOF {
 			return nil
