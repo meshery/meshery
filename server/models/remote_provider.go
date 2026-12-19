@@ -427,12 +427,9 @@ func (l *RemoteProvider) fetchCapabilities(ctx context.Context, token string, ve
 		ProviderURL: l.RemoteProviderURL,
 	}
 
-	osName := strings.TrimSpace(viper.GetString("OS"))
-	playground := strings.TrimSpace(viper.GetString("PLAYGROUND"))
-
 	params := url.Values{}
-	params.Set("os", osName)
-	params.Set("playground", playground)
+	params.Set("os", viper.GetString("OS"))
+	params.Set("playground", viper.GetString("PLAYGROUND"))
 
 	var finalURL string
 	if versioned {

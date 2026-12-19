@@ -153,8 +153,8 @@ func TestGetMesheryPattern_SendsMetricsQueryParam(t *testing.T) {
 // rather than being split into separate parameters or truncated as URL fragments.
 func TestRemoteProvider_FetchCapabilities_EscapesQueryParams(t *testing.T) {
 	const (
-		testOS         = "linux&arm=64"
-		testPlayground = "preview#blue"
+		testOS         = " linux&arm=64 "
+		testPlayground = " preview#blue "
 		testVersion    = "v1.2.3"
 	)
 
