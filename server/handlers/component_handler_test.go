@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -565,4 +566,227 @@ func TestDeleteModel_Success(t *testing.T) {
 	var count int64
 	dbHandler.Model(&model.ModelDefinition{}).Where("id = ?", modelID).Count(&count)
 	assert.Equal(t, int64(0), count, "model record must be deleted from database")
+}
+
+// TestRegisterMeshmodels_UrlValidation verifies that the url upload type
+// rejects traversal model names and non-allowlisted source URLs with a 400
+// before any fetch or file write.
+func TestRegisterMeshmodels_UrlValidation(t *testing.T) {
+	tests := []struct {
+		name       string
+		model      string
+		registrant string
+		url        string
+	}{
+		{"traversal model name", "../../probe", "github", "git://github.com/o/r/b/p"},
+		{"nested model name", "a/b", "github", "git://github.com/o/r/b/p"},
+		{"dotdot model name", "..", "github", "git://github.com/o/r/b/p"},
+		{"empty model name", "", "github", "git://github.com/o/r/b/p"},
+		{"metadata source", "probe", "github", "http://169.254.169.254/latest/meta-data/x.yaml"},
+		{"localhost source", "probe", "github", "http://localhost:9081/x.yaml"},
+		{"arbitrary host source", "probe", "github", "https://example.com/x.yaml"},
+		{"git other host", "probe", "github", "git://169.254.169.254/o/r/b/p"},
+		{"artifact hub other host", "probe", "artifacthub", "https://example.com/packages/search?ts_query_web=probe"},
+		{"unknown registrant", "probe", "gitlab", "git://github.com/o/r/b/p"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			h, provider := newDeleteConnectionFixture(t)
+			body, err := json.Marshal(map[string]any{
+				"uploadType": "url",
+				"register":   true,
+				"importBody": map[string]any{
+					"url": tt.url,
+					"model": map[string]any{
+						"model":             tt.model,
+						"registrant":        tt.registrant,
+						"publishToRegistry": true,
+					},
+				},
+			})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/registry/register", bytes.NewReader(body))
+			rw := httptest.NewRecorder()
+			h.RegisterMeshmodels(rw, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+			assert.Equal(t, http.StatusBadRequest, rw.Code, "body: %s", rw.Body.String())
+			_, statErr := os.Stat(filepath.Join(home, "probe"))
+			assert.True(t, os.IsNotExist(statErr), "validation wrote outside the registry location")
+		})
+	}
+}
+
+// TestRegisterMeshmodels_CSVValidation verifies that the csv upload type
+// applies the same model-name and source-URL validation as the url upload
+// type, before generation.
+func TestRegisterMeshmodels_CSVValidation(t *testing.T) {
+	orig := setRegistryLogger
+	setRegistryLogger = func(bool) error { return nil }
+	t.Cleanup(func() { setRegistryLogger = orig })
+
+	header := "registrant,model,sourceURL,publishToRegistry\n"
+	tests := []struct {
+		name    string
+		row     string
+		want400 bool
+	}{
+		{"traversal model", "github,../../evil,git://github.com/o/r/b/p,true\n", true},
+		{"internal source", "github,probe,http://169.254.169.254/x.yaml,true\n", true},
+		{"legitimate row passes validation", "github,cert-manager,git://github.com/cert-manager/cert-manager/master/deploy/crds,true\n", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			h, provider := newDeleteConnectionFixture(t)
+			modelCSV := "data:text/csv;base64," + base64.StdEncoding.EncodeToString([]byte(header+tt.row))
+			body, err := json.Marshal(map[string]any{
+				"uploadType": "csv",
+				"register":   true,
+				"importBody": map[string]any{
+					"model_csv":        modelCSV,
+					"component_csv":    "",
+					"relationship_csv": "",
+					"model":            map[string]any{"model": ""},
+				},
+			})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/registry/register", bytes.NewReader(body))
+			rw := httptest.NewRecorder()
+			h.RegisterMeshmodels(rw, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+			if tt.want400 {
+				assert.Equal(t, http.StatusBadRequest, rw.Code, "body: %s", rw.Body.String())
+			} else {
+				// Validation passed; the request then fails on the empty
+				// component CSV, which is not a validation 400.
+				assert.NotEqual(t, http.StatusBadRequest, rw.Code, "body: %s", rw.Body.String())
+			}
+		})
+	}
+}
+
+// TestRegisterMeshmodels_FileNilModelFile verifies that a file upload with
+// no model_file does not panic and leaves no temp file behind.
+func TestRegisterMeshmodels_FileNilModelFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+	t.Setenv("HOME", t.TempDir())
+	h, provider := newDeleteConnectionFixture(t)
+	body := `{"uploadType":"file","register":false,"importBody":{"file_name":"../../evil.tar","model_file":null}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/registry/register", strings.NewReader(body))
+	rw := httptest.NewRecorder()
+	h.RegisterMeshmodels(rw, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+	assert.Equal(t, http.StatusOK, rw.Code, "body: %s", rw.Body.String())
+	entries, err := os.ReadDir(tmpDir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "temp file was not cleaned up")
+}
+
+// TestRegisterMeshmodelComponents_NameKindTraversal verifies that
+// registration rejects a hostile model name or component kind, not just a
+// hostile version.
+func TestRegisterMeshmodelComponents_NameKindTraversal(t *testing.T) {
+	tests := []struct {
+		name      string
+		modelName string
+		kind      string
+	}{
+		{"model name traverses", "../../../escaped", "Pod"},
+		{"model name nested", "a/b", "Pod"},
+		{"model name empty", "", "Pod"},
+		{"kind traverses", "traversal-model", "../../../escaped"},
+		{"kind nested", "traversal-model", "a/b"},
+		{"kind empty", "traversal-model", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rm, _ := newTestRegistryDB(t)
+			log, err := logger.New("component_handler_test", logger.Options{})
+			require.NoError(t, err)
+			h := &Handler{registryManager: rm, log: log}
+			comp := compv1beta3.ComponentDefinition{
+				Component: compv1beta3.Component{Kind: tt.kind},
+				Model: &modelv1beta2.ModelDefinition{
+					Name:    tt.modelName,
+					Version: "v1",
+					Model:   modelv1beta2.Model{Version: "v1"},
+				},
+			}
+			entityBytes, err := json.Marshal(comp)
+			require.NoError(t, err)
+			payload := registry.MeshModelRegistrantData{
+				Connection: connv1beta3.Connection{},
+				EntityType: entity.ComponentDefinition,
+				Entity:     entityBytes,
+			}
+			body, err := json.Marshal(payload)
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/registry/components", bytes.NewReader(body))
+			rw := httptest.NewRecorder()
+			h.RegisterMeshmodelComponents(rw, req)
+			assert.Equal(t, http.StatusBadRequest, rw.Result().StatusCode)
+		})
+	}
+}
+
+func TestExportModel_OutputFormatValidation(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestExportModel(t, rm, "format-model")
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+	req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?name=format-model&outputFormat="+url.QueryEscape("../../evil"), nil)
+	rw := httptest.NewRecorder()
+	h.ExportModel(rw, req)
+	assert.Equal(t, http.StatusBadRequest, rw.Result().StatusCode)
+}
+
+// TestExportModel_ComponentKindTraversal verifies that a component kind
+// planted at registration time cannot make export write outside the
+// per-request temp directory.
+func TestExportModel_ComponentKindTraversal(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	modelName := "kind-model"
+	seedTestExportModel(t, rm, modelName)
+
+	conn := connection.Connection{
+		Name:    "test-registrant",
+		Kind:    modelName,
+		Type:    "platform",
+		SubType: "orchestration",
+		Status:  connection.ConnectionStatusConnected,
+	}
+	enabled := compv1beta3.Enabled
+	comp := compv1beta3.ComponentDefinition{
+		DisplayName:   "Hostile",
+		SchemaVersion: "core.meshery.io/v1beta1",
+		Status:        &enabled,
+		Component: compv1beta3.Component{
+			Kind:    "../../../escaped-kind",
+			Version: "v1",
+			Schema:  `{"properties":{}}`,
+		},
+		Model: &modelv1beta2.ModelDefinition{
+			Name:          modelName,
+			DisplayName:   "Test Model",
+			SchemaVersion: "models.meshery.io/v1beta1",
+			Version:       "v1.0.0",
+			Model:         modelv1beta2.Model{Version: "v1.0.0"},
+			Category:      category.CategoryDefinition{Name: "Orchestration"},
+			Status:        modelv1beta2.Enabled,
+		},
+	}
+	id, err := comp.GenerateID()
+	require.NoError(t, err)
+	comp.ID = id
+	_, _, err = rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), &comp)
+	require.NoError(t, err, "registering hostile-kind component")
+
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+	req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?name="+modelName+"&fileType=tar", nil)
+	rw := httptest.NewRecorder()
+	h.ExportModel(rw, req)
+	assert.Equal(t, http.StatusBadRequest, rw.Result().StatusCode, "body: %s", rw.Body.String())
 }

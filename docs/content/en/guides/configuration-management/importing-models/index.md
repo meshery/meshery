@@ -41,7 +41,7 @@ A URL must point at the file itself, not at a web page that shows it.
 2. On the **Models** tab, click **Import Model**.
 3. Choose how to provide the model:
     - **File Import**: pick a model file from your computer.
-    - **URL Import**: enter a direct URL to a model file.
+    - **URL Import**: enter a direct URL to a model file. URL import rejects private and internal addresses.
     - **CSV Import**: step through uploading the model, component, and relationship CSV files. Each step offers a template to download.
 4. Click **Import**. The model appears in the **Models** list.
 

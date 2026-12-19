@@ -1,14 +1,19 @@
 package handlers
 
 import (
+	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
+	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/schemas/models/core"
 
@@ -232,11 +237,166 @@ func ModelNames(response *models.RegistryAPIResponse) string {
 	return builder.String()
 }
 
+// normalizeRegistrant mirrors MeshKit's registrant normalization (spaces
+// removed, lowercased) so validation sees the same value generation will.
+func normalizeRegistrant(registrant string) string {
+	return strings.ToLower(strings.ReplaceAll(registrant, " ", ""))
+}
+
+// validateModelSourceURL checks a user-supplied model source URL against the
+// forms Meshery documents and the UI sends, before the URL reaches MeshKit's
+// generator. MeshKit fetches http(s) sources with a plain http.Get (no
+// redirect, DNS, timeout, or size controls), so ValidateSafeURL alone would
+// still leave redirect-to-private and DNS-rebinding paths open; direct
+// manifest URLs are therefore limited to GitHub hosts, and arbitrary
+// manifest URLs belong in the URL-import flow, which fetches through the
+// safe HTTP client. The git:// and Artifact Hub forms are pinned to their
+// documented hosts so the contract stays explicit if MeshKit starts
+// honoring parts of the URL it currently ignores.
+func validateModelSourceURL(registrant, rawURL string) error {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return fmt.Errorf("source URL cannot be empty")
+	}
+	if strings.ContainsAny(rawURL, " \t\r\n\\") {
+		return fmt.Errorf("invalid source URL %q", rawURL)
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid source URL %q: %w", rawURL, err)
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("invalid source URL %q: userinfo is not permitted", rawURL)
+	}
+	if parsed.Port() != "" {
+		return fmt.Errorf("invalid source URL %q: an explicit port is not permitted", rawURL)
+	}
+	host := strings.ToLower(parsed.Hostname())
+	scheme := strings.ToLower(parsed.Scheme)
+
+	switch normalizeRegistrant(registrant) {
+	case "artifacthub":
+		if scheme != "https" || host != "artifacthub.io" {
+			return fmt.Errorf("invalid Artifact Hub source URL %q: must be an https://artifacthub.io URL", rawURL)
+		}
+		return nil
+	case "github":
+		switch scheme {
+		case "git":
+			if host != "github.com" {
+				return fmt.Errorf("invalid GitHub source URL %q: git:// URLs must use github.com", rawURL)
+			}
+			if parsed.RawQuery != "" || parsed.Fragment != "" {
+				return fmt.Errorf("invalid GitHub source URL %q: query and fragment are not permitted", rawURL)
+			}
+			// git://github.com/<owner>/<repo>/<branch>/<path...>
+			segments := strings.Split(strings.TrimPrefix(parsed.Path, "/"), "/")
+			if len(segments) < 4 {
+				return fmt.Errorf("invalid GitHub source URL %q: must specify owner, repository, branch, and path", rawURL)
+			}
+			for _, segment := range segments {
+				if !utils.IsSafePathComponent(segment) {
+					return fmt.Errorf("invalid GitHub source URL %q: path segments must be single path components", rawURL)
+				}
+			}
+			return nil
+		case "http", "https":
+			if _, err := utils.ValidateSafeURL(rawURL); err != nil {
+				return err
+			}
+			if host != "github.com" && host != "raw.githubusercontent.com" {
+				return fmt.Errorf("invalid GitHub source URL %q: direct manifest URLs are limited to github.com and raw.githubusercontent.com; use URL import for other hosts", rawURL)
+			}
+			return nil
+		default:
+			return fmt.Errorf("invalid GitHub source URL %q: unsupported scheme %q", rawURL, parsed.Scheme)
+		}
+	default:
+		return fmt.Errorf("unsupported registrant %q: must be github or artifacthub", registrant)
+	}
+}
+
+// validateModelCSV applies the same model-name and source-URL validation as
+// the url upload type to the model CSV rows generation will process, so the
+// csv upload type cannot bypass it on the same endpoint. Row selection
+// mirrors MeshKit's InvokeGenerationFromSheet: a selected model is
+// processed regardless of publishToRegistry; otherwise only rows with
+// publishToRegistry=true are processed. The meshery (core) registrant is
+// built from the local sheet and fetches no source URL, so only its model
+// name is checked.
+func validateModelCSV(data []byte, selectedModel string) error {
+	reader := csv.NewReader(bytes.NewReader(data))
+	reader.FieldsPerRecord = -1
+	header, err := reader.Read()
+	if err != nil {
+		return fmt.Errorf("invalid model CSV: %w", err)
+	}
+	columns := make(map[string]int, len(header))
+	for i, name := range header {
+		name = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(name, "\ufeff")))
+		if _, exists := columns[name]; !exists {
+			columns[name] = i
+		}
+	}
+	for _, required := range []string{"model", "registrant", "sourceurl"} {
+		if _, ok := columns[required]; !ok {
+			return fmt.Errorf("invalid model CSV: missing required %q column", required)
+		}
+	}
+	field := func(record []string, column string) string {
+		if i, ok := columns[column]; ok && i < len(record) {
+			return record[i]
+		}
+		return ""
+	}
+
+	for row := 2; ; row++ {
+		record, err := reader.Read()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("invalid model CSV row %d: %w", row, err)
+		}
+		empty := true
+		for _, value := range record {
+			if strings.TrimSpace(value) != "" {
+				empty = false
+				break
+			}
+		}
+		if empty {
+			continue
+		}
+		modelName := field(record, "model")
+		if selectedModel != "" {
+			if modelName != selectedModel {
+				continue
+			}
+		} else if strings.ToLower(strings.TrimSpace(field(record, "publishtoregistry"))) != "true" {
+			continue
+		}
+		if !utils.IsSafePathComponent(strings.TrimSpace(modelName)) {
+			return fmt.Errorf("invalid model CSV row %d: invalid model name %q: must be a single path component", row, modelName)
+		}
+		registrant := field(record, "registrant")
+		if normalizeRegistrant(registrant) == "meshery" {
+			continue
+		}
+		if err := validateModelSourceURL(registrant, field(record, "sourceurl")); err != nil {
+			return fmt.Errorf("invalid model CSV row %d: %w", row, err)
+		}
+	}
+}
+
 // CreateTemp writes data to a new temporary file whose name is derived from
 // filename and returns the file's path. The file is closed before returning, so
 // callers own only its removal; on any failure the partial file is removed.
+// The filename is sanitized first: directory components are stripped and the
+// random component is inserted before the extension, so a hostile filename
+// cannot choose a path and a legitimate one keeps its extension.
 func CreateTemp(filename string, data []byte) (string, error) {
-	tempFile, err := os.CreateTemp("", filename)
+	tempFile, err := os.CreateTemp("", utils.SanitizeFileName(filename))
 	if err != nil {
 		return "", meshkitutils.ErrCreateFile(err, "Error creating temp file")
 	}
