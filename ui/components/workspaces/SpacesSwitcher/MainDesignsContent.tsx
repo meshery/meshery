@@ -20,6 +20,7 @@ import {
 } from '@sistent/sistent';
 import React, { useCallback, useContext, useRef, useState } from 'react';
 import DesignViewListItem, { DesignViewListItemSkeleton } from './DesignViewListItem';
+import ListLoadError from './ListLoadError';
 import useInfiniteScroll, {
   handleUpdatePatternVisibility,
   useContentDelete,
@@ -55,11 +56,13 @@ const MainDesignsContent = ({
   setPage,
   isLoading,
   isFetching,
+  isError,
   designs,
   hasMore,
   totalCount,
   workspace,
   refetch,
+  onRetry,
   isMultiSelectMode,
   showWorkspaceName = true,
   showOrganizationName = true,
@@ -79,7 +82,8 @@ const MainDesignsContent = ({
 
   const { loadingRef } = useInfiniteScroll({
     isLoading: isLoading || isFetching,
-    hasMore,
+    // A failed page must be retried, not skipped by loading the next one.
+    hasMore: hasMore && !isError,
     onLoadMore: loadNextPage,
   });
   const [downloadModal, setDownloadModal] = useState({
@@ -272,6 +276,7 @@ const MainDesignsContent = ({
   const isInitialFetch = isFetching && page === 0;
   const isEmpty = totalCount === 0;
   const shouldRenderDesigns = !isEmpty && !isInitialFetch;
+  const hasLoadError = isError && !isLoading && !isFetching;
   const { providerCapabilities } = useSelector((state) => state.ui);
   const { organization: currentOrganization } = useSelector((state) => state.ui);
   const providerUrl = providerCapabilities?.providerUrl;
@@ -344,12 +349,14 @@ const MainDesignsContent = ({
             <DesignViewListItemSkeleton isMultiSelectMode={isMultiSelectMode} />
           ) : null}
 
-          {!hasMore && !isLoading && !isFetching && designs?.length > 0 && !isEmpty && (
+          {!hasMore && !isError && !isLoading && !isFetching && designs?.length > 0 && !isEmpty && (
             <ListItemText secondary="No more designs to load" sx={{ padding: '1rem' }} />
           )}
         </LoadingContainer>
 
-        {!isLoading && isEmpty && (
+        {hasLoadError && <ListLoadError message="Unable to load designs." onRetry={onRetry} />}
+
+        {!isLoading && !isFetching && !isError && isEmpty && (
           <ListItem>
             <ListItemText primary="No Designs found" style={{ textAlign: 'center' }} />
           </ListItem>
