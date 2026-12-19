@@ -81,7 +81,7 @@ func isPlainASCIIJSONFilename(name string) bool {
 // filter entries by ".json" suffix, so a trailing invisible character such as
 // U+200E causes the file to be silently skipped instead of failing validation.
 func TestKubernetesRelationshipFilenames(t *testing.T) {
-	relDirs, err := filepath.Glob(filepath.Join(ModelsPath, "kubernetes", "*", "v1.0.0", "relationships"))
+	relDirs, err := filepath.Glob(filepath.Join(ModelsPath, "kubernetes", "*", "*", "relationships"))
 	if err != nil {
 		t.Fatalf("filepath.Glob: %v", err)
 	}
