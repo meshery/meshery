@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
 
 /**
  * Architecture guard for the `@mui/icons-material` root entry in
@@ -16,8 +15,9 @@ import ts from 'typescript';
  * every MUI icon. An icon missing from the entry is `undefined` inside Kanvas,
  * and neither `tsc` nor `next build` reports it.
  *
- * The config is parsed rather than imported: it is CommonJS that requires
- * TypeScript sources, which only the app bundler can load.
+ * The config is evaluated with an injected `require` rather than imported: it is
+ * CommonJS that requires TypeScript sources, which only the app bundler can
+ * load. Icon modules load for real; every other dependency is an empty object.
  */
 
 const ROOT_PACKAGE = '@mui/icons-material';
@@ -48,54 +48,35 @@ const CONFIG_PATH = path.resolve(
 );
 const requireFromConfig = createRequire(CONFIG_PATH);
 
-const config = ts.createSourceFile(
-  CONFIG_PATH,
-  fs.readFileSync(CONFIG_PATH, 'utf8'),
-  ts.ScriptTarget.Latest,
-  true,
-);
+type RemoteComponentConfig = { resolve: Record<string, Record<string, ElementType>> };
 
-function findRootEntry(node: ts.Node): ts.Expression | undefined {
-  if (
-    ts.isPropertyAssignment(node) &&
-    ts.isStringLiteral(node.name) &&
-    node.name.text === ROOT_PACKAGE
-  ) {
-    return node.initializer;
-  }
-  return ts.forEachChild(node, findRootEntry);
-}
-
-/** Maps each icon name in the root entry to the expression that provides it. */
-function readRootEntry(): Map<string, string> {
-  const entry = findRootEntry(config);
-  if (!entry || !ts.isObjectLiteralExpression(entry)) {
-    throw new Error(`'${ROOT_PACKAGE}' must be an object literal listing individual icons`);
-  }
-  return new Map(
-    entry.properties.map((property) => {
-      if (!ts.isPropertyAssignment(property)) {
-        throw new Error(`Unsupported syntax in the root entry: ${property.getText()}`);
-      }
-      return [property.name.getText(), property.initializer.getText()];
-    }),
+function loadConfig() {
+  const requested: string[] = [];
+  const configModule = { exports: {} as RemoteComponentConfig };
+  const injectedRequire = (id: string): unknown => {
+    requested.push(id);
+    return id.startsWith(`${ROOT_PACKAGE}/`) ? requireFromConfig(id) : {};
+  };
+  new Function('module', 'exports', 'require', fs.readFileSync(CONFIG_PATH, 'utf8'))(
+    configModule,
+    configModule.exports,
+    injectedRequire,
   );
+  return { rootEntry: configModule.exports.resolve[ROOT_PACKAGE] ?? {}, requested };
 }
 
 describe('remote-component @mui/icons-material root entry', () => {
-  const entry = readRootEntry();
+  const { rootEntry, requested } = loadConfig();
+  const iconNames = [...new Set([...KANVAS_ROOT_ICONS, ...Object.keys(rootEntry)])];
 
-  it('contains every icon Kanvas imports from the package root', () => {
-    expect([...entry.keys()]).toEqual(expect.arrayContaining(KANVAS_ROOT_ICONS));
-  });
-
-  it.each([...entry])('provides %s as a renderable icon', (name, expression) => {
-    const iconPath = `${ROOT_PACKAGE}/${name}`;
-    expect(expression).toBe(`require('${iconPath}').default`);
-
-    const Icon = requireFromConfig(iconPath).default as ElementType;
+  it.each(iconNames)('provides %s as a renderable icon', (name) => {
+    const Icon = rootEntry[name];
     expect(Icon).toBeDefined();
     const { container } = render(createElement(Icon));
     expect(container.querySelector('svg')).not.toBeNull();
+  });
+
+  it('never requires the whole icon package', () => {
+    expect(requested).not.toContain(ROOT_PACKAGE);
   });
 });
