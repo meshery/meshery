@@ -180,4 +180,17 @@ describe('MainDesignsContent info modal title', () => {
     await waitFor(() => expect(openModalMock).toHaveBeenCalledTimes(1));
     expect(openModalMock).toHaveBeenCalledWith({ title: 'List Design' });
   });
+
+  it('falls back to the list design name when the fetched name is an empty string', async () => {
+    getDesignMock.mockResolvedValue({ data: { id: 'design-1', name: '', userId: 'user-1' } });
+
+    render(
+      <MainDesignsContent {...baseProps} designs={[{ id: 'design-1', name: 'List Design' }]} />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'info' }));
+
+    await waitFor(() => expect(openModalMock).toHaveBeenCalledTimes(1));
+    expect(openModalMock).toHaveBeenCalledWith({ title: 'List Design' });
+  });
 });
