@@ -187,4 +187,36 @@ describe('buildPodColumns', () => {
     view.rerender(table([logs], 1, 'desc'));
     expect(screen.getByRole('cell', { name: '3' })).toBeInTheDocument();
   });
+
+  it('shows dual-stack Host IP and Pod IP addresses once each and blanks malformed payloads', () => {
+    const cfg = buildPodColumns({
+      switchView: () => {},
+      meshSyncResources: [],
+      k8sConfig: {},
+      connectionMetadataState: {},
+      workloadType: 'Pod',
+      ping: () => {},
+    });
+    const hostIpCol = cfg.columns.find((c: { label: string }) => c.label === 'Host IP');
+    const podIpCol = cfg.columns.find((c: { label: string }) => c.label === 'Pod IP');
+
+    const payload = JSON.stringify({
+      hostIP: '192.168.1.10',
+      hostIPs: [{ ip: '192.168.1.10' }, { ip: 'fd00::10' }],
+      podIP: '10.0.0.1',
+      podIPs: [{ ip: '10.0.0.1' }, { ip: '2001:db8::1' }],
+    });
+
+    const { container: hostCtr } = render(<>{hostIpCol?.options.customBodyRender(payload)}</>);
+    expect(hostCtr.textContent).toBe('192.168.1.10, fd00::10');
+
+    const { container: podCtr } = render(<>{podIpCol?.options.customBodyRender(payload)}</>);
+    expect(podCtr.textContent).toBe('10.0.0.1, 2001:db8::1');
+
+    const { container: badHostCtr } = render(<>{hostIpCol?.options.customBodyRender('{bad')}</>);
+    expect(badHostCtr.textContent).toBe('');
+
+    const { container: badPodCtr } = render(<>{podIpCol?.options.customBodyRender('{bad')}</>);
+    expect(badPodCtr.textContent).toBe('');
+  });
 });

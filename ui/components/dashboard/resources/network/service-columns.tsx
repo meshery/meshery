@@ -7,6 +7,7 @@ import { TooltipWrappedConnectionChip } from '../../../connections/ConnectionChi
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
+import { formatDualStackAddresses } from '../ip-utils';
 
 function parseServiceAttribute(value?: string | null) {
   try {
@@ -98,8 +99,7 @@ export const buildServiceColumns = ({
         },
         customBodyRender: function CustomBody(val) {
           const attribute = parseServiceAttribute(val);
-          let clusterIP = attribute?.clusterIP;
-          return <>{clusterIP}</>;
+          return <>{formatDualStackAddresses(attribute?.clusterIP, attribute?.clusterIPs)}</>;
         },
       },
     },
