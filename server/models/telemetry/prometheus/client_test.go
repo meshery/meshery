@@ -263,9 +263,11 @@ func TestLabelValuesAmbiguousNameRequiresKnownDecoder(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	_, err := New(srv.URL, "", nil).LabelValues(context.Background(), "U__6a__", "")
-	if err == nil || !strings.Contains(err.Error(), "U__6a__") {
-		t.Fatalf("expected a compatibility error for the ambiguous label, got %v", err)
+	for _, label := range []string{"U__6a__", "U__service.tier"} {
+		_, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("cannot safely look up label %q", label)) {
+			t.Errorf("expected a compatibility error for %q, got %v", label, err)
+		}
 	}
 }
 

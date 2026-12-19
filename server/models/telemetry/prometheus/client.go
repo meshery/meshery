@@ -314,25 +314,26 @@ func (c *Client) LabelValues(ctx context.Context, label, match string) ([]string
 func (c *Client) labelValuesSegment(ctx context.Context, label string) (string, error) {
 	encoded := model.EscapeName(label, model.ValueEncodingEscaping)
 	// Some legacy-valid names are themselves encoded spellings of other labels.
-	ambiguous := encoded == label && model.UnescapeName(label, model.ValueEncodingEscaping) != label
-	if encoded == label && !ambiguous {
+	decoded := model.UnescapeName(label, model.ValueEncodingEscaping)
+	if encoded == label && decoded == label {
 		return label, nil
 	}
 	var version *semver.Version
 	if info, err := c.buildInfo(ctx); err == nil && (info.Application == "" || strings.EqualFold(info.Application, "prometheus")) {
 		version, _ = semver.StrictNewVersion(strings.TrimPrefix(info.Version, "v"))
 	}
+	requiresEncoding := strings.Contains(label, "/") || label == "." || label == ".."
 	if version == nil {
-		if ambiguous {
+		if requiresEncoding {
+			return encoded, nil
+		}
+		if decoded != label {
 			return "", fmt.Errorf("prometheus: cannot safely look up label %q without knowing whether the backend decodes label names", label)
 		}
-		if !strings.Contains(label, "/") && label != "." && label != ".." && model.UnescapeName(label, model.ValueEncodingEscaping) == label {
-			return label, nil
-		}
-		return encoded, nil
+		return label, nil
 	}
 	if version.LessThan(minLabelValuesEncodingVersion) {
-		if strings.Contains(label, "/") || label == "." || label == ".." {
+		if requiresEncoding {
 			return "", fmt.Errorf("prometheus: looking up values for label %q requires Prometheus %s or newer (server reports %s)", label, minLabelValuesEncodingVersion, version)
 		}
 		return label, nil
@@ -340,11 +341,11 @@ func (c *Client) labelValuesSegment(ctx context.Context, label string) (string, 
 	if decodeLabelSegment(encoded, version) == label {
 		return encoded, nil
 	}
-	if ambiguous {
+	if encoded == label {
 		// EscapeName passes legacy names through; quote their underscores for a decoding server.
 		return "U__" + strings.ReplaceAll(label, "_", "__"), nil
 	}
-	if !strings.Contains(label, "/") && decodeLabelSegment(label, version) == label {
+	if !requiresEncoding && decodeLabelSegment(label, version) == label {
 		return label, nil
 	}
 	return "", fmt.Errorf("prometheus: version %s cannot decode a path segment for label %q", version, label)
