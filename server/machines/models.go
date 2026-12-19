@@ -109,7 +109,9 @@ func WithPriorStatus(ctx context.Context, status connections.ConnectionStatus) c
 	return context.WithValue(ctx, priorStatusCtxKey{}, status)
 }
 
-func priorStatusFrom(ctx context.Context) (connections.ConnectionStatus, bool) {
+// PriorStatusFrom returns the pre-update connection status attached to ctx
+// via WithPriorStatus, if present.
+func PriorStatusFrom(ctx context.Context) (connections.ConnectionStatus, bool) {
 	status, ok := ctx.Value(priorStatusCtxKey{}).(connections.ConnectionStatus)
 	return status, ok && status != ""
 }
@@ -630,7 +632,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	// machine, so the status this send read is already the new one; such a
 	// request names the status the connection had with WithPriorStatus.
 	var leftNotFound bool
-	if prior, ok := priorStatusFrom(ctx); ok {
+	if prior, ok := PriorStatusFrom(ctx); ok {
 		leftNotFound = prior == connections.ConnectionStatus(NOTFOUND)
 	} else {
 		leftNotFound = statusChanged && persistedStatusKnown && persistedStatus == connections.ConnectionStatus(NOTFOUND)

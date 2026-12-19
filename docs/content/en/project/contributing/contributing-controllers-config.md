@@ -579,12 +579,16 @@ events).
 
 Live application and deployment-mode reconciliation
 (`applyControllersConfigToConnection` and `reconcileMeshsyncDeploymentMode`)
-use `MachineCtx.WithConnectedK8sContext` for lifecycle-sensitive handler
-attachment, embedded MeshSync restart, and mode reconciliation. When a
-connection is disconnected or disconnecting, `reconcileMeshsyncDeploymentMode`
-reports the reconciliation as skipped (`reconciled = false`, `err = nil`) rather
-than successful, and `applyControllersConfigToConnection` returns early without
-emitting an apply-completed event; `reconcileMeshsyncDeploymentMode` callers
+use `MachineCtx.WithConnectedK8sContext` and attach `MachineCtx.LifecycleContext()`
+via `models.WithLifecycleContext` for lifecycle-sensitive handler attachment,
+embedded MeshSync restart, and mode reconciliation. When a connection is
+disconnected or disconnecting, `reconcileMeshsyncDeploymentMode` reports the
+reconciliation as skipped (`reconciled = false`, `err = nil`) rather than
+successful, and `applyControllersConfigToConnection` returns early without
+emitting an apply-completed event; in embedded mode, it also suppresses the
+apply-completed event when `RestartMeshSyncDataHandlers` returns `false`
+(cancelled lifecycle, restart deferred behind a slow-exiting prior run, or
+failed attachment). `reconcileMeshsyncDeploymentMode` callers
 (`setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
 `reconcileInheritedDeploymentMode`) suppress their mode-changed event when
 reconciliation is skipped (or fails) and defer reconciliation to the next
