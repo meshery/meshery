@@ -164,6 +164,68 @@ func TestContextViewCmd(t *testing.T) {
 		})
 		t.Logf("List %s test", "context")
 	}
+
+	t.Run("view with mixed-case current-context", func(t *testing.T) {
+		prevCurrentContext := viper.GetString("current-context")
+		viper.Set("current-context", "Local")
+		t.Cleanup(func() {
+			viper.Set("current-context", prevCurrentContext)
+		})
+
+		mixedCaseTests := []struct {
+			name             string
+			args             []string
+			expectedResponse string
+		}{
+			{
+				name:             "default context",
+				args:             []string{"context", "view"},
+				expectedResponse: "view.golden",
+			},
+			{
+				name:             "current context as argument",
+				args:             []string{"context", "view", "local"},
+				expectedResponse: "view.golden",
+			},
+			{
+				name:             "current context via flag",
+				args:             []string{"context", "view", "--context", "local"},
+				expectedResponse: "view.golden",
+			},
+			{
+				name:             "other context as argument",
+				args:             []string{"context", "view", "local2"},
+				expectedResponse: "viewWithContextExpected.golden",
+			},
+		}
+
+		for _, tt := range mixedCaseTests {
+			t.Run(tt.name, func(t *testing.T) {
+				contextViewFlags = cmdContextViewFlags{}
+				if f := viewContextCmd.Flags().Lookup("context"); f != nil {
+					f.Changed = false
+				}
+				if f := viewContextCmd.Flags().Lookup("all"); f != nil {
+					f.Changed = false
+				}
+				buf := utils.SetupMeshkitLoggerTesting(t, false)
+				defer buf.Reset()
+
+				SystemCmd.SetOut(buf)
+				SystemCmd.SetErr(buf)
+				SystemCmd.SetArgs(tt.args)
+				err := SystemCmd.Execute()
+				require.NoError(t, err)
+
+				testdataDir := filepath.Join(currDir, "testdata/context")
+				golden := utils.NewGoldenFile(t, tt.expectedResponse, testdataDir)
+				cleanedActualResponse := utils.CleanStringFromHandlePagination(buf.String())
+				cleanedExpectedResponse := utils.CleanStringFromHandlePagination(golden.Load())
+
+				utils.Equals(t, cleanedExpectedResponse, cleanedActualResponse)
+			})
+		}
+	})
 }
 
 func TestContextListCmd(t *testing.T) {
