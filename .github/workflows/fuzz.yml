@@ -41,7 +41,7 @@ jobs:
           go-version-file: go.mod
       - name: Fuzz ${{ matrix.name }}
         env:
-          CGO_ENABLED: ${{ matrix.cgo }}
+          CGO_ENABLED: ${{ matrix.cgo || '0' }}
           TARGET: ${{ matrix.name }}
           PACKAGE: ${{ matrix.package }}
           FUZZTIME: ${{ github.event.inputs.fuzztime || '10m' }}
