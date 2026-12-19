@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -165,6 +166,24 @@ func init() {
 	RootCmd.SetHelpCommand(newHelpCommand())
 }
 
+// errUnknownSubcommand reports that cmd has no subcommand called name,
+// suggesting close matches as mesheryctl <unknown> does.
+func errUnknownSubcommand(cmd *cobra.Command, name string) error {
+	msg := fmt.Sprintf("unknown command %q for %q", name, cmd.CommandPath())
+	// Cobra applies the same default before suggesting top-level commands.
+	if cmd.SuggestionsMinimumDistance <= 0 {
+		cmd.SuggestionsMinimumDistance = 2
+	}
+	if suggestions := cmd.SuggestionsFor(name); !cmd.DisableSuggestions && len(suggestions) > 0 {
+		quoted := make([]string, len(suggestions))
+		for i, suggestion := range suggestions {
+			quoted[i] = strconv.Quote(suggestion)
+		}
+		msg += fmt.Sprintf(". Did you mean %s?", strings.Join(quoted, " or "))
+	}
+	return utils.ErrInvalidArgument(errors.New(msg))
+}
+
 func newHelpCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "help [command]",
@@ -181,7 +200,7 @@ func newHelpCommand() *cobra.Command {
 			// subcommand that does not exist, such as "model lst". Leaf
 			// commands, such as completion, take positional arguments.
 			if cmd.HasSubCommands() && len(rest) > 0 {
-				return fmt.Errorf("unknown command %q for %q", rest[0], cmd.CommandPath())
+				return errUnknownSubcommand(cmd, rest[0])
 			}
 			cmd.InitDefaultHelpFlag()
 			cmd.HelpFunc()(cmd, args)
