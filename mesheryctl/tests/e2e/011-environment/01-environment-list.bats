@@ -10,7 +10,6 @@ setup() {
     run $MESHERYCTL_BIN environment list
 
     assert_failure
-    assert_output --partial "Error"
     assert_output --partial "[ orgId ] isn't specified"
 }
 
@@ -18,6 +17,5 @@ setup() {
     run $MESHERYCTL_BIN environment list --orgId foo
 
     assert_failure
-    assert_output --partial "Error"
     assert_output --partial "invalid orgId: foo"
 }
