@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { describeConsoleClosed, describeConsoleError } from '../errors';
+import { describeConsoleClosed, describeConsoleError, isTransientCapabilityError } from '../errors';
+
+describe('isTransientCapabilityError', () => {
+  it('treats a wrapped driver initialization failure as definitive even on HTTP 500', () => {
+    expect(
+      isTransientCapabilityError({
+        status: 500,
+        meshkit: { code: 'meshery-server-1514', message: 'Could not initialize the driver' },
+      }),
+    ).toBe(false);
+  });
+
+  it('preserves the session on a temporary service outage', () => {
+    expect(isTransientCapabilityError({ status: 503 })).toBe(true);
+  });
+});
 
 describe('describeConsoleError', () => {
   it('explains a missing target as a stale MeshSync view, not a generic failure', () => {
