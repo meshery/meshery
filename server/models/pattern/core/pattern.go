@@ -302,6 +302,9 @@ func DesignNameFromFileName(fileName string) string {
 		return ""
 	}
 	name := strings.TrimSuffix(fileName, ".tar.gz")
+	if name != fileName {
+		return name
+	}
 	return strings.TrimSuffix(name, filepath.Ext(name))
 }
 
