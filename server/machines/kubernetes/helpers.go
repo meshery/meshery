@@ -127,9 +127,9 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 		}
 		m.setupLock.Lock()
 		if !k8sContextCredentialsEqual(m.K8sContext, newCtx) {
-			// credentials changed between snapshot and lock: stale, discard enrichment
+			// credentials changed between snapshot and lock: fall through to full refresh
 			m.setupLock.Unlock()
-			return false, nil
+			// Fall through to GenerateClientSetAction below
 		} else if m.K8sContext.KubernetesServerID != nil {
 			// already filled in
 			m.setupLock.Unlock()
