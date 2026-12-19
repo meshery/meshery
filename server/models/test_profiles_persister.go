@@ -3,6 +3,7 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -179,25 +180,69 @@ type UserTestProfiles struct {
 	TestConfigs []*perfprofile.PerformanceTestConfig `json:"testConfigs"`
 }
 
-// GetTestConfigs - gets result for the page and pageSize
-func (s *TestProfilesPersister) GetTestConfigs(page, pageSize uint64) ([]byte, error) {
+// GetTestConfigs - gets result for the page, pageSize, search, and order
+func (s *TestProfilesPersister) GetTestConfigs(page, pageSize uint64, search, order string) ([]byte, error) {
 	if s.DB == nil {
 		return nil, ErrDBConnection
 	}
-	order := defaultOrderUpdatedAtDesc
-	query := s.DB.Order(order)
-	total := int64(0)
-	s.DB.Model(&PerformanceTestConfig{}).Count(&total)
+
+	sanitizedOrder := SanitizeOrderInput(order, []string{"updated_at", "name"})
+	sqlOrder := defaultOrderUpdatedAtDesc
+	if strings.HasPrefix(sanitizedOrder, "updated_at ") {
+		sqlOrder = sanitizedOrder
+	}
+
+	sortByName := strings.HasPrefix(sanitizedOrder, "name ")
+	query := s.DB.Model(&PerformanceTestConfig{}).Order(sqlOrder)
 	testConfigs := []*perfprofile.PerformanceTestConfig{}
-	var p []*PerformanceTestConfig
-	Paginate(uint(page), uint(pageSize))(query).Find(&p)
-	for _, config := range p {
-		testConfig, err := decodePerformanceTestConfig(config.PerformanceTestConfigBytes)
+	var total int64
+	var rows []*PerformanceTestConfig
+
+	// Name is stored inside PerformanceTestConfigBytes JSON rather than an SQL column,
+	// so search filtering and name-based sorting run over decoded configs before slicing.
+	if search == "" && !sortByName {
+		if err := s.DB.Model(&PerformanceTestConfig{}).Count(&total).Error; err != nil {
+			return nil, err
+		}
+		if err := Paginate(uint(page), uint(pageSize))(query).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		var err error
+		testConfigs, err = decodeTestConfigs(rows)
 		if err != nil {
 			return nil, err
 		}
-		testConfigs = append(testConfigs, testConfig)
+	} else {
+		if err := query.Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		decoded, err := decodeTestConfigs(rows)
+		if err != nil {
+			return nil, err
+		}
+		needle := strings.ToLower(search)
+		filtered := make([]*perfprofile.PerformanceTestConfig, 0, len(decoded))
+		for _, testConfig := range decoded {
+			if needle != "" && !strings.Contains(strings.ToLower(testConfig.Name), needle) {
+				continue
+			}
+			filtered = append(filtered, testConfig)
+		}
+		if sortByName {
+			desc := sanitizedOrder == "name desc"
+			sort.SliceStable(filtered, func(i, j int) bool {
+				li := strings.ToLower(filtered[i].Name)
+				lj := strings.ToLower(filtered[j].Name)
+				if desc {
+					return li > lj
+				}
+				return li < lj
+			})
+		}
+		total = int64(len(filtered))
+		testConfigs = paginateTestConfigs(filtered, page, pageSize)
 	}
+
 	bd, err := json.Marshal(&UserTestProfiles{
 		Page:        page,
 		PageSize:    pageSize,
@@ -209,6 +254,24 @@ func (s *TestProfilesPersister) GetTestConfigs(page, pageSize uint64) ([]byte, e
 	}
 
 	return bd, nil
+}
+
+func paginateTestConfigs(configs []*perfprofile.PerformanceTestConfig, page, pageSize uint64) []*perfprofile.PerformanceTestConfig {
+	if pageSize == 0 || len(configs) == 0 {
+		return []*perfprofile.PerformanceTestConfig{}
+	}
+	if page > uint64(len(configs))/pageSize {
+		return []*perfprofile.PerformanceTestConfig{}
+	}
+	start := int(page * pageSize)
+	if start >= len(configs) {
+		return []*perfprofile.PerformanceTestConfig{}
+	}
+	end := len(configs)
+	if pageSize < uint64(len(configs)-start) {
+		end = start + int(pageSize)
+	}
+	return configs[start:end]
 }
 
 // GetTestConfig - gets result for a specific key
@@ -257,4 +320,16 @@ func (s *TestProfilesPersister) WriteTestConfig(key core.Uuid, result []byte) er
 
 func (s *TestProfilesPersister) UpdateTestConfig(key core.Uuid, p PerformanceTestConfig) error {
 	return s.DB.Model(&PerformanceTestConfig{}).Where("id = ?", key).UpdateColumns(p).Error
+}
+
+func decodeTestConfigs(rows []*PerformanceTestConfig) ([]*perfprofile.PerformanceTestConfig, error) {
+	configs := make([]*perfprofile.PerformanceTestConfig, 0, len(rows))
+	for _, row := range rows {
+		testConfig, err := decodePerformanceTestConfig(row.PerformanceTestConfigBytes)
+		if err != nil {
+			return nil, err
+		}
+		configs = append(configs, testConfig)
+	}
+	return configs, nil
 }
