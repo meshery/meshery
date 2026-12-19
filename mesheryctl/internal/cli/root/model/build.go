@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -8,12 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitOci "github.com/meshery/meshkit/models/oci"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 type cmdModelBuildFlags struct {
@@ -86,6 +89,28 @@ mesheryctl model build [model-name]/[model-version]
 					fmt.Sprintf(
 						errBuildFolderNotFound,
 						folder,
+					),
+				)
+			}
+		}
+
+		// a path to a model directory, such as models/knative-serving, is split into
+		// name "models" and version "knative-serving"; refuse it, as it would package
+		// every version of the model, and point to the --path form instead
+		if version != "" {
+			isModelPath, err := isModelDirectory(folder, name, version)
+			if err != nil {
+				return ErrModelBuild(err)
+			}
+			if isModelPath {
+				return ErrModelBuildFromStrings(
+					errBuildUsage,
+					fmt.Sprintf(
+						errBuildModelPathAsVersion,
+						inputParam,
+						version,
+						version,
+						shellQuote(filepath.Join(cmdModelBuildFlagsProvided.Path, name)),
 					),
 				)
 			}
@@ -228,6 +253,105 @@ func hasModelDefinition(dir string) (bool, error) {
 	return false, nil
 }
 
+// isModelDirectory reports whether versionDir, given as [model-name]/[model-version], is a model
+// directory rather than a version of model name. It holds version directories, and either is not
+// itself a version (as in the models directory of this repository), or its versions define a model
+// named after versionDir (as scaffolded by model init). It is never one when its definitions belong
+// to model name, as in a version whose definitions are nested deeper than one level.
+func isModelDirectory(versionDir, name, version string) (bool, error) {
+	versions, err := findModelVersionDirs(versionDir)
+	if err != nil {
+		return false, err
+	}
+	if len(versions) == 0 {
+		return false, nil
+	}
+
+	declared := []string{}
+	for _, v := range versions {
+		names, err := declaredModelNames(filepath.Join(versionDir, v))
+		if err != nil {
+			return false, err
+		}
+		declared = append(declared, names...)
+	}
+	if slices.Contains(declared, name) {
+		return false, nil
+	}
+
+	isVersion, err := hasModelDefinition(versionDir)
+	if err != nil {
+		return false, err
+	}
+	if !isVersion {
+		return true, nil
+	}
+
+	return slices.Contains(declared, version), nil
+}
+
+// shellQuote returns s as a single shell word, wrapping it in single quotes
+// only when it holds whitespace or characters special to the shell.
+func shellQuote(s string) string {
+	if s != "" && shellSafe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// declaredModelNames returns the model names declared by the model definitions in dir, directly
+// or one level down, as found by hasModelDefinition. A definition that cannot be parsed is skipped,
+// as the build itself does not parse definitions.
+func declaredModelNames(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	candidates := []string{dir}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			candidates = append(candidates, filepath.Join(dir, entry.Name()))
+		}
+	}
+
+	names := []string{}
+	for _, candidate := range candidates {
+		for _, file := range []string{"model.json", "model.yaml"} {
+			path := filepath.Join(candidate, file)
+			info, err := os.Stat(path)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if info.IsDir() {
+				continue
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+
+			definition := map[string]any{}
+			if file == "model.json" {
+				err = json.Unmarshal(data, &definition)
+			} else {
+				err = yaml.Unmarshal(data, &definition)
+			}
+			if err != nil {
+				continue
+			}
+			if declared, ok := definition["name"].(string); ok && declared != "" {
+				names = append(names, declared)
+			}
+		}
+	}
+
+	return names, nil
+}
+
 func buildModelCompileFolderName(path string, name string, version string) string {
 	dirParts := make([]string, 0, 3)
 	if path != "" {
@@ -259,6 +383,7 @@ func buildModelCompileImageName(name string, version string, extension string) s
 var (
 	ociRepositoryNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$`)
 	ociRepositoryNameInvalid = regexp.MustCompile(`[^a-z0-9]+`)
+	shellSafe                = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 )
 
 const (

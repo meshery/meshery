@@ -23,6 +23,7 @@ const (
 	errBuildFolderNotFound           = "\nfolder %s does not exist"
 	errBuildMultiVersionNotSupported = "\nCommand does not support multiple versions build under one image\nVersions found: %s\nSpecify the version to build as [model-name]/[model-version]"
 	errBuildNoVersionFound           = "\nno version directory containing a model definition (model.json or model.yaml) found in %s"
+	errBuildModelPathAsVersion       = "\n%s is a path to a model directory, not [model-name]/[model-version]\nTo build model %s, pass its parent directory with --path:\nmesheryctl model build %s --path %s"
 
 	errInitOneArg       = "model init requires one argument: 'Model name' using kebab-cased (eg. model-name, aws-model-name)"
 	errInitFolderExists = "folder %s exists, please specify different model name or version"

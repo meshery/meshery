@@ -1,0 +1,232 @@
+package model
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitOci "github.com/meshery/meshkit/models/oci"
+	"github.com/stretchr/testify/require"
+)
+
+// TestModelBuildModelPathAsVersion covers a path to a model directory, such as models/knative-serving,
+// given in place of [model-name]/[model-version]. It used to skip the version check and package
+// every version of the model into one archive.
+func TestModelBuildModelPathAsVersion(t *testing.T) {
+	refused := func(arg, version, parent string) func(path string) error {
+		return func(path string) error {
+			return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildModelPathAsVersion, arg, version, version, filepath.Join(path, parent)))
+		}
+	}
+
+	tests := []struct {
+		Name string
+		// Path is the --path to use, relative to the test directory
+		Path string
+		// Definitions maps each model definition file to create under --path to the model name it declares
+		Definitions map[string]string
+		// Arg is the build argument
+		Arg string
+		// ExpectedFile is the only file written to the working directory, empty if an error is expected
+		ExpectedFile string
+		// ExpectedContent is a path that must exist in the archive
+		ExpectedContent string
+		// ExpectedError returns the expected error for the given --path
+		ExpectedError func(path string) error
+	}{
+		{
+			Name: "given model directory with several versions as model path when model build then throw error",
+			Definitions: map[string]string{
+				"parent/demo/v1.0.0/model.json": "demo",
+				"parent/demo/v2.0.0/model.json": "demo",
+			},
+			Arg:           "parent/demo",
+			ExpectedError: refused("parent/demo", "demo", "parent"),
+		},
+		{
+			Name:          "given model directory with one version as model path when model build then throw error",
+			Definitions:   map[string]string{"parent/demo/v1.0.0/model.json": "demo"},
+			Arg:           "parent/demo",
+			ExpectedError: refused("parent/demo", "demo", "parent"),
+		},
+		{
+			Name:          "given model directory with yaml definition as model path when model build then throw error",
+			Definitions:   map[string]string{"parent/demo/v1.0.0/model.yaml": "demo"},
+			Arg:           "parent/demo",
+			ExpectedError: refused("parent/demo", "demo", "parent"),
+		},
+		{
+			Name:        "given model directory as model path and --path with a space when model build then suggested --path is quoted",
+			Path:        "with space",
+			Definitions: map[string]string{"parent/demo/v1.0.0/model.json": "demo"},
+			Arg:         "parent/demo",
+			ExpectedError: func(path string) error {
+				suggested := "'" + filepath.Join(path, "parent") + "'"
+				return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildModelPathAsVersion, "parent/demo", "demo", "demo", suggested))
+			},
+		},
+		{
+			Name: "given model directory with several versions one level down as model path when model build then throw error",
+			Definitions: map[string]string{
+				"models/knative-serving/1.18.1/v1.0.0/model.json":  "knative-serving",
+				"models/knative-serving/v1.24.2/v1.0.0/model.json": "knative-serving",
+			},
+			Arg:           "models/knative-serving",
+			ExpectedError: refused("models/knative-serving", "knative-serving", "models"),
+		},
+		{
+			Name:          "given model directory with one version one level down as model path when model build then throw error",
+			Definitions:   map[string]string{"models/aad-pod-identity/4.1.18/v1.0.0/model.json": "aad-pod-identity"},
+			Arg:           "models/aad-pod-identity",
+			ExpectedError: refused("models/aad-pod-identity", "aad-pod-identity", "models"),
+		},
+		{
+			Name: "given name and version when model build then only that version is built",
+			Definitions: map[string]string{
+				"demo/v1.0.0/model.json": "demo",
+				"demo/v2.0.0/model.json": "demo",
+			},
+			Arg:             "demo/v1.0.0",
+			ExpectedFile:    "demo-v1-0-0.tar",
+			ExpectedContent: "model.json",
+		},
+		{
+			Name:            "given name and version with definition one level down when model build then model is built",
+			Definitions:     map[string]string{"aad-pod-identity/4.1.18/v1.0.0/model.json": "aad-pod-identity"},
+			Arg:             "aad-pod-identity/4.1.18",
+			ExpectedFile:    "aad-pod-identity-4-1-18.tar",
+			ExpectedContent: "v1.0.0/model.json",
+		},
+		{
+			Name:            "given name and version with unparseable definition one level down when model build then model is built",
+			Definitions:     map[string]string{"aad-pod-identity/4.1.18/v1.0.0/model.json": ""},
+			Arg:             "aad-pod-identity/4.1.18",
+			ExpectedFile:    "aad-pod-identity-4-1-18.tar",
+			ExpectedContent: "v1.0.0/model.json",
+		},
+		{
+			Name:            "given name and version with definition two levels down when model build then model is built",
+			Definitions:     map[string]string{"deep/v1.0.0/defs/core/model.json": "deep"},
+			Arg:             "deep/v1.0.0",
+			ExpectedFile:    "deep-v1-0-0.tar",
+			ExpectedContent: "defs/core/model.json",
+		},
+		{
+			Name:            "given version named after its model when model build then model is built",
+			Definitions:     map[string]string{"foo/foo/v1.0.0/model.json": "foo"},
+			Arg:             "foo/foo",
+			ExpectedFile:    "foo-foo.tar",
+			ExpectedContent: "v1.0.0/model.json",
+		},
+		{
+			Name: "given name only and several versions when model build then throw error",
+			Definitions: map[string]string{
+				"demo/v1.0.0/model.json": "demo",
+				"demo/v2.0.0/model.json": "demo",
+			},
+			Arg: "demo",
+			ExpectedError: func(string) error {
+				return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildMultiVersionNotSupported, "v1.0.0, v2.0.0"))
+			},
+		},
+		{
+			Name:        "given name and nonexistent version when model build then throw error",
+			Definitions: map[string]string{"demo/v1.0.0/model.json": "demo"},
+			Arg:         "demo/v9.9.9",
+			ExpectedError: func(path string) error {
+				return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildFolderNotFound, filepath.Join(path, "demo", "v9.9.9")))
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.Name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), tc.Path)
+			for file, modelName := range tc.Definitions {
+				// an empty model name stands for a definition that cannot be parsed
+				definition := "{not valid"
+				if modelName != "" {
+					definition = fmt.Sprintf(`{"schemaVersion": "models.meshery.io/v1beta2", "name": %q, "version": "v1.0.0"}`, modelName)
+				}
+				path := filepath.Join(root, file)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(definition), 0o644))
+			}
+
+			// archives are written to the working directory
+			workDir := t.TempDir()
+			t.Chdir(workDir)
+
+			cmd := newModelBuildCommandForTest()
+			defer utils.ResetCommandFlags(buildModelCmd, t)
+			cmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
+			cmd.SetArgs([]string{"build", tc.Arg, "--path", root})
+			err := cmd.Execute()
+
+			written, readErr := os.ReadDir(workDir)
+			require.NoError(t, readErr)
+
+			if tc.ExpectedError != nil {
+				require.Error(t, err)
+				utils.AssertMeshkitErrorsEqual(t, err, tc.ExpectedError(root))
+				require.Empty(t, written, "no archive must be written when the build is refused")
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, written, 1)
+			require.Equal(t, tc.ExpectedFile, written[0].Name())
+
+			extractDir := t.TempDir()
+			require.NoError(t, meshkitOci.UnCompressOCIArtifact(tc.ExpectedFile, extractDir))
+			require.FileExists(t, filepath.Join(extractDir, tc.ExpectedContent))
+		})
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	tests := []struct {
+		Name     string
+		Input    string
+		Expected string
+	}{
+		{Name: "given plain relative path then unchanged", Input: "models", Expected: "models"},
+		{Name: "given plain absolute path then unchanged", Input: "/tmp/models-1.0_x", Expected: "/tmp/models-1.0_x"},
+		{Name: "given path with a space then single quoted", Input: "with space/parent", Expected: "'with space/parent'"},
+		{Name: "given path with shell-special characters then single quoted", Input: "a$b;c", Expected: "'a$b;c'"},
+		{Name: "given path with a single quote then quote is escaped", Input: "it's", Expected: `'it'\''s'`},
+		{Name: "given empty path then empty quotes", Input: "", Expected: "''"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.Name, func(t *testing.T) {
+			require.Equal(t, tc.Expected, shellQuote(tc.Input))
+		})
+	}
+}
+
+func TestDeclaredModelNamesReturnsReadErrors(t *testing.T) {
+	t.Run("given missing directory then return error", func(t *testing.T) {
+		_, err := declaredModelNames(filepath.Join(t.TempDir(), "missing"))
+		require.Error(t, err)
+	})
+
+	t.Run("given unreadable model definition then return error", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("file permissions cannot make a file unreadable on Windows")
+		}
+		if os.Geteuid() == 0 {
+			t.Skip("permission checks do not apply when running as root")
+		}
+		dir := t.TempDir()
+		definition := filepath.Join(dir, "model.json")
+		require.NoError(t, os.WriteFile(definition, []byte(`{"name": "demo"}`), 0o644))
+		require.NoError(t, os.Chmod(definition, 0o000))
+
+		_, err := declaredModelNames(dir)
+		require.ErrorIs(t, err, os.ErrPermission)
+	})
+}
