@@ -669,6 +669,27 @@ func TestVerifyAndConvertToDesignKeepsHelmComponentIDsAcrossReads(t *testing.T) 
 	assert.NotEqual(t, imported.Components[0].ID, again.Components[0].ID, "an import reused a component ID")
 }
 
+func TestVerifyAndConvertToDesignSetsHelmDocumentID(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	h := &Handler{registryManager: rm, log: newTestLogger(t)}
+	ctx := context.WithValue(t.Context(), models.TokenCtxKey, "test-token")
+	source := packageHelmChart(t, map[string]string{
+		"Chart.yaml":          "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"templates/shop.yaml": deploymentTemplate("api", "api:1"),
+	})
+	id := uuid.Must(uuid.NewV4())
+	snapshot := &models.MesheryPattern{
+		ID: &id, Name: "shop.tgz",
+		Type: sql.NullString{String: string(core.HelmChart), Valid: true},
+	}
+	provider := &legacyHelmProvider{mockPatternSourceProvider: &mockPatternSourceProvider{sourceContent: source}}
+	require.NoError(t, h.VerifyAndConvertToDesign(ctx, snapshot, provider))
+	var file design.PatternFile
+	require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
+	assert.Equal(t, id, file.ID)
+}
+
 // TestConvertFileToDesign_UnsupportedExtensionWrappedAsErrConvertToDesign
 // guards the contract that VerifyAndConvertToDesign promotes raw
 // ConvertFileToDesign failures into MeshKit-wrapped errors. Without a
