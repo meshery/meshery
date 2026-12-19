@@ -449,6 +449,21 @@ func TestValidateURL(t *testing.T) {
 			wantErr: ErrParsingUrl(fmt.Errorf("mqtt is not a supported protocol")),
 		},
 		{
+			name:    "host and port without a scheme",
+			url:     "localhost:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("localhost:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "scheme without a host",
+			url:     "http:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("http:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "port without a host",
+			url:     "http://:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("http://:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
 			name:    "invalid URL",
 			url:     "meshery.io",
 			wantErr: ErrParsingUrl(fmt.Errorf("parse \"meshery.io\": invalid URI for request")),
@@ -457,7 +472,11 @@ func TestValidateURL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := ValidateURL(tt.url)
-			if err != nil {
+			if tt.wantErr == nil {
+				assert.NoError(t, err)
+				return
+			}
+			if assert.Error(t, err) {
 				AssertMeshkitErrorsEqual(t, err, tt.wantErr)
 			}
 		})
