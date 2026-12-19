@@ -148,6 +148,8 @@ When the audit fails, the message says which limit was exceeded and by how much:
 - **Total JavaScript over the limit:** look for new or duplicated dependencies in `ui/package-lock.json`.
 - **Total growth over the limit:** this pull request alone adds too much JavaScript, even if the total still fits. Check the dependencies and imports it adds.
 
+If the pull request comment says **NOT MEASURED**, the latest run produced no usable measurement: a UI build failed, the run was cancelled or timed out, or its report could not be read. The comment then says nothing about the limits; open the linked workflow run, fix the cause, and push or re-run it.
+
 Raise a limit only when the added size is needed and cannot reasonably be avoided. Change it in `ui/bundle-budget.json`, in the same pull request, with the reason and the measured before and after sizes in the description so that reviewers can approve it explicitly. Base the new value on a real production build plus a margin of about 10%. When a change shrinks the bundle, lower the limits the same way.
 
 ### Install UI dependencies
