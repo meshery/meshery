@@ -26,6 +26,7 @@ import (
 	_models "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/meshkit/models/meshmodel/entity"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
+	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1alpha3/relationship"
 	"github.com/meshery/schemas/models/v1beta1/category"
 	"github.com/meshery/schemas/models/v1beta1/connection"
@@ -242,6 +243,65 @@ func TestRegisterMeshmodelComponents_VersionTraversal(t *testing.T) {
 
 			resp := rw.Result()
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		})
+	}
+}
+
+// TestRegisterMeshmodelComponents_SVGPathTraversal verifies that registration
+// rejects SVG fields that name a file outside the registry SVG directory, so
+// such a path cannot later be read and returned by ExportModel (CWE-22).
+func TestRegisterMeshmodelComponents_SVGPathTraversal(t *testing.T) {
+	hostile := "../../../../../../etc/passwd"
+	tests := []struct {
+		name   string
+		styles *core.ComponentStyles
+		meta   *modelv1beta2.ModelDefinition_Metadata
+	}{
+		{"component svgColor", &core.ComponentStyles{SvgColor: hostile}, nil},
+		{"component svgWhite", &core.ComponentStyles{SvgWhite: "/etc/passwd"}, nil},
+		{"component svgComplete", &core.ComponentStyles{SvgComplete: "server/config.yaml"}, nil},
+		{"model svgColor", nil, &modelv1beta2.ModelDefinition_Metadata{SvgColor: hostile}},
+		{"model svgWhite", nil, &modelv1beta2.ModelDefinition_Metadata{SvgWhite: hostile}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rm, _ := newTestRegistryDB(t)
+
+			log, err := logger.New("component_handler_test", logger.Options{})
+			require.NoError(t, err)
+
+			h := &Handler{
+				registryManager: rm,
+				log:             log,
+			}
+
+			comp := compv1beta3.ComponentDefinition{
+				Styles: tt.styles,
+				Model: &modelv1beta2.ModelDefinition{
+					Name:     "svg-traversal-model",
+					Version:  "v1",
+					Model:    modelv1beta2.Model{Version: "v1"},
+					Metadata: tt.meta,
+				},
+			}
+			entityBytes, err := json.Marshal(comp)
+			require.NoError(t, err)
+
+			payload := registry.MeshModelRegistrantData{
+				Connection: connv1beta3.Connection{},
+				EntityType: entity.ComponentDefinition,
+				Entity:     entityBytes,
+			}
+			body, err := json.Marshal(payload)
+			require.NoError(t, err)
+
+			req := httptest.NewRequest(http.MethodPost, "/api/registry/components", bytes.NewReader(body))
+			rw := httptest.NewRecorder()
+
+			h.RegisterMeshmodelComponents(rw, req)
+
+			assert.Equal(t, http.StatusBadRequest, rw.Result().StatusCode)
 		})
 	}
 }
