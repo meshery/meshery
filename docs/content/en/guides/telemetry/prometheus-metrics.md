@@ -79,8 +79,10 @@ decoder, Meshery checks its build information.
   while `service/🚀` returns HTTP 502 because the slash requires encoding.
   Meshery also returns HTTP 502 if the decoder would change the fallback name.
 - If build information is unavailable, the version is unknown, or the backend
-  identifies itself as a product other than Prometheus, Meshery attempts the
-  encoded lookup unless the label is ambiguous, as in the example below.
+  identifies itself as a product other than Prometheus, Meshery sends names
+  such as `service.tier` literally when they form a safe path segment and
+  decoding preserves the name. Names containing a slash, as well as `.` and
+  `..`, still require an encoded lookup.
 
 For example, Meshery sends `U__6a__` literally to Prometheus versions older
 than 3.0.1. On 3.0.1 and newer, that spelling would select `6a_`, so Meshery
