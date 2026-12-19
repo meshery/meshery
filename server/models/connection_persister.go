@@ -13,6 +13,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/models/environments"
 	"github.com/meshery/meshkit/database"
+	mkerrors "github.com/meshery/meshkit/errors"
 	schemasConnection "github.com/meshery/schemas/models/v1beta3/connection"
 	schemasEnv "github.com/meshery/schemas/models/v1beta3/environment"
 	"gorm.io/gorm"
@@ -124,7 +125,10 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 	}
 	statusSummary, err := cp.getConnectionsStatusSummary()
 	if err != nil {
-		return nil, err
+		if code := mkerrors.GetCode(err); code != "" && code != "None" {
+			return nil, err
+		}
+		return nil, ErrDBRead(err)
 	}
 
 	connectionsPage := &connections.ConnectionPage{
@@ -349,7 +353,10 @@ func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Conn
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		if code := mkerrors.GetCode(err); code != "" && code != "None" {
+			return nil, err
+		}
+		return nil, ErrDBRead(err)
 	}
 
 	*connection = updatedConnection
