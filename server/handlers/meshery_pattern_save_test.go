@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/catalog/v1alpha1"
@@ -49,12 +50,17 @@ func newPatternPOSTFixture(t *testing.T) patternPOSTFixture {
 
 func (f patternPOSTFixture) post(t *testing.T, body string) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/pattern", strings.NewReader(body))
-	rec := httptest.NewRecorder()
-	f.h.handlePatternPOST(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, f.provider)
+	rec := f.doPost(body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
+}
+
+func (f patternPOSTFixture) doPost(body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	f.h.handlePatternPOST(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, f.provider)
+	return rec
 }
 
 func (f patternPOSTFixture) load(t *testing.T, id uuid.UUID) models.MesheryPattern {
@@ -212,6 +218,118 @@ func TestHandlePatternPOST_OmittedDesignFileStillInsertsNewDesign(t *testing.T) 
 				t.Errorf("pattern_file is empty, want the empty design stored as before")
 			}
 		})
+	}
+}
+
+func TestHandlePatternPOST_RejectsPublishedVisibility(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "canonical", body: `{"name":"catalog-spoof","visibility":"published"}`},
+		{name: "variant", body: `{"name":"catalog-spoof","visibility":" Published "}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+			rec := f.doPost(tc.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), models.ErrPublishedVisibilityCode) {
+				t.Errorf("response should carry %q, got %s", models.ErrPublishedVisibilityCode, rec.Body.String())
+			}
+			var count int64
+			if err := f.db.Model(&models.MesheryPattern{}).Count(&count).Error; err != nil {
+				t.Fatal(err)
+			}
+			if count != 0 {
+				t.Fatalf("published create wrote %d rows, want 0", count)
+			}
+		})
+	}
+}
+
+func TestHandlePatternPOST_RejectsPublishedResave(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+
+	rec := f.doPost(`{"id":"` + id.String() + `","name":"promoted","visibility":"Published"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), models.ErrPublishedVisibilityCode) {
+		t.Errorf("response should carry %q, got %s", models.ErrPublishedVisibilityCode, rec.Body.String())
+	}
+	got := f.load(t, id)
+	if got.Name != "demo" || got.Visibility != models.Private {
+		t.Errorf("stored name/visibility = %q/%q, want demo/private", got.Name, got.Visibility)
+	}
+}
+
+func TestHandlePatternUpdate_RejectsPublishedVisibility(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+
+	body := `{"name":"envelope","patternData":{"id":"` + id.String() + `","name":"promoted","visibility":"Published"}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+	rec := httptest.NewRecorder()
+	f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, f.provider)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), models.ErrPublishedVisibilityCode) {
+		t.Errorf("response should carry %q, got %s", models.ErrPublishedVisibilityCode, rec.Body.String())
+	}
+	got := f.load(t, id)
+	if got.Name != "demo" || got.Visibility != models.Private {
+		t.Errorf("stored name/visibility = %q/%q, want demo/private", got.Name, got.Visibility)
+	}
+}
+
+func TestCloneMesheryPatternHandler_ConvertsPublishedLegacyDesign(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	legacy := "name: legacy\nversion: 0.0.1\nservices: {}\n"
+	if err := f.db.Create(&models.MesheryPattern{
+		ID:          &id,
+		Name:        "legacy",
+		PatternFile: legacy,
+		Visibility:  models.Published,
+	}).Error; err != nil {
+		t.Fatalf("seed legacy design: %v", err)
+	}
+
+	provider := &mockCloneProvider{DefaultLocalProvider: f.provider, token: "test-token"}
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/clone/"+id.String(), strings.NewReader(`{"name":"legacy-copy"}`))
+	req = mux.SetURLVars(req, map[string]string{"id": id.String()})
+	rec := httptest.NewRecorder()
+	f.h.CloneMesheryPatternHandler(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	source := f.load(t, id)
+	if source.Visibility != models.Published {
+		t.Errorf("source visibility = %q, want %q", source.Visibility, models.Published)
+	}
+	if source.PatternFile == legacy {
+		t.Errorf("legacy source design was not converted and persisted")
+	}
+
+	var clone models.MesheryPattern
+	if err := f.db.First(&clone, "name = ?", "legacy-copy").Error; err != nil {
+		t.Fatalf("load clone: %v", err)
+	}
+	if clone.Visibility != models.Private {
+		t.Errorf("clone visibility = %q, want %q", clone.Visibility, models.Private)
+	}
+	if clone.ID == nil || *clone.ID == id {
+		t.Errorf("clone ID = %v, want a new ID", clone.ID)
 	}
 }
 
