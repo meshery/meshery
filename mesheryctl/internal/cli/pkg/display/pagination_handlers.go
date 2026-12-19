@@ -84,8 +84,7 @@ func listPageHandler[T any](displayData DisplayDataAsync, processDataFunc listRo
 
 		event := <-keysEvents
 		if event.Err != nil {
-			utils.Log.Error(fmt.Errorf("unable to capture keyboard events"))
-			return false, event.Err
+			return false, fmt.Errorf("unable to capture keyboard events: %w", event.Err)
 		}
 
 		if slices.Contains(escapeKeyboardKeys, event.Key) {
