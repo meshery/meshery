@@ -732,7 +732,7 @@ func ErrPublishCatalogFilter(err error) error {
 }
 
 func ErrGetMeshModels(err error) error {
-	return errors.New(ErrGetMeshModelsCode, errors.Alert, []string{"could not get meshmodel entities"}, []string{err.Error()}, []string{"Meshmodel entity could not be converted into valid json", "data in the registry was inconsistent"}, []string{"make sure correct and consistent data is present inside the registry", "drop the Meshmodel tables and restart Meshery server"})
+	return errors.New(ErrGetMeshModelsCode, errors.Alert, []string{"could not get meshmodel entities"}, []string{err.Error()}, []string{"The registry datastore could not be read", "Meshmodel entity could not be converted into valid json"}, []string{"Check that the Meshery datastore is reachable and not locked, then retry", "If the failure persists, check the Meshery server logs for the underlying database error"})
 }
 
 func ErrGetComponentDefinition(err error) error {

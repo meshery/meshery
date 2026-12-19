@@ -335,6 +335,15 @@
         "short_description": "YAML writer is nil",
         "probable_cause": "YAMLWriter was not initialized via NewYAMLWriter or was already closed",
         "suggested_remediation": "Construct YAMLWriter via NewYAMLWriter and avoid calling Write or Close after Close"
+      },
+      "1037": {
+        "name": "ErrEmptyPipelineCode",
+        "code": "1037",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Empty pipeline configuration",
+        "probable_cause": "Pipeline execution was invoked with zero stages or a stage containing zero steps",
+        "suggested_remediation": "Populate at least one stage and step before calling Pipeline.Run"
       }
     }
   }

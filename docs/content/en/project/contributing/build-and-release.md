@@ -70,13 +70,15 @@ In `meshery/meshery`, the repository Actions policy **Allow pull_request_target 
 | `label-commenter.yml` | Comments when a label is added to a pull request |
 | `auto-merge-meeting-minutes.yml` | Merges pull requests that change only `docs/meetings/` |
 
-None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`. A manual `workflow_dispatch` run, which only people with write access can start, checks out and runs the validator from whichever branch it is dispatched on, so dispatch it from `master`.
+None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`. It has no `workflow_dispatch` trigger, so only the workflow definition from `master` can run the token-using steps.
 
 The policy is a repository setting, not a file, so a pull request cannot change it, and only a repository administrator can edit it. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. To add a workflow that uses `pull_request_target`, or another event to one listed above:
 
 1. Ask a repository administrator in the pull request that adds the workflow to add its path (or the event) to the policy. Use `pull_request` instead wherever the workflow needs neither a write token nor any secret on fork pull requests: a `pull_request` run from a fork gets a read-only token and no secrets, read-only ones included.
 2. The administrator updates the policy before the workflow merges, or right after it.
 3. After merge, the author opens or updates a test pull request and confirms the workflow's run starts and completes instead of ending in `startup_failure`.
+
+If a meeting-minutes auto-merge run fails transiently, a maintainer can retry it by reopening the PR or pushing an empty commit or a meeting-minutes change to re-trigger `pull_request_target` for `synchronize` or `reopened`.
 
 A `pull_request_target` workflow runs with the base repository's token and secrets, so it must never check out, build or run code from the pull request. Read [Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) before adding one.
 
@@ -117,6 +119,8 @@ The workflow and the classifier script are loaded from the pull request revision
 Any other pull request must show a green no-mistakes run for the current head. The check calls the pinned [`require-no-mistakes`](https://github.com/kunchenguid/no-mistakes/tree/v1.106.1/.github/actions/require-no-mistakes) action, which passes only when the pull request body has the no-mistakes signature and a v1 pipeline attestation whose `head_sha` is the current head and whose `review`, `test`, and `document` steps are each `completed`. A skipped step, a failed step, or an attestation for an older commit fails the check. A test step approved over a failing configured test passes only when that attestation also carries `allow_test_command_override`. The action's README records that this is a contributor guardrail: the attestation is the pipeline's published declaration, not a cryptographic signature.
 
 The workflow always reports the check, including on exempt pull requests, so branch protection can require it. Requiring a check that does not run blocks the pull request. `master` branch protection today requires `DCO`. After this workflow is on `master`, add `PR must be raised via no-mistakes` beside it. Adding that context before the workflow is on `master` leaves every open pull request without a reported check.
+
+When the check fails on a pull request, `.github/workflows/no-mistakes-failure-help.yml` posts one comment on it with fix-it instructions for the common causes and a link to the contributor guide. It updates that comment on later failures and removes it once the check passes. It runs on `workflow_run`, so it can comment on pull requests from forks, and it never checks out pull request code: it only comments on the open pull request whose current head is the commit the failed run checked.
 
 Agents drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`. A clone without a `no-mistakes` remote needs `no-mistakes init` once, then `no-mistakes axi run --intent "<goal>"`.
 

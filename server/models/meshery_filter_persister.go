@@ -279,8 +279,8 @@ func (mfp *MesheryFilterPersister) SaveMesheryFilter(filter *MesheryFilter) ([]b
 // carries. POST /api/filter builds the record from the request, and a rename
 // from the UI carries only the ID, the name and empty catalog data, so Updates
 // skips zero-valued fields and those columns keep their stored values.
-// created_at is never written by a save, and an empty filter file or catalog
-// data is treated as not sent.
+// created_at is never written by a save, and an empty filter file, catalog
+// data or filter resource is treated as not sent.
 func (mfp *MesheryFilterPersister) updateSavedColumns(filter *MesheryFilter) error {
 	omit := []string{"created_at"}
 	if len(filter.FilterFile) == 0 {
@@ -288,6 +288,9 @@ func (mfp *MesheryFilterPersister) updateSavedColumns(filter *MesheryFilter) err
 	}
 	if len(filter.CatalogData) == 0 {
 		omit = append(omit, "catalog_data")
+	}
+	if filter.FilterResource == "" {
+		omit = append(omit, "filter_resource")
 	}
 	res := mfp.DB.Model(filter).Omit(omit...).Updates(filter)
 	// updated_at always changes, so no affected row means the filter was
