@@ -200,6 +200,26 @@ func TestLabelValuesDecodesData(t *testing.T) {
 	}
 }
 
+func TestLabelValuesEscapesSlashInLabelName(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/label/U__app_2e_kubernetes_2e_io_2f_name/values", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("match[]"); got != "workload_info" {
+			t.Errorf("match[] = %q, want workload_info", got)
+		}
+		_, _ = w.Write([]byte(`{"status":"success","data":["checkout"]}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	values, err := New(srv.URL, "", nil).LabelValues(context.Background(), "app.kubernetes.io/name", "workload_info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(values, []string{"checkout"}) {
+		t.Errorf("values = %v, want [checkout]", values)
+	}
+}
+
 func TestQueryRangePassthrough(t *testing.T) {
 	const promResp = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
 	var gotPath string

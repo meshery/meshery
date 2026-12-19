@@ -14,6 +14,7 @@ import (
 
 	"github.com/meshery/meshery/server/models/telemetry"
 	"github.com/meshery/meshkit/logger"
+	"github.com/prometheus/common/model"
 )
 
 // defaultTimeout bounds every outbound call to Prometheus so a slow or
@@ -280,6 +281,10 @@ func (c *Client) LabelValues(ctx context.Context, label, match string) ([]string
 	q := url.Values{}
 	if strings.TrimSpace(match) != "" {
 		q.Set("match[]", match)
+	}
+	// Prometheus requires values escaping when a label name contains a path separator.
+	if strings.Contains(label, "/") {
+		label = model.EscapeName(label, model.ValueEncodingEscaping)
 	}
 	body, err := c.do(ctx, http.MethodGet, "/api/v1/label/"+url.PathEscape(label)+"/values", q)
 	if err != nil {
