@@ -101,7 +101,7 @@ func staticUUID(seed interface{}) uuid.UUID {
 	return uuid.NewV5(uuid.NamespaceDNS, canonicalSeed(seed))
 }
 
-// matchName checks if a component or model name matches a selector pattern.
+// matchName checks if a model name matches a selector pattern.
 // Supports wildcards ("*"), exact match, and regex match (unanchored for legacy model selectors).
 func matchName(name, pattern string) bool {
 	if pattern == "*" {
