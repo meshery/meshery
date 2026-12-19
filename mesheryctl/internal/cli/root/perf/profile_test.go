@@ -4,14 +4,19 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var update = flag.Bool("update", false, "update golden files")
@@ -264,4 +269,82 @@ func TestFormatAdditionalOptions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestJoinStrings(t *testing.T) {
+	tests := []struct {
+		name     string
+		values   []string
+		expected string
+	}{
+		{name: "nil", values: nil, expected: ""},
+		{name: "empty", values: []string{}, expected: ""},
+		{name: "blank entries", values: []string{"", ""}, expected: ""},
+		{name: "whitespace entries", values: []string{" ", "\t"}, expected: ""},
+		{name: "single", values: []string{"fortio"}, expected: "fortio"},
+		{name: "single with blank", values: []string{"", "fortio"}, expected: "fortio"},
+		{name: "multiple", values: []string{"https://a.example.com", "https://b.example.com"}, expected: "https://a.example.com, https://b.example.com"},
+		{name: "multiple keeps order and skips blanks", values: []string{"fortio", " \t", "wrk2"}, expected: "fortio, wrk2"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, joinStrings(tt.values))
+		})
+	}
+}
+
+func TestProfileViewPrintsAllEndpointsAndLoadGenerators(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	_, filename, _, ok := runtime.Caller(0)
+	require.True(t, ok, "not able to get current working directory")
+	origToken := utils.TokenFlag
+	utils.TokenFlag = filepath.Join(filepath.Dir(filename), "fixtures", "auth.json")
+	defer func() { utils.TokenFlag = origToken }()
+
+	profileURL := testContext.BaseURL + "/api/performance/profiles"
+	var calls int
+	httpmock.RegisterResponderWithQuery(http.MethodGet, profileURL, "pagesize=25&page=0&search=my-profile",
+		func(req *http.Request) (*http.Response, error) {
+			calls++
+			query := req.URL.Query()
+			if query.Get("pagesize") != "25" || query.Get("page") != "0" || query.Get("search") != "my-profile" {
+				t.Errorf("profile view requested %s", req.URL.RawQuery)
+			}
+			return httpmock.NewStringResponse(http.StatusOK, `{
+				"profiles":[{
+					"id":"906f8876-33b5-4a97-906e-7a409d3b8ae9",
+					"name":"my-profile",
+					"endpoints":["https://a.example.com"," ", "https://b.example.com"],
+					"loadGenerators":["fortio","", "wrk2"]
+				}],
+				"totalCount":1
+			}`), nil
+		})
+
+	resetVariables()
+	defer resetVariables()
+
+	readPipe, writePipe, err := os.Pipe()
+	require.NoError(t, err)
+	origStdout := os.Stdout
+	os.Stdout = writePipe
+	defer func() { os.Stdout = origStdout }()
+
+	PerfCmd.SetArgs([]string{"profile", "my-profile", "--view"})
+	runErr := PerfCmd.Execute()
+
+	require.NoError(t, writePipe.Close())
+	os.Stdout = origStdout
+	output, err := io.ReadAll(readPipe)
+	require.NoError(t, err)
+	require.NoError(t, readPipe.Close())
+	require.NoError(t, runErr)
+	require.Equal(t, 1, calls)
+
+	assert.Contains(t, string(output), "Endpoint: https://a.example.com, https://b.example.com\n")
+	assert.Contains(t, string(output), "Load Generators: fortio, wrk2\n")
 }
