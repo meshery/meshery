@@ -133,15 +133,23 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
 }
 
 func processConnectionData(connectionsResponse *connection.ConnectionPage) ([][]string, int64) {
-	rows := [][]string{}
-	for _, connection := range connectionsResponse.Connections {
-		row := getConnectionDetail(connection)
-		rows = append(rows, row)
+	if connectionsResponse == nil {
+		return [][]string{}, 0
 	}
+	rows := make([][]string, 0, len(connectionsResponse.Connections))
+	for _, connection := range connectionsResponse.Connections {
+		if row := getConnectionDetail(connection); row != nil {
+			rows = append(rows, row)
+		}
+	}
+	// Pagination and --count use the server total, independent of this page.
 	return rows, int64(connectionsResponse.TotalCount)
 }
 
 func getConnectionDetail(connection *connection.Connection) []string {
+	if connection == nil {
+		return nil
+	}
 	data := make([]string, 5)
 
 	data[0] = connection.ID.String()
