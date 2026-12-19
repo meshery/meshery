@@ -106,6 +106,9 @@ const varName = (ref?: string): string | null => {
   return m ? (m[1] ?? m[2] ?? m[3])! : null;
 };
 
+const isExtendedVarSyntax = (ref?: string): boolean =>
+  !!ref && (/^\[\[\w+(?::[^\]]+)?\]\]$/.test(ref) || /^\$\{\w+:[^}]+\}$/.test(ref));
+
 interface DatasourceQueryType {
   type: string;
   // The variable reference that could not be turned into a concrete type.
@@ -217,27 +220,29 @@ export function resolveDatasource(
   const name = varName(ref);
   if (name) {
     const dsVar = templateVars.find((v) => v.name === name && v.type === 'datasource');
-    const queryType: DatasourceQueryType = typed
-      ? datasourceQueryType(dsVar, templateVars)
-      : { type: '' };
-    // An unresolved type reference must not silently fall back to the default
-    // datasource of another type.
-    if (typed && queryType.unresolved) {
+    if (dsVar || !isExtendedVarSyntax(ref)) {
+      const queryType: DatasourceQueryType = typed
+        ? datasourceQueryType(dsVar, templateVars)
+        : { type: '' };
+      // An unresolved type reference must not silently fall back to the default
+      // datasource of another type.
+      if (typed && queryType.unresolved) {
+        return {
+          uid: '',
+          error: `Unable to resolve datasource type "${queryType.unresolved}" for the "${name}" variable.`,
+        };
+      }
+      const requiredType = queryType.type;
+      const current = (dsVar?.current ?? []).filter((c) => c && c !== ALL_VALUE);
+      const uid = matchDatasource(current[0] ?? '', datasources, requiredType);
+      if (uid) return { uid };
       return {
         uid: '',
-        error: `Unable to resolve datasource type "${queryType.unresolved}" for the "${name}" variable.`,
+        error: requiredType
+          ? `No datasource of type "${requiredType}" is available for the "${name}" variable.`
+          : `Could not resolve a datasource for the "${name}" variable.`,
       };
     }
-    const requiredType = queryType.type;
-    const current = (dsVar?.current ?? []).filter((c) => c && c !== ALL_VALUE);
-    const uid = matchDatasource(current[0] ?? '', datasources, requiredType);
-    if (uid) return { uid };
-    return {
-      uid: '',
-      error: requiredType
-        ? `No datasource of type "${requiredType}" is available for the "${name}" variable.`
-        : `Could not resolve a datasource for the "${name}" variable.`,
-    };
   }
   const uid = matchDatasource(ref ?? '', datasources) ?? '';
   if (!uid) {

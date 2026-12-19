@@ -503,6 +503,33 @@ describe('resolveDatasourceUid', () => {
     expect(resolveDatasourceUid('not-listed', [], datasources)).toBe('not-listed');
   });
 
+  it('matches literal extended-syntax datasource names without template variables', () => {
+    const catalog: Datasource[] = [
+      { uid: 'prom-default', name: 'Prometheus', type: 'prometheus', isDefault: true },
+      { uid: 'literal-bracket', name: '[[metrics]]', type: 'prometheus' },
+      { uid: 'literal-braced-format', name: '${metrics:raw}', type: 'prometheus' },
+      { uid: 'literal-bracket-format', name: '[[metrics:raw]]', type: 'prometheus' },
+    ];
+    expect(resolveDatasource('[[metrics]]', [], catalog)).toEqual({ uid: 'literal-bracket' });
+    expect(resolveDatasource('${metrics:raw}', [], catalog)).toEqual({
+      uid: 'literal-braced-format',
+    });
+    expect(resolveDatasource('[[metrics:raw]]', [], catalog)).toEqual({
+      uid: 'literal-bracket-format',
+    });
+  });
+
+  it('prefers a declared datasource variable over a literal extended-syntax name', () => {
+    const catalog: Datasource[] = [
+      { uid: 'prom-default', name: 'Prometheus', type: 'prometheus', isDefault: true },
+      { uid: 'literal-bracket', name: '[[metrics]]', type: 'prometheus' },
+    ];
+    const vars: TemplateVar[] = [
+      { name: 'metrics', type: 'datasource', query: 'prometheus', current: ['Prometheus'] },
+    ];
+    expect(resolveDatasource('[[metrics]]', vars, catalog)).toEqual({ uid: 'prom-default' });
+  });
+
   const mixed: Datasource[] = [
     { uid: 'logs-main', name: 'Loki', type: 'loki', isDefault: true },
     { uid: 'metrics-prod', name: 'Prometheus', type: 'prometheus' },
