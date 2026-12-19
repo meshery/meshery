@@ -158,15 +158,36 @@ func TestNewPatternFileFromK8sManifest_EmptyManifest(t *testing.T) {
 	}
 }
 
-func TestNewPatternFileFromCytoscapeJSJSON_NilStylesAndPosition(t *testing.T) {
-	inputs := map[string]string{
-		"no position":   `{"elements":[{"scratch":{"_data":{"displayName":"a"}}}]}`,
-		"with position": `{"elements":[{"position":{"x":1,"y":2},"scratch":{"_data":{"displayName":"a"}}}]}`,
+func TestNewPatternFileFromCytoscapeJSJSON_RetainsComponents(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		wantPos bool
+	}{
+		{"no position", `{"elements":[{"scratch":{"_data":{"displayName":"a"}}}]}`, false},
+		{"with position", `{"elements":[{"position":{"x":1,"y":2},"scratch":{"_data":{"displayName":"a"}}}]}`, true},
 	}
-	for name, in := range inputs {
-		t.Run(name, func(t *testing.T) {
-			if _, err := NewPatternFileFromCytoscapeJSJSON("my-design", []byte(in)); err != nil {
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pf, err := NewPatternFileFromCytoscapeJSJSON("my-design", []byte(tc.input))
+			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(pf.Components) != 1 {
+				t.Fatalf("expected 1 component, got %d", len(pf.Components))
+			}
+			c := pf.Components[0]
+			if c.DisplayName != "a" {
+				t.Fatalf("expected component %q, got %q", "a", c.DisplayName)
+			}
+			if !tc.wantPos {
+				return
+			}
+			if c.Styles == nil || c.Styles.Position == nil {
+				t.Fatalf("expected position to be set")
+			}
+			if c.Styles.Position.X != 1 || c.Styles.Position.Y != 2 {
+				t.Fatalf("expected position (1, 2), got (%v, %v)", c.Styles.Position.X, c.Styles.Position.Y)
 			}
 		})
 	}

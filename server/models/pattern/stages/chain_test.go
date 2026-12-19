@@ -3,6 +3,7 @@ package stages
 import (
 	"encoding/json"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -545,6 +546,266 @@ func TestHydrateComponentWithOriginalTypeRejectsANonObjectSpec(t *testing.T) {
 		if err == nil || err.Error() != "invalid spec provided for component: "+kind {
 			t.Errorf("%s: got error %v, want the spec reported as invalid", kind, err)
 		}
+	}
+}
+
+func TestChainSkipsIgnoredComponents(t *testing.T) {
+	for _, tt := range []struct {
+		name, status string
+		dependsOn    any
+		want         []string
+	}{
+		{"ignored", "ignored", []string{"api"}, []string{"api"}},
+		{"enabled", "enabled", []string{"api"}, []string{"api", "worker"}},
+		{"invalid reference on an ignored component", "ignored", "not-a-list", []string{"api"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			api := chainComponent("api")
+			worker := chainComponentWithRawDependsOn("worker", tt.dependsOn)
+			worker["status"] = tt.status
+			runChain(t, act, api, worker)
+			if got := act.order(); act.terminated != nil || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("deployed %v, want %v, error %v", got, tt.want, act.terminated)
+			}
+			data := &Data{Pattern: decodeDesign(t, api, worker)}
+			CreateChain().Add(Format()).Add(DryRun(&stubInfoProvider{}, act)).Process(data)
+			if !reflect.DeepEqual(act.dryRun, tt.want) {
+				t.Errorf("dry run included %v, want %v", act.dryRun, tt.want)
+			}
+		})
+	}
+}
+
+func TestChainRejectsAnIgnoredDependency(t *testing.T) {
+	act := newChainActionProvider(t)
+	worker := chainComponent("worker")
+	worker["status"] = "ignored"
+	runChain(t, act, chainComponent("api", "worker"), worker)
+	if act.terminated == nil || len(act.order()) != 0 {
+		t.Errorf("expected an unresolved dependency, got %v and dispatched %v", act.terminated, act.order())
+	}
+}
+
+// Undeploy dispatches only active components. An ignored component may never
+// have been deployed by Meshery, and this path records no prior deployment, so
+// switching a component to ignored does not remove an already running resource.
+func TestUndeploySkipsIgnoredComponents(t *testing.T) {
+	log, err := logger.New("chain-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+	for _, tt := range []struct {
+		status string
+		want   []string
+	}{
+		{"ignored", []string{"api"}},
+		{"enabled", []string{"api", "worker"}},
+	} {
+		t.Run(tt.status, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			worker := chainComponent("worker")
+			worker["status"] = tt.status
+			data := &Data{
+				Pattern:                       decodeDesign(t, chainComponent("api"), worker),
+				DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+				Other:                         map[string]interface{}{},
+			}
+			undeploy := &stubInfoProvider{isDelete: true}
+			CreateChain().
+				Add(Format()).
+				Add(Filler(true)).
+				Add(Validator(undeploy, act, false)).
+				Add(Provision(undeploy, act, log)).
+				Process(data)
+			got := act.order()
+			sort.Strings(got)
+			if act.terminated != nil || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("undeployed %v, want %v, error %v", got, tt.want, act.terminated)
+			}
+		})
+	}
+}
+
+func TestChainKeepsDeclaredPositionsPastIgnoredComponents(t *testing.T) {
+	for _, tt := range []struct {
+		name, ref string
+		wantErr   bool
+	}{
+		{"active target after ignored component", "components.1.configuration.spec.port", false},
+		{"ignored target", "components.0.configuration.spec.port", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			a, b, c := chainComponent("a"), chainComponent("b"), chainComponent("c")
+			a["status"] = "ignored"
+			a["configuration"] = map[string]any{"bad": "$(#ref.components.9.displayName)"}
+			b["configuration"] = map[string]any{"spec": map[string]any{"port": 222}}
+			c["configuration"] = map[string]any{"spec": map[string]any{"port": 333, "targetPort": "$(#ref." + tt.ref + ")"}}
+			design, reported := runChain(t, act, a, b, c)
+			if tt.wantErr {
+				if act.terminated == nil || !strings.Contains(act.terminated.Error(), tt.ref) || len(act.order()) != 0 {
+					t.Fatalf("dispatched %v with error %v, want an unresolved reference to %s", act.order(), act.terminated, tt.ref)
+				}
+				return
+			}
+			if act.terminated != nil || len(reported) != 2 || len(design.Components) != 2 {
+				t.Fatalf("dispatched %v with error %v, want b and c", act.order(), act.terminated)
+			}
+			spec, _ := design.Components[1].Configuration["spec"].(map[string]any)
+			if got := spec["targetPort"]; got != "222" {
+				t.Errorf("targetPort = %v, want b's port 222", got)
+			}
+		})
+	}
+}
+
+// Without ignored components, dry run still reports per-component
+// diagnostics even when a real deployment would have no valid plan.
+func TestDryRunWithoutIgnoredComponents(t *testing.T) {
+	for _, dependency := range []string{"ghost", "api"} {
+		t.Run(dependency, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			prov := &stubInfoProvider{}
+			data := &Data{
+				Pattern:                       decodeDesign(t, chainComponent("api", dependency), chainComponent("worker")),
+				DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+			}
+			CreateChain().Add(Format()).Add(FillerFor(prov, true)).
+				Add(Validator(prov, act, false)).Add(DryRun(prov, act)).Process(data)
+			if act.terminated != nil || !reflect.DeepEqual(act.dryRun, []string{"api", "worker"}) {
+				t.Fatalf("dry run reached %v with error %v, want both components", act.dryRun, act.terminated)
+			}
+		})
+	}
+}
+
+func TestDryRunChecksDependencies(t *testing.T) {
+	for _, tt := range []struct {
+		name, dependency  string
+		isDelete, wantErr bool
+	}{
+		{"deploy needs the worker", "worker", false, true},
+		{"undeploy leaves the worker alone", "worker", true, false},
+		{"unknown dependency on deploy", "ghost", false, true},
+		{"unknown dependency on undeploy", "ghost", true, true},
+		{"cycle", "api", false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			prov := &stubInfoProvider{isDelete: tt.isDelete}
+			worker := chainComponent("worker")
+			worker["status"] = "ignored"
+			data := &Data{
+				Pattern:                       decodeDesign(t, chainComponent("api", tt.dependency), worker),
+				DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+			}
+			CreateChain().Add(Format()).Add(FillerFor(prov, true)).
+				Add(Validator(prov, act, false)).Add(DryRun(prov, act)).Process(data)
+			if tt.wantErr {
+				if act.terminated == nil || len(act.dryRun) != 0 {
+					t.Fatalf("dry run reached %v with error %v, want planning to fail", act.dryRun, act.terminated)
+				}
+				return
+			}
+			if act.terminated != nil || !reflect.DeepEqual(act.dryRun, []string{"api"}) {
+				t.Fatalf("dry run reached %v with error %v, want only api", act.dryRun, act.terminated)
+			}
+		})
+	}
+}
+
+func TestUndeployReadsIgnoredDeclaration(t *testing.T) {
+	log, err := logger.New("chain-test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := &stubInfoProvider{isDelete: true}
+	act := newChainActionProvider(t)
+	worker, api := chainComponent("worker"), chainComponent("api")
+	worker["status"] = "ignored"
+	worker["configuration"] = map[string]any{"spec": map[string]any{"target Port": 8080}, "unused": "$(#ref.nowhere)"}
+	api["configuration"] = map[string]any{"spec": map[string]any{"targetPort": "$(#ref.components.0.configuration.spec.targetPort)"}}
+	data := &Data{
+		Pattern:                       decodeDesign(t, worker, api),
+		DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+		Other:                         map[string]interface{}{},
+	}
+	CreateChain().Add(Format()).Add(FillerFor(prov, true)).
+		Add(Validator(prov, act, false)).Add(Provision(prov, act, log)).Process(data)
+	if got := act.order(); act.terminated != nil || !reflect.DeepEqual(got, []string{"api"}) {
+		t.Fatalf("undeployed %v with error %v, want only api", got, act.terminated)
+	}
+	spec, _ := data.Pattern.Components[0].Configuration["spec"].(map[string]any)
+	if got := spec["targetPort"]; got != "8080" {
+		t.Errorf("targetPort = %v, want 8080", got)
+	}
+}
+
+// An undeploy leaves ignored components in place, so a name that refers to one
+// orders nothing. It must not stop the enabled components from being removed.
+func TestUndeployDependencyOnIgnoredComponent(t *testing.T) {
+	log, err := logger.New("chain-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+	ignored := func(c map[string]interface{}) map[string]interface{} {
+		c["status"] = "ignored"
+		return c
+	}
+	for _, tt := range []struct {
+		name       string
+		components []map[string]interface{}
+		want       []string
+		wantErr    string
+	}{
+		{"unrelated ignored component", []map[string]interface{}{chainComponent("api"), ignored(chainComponent("worker", "another"))}, []string{"api"}, ""},
+		{"ignored dependent", []map[string]interface{}{chainComponent("api"), ignored(chainComponent("worker", "api"))}, nil, "worker"},
+		{"ignored dependent through a reference", []map[string]interface{}{chainComponent("api"), ignored(chainComponent("worker", "$(#ref.components.0.displayName)"))}, nil, "worker"},
+		{"two ignored components", []map[string]interface{}{chainComponent("api"), ignored(chainComponent("worker", "cache")), ignored(chainComponent("cache"))}, []string{"api"}, ""},
+		{"indirect dependency", []map[string]interface{}{chainComponent("api"), ignored(chainComponent("worker", "cache")), ignored(chainComponent("cache", "api"))}, nil, "cache"},
+		{"enabled dependent", []map[string]interface{}{chainComponent("api", "worker"), ignored(chainComponent("worker"))}, []string{"api"}, ""},
+		{"order among enabled components", []map[string]interface{}{chainComponent("db"), chainComponent("api", "db", "cache"), ignored(chainComponent("cache"))}, []string{"api", "db"}, ""},
+		{"enabled and ignored share a name", []map[string]interface{}{chainComponent("api", "worker"), chainComponent("worker"), ignored(chainComponent("worker"))}, []string{"api", "worker"}, ""},
+		{"unknown name", []map[string]interface{}{chainComponent("api", "ghost"), ignored(chainComponent("worker"))}, nil, "ghost"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			act := newChainActionProvider(t)
+			data := &Data{
+				Pattern:                       decodeDesign(t, tt.components...),
+				DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+				Other:                         map[string]interface{}{},
+			}
+			undeploy := &stubInfoProvider{isDelete: true}
+			CreateChain().
+				Add(Format()).
+				Add(FillerFor(undeploy, true)).
+				Add(Validator(undeploy, act, false)).
+				Add(Provision(undeploy, act, log)).
+				Process(data)
+			got := act.order()
+			if tt.wantErr != "" {
+				if act.terminated == nil || !strings.Contains(act.terminated.Error(), tt.wantErr) || len(got) != 0 {
+					t.Fatalf("undeployed %v with error %v, want a dependency error naming %s", got, act.terminated, tt.wantErr)
+				}
+				return
+			}
+			if act.terminated != nil || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("undeployed %v with error %v, want %v", got, act.terminated, tt.want)
+			}
+		})
+	}
+}
+
+func TestDryRunProtectsIgnoredDependency(t *testing.T) {
+	prov := &stubInfoProvider{isDelete: true}
+	act := newChainActionProvider(t)
+	worker := chainComponent("worker", "api")
+	worker["status"] = "ignored"
+	data := &Data{Pattern: decodeDesign(t, chainComponent("api"), worker), DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{}}
+	CreateChain().Add(Format()).Add(FillerFor(prov, true)).Add(Validator(prov, act, false)).Add(DryRun(prov, act)).Process(data)
+	if len(act.dryRun) != 0 || act.terminated == nil || !strings.Contains(act.terminated.Error(), "api") || !strings.Contains(act.terminated.Error(), "worker") {
+		t.Fatalf("dry run reached %v with %v, want both names and no cluster requests", act.dryRun, act.terminated)
 	}
 }
 

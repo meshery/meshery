@@ -4626,8 +4626,17 @@
         "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
       },
       "1528": {
-        "name": "ErrInvalidComponentIDCode",
+        "name": "ErrIgnoredDependencyCode",
         "code": "1528",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "An ignored component depends on a component being removed",
+        "probable_cause": "The component you are removing is still in the dependsOn list of the ignored component",
+        "suggested_remediation": "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+      },
+      "1529": {
+        "name": "ErrInvalidComponentIDCode",
+        "code": "1529",
         "severity": "Alert",
         "long_description": "",
         "short_description": "A design contains nil component entries or components with missing or duplicate identifiers",

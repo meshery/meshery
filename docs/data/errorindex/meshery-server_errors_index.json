@@ -8182,12 +8182,29 @@
     },
     {
       "code": "meshery-server-1528",
-      "moniker": "ErrInvalidComponentIDCode",
+      "moniker": "ErrIgnoredDependencyCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1528",
+      "severity": "alert",
+      "shortDescription": "An ignored component depends on a component being removed",
+      "probableCause": [
+        "The component you are removing is still in the dependsOn list of the ignored component"
+      ],
+      "suggestedRemediation": [
+        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+      ]
+    },
+    {
+      "code": "meshery-server-1529",
+      "moniker": "ErrInvalidComponentIDCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1529",
       "severity": "alert",
       "shortDescription": "A design contains nil component entries or components with missing or duplicate identifiers",
       "probableCause": [

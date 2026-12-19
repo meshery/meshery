@@ -12,7 +12,8 @@ const (
 	ErrAmbiguousDependencyCode  = "meshery-server-1477"
 	ErrUnknownPlanNodeCode      = "meshery-server-1478"
 	ErrCyclicDependencyCode     = "meshery-server-1479"
-	ErrInvalidComponentIDCode   = "meshery-server-1528"
+	ErrIgnoredDependencyCode    = "meshery-server-1528"
+	ErrInvalidComponentIDCode   = "meshery-server-1529"
 )
 
 // Each error below divides its text between the two audiences that read it,
@@ -94,6 +95,18 @@ func ErrUnknownPlanNode(missing, referencedBy string) error {
 		[]string{fmt.Sprintf("%s refers to %s, but no component with that identifier is being acted on", referencedBy, missing)},
 		[]string{"The design is internally inconsistent: it declares a dependency on a component that it does not contain"},
 		[]string{"Open the design in Meshery, remove or repoint the dangling dependency, and try again"},
+	)
+}
+
+// ErrIgnoredDependency reports a dependency that must outlive its ignored dependent.
+func ErrIgnoredDependency(design, ignored, dependency string) error {
+	return errors.New(
+		ErrIgnoredDependencyCode,
+		errors.Alert,
+		[]string{"An ignored component depends on a component being removed"},
+		[]string{fmt.Sprintf("Meshery left design %q in place. The ignored component %q depends on %q, which would be removed.", design, ignored, dependency)},
+		[]string{"The component you are removing is still in the dependsOn list of the ignored component"},
+		[]string{"If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."},
 	)
 }
 
