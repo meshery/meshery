@@ -104,7 +104,7 @@ vi.mock('../metadata', () => ({
 
 vi.mock('../common', () => ({
   DefaultTableCell: () => <div />,
-  SortableTableCell: () => <div />,
+  SortableTableCell: (props) => <div data-testid={`sort-cell-${props.columnData?.name}`} />,
 }));
 
 vi.mock('../../../utils/utils', () => ({
@@ -538,5 +538,70 @@ describe('MeshSyncTable', () => {
 
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ details: 'boom' }));
     expect(refreshButton()).toBeEnabled();
+  });
+
+  it('maps API sort keys back to column names in options.sortOrder for nested metadata columns', () => {
+    render(<MeshSyncTable />);
+
+    // Initial sortOrder is 'creation_timestamp desc' -> must match 'metadata.creationTimestamp'
+    expect(dataTableProps.options.sortOrder).toEqual({
+      name: 'metadata.creationTimestamp',
+      direction: 'desc',
+    });
+
+    const cases = [
+      { label: 'Name', columnName: 'metadata.name', apiKey: 'name' },
+      { label: 'Namespace', columnName: 'metadata.namespace', apiKey: 'namespace' },
+      {
+        label: 'Discovered At',
+        columnName: 'metadata.creationTimestamp',
+        apiKey: 'creation_timestamp',
+      },
+    ];
+
+    for (const { label, columnName, apiKey } of cases) {
+      const index = dataTableProps.columns.findIndex((col) => col.label === label);
+
+      act(() => {
+        dataTableProps.options.onTableChange('sort', {
+          activeColumn: index,
+          announceText: `Table now sorted by ${label} : ascending`,
+        });
+      });
+
+      expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ order: `${apiKey} asc` }),
+      );
+      expect(dataTableProps.options.sortOrder).toEqual({
+        name: columnName,
+        direction: 'asc',
+      });
+
+      act(() => {
+        dataTableProps.options.onTableChange('sort', {
+          activeColumn: index,
+          announceText: `Table now sorted by ${label} : descending`,
+        });
+      });
+
+      expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ order: `${apiKey} desc` }),
+      );
+      expect(dataTableProps.options.sortOrder).toEqual({
+        name: columnName,
+        direction: 'desc',
+      });
+
+      const column = dataTableProps.columns[index];
+      const { unmount } = render(
+        column.options.customHeadRender(
+          { index, name: column.name, label: column.label },
+          vi.fn(),
+          dataTableProps.options.sortOrder,
+        ),
+      );
+      expect(screen.getByTestId(`sort-cell-${columnName}`)).toBeInTheDocument();
+      unmount();
+    }
   });
 });
