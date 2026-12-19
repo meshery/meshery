@@ -358,3 +358,41 @@ describe('TypingFilter', () => {
     expect(screen.getByTestId('autocomplete')).toBeInTheDocument();
   });
 });
+
+describe('TypingFilter values that contain a colon', () => {
+  const typeValue = (text: string) => act(() => lastAutocompleteProps.onInputChange(null, text));
+
+  it('offers the whole typed value, colon included, for a free-text filter', () => {
+    render(
+      <TypingFilter
+        filterSchema={filterSchema}
+        placeholder="Filter..."
+        handleFilter={vi.fn()}
+        defaultFilters={[]}
+      />,
+    );
+
+    typeValue('author: svc:bot');
+
+    expect(lastAutocompleteProps.options).toEqual([
+      { type: 'AUTHOR', value: 'svc:bot', label: 'author: svc:bot' },
+    ]);
+  });
+
+  it('keeps the whole typed value, colon included, when Enter adds a free-text filter', () => {
+    const handleFilter = vi.fn();
+    render(
+      <TypingFilter
+        filterSchema={filterSchema}
+        placeholder="Filter..."
+        handleFilter={handleFilter}
+        defaultFilters={[]}
+      />,
+    );
+
+    typeValue('author: svc:bot');
+    fireEvent.keyDown(screen.getByTestId('input-field'), { key: 'Enter' });
+
+    expect(handleFilter).toHaveBeenCalledWith({ author: ['svc:bot'] });
+  });
+});
