@@ -69,7 +69,8 @@ decoder, Meshery checks its build information.
 
 - If the backend reports a Prometheus compatibility version older than 3.0.1,
   Meshery looks up names such as `service.tier` and `service-tier` literally.
-  VictoriaMetrics v1.122.0 uses this path. On these older versions, Meshery
+  VictoriaMetrics v1.122.0 reports version 2.24.0 when its build information
+  is accessible. With a reported version older than 3.0.1, Meshery
   returns HTTP 502 for names containing a slash (such as `app.kubernetes.io/name`)
   and for the names `.` and `..`, because they require encoding.
 - On Prometheus 3.0.1 and newer, Meshery uses the encoded name when the
