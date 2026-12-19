@@ -70,7 +70,7 @@ vi.mock('../../css/icons.styles', () => ({
 
 vi.mock('./TooltipIcon', () => ({
   default: ({ children, onClick, title }: any) => (
-    <button data-testid={`tip-${title}`} onClick={onClick}>
+    <button aria-label={title} data-testid={`tip-${title}`} onClick={onClick}>
       {children}
     </button>
   ),
@@ -202,5 +202,17 @@ describe('YAMLEditor', () => {
     };
     rerender(<YAMLEditor filter={nextFilter} onClose={() => {}} onSubmit={() => {}} />);
     expect(screen.getByTestId('codemirror')).toHaveValue('apiVersion: v2');
+  });
+
+  it('exposes accessible names on fullscreen and exit icon buttons', async () => {
+    const user = userEvent.setup();
+    render(<YAMLEditor filter={filter} onClose={vi.fn()} onSubmit={vi.fn()} />);
+
+    const enterFullscreenBtn = screen.getByRole('button', { name: /enter fullscreen/i });
+    expect(enterFullscreenBtn).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^exit$/i })).toBeInTheDocument();
+
+    await user.click(enterFullscreenBtn);
+    expect(screen.getByRole('button', { name: /exit fullscreen/i })).toBeInTheDocument();
   });
 });
