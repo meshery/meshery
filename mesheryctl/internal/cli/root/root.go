@@ -76,7 +76,7 @@ mesheryctl --verbose
 		// Initialize a validator and add it to the command context
 		// This allows us to use the same validator instance across all subcommands and avoid initializing multiple instances of the validator
 		mesheryctlflags.InitValidators(cmd)
-		return nil
+		return checkExplicitConfig(cmd)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
@@ -163,6 +163,7 @@ func init() {
 
 	RootCmd.AddCommand(availableSubcommands...)
 	RootCmd.SetHelpCommand(newHelpCommand())
+	checkConfigInOwnHooks(RootCmd)
 }
 
 func newHelpCommand() *cobra.Command {
@@ -201,7 +202,8 @@ func initConfig() {
 	utils.SetKubeConfig()
 	// Allow user to override config file with use of --config global flag
 	if cfgFile != utils.DefaultConfigPath {
-		// Use config file from the flag.
+		// Use config file from the flag. checkExplicitConfig, run before the
+		// command, rejects a path that is not a file.
 		viper.SetConfigFile(cfgFile)
 		// Otherwise, use the default `config.yaml` config file
 	} else {
@@ -252,6 +254,58 @@ func initConfig() {
 		utils.Log.Debugf("unable to read config file: %v", err)
 	} else {
 		utils.Log.Debug("Using config file:", viper.ConfigFileUsed())
+	}
+}
+
+// checkConfigFile returns an error unless path names an existing file.
+func checkConfigFile(path string) error {
+	stat, err := os.Stat(path)
+	if err != nil {
+		return utils.ErrReadConfigFile(err)
+	}
+	if stat.IsDir() {
+		return utils.ErrReadConfigFile(fmt.Errorf("%s is a directory", path))
+	}
+	return nil
+}
+
+// checkExplicitConfig returns an error when --config names a path that is
+// not a file, so the command does not run with an empty config. Commands
+// that do not read the meshconfig still run.
+func checkExplicitConfig(cmd *cobra.Command) error {
+	if cfgFile == utils.DefaultConfigPath || configFreeCommand(cmd) {
+		return nil
+	}
+	return checkConfigFile(cfgFile)
+}
+
+// configFreeCommand reports whether cmd does not read the meshconfig.
+// Without a subcommand, mesheryctl only prints help. Shell completion
+// (__complete) disables flag parsing, so --config never reaches it.
+func configFreeCommand(cmd *cobra.Command) bool {
+	return !cmd.HasParent() || cmd.Name() == "help" || cmd.Name() == "completion"
+}
+
+// checkConfigInOwnHooks makes commands under c that define their own
+// persistent pre-run hook run checkExplicitConfig first: cobra runs only the
+// nearest such hook, so the root one is skipped for them.
+func checkConfigInOwnHooks(c *cobra.Command) {
+	for _, sub := range c.Commands() {
+		pre, preE := sub.PersistentPreRun, sub.PersistentPreRunE
+		if pre != nil || preE != nil {
+			sub.PersistentPreRun = nil
+			sub.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+				if err := checkExplicitConfig(cmd); err != nil {
+					return err
+				}
+				if preE != nil {
+					return preE(cmd, args)
+				}
+				pre(cmd, args)
+				return nil
+			}
+		}
+		checkConfigInOwnHooks(sub)
 	}
 }
 
