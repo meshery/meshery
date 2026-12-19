@@ -89,7 +89,7 @@ jobs:
             printf '\n' >> out/ui/test-report.md
           done
       - name: Upload merged e2e-test-report
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-test-report
           path: |
@@ -113,7 +113,7 @@ jobs:
           path: allure-results
           merge-multiple: true
       - name: Upload merged allure-results
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: allure-results
           path: allure-results/
