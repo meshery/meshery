@@ -24,6 +24,7 @@ it.each([
   ['', '/d/new/node', '/d/new/node'],
   ['/d', '/d/new/node', '/d/d/new/node'],
   ['/d', '/d/d/new', '/d/d/new'],
+  ['/metrics/d', '/d/d/new', '/metrics/d/d/new'],
   ['', '/d/a+b/node', '/d/a+b/node', 'a+b'],
   ['/grafana', '/d/a%2bb/node', '/grafana/d/a%2bb/node', 'a+b'],
   ['/grafana', '/grafana/d/d/d', '/grafana/d/d/d', 'd'],
@@ -51,6 +52,11 @@ it('preserves the dashboard slug when the hit also matches a mounted slugless ro
     'href',
     'https://grafana.example/d/d/d/d',
   );
+});
+
+it('requires a whole mount segment to disambiguate a slugless hit', () => {
+  renderBoard('https://grafana.example/metrics/board', '/d/d/new');
+  expect(screen.queryByRole('link', { name: 'Open dashboard in Grafana' })).toBeNull();
 });
 
 it.each([

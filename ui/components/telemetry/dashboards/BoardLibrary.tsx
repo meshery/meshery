@@ -47,7 +47,7 @@ function dashboardHref(
       const slugged = segments.slice(-3);
       if (decodeURIComponent(slugged[1]) === uid) {
         route = slugged;
-      } else if (!prefix || path !== prefix + '/' + route.join('/')) {
+      } else if (!prefix.endsWith(segments.slice(0, -2).join('/'))) {
         // Only the configured mount can disambiguate a slugless /d/d/<uid>.
         return undefined;
       }
