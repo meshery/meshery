@@ -98,53 +98,59 @@ getcodeelement.each(function () {
     $(this).after(clipButton);
 });
 
-var clipboard = new Clipboard('.clipbtn', {
-    text: function (trigger) {
-        var container = trigger.closest('pre') || trigger.closest('.highlight') || trigger.closest('.rest-api-try-item__url-wrap');
-        var content = container ? container.querySelector('.clipboardjs') : null;
-        var text = content ? content.textContent : '';
-        return text.trim().replace(/^\s*\$\s+/gm, '');
+if (typeof Clipboard === 'function' && typeof Clipboard.isSupported === 'function') {
+    try {
+        var clipboard = new Clipboard('.clipbtn', {
+            text: function (trigger) {
+                var container = trigger.closest('pre') || trigger.closest('.highlight') || trigger.closest('.rest-api-try-item__url-wrap');
+                var content = container ? container.querySelector('.clipboardjs') : null;
+                var text = content ? content.textContent : '';
+                return text.trim().replace(/^\s*\$\s+/gm, '');
+            }
+        });
+
+        /* Change copy icon to check icon when successfully copied*/
+        clipboard.on("success", (e) => {
+            const button = e.trigger;
+            if (button.dataset.isCopying === "true") {
+                return;
+            }
+
+            const icon = button.querySelector('i');
+            if (!icon) return;
+
+            button.dataset.isCopying = "true";
+            button.setAttribute('aria-label', 'Copied to clipboard');
+
+            const originalIcon = icon.cloneNode(true);
+            const text = document.createElement('span');
+            const checkIcon = document.createElement('i');
+            checkIcon.className = 'fas fa-check';
+            checkIcon.style.color = "var(--brand-color-secondary)";
+            checkIcon.setAttribute('aria-hidden', 'true');
+            text.appendChild(checkIcon);
+            text.appendChild(document.createTextNode(' Copied!'));
+            text.style.color = "var(--brand-color-secondary)";
+
+            button.replaceChild(text, icon);
+
+            setTimeout(() => {
+                // 1. Always reset accessible name/state first (safe even if detached)
+                button.setAttribute('aria-label', 'Copy code to clipboard');
+                button.removeAttribute("data-is-copying");
+                // 2. Guard only the physical DOM manipulation
+                if (button.isConnected === false) {
+                    return;
+                }
+                if (text.parentNode === button) {
+                    button.replaceChild(originalIcon, text);
+                }
+            }, 2000);
+        });
+    } catch (e) {
+        console.warn('Clipboard initialization failed', e);
     }
-});
-
-/* Change copy icon to check icon when successfully copied*/
-clipboard.on("success", (e) => {
-    const button = e.trigger;
-    if (button.dataset.isCopying === "true") {
-        return;
-    }
-
-    const icon = button.querySelector('i');
-    if (!icon) return;
-
-    button.dataset.isCopying = "true";
-    button.setAttribute('aria-label', 'Copied to clipboard');
-
-    const originalIcon = icon.cloneNode(true);
-    const text = document.createElement('span');
-    const checkIcon = document.createElement('i');
-    checkIcon.className = 'fas fa-check';
-    checkIcon.style.color = "var(--brand-color-secondary)";
-    checkIcon.setAttribute('aria-hidden', 'true');
-    text.appendChild(checkIcon);
-    text.appendChild(document.createTextNode(' Copied!'));
-    text.style.color = "var(--brand-color-secondary)";
-
-    button.replaceChild(text, icon);
-
-    setTimeout(() => {
-        // 1. Always reset accessible name/state first (safe even if detached)
-        button.setAttribute('aria-label', 'Copy code to clipboard');
-        button.removeAttribute("data-is-copying");
-        // 2. Guard only the physical DOM manipulation
-        if (button.isConnected === false) {
-            return;
-        }
-        if (text.parentNode === button) {
-            button.replaceChild(originalIcon, text);
-        }
-    }, 2000);
-});
+}
 const toggleBtnSidebarNav = document.querySelector(".nav-toggle-btn--document");
 
 if (toggleBtnSidebarNav) {
@@ -155,7 +161,11 @@ if (toggleBtnSidebarNav) {
             const isActive = leftContainer.classList.toggle('left-container--active');
 
             const newState = isActive ? 'active' : 'inactive';
-            localStorage.setItem('leftContainer-state', newState);
+            try {
+                localStorage.setItem('leftContainer-state', newState);
+            } catch (e) {
+                // Ignore storage errors in restricted/private browsing modes
+            }
         }
     })
 }
