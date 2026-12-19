@@ -16,6 +16,7 @@ import { buildCustomInputProps } from './buildCustomInputProps';
 // stays whole.
 function splitAtFirstColon(text) {
   const index = text.indexOf(':');
+  if (index === -1) return [text, ''];
   return [text.slice(0, index), text.slice(index + 1)];
 }
 
@@ -187,7 +188,8 @@ const TypingFilter = ({ filterSchema, placeholder, handleFilter, defaultFilters 
 
   const handleKeyDown = (event) => {
     if (event.key === 'Enter' && inputValue.includes(':')) {
-      const [filterType, value] = splitAtFirstColon(inputValue);
+      const [rawFilterType, value] = splitAtFirstColon(inputValue);
+      const filterType = rawFilterType.trim();
       const schemaKey = Object.keys(filterSchema).find(
         (key) => filterSchema[key].value.toLowerCase() === filterType.toLowerCase(),
       );

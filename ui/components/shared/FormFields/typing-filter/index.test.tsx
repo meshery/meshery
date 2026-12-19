@@ -395,4 +395,21 @@ describe('TypingFilter values that contain a colon', () => {
 
     expect(handleFilter).toHaveBeenCalledWith({ author: ['svc:bot'] });
   });
+
+  it('adds the filter on Enter when there are spaces around the filter name', () => {
+    const handleFilter = vi.fn();
+    render(
+      <TypingFilter
+        filterSchema={filterSchema}
+        placeholder="Filter..."
+        handleFilter={handleFilter}
+        defaultFilters={[]}
+      />,
+    );
+
+    typeValue('author : svc:bot');
+    fireEvent.keyDown(screen.getByTestId('input-field'), { key: 'Enter' });
+
+    expect(handleFilter).toHaveBeenCalledWith({ author: ['svc:bot'] });
+  });
 });
