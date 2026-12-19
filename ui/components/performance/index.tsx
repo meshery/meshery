@@ -4,7 +4,6 @@ import LoadTestTimerDialog from '../load-test-timer-dialog';
 import fetchControlPlanes from '@/graphql/queries/ControlPlanesQuery';
 import { getK8sClusterIdsFromCtxId } from '../../utils/multi-ctx';
 import { useNotification } from '../../utils/hooks/useNotification';
-import { formatApiError } from '../../utils/helpers/meshkitError';
 import { EVENT_TYPES } from '../../lib/event-types';
 import { buildPerformanceRunUrl, generateTestName, generateUUID } from './helper';
 
@@ -13,7 +12,6 @@ import DefaultError from '@/components/general/error-404/index';
 import { api } from '../../rtk-query';
 import { useGetUserPrefWithContextQuery } from '@/rtk-query/user';
 import { useSavePerformanceProfileMutation } from '@/rtk-query/performance-profile';
-import { useGetMeshQuery } from '@/rtk-query/mesh';
 import { CenterTimer } from './style';
 import { getMeshModels } from '@/api/meshmodel';
 import { useDispatch, useSelector } from 'react-redux';
@@ -95,8 +93,6 @@ const MesheryPerformanceComponent_ = (props) => {
   latestUrlRef.current = urlState;
   const [testUUIDState, setTestUUID] = useState(generateUUID());
   const [selectedMeshState, setSelectedMesh] = useState('');
-  const [availableAdaptersState, setAvailableAdapters] = useState([]);
-  const [availableSMPMeshesState, setAvailableSMPMeshes] = useState([]);
   const [metadataState, setMetadata] = useState({
     ...metadata,
     ca_certificate: metadata?.ca_certificate || {},
@@ -111,22 +107,6 @@ const MesheryPerformanceComponent_ = (props) => {
   );
 
   const [savePerformanceProfile] = useSavePerformanceProfileMutation();
-  const {
-    data: smpMeshes,
-    isSuccess: isSMPMeshesFetched,
-    isError: isSMPMeshError,
-    error: smpMeshError,
-  } = useGetMeshQuery(undefined, {
-    skip: !hasPermission,
-  });
-
-  // Report a failed mesh list fetch on its own: going through handleError
-  // would also stop a running test and close its event stream.
-  useEffect(() => {
-    if (!isSMPMeshError) return;
-    const { message } = formatApiError(smpMeshError, 'Unable to fetch SMP meshes');
-    notify({ message, event_type: EVENT_TYPES.ERROR });
-  }, [isSMPMeshError, smpMeshError]);
 
   useEffect(() => {
     if (!hasPermission) return;
@@ -397,11 +377,17 @@ const MesheryPerformanceComponent_ = (props) => {
   }
   useEffect(() => {
     if (!hasPermission) return;
-    scanForMeshes();
     getLoadTestPrefs();
-    getSMPMeshes();
     if (props.runTestOnMount) handleSubmit();
-  }, [userData, isUserDataFetched, smpMeshes, hasPermission]);
+  }, [userData, isUserDataFetched, hasPermission]);
+
+  useEffect(() => {
+    if (!hasPermission) return;
+    const subscription = scanForMeshes();
+    return () => {
+      subscription?.unsubscribe?.();
+    };
+  }, [hasPermission, k8sConfig, selectedK8sContexts]);
 
   const getLoadTestPrefs = () => {
     if (!isUserDataFetched || !userData) return;
@@ -433,24 +419,10 @@ const MesheryPerformanceComponent_ = (props) => {
       k8sClusterIDs: getK8sClusterIds(),
     };
 
-    fetchControlPlanes(ALL_MESH).subscribe({
+    return fetchControlPlanes(ALL_MESH).subscribe({
       next: (res) => {
         let result = res?.controlPlanesState;
         if (typeof result !== 'undefined' && Object.keys(result).length > 0) {
-          const adaptersList = [];
-          result.forEach((mesh) => {
-            if (mesh?.members.length > 0) {
-              let name = mesh?.name;
-              adaptersList.push(
-                // Capatilize First Letter and replace undersocres
-                name
-                  .split(/ |_/i)
-                  .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-                  .join(' '),
-              );
-            }
-          });
-          setAvailableAdapters(adaptersList);
           result.forEach((mesh) => {
             setSelectedMesh(mesh?.name);
           });
@@ -458,14 +430,6 @@ const MesheryPerformanceComponent_ = (props) => {
       },
       error: (err) => console.error(err),
     });
-  };
-
-  const getSMPMeshes = () => {
-    if (isSMPMeshesFetched && smpMeshes) {
-      setAvailableSMPMeshes(
-        [...(smpMeshes.availableMeshes || [])].sort((m1, m2) => m1.localeCompare(m2)),
-      );
-    }
   };
 
   function handleError(msg) {
@@ -509,11 +473,6 @@ const MesheryPerformanceComponent_ = (props) => {
   if (timerDialogOpenState) {
     chartStyle = { opacity: 0.3 };
   }
-
-  availableAdaptersState.forEach((item) => {
-    const index = availableSMPMeshesState.indexOf(item);
-    if (index !== -1) availableSMPMeshesState.splice(index, 1);
-  });
 
   if (testResultsOpen) {
     return (
