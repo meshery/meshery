@@ -129,6 +129,55 @@ describe('buildUiSchema', () => {
     expect(uiSchema.items['ui:label']).toBe(false);
   });
 
+  it('sets ui:emptyValue on plain string array items', () => {
+    // A cleared item otherwise emits undefined, which ArrayField keeps as an
+    // empty slot and the design serialises as `null`.
+    const schema = {
+      type: 'object',
+      properties: { userGroups: { type: 'array', items: { type: 'string' } } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.userGroups.items['ui:emptyValue']).toBe('');
+  });
+
+  it('leaves enum array items alone so select widgets keep their own empty value', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        modes: { type: 'array', items: { type: 'string', enum: ['a', 'b'] } },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.modes.items).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves object array items alone', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        rules: {
+          type: 'array',
+          items: { type: 'object', properties: { host: { type: 'string' } } },
+        },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.rules.items).not.toHaveProperty('ui:emptyValue');
+    // Descending still happens, and the nested string is unaffected.
+    expect(uiSchema.rules.items.host).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves tuple array items alone', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        pair: { type: 'array', items: [{ type: 'string' }, { type: 'string' }] },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.pair.items).not.toHaveProperty('ui:emptyValue');
+  });
+
   it('returns sane uiSchema when given an empty schema', () => {
     const uiSchema = buildUiSchema({});
     expect(uiSchema['ui:order']).toBeDefined();
