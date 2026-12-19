@@ -77,8 +77,12 @@ type MesheryControllersHelper struct {
 	// operator status for a particular context
 	ctxOperatorStatus controllers.MesheryControllerStatus
 
+	ctrlMu      sync.RWMutex
+	lifecycleMu sync.Mutex
+
 	// meshsync data handler for a particular context
-	ctxMeshsyncDataHandler *MeshsyncDataHandler
+	ctxMeshsyncDataHandler     *MeshsyncDataHandler
+	ctxMeshsyncDataHandlerMode connections.MeshsyncDeploymentMode
 
 	// meshsyncConnectedEventEmitted tracks whether we already published the
 	// "MeshSync connected in <mode> mode" event for the current data-handler
@@ -257,7 +261,16 @@ func (mch *MesheryControllersHelper) GetOperatorChartError() error {
 }
 
 func (mch *MesheryControllersHelper) GetControllerHandlersForEachContext() map[MesheryController]controllers.IMesheryController {
-	return mch.ctxControllerHandlers
+	mch.ctrlMu.RLock()
+	defer mch.ctrlMu.RUnlock()
+	if mch.ctxControllerHandlers == nil {
+		return nil
+	}
+	handlers := make(map[MesheryController]controllers.IMesheryController, len(mch.ctxControllerHandlers))
+	for ctrl, handler := range mch.ctxControllerHandlers {
+		handlers[ctrl] = handler
+	}
+	return handlers
 }
 
 func (mch *MesheryControllersHelper) GetMeshSyncDataHandlersForEachContext() *MeshsyncDataHandler {
@@ -267,7 +280,15 @@ func (mch *MesheryControllersHelper) GetMeshSyncDataHandlersForEachContext() *Me
 }
 
 func (mch *MesheryControllersHelper) GetOperatorsStatusMap() controllers.MesheryControllerStatus {
+	mch.ctrlMu.RLock()
+	defer mch.ctrlMu.RUnlock()
 	return mch.ctxOperatorStatus
+}
+
+func (mch *MesheryControllersHelper) setOperatorStatus(status controllers.MesheryControllerStatus) {
+	mch.ctrlMu.Lock()
+	defer mch.ctrlMu.Unlock()
+	mch.ctxOperatorStatus = status
 }
 
 func NewMesheryControllersHelper(
@@ -344,8 +365,16 @@ func (mch *MesheryControllersHelper) GetBrokerPortForwardAddr() string {
 // On an already-attached helper, ReconcileOperatorChartVersion is what turns a
 // changed version into a redeploy.
 func (mch *MesheryControllersHelper) SetControllersConfig(value *controllersconfig.MesheryControllersConfig) *MesheryControllersHelper {
+	mch.ctrlMu.Lock()
+	defer mch.ctrlMu.Unlock()
 	mch.controllersConfig = value
 	return mch
+}
+
+func (mch *MesheryControllersHelper) getControllersConfig() *controllersconfig.MesheryControllersConfig {
+	mch.ctrlMu.RLock()
+	defer mch.ctrlMu.RUnlock()
+	return mch.controllersConfig
 }
 
 // ResolveControllersConfigForConnection resolves the layered controllers
@@ -390,6 +419,13 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 // connection in place.
 func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.Context, k8scontext K8sContext, userID, mesheryInstanceID core.Uuid, provider Provider) {
 	ctxID := k8scontext.ID
+	if mch.ctxMeshsyncDataHandler != nil && mch.ctxMeshsyncDataHandlerMode != mch.meshsyncDeploymentMode {
+		mch.log.Infof(
+			"MesheryControllersHelper::addMeshsyncDataHandlersLocked retiring stale MeshSync data handler for contextID = %s (old mode = %s, new mode = %s)",
+			ctxID, mch.ctxMeshsyncDataHandlerMode, mch.meshsyncDeploymentMode,
+		)
+		mch.removeMeshSyncDataHandlerLocked(ctxID)
+	}
 	if mch.ctxMeshsyncDataHandler == nil {
 		var brokerHandler broker.Handler
 		var target *brokerTarget
@@ -471,6 +507,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 			return
 		}
 		mch.ctxMeshsyncDataHandler = msDataHandler
+		mch.ctxMeshsyncDataHandlerMode = mch.meshsyncDeploymentMode
 		mch.log.Info(fmt.Sprintf("MeshSync connected for Kubernetes context (%s)", ctxID))
 		if target != nil {
 			// Rebuild with the same inputs. Only the context's values are kept:
@@ -566,14 +603,13 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 	userID core.Uuid,
 ) (broker.Handler, *brokerTarget) {
 	ctxID := k8scontext.ID
-	controllerHandlers := mch.ctxControllerHandlers
 
 	// The broker controller handler is only populated by AddCtxControllerHandlers,
 	// which bails early (leaving ctxControllerHandlers empty) when it can't read
 	// the kubeconfig or build a Kubernetes client for this context. Guard against a
 	// nil handler here so that failure surfaces as an actionable diagnostic instead
 	// of a nil-pointer panic when we go to read the broker's endpoint below.
-	brokerController := controllerHandlers[MesheryBroker]
+	brokerController := mch.attachedBrokerHandler()
 	if brokerController == nil {
 		opErr := mch.GetOperatorError()
 		mch.log.Warnf("Meshery Broker controller unavailable for Kubernetes context (%v); operator setup likely failed", ctxID)
@@ -839,7 +875,7 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 	// logging) follow the Meshery Server process environment in embedded
 	// mode, and the watch-list is read from the MeshSync CR when the target
 	// cluster has one. The run restarts whenever the configuration changes.
-	if cfg := mch.controllersConfig; cfg != nil && cfg.Meshsync != nil {
+	if cfg := mch.getControllersConfig(); cfg != nil && cfg.Meshsync != nil {
 		if len(cfg.Meshsync.OutputNamespaces) > 0 {
 			runOptions = append(runOptions, libmeshsync.WithOnlyK8sNamespaces(cfg.Meshsync.OutputNamespaces...))
 		}
@@ -888,7 +924,10 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersStartLibMeshsyncRun(
 func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Context, contextID string) {
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
+	mch.removeMeshSyncDataHandlerLocked(contextID)
+}
 
+func (mch *MesheryControllersHelper) removeMeshSyncDataHandlerLocked(contextID string) {
 	mch.stopBrokerSupervisorLocked()
 	// A rebuild may be waiting for its replacement to connect while its old
 	// handler is still alive: cancel the wait and stop the old handler here,
@@ -907,6 +946,7 @@ func (mch *MesheryControllersHelper) RemoveMeshSyncDataHandler(ctx context.Conte
 		mch.log.Infof("MesheryControllersHelper::RemoveMeshSyncDataHandler for contextID = %s", contextID)
 		mch.ctxMeshsyncDataHandler.Stop()
 		mch.ctxMeshsyncDataHandler = nil
+		mch.ctxMeshsyncDataHandlerMode = ""
 	}
 	// Allow a fresh "MeshSync connected" event when a new handler is attached.
 	mch.meshsyncConnectedEventEmitted.Store(false)
@@ -1036,11 +1076,13 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 			"requestedOperatorChartVersion": mch.operatorDeploymentConfig().MesheryReleaseVersion,
 		}, uuid.Nil)
 		ctxHandlers[MesheryOperator] = controllers.NewMesheryOperatorHandler(client, mch.operatorDeploymentConfig())
+		mch.ctrlMu.Lock()
 		mch.ctxControllerHandlers = ctxHandlers
 		// The attached handler carries no installable version, so the next
 		// reconcile must not mistake a stale value for "already at the desired
 		// version".
 		mch.attachedOperatorChartVersion = ""
+		mch.ctrlMu.Unlock()
 		return mch
 	}
 	if substitution != "" {
@@ -1054,8 +1096,10 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 	}
 
 	ctxHandlers[MesheryOperator] = controllers.NewMesheryOperatorHandler(client, depConfig)
+	mch.ctrlMu.Lock()
 	mch.ctxControllerHandlers = ctxHandlers
 	mch.attachedOperatorChartVersion = depConfig.MesheryReleaseVersion
+	mch.ctrlMu.Unlock()
 	mch.setOperatorChartError(nil)
 
 	// }(mch)
@@ -1081,7 +1125,7 @@ func (mch *MesheryControllersHelper) AddCtxControllerHandlers(ctx K8sContext) *M
 // changes on a live connection.
 func (mch *MesheryControllersHelper) operatorDeploymentConfig() controllers.OperatorDeploymentConfig {
 	depConfig := mch.oprDepConfig
-	if version := connections.OperatorChartVersionFromControllersConfig(mch.controllersConfig); version != "" {
+	if version := connections.OperatorChartVersionFromControllersConfig(mch.getControllersConfig()); version != "" {
 		depConfig.MesheryReleaseVersion = version
 	}
 	return depConfig
@@ -1103,10 +1147,10 @@ func (mch *MesheryControllersHelper) operatorDeploymentConfig() controllers.Oper
 // The returned reason is empty unless a substitution happened; callers log it
 // and emit it so no correction is silent.
 func (mch *MesheryControllersHelper) pinnedOperatorDeploymentConfig() (depConfig controllers.OperatorDeploymentConfig, reason string, err error) {
-	depConfig = mch.operatorDeploymentConfig()
-
+	depConfig = mch.oprDepConfig
 	source := OperatorChartVersionDerived
-	if connections.OperatorChartVersionFromControllersConfig(mch.controllersConfig) != "" {
+	if version := connections.OperatorChartVersionFromControllersConfig(mch.getControllersConfig()); version != "" {
+		depConfig.MesheryReleaseVersion = version
 		source = OperatorChartVersionRequested
 	}
 
@@ -1127,6 +1171,18 @@ func (mch *MesheryControllersHelper) pinnedOperatorDeploymentConfig() (depConfig
 	return depConfig, reason, nil
 }
 
+func (mch *MesheryControllersHelper) getAttachedOperatorChartVersion() string {
+	mch.ctrlMu.RLock()
+	defer mch.ctrlMu.RUnlock()
+	return mch.attachedOperatorChartVersion
+}
+
+func (mch *MesheryControllersHelper) setAttachedOperatorChartVersion(version string) {
+	mch.ctrlMu.Lock()
+	defer mch.ctrlMu.Unlock()
+	mch.attachedOperatorChartVersion = version
+}
+
 // ReconcileOperatorChartVersion brings the operator running on this connection's
 // cluster into line with the chart version its resolved controllers
 // configuration asks for.
@@ -1144,8 +1200,11 @@ func (mch *MesheryControllersHelper) pinnedOperatorDeploymentConfig() (depConfig
 //     this context, or
 //   - the resolved chart version already matches the attached handler's.
 func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sContext, ot *OperatorTracker) (chartVersion string, redeployed bool, err error) {
+	mch.lifecycleMu.Lock()
+	defer mch.lifecycleMu.Unlock()
+
 	requested := mch.operatorDeploymentConfig().MesheryReleaseVersion
-	if mch.meshsyncDeploymentMode != connections.MeshsyncDeploymentModeOperator {
+	if mch.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeOperator {
 		return requested, false, nil
 	}
 	if ot == nil || ot.DisableOperator || ot.IsUndeployed(k8sctx.ID) {
@@ -1163,7 +1222,7 @@ func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sCon
 		return requested, false, ErrReconcileOperatorChartVersion(err)
 	}
 	desired := pinned.MesheryReleaseVersion
-	if desired == mch.attachedOperatorChartVersion {
+	if desired == mch.getAttachedOperatorChartVersion() {
 		return desired, false, nil
 	}
 	// Any substitution is logged and emitted by AddCtxControllerHandlers below,
@@ -1181,11 +1240,11 @@ func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sCon
 	// attached version behind: when it could not resolve an installable one it
 	// cleared the value *for the same reason*, and putting the stale one back
 	// would withhold operator lifecycle until the connection is rebuilt.
-	previousChartVersion := mch.attachedOperatorChartVersion
+	previousChartVersion := mch.getAttachedOperatorChartVersion()
 	mch.reattach(k8sctx)
 	if setupErr := mch.GetOperatorError(); setupErr != nil {
-		if mch.attachedOperatorChartVersion != "" {
-			mch.attachedOperatorChartVersion = previousChartVersion
+		if mch.getAttachedOperatorChartVersion() != "" {
+			mch.setAttachedOperatorChartVersion(previousChartVersion)
 		}
 		return desired, false, ErrReconcileOperatorChartVersion(setupErr)
 	}
@@ -1197,8 +1256,8 @@ func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sCon
 	// break into an unresolved version reaching Helm.
 	operatorHandler, _, targetErr := mch.operatorInstallTarget(k8sctx.ID)
 	if targetErr != nil {
-		if mch.attachedOperatorChartVersion != "" {
-			mch.attachedOperatorChartVersion = previousChartVersion
+		if mch.getAttachedOperatorChartVersion() != "" {
+			mch.setAttachedOperatorChartVersion(previousChartVersion)
 		}
 		return desired, false, ErrReconcileOperatorChartVersion(targetErr)
 	}
@@ -1209,7 +1268,7 @@ func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sCon
 	var deployErr error
 	ot.withOperatorClusterLock(k8sctx, func() { deployErr = operatorHandler.Deploy(false) })
 	if deployErr != nil {
-		mch.attachedOperatorChartVersion = previousChartVersion
+		mch.setAttachedOperatorChartVersion(previousChartVersion)
 		mch.setOperatorError(deployErr)
 		return desired, false, ErrReconcileOperatorChartVersion(deployErr)
 	}
@@ -1217,7 +1276,10 @@ func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sCon
 }
 
 func (mch *MesheryControllersHelper) RemoveCtxControllerHandler(ctx context.Context, contextID string) {
+	mch.ctrlMu.Lock()
 	mch.ctxControllerHandlers = nil
+	mch.attachedOperatorChartVersion = ""
+	mch.ctrlMu.Unlock()
 }
 
 // UpdateOperatorsStatusMap updates the status of MesheryOperator in all the contexts
@@ -1225,7 +1287,7 @@ func (mch *MesheryControllersHelper) RemoveCtxControllerHandler(ctx context.Cont
 // should be called after AddCtxControllerHandlers
 func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracker) *MesheryControllersHelper {
 	// go func(mch *MesheryControllersHelper) {
-	if mch.meshsyncDeploymentMode != connections.MeshsyncDeploymentModeOperator {
+	if mch.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeOperator {
 		return mch
 	}
 
@@ -1235,13 +1297,10 @@ func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracke
 
 	if ot.IsUndeployed(mch.contextID) {
 		// this code is probably never reached as mch.contextID is never set
-		mch.ctxOperatorStatus = controllers.Undeployed
+		mch.setOperatorStatus(controllers.Undeployed)
 	} else {
-		if mch.ctxControllerHandlers != nil {
-			operatorHandler, ok := mch.ctxControllerHandlers[MesheryOperator]
-			if ok {
-				mch.ctxOperatorStatus = operatorHandler.GetStatus()
-			}
+		if operatorHandler := mch.attachedOperatorHandler(); operatorHandler != nil {
+			mch.setOperatorStatus(operatorHandler.GetStatus())
 		}
 	}
 
@@ -1299,11 +1358,21 @@ func (ot *OperatorTracker) IsUndeployed(ctxID string) bool {
 // A nil handler is never a no-op a caller may pass over in silence: it means
 // AddCtxControllerHandlers could not read the kubeconfig or build a Kubernetes
 // client, so nothing was done to the cluster.
-func (mch *MesheryControllersHelper) attachedOperatorHandler() controllers.IMesheryController {
+func (mch *MesheryControllersHelper) attachedControllerHandler(ctrl MesheryController) controllers.IMesheryController {
+	mch.ctrlMu.RLock()
+	defer mch.ctrlMu.RUnlock()
 	if mch.ctxControllerHandlers == nil {
 		return nil
 	}
-	return mch.ctxControllerHandlers[MesheryOperator]
+	return mch.ctxControllerHandlers[ctrl]
+}
+
+func (mch *MesheryControllersHelper) attachedBrokerHandler() controllers.IMesheryController {
+	return mch.attachedControllerHandler(MesheryBroker)
+}
+
+func (mch *MesheryControllersHelper) attachedOperatorHandler() controllers.IMesheryController {
+	return mch.attachedControllerHandler(MesheryOperator)
 }
 
 // operatorInstallTarget returns the handler to install the Meshery Operator
@@ -1342,8 +1411,8 @@ func (mch *MesheryControllersHelper) reportMissingOperatorHandler(action, contex
 	mch.log.Error(err)
 	mch.emitErrorEvent(action, err, map[string]any{
 		"k8sContextID":           contextID,
-		"meshsyncDeploymentMode": mch.meshsyncDeploymentMode,
-		"operatorStatus":         mch.ctxOperatorStatus,
+		"meshsyncDeploymentMode": mch.GetMeshsyncDeploymentMode(),
+		"operatorStatus":         mch.GetOperatorsStatusMap(),
 	}, uuid.Nil)
 }
 
@@ -1374,6 +1443,9 @@ func (mch *MesheryControllersHelper) reportMissingOperatorHandler(action, contex
 // The error is returned rather than emitted: the caller owns how a request it
 // initiated is surfaced. A failure is still recorded for the diagnostics API.
 func (mch *MesheryControllersHelper) SetOperatorDeployment(ot *OperatorTracker, k8sctx K8sContext, deploy bool) error {
+	mch.lifecycleMu.Lock()
+	defer mch.lifecycleMu.Unlock()
+
 	if !deploy {
 		return mch.uninstallOperator(ot, k8sctx)
 	}
@@ -1486,14 +1558,16 @@ func (mch *MesheryControllersHelper) DeployUndeployedOperators(ot *OperatorTrack
 	if ot.DisableOperator { //Return true everytime so that operators stay in undeployed state across all contexts
 		return mch
 	}
-	if mch.meshsyncDeploymentMode != connections.MeshsyncDeploymentModeOperator {
+	mode := mch.GetMeshsyncDeploymentMode()
+	if mode != connections.MeshsyncDeploymentModeOperator {
 		return mch
 	}
 	// An operator-mode connection depends on its cluster's operator whether this
 	// call installs it, finds it installed, or fails and retries later, so it is
 	// a consumer from here on - which is what an explicit removal reports.
 	ot.claimOperator(k8sctx)
-	if mch.ctxOperatorStatus != controllers.NotDeployed {
+	opStatus := mch.GetOperatorsStatusMap()
+	if opStatus != controllers.NotDeployed {
 		return mch
 	}
 
@@ -1523,7 +1597,7 @@ func (mch *MesheryControllersHelper) DeployUndeployedOperators(ot *OperatorTrack
 		}
 	})
 	if present {
-		mch.ctxOperatorStatus = status
+		mch.setOperatorStatus(status)
 		return mch
 	}
 
@@ -1532,8 +1606,8 @@ func (mch *MesheryControllersHelper) DeployUndeployedOperators(ot *OperatorTrack
 		mch.log.Error(deployErr)
 		mch.emitErrorEvent("Failed to deploy Meshery Operator", deployErr, map[string]any{
 			"k8sContextID":           contextID,
-			"meshsyncDeploymentMode": mch.meshsyncDeploymentMode,
-			"operatorStatus":         mch.ctxOperatorStatus,
+			"meshsyncDeploymentMode": mode,
+			"operatorStatus":         opStatus,
 		}, uuid.Nil)
 	}
 
@@ -1554,12 +1628,90 @@ func (mch *MesheryControllersHelper) ReleaseOperator(ot *OperatorTracker, k8sctx
 	return mch
 }
 
-// DetachFromCluster is the teardown every implicit connection transition runs -
-// disconnect, delete, and the first half of a MeshSync deployment-mode switch.
+func (mch *MesheryControllersHelper) attachLocked(
+	ctx context.Context,
+	ot *OperatorTracker,
+	k8sctx K8sContext,
+	cfg *controllersconfig.MesheryControllersConfig,
+	updateConfig bool,
+	mode connections.MeshsyncDeploymentMode,
+	userID, mesheryInstanceID core.Uuid,
+	provider Provider,
+) {
+	if updateConfig {
+		mch.SetControllersConfig(cfg)
+	}
+	mch.SetMeshsyncDeploymentMode(mode).
+		AddCtxControllerHandlers(k8sctx).
+		UpdateOperatorsStatusMap(ot).
+		DeployUndeployedOperators(ot, k8sctx).
+		AddMeshsyncDataHandlers(ctx, k8sctx, userID, mesheryInstanceID, provider)
+}
+
+// AttachCluster applies cfg, sets the deployment mode, attaches controller
+// handlers, deploys any undeployed operator, and starts MeshSync data handlers
+// atomically under lifecycleMu.
+func (mch *MesheryControllersHelper) AttachCluster(
+	ctx context.Context,
+	ot *OperatorTracker,
+	k8sctx K8sContext,
+	cfg *controllersconfig.MesheryControllersConfig,
+	mode connections.MeshsyncDeploymentMode,
+	userID, mesheryInstanceID core.Uuid,
+	provider Provider,
+) {
+	mch.lifecycleMu.Lock()
+	defer mch.lifecycleMu.Unlock()
+	mch.attachLocked(ctx, ot, k8sctx, cfg, true, mode, userID, mesheryInstanceID, provider)
+}
+
+// ReconcileDeploymentMode atomically detaches the previous controller and
+// MeshSync handlers and re-attaches them for mode under lifecycleMu so a
+// concurrent disconnect or connect cannot interleave between teardown and
+// re-attach.
+func (mch *MesheryControllersHelper) ReconcileDeploymentMode(
+	ctx context.Context,
+	ot *OperatorTracker,
+	k8sctx K8sContext,
+	cfg *controllersconfig.MesheryControllersConfig,
+	mode connections.MeshsyncDeploymentMode,
+	userID, mesheryInstanceID core.Uuid,
+	provider Provider,
+) {
+	mch.lifecycleMu.Lock()
+	defer mch.lifecycleMu.Unlock()
+	mch.detachFromClusterLocked(ctx, ot, k8sctx)
+	mch.attachLocked(ctx, ot, k8sctx, cfg, cfg != nil, mode, userID, mesheryInstanceID, provider)
+}
+
+// RestartMeshSyncDataHandlers updates the resolved controllers config and
+// restarts the MeshSync data handler atomically under lifecycleMu.
+func (mch *MesheryControllersHelper) RestartMeshSyncDataHandlers(
+	ctx context.Context,
+	k8sctx K8sContext,
+	cfg *controllersconfig.MesheryControllersConfig,
+	userID, mesheryInstanceID core.Uuid,
+	provider Provider,
+) {
+	mch.lifecycleMu.Lock()
+	defer mch.lifecycleMu.Unlock()
+	mch.SetControllersConfig(cfg)
+	mch.RemoveMeshSyncDataHandler(ctx, k8sctx.ID)
+	mch.AddMeshsyncDataHandlers(ctx, k8sctx, userID, mesheryInstanceID, provider)
+}
+
+// DetachFromCluster is the teardown run by disconnect and delete (and shared
+// via detachFromClusterLocked with ReconcileDeploymentMode) under lifecycleMu.
 // It releases the connection's claim on the cluster's operator, drops the
 // controller handlers, and stops the MeshSync data handler (and with it the
 // managed broker port-forward). Nothing is removed from the cluster.
 func (mch *MesheryControllersHelper) DetachFromCluster(ctx context.Context, ot *OperatorTracker, k8sctx K8sContext) {
+	mch.lifecycleMu.Lock()
+	defer mch.lifecycleMu.Unlock()
+	mch.detachFromClusterLocked(ctx, ot, k8sctx)
+}
+
+func (mch *MesheryControllersHelper) detachFromClusterLocked(ctx context.Context, ot *OperatorTracker, k8sctx K8sContext) {
 	mch.ReleaseOperator(ot, k8sctx).RemoveCtxControllerHandler(ctx, k8sctx.ID)
 	mch.RemoveMeshSyncDataHandler(ctx, k8sctx.ID)
 }

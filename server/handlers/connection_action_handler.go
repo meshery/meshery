@@ -409,23 +409,13 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
 	connected, err := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
-		// Tear down the previous MeshSync setup for this context. The cluster's
+		// Tear down the previous MeshSync setup and deploy it for the new mode.
 		// Meshery Operator stays installed: it is cluster-scoped, and switching this
 		// connection to embedded mode does not speak for the others using it.
-		ctrlHelper.DetachFromCluster(ctx, machineCtx.OperatorTracker, k8sCtx)
-
-		// Deploy MeshSync for the new mode. The resolved configuration is stashed
-		// first: AddCtxControllerHandlers constructs the operator controller handler
-		// with the Helm chart version it resolves to (operator.version).
-		if merged != nil {
-			ctrlHelper.SetControllersConfig(merged)
-		}
-		ctrlHelper.
-			SetMeshsyncDeploymentMode(newMode).
-			AddCtxControllerHandlers(k8sCtx).
-			UpdateOperatorsStatusMap(machineCtx.OperatorTracker).
-			DeployUndeployedOperators(machineCtx.OperatorTracker, k8sCtx).
-			AddMeshsyncDataHandlers(ctx, k8sCtx, userID, mesheryInstanceID, provider)
+		// The resolved configuration is stashed first: AddCtxControllerHandlers
+		// constructs the operator controller handler with the Helm chart version
+		// it resolves to (operator.version).
+		ctrlHelper.ReconcileDeploymentMode(ctx, machineCtx.OperatorTracker, k8sCtx, merged, newMode, userID, mesheryInstanceID, provider)
 		return nil
 	})
 	if err != nil {

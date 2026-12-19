@@ -41,7 +41,8 @@ function PatternServiceForm({
 
   useEffect(() => {
     if (!schemaSet?.workload) return;
-    if (!schemaSet.workload.properties) {
+    const properties = schemaSet.workload.properties;
+    if (!properties || typeof properties !== 'object' || Array.isArray(properties)) {
       schemaSet.workload.properties = {};
     }
     schemaSet.workload.properties.name = {
