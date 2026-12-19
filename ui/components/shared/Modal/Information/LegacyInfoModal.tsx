@@ -303,8 +303,37 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     const form = formRef.current;
     if (!form) return;
 
-    form.state.schema.required = publishCatalogItemSchema.required;
-    if (form.validateForm()) {
+    const effectiveCompatibility = getCompatibilityNames(form.state.formData?.compatibility);
+    const hasEffectiveCompatibility = effectiveCompatibility.length > 0;
+    const originalSchema = form.state.schema;
+    const originalCompatibility = originalSchema?.properties?.compatibility;
+    const required = publishCatalogItemSchema.required ?? [];
+
+    form.state.schema = hasEffectiveCompatibility
+      ? {
+          ...originalSchema,
+          required: required.filter((field: string) => field !== 'compatibility'),
+          properties: {
+            ...originalSchema.properties,
+            compatibility: {
+              ...originalCompatibility,
+              minItems: 0,
+            },
+          },
+        }
+      : {
+          ...originalSchema,
+          required,
+        };
+
+    let isValid = false;
+    try {
+      isValid = form.validateForm();
+    } finally {
+      form.state.schema = originalSchema;
+    }
+
+    if (isValid) {
       setSaveFormLoading(true);
       handleInfoModalClose();
       handlePublish(form.state.formData);

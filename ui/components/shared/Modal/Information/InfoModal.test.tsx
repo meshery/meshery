@@ -7,6 +7,7 @@ const canSpy = vi.fn((_key?: unknown) => true);
 import { withMeshkitErrorTransform } from '@meshery/schemas/api';
 import { Keys } from '@meshery/schemas/permissions';
 import type { BaseQueryApi, FetchBaseQueryError } from '@reduxjs/toolkit/query';
+import customValidator from '@/utils/rjsfValidator';
 import InfoModal from './InfoModal';
 
 const createRtkMutationResult = (outcome: { data?: unknown; error?: unknown } = { data: {} }) => {
@@ -130,15 +131,28 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
   return {
     default: function MockCatalogForm({ formData, formRef, jsonSchema, onChange, uiSchema }: any) {
       const [data, setData] = React.useState(formData);
+      const schemaRef = React.useRef({ ...jsonSchema });
+      React.useEffect(() => {
+        schemaRef.current = { ...jsonSchema };
+      }, [jsonSchema]);
       React.useImperativeHandle(
         formRef,
         () => ({
-          state: { formData: data, schema: { ...jsonSchema } },
+          state: {
+            formData: data,
+            get schema() {
+              return schemaRef.current;
+            },
+            set schema(nextSchema: object) {
+              schemaRef.current = nextSchema;
+            },
+          },
           setFieldValue: (field: string, value: unknown) =>
             setData((draft: object) => ({ ...draft, [field]: value })),
-          validateForm: () => true,
+          validateForm: () =>
+            customValidator.validateFormData(data, schemaRef.current).errors.length === 0,
         }),
-        [data, jsonSchema],
+        [data],
       );
 
       React.useEffect(() => {
@@ -243,7 +257,28 @@ vi.mock('@sistent/sistent', () => {
       </button>
     ),
     ModalFooter: ({ children }: any) => <div data-testid="modal-footer">{children}</div>,
-    publishCatalogItemSchema: { type: 'object' },
+    publishCatalogItemSchema: {
+      type: 'object',
+      properties: {
+        compatibility: { type: 'array', uniqueItems: true, minItems: 1, items: { type: 'string' } },
+        patternCaveats: { type: 'string', maxLength: 500 },
+        patternInfo: { type: 'string', minLength: 1 },
+        type: {
+          type: 'string',
+          enum: [
+            'Deployment',
+            'Observability',
+            'Resiliency',
+            'Scaling',
+            'Security',
+            'Traffic-management',
+            'Troubleshooting',
+            'Workloads',
+          ],
+        },
+      },
+      required: ['compatibility', 'patternCaveats', 'patternInfo', 'type'],
+    },
     publishCatalogItemUiSchema: {},
     Skeleton: () => <div data-testid="skeleton" />,
     Typography: ({ children, variant }: any) => <span data-variant={variant}>{children}</span>,
@@ -277,7 +312,7 @@ const baseSelectedResource = {
   catalogData: {
     patternCaveats: 'foo',
     patternInfo: 'bar',
-    type: 'pattern',
+    type: 'deployment',
     compatibility: ['kubernetes'],
   },
   patternFile: 'name: x\n',
@@ -950,4 +985,60 @@ describe('InfoModal', () => {
       }
     },
   );
+
+  it('publishes saved compatibility when a partial registry omits the saved model and blocks when cleared', async () => {
+    const user = userEvent.setup();
+    const handleInfoModalClose = vi.fn();
+    mockGetMeshModels.mockResolvedValueOnce({
+      models: [{ name: 'kubernetes', displayName: 'Kubernetes' }],
+    });
+
+    const { unmount } = render(
+      <InfoModal
+        infoModalOpen={true}
+        handleInfoModalClose={handleInfoModalClose}
+        resourceOwnerID="u1"
+        selectedResource={{
+          ...baseSelectedResource,
+          catalogData: {
+            ...baseSelectedResource.catalogData,
+            compatibility: ['unlisted-model'],
+          },
+        }}
+        patternFetcher={vi.fn()}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+        'Kubernetes',
+      ]),
+    );
+    await user.click(screen.getByTestId('publish-btn'));
+    await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(publishMock.mock.calls[0]![0].publishBody)).toMatchObject({
+      catalogData: { compatibility: ['unlisted-model'], type: 'deployment' },
+    });
+    expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
+    unmount();
+
+    publishMock.mockClear();
+    mockGetMeshModels.mockResolvedValueOnce({
+      models: [{ name: 'kubernetes', displayName: 'Kubernetes' }],
+    });
+    render(
+      <InfoModal
+        infoModalOpen={true}
+        handleInfoModalClose={vi.fn()}
+        resourceOwnerID="u1"
+        selectedResource={baseSelectedResource}
+        patternFetcher={vi.fn()}
+      />,
+    );
+    const techList = await screen.findByRole('listbox', { name: 'Technology' });
+    await waitFor(() => expect(techList).toHaveValue(['Kubernetes']));
+    await user.deselectOptions(techList, 'Kubernetes');
+    await user.click(screen.getByTestId('publish-btn'));
+    expect(publishMock).not.toHaveBeenCalled();
+  });
 });
