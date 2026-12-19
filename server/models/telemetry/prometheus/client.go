@@ -296,22 +296,11 @@ func (c *Client) LabelValues(ctx context.Context, label, match string) ([]string
 	if strings.TrimSpace(match) != "" {
 		q.Set("match[]", match)
 	}
-	encoded := model.EscapeName(label, model.ValueEncodingEscaping)
-	if encoded != label {
-		// Older Prometheus versions look up the encoded spelling as a literal label.
-		// Build info is optional on compatible backends and behind some proxies.
-		if info, err := c.buildInfo(ctx); err == nil && (info.Application == "" || strings.EqualFold(info.Application, "prometheus")) {
-			version, err := semver.StrictNewVersion(strings.TrimPrefix(info.Version, "v"))
-			if err == nil && version.LessThan(minLabelValuesEncodingVersion) {
-				if strings.Contains(label, "/") || label == "." || label == ".." {
-					return nil, fmt.Errorf("prometheus: looking up values for label %q requires Prometheus %s or newer (server reports %s)", label, minLabelValuesEncodingVersion, version)
-				}
-				// Some backends report an older compatibility version but accept literal label names.
-				encoded = label
-			}
-		}
+	segment, err := c.labelValuesSegment(ctx, label)
+	if err != nil {
+		return nil, err
 	}
-	body, err := c.do(ctx, http.MethodGet, "/api/v1/label/"+url.PathEscape(encoded)+"/values", q)
+	body, err := c.do(ctx, http.MethodGet, "/api/v1/label/"+url.PathEscape(segment)+"/values", q)
 	if err != nil {
 		return nil, err
 	}
@@ -320,6 +309,34 @@ func (c *Client) LabelValues(ctx context.Context, label, match string) ([]string
 		return nil, fmt.Errorf("prometheus: decode label values: %w", err)
 	}
 	return resp.Data, nil
+}
+
+func (c *Client) labelValuesSegment(ctx context.Context, label string) (string, error) {
+	encoded := model.EscapeName(label, model.ValueEncodingEscaping)
+	if encoded == label {
+		return label, nil
+	}
+	info, err := c.buildInfo(ctx)
+	if err != nil || (info.Application != "" && !strings.EqualFold(info.Application, "prometheus")) {
+		return encoded, nil
+	}
+	version, err := semver.StrictNewVersion(strings.TrimPrefix(info.Version, "v"))
+	if err != nil {
+		return encoded, nil
+	}
+	if version.LessThan(minLabelValuesEncodingVersion) {
+		if strings.Contains(label, "/") || label == "." || label == ".." {
+			return "", fmt.Errorf("prometheus: looking up values for label %q requires Prometheus %s or newer (server reports %s)", label, minLabelValuesEncodingVersion, version)
+		}
+		return label, nil
+	}
+	if version.Equal(minLabelValuesEncodingVersion) && strings.ContainsFunc(label, func(r rune) bool { return r > 0xffff }) {
+		if strings.Contains(label, "/") || strings.HasPrefix(label, "U__") {
+			return "", fmt.Errorf("prometheus: version %s cannot decode label %q containing a character above U+FFFF", version, label)
+		}
+		return label, nil
+	}
+	return encoded, nil
 }
 
 // Metadata returns Prometheus' metric metadata response for metric (or all

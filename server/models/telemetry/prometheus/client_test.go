@@ -207,6 +207,11 @@ func TestLabelValuesDecodesData(t *testing.T) {
 func TestLabelValuesRequestPath(t *testing.T) {
 	for _, tc := range []struct{ label, segment, buildData string }{
 		{"app.kubernetes.io/name", "U__app_2e_kubernetes_2e_io_2f_name", `{"version":"3.0.1"}`},
+		{"service🚀", "service🚀", `{"version":"3.0.1"}`},
+		{"service界", "U__service_754c_", `{"version":"3.0.1"}`},
+		{"service🚀", "U__service_1f680_", `{"version":"3.1.0"}`},
+		{"service🚀", "U__service_1f680_", `{"application":"Mimir","version":"3.0.1"}`},
+		{"service🚀", "U__service_1f680_", `{"version":"development"}`},
 		{"app.kubernetes.io.name", "U__app_2e_kubernetes_2e_io_2e_name", `{"version":"3.5.0"}`},
 		{"service.tier", "U__service_2e_tier", `{"version":"development"}`},
 		{"service-tier", "U__service_2d_tier", `{"application":"Mimir","version":"3.0.0"}`},
@@ -241,21 +246,30 @@ func TestLabelValuesRequestPath(t *testing.T) {
 }
 
 func TestLabelValuesRejectsUnsupportedEncoding(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/status/buildinfo", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"status":"success","data":{"version":"3.0.0"}}`))
-	})
-	mux.HandleFunc("/api/v1/label/", func(w http.ResponseWriter, _ *http.Request) {
-		t.Error("queried an encoded label on a server that treats it literally")
-		_, _ = w.Write([]byte(`{"status":"success","data":[]}`))
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	for _, label := range []string{"app.kubernetes.io/name", ".", ".."} {
-		_, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
-		if err == nil || !strings.Contains(err.Error(), "3.0.1") {
-			t.Errorf("label %q: expected an error explaining the minimum version, got %v", label, err)
-		}
+	for _, tc := range []struct {
+		version, wantError string
+		labels             []string
+	}{
+		{"3.0.0", "requires Prometheus 3.0.1", []string{"app.kubernetes.io/name", ".", ".."}},
+		{"3.0.1", "cannot decode", []string{"service/🚀", "U__service🚀"}},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/v1/status/buildinfo", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"status":"success","data":{"version":%q}}`, tc.version)
+			})
+			mux.HandleFunc("/api/v1/label/", func(w http.ResponseWriter, _ *http.Request) {
+				t.Error("sent a label lookup the server cannot decode")
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			for _, label := range tc.labels {
+				_, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Errorf("label %q: expected error containing %q, got %v", label, tc.wantError, err)
+				}
+			}
+		})
 	}
 }
 

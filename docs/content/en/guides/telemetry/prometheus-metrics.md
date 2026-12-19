@@ -67,9 +67,12 @@ written, for example `service.tier` or `service-tier`. Meshery handles the
 Prometheus encoding. When the reported Prometheus version is older than 3.0.1,
 Meshery requests path-safe names literally, as supported by VictoriaMetrics.
 Label names containing a slash or equal to `.` or `..` require encoding.
-For these names, Meshery returns HTTP 502 with the required version only
-when the reported Prometheus version is older than 3.0.1. Meshery
-still attempts the lookup if build information is unavailable, the version is
+For these names, Meshery returns HTTP 502 with the required version
+when the reported Prometheus version is older than 3.0.1.
+On Prometheus 3.0.1, Meshery requests names containing a character above
+U+FFFF (such as `service🚀`) literally. If such a name contains `/` or
+starts with the reserved prefix `U__`, Meshery returns HTTP 502.
+Meshery still attempts the lookup if build information is unavailable, the version is
 unknown, or the backend identifies itself as another product. Names such as
 `job` go directly to the values lookup.
 
