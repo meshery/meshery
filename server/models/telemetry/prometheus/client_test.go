@@ -219,6 +219,7 @@ func TestLabelValuesRequestPath(t *testing.T) {
 		{".", "U___2e_", ""},
 		{"..", "U___2e__2e_", ""},
 		{"service/tier", "U__service_2f_tier", ""},
+		{"service/🚀", "U__service_2f__1f680_", ""},
 		{"U__6a__", "U__6a__", `{"version":"3.0.0"}`},
 		{"U__6a__", "U__U____6a____", `{"version":"3.0.1"}`},
 		{"U__6a__", "U__U____6a____", `{"version":"3.5.0"}`},
@@ -263,7 +264,7 @@ func TestLabelValuesAmbiguousNameRequiresKnownDecoder(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	for _, label := range []string{"U__6a__", "U__service.tier"} {
+	for _, label := range []string{"U__6a__", "U__service.tier", "service/\U00100000"} {
 		_, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
 		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("cannot safely look up label %q", label)) {
 			t.Errorf("expected a compatibility error for %q, got %v", label, err)

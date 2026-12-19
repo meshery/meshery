@@ -84,8 +84,11 @@ decoder, Meshery checks its build information.
   such as `service.tier` literally when they form a safe path segment and
   decoding preserves the name. If decoding changes a path-safe name such as
   `U__service.tier`, Meshery returns HTTP 502 before requesting values.
-  Names containing a slash, as well as `.` and
-  `..`, still require an encoded lookup.
+  For names containing a slash and for `.` or `..`, Meshery tries the encoded
+  lookup if decoding the path locally reproduces the original name. Otherwise
+  it returns HTTP 502. If build information is hidden on Prometheus 3.0.0,
+  the server treats the encoded spelling literally, so it can return an empty
+  list or values for a different label with that spelling.
 
 For example, Meshery sends `U__6a__` literally to Prometheus versions older
 than 3.0.1. On 3.0.1 and newer, that spelling would select `6a_`, so Meshery

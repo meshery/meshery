@@ -325,6 +325,9 @@ func (c *Client) labelValuesSegment(ctx context.Context, label string) (string, 
 	requiresEncoding := strings.Contains(label, "/") || label == "." || label == ".."
 	if version == nil {
 		if requiresEncoding {
+			if model.UnescapeName(encoded, model.ValueEncodingEscaping) != label {
+				return "", fmt.Errorf("prometheus: cannot safely look up label %q: its encoded path does not decode to the requested name", label)
+			}
 			return encoded, nil
 		}
 		if decoded != label {
