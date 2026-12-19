@@ -9,22 +9,17 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./vitest.setup.ts'],
     include: ['**/__tests__/**/*.test.{ts,tsx}', '**/*.test.{ts,tsx}'],
-    exclude: [
-      'node_modules',
-      '.next',
-      'out',
-      'tests/e2e',
-      // TODO: these three files use shallow vi.mock() stubs for @sistent/sistent.
-      // Their transitive imports pull in styled-components modules that the
-      // stubs don't cover. Fixing properly requires either (a) converting the
-      // mock to vi.mock(..., async (importOriginal) => ...) and wrapping render()
-      // in SistentThemeProvider, or (b) exhaustively stubbing the imported
-      // exports. Tracked separately from the Nighthawk removal.
-      'components/registry/ImportModelModal.test.tsx',
-      'components/registry/CreateModelModal.test.tsx',
-      'components/registry/MeshModelComponent.test.tsx',
-    ],
+    exclude: ['node_modules', '.next', 'out', 'tests/e2e'],
     css: false,
+    // @mui/x-internals ships ESM that imports a directory path from
+    // core-js-pure, which Node's ESM resolver rejects. Inlining these lets
+    // Vite transform them instead. Needed by any test that mounts a real
+    // MUI-backed form.
+    server: {
+      deps: {
+        inline: [/@mui\//, /@sistent\//, /@rjsf\//, /core-js-pure/],
+      },
+    },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html', 'json-summary', 'json'],
@@ -75,6 +70,13 @@ export default defineConfig({
       lib: path.resolve(__dirname, './lib'),
       css: path.resolve(__dirname, './css'),
       machines: path.resolve(__dirname, './machines'),
+      // Bare specifiers the codebase imports directly (e.g.
+      // `utils/hooks/useNotification`). tsconfig.json resolves them through
+      // `baseUrl: "."`; without these aliases any test that mounts such a
+      // component fails to resolve.
+      utils: path.resolve(__dirname, './utils'),
+      assets: path.resolve(__dirname, './assets'),
+      'rtk-query': path.resolve(__dirname, './rtk-query'),
     },
   },
 });

@@ -325,6 +325,9 @@ func k8sResourceRef(manifest map[string]interface{}) string {
 	}
 }
 
+// ErrEmptyK8sManifest distinguishes an empty render from resources the registry could not match.
+var ErrEmptyK8sManifest = ErrParseK8sManifest(fmt.Errorf("kubernetes manifest is empty"))
+
 func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bool, reg *registry.RegistryManager) (pattern.PatternFile, error) {
 	fileName = DesignNameFromFileName(fileName)
 
@@ -399,7 +402,7 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 	}
 
 	if resourceCount == 0 {
-		return pattern, ErrParseK8sManifest(fmt.Errorf("kubernetes manifest is empty"))
+		return pattern, ErrEmptyK8sManifest
 	}
 
 	// A non-empty manifest that produced zero components means every resource
