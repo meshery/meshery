@@ -40,6 +40,12 @@ func Test_fillMapString(t *testing.T) {
 			wantOk:     true,
 		},
 		{
+			name:       "Exact single non-string scalar reference",
+			input:      "$(#ref.services.api.port)",
+			wantResult: "8080",
+			wantOk:     true,
+		},
+		{
 			name:       "Composite string preserves prefix and suffix",
 			input:      "http://$(#ref.services.api.name):8080/healthz",
 			wantResult: "http://api-gateway:8080/healthz",
@@ -73,6 +79,22 @@ func Test_fillMapString(t *testing.T) {
 			name:       "Invalid reference returns error",
 			input:      "http://$(#ref.services.unknown.host):8080",
 			wantErrSub: "invalid reference query: services.unknown.host",
+		},
+		{
+			name:       "Unclosed reference prefix is treated as plain string",
+			input:      "$(#ref.services.api.name",
+			wantResult: "",
+			wantOk:     false,
+		},
+		{
+			name:       "Multiple invalid references report the first one",
+			input:      "$(#ref.missing.first):$(#ref.missing.second)",
+			wantErrSub: "invalid reference query: missing.first",
+		},
+		{
+			name:       "Valid reference followed by invalid reference discards builder output",
+			input:      "$(#ref.services.api.name)-$(#ref.missing)",
+			wantErrSub: "invalid reference query: missing",
 		},
 	}
 
@@ -523,5 +545,46 @@ func TestFill_NamespaceValueContainingReferenceIsResolvedAgainByConfiguration(t 
 	dependsOn, ok := c.Metadata.AdditionalProperties["dependsOn"].([]string)
 	if !ok || len(dependsOn) != 1 || dependsOn[0] != "$(#ref.region)-x" {
 		t.Errorf("expected dependsOn ['$(#ref.region)-x'], got %v", c.Metadata.AdditionalProperties["dependsOn"])
+	}
+}
+
+func Test_FillerPrefixMatchesLiteralPrefix(t *testing.T) {
+	literalPrefix, _ := FillerRegex.LiteralPrefix()
+	if !strings.HasPrefix(literalPrefix, fillerPrefix) {
+		t.Errorf("FillerRegex literal prefix %q must start with fillerPrefix %q", literalPrefix, fillerPrefix)
+	}
+	if fillerKeyGroup < 1 {
+		t.Errorf("expected named capture group 'key' in FillerPattern, got index %d", fillerKeyGroup)
+	}
+}
+
+func BenchmarkFillMapString_NoReference(b *testing.B) {
+	flattened := map[string]interface{}{
+		"services.api.name": "api-gateway",
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_, _, _ = fillMapString("app$(x)/plain-configuration-string-without-references", flattened)
+	}
+}
+
+func BenchmarkFillMapString_SingleReference(b *testing.B) {
+	flattened := map[string]interface{}{
+		"services.api.name": "api-gateway",
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_, _, _ = fillMapString("$(#ref.services.api.name)", flattened)
+	}
+}
+
+func BenchmarkFillMapString_MultiReference(b *testing.B) {
+	flattened := map[string]interface{}{
+		"services.api.host": "10.0.0.1",
+		"services.api.port": float64(8080),
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_, _, _ = fillMapString("http://$(#ref.services.api.host):$(#ref.services.api.port)/api/v1/status", flattened)
 	}
 }
