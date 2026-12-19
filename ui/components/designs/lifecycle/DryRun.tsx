@@ -7,6 +7,7 @@ import {
   designValidatorCommands,
   designValidatorEvents,
   useDryRunRawResponse,
+  useDryRunResourceCapacity,
   useDryRunValidationResults,
   useIsValidatingDryRun,
 } from '../../../machines/validator/designValidator';
@@ -16,6 +17,7 @@ import { useSelector } from 'react-redux';
 import { selectAllSelectedK8sConnections } from '@/store/slices/globalEnvironmentContext';
 import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
 import { CrossClusterCompatibilityAnalysis } from './CrossClusterCompatibilityAnalysis';
+import { ResourceCapacity } from './ResourceCapacity';
 import { FormatStructuredData } from '../../data-formatter';
 import {
   DryRunComponentLabel,
@@ -283,15 +285,32 @@ const DryRunComponent = (props) => {
     selectedK8sContexts,
     deployment_type,
     includeDependencies,
+    onContinueDeployment,
   } = props;
 
   const dryRunErrors = useDryRunValidationResults(validationMachine);
   const rawDryRunResponse = useDryRunRawResponse(validationMachine);
+  const rawResourceCapacity = useDryRunResourceCapacity(validationMachine);
   const isLoading = useIsValidatingDryRun(validationMachine);
   const { configurableComponents, annotationComponents } = processDesign(design);
   const selectedK8sConnections = useSelector(selectAllSelectedK8sConnections);
 
-  const [viewMode, setViewMode] = useState<'matrix' | 'list'>('matrix');
+  const [viewMode, setViewMode] = useState<'matrix' | 'list' | 'capacity'>('matrix');
+  const [selectedClusterId, setSelectedClusterId] = useState<string>('');
+
+  const effectiveViewMode: 'matrix' | 'list' | 'capacity' = (() => {
+    if (viewMode === 'list') {
+      return 'list';
+    }
+    if (viewMode === 'capacity') {
+      if (rawResourceCapacity) return 'capacity';
+      if (rawDryRunResponse) return 'matrix';
+      return 'list';
+    }
+    if (rawDryRunResponse) return 'matrix';
+    if (rawResourceCapacity) return 'capacity';
+    return 'list';
+  })();
 
   const handleReRun = () => {
     const dryRunCommand =
@@ -331,18 +350,29 @@ const DryRunComponent = (props) => {
 
   return (
     <Box sx={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 1 }}>
-      {rawDryRunResponse && (
+      {(rawDryRunResponse || rawResourceCapacity) && (
         <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1 }}>
           <ButtonGroup size="small" variant="outlined">
+            {rawResourceCapacity && (
+              <Button
+                variant={effectiveViewMode === 'capacity' ? 'contained' : 'outlined'}
+                onClick={() => setViewMode('capacity')}
+                data-testid="toggle-view-capacity"
+              >
+                Resource Capacity
+              </Button>
+            )}
+            {rawDryRunResponse && (
+              <Button
+                variant={effectiveViewMode === 'matrix' ? 'contained' : 'outlined'}
+                onClick={() => setViewMode('matrix')}
+                data-testid="toggle-view-matrix"
+              >
+                Compatibility Matrix
+              </Button>
+            )}
             <Button
-              variant={viewMode === 'matrix' ? 'contained' : 'outlined'}
-              onClick={() => setViewMode('matrix')}
-              data-testid="toggle-view-matrix"
-            >
-              Compatibility Matrix
-            </Button>
-            <Button
-              variant={viewMode === 'list' ? 'contained' : 'outlined'}
+              variant={effectiveViewMode === 'list' ? 'contained' : 'outlined'}
               onClick={() => setViewMode('list')}
               data-testid="toggle-view-list"
             >
@@ -352,7 +382,16 @@ const DryRunComponent = (props) => {
         </Box>
       )}
 
-      {viewMode === 'matrix' && rawDryRunResponse ? (
+      {effectiveViewMode === 'capacity' && rawResourceCapacity ? (
+        <ResourceCapacity
+          resourceCapacity={rawResourceCapacity}
+          selectedClusterId={selectedClusterId}
+          onSelectCluster={setSelectedClusterId}
+          onRefresh={handleReRun}
+          onContinueDeployment={onContinueDeployment}
+          isLoading={isLoading}
+        />
+      ) : effectiveViewMode === 'matrix' && rawDryRunResponse ? (
         <CrossClusterCompatibilityAnalysis
           dryRunResponse={rawDryRunResponse}
           design={design}
@@ -388,6 +427,7 @@ export const DryRunDesign = ({
   selectedK8sContexts,
   deployment_type,
   includeDependencies,
+  onContinueDeployment = undefined,
 }) => {
   if (!design) {
     return null;
@@ -408,6 +448,7 @@ export const DryRunDesign = ({
         selectedK8sContexts={selectedK8sContexts}
         currentComponentId={currentComponentId}
         currentComponentName={currentComponentName}
+        onContinueDeployment={onContinueDeployment}
       />
     </ProviderStoreWrapper>
   );
