@@ -79,7 +79,7 @@ func TestDownloadDesignFilenameSurvivesParsing(t *testing.T) {
 }
 
 func TestAttachmentDispositionRoundTrips(t *testing.T) {
-	for _, filename := range []string{"design.yml", "Team Demo.yml", `a "quoted" name.tar`, "a;b,c.yml", "Équipe démo.tar", "line\nbreak.yml"} {
+	for _, filename := range []string{"design.yml", "Team Demo.yml", `a "quoted" name.tar`, "a;b,c.yml", "Équipe démo.tar", "line\nbreak.yml", "filename*=demo.yml"} {
 		header := attachmentDisposition(filename)
 		disposition, params, err := mime.ParseMediaType(header)
 		if err != nil {
@@ -93,10 +93,15 @@ func TestAttachmentDispositionRoundTrips(t *testing.T) {
 }
 
 // The Meshery UI reads only filename=, so a name with non-ASCII characters
-// keeps a plain quoted filename next to the encoded one.
+// keeps a plain quoted filename next to the encoded one. Any other name gets
+// a single filename parameter, even when the name contains filename*=.
 func TestAttachmentDispositionKeepsPlainFilename(t *testing.T) {
-	const want = `attachment; filename="Équipe \"démo\".yml"; filename*=utf-8''%C3%89quipe%20%22d%C3%A9mo%22.yml`
-	if got := attachmentDisposition(`Équipe "démo".yml`); got != want {
-		t.Errorf("header %q, want %q", got, want)
+	for filename, want := range map[string]string{
+		`Équipe "démo".yml`:  `attachment; filename="Équipe \"démo\".yml"; filename*=utf-8''%C3%89quipe%20%22d%C3%A9mo%22.yml`,
+		"filename*=demo.yml": `attachment; filename="filename*=demo.yml"`,
+	} {
+		if got := attachmentDisposition(filename); got != want {
+			t.Errorf("%q: header %q, want %q", filename, got, want)
+		}
 	}
 }

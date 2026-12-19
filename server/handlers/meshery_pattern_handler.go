@@ -938,7 +938,9 @@ func attachmentDisposition(filename string) string {
 	if value == "" {
 		return "attachment"
 	}
-	if !strings.Contains(value, "filename*=") {
+	// Look for the encoded parameter itself: a quoted name may contain the
+	// text filename*= too.
+	if !strings.HasPrefix(value, "attachment; filename*=") {
 		return value
 	}
 	plain := strings.Map(func(r rune) rune {
