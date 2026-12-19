@@ -36,6 +36,11 @@ func TestDesignNameFromFileName(t *testing.T) {
 			expectedName: "shop-1.2.3",
 		},
 		{
+			name:         "given uppercase tar.gz file when DesignNameFromFileName then strip compound extension case-insensitively",
+			fileName:     "shop-1.2.3.TAR.GZ",
+			expectedName: "shop-1.2.3",
+		},
+		{
 			name:         "given json file when DesignNameFromFileName then return name",
 			fileName:     "config.json",
 			expectedName: "config",

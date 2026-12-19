@@ -301,11 +301,11 @@ func DesignNameFromFileName(fileName string) string {
 	if fileName == "" {
 		return ""
 	}
-	name := strings.TrimSuffix(fileName, ".tar.gz")
-	if name != fileName {
-		return name
+	if len(fileName) >= len(".tar.gz") &&
+		strings.EqualFold(fileName[len(fileName)-len(".tar.gz"):], ".tar.gz") {
+		return fileName[:len(fileName)-len(".tar.gz")]
 	}
-	return strings.TrimSuffix(name, filepath.Ext(name))
+	return strings.TrimSuffix(fileName, filepath.Ext(fileName))
 }
 
 // maxUnmatchedResourcesInError caps how many unmatched resource references
