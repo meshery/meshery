@@ -310,8 +310,9 @@ type BatchResult struct {
 //
 // Each result carries its own error. Each query tries its reference as a UID
 // without waiting for discovery. Only a 404 within the response size limit
-// triggers name resolution. These fallbacks share one datasource list lookup
-// and receive its error if the list exceeds the size limit.
+// triggers name resolution. These fallbacks share one datasource list lookup.
+// If the caller's context has ended when discovery finishes, the context error
+// takes precedence over the lookup result, including an oversized list error.
 //
 // start, end and step are the shared Prometheus query_range window for the batch.
 func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, queries []BatchQuery) []BatchResult {
