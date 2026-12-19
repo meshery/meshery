@@ -25,7 +25,7 @@ be imported into the current release: invalid ownership metadata; label validati
 
 **Fix:** Remove the leftover resources, then start Meshery again.
 
-1. Let `mesheryctl` remove every Meshery resource it finds, including cluster roles and cluster role bindings whose names contain `meshery`:
+1. Let `mesheryctl` remove the resources identified as belonging to the `meshery` or `meshery-operator` Helm releases. It does not remove similarly named or unowned resources:
 
     ```bash
     mesheryctl system stop --force

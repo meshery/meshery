@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextension "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
@@ -934,6 +936,71 @@ func TestUninstallRetryAfterInterruptedAttempt(t *testing.T) {
 	require.NoError(t, helmStage.run(), "a retry must not fail on the releases the first attempt removed")
 	assert.Len(t, uninstalls, 2, "the retry must not try to uninstall an absent release")
 	require.NoError(t, crdStage.run(), "the retry must reach the remaining stages")
+}
+
+// TestUninstallForceKeepsOtherRelease reproduces the shared namespace report
+// through the real force cleanup and uninstall stages without a live cluster.
+func TestUninstallForceKeepsOtherRelease(t *testing.T) {
+	previousForce, previousKeep := forceDelete, utils.KeepNamespace
+	previousCleanup, previousExtensions := forceCleanupCluster, apiExtensionsClient
+	t.Cleanup(func() {
+		forceDelete, utils.KeepNamespace = previousForce, previousKeep
+		forceCleanupCluster, apiExtensionsClient = previousCleanup, previousExtensions
+	})
+	forceDelete, utils.KeepNamespace = true, true
+	apiExtensionsClient = func(*rest.Config) (apiextension.Interface, error) {
+		return apiextensionfake.NewClientset(), nil
+	}
+
+	ns := utils.MesheryNamespace
+	releaseMeta := func(name, release, namespace string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{
+			Name: name, Namespace: namespace,
+			Labels: map[string]string{"app.kubernetes.io/instance": release},
+			Annotations: map[string]string{
+				"meta.helm.sh/release-name":      release,
+				"meta.helm.sh/release-namespace": namespace,
+			},
+		}
+	}
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}
+	meshery := &appsv1.Deployment{ObjectMeta: releaseMeta("meshery", "meshery", ns)}
+	reporting := &appsv1.Deployment{ObjectMeta: releaseMeta("reporting", "reports", ns)}
+	service := &corev1.Service{ObjectMeta: releaseMeta("reporting", "reports", ns)}
+	layouts := &corev1.ConfigMap{
+		ObjectMeta: releaseMeta("report-layouts", "reports", ns),
+		Data:       map[string]string{"layout": "original"},
+	}
+	control := &appsv1.Deployment{ObjectMeta: releaseMeta("reporting", "reports", "other")}
+	kube := k8sfake.NewSimpleClientset(namespace, meshery, reporting, service, layouts, control)
+	// MeshKit requires a concrete clientset. Inject the fake through the
+	// force stage, which accepts kubernetes.Interface, and run real cleanup.
+	forceCleanupCluster = func(_ kubernetes.Interface) error {
+		return utils.ForceCleanupClusterWithClient(kube)
+	}
+	client := &meshkitkube.Client{DynamicKubeClient: newDynamicClient()}
+
+	require.NoError(t, uninstallKubernetesInstallation(client, &config.Context{}))
+
+	ctx := context.Background()
+	_, err := kube.AppsV1().Deployments(ns).Get(ctx, meshery.Name, metav1.GetOptions{})
+	require.True(t, apierrors.IsNotFound(err), "Meshery deployment must be deleted: %v", err)
+
+	gotNamespace, err := kube.CoreV1().Namespaces().Get(ctx, ns, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, namespace, gotNamespace)
+	gotDeployment, err := kube.AppsV1().Deployments(ns).Get(ctx, reporting.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, reporting, gotDeployment)
+	gotService, err := kube.CoreV1().Services(ns).Get(ctx, service.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, service, gotService)
+	gotConfigMap, err := kube.CoreV1().ConfigMaps(ns).Get(ctx, layouts.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, layouts, gotConfigMap)
+	gotControl, err := kube.AppsV1().Deployments("other").Get(ctx, control.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, control, gotControl)
 }
 
 // TestUninstallForceStageUsesResolvedClient verifies that the --force cleanup
