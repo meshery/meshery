@@ -18,15 +18,15 @@ func TestErrHealthCheckFailedSeparatesCause(t *testing.T) {
 // around a value renders as "The platform .foo. is not supported".
 func TestErrorSentencesAreNotSplit(t *testing.T) {
 	platformErr := ErrUnsupportedPlatform("foo", "/tmp/config.yaml")
-	assert.Equal(t, "The platform foo is not supported for the deployment of Meshery", errors.GetCause(platformErr))
-	assert.Contains(t, errors.GetRemedy(platformErr), "meshconfig at /tmp/config.yaml or by running")
+	assert.Equal(t, "The platform is not supported for the deployment of Meshery. Platform: foo", errors.GetCause(platformErr))
+	assert.Contains(t, errors.GetRemedy(platformErr), "`mesheryctl system context view`. Meshconfig: /tmp/config.yaml")
 
 	manifestErr := ErrApplyManifest(fmt.Errorf("boom"), false, true)
-	assert.Equal(t, "Error applying manifest with update: true and delete: false", errors.GetSDescription(manifestErr))
+	assert.Equal(t, "Error applying manifest. Update: true, delete: false", errors.GetSDescription(manifestErr))
 
 	operatorErr := ErrApplyOperatorManifest(fmt.Errorf("boom"), true, false)
-	assert.Equal(t, "Error applying operator manifests with update: false and delete: true", errors.GetSDescription(operatorErr))
+	assert.Equal(t, "Error applying operator manifests. Update: false, delete: true", errors.GetSDescription(operatorErr))
 
 	dirErr := ErrCreateDir(fmt.Errorf("boom"), "/tmp/meshery")
-	assert.Equal(t, "Error creating directory /tmp/meshery", errors.GetSDescription(dirErr))
+	assert.Equal(t, "Error creating directory. Path: /tmp/meshery", errors.GetSDescription(dirErr))
 }

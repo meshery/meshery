@@ -189,16 +189,19 @@ func ErrResetMeshconfig(err error) error {
 		[]string{"Verify Meshery server config file is reset to default settings by executing `mesheryctl system context view`" + FormatErrorReference()})
 }
 
+// MeshKit joins the strings of a field with ".", and the error reference exports
+// only string literals. So keep the fixed text as a literal and give a value its
+// own sentence.
 func ErrApplyManifest(err error, deleteStatus, updateStatus bool) error {
-	return errors.New(ErrApplyManifestCode, errors.Alert, []string{fmt.Sprintf("Error applying manifest with update: %t and delete: %t", updateStatus, deleteStatus)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrApplyManifestCode, errors.Alert, []string{"Error applying manifest", fmt.Sprintf(" Update: %t, delete: %t", updateStatus, deleteStatus)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrApplyOperatorManifest(err error, deleteStatus, updateStatus bool) error {
-	return errors.New(ErrApplyOperatorManifestCode, errors.Alert, []string{fmt.Sprintf("Error applying operator manifests with update: %t and delete: %t", updateStatus, deleteStatus)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrApplyOperatorManifestCode, errors.Alert, []string{"Error applying operator manifests", fmt.Sprintf(" Update: %t, delete: %t", updateStatus, deleteStatus)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrCreateDir(err error, obj string) error {
-	return errors.New(ErrCreateDirCode, errors.Alert, []string{fmt.Sprintf("Error creating directory %s", obj)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory", fmt.Sprintf(" Path: %s", obj)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrSystemAzureCliNotFound(err error) error {
@@ -243,8 +246,8 @@ func ErrUnsupportedPlatform(platform string, config string) error {
 		errors.Alert,
 		[]string{"Unsupported platform"},
 		[]string{"The provided platform is not supported."},
-		[]string{fmt.Sprintf("The platform %s is not supported for the deployment of Meshery", platform)},
-		[]string{fmt.Sprintf("Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig at %s or by running `mesheryctl system context view`", config)})
+		[]string{"The platform is not supported for the deployment of Meshery", fmt.Sprintf(" Platform: %s", platform)},
+		[]string{"Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`", fmt.Sprintf(" Meshconfig: %s", config)})
 }
 
 func ErrRetrievingCurrentContext(err error) error {
