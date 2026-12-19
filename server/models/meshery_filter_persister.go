@@ -10,10 +10,18 @@ import (
 	"github.com/meshery/schemas/models/core"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/internal/sql"
 	"github.com/meshery/meshkit/database"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// LocalFilterLocation is the location a save assigns when the filter it stores
+// carries none: the default POST /api/filter gives a new upload. The handler
+// and the insert path below share it so a stored filter never has no location.
+func LocalFilterLocation() sql.Map {
+	return sql.Map{"host": "", "path": "", "type": "local", "branch": ""}
+}
 
 // MesheryFilterPersister is the persister for persisting
 // wasm filters on the database
@@ -244,8 +252,16 @@ func (mfp *MesheryFilterPersister) SaveMesheryFilter(filter *MesheryFilter) ([]b
 		err = mfp.updateSavedColumns(filter)
 	} else {
 		suppliedVisibility := filter.Visibility
+		suppliedLocation := filter.Location
 		if filter.Visibility == "" {
 			filter.Visibility = Private
+		}
+		// A save that was updating a filter the handler found reaches this path
+		// when the row is deleted between that check and this insert. Insert it
+		// the way a new upload is inserted, with the local default, rather than
+		// with no location at all.
+		if len(filter.Location) == 0 {
+			filter.Location = LocalFilterLocation()
 		}
 		res := mfp.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(filter)
 		if res.Error != nil {
@@ -253,8 +269,9 @@ func (mfp *MesheryFilterPersister) SaveMesheryFilter(filter *MesheryFilter) ([]b
 		}
 		if res.RowsAffected == 0 {
 			// A concurrent save inserted this ID first: update it like any
-			// existing row, without the insert-only visibility default.
+			// existing row, without the insert-only defaults.
 			filter.Visibility = suppliedVisibility
+			filter.Location = suppliedLocation
 			updated = true
 			err = mfp.updateSavedColumns(filter)
 		}
@@ -280,7 +297,7 @@ func (mfp *MesheryFilterPersister) SaveMesheryFilter(filter *MesheryFilter) ([]b
 // from the UI carries only the ID, the name and empty catalog data, so Updates
 // skips zero-valued fields and those columns keep their stored values.
 // created_at is never written by a save, and an empty filter file, catalog
-// data or filter resource is treated as not sent.
+// data, filter resource or location is treated as not sent.
 func (mfp *MesheryFilterPersister) updateSavedColumns(filter *MesheryFilter) error {
 	omit := []string{"created_at"}
 	if len(filter.FilterFile) == 0 {
@@ -291,6 +308,11 @@ func (mfp *MesheryFilterPersister) updateSavedColumns(filter *MesheryFilter) err
 	}
 	if filter.FilterResource == "" {
 		omit = append(omit, "filter_resource")
+	}
+	// A save that carries no location keeps the stored one, so a config-only
+	// update cannot move a GitHub-sourced filter to an empty location.
+	if len(filter.Location) == 0 {
+		omit = append(omit, "location")
 	}
 	res := mfp.DB.Model(filter).Omit(omit...).Updates(filter)
 	// updated_at always changes, so no affected row means the filter was
