@@ -190,11 +190,11 @@ func ErrResetMeshconfig(err error) error {
 }
 
 func ErrApplyManifest(err error, deleteStatus, updateStatus bool) error {
-	return errors.New(ErrApplyManifestCode, errors.Alert, []string{"Error applying manifest with update: ", strconv.FormatBool(updateStatus), " and delete: ", strconv.FormatBool(deleteStatus)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrApplyManifestCode, errors.Alert, []string{fmt.Sprintf("Error applying manifest with update: %t and delete: %t", updateStatus, deleteStatus)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrApplyOperatorManifest(err error, deleteStatus, updateStatus bool) error {
-	return errors.New(ErrApplyOperatorManifestCode, errors.Alert, []string{"Error applying operator manifests with update: ", strconv.FormatBool(updateStatus), " and delete: ", strconv.FormatBool(deleteStatus)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrApplyOperatorManifestCode, errors.Alert, []string{fmt.Sprintf("Error applying operator manifests with update: %t and delete: %t", updateStatus, deleteStatus)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrCreateDir(err error, obj string) error {
@@ -243,8 +243,8 @@ func ErrUnsupportedPlatform(platform string, config string) error {
 		errors.Alert,
 		[]string{"Unsupported platform"},
 		[]string{"The provided platform is not supported."},
-		[]string{"The platform ", platform, " is not supported for the deployment of Meshery. "},
-		[]string{"Supported platforms are:\n\n- docker\n- kubernetes\n\n Verify this setting in your meshconfig at ", config, " or verify by executing `mesheryctl system context view`"})
+		[]string{fmt.Sprintf("The platform %s is not supported for the deployment of Meshery", platform)},
+		[]string{fmt.Sprintf("Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig at %s or by running `mesheryctl system context view`", config)})
 }
 
 func ErrRetrievingCurrentContext(err error) error {
