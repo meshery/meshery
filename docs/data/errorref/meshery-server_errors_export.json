@@ -954,8 +954,8 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "could not get meshmodel entities",
-        "probable_cause": "Meshmodel entity could not be converted into valid json\ndata in the registry was inconsistent",
-        "suggested_remediation": "make sure correct and consistent data is present inside the registry\ndrop the Meshmodel tables and restart Meshery server"
+        "probable_cause": "The registry datastore could not be read\nMeshmodel entity could not be converted into valid json",
+        "suggested_remediation": "Check that the Meshery datastore is reachable and not locked, then retry\nIf the failure persists, check the Meshery server logs for the underlying database error"
       },
       "1107": {
         "name": "ErrGetUserDetailsCode",
