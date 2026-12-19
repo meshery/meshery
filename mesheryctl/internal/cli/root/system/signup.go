@@ -115,9 +115,7 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if !utils.IsInteractiveTerminal() {
-			err := ErrSignupTerminalRequired()
-			utils.Log.Error(err)
-			return err
+			return ErrSignupTerminalRequired()
 		}
 
 		parent := cmd.Context()
@@ -129,23 +127,23 @@ mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane -
 
 		target, err := resolveSignupTarget(ctx, systemSignupFlags.Provider, true)
 		if err != nil {
-			return reportSignupError(err)
+			return err
 		}
 
 		flow := newSignupFlow(newSignupAPI(target.baseURL), newSignupPrompter(), cmd.OutOrStdout())
 		in, err := flow.collectInput(systemSignupFlags)
 		if err != nil {
-			return reportSignupError(err)
+			return err
 		}
 		accessToken, err := flow.run(ctx, in)
 		if err != nil {
-			return reportSignupError(err)
+			return err
 		}
 
 		if err := writeSignupToken(target.tokenLocation, target.providerKey, accessToken); err != nil {
 			// The token was shown once and is lost, but the account exists.
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Your account was created and verified, but the token could not be saved. Sign in with `mesheryctl system login`.")
-			return reportSignupError(err)
+			return err
 		}
 
 		utils.Log.Info("Account created and verified. You are signed in.")
@@ -222,7 +220,7 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 			return err
 		}
 		if systemSignupStartFlags.PasswordFile != "" && systemSignupStartFlags.PasswordStdin {
-			return reportSignupError(ErrSignupInvalidInput("Specify only one of --password-file or --password-stdin."))
+			return ErrSignupInvalidInput("Specify only one of --password-file or --password-stdin.")
 		}
 		return nil
 	},
@@ -236,11 +234,11 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 		)
 		if nonInteractive {
 			if err := validateRequiredStartFlags(systemSignupStartFlags); err != nil {
-				return reportSignupError(err)
+				return err
 			}
 			pw, err := readSignupPassword(systemSignupStartFlags.PasswordFile, systemSignupStartFlags.PasswordStdin, cmd.InOrStdin())
 			if err != nil {
-				return reportSignupError(err)
+				return err
 			}
 			in = signupInput{
 				Email:     systemSignupStartFlags.Email,
@@ -257,11 +255,11 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 
 		target, err := resolveSignupTarget(ctx, systemSignupStartFlags.Provider, !nonInteractive)
 		if err != nil {
-			return reportSignupError(err)
+			return err
 		}
 		stateDir := signupStateDir()
 		if err := ensureSignupStateDirWritable(stateDir); err != nil {
-			return reportSignupError(err)
+			return err
 		}
 
 		flowOut := cmd.OutOrStdout()
@@ -277,16 +275,16 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 		if !nonInteractive {
 			in, err = flow.collectInput(systemSignupStartFlags.cmdSystemSignupFlags)
 			if err != nil {
-				return reportSignupError(err)
+				return err
 			}
 		}
 
 		su, verifier, serverNow, err := flow.createAccount(ctx, in)
 		if err != nil {
 			if werr := writeSignupRateLimitJSON(cmd.OutOrStdout(), jsonOut, err, "", in.Email); werr != nil {
-				return reportSignupError(werr)
+				return werr
 			}
-			return reportSignupError(err)
+			return err
 		}
 
 		email := string(su.Email)
@@ -311,7 +309,7 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 			if !jsonOut {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), msg)
 			}
-			return reportSignupError(fmt.Errorf("%s: %w", msg, err))
+			return fmt.Errorf("%s: %w", msg, err)
 		}
 
 		if jsonOut {
@@ -350,7 +348,7 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 			return err
 		}
 		if !signupCodePattern.MatchString(systemSignupVerifyFlags.Code) {
-			return reportSignupError(ErrSignupInvalidInput("Verification code must be six digits."))
+			return ErrSignupInvalidInput("Verification code must be six digits.")
 		}
 		return nil
 	},
@@ -359,23 +357,23 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 
 		activeContext, tokenLocation, err := resolveSignupTokenTarget()
 		if err != nil {
-			return reportSignupError(err)
+			return err
 		}
 		state, statePath, baseURL, err := loadAndValidatePendingState(systemSignupVerifyFlags.SignupID, time.Now())
 		if err != nil {
-			return reportSignupError(err)
+			return err
 		}
 		if state.ContextName == "" {
-			return reportSignupError(ErrSignupInvalidInput("Pending sign-up state is missing its originating context. Finish verification through the verification email link, then sign in with `mesheryctl system login`."))
+			return ErrSignupInvalidInput("Pending sign-up state is missing its originating context. Finish verification through the verification email link, then sign in with `mesheryctl system login`.")
 		}
 		if state.ContextName != activeContext {
-			return reportSignupError(ErrSignupInvalidInput(fmt.Sprintf("Pending sign-up %s was started in context %q, not active context %q. Switch to %q or pass `--context %s` before running verify.", state.SignupID, state.ContextName, activeContext, state.ContextName, state.ContextName)))
+			return ErrSignupInvalidInput(fmt.Sprintf("Pending sign-up %s was started in context %q, not active context %q. Switch to %q or pass `--context %s` before running verify.", state.SignupID, state.ContextName, activeContext, state.ContextName, state.ContextName))
 		}
 		if strings.TrimSpace(state.TokenLocation) == "" {
-			return reportSignupError(ErrSignupInvalidInput("Pending sign-up state is missing its originating token file. Finish verification through the verification email link, then sign in with `mesheryctl system login`."))
+			return ErrSignupInvalidInput("Pending sign-up state is missing its originating token file. Finish verification through the verification email link, then sign in with `mesheryctl system login`.")
 		}
 		if !sameTokenLocation(state.TokenLocation, tokenLocation) {
-			return reportSignupError(ErrSignupInvalidInput(fmt.Sprintf("Pending sign-up %s was started for token file %q, not active token file %q. Restore the original token assignment with `mesheryctl system token set` before retrying verify.", state.SignupID, state.TokenLocation, tokenLocation)))
+			return ErrSignupInvalidInput(fmt.Sprintf("Pending sign-up %s was started for token file %q, not active token file %q. Restore the original token assignment with `mesheryctl system token set` before retrying verify.", state.SignupID, state.TokenLocation, tokenLocation))
 		}
 
 		ctx, stop := signupCommandContext(cmd)
@@ -396,16 +394,16 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 				retirePendingStateIfTerminal(statePath, apiErr.Code)
 			}
 			if werr := writeSignupRateLimitJSON(cmd.OutOrStdout(), jsonOut, err, state.SignupID, state.Email); werr != nil {
-				return reportSignupError(werr)
+				return werr
 			}
-			return reportSignupError(sanitizeSplitStepSignupError(err))
+			return sanitizeSplitStepSignupError(err)
 		}
 
 		if completion == nil {
 			return handleProvisioningResponse(cmd.OutOrStdout(), jsonOut, "verify", state, ceilSeconds(retryAfter))
 		}
 		if completion.Token.AccessToken == "" {
-			return reportSignupError(ErrSignupUnexpectedResponse(opVerifySignup, http.StatusCreated, "no access token in the answer"))
+			return ErrSignupUnexpectedResponse(opVerifySignup, http.StatusCreated, "no access token in the answer")
 		}
 
 		if err := writeSignupToken(tokenLocation, state.ProviderKey, completion.Token.AccessToken); err != nil {
@@ -415,7 +413,7 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 			if !jsonOut {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Your account was created and verified, but the token could not be saved. Sign in with `mesheryctl system login`.")
 			}
-			return reportSignupError(wrapVerifyTokenSaveError(tokenLocation, err))
+			return wrapVerifyTokenSaveError(tokenLocation, err)
 		}
 
 		if rmErr := os.Remove(statePath); rmErr != nil && !os.IsNotExist(rmErr) {
@@ -426,7 +424,7 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 					SignupID: state.SignupID,
 					Email:    state.Email,
 				}); werr != nil {
-					return reportSignupError(werr)
+					return werr
 				}
 			}
 			return cleanupErr
@@ -467,11 +465,11 @@ mesheryctl system signup resend --signup-id 00000000-0000-0000-0000-000000000000
 		now := time.Now()
 		state, statePath, baseURL, err := loadAndValidatePendingState(systemSignupResendFlags.SignupID, now)
 		if err != nil {
-			return reportSignupError(err)
+			return err
 		}
 
 		if state.ResendsRemaining <= 0 {
-			return reportSignupError(sanitizeSplitStepSignupError(errResendsExhausted()))
+			return sanitizeSplitStepSignupError(errResendsExhausted())
 		}
 		// Best-effort local cooldown preflight; the provider enforces the cooldown authoritatively.
 		if wait := state.ResendAvailableAt.Sub(now); wait > 0 {
@@ -481,12 +479,12 @@ mesheryctl system signup resend --signup-id 00000000-0000-0000-0000-000000000000
 				retryAfterSeconds: secs,
 			}
 			if werr := writeSignupRateLimitJSON(cmd.OutOrStdout(), jsonOut, rlErr, state.SignupID, state.Email); werr != nil {
-				return reportSignupError(werr)
+				return werr
 			}
 			if !jsonOut {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "A new code can be requested in %d second(s).\n", secs)
 			}
-			return reportSignupError(rlErr)
+			return rlErr
 		}
 
 		ctx, stop := signupCommandContext(cmd)
@@ -502,22 +500,22 @@ mesheryctl system signup resend --signup-id 00000000-0000-0000-0000-000000000000
 				case signupmodel.AccountSignupErrorCodeSignupInProgress:
 					state.ResendAvailableAt = time.Now().Add(signupInProgressWait)
 					if _, serr := savePendingSignupState(signupStateDir(), state); serr != nil {
-						return reportSignupError(serr)
+						return serr
 					}
 					return handleProvisioningResponse(cmd.OutOrStdout(), jsonOut, "resend", state, int(signupInProgressWait.Seconds()))
 				case signupmodel.AccountSignupErrorCodeResendLimitReached:
 					state.ResendsRemaining = 0
 					if _, serr := savePendingSignupState(signupStateDir(), state); serr != nil {
-						return reportSignupError(serr)
+						return serr
 					}
 				default:
 					retirePendingStateIfTerminal(statePath, apiErr.Code)
 				}
 			}
 			if werr := writeSignupRateLimitJSON(cmd.OutOrStdout(), jsonOut, err, state.SignupID, state.Email); werr != nil {
-				return reportSignupError(werr)
+				return werr
 			}
-			return reportSignupError(sanitizeSplitStepSignupError(err))
+			return sanitizeSplitStepSignupError(err)
 		}
 
 		updateNow := time.Now()
@@ -527,7 +525,7 @@ mesheryctl system signup resend --signup-id 00000000-0000-0000-0000-000000000000
 			state.ExpiresAt = translateServerTime(su.ExpiresAt, serverNow, updateNow)
 		}
 		if _, err := savePendingSignupState(signupStateDir(), state); err != nil {
-			return reportSignupError(err)
+			return err
 		}
 
 		if jsonOut {
@@ -925,21 +923,11 @@ func handleProvisioningResponse(out io.Writer, jsonOut bool, op string, state pe
 	} else {
 		_, _ = fmt.Fprintf(out, "Your account is still being provisioned. Retry in %d second(s) with `mesheryctl system signup verify --signup-id %s --code <6-digit-code>`.\n", retryAfterSecs, state.SignupID)
 	}
-	return reportSignupError(ErrSignupTimeout(fmt.Sprintf("%ds", retryAfterSecs)))
+	return ErrSignupTimeout(fmt.Sprintf("%ds", retryAfterSecs))
 }
 
 func writeSignupJSON(out io.Writer, payload signupStepOutput) error {
 	return display.NewJSONOutputFormatter(payload).WithOutput(out).Display()
-}
-
-// reportSignupError prints a structured error with its cause and remediation
-// (cobra's default print shows only the message) and returns it for the exit path.
-func reportSignupError(err error) error {
-	var structured *meshkitErrors.Error
-	if stderrors.As(err, &structured) {
-		utils.Log.Error(structured)
-	}
-	return err
 }
 
 func writeSignupRateLimitJSON(out io.Writer, jsonOut bool, err error, signupID, email string) error {
