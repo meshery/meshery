@@ -157,15 +157,21 @@ func (c *CsvModelGenerator) Generate() error {
 	var err error
 
 	filePaths := []struct {
-		path string
-		data *[]byte
+		path     string
+		data     *[]byte
+		optional bool
 	}{
-		{c.ModelFile, &modelData},
-		{c.ComponentFile, &componentData},
-		{c.RelationshipFile, &relationshipData},
+		{path: c.ModelFile, data: &modelData},
+		{path: c.ComponentFile, data: &componentData},
+		// GetCsv returns no path for the relationships CSV when the directory
+		// has none.
+		{path: c.RelationshipFile, data: &relationshipData, optional: true},
 	}
 
 	for _, f := range filePaths {
+		if f.optional && f.path == "" {
+			continue
+		}
 		*f.data, err = os.ReadFile(f.path)
 		if err != nil {
 			return utils.ErrFileRead(err)

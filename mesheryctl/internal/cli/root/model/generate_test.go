@@ -13,8 +13,10 @@ import (
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestModelGenerate(t *testing.T) {
@@ -180,6 +182,46 @@ func TestModelGenerate(t *testing.T) {
 	}
 
 	utils.StopMockery(t)
+}
+
+// Only the relationships path may be empty. Every other path that cannot be
+// read has to stop the command before anything is sent.
+func TestCsvModelGeneratorFileErrors(t *testing.T) {
+	modelFile := filepath.Join("fixtures", "templates", "template-csvs", "Models.csv")
+	componentFile := filepath.Join("fixtures", "templates", "template-csvs", "Components.csv")
+
+	tests := []struct {
+		name      string
+		generator CsvModelGenerator
+	}{
+		{
+			name:      "no models path",
+			generator: CsvModelGenerator{ComponentFile: componentFile},
+		},
+		{
+			name:      "no components path",
+			generator: CsvModelGenerator{ModelFile: modelFile},
+		},
+		{
+			name: "relationships path that cannot be read",
+			generator: CsvModelGenerator{
+				ModelFile:        modelFile,
+				ComponentFile:    componentFile,
+				RelationshipFile: t.TempDir(),
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			setupModelImportTest(t)
+
+			err := tc.generator.Generate()
+
+			assert.Equal(t, utils.ErrFileReadCode, meshkiterrors.GetCode(err))
+			assert.Equal(t, 0, httpmock.GetTotalCallCount())
+		})
+	}
 }
 
 // assertRegister checks the register field of the import request sent to the server.
