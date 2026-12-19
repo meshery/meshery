@@ -158,10 +158,10 @@ func (p *MesheryPatternUPDATERequestBody) UnmarshalJSON(data []byte) error {
 // has migrated off the legacy spellings, drop MarshalJSON/UnmarshalJSON
 // and keep only the `designFile` struct tag.
 type DesignPostPayload struct {
-	ID         *core.Uuid         `json:"id,omitempty"`
-	Name       string             `json:"name,omitempty"`
-	DesignFile design.PatternFile `json:"designFile"`
-	RawDesignFile json.RawMessage `json:"-"`
+	ID            *core.Uuid         `json:"id,omitempty"`
+	Name          string             `json:"name,omitempty"`
+	DesignFile    design.PatternFile `json:"designFile"`
+	RawDesignFile json.RawMessage    `json:"-"`
 	// UserID is the id of the design's owner, emitted as "userId" per the
 	// schemas v1beta3 design.MesheryPatternPayload contract. The remote
 	// provider (meshery-cloud) supplies it; Meshery's built-in provider is
