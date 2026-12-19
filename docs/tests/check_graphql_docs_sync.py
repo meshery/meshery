@@ -189,6 +189,40 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
     return GraphQLSchema(scalars, enums, objects, inputs, queries, mutations)
 
 
+_CODE_OR_COMMENT = re.compile(
+    r"""
+    # Fences can close with a longer run of the same character, or at EOF.
+    ^[ ]{0,3}(?P<backticks>`{3,})[^`\n]*\n
+    .*?(?:^[ ]{0,3}(?P=backticks)`*[ \t]*$|\Z)
+    |
+    ^[ ]{0,3}(?P<tildes>~{3,})(?!~)[^\n]*\n
+    .*?(?:^[ ]{0,3}(?P=tildes)~*[ \t]*$|\Z)
+    |
+    # Consume escape pairs first. Only an odd backslash run escapes '<'.
+    \\[\\<`]
+    |
+    # Inline spans can cross soft breaks, but not a new Markdown block.
+    (?<!`)(?P<ticks>`+)(?!`)
+    (?:
+        [^\n]
+        | \n (?!
+            [ \t]*\n
+            | [ ]{0,3}(?:<!--|`{3,}|~{3,}|>|[#]{1,6}(?:[ \t]|$)|(?:[-+*]|1[.)])[ \t])
+        )
+    )*?
+    (?<!`)(?P=ticks)(?!`)
+    |
+    (?P<comment><!--.*?(?:-->|\Z))
+    """,
+    re.MULTILINE | re.DOTALL | re.VERBOSE,
+)
+
+
+def _strip_html_comments(text: str) -> str:
+    """Keep literal comment markers inside Markdown code examples."""
+    return _CODE_OR_COMMENT.sub(lambda m: "" if m["comment"] else m[0], text)
+
+
 def _split_top_sections(doc_text: str) -> dict[str, str]:
     sections: dict[str, str] = {}
     matches = list(re.finditer(r"^##\s+(.+)$", doc_text, re.M))
@@ -258,7 +292,7 @@ def _compare_field_table(
 
 def check_sync(schema_text: str, doc_text: str) -> list[str]:
     schema = parse_schema(schema_text)
-    sections = _split_top_sections(doc_text)
+    sections = _split_top_sections(_strip_html_comments(doc_text))
     errors: list[str] = []
 
     # 1. Queries
