@@ -39,12 +39,17 @@ function dashboardHref(
     const dashboard = new URL(base.origin + url);
     if (dashboard.origin !== base.origin || dashboard.pathname.startsWith('//')) return undefined;
 
-    const route = `/d/${encodeURIComponent(uid)}/`;
-    const routeStart = (dashboard.pathname + '/').lastIndexOf(route);
-    if (routeStart < 0) return undefined;
-
     const prefix = base.pathname.replace(/\/+$/, '');
-    if (prefix) dashboard.pathname = prefix + dashboard.pathname.slice(routeStart);
+    const route = `/d/${encodeURIComponent(uid)}`;
+    const path = dashboard.pathname.replace(/\/$/, '');
+    const slugStart = path.lastIndexOf('/');
+    const hasSlug = path !== prefix + route && path.slice(0, slugStart).endsWith(route);
+    if (!hasSlug && !path.endsWith(route)) return undefined;
+
+    if (prefix) {
+      const suffix = dashboard.pathname.slice(hasSlug ? slugStart : path.length);
+      dashboard.pathname = prefix + route + suffix;
+    }
     return dashboard.href;
   } catch {
     return undefined;

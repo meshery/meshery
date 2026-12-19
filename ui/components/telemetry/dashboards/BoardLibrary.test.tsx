@@ -7,8 +7,8 @@ import BoardLibrary from './BoardLibrary';
 const search = vi.hoisted(() => vi.fn());
 vi.mock('@/rtk-query/telemetryGrafana', () => ({ useSearchGrafanaBoardsQuery: search }));
 
-function renderBoard(baseURL: string, url: string) {
-  search.mockReturnValue({ currentData: [{ uid: 'new', title: 'New dashboard', url }] });
+function renderBoard(baseURL: string, url: string, uid = 'new') {
+  search.mockReturnValue({ currentData: [{ uid, title: 'New dashboard', url }] });
   render(
     <SistentThemeProvider initialMode="light">
       <BoardLibrary connectionID="a" baseURL={baseURL} pinned={[]} canEdit onTogglePin={vi.fn()} />
@@ -23,6 +23,10 @@ it.each([
   ['', '/grafana/d/new', '/grafana/d/new'],
   ['', '/d/new/node', '/d/new/node'],
   ['/d', '/d/new/node', '/d/d/new/node'],
+  ['/grafana', '/grafana/d/d/d', '/grafana/d/d/d', 'd'],
+  ['/grafana', '/d/d/d', '/grafana/d/d/d', 'd'],
+  ['/metrics/grafana', '/grafana/d/d/d/', '/metrics/grafana/d/d/d/', 'd'],
+  ['/d', '/d/d/d', '/d/d/d', 'd'],
   [
     '/metrics/grafana',
     '/grafana/d/new/node?orgId=1#panel',
@@ -30,8 +34,8 @@ it.each([
   ],
 ])(
   'opens the dashboard at its public path for base %j and search URL %j',
-  (base, path, expected) => {
-    renderBoard('https://grafana.example' + base, path);
+  (base, path, expected, uid) => {
+    renderBoard('https://grafana.example' + base, path, uid);
     expect(screen.getByRole('link', { name: 'Open dashboard in Grafana' })).toHaveAttribute(
       'href',
       'https://grafana.example' + expected,
