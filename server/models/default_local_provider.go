@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"maps"
@@ -1743,12 +1744,15 @@ func (l *DefaultLocalProvider) UpdateConnectionStatusIf(token string, connection
 // partial payload and preserving the connection's original creation time and
 // owner.
 func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connections.ConnectionPayload, connId string) (*connections.Connection, error) {
-	// Always persist against the connection identified by the URL id. A payload
-	// that omits `id` (e.g. an RTK mutation that only forwards status+metadata)
-	// would otherwise carry a nil id, and GORM's Save() with a zero primary key
-	// INSERTs a new row — silently creating a duplicate connection instead of
-	// updating the intended one. Fail fast on an unparseable connId rather than
-	// falling back to a nil id and INSERTing that duplicate.
+	if l == nil || l.ConnectionPersister == nil {
+		return nil, ErrDBConnection
+	}
+	if conn == nil {
+		return nil, ErrDBPut(stderrors.New("connection payload cannot be nil"))
+	}
+	// A payload that omits `id` (e.g. an RTK mutation that only forwards
+	// status+metadata) needs the URL id to target the existing row. Fail fast on
+	// an unparseable connId rather than attempting an update without an ID.
 	id := conn.ID
 	if id == uuid.Nil {
 		parsedID, err := uuid.FromString(connId)
@@ -1757,14 +1761,27 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 		}
 		id = parsedID
 	}
+	if id == uuid.Nil {
+		return nil, ErrResultNotFound(gorm.ErrRecordNotFound)
+	}
 	conn.ID = id
 	// A partial payload (e.g. the UI's connect action sending only {status}, or an
 	// FSM status transition sending only {kind, metadata, status}) must not
 	// clobber the columns it omits — UpdateConnection writes every column.
 	// Backfill omitted fields and immutable row metadata from the persisted row.
+	existing, gerr := l.ConnectionPersister.GetConnection(id, "")
+	if gerr != nil {
+		if stderrors.Is(gerr, gorm.ErrRecordNotFound) {
+			return nil, ErrResultNotFound(gerr)
+		}
+		return nil, ErrDBRead(gerr)
+	}
+	if existing != nil && existing.DeletedAt.Valid {
+		return nil, ErrResultNotFound(gorm.ErrRecordNotFound)
+	}
 	createdAt := time.Now()
 	var owner *core.Uuid
-	if existing, gerr := l.ConnectionPersister.GetConnection(id, ""); gerr == nil && existing != nil {
+	if existing != nil {
 		connections.MergePayloadOntoExisting(conn, existing)
 		if !existing.CreatedAt.IsZero() {
 			createdAt = existing.CreatedAt
