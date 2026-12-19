@@ -14,6 +14,18 @@ var (
 	ErrOutputFileNotSpecifiedCode = "mesheryctl-1194"
 	ErrInvalidOutputFormatCode    = "mesheryctl-1198"
 	ErrAmbiguousSelectionCode     = "mesheryctl-1253"
+	ErrNoMoreItemsCode            = "mesheryctl-1284"
+)
+
+// ErrNoMoreItems reports that an interactive selection prompt reached the end
+// of the available pages without a selection being made.
+var ErrNoMoreItems = errors.New(
+	ErrNoMoreItemsCode,
+	errors.Alert,
+	[]string{"No more items available"},
+	[]string{"No more items are available to display for interactive selection."},
+	[]string{"The final page has been reached, or the server returned an empty page after the first page because the result set changed during pagination."},
+	[]string{"Re-run the command to refresh the list, or narrow your search criteria."},
 )
 
 func ErrPagination(err error, currentPage int) error {

@@ -2351,6 +2351,15 @@
         "short_description": "Failed to verify token file ACL restrictions",
         "probable_cause": "The token file access control list may have been modified by another process\nThe token file may inherit insecure permissions from its parent directory",
         "suggested_remediation": "Retry the operation\nEnsure the directory containing the token file is secure\nRun `mesheryctl system login` to re-authenticate"
+      },
+      "1284": {
+        "name": "ErrNoMoreItemsCode",
+        "code": "1284",
+        "severity": "Alert",
+        "long_description": "No more items are available to display for interactive selection.",
+        "short_description": "No more items available",
+        "probable_cause": "The final page has been reached, or the server returned an empty page after the first page because the result set changed during pagination.",
+        "suggested_remediation": "Re-run the command to refresh the list, or narrow your search criteria."
       }
     }
   }

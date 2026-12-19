@@ -115,7 +115,7 @@ func promptPageHandler[T any, R any](displayData DisplayDataAsync, processData p
 				return false, utils.ErrNotFound(errors.New(msg))
 
 			}
-			return false, nil
+			return false, ErrNoMoreItems
 		}
 
 		// Auto-select the sole match. The test is on totalCount, not on the size
