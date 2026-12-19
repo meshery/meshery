@@ -124,6 +124,12 @@ document.addEventListener("keydown", function (event) {
     !event.altKey &&
     !isEditable
   ) {
+    const sidebar = searchInput.closest(".left-container");
+    if (sidebar && !sidebar.classList.contains("left-container--active")) {
+      const toggle = document.getElementById("toggleBtnSidebarNav");
+      if (!toggle) return;
+      toggle.click();
+    }
     event.preventDefault();
     searchInput.focus();
   }
