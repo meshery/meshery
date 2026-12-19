@@ -205,6 +205,45 @@ describe('mesheryUi slice', () => {
     expect(sessionStorage.getItem('keys')).toBe(JSON.stringify(keys));
   });
 
+  it('ignores nullish and non-plain-object payloads without throwing', () => {
+    const initial = mesheryUiReducer(undefined, { type: 'init' } as any);
+
+    expect(() => mesheryUiReducer(initial, setOrganization(null as any))).not.toThrow();
+    expect(() => mesheryUiReducer(initial, setWorkspace(undefined as any))).not.toThrow();
+    expect(() => mesheryUiReducer(initial, setKeys([] as any))).not.toThrow();
+    expect(mesheryUiReducer(initial, setOrganization(null as any))).toEqual(initial);
+    expect(mesheryUiReducer(initial, setWorkspace(undefined as any))).toEqual(initial);
+    expect(mesheryUiReducer(initial, setKeys([] as any))).toEqual(initial);
+  });
+
+  it('removes persisted values when a selection is cleared', () => {
+    sessionStorage.setItem('currentOrg', JSON.stringify({ id: 'org-1' }));
+    sessionStorage.setItem('currentWorkspace', JSON.stringify({ id: 'ws-1' }));
+    sessionStorage.setItem('keys', JSON.stringify({ canEdit: true }));
+
+    let state = mesheryUiReducer(undefined, { type: 'init' } as any);
+    state = mesheryUiReducer(state, setOrganization({ organization: undefined }));
+    state = mesheryUiReducer(state, setWorkspace({ workspace: undefined }));
+    state = mesheryUiReducer(state, setKeys({ keys: undefined }));
+
+    expect(sessionStorage.getItem('currentOrg')).toBeNull();
+    expect(sessionStorage.getItem('currentWorkspace')).toBeNull();
+    expect(sessionStorage.getItem('keys')).toBeNull();
+  });
+
+  it('keeps reducers usable when sessionStorage throws', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError');
+    });
+    const initial = mesheryUiReducer(undefined, { type: 'init' } as any);
+    const org = { id: 'org-1' };
+
+    expect(() => mesheryUiReducer(initial, setOrganization({ organization: org }))).not.toThrow();
+    expect(mesheryUiReducer(initial, setOrganization({ organization: org })).organization).toBe(org);
+
+    setItem.mockRestore();
+  });
+
   describe('setK8sContexts thunk', () => {
     it('dispatches the reducer action and publishes to the event bus', () => {
       const dispatch = vi.fn();
@@ -250,6 +289,11 @@ describe('mesheryUi slice', () => {
     it('selectedOrg returns ui.organization', () => {
       const org = { id: 'o' };
       expect(selectedOrg({ ui: { organization: org } } as any)).toBe(org);
+    });
+
+    it('handles a missing ui slice', () => {
+      expect(selectK8sConfig({} as any)).toBeUndefined();
+      expect(selectedOrg({} as any)).toBeUndefined();
     });
 
     it('selectSelectedK8sClusters delegates to getK8sClusterIdsFromCtxId', () => {
