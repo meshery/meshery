@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -12,20 +13,34 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
+	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 )
 
 type mockConnectProvider struct {
 	models.Provider
-	connection *connections.Connection
-	onLookup   func()
+	connection    *connections.Connection
+	onLookup      func()
+	lookup        func() (*connections.Connection, error)
+	onSystemEvent func(events.Event)
 }
 
 func (m *mockConnectProvider) GetConnectionByID(token string, id core.Uuid) (*connections.Connection, int, error) {
+	if m.lookup != nil {
+		conn, err := m.lookup()
+		return conn, 1, err
+	}
 	if m.onLookup != nil {
 		m.onLookup()
 	}
 	return m.connection, 1, nil
+}
+
+func (m *mockConnectProvider) PersistSystemEvent(event events.Event) (models.PersistedEvent, error) {
+	if m.onSystemEvent != nil {
+		m.onSystemEvent(event)
+	}
+	return models.PersistedEvent{}, nil
 }
 
 // TestConnectAction_OverlappingConnectAttemptsSerialized verifies that when a
@@ -485,4 +500,152 @@ func TestConnectAction_DisconnectPreventsSecondSetupPass(t *testing.T) {
 	}
 }
 
+func TestConnectAction_LostRetryDuringGetConnectionByID(t *testing.T) {
+	cases := []struct {
+		name      string
+		lookupErr error
+	}{
+		{
+			name: "disconnected_then_reconnected",
+		},
+		{
+			name:      "lookup_error_then_reconnected",
+			lookupErr: errors.New("transient lookup error"),
+		},
+	}
 
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			log, _ := logger.New("test", logger.Options{})
+			connID := uuid.Must(uuid.NewV4())
+			userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+			systemID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+			connectedConn := &connections.Connection{
+				ID:     connID,
+				Kind:   "kubernetes",
+				Status: connections.CONNECTED,
+			}
+			disconnectedConn := &connections.Connection{
+				ID:     connID,
+				Kind:   "kubernetes",
+				Status: connections.DISCONNECTED,
+			}
+
+			lookupEntered := make(chan struct{}, 1)
+			releaseLookup := make(chan struct{})
+			var mu sync.Mutex
+			var callNum int
+			var workerLookups int
+			var setupPasses int
+			var machinectx *MachineCtx
+
+			provider := &mockConnectProvider{
+				lookup: func() (*connections.Connection, error) {
+					mu.Lock()
+					callNum++
+					n := callNum
+					if n == 1 {
+						machinectx.setupLock.Lock()
+						machinectx.retryPending = true
+						machinectx.setupLock.Unlock()
+						mu.Unlock()
+						return connectedConn, nil
+					}
+					if n == 2 {
+						workerLookups++
+						mu.Unlock()
+						lookupEntered <- struct{}{}
+						<-releaseLookup
+						if tc.lookupErr != nil {
+							return nil, tc.lookupErr
+						}
+						return disconnectedConn, nil
+					}
+					if n >= 4 {
+						workerLookups++
+					}
+					mu.Unlock()
+					return connectedConn, nil
+				},
+				onSystemEvent: func(ev events.Event) {
+					if ev.Description == "Failed to create Kubernetes client" {
+						mu.Lock()
+						setupPasses++
+						mu.Unlock()
+					}
+				},
+			}
+
+			mch := models.NewMesheryControllersHelper(
+				log,
+				controllers.OperatorDeploymentConfig{},
+				nil, models.NewBroadcaster("test"), provider, &systemID,
+			)
+
+			machinectx = &MachineCtx{
+				K8sContext: models.K8sContext{
+					ID:           "test-ctx-lost-retry",
+					Name:         "test-cluster",
+					ConnectionID: connID.String(),
+				},
+				MesheryCtrlsHelper: mch,
+				log:                log,
+				OperatorTracker:    models.NewOperatorTracker(true),
+			}
+
+			ctx := context.Background()
+			ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+			ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+			ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+			ca := &ConnectAction{}
+
+			_, _, err := ca.Execute(ctx, machinectx, nil)
+			if err != nil {
+				t.Fatalf("first connect failed: %v", err)
+			}
+
+			select {
+			case <-lookupEntered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for worker GetConnectionByID")
+			}
+
+			_, _, err = ca.Execute(ctx, machinectx, nil)
+			if err != nil {
+				t.Fatalf("overlapping connect failed: %v", err)
+			}
+			if !machinectx.IsRetryPending() {
+				t.Fatal("expected overlapping ConnectAction to set retryPending = true")
+			}
+
+			close(releaseLookup)
+
+			for i := 0; i < 100; i++ {
+				if !machinectx.IsSetupInProgress() {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+
+			if machinectx.IsSetupInProgress() {
+				t.Fatal("expected setupInProgress to be false after worker exits")
+			}
+			if machinectx.IsRetryPending() {
+				t.Fatal("expected retryPending to be false after worker exits")
+			}
+
+			mu.Lock()
+			gotLookups := workerLookups
+			gotPasses := setupPasses
+			mu.Unlock()
+			if gotLookups != 2 {
+				t.Fatalf("expected 2 worker GetConnectionByID lookups, got %d", gotLookups)
+			}
+			if gotPasses != 2 {
+				t.Fatalf("expected 2 setup passes after retry recovery, got %d", gotPasses)
+			}
+		})
+	}
+}
