@@ -1052,7 +1052,7 @@ func TestProcessConnectionRegistration_KubernetesKind_PersistNilPersisterReturns
 		t.Fatalf("open database: %v", err)
 	}
 	t.Cleanup(func() { _ = db.DBClose() })
-	if err := db.AutoMigrate(connections.Connection{}, events.Event{}, models.Credential{}); err != nil {
+	if err := db.AutoMigrate(connections.Connection{}, events.Event{}, models.Credential{}, models.K8sContext{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 
@@ -1089,6 +1089,14 @@ func TestProcessConnectionRegistration_KubernetesKind_PersistNilPersisterReturns
 	}); err != nil {
 		t.Fatalf("save connection: %v", err)
 	}
+	// Pre-save the K8sContext with ConnectionID="" so we have a stored row to
+	// assert "unchanged" against after the aborted call. The stub returns the
+	// same shape from GetK8sContext so the handler path is identical.
+	if _, err := base.MesheryK8sContextPersister.SaveMesheryK8sContext(models.K8sContext{
+		ID: ctxID, Name: "k8s-nilpersister", ConnectionID: "",
+	}); err != nil {
+		t.Fatalf("save k8s context: %v", err)
+	}
 
 	body, err := json.Marshal(connectionv1beta3.ConnectionRegistrationEvent{
 		ID: &trackerID, Kind: "kubernetes", Name: "my-k8s",
@@ -1120,5 +1128,24 @@ func TestProcessConnectionRegistration_KubernetesKind_PersistNilPersisterReturns
 	// Machine must NOT have been registered - handler aborted before init.
 	if _, ok := tracker.Get(trackerID); ok {
 		t.Fatal("state machine was registered despite nil persister")
+	}
+	// Nothing should have been partially written before the abort: the stored
+	// K8sContext row must still have an empty ConnectionID, and the connection
+	// row must still be DISCOVERED (status never advanced). Pins "aborted
+	// cleanly" behavior rather than only the response shape, so a later change
+	// to the handler ordering would still fail this test.
+	storedCtx, err := base.MesheryK8sContextPersister.GetMesheryK8sContext(ctxID)
+	if err != nil {
+		t.Fatalf("re-fetch k8s context: %v", err)
+	}
+	if storedCtx.ConnectionID != "" {
+		t.Fatalf("stored k8s context ConnectionID = %q, want empty (handler must not partially write before abort)", storedCtx.ConnectionID)
+	}
+	storedConn, err := base.ConnectionPersister.GetConnection(trackerID, "kubernetes")
+	if err != nil {
+		t.Fatalf("re-fetch connection: %v", err)
+	}
+	if storedConn.Status != connections.DISCOVERED {
+		t.Fatalf("connection status = %q, want %q (handler must not advance status on abort)", storedConn.Status, connections.DISCOVERED)
 	}
 }
