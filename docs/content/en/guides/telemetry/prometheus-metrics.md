@@ -62,20 +62,24 @@ replacement `$name$__interval` produces `api15s`. Both `${name$__interval}`
 and `${name${__interval}}` produce the literal label value `${name15s}`.
 Writing the leading dollar as `$$` gives the same label value.
 
-When using the telemetry `label_values` endpoint, pass the label name as
-written, for example `service.tier` or `service-tier`. Meshery handles the
-Prometheus encoding. When the reported Prometheus version is older than 3.0.1,
-Meshery requests path-safe names literally, as supported by VictoriaMetrics.
-Label names containing a slash or equal to `.` or `..` require encoding.
-For these names, Meshery returns HTTP 502 with the required version
-when the reported Prometheus version is older than 3.0.1.
-When a Unicode escape exceeds the Prometheus decoder’s limit, Meshery uses the
-literal name if possible. For example, Meshery requests `service🚀` literally
-on Prometheus 3.0.1. If the name contains a slash or the decoder would change
-the literal name, Meshery returns HTTP 502 for that lookup.
-Meshery still attempts the lookup if build information is unavailable, the version is
-unknown, or the backend identifies itself as another product. Names such as
-`job` go directly to the values lookup.
+Pass the label name to the telemetry `label_values` endpoint as written.
+Meshery looks up names such as `job` directly. For names that need Prometheus
+encoding, Meshery checks the backend’s build information.
+
+- If the backend reports a Prometheus compatibility version older than 3.0.1,
+  Meshery looks up names such as `service.tier` and `service-tier` literally.
+  VictoriaMetrics v1.122.0 uses this path. A name containing a slash (such as
+  `app.kubernetes.io/name`), or a name equal to `.` or `..`, requires encoding.
+  For those names Meshery returns HTTP 502 with the required version.
+- On Prometheus 3.0.1 and newer, Meshery uses the encoded name when the
+  decoder supports it. If a Unicode escape exceeds that version’s limit,
+  Meshery uses the literal name when it fits in one path segment and the
+  decoder preserves it. On 3.0.1, for example, `service🚀` works literally,
+  while `service/🚀` returns HTTP 502 because the slash requires encoding.
+  Meshery also returns HTTP 502 if the decoder would change the fallback name.
+- If build information is unavailable, the version is unknown, or the backend
+  identifies itself as a product other than Prometheus, Meshery attempts the
+  encoded lookup.
 
 ## Save panels
 
