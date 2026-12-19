@@ -109,7 +109,7 @@ mesheryctl model build [model-name]/[model-version]
 						errBuildModelPathAsVersion,
 						inputParam,
 						version,
-						version,
+						shellQuote(version),
 						shellQuote(filepath.Join(cmdModelBuildFlagsProvided.Path, name)),
 					),
 				)

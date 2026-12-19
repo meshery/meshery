@@ -69,6 +69,14 @@ func TestModelBuildModelPathAsVersion(t *testing.T) {
 			},
 		},
 		{
+			Name:        "given model directory with a space in its name as model path when model build then suggested model name is quoted",
+			Definitions: map[string]string{"parent/my model/v1.0.0/model.json": "my model"},
+			Arg:         "parent/my model",
+			ExpectedError: func(path string) error {
+				return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildModelPathAsVersion, "parent/my model", "my model", "'my model'", filepath.Join(path, "parent")))
+			},
+		},
+		{
 			Name: "given model directory with several versions one level down as model path when model build then throw error",
 			Definitions: map[string]string{
 				"models/knative-serving/1.18.1/v1.0.0/model.json":  "knative-serving",
