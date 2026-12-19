@@ -2795,8 +2795,10 @@ func TestSignupVerifyRemovesPendingStateOnTokenWriteFailure(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected error when writing auth.json fails")
 			}
-			if !strings.Contains(meshkitErrors.GetLDescription(err), "system login") && !strings.Contains(meshkitErrors.GetRemedy(err), "system login") {
-				t.Errorf("returned error missing system login guidance: err=%v desc=%q rem=%q", err, meshkitErrors.GetLDescription(err), meshkitErrors.GetRemedy(err))
+			for _, guidance := range []string{"system login", "could not be saved"} {
+				if n := strings.Count(err.Error(), guidance); n != 1 {
+					t.Errorf("returned error has %q %d times, want once: %v", guidance, n, err)
+				}
 			}
 			if tc.jsonOut {
 				if strings.TrimSpace(stdout) != "" {

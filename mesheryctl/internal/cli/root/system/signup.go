@@ -890,7 +890,6 @@ func retirePendingStateIfTerminal(statePath string, code signupmodel.AccountSign
 }
 
 func wrapVerifyTokenSaveError(tokenLocation string, err error) error {
-	const msg = "Your account was created and verified, but the token could not be saved. Sign in with `mesheryctl system login`."
 	code := strings.TrimSpace(meshkitErrors.GetCode(err))
 	if code == "" {
 		code = utils.ErrCreateFileCode
@@ -899,9 +898,9 @@ func wrapVerifyTokenSaveError(tokenLocation string, err error) error {
 		code,
 		meshkitErrors.Alert,
 		[]string{"Your account was created and verified, but the token could not be saved"},
-		[]string{fmt.Sprintf("Your account is verified, but saving the token to %s failed: %v. Sign in with `mesheryctl system login`.", tokenLocation, err)},
+		[]string{fmt.Sprintf("Saving the token to %s failed: %v", tokenLocation, err)},
 		[]string{"The token file path could not be created or written locally"},
-		[]string{msg},
+		[]string{"Sign in with `mesheryctl system login`."},
 	), err)
 }
 
