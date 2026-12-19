@@ -70,13 +70,15 @@ In `meshery/meshery`, the repository Actions policy **Allow pull_request_target 
 | `label-commenter.yml` | Comments when a label is added to a pull request |
 | `auto-merge-meeting-minutes.yml` | Merges pull requests that change only `docs/meetings/` |
 
-None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`. A manual `workflow_dispatch` run, which only people with write access can start, checks out and runs the validator from whichever branch it is dispatched on, so dispatch it from `master`.
+None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`. It has no `workflow_dispatch` trigger, so only the workflow definition from `master` can run the token-using steps.
 
 The policy is a repository setting, not a file, so a pull request cannot change it, and only a repository administrator can edit it. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. To add a workflow that uses `pull_request_target`, or another event to one listed above:
 
 1. Ask a repository administrator in the pull request that adds the workflow to add its path (or the event) to the policy. Use `pull_request` instead wherever the workflow needs neither a write token nor any secret on fork pull requests: a `pull_request` run from a fork gets a read-only token and no secrets, read-only ones included.
 2. The administrator updates the policy before the workflow merges, or right after it.
 3. After merge, the author opens or updates a test pull request and confirms the workflow's run starts and completes instead of ending in `startup_failure`.
+
+If a meeting-minutes auto-merge run fails transiently, a maintainer can retry it by reopening the PR or pushing an empty commit or a meeting-minutes change to re-trigger `pull_request_target` for `synchronize` or `reopened`.
 
 A `pull_request_target` workflow runs with the base repository's token and secrets, so it must never check out, build or run code from the pull request. Read [Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) before adding one.
 
