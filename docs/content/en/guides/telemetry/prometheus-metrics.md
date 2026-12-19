@@ -62,15 +62,16 @@ replacement `$name$__interval` produces `api15s`. Both `${name$__interval}`
 and `${name${__interval}}` produce the literal label value `${name15s}`.
 Writing the leading dollar as `$$` gives the same label value.
 
-Pass the label name to the telemetry `label_values` endpoint as written.
-Meshery looks up names such as `job` directly. For names that need Prometheus
-encoding, Meshery checks the backend’s build information.
+Pass the exact name in the `label` query parameter of the telemetry
+`label_values` endpoint. Meshery looks up unambiguous legacy names such as
+`job` and `U__6a_ob` directly. When the spelling depends on the backend’s
+decoder, Meshery checks its build information.
 
 - If the backend reports a Prometheus compatibility version older than 3.0.1,
   Meshery looks up names such as `service.tier` and `service-tier` literally.
-  VictoriaMetrics v1.122.0 uses this path. A name containing a slash (such as
-  `app.kubernetes.io/name`), or a name equal to `.` or `..`, requires encoding.
-  For those names Meshery returns HTTP 502 with the required version.
+  VictoriaMetrics v1.122.0 uses this path. On these older versions, Meshery
+  returns HTTP 502 for names containing a slash (such as `app.kubernetes.io/name`)
+  and for the names `.` and `..`, because they require encoding.
 - On Prometheus 3.0.1 and newer, Meshery uses the encoded name when the
   decoder supports it. If a Unicode escape exceeds that version’s limit,
   Meshery uses the literal name when it fits in one path segment and the
@@ -81,10 +82,11 @@ encoding, Meshery checks the backend’s build information.
   identifies itself as a product other than Prometheus, Meshery attempts the
   encoded lookup unless the label is ambiguous, as in the example below.
 
-For a label such as `U__6a__`, a decoding server would interpret the literal
-path as a request for `6a_`. Meshery preserves the requested name on known
-Prometheus versions and returns an error if it cannot determine which spelling
-the backend expects.
+For example, Meshery sends `U__6a__` literally to Prometheus versions older
+than 3.0.1. On 3.0.1 and newer, that spelling would select `6a_`, so Meshery
+sends `U__U____6a____` to select the requested label. If Meshery cannot
+identify the decoder, it returns HTTP 502 before requesting values for this
+ambiguous name.
 
 ## Save panels
 
