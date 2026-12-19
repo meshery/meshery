@@ -68,10 +68,10 @@ The dashboard library remains available for browsing while pin edits are disable
 - Before sending a panel query, Meshery waits for the connection's datasource
   catalog and expands Grafana time macros such as `$__rate_interval`. Datasource
   variables, including those constrained through `$dsType`, resolve within the
-  datasource type the query requires; an unset or unresolvable variable is
-  reported on the panel instead of querying a datasource of another type. If the
-  catalog fails to load, Charts shows the error and a **Retry** control instead
-  of treating the catalog as empty.
+  datasource type the query requires. When that type cannot be determined or no
+  datasource of it exists, the panel reports the error instead of querying a
+  datasource of another type. If the catalog fails to load, Charts shows the
+  error and a **Retry** control instead of treating the catalog as empty.
 - For **template variables** such as `$job`, Meshery uses the saved selection.
   If the first selection is **All** and the variable has a **Custom all value**,
   Meshery uses that value. Otherwise it ignores **All**, passes a single

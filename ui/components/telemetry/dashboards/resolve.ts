@@ -33,7 +33,7 @@ const escapePromqlRegexLiteral = (value: string): string =>
  * buildVarValues collects the saved selections used to resolve panel queries.
  * Custom All values are rendered per query because time macros depend on the
  * panel's time window and regex escaping depends on the surrounding quotes.
- * resolveDatasourceUid handles datasource variables separately.
+ * resolveDatasource handles datasource variables separately.
  */
 export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues {
   const variables = new Map(
