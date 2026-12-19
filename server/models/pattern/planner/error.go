@@ -13,6 +13,7 @@ const (
 	ErrUnknownPlanNodeCode      = "meshery-server-1478"
 	ErrCyclicDependencyCode     = "meshery-server-1479"
 	ErrIgnoredDependencyCode    = "meshery-server-1528"
+	ErrInvalidComponentIDCode   = "meshery-server-1529"
 )
 
 // Each error below divides its text between the two audiences that read it,
@@ -106,5 +107,19 @@ func ErrIgnoredDependency(design, ignored, dependency string) error {
 		[]string{fmt.Sprintf("Meshery left design %q in place. The ignored component %q depends on %q, which would be removed.", design, ignored, dependency)},
 		[]string{"The component you are removing is still in the dependsOn list of the ignored component"},
 		[]string{"If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."},
+	)
+}
+
+// ErrInvalidComponentID reports a design that contains nil component entries,
+// components without an identifier, or components sharing the same identifier,
+// which cannot be planned uniquely in the execution plan.
+func ErrInvalidComponentID(design, reason string) error {
+	return errors.New(
+		ErrInvalidComponentIDCode,
+		errors.Alert,
+		[]string{"A design contains nil component entries or components with missing or duplicate identifiers"},
+		[]string{fmt.Sprintf("Design %q cannot be planned because %s. Each component entry in a design must be non-nil and carry a unique non-empty UUID so Meshery can plan and track every component.", design, reason)},
+		[]string{"The design contains a nil component entry, was hand-edited without component ids, or had a component block copied without assigning a fresh UUID"},
+		[]string{"Remove any nil component entries, ensure every component in the design has a unique non-empty id, and try again"},
 	)
 }
