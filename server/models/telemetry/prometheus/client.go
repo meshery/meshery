@@ -330,13 +330,32 @@ func (c *Client) labelValuesSegment(ctx context.Context, label string) (string, 
 		}
 		return label, nil
 	}
-	if version.Equal(minLabelValuesEncodingVersion) && strings.ContainsFunc(label, func(r rune) bool { return r > 0xffff }) {
-		if strings.Contains(label, "/") || strings.HasPrefix(label, "U__") {
-			return "", fmt.Errorf("prometheus: version %s cannot decode label %q containing a character above U+FFFF", version, label)
-		}
+	if decodeLabelSegment(encoded, version) == label {
+		return encoded, nil
+	}
+	if !strings.Contains(label, "/") && decodeLabelSegment(label, version) == label {
 		return label, nil
 	}
-	return encoded, nil
+	return "", fmt.Errorf("prometheus: version %s cannot decode a path segment for label %q", version, label)
+}
+
+func decodeLabelSegment(segment string, version *semver.Version) string {
+	decoded := model.UnescapeName(segment, model.ValueEncodingEscaping)
+	if decoded == segment || !version.Equal(minLabelValuesEncodingVersion) {
+		return decoded
+	}
+	rest := strings.TrimPrefix(segment, "U__")
+	for {
+		_, escape, found := strings.Cut(rest, "_")
+		if !found {
+			return decoded
+		}
+		digits, tail, _ := strings.Cut(escape, "_")
+		if len(digits) > 4 {
+			return segment
+		}
+		rest = tail
+	}
 }
 
 // Metadata returns Prometheus' metric metadata response for metric (or all

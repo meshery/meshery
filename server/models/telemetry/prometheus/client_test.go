@@ -208,6 +208,11 @@ func TestLabelValuesRequestPath(t *testing.T) {
 	for _, tc := range []struct{ label, segment, buildData string }{
 		{"app.kubernetes.io/name", "U__app_2e_kubernetes_2e_io_2f_name", `{"version":"3.0.1"}`},
 		{"service🚀", "service🚀", `{"version":"3.0.1"}`},
+		{"U__service_tier🚀", "U__service_tier🚀", `{"version":"3.0.1"}`},
+		{"U__service_00061_🚀", "U__service_00061_🚀", `{"version":"3.0.1"}`},
+		{"service\U00100000", "service\U00100000", `{"version":"3.1.0"}`},
+		{"service\U00100000", "service\U00100000", `{"version":"3.5.0"}`},
+		{"U__service_tier\U00100000", "U__service_tier\U00100000", `{"version":"3.5.0"}`},
 		{"service界", "U__service_754c_", `{"version":"3.0.1"}`},
 		{"service🚀", "U__service_1f680_", `{"version":"3.1.0"}`},
 		{"service🚀", "U__service_1f680_", `{"application":"Mimir","version":"3.0.1"}`},
@@ -251,7 +256,8 @@ func TestLabelValuesRejectsUnsupportedEncoding(t *testing.T) {
 		labels             []string
 	}{
 		{"3.0.0", "requires Prometheus 3.0.1", []string{"app.kubernetes.io/name", ".", ".."}},
-		{"3.0.1", "cannot decode", []string{"service/🚀", "U__service🚀"}},
+		{"3.0.1", "cannot decode", []string{"service/🚀", "U__service🚀", "U__service__00061__🚀"}},
+		{"3.5.0", "cannot decode", []string{"service/\U00100000", "U__service\U00100000"}},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			mux := http.NewServeMux()

@@ -69,9 +69,10 @@ Meshery requests path-safe names literally, as supported by VictoriaMetrics.
 Label names containing a slash or equal to `.` or `..` require encoding.
 For these names, Meshery returns HTTP 502 with the required version
 when the reported Prometheus version is older than 3.0.1.
-On Prometheus 3.0.1, Meshery requests names containing a character above
-U+FFFF (such as `service🚀`) literally. If such a name contains `/` or
-starts with the reserved prefix `U__`, Meshery returns HTTP 502.
+When a Unicode escape exceeds the Prometheus decoder’s limit, Meshery uses the
+literal name if possible. For example, Meshery requests `service🚀` literally
+on Prometheus 3.0.1. If the name contains a slash or the decoder would change
+the literal name, Meshery returns HTTP 502 for that lookup.
 Meshery still attempts the lookup if build information is unavailable, the version is
 unknown, or the backend identifies itself as another product. Names such as
 `job` go directly to the values lookup.
