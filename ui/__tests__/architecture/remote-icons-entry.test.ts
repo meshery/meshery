@@ -69,6 +69,10 @@ describe('remote-component @mui/icons-material root entry', () => {
   const { rootEntry, requested } = loadConfig();
   const iconNames = [...new Set([...KANVAS_ROOT_ICONS, ...Object.keys(rootEntry)])];
 
+  it('provides exactly the Kanvas root icons, no more', () => {
+    expect(Object.keys(rootEntry).sort()).toEqual([...KANVAS_ROOT_ICONS].sort());
+  });
+
   it.each(iconNames)('provides %s as a renderable icon', (name) => {
     const Icon = rootEntry[name];
     expect(Icon).toBeDefined();
