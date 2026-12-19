@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
+	"time"
 
 	"github.com/meshery/schemas/models/core"
 
@@ -180,44 +182,103 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 		existingConnection := connections.Connection{}
 
 		// A kubernetes context's connection ID is deterministic, so re-importing
-		// the same cluster collides here. Preserve the existing connection (its
-		// current status and metadata) and return *that* record, rather than
-		// leaving the caller's transient payload — which previously surfaced a
+		// the same cluster collides here. Keep the existing connection's status
+		// (and, for Kubernetes, its metadata) and return *that* record, rather
+		// than the caller's transient payload - which previously surfaced a
 		// stale/empty status on re-import.
 		if err := tx.First(&existingConnection, "id = ?", connection.ID).Error; err == nil {
+			// Only the columns changed below are written: the row read above
+			// may already be stale, and writing it back whole would overwrite
+			// a status another request set in the meantime.
+			// An id names one connection of one kind. Re-registering it as
+			// another kind would apply that kind's rules (replace or keep
+			// metadata, relink the credential) to a row whose kind stays as
+			// stored, leaving its kind at odds with its details. A missing
+			// kind on either side is not a conflict: an omitted kind keeps the
+			// stored one and an empty stored kind is repaired below.
+			if existingConnection.Kind != "" && connection.Kind != "" && !strings.EqualFold(existingConnection.Kind, connection.Kind) {
+				return fmt.Errorf("connection %s is stored as kind %q and cannot be re-registered as kind %q", connection.ID, existingConnection.Kind, connection.Kind)
+			}
+
+			var columns []string
+			set := func(column string) { columns = append(columns, column) }
+
 			// Safety net: if the persisted row is missing identity fields (e.g. a
 			// kind wiped by an earlier partial update), heal them from the incoming
 			// payload so a re-import can repair an otherwise permanently malformed
-			// row. Live status/metadata are still preserved.
-			healed := false
+			// row.
 			if existingConnection.Kind == "" && connection.Kind != "" {
 				existingConnection.Kind = connection.Kind
-				healed = true
+				set("Kind")
 			}
 			if existingConnection.Name == "" && connection.Name != "" {
 				existingConnection.Name = connection.Name
-				healed = true
+				set("Name")
 			}
 			if existingConnection.ConnectionType == "" && connection.ConnectionType != "" {
 				existingConnection.ConnectionType = connection.ConnectionType
-				healed = true
+				set("ConnectionType")
 			}
 			if existingConnection.SubType == "" && connection.SubType != "" {
 				existingConnection.SubType = connection.SubType
-				healed = true
-			}
-			if existingConnection.Status == "" && connection.Status != "" {
-				existingConnection.Status = connection.Status
-				healed = true
+				set("SubType")
 			}
 			if existingConnection.Metadata == nil && connection.Metadata != nil {
 				existingConnection.Metadata = connection.Metadata
-				healed = true
+				set("Metadata")
 			}
-			if healed {
-				if err := tx.Save(&existingConnection).Error; err != nil {
+			// Saving an id that already exists re-registers the connection,
+			// as Meshery Cloud's register does: a supplied credential
+			// replaces the linked one and an omitted one keeps it; for every
+			// kind but Kubernetes, the supplied name, type, subtype and
+			// metadata replace the stored ones. Kubernetes keeps its stored
+			// metadata (per-connection settings such as the MeshSync
+			// deployment mode) across a re-import.
+			if connection.CredentialID != nil && *connection.CredentialID != uuid.Nil &&
+				(existingConnection.CredentialID == nil || *existingConnection.CredentialID != *connection.CredentialID) {
+				existingConnection.CredentialID = connection.CredentialID
+				set("CredentialID")
+			}
+			if !strings.EqualFold(existingConnection.Kind, "kubernetes") {
+				if connection.Name != "" && connection.Name != existingConnection.Name {
+					existingConnection.Name = connection.Name
+					set("Name")
+				}
+				if connection.ConnectionType != "" && connection.ConnectionType != existingConnection.ConnectionType {
+					existingConnection.ConnectionType = connection.ConnectionType
+					set("ConnectionType")
+				}
+				if connection.SubType != "" && connection.SubType != existingConnection.SubType {
+					existingConnection.SubType = connection.SubType
+					set("SubType")
+				}
+				if connection.Metadata != nil && !reflect.DeepEqual(connection.Metadata, existingConnection.Metadata) {
+					existingConnection.Metadata = connection.Metadata
+					set("Metadata")
+				}
+			}
+			if len(columns) > 0 {
+				existingConnection.UpdatedAt = time.Now()
+				set("UpdatedAt")
+				if err := tx.Model(&existingConnection).Select(columns).Updates(&existingConnection).Error; err != nil {
 					return err
 				}
+			}
+			// Status is the connection state machine's to change. The one
+			// exception repairs a row read with no status at all. It is
+			// skipped otherwise: a write on every re-import would take
+			// SQLite's write lock even when it changes nothing, and fail if
+			// another writer committed since the read. The SQL condition still
+			// guards a status set after the read.
+			if existingConnection.Status == "" && connection.Status != "" {
+				if err := tx.Model(&connections.Connection{}).
+					Where("id = ? AND (status = '' OR status IS NULL)", connection.ID).
+					Update("status", connection.Status).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.First(&existingConnection, "id = ?", connection.ID).Error; err != nil {
+				return err
 			}
 			*connection = existingConnection
 			return nil
