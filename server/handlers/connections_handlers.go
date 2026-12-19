@@ -845,6 +845,12 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 
 	updatedConnection, err := provider.UpdateConnectionById(token, connection, mux.Vars(req)["connectionId"])
 	if err != nil {
+		if errors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+			h.log.Warnf("No connection with ID %q found to update", connectionID)
+			writeMeshkitError(w, err, http.StatusNotFound)
+			return
+		}
+
 		_err := ErrFailToSave(err, obj)
 		metadata := map[string]interface{}{
 			"error": _err,
