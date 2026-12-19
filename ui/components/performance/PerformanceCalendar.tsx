@@ -10,6 +10,7 @@ import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
 import { formatApiError } from '@/utils/helpers/meshkitError';
 import { CalendarComponent } from './style';
+import { getCalendarRangeBounds } from './helper';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
 import { useGetPerformanceResultsQuery } from '@meshery/schemas/mesheryApi';
 import { useDispatch } from 'react-redux';
@@ -244,7 +245,10 @@ function PerformanceCalendar({ style }) {
         localizer={localizer}
         style={{ height: '100%' }}
         // @ts-ignore
-        onRangeChange={(range) => setTime(generateDateRange(range.start, range.end))}
+        onRangeChange={(range) => {
+          const bounds = getCalendarRangeBounds(range);
+          if (bounds) setTime(generateDateRange(bounds.start, bounds.end));
+        }}
         onSelectEvent={(results) => handleEventClick(results)}
       />
 
