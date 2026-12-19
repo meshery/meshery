@@ -495,12 +495,11 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 		switch entityType {
 		case "unknown":
 			utils.Log.Infof("\n%s: Error encountered while importing model %s: \n    %s\n\n    Ensure that you are importing an existing model.\n    Create a new model to import or find an existing model in the Meshery \x1b]8;;https://meshery.io/catalog/models\x1b\\catalog\x1b]8;;\x1b\\.", utils.BoldString("ERROR"), nameStr, longDescription)
-			if probableCause != "" {
-				utils.Log.Infof("\n  %s:\n  %s", utils.BoldString("PROBABLE CAUSE"), probableCause)
-			}
-			if suggestedRemediation != "" {
-				utils.Log.Infof("\n  %s:\n  %s", utils.BoldString("SUGGESTED REMEDIATION"), suggestedRemediation)
-			}
+			printCauseAndRemediation(probableCause, suggestedRemediation)
+		case "model":
+			// The server found the model and refused it, so print only its reason.
+			utils.Log.Infof("\n%s: Error encountered while importing model %s: \n    %s", utils.BoldString("ERROR"), nameStr, longDescription)
+			printCauseAndRemediation(probableCause, suggestedRemediation)
 		case "component":
 			compCount++
 		case "relationship":
@@ -528,6 +527,15 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 		EntityTypeLine = fmt.Sprintf("%s%s", EntityTypeLine, msg)
 	}
 	return EntityTypeLine
+}
+
+func printCauseAndRemediation(probableCause, suggestedRemediation string) {
+	if probableCause != "" {
+		utils.Log.Infof("\n  %s:\n  %s", utils.BoldString("PROBABLE CAUSE"), probableCause)
+	}
+	if suggestedRemediation != "" {
+		utils.Log.Infof("\n  %s:\n  %s", utils.BoldString("SUGGESTED REMEDIATION"), suggestedRemediation)
+	}
 }
 
 func displaySummary(response *models.RegistryAPIResponse) {
