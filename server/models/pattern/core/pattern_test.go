@@ -31,6 +31,11 @@ func TestDesignNameFromFileName(t *testing.T) {
 			expectedName: "my-chart",
 		},
 		{
+			name:         "given versioned tar.gz file when DesignNameFromFileName then preserve version dots",
+			fileName:     "shop-1.2.3.tar.gz",
+			expectedName: "shop-1.2.3",
+		},
+		{
 			name:         "given json file when DesignNameFromFileName then return name",
 			fileName:     "config.json",
 			expectedName: "config",
