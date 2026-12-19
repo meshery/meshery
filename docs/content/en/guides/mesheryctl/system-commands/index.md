@@ -147,7 +147,7 @@ platform-appropriate health checks.
 
 `context create` accepts these flags:
 
-- `-u, --url <url>` sets the Meshery Server URL. The default is `http://localhost:9081`.
+- `-u, --url <url>` sets the Meshery Server URL. The default is `http://localhost:9081`. The URL must start with `http://` or `https://` and include a host name; `localhost:9081` is rejected.
 - `-p, --platform <docker|kubernetes>` sets the platform.
 - `-a, --components <adapter>` adds a Meshery Adapter to deploy. Repeat it for each adapter.
 - `--provider <name>` enforces a provider.
