@@ -1065,9 +1065,14 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		return
 	}
 
-	// publish a download event
-	downloadEvent := events.DesignDownloadEvent(*pattern.ID, pattern.Name, userID, systemID)
-	h.persistAndPublish(provider, token, userID, downloadEvent)
+	publishDownloadSuccess := func(pattern *models.MesheryPattern) {
+		designID := uuid.FromStringOrNil(patternID)
+		if pattern.ID != nil {
+			designID = *pattern.ID
+		}
+		downloadEvent := events.DesignDownloadEvent(designID, pattern.Name, userID, systemID)
+		h.persistAndPublish(provider, token, userID, downloadEvent)
+	}
 
 	err = h.VerifyAndConvertToDesign(r.Context(), pattern, provider)
 	if err != nil {
@@ -1112,6 +1117,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 			writeMeshkitError(rw, err, http.StatusInternalServerError)
 			return
 		}
+		publishDownloadSuccess(pattern)
 		if exportFormat == string(core.HelmChart) {
 			rw.Header().Set("Content-Type", "application/x-gzip")
 			rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tgz"))
@@ -1331,6 +1337,8 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		event = newDownloadEvent().WithSeverity(events.Informational).WithDescription(fmt.Sprintf("OCI Artifact temporarily saved at: %s", tmpOCITarFilePath)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
+		publishDownloadSuccess(pattern)
+
 		rw.Header().Set("Content-Type", "application/tar")
 		rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tar"))
 
@@ -1403,6 +1411,8 @@ func (h *Handler) DownloadMesheryPatternHandler(
 
 		tarWriter.Close()
 
+		publishDownloadSuccess(pattern)
+
 		rw.Header().Set("Content-Type", "application/x-tar")
 		rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tar"))
 
@@ -1423,6 +1433,8 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		writeMeshkitError(rw, err, http.StatusInternalServerError)
 		return
 	}
+
+	publishDownloadSuccess(pattern)
 
 	rw.Header().Set("Content-Type", "application/yaml")
 	rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".yml"))
