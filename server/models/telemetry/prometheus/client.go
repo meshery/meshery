@@ -137,24 +137,35 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	return body, nil
 }
 
+type buildInfo struct {
+	HealthInfo
+	Application string `json:"application"`
+}
+
 // Health verifies the instance is reachable and returns its reported version. A
 // nil error means the instance answered successfully.
 func (c *Client) Health(ctx context.Context) (*HealthInfo, error) {
+	info, err := c.buildInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &info.HealthInfo, nil
+}
+
+func (c *Client) buildInfo(ctx context.Context) (*buildInfo, error) {
 	body, err := c.do(ctx, http.MethodGet, "/api/v1/status/buildinfo", nil)
 	if err != nil {
 		return nil, err
 	}
 	var raw struct {
-		Data struct {
-			Version string `json:"version"`
-		} `json:"data"`
+		Data buildInfo `json:"data"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		// Reachable, but the body wasn't the expected shape — report reachable
 		// with an unknown version rather than failing the ping.
-		return &HealthInfo{}, nil
+		return &buildInfo{}, nil
 	}
-	return &HealthInfo{Version: raw.Data.Version}, nil
+	return &raw.Data, nil
 }
 
 // QueryRange runs a Prometheus range query and returns the raw response body
@@ -289,7 +300,7 @@ func (c *Client) LabelValues(ctx context.Context, label, match string) ([]string
 	if encoded != label {
 		// Older Prometheus versions look up the encoded spelling as a literal label.
 		// Build info is optional on compatible backends and behind some proxies.
-		if info, err := c.Health(ctx); err == nil {
+		if info, err := c.buildInfo(ctx); err == nil && (info.Application == "" || strings.EqualFold(info.Application, "prometheus")) {
 			version, err := semver.StrictNewVersion(strings.TrimPrefix(info.Version, "v"))
 			if err == nil && version.LessThan(minLabelValuesEncodingVersion) {
 				return nil, fmt.Errorf("prometheus: looking up values for label %q requires Prometheus %s or newer (server reports %s)", label, minLabelValuesEncodingVersion, version)

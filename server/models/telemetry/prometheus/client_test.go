@@ -205,20 +205,21 @@ func TestLabelValuesDecodesData(t *testing.T) {
 }
 
 func TestLabelValuesEscapesLabelName(t *testing.T) {
-	for _, tc := range []struct{ label, segment, version string }{
-		{"app.kubernetes.io/name", "U__app_2e_kubernetes_2e_io_2f_name", "3.0.1"},
-		{"app.kubernetes.io.name", "U__app_2e_kubernetes_2e_io_2e_name", "3.5.0"},
-		{"service-tier", "U__service_2d_tier", "development"},
+	for _, tc := range []struct{ label, segment, buildData string }{
+		{"app.kubernetes.io/name", "U__app_2e_kubernetes_2e_io_2f_name", `{"version":"3.0.1"}`},
+		{"app.kubernetes.io.name", "U__app_2e_kubernetes_2e_io_2e_name", `{"version":"3.5.0"}`},
+		{"service.tier", "U__service_2e_tier", `{"version":"development"}`},
+		{"service-tier", "U__service_2d_tier", `{"application":"Mimir","version":"3.0.0"}`},
 		{"service/tier", "U__service_2f_tier", ""},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			mux := http.NewServeMux()
 			mux.HandleFunc("/api/v1/status/buildinfo", func(w http.ResponseWriter, _ *http.Request) {
-				if tc.version == "" {
+				if tc.buildData == "" {
 					w.WriteHeader(http.StatusForbidden)
 					return
 				}
-				_, _ = fmt.Fprintf(w, `{"status":"success","data":{"version":%q}}`, tc.version)
+				_, _ = fmt.Fprintf(w, `{"status":"success","data":%s}`, tc.buildData)
 			})
 			mux.HandleFunc("/api/v1/label/"+tc.segment+"/values", func(w http.ResponseWriter, r *http.Request) {
 				if got := r.URL.Query().Get("match[]"); got != "workload_info" {
