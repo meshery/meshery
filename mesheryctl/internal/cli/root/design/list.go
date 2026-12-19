@@ -28,8 +28,9 @@ import (
 const listUsageMsg = "Usage: mesheryctl design list\nRun 'mesheryctl design list --help' to see detailed help message"
 
 type designListFlags struct {
-	Page     int `json:"page" validate:"gte=1"`
-	PageSize int `json:"pagesize" validate:"gte=1"`
+	Page     int  `json:"page" validate:"gte=1"`
+	PageSize int  `json:"pagesize" validate:"gte=1"`
+	Count    bool `json:"count" validate:"boolean"`
 }
 
 var (
@@ -109,7 +110,7 @@ mesheryctl design list --count
 			Page:             designListFlagsInput.Page,
 			PageSize:         designListFlagsInput.PageSize,
 			IsPage:           cmd.Flags().Changed("page"),
-			DisplayCountOnly: cmd.Flags().Changed("count"),
+			DisplayCountOnly: designListFlagsInput.Count,
 		}
 
 		return display.ListAsyncPagination(designData, processDesignData)
@@ -152,5 +153,5 @@ func init() {
 	listCmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "(optional) Display full length owner identifiers and detailed timestamps")
 	listCmd.Flags().IntVarP(&designListFlagsInput.Page, "page", "p", 1, "(optional) List next set of designs with --page")
 	listCmd.Flags().IntVarP(&designListFlagsInput.PageSize, "pagesize", "", 10, "(optional) Number of designs to be displayed per page")
-	listCmd.Flags().BoolP("count", "c", false, "(optional) Display count only")
+	listCmd.Flags().BoolVarP(&designListFlagsInput.Count, "count", "c", false, "(optional) Display count only")
 }

@@ -32,6 +32,22 @@ func TestDesignListCmd(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name:             "given --count=false when design list then design list is displayed",
+			Args:             []string{"list", "--page", "1", "--count=false"},
+			ExpectedResponse: "list.design.output.golden",
+			Fixture:          "list.design.api.response.golden",
+			URL:              "/api/pattern?page=0&pagesize=10",
+			ExpectError:      false,
+		},
+		{
+			Name:             "given --count=true when design list then only design count is displayed",
+			Args:             []string{"list", "--page", "1", "--count=true"},
+			ExpectedResponse: "list.design.count.output.golden",
+			Fixture:          "list.design.api.response.golden",
+			URL:              "/api/pattern?page=0&pagesize=10",
+			ExpectError:      false,
+		},
+		{
 			Name:             "given extra positional arguments when design list then throw error",
 			Args:             []string{"list", "extra-arg"},
 			ExpectedResponse: "",
