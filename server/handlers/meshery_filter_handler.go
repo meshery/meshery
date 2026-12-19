@@ -183,13 +183,37 @@ func (h *Handler) handleFilterPOST(
 
 	format := r.URL.Query().Get("output")
 
-	filterResource, err := h.generateFilterComponent(parsedBody.Config)
+	// A save that updates an existing filter without sending a configuration,
+	// such as a rename, keeps the stored one: the filter resource stays empty,
+	// which the local persister treats as not sent, and no component is built.
+	existing, err := savesExistingLocalFilter(r, provider, parsedBody)
 	if err != nil {
+		errGetFilter := ErrGetFilter(err)
 		if h.log != nil {
-			h.log.Error(ErrEncodeFilter(err))
+			h.log.Error(errGetFilter)
 		}
-		writeMeshkitError(rw, ErrEncodeFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, errGetFilter, providerStatusOrInternal(err))
 		return
+	}
+	filterResource := ""
+	if parsedBody.Config != nil || !existing {
+		config := ""
+		if parsedBody.Config != nil {
+			config = *parsedBody.Config
+		}
+		filterResource, err = h.generateFilterComponent(config)
+		if err == nil && existing && filterResource == "" {
+			// An empty resource would keep the stored configuration, so the
+			// replacement the request asked for would silently not happen.
+			err = fmt.Errorf("the WASMFilter component is unavailable, so the filter configuration cannot be replaced")
+		}
+		if err != nil {
+			if h.log != nil {
+				h.log.Error(ErrEncodeFilter(err))
+			}
+			writeMeshkitError(rw, ErrEncodeFilter(err), http.StatusInternalServerError)
+			return
+		}
 	}
 
 	// If Content is not empty then assume it's a local upload
@@ -823,6 +847,27 @@ func (h *Handler) FilterFileHandler(
 ) {
 	// Filter files are just pattern files
 	h.PatternFileHandler(rw, r, prefObj, user, provider)
+}
+
+// savesExistingLocalFilter reports whether the request saves over a filter
+// that the local provider already stores. Only the local persister treats
+// an empty filter resource as "keep the stored one", and a caller-chosen ID
+// can also name a new filter, so the filter is looked up. Only a not-found
+// result means a new filter: any other lookup failure is returned, so it
+// cannot fall through to overwriting the stored configuration.
+func savesExistingLocalFilter(r *http.Request, provider models.Provider, body *models.MesheryFilterRequestBody) (bool, error) {
+	if !body.Save || body.FilterData == nil || body.FilterData.ID == nil ||
+		provider.GetProviderType() != models.LocalProviderType {
+		return false, nil
+	}
+	_, err := provider.GetMesheryFilter(r, body.FilterData.ID.String())
+	if err == nil {
+		return true, nil
+	}
+	if errors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+		return false, nil
+	}
+	return false, err
 }
 
 // wasmFilterModelName is the model that ships the WASMFilter component.

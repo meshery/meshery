@@ -35,12 +35,16 @@ Once the panels load, select **Add metric**. If loading fails, select **Retry**.
 1. **Search metrics** - type to filter the list of available metric names
    served by your Prometheus.
 2. **Inspect metadata** - select a metric to see its type (counter, gauge,
-   histogram, ...), help text, and unit.
-3. **Write PromQL** - enter an expression and select **Preview** to chart it
-   over the current time range.
+   histogram, ...), help text, and unit. The explorer uses the discovered name
+   to look up metadata and fills an empty panel title with that name. It fills
+   an empty expression with an exact selector, such as `{__name__="queue-depth"}`.
+3. **Preview the query** - use the generated selector or enter your own PromQL
+   expression. Select **Preview** to chart it over the current time range.
 
-Both the preview and saved panels expand time macros such as `$__rate_interval`
-and `$__interval` using the current time range and query step. When copying a
+In both previews and saved panels, dollar signs in a discovered name match
+literally in the generated selector. Time macros you enter in a query, such as
+`$__rate_interval` and `$__interval`, expand using the current time range and
+query step. When copying a
 Grafana query, replace dashboard template variables such as `$job` with the
 values you want to query. If a quoted string is unfinished, Meshery sends the
 opening quote and the rest of the query as typed so Prometheus can report the
