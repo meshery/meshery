@@ -46,7 +46,7 @@ func formatLabel(rows []model.ModelDefinition) []string {
 	labels := []string{}
 
 	for _, m := range rows {
-		name := fmt.Sprintf("%s, version: %s", m.DisplayName, m.Version)
+		name := fmt.Sprintf("%s, version: %s", m.DisplayName, m.Model.Version)
 		labels = append(labels, name)
 	}
 	return labels
