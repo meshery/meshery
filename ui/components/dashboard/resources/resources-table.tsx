@@ -88,6 +88,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
       page: page,
       pagesize: 'all',
       clusterIds: clusterIds,
+      includeLabels: false,
     },
     { skip: clusterIds.length === 0 },
   );
