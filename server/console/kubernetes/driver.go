@@ -157,12 +157,33 @@ func (d *driver) attach(ctx context.Context, target console.TargetRef) (*corev1.
 		Logs:       true,
 		Containers: containerNames(pod),
 	}
-	caps.DefaultContainer = defaultContainer(pod, caps.Containers)
 
-	// Exec needs a process to attach to, which only a running pod has.
-	caps.Terminal = pod.Status.Phase == corev1.PodRunning
-	if !caps.Terminal {
-		caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase; an interactive terminal requires a running pod."
+	// Exec needs a live container process. When container statuses are
+	// populated on a running pod, prefer running containers for the default
+	// target and disable terminal access if none are running. When statuses are
+	// absent, fall back to the pod phase.
+	var running []string
+	if pod.Status.Phase == corev1.PodRunning && hasContainerStatuses(pod) {
+		for _, name := range caps.Containers {
+			if isContainerRunning(pod, name) {
+				running = append(running, name)
+			}
+		}
+		caps.Terminal = len(running) > 0
+		if !caps.Terminal {
+			caps.Reason = "The pod has no running containers; an interactive terminal requires a running container."
+		}
+	} else {
+		caps.Terminal = pod.Status.Phase == corev1.PodRunning
+		if !caps.Terminal {
+			caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase; an interactive terminal requires a running pod."
+		}
+	}
+
+	if len(running) > 0 {
+		caps.DefaultContainer = defaultContainer(pod, running)
+	} else {
+		caps.DefaultContainer = defaultContainer(pod, caps.Containers)
 	}
 
 	return pod, caps, nil
@@ -332,6 +353,9 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 	container, err := resolveContainer(target, caps)
 	if err != nil {
 		return err
+	}
+	if hasContainerStatuses(pod) && !isContainerRunning(pod, container) {
+		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, nonRunningReason(pod, container))
 	}
 
 	command := opts.Command
@@ -531,9 +555,55 @@ func containerNames(pod *corev1.Pod) []string {
 	return names
 }
 
+// hasContainerStatuses reports whether the pod status includes any per-container
+// state across regular, init, or ephemeral containers.
+func hasContainerStatuses(pod *corev1.Pod) bool {
+	return len(pod.Status.ContainerStatuses) > 0 ||
+		len(pod.Status.InitContainerStatuses) > 0 ||
+		len(pod.Status.EphemeralContainerStatuses) > 0
+}
+
+func containerState(pod *corev1.Pod, name string) (corev1.ContainerState, bool) {
+	for _, s := range pod.Status.ContainerStatuses {
+		if s.Name == name {
+			return s.State, true
+		}
+	}
+	for _, s := range pod.Status.InitContainerStatuses {
+		if s.Name == name {
+			return s.State, true
+		}
+	}
+	for _, s := range pod.Status.EphemeralContainerStatuses {
+		if s.Name == name {
+			return s.State, true
+		}
+	}
+	return corev1.ContainerState{}, false
+}
+
+func isContainerRunning(pod *corev1.Pod, name string) bool {
+	state, ok := containerState(pod, name)
+	return ok && state.Running != nil
+}
+
+func nonRunningReason(pod *corev1.Pod, name string) string {
+	state, ok := containerState(pod, name)
+	switch {
+	case !ok:
+		return "Container '" + name + "' has not started; an interactive terminal requires a running container."
+	case state.Terminated != nil:
+		return "Container '" + name + "' is terminated; an interactive terminal requires a running container."
+	case state.Waiting != nil:
+		return "Container '" + name + "' is waiting; an interactive terminal requires a running container."
+	default:
+		return "Container '" + name + "' is not running; an interactive terminal requires a running container."
+	}
+}
+
 // defaultContainer honours the kubectl default-container annotation when it
-// names a container that exists, and otherwise falls back to the first regular
-// container — the same precedence kubectl applies.
+// names an eligible container, and otherwise falls back to the first eligible
+// regular container — the same precedence kubectl applies.
 func defaultContainer(pod *corev1.Pod, names []string) string {
 	if annotated := pod.Annotations[defaultContainerAnnotation]; annotated != "" {
 		for _, name := range names {
@@ -542,8 +612,12 @@ func defaultContainer(pod *corev1.Pod, names []string) string {
 			}
 		}
 	}
-	if len(pod.Spec.Containers) > 0 {
-		return pod.Spec.Containers[0].Name
+	for _, c := range pod.Spec.Containers {
+		for _, name := range names {
+			if name == c.Name {
+				return c.Name
+			}
+		}
 	}
 	if len(names) > 0 {
 		return names[0]

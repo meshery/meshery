@@ -565,3 +565,158 @@ func TestIsCommandNotFound(t *testing.T) {
 		})
 	}
 }
+
+func TestContainerStateHandling(t *testing.T) {
+	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+	terminated := corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}
+	waiting := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}
+
+	t.Run("completed init container stays in logs list but is rejected for terminal", func(t *testing.T) {
+		p := pod("demo", "default", corev1.PodRunning, "app")
+		p.Spec.InitContainers = []corev1.Container{{Name: "setup"}}
+		p.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "setup", State: terminated}}
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", State: running}}
+		d := &driver{clientset: fake.NewSimpleClientset(p)}
+
+		caps, err := d.Capabilities(context.Background(), console.TargetRef{Resource: "pod", Namespace: "default", Name: "demo"})
+		if err != nil {
+			t.Fatalf("Capabilities: %v", err)
+		}
+		if !caps.Terminal || !caps.Logs {
+			t.Fatalf("got Terminal=%v Logs=%v, want true/true", caps.Terminal, caps.Logs)
+		}
+		if caps.DefaultContainer != "app" {
+			t.Errorf("DefaultContainer = %q, want %q", caps.DefaultContainer, "app")
+		}
+		if len(caps.Containers) != 2 {
+			t.Errorf("Containers = %v, want both app and setup preserved for logs", caps.Containers)
+		}
+
+		err = d.OpenTerminal(context.Background(), console.TargetRef{
+			Resource: "pod", Namespace: "default", Name: "demo", Container: "setup",
+		}, console.TerminalOptions{}, console.TerminalIO{})
+		if err == nil {
+			t.Fatal("OpenTerminal succeeded for terminated init container, want error")
+		}
+		if errors.GetCode(err) != console.ErrUnsupportedConsoleCode {
+			t.Errorf("code = %q, want %q (err=%v)", errors.GetCode(err), console.ErrUnsupportedConsoleCode, err)
+		}
+		if !strings.Contains(err.Error(), "terminated") {
+			t.Errorf("error = %q, want mention of terminated state", err.Error())
+		}
+	})
+
+	t.Run("first regular container terminated selects second running container", func(t *testing.T) {
+		p := pod("multi", "default", corev1.PodRunning, "first", "second")
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{
+			{Name: "first", State: terminated},
+			{Name: "second", State: running},
+		}
+		d := &driver{clientset: fake.NewSimpleClientset(p)}
+
+		caps, err := d.Capabilities(context.Background(), console.TargetRef{Resource: "pod", Namespace: "default", Name: "multi"})
+		if err != nil {
+			t.Fatalf("Capabilities: %v", err)
+		}
+		if !caps.Terminal {
+			t.Error("Terminal = false, want true while second is running")
+		}
+		if caps.DefaultContainer != "second" {
+			t.Errorf("DefaultContainer = %q, want %q", caps.DefaultContainer, "second")
+		}
+
+		err = d.OpenTerminal(context.Background(), console.TargetRef{
+			Resource: "pod", Namespace: "default", Name: "multi", Container: "first",
+		}, console.TerminalOptions{}, console.TerminalIO{})
+		if err == nil || errors.GetCode(err) != console.ErrUnsupportedConsoleCode {
+			t.Fatalf("OpenTerminal(first) = %v, want ErrUnsupportedConsoleCode", err)
+		}
+	})
+
+	t.Run("annotation pointing to terminated init container falls back to running app", func(t *testing.T) {
+		p := pod("annotated", "default", corev1.PodRunning, "app")
+		p.Annotations = map[string]string{defaultContainerAnnotation: "setup"}
+		p.Spec.InitContainers = []corev1.Container{{Name: "setup"}}
+		p.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "setup", State: terminated}}
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", State: running}}
+		d := &driver{clientset: fake.NewSimpleClientset(p)}
+
+		caps, err := d.Capabilities(context.Background(), console.TargetRef{Resource: "pod", Namespace: "default", Name: "annotated"})
+		if err != nil {
+			t.Fatalf("Capabilities: %v", err)
+		}
+		if caps.DefaultContainer != "app" {
+			t.Errorf("DefaultContainer = %q, want running %q", caps.DefaultContainer, "app")
+		}
+	})
+
+	t.Run("running pod with all containers terminated disables terminal but keeps logs", func(t *testing.T) {
+		p := pod("all-done", "default", corev1.PodRunning, "app")
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", State: terminated}}
+		d := &driver{clientset: fake.NewSimpleClientset(p)}
+
+		caps, err := d.Capabilities(context.Background(), console.TargetRef{Resource: "pod", Namespace: "default", Name: "all-done"})
+		if err != nil {
+			t.Fatalf("Capabilities: %v", err)
+		}
+		if caps.Terminal {
+			t.Error("Terminal = true with no running containers, want false")
+		}
+		if !caps.Logs {
+			t.Error("Logs = false, want true")
+		}
+		if caps.Reason == "" {
+			t.Error("Reason is empty, want explanation")
+		}
+		if caps.DefaultContainer != "app" {
+			t.Errorf("DefaultContainer = %q, want %q for logs", caps.DefaultContainer, "app")
+		}
+	})
+
+	t.Run("running sidecar init and ephemeral containers remain eligible", func(t *testing.T) {
+		p := pod("debug", "default", corev1.PodRunning, "app")
+		p.Spec.InitContainers = []corev1.Container{{Name: "sidecar"}}
+		p.Spec.EphemeralContainers = []corev1.EphemeralContainer{{
+			EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debugger"},
+		}}
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", State: terminated}}
+		p.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "sidecar", State: running}}
+		p.Status.EphemeralContainerStatuses = []corev1.ContainerStatus{{Name: "debugger", State: running}}
+		d := &driver{clientset: fake.NewSimpleClientset(p)}
+
+		caps, err := d.Capabilities(context.Background(), console.TargetRef{Resource: "pod", Namespace: "default", Name: "debug"})
+		if err != nil {
+			t.Fatalf("Capabilities: %v", err)
+		}
+		if !caps.Terminal {
+			t.Error("Terminal = false, want true when sidecar/ephemeral container is running")
+		}
+		if caps.DefaultContainer != "sidecar" {
+			t.Errorf("DefaultContainer = %q, want running %q", caps.DefaultContainer, "sidecar")
+		}
+	})
+
+	t.Run("waiting and not-started containers are rejected for terminal", func(t *testing.T) {
+		p := pod("partial", "default", corev1.PodRunning, "ready", "starting", "unreported")
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{
+			{Name: "ready", State: running},
+			{Name: "starting", State: waiting},
+		}
+		d := &driver{clientset: fake.NewSimpleClientset(p)}
+
+		for name, wantSubstr := range map[string]string{
+			"starting":   "waiting",
+			"unreported": "not started",
+		} {
+			err := d.OpenTerminal(context.Background(), console.TargetRef{
+				Resource: "pod", Namespace: "default", Name: "partial", Container: name,
+			}, console.TerminalOptions{}, console.TerminalIO{})
+			if err == nil || errors.GetCode(err) != console.ErrUnsupportedConsoleCode {
+				t.Fatalf("OpenTerminal(%s) = %v, want ErrUnsupportedConsoleCode", name, err)
+			}
+			if !strings.Contains(err.Error(), wantSubstr) {
+				t.Errorf("OpenTerminal(%s) error = %q, want substring %q", name, err.Error(), wantSubstr)
+			}
+		}
+	})
+}
