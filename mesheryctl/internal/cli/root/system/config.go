@@ -366,7 +366,7 @@ mesheryctl connection create --type [aks|eks|gke|minikube]
 	`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 
-		if ok := utils.IsValidSubcommand(availableSubcommands, args[0]); !ok {
+		if ok := utils.IsValidSubcommand(cmd.Commands(), args[0]); !ok {
 			return errors.New(utils.SystemError(fmt.Sprintf("invalid command: \"%s\".", args[0])))
 		}
 		return nil
@@ -374,7 +374,7 @@ mesheryctl connection create --type [aks|eks|gke|minikube]
 }
 
 func init() {
-	availableSubcommands = []*cobra.Command{
+	subcommands := []*cobra.Command{
 		aksConfigCmd,
 		eksConfigCmd,
 		gkeConfigCmd,
@@ -386,7 +386,7 @@ func init() {
 	gkeConfigCmd.Flags().StringVarP(&utils.TokenFlag, "token", "t", "", "Path to token for authenticating to Meshery API")
 	minikubeConfigCmd.Flags().StringVarP(&utils.TokenFlag, "token", "t", "", "Path to token for authenticating to Meshery API")
 
-	configCmd.AddCommand(availableSubcommands...)
+	configCmd.AddCommand(subcommands...)
 }
 
 // Given the token path, get the context and set the token in the chosen context
