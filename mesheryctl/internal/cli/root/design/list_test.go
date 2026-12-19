@@ -81,6 +81,42 @@ func TestDesignListCmd(t *testing.T) {
 			IsOutputGolden:   false,
 			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '-1'")),
 		},
+		{
+			Name:             "given invalid --output-format when design list then throw invalid flag error",
+			Args:             []string{"list", "--output-format", "xml"},
+			ExpectedResponse: "",
+			URL:              "",
+			Fixture:          "list.design.api.response.golden",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("invalid output format %q: choose table, json, or yaml", "xml")),
+		},
+		{
+			Name:             "given --count with invalid --output-format when design list then throw invalid flag error",
+			Args:             []string{"list", "--count", "--output-format", "xml"},
+			ExpectedResponse: "",
+			URL:              "",
+			Fixture:          "list.design.api.response.golden",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("invalid output format %q: choose table, json, or yaml", "xml")),
+		},
+		{
+			Name:             "given --output-format json when design list then json output is displayed",
+			Args:             []string{"list", "--output-format", "json", "--page", "1"},
+			ExpectedResponse: "list.design.output.json.golden",
+			Fixture:          "list.design.api.response.golden",
+			URL:              "/api/pattern?page=0&pagesize=10",
+			ExpectError:      false,
+		},
+		{
+			Name:             "given --output-format yaml when design list then yaml output is displayed",
+			Args:             []string{"list", "--output-format", "yaml", "--page", "1"},
+			ExpectedResponse: "list.design.output.yaml.golden",
+			Fixture:          "list.design.api.response.golden",
+			URL:              "/api/pattern?page=0&pagesize=10",
+			ExpectError:      false,
+		},
 	}
 
 	mesheryctlflags.InitValidators(DesignCmd)
