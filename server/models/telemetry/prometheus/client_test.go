@@ -204,13 +204,16 @@ func TestLabelValuesDecodesData(t *testing.T) {
 	}
 }
 
-func TestLabelValuesEscapesLabelName(t *testing.T) {
+func TestLabelValuesRequestPath(t *testing.T) {
 	for _, tc := range []struct{ label, segment, buildData string }{
 		{"app.kubernetes.io/name", "U__app_2e_kubernetes_2e_io_2f_name", `{"version":"3.0.1"}`},
 		{"app.kubernetes.io.name", "U__app_2e_kubernetes_2e_io_2e_name", `{"version":"3.5.0"}`},
 		{"service.tier", "U__service_2e_tier", `{"version":"development"}`},
 		{"service-tier", "U__service_2d_tier", `{"application":"Mimir","version":"3.0.0"}`},
 		{"service/tier", "U__service_2f_tier", ""},
+		// VictoriaMetrics v1.122.0 reports a compatibility version without an application name.
+		{"service.tier", "service.tier", `{"version":"2.24.0"}`},
+		{"service-tier", "service-tier", `{"version":"2.24.0"}`},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			mux := http.NewServeMux()
@@ -248,9 +251,11 @@ func TestLabelValuesRejectsUnsupportedEncoding(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	_, err := New(srv.URL, "", nil).LabelValues(context.Background(), "app.kubernetes.io/name", "workload_info")
-	if err == nil || !strings.Contains(err.Error(), "3.0.1") {
-		t.Fatalf("expected an error explaining the minimum version, got %v", err)
+	for _, label := range []string{"app.kubernetes.io/name", ".", ".."} {
+		_, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
+		if err == nil || !strings.Contains(err.Error(), "3.0.1") {
+			t.Errorf("label %q: expected an error explaining the minimum version, got %v", label, err)
+		}
 	}
 }
 

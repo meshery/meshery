@@ -303,7 +303,11 @@ func (c *Client) LabelValues(ctx context.Context, label, match string) ([]string
 		if info, err := c.buildInfo(ctx); err == nil && (info.Application == "" || strings.EqualFold(info.Application, "prometheus")) {
 			version, err := semver.StrictNewVersion(strings.TrimPrefix(info.Version, "v"))
 			if err == nil && version.LessThan(minLabelValuesEncodingVersion) {
-				return nil, fmt.Errorf("prometheus: looking up values for label %q requires Prometheus %s or newer (server reports %s)", label, minLabelValuesEncodingVersion, version)
+				if strings.Contains(label, "/") || label == "." || label == ".." {
+					return nil, fmt.Errorf("prometheus: looking up values for label %q requires Prometheus %s or newer (server reports %s)", label, minLabelValuesEncodingVersion, version)
+				}
+				// Some backends report an older compatibility version but accept literal label names.
+				encoded = label
 			}
 		}
 	}
