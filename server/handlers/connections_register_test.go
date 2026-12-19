@@ -730,3 +730,275 @@ func TestProcessConnectionRegistration_KubernetesKindFullLifecycleFromSaveK8sCon
 }
 
 
+
+// stubK8sContextProvider wraps DefaultLocalProvider and returns a canned
+// K8sContext from GetK8sContext, independent of DB state. Lets us exercise
+// the race-condition code paths in ProcessConnectionRegistration where the
+// handler fetches a context with ConnectionID="" but the DB row has already
+// been touched by a concurrent writer.
+type stubK8sContextProvider struct {
+	*models.DefaultLocalProvider
+	stubContext models.K8sContext
+}
+
+func (s *stubK8sContextProvider) GetK8sContext(_, _ string) (models.K8sContext, error) {
+	return s.stubContext, nil
+}
+
+// Covers the 0-rows-affected race path where the DB row is already linked to
+// a different connection by a concurrent registration. Handler must refuse
+// with 409 Conflict + ErrUpdateConnection and must not overwrite the DB row.
+func TestProcessConnectionRegistration_KubernetesKind_PersistConflictWithDifferentConnectionID(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "test.db")})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.DBClose() })
+	if err := db.AutoMigrate(connections.Connection{}, events.Event{}, models.Credential{}, models.K8sContext{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	ctxID := "ctx-race-id"
+	raceWinnerID := uuid.Must(uuid.NewV4()).String()
+	// The DB row is already linked to someone else.
+	if err := db.Create(&models.K8sContext{ID: ctxID, Name: "k8s-race", ConnectionID: raceWinnerID}).Error; err != nil {
+		t.Fatalf("save k8s context: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	h := &Handler{
+		config:   &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+		log:      newTestLogger(t),
+		SystemID: &systemID,
+		ConnectionToStateMachineInstanceTracker: &machines.ConnectionToStateMachineInstanceTracker{
+			ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+		},
+	}
+	base := &models.DefaultLocalProvider{
+		ConnectionPersister:        &models.ConnectionPersister{DB: &db},
+		EventsPersister:            &models.EventsPersister{DB: &db},
+		MesheryK8sContextPersister: &models.MesheryK8sContextPersister{DB: &db},
+		GenericPersister:           &db,
+	}
+	// stub lies to the handler: reports ConnectionID="" even though DB has raceWinnerID set.
+	provider := &stubK8sContextProvider{
+		DefaultLocalProvider: base,
+		stubContext:          models.K8sContext{ID: ctxID, Name: "k8s-race", ConnectionID: ""},
+	}
+
+	trackerID := core.Uuid(uuid.Must(uuid.NewV4()))
+	userUUID := uuid.Must(uuid.NewV4())
+	if _, err := base.ConnectionPersister.SaveConnection(&connections.Connection{
+		ID: trackerID, Name: "my-k8s", Kind: "kubernetes", Status: connections.DISCOVERED,
+	}); err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	body, err := json.Marshal(connectionv1beta3.ConnectionRegistrationEvent{
+		ID: &trackerID, Kind: "kubernetes", Name: "my-k8s",
+		Metadata:                   core.Map{"contextId": ctxID},
+		Status:                     connectionv1beta3.ConnectionRegistrationEventStatusRegister,
+		SkipCredentialVerification: true,
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	user := &models.User{ID: userUUID}
+	ctx := context.WithValue(context.Background(), models.UserCtxKey, user)
+	ctx = context.WithValue(ctx, models.SystemIDKey, h.SystemID)
+	req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", bytes.NewReader(body)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	h.ProcessConnectionRegistration(rec, req, nil, user, provider)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want %d. body: %s", rec.Code, http.StatusConflict, rec.Body.String())
+	}
+	var resp map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal error response: %v", err)
+	}
+	if code, _ := resp["code"].(string); code != ErrUpdateConnectionCode {
+		t.Fatalf("expected error code %s (ErrUpdateConnection), got %s; body = %s", ErrUpdateConnectionCode, code, rec.Body.String())
+	}
+	// The DB must still be linked to the race winner - we never overwrote.
+	var current models.K8sContext
+	if err := db.Where("id = ?", ctxID).First(&current).Error; err != nil {
+		t.Fatalf("re-fetch k8s context: %v", err)
+	}
+	if current.ConnectionID != raceWinnerID {
+		t.Fatalf("connection_id = %q, want %q (must not overwrite race winner)", current.ConnectionID, raceWinnerID)
+	}
+}
+
+// Covers the idempotent branch: 0 rows affected, but re-fetch shows the DB is
+// already linked to the same ConnectionID we were about to set. This happens
+// on a retry of the same registration. Handler must proceed past persistence
+// (no ErrUpdateConnection) and reach the state-machine init, which then fails
+// with ErrSendMachineEvent trying to ping the unreachable cluster.
+func TestProcessConnectionRegistration_KubernetesKind_PersistIdempotentWithSameConnectionID(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "test.db")})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.DBClose() })
+	if err := db.AutoMigrate(connections.Connection{}, events.Event{}, models.Credential{}, models.K8sContext{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	trackerID := core.Uuid(uuid.Must(uuid.NewV4()))
+	ctxID := "ctx-idem-id"
+	// DB already has this context linked to trackerID (e.g. a retry of the same request).
+	if err := db.Create(&models.K8sContext{ID: ctxID, Name: "k8s-idem", ConnectionID: trackerID.String()}).Error; err != nil {
+		t.Fatalf("save k8s context: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	tracker := &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+	}
+	h := &Handler{
+		config:                                  &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+		log:                                     newTestLogger(t),
+		SystemID:                                &systemID,
+		ConnectionToStateMachineInstanceTracker: tracker,
+	}
+	base := &models.DefaultLocalProvider{
+		ConnectionPersister:        &models.ConnectionPersister{DB: &db},
+		EventsPersister:            &models.EventsPersister{DB: &db},
+		MesheryK8sContextPersister: &models.MesheryK8sContextPersister{DB: &db},
+		GenericPersister:           &db,
+	}
+	provider := &stubK8sContextProvider{
+		DefaultLocalProvider: base,
+		stubContext:          models.K8sContext{ID: ctxID, Name: "k8s-idem", ConnectionID: ""},
+	}
+
+	userUUID := uuid.Must(uuid.NewV4())
+	if _, err := base.ConnectionPersister.SaveConnection(&connections.Connection{
+		ID: trackerID, Name: "my-k8s", Kind: "kubernetes", Status: connections.DISCOVERED,
+	}); err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	body, err := json.Marshal(connectionv1beta3.ConnectionRegistrationEvent{
+		ID: &trackerID, Kind: "kubernetes", Name: "my-k8s",
+		Metadata:                   core.Map{"contextId": ctxID},
+		Status:                     connectionv1beta3.ConnectionRegistrationEventStatusRegister,
+		SkipCredentialVerification: true,
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	user := &models.User{ID: userUUID}
+	ctx := context.WithValue(context.Background(), models.UserCtxKey, user)
+	ctx = context.WithValue(ctx, models.SystemIDKey, h.SystemID)
+	req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", bytes.NewReader(body)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	h.ProcessConnectionRegistration(rec, req, nil, user, provider)
+
+	// Handler must NOT have refused with ErrUpdateConnection - idempotent path should proceed.
+	var resp map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal error response: %v", err)
+	}
+	if code, _ := resp["code"].(string); code == ErrUpdateConnectionCode {
+		t.Fatalf("got ErrUpdateConnection on idempotent same-id path; body = %s", rec.Body.String())
+	}
+	// DB must still hold trackerID (unchanged).
+	var current models.K8sContext
+	if err := db.Where("id = ?", ctxID).First(&current).Error; err != nil {
+		t.Fatalf("re-fetch k8s context: %v", err)
+	}
+	if current.ConnectionID != trackerID.String() {
+		t.Fatalf("connection_id = %q, want %q (must remain unchanged)", current.ConnectionID, trackerID.String())
+	}
+}
+
+// Covers the DB-error branch: GenericPersister is closed before the handler
+// runs, so the conditional UPDATE returns an error. Handler must return 500
+// + ErrUpdateConnection and must not advance the state machine.
+func TestProcessConnectionRegistration_KubernetesKind_PersistUpdateErrorReturns500(t *testing.T) {
+	goodDB, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "good.db")})
+	if err != nil {
+		t.Fatalf("open good database: %v", err)
+	}
+	t.Cleanup(func() { _ = goodDB.DBClose() })
+	if err := goodDB.AutoMigrate(connections.Connection{}, events.Event{}, models.Credential{}); err != nil {
+		t.Fatalf("migrate good db: %v", err)
+	}
+
+	badDB, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "bad.db")})
+	if err != nil {
+		t.Fatalf("open bad database: %v", err)
+	}
+	// Close the GenericPersister database immediately so the UPDATE will fail.
+	if err := badDB.DBClose(); err != nil {
+		t.Fatalf("close bad db: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	tracker := &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+	}
+	h := &Handler{
+		config:                                  &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+		log:                                     newTestLogger(t),
+		SystemID:                                &systemID,
+		ConnectionToStateMachineInstanceTracker: tracker,
+	}
+	// GenericPersister is closed - the UPDATE will error.
+	// MesheryK8sContextPersister points at goodDB but is bypassed by the stub anyway.
+	base := &models.DefaultLocalProvider{
+		ConnectionPersister:        &models.ConnectionPersister{DB: &goodDB},
+		EventsPersister:            &models.EventsPersister{DB: &goodDB},
+		MesheryK8sContextPersister: &models.MesheryK8sContextPersister{DB: &goodDB},
+		GenericPersister:           &badDB,
+	}
+	ctxID := "ctx-updateerr-id"
+	provider := &stubK8sContextProvider{
+		DefaultLocalProvider: base,
+		stubContext:          models.K8sContext{ID: ctxID, Name: "k8s-updateerr", ConnectionID: ""},
+	}
+
+	trackerID := core.Uuid(uuid.Must(uuid.NewV4()))
+	userUUID := uuid.Must(uuid.NewV4())
+	if _, err := base.ConnectionPersister.SaveConnection(&connections.Connection{
+		ID: trackerID, Name: "my-k8s", Kind: "kubernetes", Status: connections.DISCOVERED,
+	}); err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	body, err := json.Marshal(connectionv1beta3.ConnectionRegistrationEvent{
+		ID: &trackerID, Kind: "kubernetes", Name: "my-k8s",
+		Metadata:                   core.Map{"contextId": ctxID},
+		Status:                     connectionv1beta3.ConnectionRegistrationEventStatusRegister,
+		SkipCredentialVerification: true,
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	user := &models.User{ID: userUUID}
+	ctx := context.WithValue(context.Background(), models.UserCtxKey, user)
+	ctx = context.WithValue(ctx, models.SystemIDKey, h.SystemID)
+	req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", bytes.NewReader(body)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	h.ProcessConnectionRegistration(rec, req, nil, user, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d. body: %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	var resp map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal error response: %v", err)
+	}
+	if code, _ := resp["code"].(string); code != ErrUpdateConnectionCode {
+		t.Fatalf("expected error code %s (ErrUpdateConnection), got %s; body = %s", ErrUpdateConnectionCode, code, rec.Body.String())
+	}
+	// Machine must NOT have been registered in the tracker.
+	if _, ok := tracker.Get(trackerID); ok {
+		t.Fatal("state machine was registered despite failed persistence")
+	}
+}

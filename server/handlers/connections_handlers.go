@@ -122,7 +122,7 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 					// ConnectionID that was never written, and any later load of this
 					// context from the DB (restart, another request, another replica)
 					// would see it as unconnected or linked to a different connection:
-					//   1. No persister available — we cannot write at all.
+					//   1. No persister available - we cannot write at all.
 					//   2. The DB rejects the update.
 					//   3. The conditional update affects 0 rows because a concurrent
 					//      registration already set a different connection_id (race).
@@ -152,12 +152,16 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 							return
 						}
 						if current.ConnectionID != k8scontext.ConnectionID {
+							// Conflict with existing state (context already linked to a different
+							// connection by a concurrent or duplicate registration), not a server
+							// fault, so use 409 so clients and logs can distinguish this from a DB
+							// failure returned above as 500.
 							_err := ErrUpdateConnection(fmt.Errorf("k8s context %s is already linked to connection %s; refusing to overwrite with %s", k8scontext.ID, current.ConnectionID, k8scontext.ConnectionID))
 							h.log.Error(_err)
-							writeMeshkitError(w, _err, http.StatusInternalServerError)
+							writeMeshkitError(w, _err, http.StatusConflict)
 							return
 						}
-						// Already linked to the same connection_id — idempotent, proceed.
+						// Already linked to the same connection_id - idempotent, proceed.
 					}
 				}
 
