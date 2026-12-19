@@ -117,7 +117,19 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 				if k8scontext.ConnectionID == "" {
 					k8scontext.ConnectionID = connectionRegisterPayload.ID.String()
 					if persister := provider.GetGenericPersister(); persister != nil {
-						_ = persister.Model(&models.K8sContext{}).Where("id = ? AND (connection_id IS NULL OR connection_id = '')", k8scontext.ID).Update("connection_id", k8scontext.ConnectionID).Error
+						// Persist the connection_id so the in-memory k8scontext and the DB
+						// row do not diverge. On failure, abort registration rather than
+						// proceeding with an unpersisted value — the state machine below
+						// would otherwise run against a ConnectionID that is only
+						// in-memory, and any later load of this context from the DB
+						// (restart, another request, another replica) would see it as
+						// unconnected despite the user being told registration succeeded.
+						if dbErr := persister.Model(&models.K8sContext{}).Where("id = ? AND (connection_id IS NULL OR connection_id = '')", k8scontext.ID).Update("connection_id", k8scontext.ConnectionID).Error; dbErr != nil {
+							_err := ErrUpdateConnection(dbErr)
+							h.log.Error(_err)
+							writeMeshkitError(w, _err, http.StatusInternalServerError)
+							return
+						}
 					}
 				}
 
