@@ -1290,11 +1290,10 @@ func (l *DefaultLocalProvider) SaveMesheryPattern(_ string, pattern *MesheryPatt
 // format conversion, such as a view/download or clone of a legacy design. It
 // allows Published catalog designs to be upgraded in place and is deliberately
 // not part of the Provider interface, so user save paths keep using
-// SaveMesheryPattern and its Published guard.
+// SaveMesheryPattern and its Published guard. Visibility is persisted exactly
+// as supplied: normalizing a stored legacy value such as "Published" would make
+// the row match the catalog deletion predicate on the next refresh.
 func (l *DefaultLocalProvider) SaveConvertedMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
-	if pattern != nil {
-		pattern.Visibility = normalizeVisibility(pattern.Visibility)
-	}
 	return l.MesheryPatternPersister.SaveMesheryPattern(pattern)
 }
 

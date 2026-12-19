@@ -154,3 +154,44 @@ func TestDefaultLocalProviderSaveConvertedMesheryPatternAllowsPublished(t *testi
 		t.Fatalf("converted pattern file was not persisted: %q", stored.PatternFile)
 	}
 }
+
+func TestDefaultLocalProviderSaveConvertedMesheryPatternPreservesStoredVisibility(t *testing.T) {
+	for _, visibility := range []string{"Published", " published "} {
+		t.Run(visibility, func(t *testing.T) {
+			db, persister := newPatternPersisterTestDB(t)
+			provider := &DefaultLocalProvider{MesheryPatternPersister: persister}
+
+			id := uuid.Must(uuid.NewV4())
+			seeded := &MesheryPattern{
+				ID:          &id,
+				Name:        "legacy-design",
+				PatternFile: persisterTestDesign,
+				Visibility:  visibility,
+			}
+			if _, err := persister.SaveMesheryPattern(seeded); err != nil {
+				t.Fatalf("seed design with visibility %q: %v", visibility, err)
+			}
+			initialFile := seeded.PatternFile
+
+			if _, err := provider.SaveConvertedMesheryPattern(&MesheryPattern{
+				ID:          &id,
+				Name:        "legacy-design",
+				PatternFile: designWithVersion("0.1.0"),
+				Visibility:  visibility,
+			}); err != nil {
+				t.Fatalf("conversion save with visibility %q: %v", visibility, err)
+			}
+
+			var stored MesheryPattern
+			if err := db.First(&stored, "id = ?", id).Error; err != nil {
+				t.Fatal(err)
+			}
+			if stored.Visibility != visibility {
+				t.Fatalf("stored visibility = %q, want unchanged %q", stored.Visibility, visibility)
+			}
+			if stored.PatternFile == initialFile {
+				t.Fatalf("converted pattern file was not persisted: %q", stored.PatternFile)
+			}
+		})
+	}
+}
