@@ -3,6 +3,10 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 const generateMock = vi.fn(() => ({ destroy: vi.fn() }));
+const makeMultiChartMock = vi.fn(() => ({
+  data: { datasets: [], labels: [] as Array<string | string[]> },
+  options: { scales: { yAxes: [] }, title: { text: 'multi' } },
+}));
 
 vi.mock('billboard.js', () => ({
   default: {
@@ -63,10 +67,7 @@ vi.mock('../lib/chartjs-formatter', () => ({
     data: { datasets: [] },
     options: { scales: {}, title: { text: [] } },
   }),
-  makeMultiChart: () => ({
-    data: { datasets: [], labels: [] },
-    options: { scales: { yAxes: [] }, title: { text: 'multi' } },
-  }),
+  makeMultiChart: () => makeMultiChartMock(),
 }));
 
 vi.mock('react-share', () => ({
@@ -83,6 +84,7 @@ import MesheryChart from './MesheryChart';
 describe('MesheryChart', () => {
   beforeEach(() => {
     generateMock.mockClear();
+    makeMultiChartMock.mockClear();
   });
 
   it('renders a share icon and percentile summary for a single result', () => {
@@ -115,5 +117,27 @@ describe('MesheryChart', () => {
 
   it('renders without crashing when data is undefined', () => {
     expect(() => render(<MesheryChart rawdata={{}} data={[]} />)).not.toThrow();
+  });
+
+  it('handles both string and chunked array labels in multi-result charts', () => {
+    makeMultiChartMock.mockReturnValueOnce({
+      data: {
+        datasets: [],
+        labels: ['2024-01-15 10:30:00', ['chunk-1', 'chunk-2']],
+      },
+      options: { scales: { yAxes: [] }, title: { text: 'multi' } },
+    });
+
+    render(<MesheryChart rawdata={{}} hideTitle data={[{}, {}, {}]} />);
+
+    expect(generateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        axis: expect.objectContaining({
+          x: expect.objectContaining({
+            categories: ['2024-01-15 10:30:00', 'chunk-1 chunk-2'],
+          }),
+        }),
+      }),
+    );
   });
 });
