@@ -1170,7 +1170,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 
 		var designPattern design.PatternFile
 
-		err = encoding.Unmarshal([]byte(pattern.PatternFile), &designPattern)
+		err = patterncore.UnmarshalDesign([]byte(pattern.PatternFile), &designPattern)
 
 		if err != nil {
 
@@ -2018,7 +2018,7 @@ func (h *Handler) GetMesheryPatternHandler(
 
 	// deprettify pattern for backward compatibility with older designs which had the configuration in prettified format
 	var designPattern design.PatternFile
-	err = encoding.Unmarshal([]byte(pattern.PatternFile), &designPattern)
+	err = patterncore.UnmarshalDesign([]byte(pattern.PatternFile), &designPattern)
 
 	if err != nil {
 		err = ErrParsePattern(err)

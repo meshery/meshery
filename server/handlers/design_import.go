@@ -246,6 +246,14 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 
 	if identifiedFile.Type == core.MesheryDesign {
 		design := identifiedFile.ParsedFile.(pattern.PatternFile)
+		// meshkit decodes a .json file with encoding/json, which rounds integers
+		// above 2^53; YAML files decode exactly. JSON text inside an archive's
+		// design.yml stays rounded: meshkit parses it and returns no raw bytes.
+		if strings.EqualFold(sanitizedFile.FileExt, ".json") {
+			if err := pCore.RestoreConfigurationIntegers(fileToImport.Data, &design); err != nil {
+				return emptyDesign, "", err
+			}
+		}
 		return design, identifiedFile.Type, nil
 	}
 
