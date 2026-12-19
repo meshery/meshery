@@ -493,9 +493,12 @@ func (h *Handler) VerifyAndConvertToDesign(
 			FileName: mesheryPattern.Name,
 		}
 
-		// A design's display name can lack the extension of the original chart.
+		// A design's display name can lack the extension of the original chart,
+		// or carry a version suffix like shop.v1 or shop-1.2.3.
+		chartName := strings.ToLower(mesheryPattern.Name)
+		hasChartExtension := strings.HasSuffix(chartName, ".tgz") || strings.HasSuffix(chartName, ".tar.gz")
 		inferChart := mesheryPattern.Type.String == string(core.HelmChart) &&
-			filepath.Ext(mesheryPattern.Name) == "" && detectFileType(sourceContent) == ".tar.gz"
+			!hasChartExtension && detectFileType(sourceContent) == ".tar.gz"
 		if inferChart {
 			fileToImport.FileName += ".tgz"
 		}
