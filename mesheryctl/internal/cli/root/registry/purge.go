@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -69,6 +70,12 @@ var purgeCmd = &cobra.Command{
 	Use:   "purge",
 	Short: "Prune old model version directories",
 	Long: `Prune older versions of Meshery Models under ./models, retaining only the most recent --retain versions of each model.
+
+Only version directories containing a model definition are counted toward retention or removed.
+The definition must be a regular model.json or model.yaml file directly in the version directory
+or one level below it in a directory named with a full semantic version (such as v1.0.0).
+Outer version directory names must also be full semantic versions. Unrelated names, permission-denied
+outer version directories, and unreadable nested version directories are ignored.
 
 Prerequisite: Execute this command from the root of a meshery/meshery repo fork; it operates on the "./models" directory relative to the current working directory.
 
@@ -238,11 +245,46 @@ type namedVersion struct {
 	version *semver.Version
 }
 
-// planModelVersions decides which version directories under modelPath to
-// retain (the retain most recent, by real semver ordering) and which to
-// remove. Directory entries that are not directories, or whose name does not
-// parse as a semver version, are left out of both lists entirely - they are
-// never counted toward the retain budget and never removed.
+// hasPurgeModelDefinition accepts a regular definition directly or under a
+// schema version directory. An example or fixture must not authorize deletion.
+func hasPurgeModelDefinition(dir string) (bool, error) {
+	isDefinition := func(entry os.DirEntry) bool {
+		return entry.Type().IsRegular() && (entry.Name() == "model.json" || entry.Name() == "model.yaml")
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return false, nil
+		}
+		return false, err
+	}
+	if slices.ContainsFunc(entries, isDefinition) {
+		return true, nil
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		// NewVersion would also accept dates such as 2026-12-17.
+		if _, err := semver.StrictNewVersion(strings.TrimPrefix(entry.Name(), "v")); err != nil {
+			continue
+		}
+		children, err := os.ReadDir(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			// Another schema version may contain a readable definition.
+			// Without one, leave this version out of both purge lists.
+			continue
+		}
+		if slices.ContainsFunc(children, isDefinition) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// planModelVersions keeps the newest retain versions by semver. Only
+// directories containing a model definition are eligible for either list.
 func planModelVersions(modelPath string, retain int) (retainNames, removeNames []string, err error) {
 	entries, err := os.ReadDir(modelPath)
 	if err != nil {
@@ -254,8 +296,15 @@ func planModelVersions(modelPath string, retain int) (retainNames, removeNames [
 		if !entry.IsDir() {
 			continue
 		}
-		v, err := semver.NewVersion(entry.Name())
+		v, err := semver.StrictNewVersion(strings.TrimPrefix(entry.Name(), "v"))
 		if err != nil {
+			continue
+		}
+		hasDefinition, err := hasPurgeModelDefinition(filepath.Join(modelPath, entry.Name()))
+		if err != nil {
+			return nil, nil, err
+		}
+		if !hasDefinition {
 			continue
 		}
 		versions = append(versions, namedVersion{name: entry.Name(), version: v})
@@ -296,7 +345,7 @@ func printPurgePlan(plan *purgePlan) {
 	if len(plan.noVersionModels) > 0 {
 		noVersion := append([]string(nil), plan.noVersionModels...)
 		sort.Strings(noVersion)
-		utils.Log.Warn(fmt.Errorf("models with no parseable version directories (left untouched): %s", strings.Join(noVersion, ", ")))
+		utils.Log.Warn(fmt.Errorf("models with no eligible version directories (left untouched): %s", strings.Join(noVersion, ", ")))
 	}
 
 	names := make([]string, 0, len(plan.models))

@@ -100,7 +100,7 @@ func TestDesignNameFromFileName(t *testing.T) {
 // newEmptyTestRegistry builds a file-backed registry holding zero registered
 // components, reproducing the startup window in which a fresh server has not
 // finished model registration yet (meshmodel schema exists, but no rows).
-func newEmptyTestRegistry(t *testing.T) *registry.RegistryManager {
+func newEmptyTestRegistry(t testing.TB) *registry.RegistryManager {
 	t.Helper()
 
 	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "registry.db")})

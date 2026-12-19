@@ -170,14 +170,22 @@ func newHelpCommand() *cobra.Command {
 		Use:   "help [command]",
 		Short: "Show help for any command",
 		Long:  "Show help for any command.",
-		Run: func(c *cobra.Command, args []string) {
-			cmd, _, err := c.Root().Find(args)
-			if cmd == nil || err != nil {
-				c.Println(c.UsageString())
-				return
+		RunE: func(c *cobra.Command, args []string) error {
+			cmd, rest, err := c.Root().Find(args)
+			if err != nil {
+				// The same unknown command error, with suggestions, that
+				// mesheryctl <unknown> returns.
+				return err
+			}
+			// A word left over after a command with subcommands names a
+			// subcommand that does not exist, such as "model lst". Leaf
+			// commands, such as completion, take positional arguments.
+			if cmd.HasSubCommands() && len(rest) > 0 {
+				return fmt.Errorf("unknown command %q for %q", rest[0], cmd.CommandPath())
 			}
 			cmd.InitDefaultHelpFlag()
 			cmd.HelpFunc()(cmd, args)
+			return nil
 		},
 	}
 }

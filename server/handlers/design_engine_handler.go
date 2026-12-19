@@ -188,6 +188,9 @@ func (h *Handler) PatternFileHandler(
 	// status and per-component errors.
 	metadata := buildPatternProcessEventMetadata(response, models.ServerURLFromRequest(r), patternID, patternFile.Name, string(patternFile.Version))
 	description = fmt.Sprintf("%s.", description)
+	if isDelete {
+		description += ignoredUndeployNotice(patternFile.Components, metadata)
+	}
 
 	var event *events.Event
 	if action == "deploy" || action == "dry-run" {
@@ -264,7 +267,7 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			// Add(stages.Import(sip, sap)).
 			Add(stages.Format()).
 			// Add(stages.ServiceIdentifierAndMutator(sip, sap)).
-			Add(stages.Filler(opts.SkipPrintLogs)).
+			Add(stages.FillerFor(sip, opts.SkipPrintLogs)).
 			// Calling this stage `The Validation stage` is a bit deceiving considering
 			// that the validation stage also formats the `data` (chain function parameter) that the
 			// subsequent stages depend on.
