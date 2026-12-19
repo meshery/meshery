@@ -14,8 +14,7 @@ jobs:
     name: Generate and Update Components
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     defaults:
       run:
         shell: bash
@@ -112,7 +111,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GH_ACCESS_TOKEN }}
           PR_URL: ${{ steps.create-pull-request.outputs.pull-request-url }}
-        run: gh pr merge --auto --merge "$PR_URL"
+        run: |
+          if [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
+            echo "Auto-merge is already enabled for $PR_URL"
+          else
+            gh pr merge --auto --merge "$PR_URL"
+          fi
 
       - name: Prepare Failure Details
         if: failure()
