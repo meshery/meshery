@@ -127,11 +127,12 @@ export const FormatId = ({ id }) => {
     }
     setCopied(false);
     const operation = ++operationRef.current;
-    const writeText = navigator.clipboard?.writeText;
-    if (!id || typeof writeText !== 'function') return;
+    const writeText = typeof navigator !== 'undefined' ? navigator.clipboard?.writeText : undefined;
+    const displayId = id == null ? '' : String(id);
+    if (!displayId || typeof writeText !== 'function') return;
     let writePromise: Promise<void>;
     try {
-      writePromise = Promise.resolve(writeText.call(navigator.clipboard, id));
+      writePromise = Promise.resolve(writeText.call(navigator.clipboard, displayId));
     } catch {
       writePromise = Promise.reject();
     }
@@ -155,10 +156,11 @@ export const FormatId = ({ id }) => {
       });
   };
 
-  const truncatedId = _.truncate(id, { length: 15 });
+  const displayId = id == null ? '' : String(id);
+  const truncatedId = _.truncate(displayId, { length: 15 });
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-      <CustomTooltip title={id} placement="top">
+      <CustomTooltip title={displayId} placement="top">
         <Typography
           variant="body2"
           style={{
@@ -178,15 +180,22 @@ export const FormatId = ({ id }) => {
   );
 };
 
-export const createColumnUiSchema = ({ metadata, numCols }) => {
+export const createColumnUiSchema = (input: any = {}) => {
+  const { metadata, numCols } = input ?? {};
+  if (!metadata || typeof metadata !== 'object' || !numCols || typeof numCols !== 'object') {
+    return {};
+  }
   return Object.keys(metadata).reduce((schema, key) => {
-    schema[key] = Object.keys(numCols).reduce(
-      (colSpan, key) => ({
+    schema[key] = Object.keys(numCols).reduce((colSpan, colKey) => {
+      const cols = numCols[colKey];
+      return {
         ...colSpan,
-        [key]: Math.floor(12 / numCols[key]),
-      }),
-      {},
-    );
+        [colKey]:
+          typeof cols === 'number' && Number.isFinite(cols) && cols > 0
+            ? Math.floor(12 / cols)
+            : 12,
+      };
+    }, {});
     return schema;
   }, {});
 };
@@ -228,7 +237,10 @@ export const LinkFormatters = {
   },
   DEFAULT: {
     base_url: '',
-    formatter: (link) => <Link title={_.truncate(link, 30)} href={link} />,
+    formatter: (link) => {
+      const safeLink = typeof link === 'string' ? link : '';
+      return <Link title={_.truncate(safeLink, { length: 30 })} href={safeLink} />;
+    },
   },
 };
 
@@ -237,16 +249,15 @@ export const TextWithLinks = ({ text, ...typographyProps }) => {
   const linkRegex = /(https?:\/\/[^\s]+)/g;
 
   // Split the text into parts, alternating between text and link components
-  const parts = text?.split?.(linkRegex) || [];
+  const parts = typeof text === 'string' ? text.split(linkRegex) : [];
 
   // Map the parts to React elements
   const elements = parts.map((part, idx) => {
     if (part.match(linkRegex)) {
       // If the part is a link, wrap it in a Link component
       return <React.Fragment key={idx}>{getFormattedLink(part)}</React.Fragment>;
-    } else {
-      return <span key={idx}>{part}</span>;
     }
+    return <span key={idx}>{part}</span>;
   });
 
   return <Typography {...typographyProps}> {elements}</Typography>;
@@ -254,6 +265,7 @@ export const TextWithLinks = ({ text, ...typographyProps }) => {
 
 export const KeyValue = ({ Key, Value, style }) => {
   const theme = useTheme();
+  const formattedKey = String(Key ?? '').replaceAll('_', ' ');
   return (
     <div
       style={{
@@ -265,7 +277,7 @@ export const KeyValue = ({ Key, Value, style }) => {
       }}
     >
       <SectionBody
-        body={Key.replaceAll('_', ' ')}
+        body={formattedKey}
         style={{
           textTransform: 'capitalize',
           overflow: 'hidden',
@@ -330,6 +342,7 @@ export const SectionBody = ({ body, style = {} }) => {
 };
 export const ArrayFormatter = ({ items, style }) => {
   const theme = useTheme();
+  const safeItems = Array.isArray(items) ? items : [];
   return (
     <ol
       style={{
@@ -338,8 +351,11 @@ export const ArrayFormatter = ({ items, style }) => {
         margin: '0rem',
       }}
     >
-      {items.map((item) => (
-        <li key={item} style={{ color: theme.palette.text.tertiary, ...style }}>
+      {safeItems.map((item, idx) => (
+        <li
+          key={`${typeof item === 'object' && item !== null ? 'obj' : String(item)}-${idx}`}
+          style={{ color: theme.palette.text.tertiary, ...style }}
+        >
           <Level>
             <DynamicFormatter data={item} />
           </Level>
