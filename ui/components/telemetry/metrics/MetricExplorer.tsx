@@ -104,7 +104,11 @@ function MetricExplorer({ connectionID, timeWindow, saving = false, onAdd }: Met
 
   const pickMetric = (name: string) => {
     setMetric(name);
-    if (!expr) setExpr(name);
+    if (!expr) {
+      // A discovered name is literal data, including any Meshery time-macro spelling.
+      const literal = JSON.stringify(name).replaceAll('$', '\\u0024');
+      setExpr(`{__name__=${literal}}`);
+    }
     if (!title) setTitle(name);
   };
 
