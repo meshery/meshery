@@ -36,8 +36,11 @@ jobs:
       - name: Fuzz ${{ matrix.name }}
         env:
           CGO_ENABLED: "0"
+          TARGET: ${{ matrix.name }}
+          PACKAGE: ${{ matrix.package }}
+          FUZZTIME: ${{ github.event.inputs.fuzztime || '10m' }}
         run: |
-          go test -run '^$' -fuzz "^${{ matrix.name }}$" -fuzztime "${{ github.event.inputs.fuzztime || '10m' }}" "${{ matrix.package }}"
+          go test -run '^$' -fuzz "^${TARGET}$" -fuzztime "$FUZZTIME" "$PACKAGE"
       - name: Upload crashers
         if: failure()
         uses: actions/upload-artifact@v6
