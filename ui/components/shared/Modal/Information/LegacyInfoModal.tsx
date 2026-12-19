@@ -50,6 +50,7 @@ import { updateProgress } from '@/store/slices/mesheryUi';
 import { getMeshModels } from '@/api/meshmodel';
 import { useSelector } from 'react-redux';
 import RJSFWrapper from '@/components/meshery-mesh-interface/PatternService/RJSF_wrapper';
+import CustomSelectWidget from '@/components/meshery-mesh-interface/PatternService/RJSFCustomComponents/CustomSelectWidget';
 
 export const VIEW_VISIBILITY = {
   PUBLIC: 'public',
@@ -166,12 +167,26 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     return () => clearInterval(timer);
   }, [hasTechnologyChoices, initialCompatibility]);
 
+  const TechnologyWidget = useMemo(
+    () => (props) => (
+      <CustomSelectWidget
+        {...props}
+        onChange={(value) => {
+          technologyEdited.current = true;
+          props.onChange(value);
+        }}
+      />
+    ),
+    [],
+  );
+
   const uiSchema = {
     ...publishCatalogItemUiSchema,
     'ui:readonly': isReadOnly,
     compatibility: {
       ...publishCatalogItemUiSchema.compatibility,
       'ui:disabled': !hasTechnologyChoices,
+      'ui:widget': TechnologyWidget,
     },
   };
 
@@ -505,18 +520,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
                     maxWidth: '39rem',
                   }}
                 >
-                  <div
-                    onChangeCapture={(event) => {
-                      const target = event.target as HTMLElement | null;
-                      if (
-                        hasTechnologyChoices &&
-                        (target?.id === 'root_compatibility' ||
-                          target?.getAttribute?.('aria-label') === 'Technology')
-                      ) {
-                        technologyEdited.current = true;
-                      }
-                    }}
-                  >
+                  <div>
                     <RJSFWrapper
                       formData={initialCatalogData}
                       jsonSchema={catalogSchema}
