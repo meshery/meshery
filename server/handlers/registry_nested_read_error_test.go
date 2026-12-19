@@ -31,6 +31,9 @@ func TestNestedRegistryLookupsReturn500OnReadFailure(t *testing.T) {
 		{"models by category", h.GetMeshmodelModelsByCategories, map[string]string{"category": "kubernetes"}},
 		{"models by category and model", h.GetMeshmodelModelsByCategoriesByModel, map[string]string{"category": "kubernetes", "model": "kubernetes"}},
 		{"models by name", h.GetMeshmodelModelsByName, map[string]string{"name": "kubernetes"}},
+		{"models", h.GetMeshmodelModels, nil},
+		{"categories", h.GetMeshmodelCategories, nil},
+		{"categories by name", h.GetMeshmodelCategoriesByName, map[string]string{"category": "kubernetes"}},
 		{"components by name, model and category", h.GetMeshmodelComponentsByNameByModelByCategory, map[string]string{"name": "Pod", "model": "kubernetes", "category": "Scheduling & Orchestration"}},
 		{"components by name and category", h.GetMeshmodelComponentsByNameByCategory, map[string]string{"name": "Pod", "category": "Scheduling & Orchestration"}},
 		{"components by name and model", h.GetMeshmodelComponentsByNameByModel, map[string]string{"name": "Pod", "model": "kubernetes"}},
@@ -39,6 +42,7 @@ func TestNestedRegistryLookupsReturn500OnReadFailure(t *testing.T) {
 		{"components by model", h.GetMeshmodelComponentByModel, map[string]string{"model": "kubernetes"}},
 		{"components by category", h.GetMeshmodelComponentByCategory, map[string]string{"category": "Scheduling & Orchestration"}},
 		{"relationships by name", h.GetMeshmodelRelationshipByName, map[string]string{"model": "kubernetes", "name": "Network"}},
+		{"relationships", h.GetAllMeshmodelRelationships, nil},
 	}
 
 	for _, tt := range tests {
