@@ -38,9 +38,10 @@ func TestMissingConfigFileFails(t *testing.T) {
 // Commands that do not read the meshconfig keep working with a bad --config.
 func TestMissingConfigFileAllowsConfigFreeCommands(t *testing.T) {
 	for name, args := range map[string][]string{
-		"no subcommand": {},
-		"help":          {"help"},
-		"completion":    {"completion", "bash"},
+		"no subcommand":   {},
+		"help":            {"help"},
+		"completion":      {"completion", "bash"},
+		"subcommand help": {"system", "context", "list", "--help"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			homeDir := t.TempDir()
