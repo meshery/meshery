@@ -833,6 +833,98 @@ func TestWorkspacePersisterGetWorkspaceDesigns_PreservesResolvedAliasesAndCompon
 	assertDesignPage(rawUnassigned)
 }
 
+func TestWorkspacePersisterGetWorkspaceDesigns_VisibilityFilter(t *testing.T) {
+	db := newWorkspaceSubresourceTestDB(t)
+	wp := &WorkspacePersister{DB: db}
+	mpp := &MesheryPatternPersister{DB: db}
+
+	ws := &workspace.Workspace{
+		ID:             mustUUID(t),
+		Name:           "design-visibility-ws",
+		Metadata:       core.Map{},
+		OrganizationID: mustUUID(t),
+	}
+	if _, err := wp.SaveWorkspace(ws); err != nil {
+		t.Fatalf("save workspace: %v", err)
+	}
+
+	seeded := map[string]string{
+		"private-design":   Private,
+		"public-design":    Public,
+		"published-design": Published,
+	}
+	for name, visibility := range seeded {
+		id := mustUUID(t)
+		if _, err := mpp.SaveMesheryPattern(&MesheryPattern{
+			ID:          &id,
+			Name:        name,
+			PatternFile: persisterTestDesign,
+			Visibility:  visibility,
+		}); err != nil {
+			t.Fatalf("save %s design: %v", visibility, err)
+		}
+		if _, err := wp.AddDesignToWorkspace(ws.ID, id); err != nil {
+			t.Fatalf("assign %s design: %v", visibility, err)
+		}
+	}
+
+	cases := []struct {
+		name       string
+		visibility []string
+		want       int
+	}{
+		{name: "omitted visibility returns all assigned designs", visibility: nil, want: 3},
+		{name: "private only", visibility: []string{Private}, want: 1},
+		{name: "public only", visibility: []string{Public}, want: 1},
+		{name: "published only", visibility: []string{Published}, want: 1},
+		{name: "private and published", visibility: []string{Private, Published}, want: 2},
+		{name: "unknown visibility returns none", visibility: []string{"shared"}, want: 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := wp.GetWorkspaceDesigns(ws.ID, "", "", "0", "1", `{"assigned":true}`, tc.visibility)
+			if err != nil {
+				t.Fatalf("get workspace designs: %v", err)
+			}
+			var page workspace.MesheryDesignPage
+			if err := json.Unmarshal(raw, &page); err != nil {
+				t.Fatalf("decode design page %s: %v", raw, err)
+			}
+			if page.TotalCount != tc.want {
+				t.Errorf("totalCount = %d, want %d", page.TotalCount, tc.want)
+			}
+			wantOnPage := tc.want
+			if wantOnPage > 1 {
+				wantOnPage = 1
+			}
+			if len(page.Designs) != wantOnPage {
+				t.Errorf("len(designs) = %d, want %d", len(page.Designs), wantOnPage)
+			}
+			for _, d := range page.Designs {
+				want, ok := seeded[d.Name]
+				if !ok {
+					t.Errorf("unexpected design %q", d.Name)
+					continue
+				}
+				if len(tc.visibility) == 0 {
+					continue
+				}
+				allowed := false
+				for _, v := range tc.visibility {
+					if v == want {
+						allowed = true
+						break
+					}
+				}
+				if !allowed {
+					t.Errorf("design %q with visibility %q returned for visibility filter %v", d.Name, want, tc.visibility)
+				}
+			}
+		})
+	}
+}
+
 func TestSchemaMesheryPatterns_HandlesNilAndMalformedPatternFile(t *testing.T) {
 	var logBuf bytes.Buffer
 	prevOut := logrus.StandardLogger().Out

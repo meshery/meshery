@@ -168,6 +168,16 @@ The Local Provider ignores leading and trailing whitespace around a valid
 timestamp. An empty cutoff leaves the list unfiltered by time. A whitespace-only
 or otherwise invalid cutoff returns an empty list with `totalCount` set to zero.
 
+#### Filtering local workspace designs by visibility
+
+`GET /api/workspaces/{id}/designs` accepts repeated `visibility` query
+parameters (such as `?visibility=private&visibility=published`, supporting
+`private`, `public`, and `published`). The Local Provider applies the
+`visibility` filter before counting `totalCount` and paginating the `designs`
+page. Omitting `visibility` leaves the workspace design listing unfiltered by
+visibility, while unrecognized values match no designs and return an empty
+`designs` list.
+
 #### Login Behavior
 
 When the Local Provider is selected, users are immediately redirected to the Meshery dashboard without any authentication challenges. The login flow for the **"Local"** provider:
