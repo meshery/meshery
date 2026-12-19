@@ -337,3 +337,33 @@ func TestPromptAsyncPagination(t *testing.T) {
 		})
 	}
 }
+
+func TestListAsyncPaginationErrorNamesTheRequestedPage(t *testing.T) {
+	utils.SetupContextEnv(t)
+	utils.StartMockery(t)
+	testContext := utils.NewTestHelper(t)
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = "Not Set" }()
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	// --page is one-based, the API's page parameter is zero-based.
+	for _, page := range []int{1, 3} {
+		t.Run(fmt.Sprintf("page %d", page), func(t *testing.T) {
+			httpmock.RegisterResponder("GET",
+				fmt.Sprintf("%s/test?page=%d&pagesize=2", testContext.BaseURL, page-1),
+				httpmock.NewStringResponder(500, `{"error":"boom"}`))
+
+			err := ListAsyncPagination(DisplayDataAsync{
+				PageSize: 2,
+				Page:     page,
+				UrlPath:  "test",
+				DataType: "items",
+				IsPage:   true,
+				Header:   []string{"ID"},
+			}, func(data *[]struct{}) ([][]string, int64) { return nil, 0 })
+
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), fmt.Sprintf("failed to fetch data for page %d:", page))
+		})
+	}
+}
