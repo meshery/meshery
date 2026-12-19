@@ -5,6 +5,26 @@ import { CONNECTION_STATES, MESHSYNC_DEPLOYMENT_TYPE } from './Enum';
 // durable configuration, so it survives navigation and reloads within a
 // browser session without any server round-trip.
 const SELECTED_K8S_CONTEXTS_STORAGE_KEY = 'selectedK8sContexts';
+/**
+ * Computes the default context selection from normalized k8s contexts,
+ * selecting only connected contexts and appending the `'all'` sentinel only
+ * when every available context is connected.
+ *
+ * @param {Array.<Object>} contexts Normalized Kubernetes context entries
+ * @returns {Array.<string>} Default selected context IDs (plus `'all'` when all are connected)
+ */
+export function getDefaultSelectedK8sContexts(
+  contexts: Array<{ id?: unknown; connectionStatus?: unknown; status?: unknown }> = [],
+): string[] {
+  if (!Array.isArray(contexts) || contexts.length === 0) {
+    return [];
+  }
+  const connectedIds = contexts
+    .filter((ctx) => getConnectionStatus(ctx) === CONNECTION_STATES.CONNECTED)
+    .map((ctx) => ctx?.id)
+    .filter((id): id is string => typeof id === 'string' && id !== '');
+  return connectedIds.length === contexts.length ? [...connectedIds, 'all'] : connectedIds;
+}
 
 /**
  * Reads the persisted context selection for this browser session.
@@ -40,6 +60,18 @@ export function persistSelectedK8sContexts(selectedK8sContexts: string[]): void 
   } catch {
     // Quota exceeded or private browsing — degrade silently; the selection
     // simply won't survive navigation.
+  }
+}
+
+/**
+ * Clears the persisted context selection for this browser session.
+ */
+export function clearSelectedK8sContexts(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(SELECTED_K8S_CONTEXTS_STORAGE_KEY);
+  } catch {
+    // Quota exceeded or private browsing — degrade silently.
   }
 }
 

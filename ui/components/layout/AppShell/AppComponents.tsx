@@ -7,7 +7,12 @@ import { connectionsToK8sContexts } from '@/rtk-query/transforms';
 import { useGetConnectionsQuery } from '@/rtk-query/connection';
 import { CoreConnectionKinds } from '@/utils/Enum';
 import { setK8sContexts, updateK8SConfig } from '@/store/slices/mesheryUi';
-import { loadSelectedK8sContexts, persistSelectedK8sContexts } from '@/utils/multi-ctx';
+import {
+  clearSelectedK8sContexts,
+  getDefaultSelectedK8sContexts,
+  loadSelectedK8sContexts,
+  persistSelectedK8sContexts,
+} from '@/utils/multi-ctx';
 import { StyledDrawer, StyledFooterBody, StyledFooterText } from './App.styles';
 
 // Order-insensitive equality for context-id selections: ['a','b'] and
@@ -110,26 +115,39 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
     }
 
     const normalizedK8sContext = connectionsToK8sContexts(connectionData?.connections);
-    const availableIds: string[] = (normalizedK8sContext?.contexts ?? []).map(
-      (ctx: { id: string }) => ctx.id,
-    );
+    const contexts = normalizedK8sContext?.contexts ?? [];
+    const availableIds: string[] = contexts
+      .map((ctx: { id?: unknown }) => ctx?.id)
+      .filter((id): id is string => typeof id === 'string' && id !== '');
     const allContexts: string[] = availableIds.length > 0 ? [...availableIds, 'all'] : [];
+    const defaultContexts = getDefaultSelectedK8sContexts(contexts);
 
     // Honor the selection persisted for this browser session instead of
     // force-selecting every context on each refetch of the connections query
     // (which previously wiped the user's include/exclude choices on every
     // navigation-triggered cache refresh).
     const persisted = loadSelectedK8sContexts();
-    let activeContexts = allContexts;
-    if (persisted !== null && !persisted.includes('all')) {
-      const valid = persisted.filter((id) => availableIds.includes(id));
-      if (valid.length === availableIds.length || (valid.length === 0 && persisted.length > 0)) {
-        // Every context is selected (restore the implicit 'all'), or every
-        // persisted id is stale (contexts were replaced) — default to all.
+    let activeContexts = defaultContexts;
+    let isImplicitDefault = true;
+    if (persisted !== null) {
+      if (persisted.includes('all')) {
         activeContexts = allContexts;
+        isImplicitDefault = false;
       } else {
-        // Partial selection — includes the explicit "none selected" case.
-        activeContexts = valid;
+        const valid = Array.from(new Set(persisted)).filter((id) => availableIds.includes(id));
+        if (valid.length === availableIds.length && availableIds.length > 0) {
+          activeContexts = allContexts;
+          isImplicitDefault = false;
+        } else if (valid.length === 0 && persisted.length > 0) {
+          // Every persisted id is stale — fall back to connected-only defaults
+          // without pinning them as an explicit user selection.
+          activeContexts = defaultContexts;
+          isImplicitDefault = true;
+        } else {
+          // Partial selection — includes the explicit "none selected" case.
+          activeContexts = valid;
+          isImplicitDefault = false;
+        }
       }
     }
 
@@ -142,22 +160,28 @@ export const KubernetesSubscription = ({ setAppState }: { setAppState: SetAppSta
 
     // With no contexts at all there is no selection to reconcile - leave
     // redux and storage untouched so a cluster added later starts from the
-    // default all-selected view instead of an accidental explicit-empty one.
+    // default selection instead of an accidental explicit-empty one.
     if (availableIds.length === 0) {
       return;
     }
 
     // Keep the redux selection (what dashboards, deploys, and queries consume)
     // in step with the restored selection; redux boots with ['all'] and would
-    // otherwise disagree with the header checkboxes after a reload. The thunk
-    // also rewrites sessionStorage, resyncing it after stale ids were dropped.
+    // otherwise disagree with the header checkboxes after a reload. Explicit
+    // selections also rewrite sessionStorage so stale ids are dropped.
     const resolvedSelection = activeContexts.includes('all') ? ['all'] : activeContexts;
     if (!isSameSelection(selectedK8sContextsRef.current, resolvedSelection)) {
-      dispatch(setK8sContexts({ selectedK8sContexts: resolvedSelection }));
-    } else {
+      dispatch(
+        setK8sContexts({ selectedK8sContexts: resolvedSelection }, { persist: !isImplicitDefault }),
+      );
+    } else if (!isImplicitDefault) {
       // Same selection redux-side, but storage may still hold a stale variant
-      // of it (e.g. dropped ids resolved back to the implicit 'all').
+      // of it (e.g. dropped stale ids or full-id selection collapsed to 'all').
       persistSelectedK8sContexts(resolvedSelection);
+    }
+
+    if (isImplicitDefault && persisted !== null) {
+      clearSelectedK8sContexts();
     }
   }, [connectionData, canViewClusters, dispatch, setAppState]);
 
