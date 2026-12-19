@@ -295,4 +295,17 @@ describe('MesheryPatternCard', () => {
       expect(screen.getByTestId('codemirror')).toBeInTheDocument();
     },
   );
+
+  it('sets accessible aria-labels on Fullscreen, Save, and Delete icon buttons', async () => {
+    const user = userEvent.setup();
+    render(<MesheryPatternCard {...defaultProps} isReadOnly={false} />);
+
+    const fullscreenButton = screen.getByRole('button', { name: 'Enter Fullscreen' });
+    expect(fullscreenButton).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+
+    await user.click(fullscreenButton);
+    expect(screen.getByRole('button', { name: 'Exit Fullscreen' })).toBeInTheDocument();
+  });
 });
