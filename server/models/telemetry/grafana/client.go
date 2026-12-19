@@ -245,8 +245,8 @@ func (c *Client) ListDatasources(ctx context.Context) ([]Datasource, error) {
 // proxy and returns the raw Prometheus response body verbatim, so the UI can
 // render it without the server reshaping time-series data.
 //
-// dsUID is the target datasource UID; params carries the Prometheus query_range
-// parameters (query, start, end, step).
+// dsRef accepts a datasource UID or name. params carries the Prometheus
+// query_range parameters (query, start, end, step).
 func (c *Client) QueryRange(ctx context.Context, dsRef string, params url.Values) ([]byte, error) {
 	return c.queryRangeWith(ctx, dsRef, params, func() ([]Datasource, error) {
 		return c.ListDatasources(ctx)
@@ -282,9 +282,8 @@ func (c *Client) queryRangeByUID(ctx context.Context, uid string, params url.Val
 	return c.do(ctx, http.MethodGet, path, params)
 }
 
-// batchConcurrency bounds how many query_range calls a single batch fans out to
-// Grafana at once, so one board with many panels can't open an unbounded number
-// of simultaneous connections to the upstream instance.
+// batchConcurrency limits concurrent requests to Grafana per batch, including
+// discovery and retries. Queries waiting for a shared lookup hold no slot.
 const batchConcurrency = 8
 
 // BatchQuery is a single resolved query within a batch. ID is an opaque,
@@ -309,10 +308,10 @@ type BatchResult struct {
 // QueryRangeBatch runs many Prometheus range queries against this Grafana
 // instance concurrently and returns one result per input query, in input order.
 //
-// A single failing query never fails the whole batch: its result simply carries
-// an Err while the others succeed. The datasource list is fetched at most once
-// and shared across name-resolution fallbacks. An oversized datasource list is
-// reported to queries needing a fallback; direct UID queries can still succeed.
+// Each result carries its own error. Each query tries its reference as a UID
+// without waiting for discovery. Only a 404 within the response size limit
+// triggers name resolution. These fallbacks share one datasource list lookup
+// and receive its error if the list exceeds the size limit.
 //
 // start, end and step are the shared Prometheus query_range window for the batch.
 func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, queries []BatchQuery) []BatchResult {
@@ -324,7 +323,6 @@ func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, q
 	batchClient := *c
 	batchClient.requestSlots = make(chan struct{}, batchConcurrency)
 
-	// Only a plain 404 needs name resolution. Share the first lookup across this batch.
 	listSources := sync.OnceValues(func() ([]Datasource, error) {
 		return batchClient.ListDatasources(ctx)
 	})
