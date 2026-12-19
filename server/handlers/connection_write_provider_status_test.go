@@ -46,6 +46,8 @@ var connectionWriteStatusCases = []struct {
 	{"provider 403", models.ErrPost(fmt.Errorf("failed to save the connection"), "forbidden", http.StatusForbidden), http.StatusForbidden, ""},
 	{"provider 409", models.ErrFetch(fmt.Errorf("failed to save the connection"), "duplicate", http.StatusConflict), http.StatusConflict, ""},
 	{"provider 429 with Retry-After", httputil.WithProviderRetryAfter(models.ErrPost(fmt.Errorf("failed to save the connection"), "slow down", http.StatusTooManyRequests), "30"), http.StatusTooManyRequests, "30"},
+	// No delay from the provider: writeMeshkitError (utils.go, forwardProviderRetryAfter)
+	// sends the 1-second default the API contract requires on every 429.
 	{"provider 429 without Retry-After", models.ErrPost(fmt.Errorf("failed to save the connection"), "slow down", http.StatusTooManyRequests), http.StatusTooManyRequests, "1"},
 	{"provider 500", models.ErrPost(fmt.Errorf("failed to save the connection"), "boom", http.StatusInternalServerError), http.StatusInternalServerError, ""},
 	{"no provider status", errors.New("database is locked"), http.StatusInternalServerError, ""},

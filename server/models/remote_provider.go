@@ -5313,7 +5313,11 @@ func (l *RemoteProvider) SaveConnection(conn *connections.ConnectionPayload, tok
 		return decoded, nil
 	}
 
-	return nil, ErrPost(fmt.Errorf("failed to save the connection \"%s\" of type \"%s\" with status \"%s\"", conn.Name, conn.Kind, conn.Status), string(bdr), resp.StatusCode)
+	providerErr := ErrPost(fmt.Errorf("failed to save the connection \"%s\" of type \"%s\" with status \"%s\"", conn.Name, conn.Kind, conn.Status), string(bdr), resp.StatusCode)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		providerErr = httputil.WithProviderRetryAfter(providerErr, resp.Header.Get("Retry-After"))
+	}
+	return nil, providerErr
 }
 
 func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, pageSize int, search, order string, filter string, status []string, kind []string, connType []string, name string) (*connections.ConnectionPage, error) {
@@ -5628,7 +5632,11 @@ func (l *RemoteProvider) UpdateConnectionById(token string, connection *connecti
 		return &conn, nil
 	}
 
-	return nil, ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
+	providerErr := ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		providerErr = httputil.WithProviderRetryAfter(providerErr, resp.Header.Get("Retry-After"))
+	}
+	return nil, providerErr
 }
 
 // DeleteConnection - to delete a saved connection
