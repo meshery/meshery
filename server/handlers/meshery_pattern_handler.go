@@ -1065,11 +1065,11 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		return
 	}
 
-	publishDownloadSuccess := func(pattern *models.MesheryPattern) {
-		designID := uuid.FromStringOrNil(patternID)
-		if pattern.ID != nil {
-			designID = *pattern.ID
-		}
+	designID := uuid.FromStringOrNil(patternID)
+	if pattern.ID != nil {
+		designID = *pattern.ID
+	}
+	publishDownloadSuccess := func() {
 		downloadEvent := events.DesignDownloadEvent(designID, pattern.Name, userID, systemID)
 		h.persistAndPublish(provider, token, userID, downloadEvent)
 	}
@@ -1113,11 +1113,16 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		patternFile, err := formatConverter.Convert(pattern.PatternFile)
 		if err != nil {
 			err = ErrExportPatternInFormat(err, exportFormat, pattern.Name)
-			h.log.Error(err)
+			event := newDownloadEvent().ActedUpon(designID).WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+				"error": err,
+			}).WithDescription(fmt.Sprintf("Failed to export design %q in %s format.", pattern.Name, exportFormat)).Build()
+			h.persistAndPublish(provider, token, userID, event)
+			if h.log != nil {
+				h.log.Error(err)
+			}
 			writeMeshkitError(rw, err, http.StatusInternalServerError)
 			return
 		}
-		publishDownloadSuccess(pattern)
 		if exportFormat == string(core.HelmChart) {
 			rw.Header().Set("Content-Type", "application/x-gzip")
 			rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tgz"))
@@ -1131,9 +1136,12 @@ func (h *Handler) DownloadMesheryPatternHandler(
 			// application/yaml or application/x-gzip), so we cannot send
 			// a fresh JSON error response. Log only.
 			err = ErrWriteResponse(_errors.Wrapf(err, "failed to export design %q in %s format", pattern.Name, exportFormat))
-			h.log.Error(err)
+			if h.log != nil {
+				h.log.Error(err)
+			}
 			return
 		}
+		publishDownloadSuccess()
 		return
 	}
 
@@ -1337,8 +1345,6 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		event = newDownloadEvent().WithSeverity(events.Informational).WithDescription(fmt.Sprintf("OCI Artifact temporarily saved at: %s", tmpOCITarFilePath)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		publishDownloadSuccess(pattern)
-
 		rw.Header().Set("Content-Type", "application/tar")
 		rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tar"))
 
@@ -1355,6 +1361,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 
 			return
 		}
+		publishDownloadSuccess()
 		return
 	}
 
@@ -1411,8 +1418,6 @@ func (h *Handler) DownloadMesheryPatternHandler(
 
 		tarWriter.Close()
 
-		publishDownloadSuccess(pattern)
-
 		rw.Header().Set("Content-Type", "application/x-tar")
 		rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tar"))
 
@@ -1423,6 +1428,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 			h.log.Error(ErrIOReader(err))
 			return
 		}
+		publishDownloadSuccess()
 		return
 	}
 
@@ -1434,8 +1440,6 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		return
 	}
 
-	publishDownloadSuccess(pattern)
-
 	rw.Header().Set("Content-Type", "application/yaml")
 	rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".yml"))
 
@@ -1446,6 +1450,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		h.log.Error(ErrEncodePattern(err))
 		return
 	}
+	publishDownloadSuccess()
 }
 
 func (h *Handler) CloneMesheryPatternHandler(

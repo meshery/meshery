@@ -38,11 +38,6 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 	require.NoError(t, err)
 
 	systemID := uuid.Must(uuid.NewV4())
-	user := &models.User{
-		ID:        uuid.Must(uuid.NewV4()),
-		FirstName: "Test",
-		LastName:  "User",
-	}
 	h := &Handler{
 		config: &models.HandlerConfig{
 			EventBroadcaster: models.NewBroadcaster("Events"),
@@ -57,105 +52,127 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 	}
 
 	validDesign := "name: valid-demo\nschemaVersion: designs.meshery.io/v1beta1\nversion: 0.0.1\ncomponents: []\n"
-	brokenDesign := "name: broken\ncomponents: [\n"
+	brokenYAML := "name: broken\ncomponents: [\n"
+	invalidSchemaDesign := "name: invalid-schema\nschemaVersion: designs.meshery.io/v1beta1\nversion: 0.0.1\ncomponents: \"not-a-slice\"\n"
+	k8sExportQuery := "?export=" + url.QueryEscape(string(converter.K8sManifest))
 
 	tests := []struct {
-		name           string
-		query          string
-		patternName    string
-		patternType    string
-		patternFile    string
-		sourceContent  []byte
-		wantStatus     int
-		wantDownloaded bool
-		wantAction     string
-		wantDesc       string
+		name               string
+		query              string
+		patternName        string
+		patternType        string
+		patternFile        string
+		sourceContent      []byte
+		wantStatus         int
+		wantDownloadedCnt  int
+		wantAction         string
+		wantDesc           string
+		checkUserActedUpon bool
 	}{
 		{
-			name:           "failed parse omits downloaded event",
-			patternName:    "broken",
-			patternType:    "design",
-			patternFile:    brokenDesign,
-			sourceContent:  []byte(brokenDesign),
-			wantStatus:     http.StatusInternalServerError,
-			wantDownloaded: false,
-			wantAction:     "download",
-			wantDesc:       `Failed to parse design "broken".`,
+			name:              "failed parse omits downloaded event",
+			patternName:       "broken",
+			patternType:       "design",
+			patternFile:       brokenYAML,
+			sourceContent:     []byte(brokenYAML),
+			wantStatus:        http.StatusInternalServerError,
+			wantDownloadedCnt: 0,
+			wantAction:        "download",
+			wantDesc:          `Failed to parse design "broken".`,
 		},
 		{
-			name:           "failed conversion omits downloaded event",
-			patternName:    "bad-chart",
-			patternType:    "helm-chart",
-			patternFile:    "",
-			sourceContent:  []byte("not-a-valid-helm-chart"),
-			wantStatus:     http.StatusInternalServerError,
-			wantDownloaded: false,
-			wantAction:     "convert",
+			name:              "failed conversion omits downloaded event",
+			patternName:       "bad-chart",
+			patternType:       "helm-chart",
+			patternFile:       "",
+			sourceContent:     []byte("not-a-valid-helm-chart"),
+			wantStatus:        http.StatusInternalServerError,
+			wantDownloadedCnt: 0,
+			wantAction:        "convert",
+			wantDesc:          `The "bad-chart" is not in the design format, failed to convert and persist the original source content from "helm-chart" to design file format`,
 		},
 		{
-			name:           "failed oci export omits downloaded event",
-			query:          "?oci=true",
-			patternName:    "broken-oci",
-			patternType:    "design",
-			patternFile:    brokenDesign,
-			sourceContent:  []byte(brokenDesign),
-			wantStatus:     http.StatusInternalServerError,
-			wantDownloaded: false,
-			wantAction:     "download",
-			wantDesc:       `Failed to parse design "broken-oci".`,
+			name:              "failed format export omits downloaded event",
+			query:             k8sExportQuery,
+			patternName:       "bad-export",
+			patternType:       "design",
+			patternFile:       invalidSchemaDesign,
+			sourceContent:     []byte(invalidSchemaDesign),
+			wantStatus:        http.StatusInternalServerError,
+			wantDownloadedCnt: 0,
+			wantAction:        "download",
+			wantDesc:          fmt.Sprintf("Failed to export design %q in %s format.", "bad-export", converter.K8sManifest),
 		},
 		{
-			name:           "successful yaml download records downloaded event",
-			patternName:    "valid-demo",
-			patternType:    "design",
-			patternFile:    validDesign,
-			sourceContent:  []byte(validDesign),
-			wantStatus:     http.StatusOK,
-			wantDownloaded: true,
-			wantAction:     "download",
-			wantDesc:       `Downloaded "valid-demo" design`,
+			name:               "failed oci export omits downloaded event",
+			query:              "?oci=true",
+			patternName:        "bad-oci",
+			patternType:        "design",
+			patternFile:        invalidSchemaDesign,
+			sourceContent:      []byte(invalidSchemaDesign),
+			wantStatus:         http.StatusInternalServerError,
+			wantDownloadedCnt:  0,
+			wantAction:         "download",
+			wantDesc:           `Failed to export design "bad-oci" as OCI image.`,
+			checkUserActedUpon: true,
 		},
 		{
-			name:           "successful pkg download records downloaded event",
-			query:          "?pkg=true",
-			patternName:    "valid-pkg",
-			patternType:    "design",
-			patternFile:    validDesign,
-			sourceContent:  []byte(validDesign),
-			wantStatus:     http.StatusOK,
-			wantDownloaded: true,
-			wantAction:     "download",
-			wantDesc:       `Downloaded "valid-pkg" design`,
+			name:              "successful yaml download records one downloaded event",
+			patternName:       "valid-demo",
+			patternType:       "design",
+			patternFile:       validDesign,
+			sourceContent:     []byte(validDesign),
+			wantStatus:        http.StatusOK,
+			wantDownloadedCnt: 1,
+			wantAction:        "download",
+			wantDesc:          `Downloaded "valid-demo" design`,
 		},
 		{
-			name:           "successful oci download records downloaded event",
-			query:          "?oci=true",
-			patternName:    "valid-oci",
-			patternType:    "design",
-			patternFile:    validDesign,
-			sourceContent:  []byte(validDesign),
-			wantStatus:     http.StatusOK,
-			wantDownloaded: true,
-			wantAction:     "download",
-			wantDesc:       `Downloaded "valid-oci" design`,
+			name:              "successful pkg download records one downloaded event",
+			query:             "?pkg=true",
+			patternName:       "valid-pkg",
+			patternType:       "design",
+			patternFile:       validDesign,
+			sourceContent:     []byte(validDesign),
+			wantStatus:        http.StatusOK,
+			wantDownloadedCnt: 1,
+			wantAction:        "download",
+			wantDesc:          `Downloaded "valid-pkg" design`,
 		},
 		{
-			name:           "successful k8s export records downloaded event",
-			query:          "?export=" + url.QueryEscape(string(converter.K8sManifest)),
-			patternName:    "valid-k8s",
-			patternType:    "design",
-			patternFile:    validDesign,
-			sourceContent:  []byte(validDesign),
-			wantStatus:     http.StatusOK,
-			wantDownloaded: true,
-			wantAction:     "download",
-			wantDesc:       `Downloaded "valid-k8s" design`,
+			name:              "successful oci download records one downloaded event",
+			query:             "?oci=true",
+			patternName:       "valid-oci",
+			patternType:       "design",
+			patternFile:       validDesign,
+			sourceContent:     []byte(validDesign),
+			wantStatus:        http.StatusOK,
+			wantDownloadedCnt: 1,
+			wantAction:        "download",
+			wantDesc:          `Downloaded "valid-oci" design`,
+		},
+		{
+			name:              "successful k8s export records one downloaded event",
+			query:             k8sExportQuery,
+			patternName:       "valid-k8s",
+			patternType:       "design",
+			patternFile:       validDesign,
+			sourceContent:     []byte(validDesign),
+			wantStatus:        http.StatusOK,
+			wantDownloadedCnt: 1,
+			wantAction:        "download",
+			wantDesc:          `Downloaded "valid-k8s" design`,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			patID := uuid.Must(uuid.NewV4())
+			user := &models.User{
+				ID:        uuid.Must(uuid.NewV4()),
+				FirstName: "Test",
+				LastName:  "User",
+			}
 			provider := &roundtripProvider{
 				DefaultLocalProvider: base,
 				patterns: map[string]*models.MesheryPattern{
@@ -179,22 +196,86 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
 
 			var persisted []events.Event
-			require.NoError(t, db.Where("acted_upon = ?", patID).Find(&persisted).Error)
+			if tt.checkUserActedUpon {
+				require.NoError(t, db.Where("acted_upon IN (?, ?)", patID, user.ID).Find(&persisted).Error)
+			} else {
+				require.NoError(t, db.Where("acted_upon = ?", patID).Find(&persisted).Error)
+			}
 			require.NotEmpty(t, persisted)
 
 			downloadedDesc := fmt.Sprintf("Downloaded %q design", tt.patternName)
-			var foundDownloaded, foundExpected bool
+			var downloadedCnt int
+			var foundExpected bool
 			for _, ev := range persisted {
 				if ev.Description == downloadedDesc {
-					foundDownloaded = true
+					downloadedCnt++
 				}
-				if ev.Category == "pattern" && ev.Action == tt.wantAction && (tt.wantDesc == "" || ev.Description == tt.wantDesc) {
+				if ev.Category == "pattern" && ev.Action == tt.wantAction && ev.Description == tt.wantDesc {
 					foundExpected = true
 				}
 			}
 
-			assert.Equal(t, tt.wantDownloaded, foundDownloaded, "events for %s: %+v", tt.name, persisted)
+			assert.Equal(t, tt.wantDownloadedCnt, downloadedCnt, "events for %s: %+v", tt.name, persisted)
 			assert.True(t, foundExpected, "expected category=pattern action=%s desc=%q in %+v", tt.wantAction, tt.wantDesc, persisted)
 		})
 	}
+
+	t.Run("response write failure omits downloaded event", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			query string
+		}{
+			{name: "yaml", query: ""},
+			{name: "pkg", query: "?pkg=true"},
+			{name: "oci", query: "?oci=true"},
+			{name: "export", query: k8sExportQuery},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				patID := uuid.Must(uuid.NewV4())
+				user := &models.User{
+					ID:        uuid.Must(uuid.NewV4()),
+					FirstName: "Test",
+					LastName:  "User",
+				}
+				designName := "write-fail-" + tc.name
+				provider := &roundtripProvider{
+					DefaultLocalProvider: base,
+					patterns: map[string]*models.MesheryPattern{
+						patID.String(): {
+							ID:            &patID,
+							Name:          designName,
+							PatternFile:   validDesign,
+							SourceContent: []byte(validDesign),
+							Type:          sql.NullString{String: "design", Valid: true},
+						},
+					},
+				}
+
+				req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+patID.String()+tc.query, nil)
+				req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+				req = mux.SetURLVars(req, map[string]string{"id": patID.String()})
+				req.Header.Set("token", "test-token")
+				rw := &failingResponseWriter{}
+
+				h.DownloadMesheryPatternHandler(rw, req, nil, user, provider)
+
+				var persisted []events.Event
+				require.NoError(t, db.Where("acted_upon IN (?, ?)", patID, user.ID).Find(&persisted).Error)
+
+				downloadedDesc := fmt.Sprintf("Downloaded %q design", designName)
+				for _, ev := range persisted {
+					assert.NotEqual(t, downloadedDesc, ev.Description, "unexpected downloaded event after write failure: %+v", ev)
+				}
+				if tc.name == "oci" {
+					var foundWriteErr bool
+					for _, ev := range persisted {
+						if ev.Description == "Failed to save contents of OCI Artifact at requested path" {
+							foundWriteErr = true
+						}
+					}
+					assert.True(t, foundWriteErr, "expected OCI write-failure event in %+v", persisted)
+				}
+			})
+		}
+	})
 }
