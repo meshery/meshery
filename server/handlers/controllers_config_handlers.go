@@ -311,6 +311,8 @@ func (h *Handler) buildConnectionControllersConfig(connection *connections.Conne
 	}, nil
 }
 
+var controllersConfigReconcilePolicy = kubernetes.DefaultControllersConfigReconcilePolicy()
+
 // applyControllersConfigToConnection propagates the resolved configuration
 // for one connection: operator mode patches the cluster's custom resources
 // and the MeshSync deployment overlay; embedded mode restarts the in-process
@@ -358,6 +360,7 @@ func (h *Handler) applyControllersConfigToConnection(
 
 	switch resolvedMode.Mode {
 	case connections.MeshsyncDeploymentModeEmbedded:
+		machineCtx.CancelControllersConfigReconcile()
 		var systemID core.Uuid
 		if h.SystemID != nil {
 			systemID = *h.SystemID
@@ -406,36 +409,59 @@ func (h *Handler) applyControllersConfigToConnection(
 			h.log.Debugf("controllers config: skipped operator controllers config apply for disconnected connection %s; configuration applies on next connect", connectionID)
 			return
 		}
-		kubeClient, err := k8sCtx.GenerateKubeHandler()
-		if err != nil {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
+		if h.applyControllersConfigToCluster != nil {
+			// Injected single-pass apply (test seam): no background convergence.
+			kubeClient, err := k8sCtx.GenerateKubeHandler()
+			if err != nil {
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
+				return
+			}
+			applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			result, err := h.applyControllersConfigToCluster(applyCtx, h.log, kubeClient, merged)
+			if err != nil {
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
+				return
+			}
+			// Cluster apply intentionally runs outside the lifecycle lock. Guard
+			// success publication separately so a disconnect during the apply
+			// cannot produce a misleading completion event.
+			stillConnected, guardErr := machineCtx.WithConnectedK8sContext(func(_ models.K8sContext) error {
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
+				return nil
+			})
+			if guardErr != nil {
+				h.log.Errorf("controllers config: failed to publish cluster apply success event for connection %s: %v", connectionID, guardErr)
+				return
+			}
+			if !stillConnected {
+				h.log.Debugf("controllers config: cluster apply completed after disconnect for connection %s; configuration will be reconciled on next connect", connectionID)
+			}
 			return
 		}
-		applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		apply := h.applyControllersConfigToCluster
-		if apply == nil {
-			apply = models.ApplyControllersConfigToCluster
-		}
-		result, err := apply(applyCtx, h.log, kubeClient, merged)
-		if err != nil {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
-			return
-		}
-		// Cluster apply intentionally runs outside the lifecycle lock. Guard
-		// success publication separately so a disconnect during the apply
-		// cannot produce a misleading completion event.
-		stillConnected, guardErr := machineCtx.WithConnectedK8sContext(func(_ models.K8sContext) error {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
-			return nil
+		policy := controllersConfigReconcilePolicy
+		onInitial, onConverged, onExhausted := kubernetes.BuildControllersConfigEventCallbacks(
+			h.log,
+			connectionID,
+			true,
+			func(severity events.EventSeverity, description string, metadata map[string]interface{}) {
+				// Publish under the lifecycle guard so a disconnect during the
+				// apply or background convergence cannot produce a misleading
+				// event.
+				_, _ = machineCtx.WithConnectedK8sContext(func(_ models.K8sContext) error {
+					h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, severity, description, metadata)
+					return nil
+				})
+			},
+		)
+		_, _ = machineCtx.ApplyAndConvergeControllersConfig(kubernetes.ControllersConfigReconcileRequest{
+			K8sContext:   k8sCtx,
+			MergedConfig: merged,
+			Policy:       &policy,
+			OnInitial:    onInitial,
+			OnConverged:  onConverged,
+			OnExhausted:  onExhausted,
 		})
-		if guardErr != nil {
-			h.log.Errorf("controllers config: failed to publish cluster apply success event for connection %s: %v", connectionID, guardErr)
-			return
-		}
-		if !stillConnected {
-			h.log.Debugf("controllers config: cluster apply completed after disconnect for connection %s; configuration will be reconciled on next connect", connectionID)
-		}
 	}
 }
 
