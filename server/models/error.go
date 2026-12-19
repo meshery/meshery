@@ -188,7 +188,7 @@ const (
 	ErrAmbiguousEnforcedProviderCode      = "meshery-server-1522"
 	ErrMigrateConnectionTypeCode          = "meshery-server-1526"
 	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1527"
-	ErrInvalidDesignFileCode              = "meshery-server-1528"
+	ErrInvalidDesignFileCode              = "meshery-server-1529"
 )
 
 var (

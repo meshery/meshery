@@ -790,6 +790,10 @@ func TestSaveMesheryPatterns_InvalidVersionReturnsErrorBody(t *testing.T) {
 // A clone is a new design: it takes the source's content, but not its creation
 // time, usage counters, catalog data or design-file identity.
 func TestPatternPersisterEntrypointsRejectNonObjectRoots(t *testing.T) {
+	if code := mkerrors.GetCode(ErrInvalidDesignFile()); code != "meshery-server-1529" {
+		t.Fatalf("invalid design file error code = %q, want %q", code, "meshery-server-1529")
+	}
+
 	t.Run("single save", func(t *testing.T) {
 		db, mpp := newPatternPersisterTestDB(t)
 		_, err := mpp.SaveMesheryPattern(&MesheryPattern{
