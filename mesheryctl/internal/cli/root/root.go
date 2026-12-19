@@ -166,8 +166,10 @@ func init() {
 	RootCmd.SetHelpCommand(newHelpCommand())
 }
 
-// errUnknownSubcommand reports that cmd has no subcommand called name,
-// suggesting close matches as mesheryctl <unknown> does.
+// errUnknownSubcommand reports that cmd has no subcommand called name and
+// suggests close matches the way cobra does for an unknown top-level
+// command. The suggestion stays on the same line, because the MeshKit
+// error is printed as one line.
 func errUnknownSubcommand(cmd *cobra.Command, name string) error {
 	msg := fmt.Sprintf("unknown command %q for %q", name, cmd.CommandPath())
 	// Cobra applies the same default before suggesting top-level commands.

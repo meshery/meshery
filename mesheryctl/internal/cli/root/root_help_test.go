@@ -20,13 +20,15 @@ func TestHelpRejectsUnknownTopic(t *testing.T) {
 		args     []string
 		wantErr  string
 		wantCode string
+		// noSuggestion asserts that the error offers no suggestion.
+		noSuggestion bool
 	}{
 		{name: "command", args: []string{"help", "model"}},
 		{name: "subcommand", args: []string{"help", "model", "list"}},
 		{name: "leaf command with an argument", args: []string{"help", "completion", "bash"}},
 		{name: "unknown command", args: []string{"help", "modle"}, wantErr: `unknown command "modle" for "mesheryctl"`},
 		{name: "unknown subcommand", args: []string{"help", "model", "lst"}, wantErr: `unknown command "lst" for "mesheryctl model". Did you mean "list"?`, wantCode: utils.ErrInvalidArgumentCode},
-		{name: "unknown subcommand without a close match", args: []string{"help", "model", "zzzz"}, wantErr: `unknown command "zzzz" for "mesheryctl model" |`, wantCode: utils.ErrInvalidArgumentCode},
+		{name: "unknown subcommand without a close match", args: []string{"help", "model", "zzzz"}, wantErr: `unknown command "zzzz" for "mesheryctl model"`, wantCode: utils.ErrInvalidArgumentCode, noSuggestion: true},
 	}
 
 	for _, tt := range tests {
@@ -59,6 +61,9 @@ func TestHelpRejectsUnknownTopic(t *testing.T) {
 			if tt.wantCode != "" {
 				assert.Equal(t, tt.wantCode, meshkiterrors.GetCode(err))
 			}
+			if tt.noSuggestion {
+				assert.NotContains(t, err.Error(), "Did you mean")
+			}
 		})
 	}
 }
@@ -72,4 +77,14 @@ func TestErrUnknownSubcommandQuotesEachSuggestion(t *testing.T) {
 
 	assert.Contains(t, err.Error(), `unknown command "lst" for "parent". Did you mean "last" or "list"?`)
 	assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+}
+
+func TestErrUnknownSubcommandHonorsDisableSuggestions(t *testing.T) {
+	parent := &cobra.Command{Use: "parent", DisableSuggestions: true}
+	parent.AddCommand(&cobra.Command{Use: "list", Run: func(*cobra.Command, []string) {}})
+
+	err := errUnknownSubcommand(parent, "lst")
+
+	assert.Contains(t, err.Error(), `unknown command "lst" for "parent"`)
+	assert.NotContains(t, err.Error(), "Did you mean")
 }
