@@ -24,9 +24,13 @@ type ConnectionPersister struct {
 	DB *database.Handler
 }
 
+// connectionOrderColumns is the allow-list of sortable column expressions
+// shared across connection persisters to prevent ordering paths from drifting.
+var connectionOrderColumns = []string{"created_at", "updated_at", "name", "kind", "type", "sub_type", "status", "id"}
+
 // GetConnections returns all of the connections
 func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSize int, filter string, status []string, kind []string, connType []string, name string) (*connections.ConnectionPage, error) {
-	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	order = SanitizeOrderInput(order, connectionOrderColumns)
 
 	if order == "" {
 		order = defaultOrderUpdatedAtDesc
@@ -82,8 +86,12 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 	count := int64(0)
 
 	connectionsFetched := []*connections.Connection{}
-	query.Table("connections").Count(&count)
-	Paginate(uint(page), uint(pageSize))(query).Find(&connectionsFetched)
+	if err := query.Table("connections").Count(&count).Error; err != nil {
+		return nil, fmt.Errorf("error counting connections: %v", err)
+	}
+	if err := Paginate(uint(page), uint(pageSize))(query).Find(&connectionsFetched).Error; err != nil {
+		return nil, fmt.Errorf("error fetching connections: %v", err)
+	}
 
 	// Batch-load environments for all connections on the page in a single
 	// query rather than issuing one query per connection (N+1 problem).
