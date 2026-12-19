@@ -562,6 +562,7 @@ func TestQueryRangeBatchValidUIDSkipsDiscovery(t *testing.T) {
 }
 
 func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
+	const expectedLimit = 8
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -579,10 +580,10 @@ func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
 		defer active.Add(-1)
 		for prev := peak.Load(); n > prev; prev = peak.Load() {
 			if peak.CompareAndSwap(prev, n) {
-				if n == batchConcurrency {
+				if prev < expectedLimit && n >= expectedLimit {
 					close(saturated)
 				}
-				if n > batchConcurrency {
+				if n > expectedLimit {
 					select {
 					case overLimit <- struct{}{}:
 					default:
@@ -609,7 +610,7 @@ func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
 			}
 			return
 		}
-		if attempts.Add(1) <= batchConcurrency {
+		if attempts.Add(1) <= expectedLimit {
 			http.NotFound(w, r)
 			return
 		}
@@ -623,7 +624,7 @@ func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	queries := make([]BatchQuery, batchConcurrency+1)
+	queries := make([]BatchQuery, expectedLimit+1)
 	for i := range queries {
 		ref := "ds-" + strconv.Itoa(i)
 		queries[i] = BatchQuery{ID: ref, DS: ref, Query: "up"}
@@ -652,8 +653,8 @@ func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
 	}
 	close(releaseDiscovery)
 	results := <-done
-	if got := peak.Load(); got > batchConcurrency {
-		t.Errorf("peak concurrent requests = %d, limit %d", got, batchConcurrency)
+	if got := peak.Load(); got > expectedLimit {
+		t.Errorf("peak concurrent requests = %d, limit %d", got, expectedLimit)
 	}
 	if len(results) != len(queries) {
 		t.Fatalf("got %d results for %d queries", len(results), len(queries))
@@ -672,6 +673,22 @@ func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
 				t.Errorf("unresolved reference %s: %v", result.ID, result.Err)
 			}
 		}
+	}
+}
+
+func TestQueryRangeCanceledAfterSuccessfulDiscovery(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	c := New(srv.URL, "", nil)
+	_, err := c.queryRangeWith(ctx, "missing", nil, func() ([]Datasource, error) {
+		cancel()
+		return nil, nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("query error = %v, want cancellation", err)
 	}
 }
 

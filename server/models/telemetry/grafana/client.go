@@ -260,7 +260,7 @@ func (c *Client) QueryRange(ctx context.Context, dsRef string, params url.Values
 // upstream error, oversized response, or transport/context error), that real
 // error is returned instead of being masked as DatasourceNotFoundError.
 func (c *Client) retryResolvedQueryRange(ctx context.Context, dsRef string, params url.Values, sources []Datasource, listErr error) ([]byte, error) {
-	if ctxErr := ctx.Err(); ctxErr != nil && (errors.Is(listErr, ctxErr) || errors.Is(listErr, context.Cause(ctx))) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
 	if errors.Is(listErr, ErrResponseTooLarge) {
