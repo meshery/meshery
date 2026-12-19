@@ -8,6 +8,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -927,6 +928,31 @@ func designOCIRepositoryName(designName string) string {
 	return ociRepositoryNameOr(strings.ToLower(strings.ReplaceAll(designName, " ", "")), "design")
 }
 
+// attachmentDisposition returns a Content-Disposition value that carries
+// filename as a valid parameter. A design name with a space or a quote is
+// quoted, so mime.ParseMediaType reads the whole name back. A name with
+// non-ASCII characters also gets the plain quoted form next to the encoded
+// filename* (RFC 6266), because the Meshery UI reads only filename=.
+func attachmentDisposition(filename string) string {
+	value := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+	if value == "" {
+		return "attachment"
+	}
+	// Look for the encoded parameter itself: a quoted name may contain the
+	// text filename*= too.
+	if !strings.HasPrefix(value, "attachment; filename*=") {
+		return value
+	}
+	plain := strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return -1
+		}
+		return r
+	}, filename)
+	plain = strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(plain)
+	return fmt.Sprintf(`attachment; filename="%s"; %s`, plain, strings.TrimPrefix(value, "attachment; "))
+}
+
 // GetMesheryPatternHandler returns the pattern file with the given id
 
 func (h *Handler) DownloadMesheryPatternHandler(
@@ -1088,10 +1114,10 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		}
 		if exportFormat == string(core.HelmChart) {
 			rw.Header().Set("Content-Type", "application/x-gzip")
-			rw.Header().Add("Content-Disposition", fmt.Sprintf("attachment;filename=%s.tgz", pattern.Name))
+			rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tgz"))
 		} else {
 			rw.Header().Set("Content-Type", "application/yaml")
-			rw.Header().Add("Content-Disposition", fmt.Sprintf("attachment;filename=%s.yml", pattern.Name))
+			rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".yml"))
 		}
 		_, err = fmt.Fprint(rw, patternFile)
 		if err != nil {
@@ -1306,7 +1332,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		h.persistAndPublish(provider, token, userID, event)
 
 		rw.Header().Set("Content-Type", "application/tar")
-		rw.Header().Add("Content-Disposition", fmt.Sprintf("attachment;filename=%s.tar", pattern.Name))
+		rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tar"))
 
 		reader := bytes.NewReader(content)
 		if _, err := io.Copy(rw, reader); err != nil {
@@ -1378,7 +1404,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		tarWriter.Close()
 
 		rw.Header().Set("Content-Type", "application/x-tar")
-		rw.Header().Add("Content-Disposition", fmt.Sprintf("attachment;filename=%s.tar", pattern.Name))
+		rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".tar"))
 
 		_, err = io.Copy(rw, tarWriter.Buffer)
 		if err != nil {
@@ -1399,7 +1425,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 	}
 
 	rw.Header().Set("Content-Type", "application/yaml")
-	rw.Header().Add("Content-Disposition", fmt.Sprintf("attachment;filename=%s.yml", pattern.Name))
+	rw.Header().Add("Content-Disposition", attachmentDisposition(pattern.Name+".yml"))
 
 	_, err = rw.Write(yamlBytes)
 	if err != nil {
