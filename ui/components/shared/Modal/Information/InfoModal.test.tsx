@@ -126,6 +126,27 @@ vi.mock('@/assets/icons', () => ({
   Public: () => <svg data-testid="public-icon" />,
 }));
 
+vi.mock('@/components/meshery-mesh-interface/PatternService/RJSFCustomComponents/CustomSelectWidget', () => ({
+  default: ({ value, disabled, options, onChange }: any) => (
+    <select
+      multiple
+      aria-label="Technology"
+      value={value ?? []}
+      disabled={disabled}
+      onChange={(event) => {
+        event.stopPropagation();
+        onChange(Array.from(event.target.selectedOptions, (option) => option.value));
+      }}
+    >
+      {options.enumOptions?.map(({ label, value }: any) => (
+        <option key={String(value)} value={String(value)}>
+          {label}
+        </option>
+      ))}
+    </select>
+  ),
+}));
+
 vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async () => {
   const { optionsList } = await import('@rjsf/utils');
   return {
@@ -162,6 +183,7 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
       }, [data, formData, onChange]);
 
       const choices = optionsList(jsonSchema.properties?.compatibility?.items ?? {});
+      const TechnologyWidget = uiSchema.compatibility['ui:widget'];
       return (
         <>
           <input
@@ -174,24 +196,17 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
             value={data?.patternCaveats ?? ''}
             onChange={(event) => setData({ ...data, patternCaveats: event.target.value })}
           />
-          <select
-            multiple
-            aria-label="Technology"
+          <TechnologyWidget
             value={data?.compatibility ?? []}
             disabled={uiSchema?.compatibility?.['ui:disabled']}
-            onChange={(event) =>
+            options={{ enumOptions: choices }}
+            onChange={(value) =>
               setData({
                 ...data,
-                compatibility: Array.from(event.target.selectedOptions, (option) => option.value),
+                compatibility: value,
               })
             }
-          >
-            {choices?.map(({ label, value }) => (
-              <option key={String(value)} value={String(value)}>
-                {label}
-              </option>
-            ))}
-          </select>
+          />
         </>
       );
     },
