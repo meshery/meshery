@@ -23,6 +23,9 @@ it.each([
   ['', '/grafana/d/new', '/grafana/d/new'],
   ['', '/d/new/node', '/d/new/node'],
   ['/d', '/d/new/node', '/d/d/new/node'],
+  ['/d', '/d/d/new', '/d/d/new'],
+  ['', '/d/a+b/node', '/d/a+b/node', 'a+b'],
+  ['/grafana', '/d/a%2bb/node', '/grafana/d/a%2bb/node', 'a+b'],
   ['/grafana', '/grafana/d/d/d', '/grafana/d/d/d', 'd'],
   ['/grafana', '/d/d/d', '/grafana/d/d/d', 'd'],
   ['/metrics/grafana', '/grafana/d/d/d/', '/metrics/grafana/d/d/d/', 'd'],
@@ -56,6 +59,7 @@ it.each([
   '//grafana.example/d/new',
   '//other.example/d/new',
   '/d/newer/node',
+  '/d/d/new',
 ])('keeps the dashboard available without linking to %j', (path) => {
   renderBoard('https://grafana.example', path);
   expect(screen.getByText('New dashboard')).toBeInTheDocument();

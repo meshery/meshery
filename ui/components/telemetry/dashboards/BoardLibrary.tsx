@@ -40,15 +40,23 @@ function dashboardHref(
     if (dashboard.origin !== base.origin || dashboard.pathname.startsWith('//')) return undefined;
 
     const prefix = base.pathname.replace(/\/+$/, '');
-    const route = `/d/${encodeURIComponent(uid)}`;
     const path = dashboard.pathname.replace(/\/$/, '');
-    const slugStart = path.lastIndexOf('/');
-    const hasSlug = path.slice(0, slugStart).endsWith(route);
-    if (!hasSlug && !path.endsWith(route)) return undefined;
+    const segments = path.split('/');
+    let route = segments.slice(-2);
+    if (segments.at(-3) === 'd') {
+      const slugged = segments.slice(-3);
+      if (decodeURIComponent(slugged[1]) === uid) {
+        route = slugged;
+      } else if (!prefix || path !== prefix + '/' + route.join('/')) {
+        // Only the configured mount can disambiguate a slugless /d/d/<uid>.
+        return undefined;
+      }
+    }
+    if (route[0] !== 'd' || decodeURIComponent(route[1]) !== uid) return undefined;
 
     if (prefix) {
-      const suffix = dashboard.pathname.slice(hasSlug ? slugStart : path.length);
-      dashboard.pathname = prefix + route + suffix;
+      const trailingSlash = dashboard.pathname.endsWith('/') ? '/' : '';
+      dashboard.pathname = prefix + '/' + route.join('/') + trailingSlash;
     }
     return dashboard.href;
   } catch {
