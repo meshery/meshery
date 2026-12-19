@@ -1,7 +1,6 @@
 package policies
 
 import (
-	"regexp"
 	"regexp/syntax"
 	"slices"
 	"sort"
@@ -674,18 +673,11 @@ func extractMutatedFromMatch(match *relationship.MatchSelector, comp1, comp2 *co
 }
 
 // matchBindingKind matches a component kind against a binding selector pattern
-// using a full-string anchor so exact kinds (e.g. RoleBinding) do not
+// using full-string anchored matchKind so exact kinds (e.g. RoleBinding) do not
 // substring-match related kinds (e.g. ClusterRoleBinding), unlike matchName
-// which remains unanchored for legacy non-binding model selectors.
+// which remains unanchored for legacy model selectors.
 func matchBindingKind(kind, pattern string) bool {
-	if pattern == "*" {
-		return true
-	}
-	if kind == pattern {
-		return true
-	}
-	matched, err := regexp.MatchString("^("+pattern+")$", kind)
-	return err == nil && matched
+	return matchKind(kind, pattern)
 }
 
 // filterComponentsByKindTyped returns components matching the given kind.

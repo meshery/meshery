@@ -55,6 +55,8 @@ func TestMatchName(t *testing.T) {
 		{"Namespace", "Namespace", true},
 		{"Namespace", "Service", false},
 		{"Deployment", "Deploy.*", true},
+		// Model names intentionally remain unanchored for legacy relationship selectors.
+		{"aws-ec2-controller", "ec2-controller", true},
 	}
 
 	for _, tt := range tests {
@@ -62,6 +64,38 @@ func TestMatchName(t *testing.T) {
 			result := matchName(tt.name, tt.pattern)
 			if result != tt.expected {
 				t.Errorf("matchName(%q, %q) = %v, want %v", tt.name, tt.pattern, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestMatchKind(t *testing.T) {
+	tests := []struct {
+		kind, pattern string
+		expected      bool
+	}{
+		{"Namespace", "*", true},
+		{"Namespace", "Namespace", true},
+		{"Namespace", "Service", false},
+		{"Deployment", "Deploy.*", true},
+		{"ClusterRole", "Role", false},
+		{"ClusterRoleBinding", "RoleBinding", false},
+		{"ClusterRoleBinding", "Binding", false},
+		{"RoleBinding", "Binding", false},
+		{"Role", "Role", true},
+		{"ClusterRole", "ClusterRole", true},
+		{"ClusterRoleBinding", "ClusterRoleBinding", true},
+		{"RoleBinding", "Role|ClusterRole", false},
+		{"Role", "Role|ClusterRole", true},
+		{"ClusterRole", "Role|ClusterRole", true},
+		{"Role", "[invalid", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.kind+"_"+tt.pattern, func(t *testing.T) {
+			result := matchKind(tt.kind, tt.pattern)
+			if result != tt.expected {
+				t.Errorf("matchKind(%q, %q) = %v, want %v", tt.kind, tt.pattern, result, tt.expected)
 			}
 		})
 	}
