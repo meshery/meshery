@@ -154,8 +154,8 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 						if current.ConnectionID != k8scontext.ConnectionID {
 							// Conflict with existing state (context already linked to a different
 							// connection by a concurrent or duplicate registration), not a server
-							// fault, so use 409 so clients and logs can distinguish this from a DB
-							// failure returned above as 500.
+							// fault, so use 409 so clients and logs can distinguish this from the
+							// DB-error and nil-persister cases returned above as 500.
 							_err := ErrUpdateConnection(fmt.Errorf("k8s context %s is already linked to connection %s; refusing to overwrite with %s", k8scontext.ID, current.ConnectionID, k8scontext.ConnectionID))
 							h.log.Error(_err)
 							writeMeshkitError(w, _err, http.StatusConflict)
