@@ -22,7 +22,6 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitErrors "github.com/meshery/meshkit/errors"
-	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -74,15 +73,6 @@ mesheryctl system login -p Meshery
 			return ErrGetCurrentContext(err)
 		}
 
-		isRunning, err := utils.IsMesheryRunning(currCtx)
-		if err != nil {
-			return utils.ErrMesheryCheckRunningStatus(err)
-		}
-
-		if !isRunning {
-			return utils.ErrMesheryServerNotRunning(currCtx.GetPlatform())
-		}
-
 		var tokenData []byte
 		if systemLoginFlags.Provider != "" {
 			var provider = systemLoginFlags.Provider
@@ -100,7 +90,7 @@ mesheryctl system login -p Meshery
 				utils.Log.Error(err)
 				return err
 			}
-			return errors.Wrap(err, "authentication failed: Unable to reach Meshery Server. Verify system readiness with `mesheryctl system check`.")
+			return ErrLoginEndpoint(err, currCtx.GetEndpoint())
 		}
 
 		token, err := utils.EnsureContextToken(mctlCfg, mctlCfg.GetCurrentContextName())

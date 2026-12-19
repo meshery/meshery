@@ -4543,6 +4543,23 @@
         "Pass the service account key JSON base64-encoded, for example \"$(base64 \u003c service-account.json)\"",
         "Download a fresh key for the service account from the Google Cloud console"
       ]
+    },
+    {
+      "code": "mesheryctl-1291",
+      "moniker": "ErrLoginEndpointCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1291",
+      "severity": "alert",
+      "shortDescription": "Unable to reach Meshery Server",
+      "probableCause": [
+        "Meshery Server is not running or the endpoint in the selected context is incorrect"
+      ],
+      "suggestedRemediation": [
+        "If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"
+      ]
     }
   ],
   "schemaVersion": 2

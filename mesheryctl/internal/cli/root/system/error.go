@@ -90,6 +90,7 @@ const (
 	ErrPrerequisitesNotMetCode            = "mesheryctl-1279"
 	ErrOperatorPodsMissingCode            = "mesheryctl-1280"
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
+	ErrLoginEndpointCode                  = "mesheryctl-1291"
 )
 
 var (
@@ -560,6 +561,17 @@ func ErrInvalidComponent(component string) error {
 		[]string{fmt.Sprintf("The component '%s' is not a valid Meshery component", component)},
 		[]string{"An invalid or unsupported component name was provided in the context"},
 		[]string{"Verify the component name in your meshconfig context. Run `mesheryctl system context view` to check configured components."})
+}
+
+func ErrLoginEndpoint(err error, endpoint string) error {
+	return wrapMeshkitError(errors.New(
+		ErrLoginEndpointCode,
+		errors.Alert,
+		[]string{"Unable to reach Meshery Server"},
+		[]string{fmt.Sprintf("Unable to reach Meshery Server at %s: %v", endpoint, err)},
+		[]string{"Meshery Server is not running or the endpoint in the selected context is incorrect"},
+		[]string{"If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"},
+	), err)
 }
 
 func ErrMesheryEndpointNotAccessible() error {

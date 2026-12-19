@@ -16,9 +16,11 @@ package system
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -107,6 +109,73 @@ func runLogin(t *testing.T) error {
 	t.Helper()
 	SystemCmd.SetArgs([]string{"login", "-p", "Local"})
 	return SystemCmd.Execute()
+}
+
+func TestLoginReportsMesheryEndpointWhenUnavailable(t *testing.T) {
+	setupContextTestEnv(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	var platformRequests atomic.Int32
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		platformRequests.Add(1)
+		http.Error(w, "test platform unavailable", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(platform.Close)
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	contents := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: fixture
+  cluster:
+    server: %s
+contexts:
+- name: fixture
+  context:
+    cluster: fixture
+    user: fixture
+current-context: fixture
+users:
+- name: fixture
+  user: {}
+`, platform.URL)
+	if err := os.WriteFile(kubeconfig, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", kubeconfig)
+
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_HOST", strings.Replace(platform.URL, "http://", "tcp://", 1))
+	t.Setenv("DOCKER_TLS_VERIFY", "")
+
+	meshery := httptest.NewServer(http.NotFoundHandler())
+	meshery.Close()
+	viper.Set("contexts.local.endpoint", meshery.URL)
+
+	for _, platformName := range []string{"kubernetes", "docker"} {
+		t.Run(platformName, func(t *testing.T) {
+			viper.Set("contexts.local.platform", platformName)
+			before := platformRequests.Load()
+			err := runLogin(t)
+			if requests := platformRequests.Load() - before; requests != 0 {
+				t.Errorf("login made %d platform requests, want zero", requests)
+			}
+			if code := meshkiterrors.GetCode(err); code != ErrLoginEndpointCode {
+				t.Fatalf("error code = %q, want %q (error: %v)", code, ErrLoginEndpointCode, err)
+			}
+			if !strings.Contains(err.Error(), meshery.URL) {
+				t.Errorf("error %q does not identify the Meshery endpoint %s", err, meshery.URL)
+			}
+			var requestErr *url.Error
+			if !errors.As(err, &requestErr) || requestErr.URL != meshery.URL+"/api/providers" {
+				t.Errorf("error %v does not wrap the Meshery provider request error", err)
+			}
+			remedy := meshkiterrors.GetRemedy(err)
+			if !strings.Contains(remedy, "mesheryctl system start") || !strings.Contains(remedy, "mesheryctl system check") {
+				t.Errorf("remediation %q should include system start and system check", remedy)
+			}
+		})
+	}
 }
 
 // TestLoginPersistsValidTokenResponse checks that a valid token response,
