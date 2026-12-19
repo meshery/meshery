@@ -921,6 +921,7 @@ func (h *Handler) GetMeshmodelRegistrants(rw http.ResponseWriter, r *http.Reques
 	rw.Header().Add("Content-Type", "application/json")
 	enc := json.NewEncoder(rw)
 	page, offset, limit, search, order, sort, _ := getPaginationParams(r)
+	order, sort = sanitizeRegistryOrder(order, sort, registrantOrderColumns)
 
 	filter := &_models.HostFilter{
 		Limit:   limit,

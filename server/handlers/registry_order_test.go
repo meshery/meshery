@@ -48,17 +48,27 @@ func TestRegistryListHandlersDoNotFailOnUnsafeOrder(t *testing.T) {
 	require.NoError(t, err)
 	h := &Handler{registryManager: rm, log: log}
 
-	for _, order := range []string{
-		"does_not_exist desc",
-		"display_name; DROP TABLE component_definition_dbs",
-	} {
-		t.Run(order, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/?order="+url.QueryEscape(order), nil)
-			rec := httptest.NewRecorder()
+	handlers := []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{"components", h.GetAllMeshmodelComponents},
+		{"registrants", h.GetMeshmodelRegistrants},
+	}
 
-			h.GetAllMeshmodelComponents(rec, req)
+	for _, handler := range handlers {
+		for _, order := range []string{
+			"does_not_exist desc",
+			"display_name; DROP TABLE component_definition_dbs",
+		} {
+			t.Run(handler.name+"/"+order, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/?order="+url.QueryEscape(order), nil)
+				rec := httptest.NewRecorder()
 
-			assert.Equal(t, http.StatusOK, rec.Code)
-		})
+				handler.handler(rec, req)
+
+				assert.Equal(t, http.StatusOK, rec.Code)
+			})
+		}
 	}
 }

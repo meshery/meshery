@@ -31,6 +31,10 @@ var (
 		"category_id", "sub_category", "connection_id", "kind", "type",
 		"sub_type",
 	}
+	registrantOrderColumns = []string{
+		"id", "name", "kind", "type", "sub_type", "status", "created_at",
+		"updated_at", "credential_id", "entity", "registrant_id",
+	}
 )
 
 // sanitizeRegistryOrder folds the client-supplied order and sort parameters
