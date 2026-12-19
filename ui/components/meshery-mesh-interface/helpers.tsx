@@ -128,6 +128,20 @@ function jsonSchemaBuilder(schema, uiSchema) {
     uiSchema['items'] = {
       'ui:label': false,
     };
+
+    // Clearing a scalar array item emits `undefined`, and ArrayField keeps that
+    // empty slot: serialising the design then writes `null`, which is not a
+    // valid `string` item. An empty string is, so emit '' instead.
+    //
+    // Only plain string items are handled here. Enum items resolve their own
+    // empty value (see CustomSelectWidget), object items have no scalar empty
+    // value, and a tuple schema (`items` is an array) has no single item type
+    // to describe here, so all three are deliberately left alone. Number and
+    // integer items share the empty-slot problem but are not covered yet.
+    if (schema.items?.type === 'string' && !schema.items.enum) {
+      uiSchema['items']['ui:emptyValue'] = '';
+    }
+
     jsonSchemaBuilder(schema.items, uiSchema['items']);
     return;
   }
