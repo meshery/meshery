@@ -53,6 +53,11 @@ func TestImportCmdLocalRelativeFile(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, fileName, filterData["name"])
 	require.Equal(t, base64.StdEncoding.EncodeToString(fileContent), filterData["filterFile"])
+
+	request = nil
+	FilterCmd.SetArgs([]string{"import", "  " + fileName + "  ", "--name", "  custom filter  "})
+	require.NoError(t, FilterCmd.Execute())
+	require.Equal(t, "custom filter", request["filterData"].(map[string]interface{})["name"])
 }
 
 func TestImportCmdSendsInlineWASMConfig(t *testing.T) {
@@ -110,7 +115,7 @@ func TestImportCmdRemoteURL(t *testing.T) {
 	})
 
 	const remoteURL = "https://example.com/my-filter.wasm"
-	FilterCmd.SetArgs([]string{"import", remoteURL})
+	FilterCmd.SetArgs([]string{"import", "  " + remoteURL + "\t"})
 	require.NoError(t, FilterCmd.Execute())
 
 	require.Equal(t, remoteURL, request["url"])
@@ -130,4 +135,27 @@ func TestImportCmdRemoteURLRejectsName(t *testing.T) {
 
 	err := FilterCmd.Execute()
 	require.ErrorContains(t, err, "--name is only supported for local filter file imports")
+}
+
+func TestImportCmdRejectsBlankInput(t *testing.T) {
+	utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"blank URI", []string{"import", " \t "}, "URI is required"},
+		{"blank name", []string{"import", "missing.wasm", "--name", "  "}, "--name cannot be blank"},
+		{"empty name", []string{"import", "missing.wasm", "--name="}, "--name cannot be blank"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			defer utils.ResetCommandFlags(FilterCmd, t)
+			FilterCmd.SetArgs(tt.args)
+			require.ErrorContains(t, FilterCmd.Execute(), tt.want)
+			require.Zero(t, httpmock.GetTotalCallCount())
+		})
+	}
 }

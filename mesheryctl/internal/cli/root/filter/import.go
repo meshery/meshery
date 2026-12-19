@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -70,13 +71,21 @@ mesheryctl filter import /path/to/filter.wasm --name [string]
 			return ErrFilterURIRequired(subCmdUsed)
 		}
 
+		uri := strings.TrimSpace(args[0])
+		if uri == "" {
+			return ErrFilterURIRequired(subCmdUsed)
+		}
+		filterName := strings.TrimSpace(name)
+		if cmd.Flags().Changed("name") && filterName == "" {
+			return utils.ErrInvalidArgument(errors.New("--name cannot be blank"))
+		}
+
 		body := models.MesheryFilterRequestBody{
 			Save: true,
 		}
 
-		uri := args[0]
 		isRemoteURL := utils.IsValidUrl(uri)
-		if isRemoteURL && name != "" {
+		if isRemoteURL && filterName != "" {
 			return errors.New("--name is only supported for local filter file imports")
 		}
 
@@ -101,8 +110,8 @@ mesheryctl filter import /path/to/filter.wasm --name [string]
 
 			body.FilterData = &models.MesheryFilterPayload{Name: fileInfo.Name()}
 			body.FilterData.FilterFile = content
-			if name != "" {
-				body.FilterData.Name = name
+			if filterName != "" {
+				body.FilterData.Name = filterName
 			}
 		}
 
