@@ -90,6 +90,7 @@ Meshery manages the configuration, deployment, and operation of your Cloud servi
 <!--
 <a href="https://www.youtube.com/watch?v=034nVaQUyME"><img alt="Meshery cloud native management" src="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/meshmap.gif"  style="margin-left:10px; margin-bottom:10px;" width="100%" align="center" /></a>
 <br /><br />-->
+
 <a href=".github/assets/images/readme/cloud-native-integrations.png"><img alt="Meshery Integrations" src=".github/assets/images/readme/cloud-native-integrations.png"  style="margin-right:10px;margin-bottom:10px;" width="100%" align="center"/></a>
 
 Find infrastructure configuration patterns in Meshery's <a href="https://meshery.io/catalog">catalog of curated design templates</a> filled with configuration best practices.
@@ -100,7 +101,7 @@ Find infrastructure configuration patterns in Meshery's <a href="https://meshery
 
 Meshery provides a single pane of glass to manage multiple Kubernetes clusters across any infrastructure, including various cloud providers. Meshery enables consistent configuration, operation, and observability across your entire Kubernetes landscape.
 
-<details><summary>Dry-run your deployments</summary>
+<details><summary><h4>Dry-run your deployments</h4></summary>
 Meshery leverages Kubernetes' built-in dry-run capabilities to allow you to simulate deployments without actually applying the changes to your cluster. This enables you to:
 
 - Validate configurations: Ensure your deployment specifications (e.g., YAML manifests, Helm charts, Meshery Designs) are syntactically correct and will be accepted by the Kubernetes API server.  
@@ -121,7 +122,7 @@ Using a GitOps-centric approach, visually and collaboratively design and manage 
 
 <img src=".github/assets/images/readme/edge_mount_relationship_pod_persistent_volume.svg" width="50%" alt="Diagram showing Pod and PersistentVolume relationship with mount edge connection" loading="lazy" align="center" />
 
-<details><summary><img alt="OPA Logo" src=".github/assets/images/readme/opa-logo.svg" style="margin-right:10px;" width="25px" align="left" /> Context-Aware Policies For Applications</summary>
+<details><summary><img alt="OPA Logo" src=".github/assets/images/readme/opa-logo.svg" style="margin-right:10px;" width="25px" align="left" /><h4>Context-Aware Policies For Applications</h4></summary>
 <img alt="Meshery and Open Policy Agent Integration" src=".github/assets/images/readme/meshery-policies-2.png" style="margin:auto;text-align:center" width="50%" />
 <p>Leverage built-in relationships to enforce configuration best practices consistently from code to Kubernetes. Configure your infrastructure with confidence without needing to know or write Open Policy Agent's Rego query language.</p>
 </details>
@@ -132,13 +133,13 @@ Using a GitOps-centric approach, visually and collaboratively design and manage 
 
 Workspaces let you organize your work and serve as the central point of collaboration for you and your teams and a point of access control to Environments and their resources.
 
-<details><summary>Manage your connections with Environments</summary>
+<details><summary><h4>Manage your connections with Environments</h4></summary>
 
 <img src=".github/assets/images/readme/environments.gif" width="50%" alt="Meshery environments interface for managing connections and credentials" loading="lazy" align="center" />
 <p><a href="https://docs.meshery.io/concepts/logical/environments" target="_blank" rel="noopener noreferrer">Environments</a>  make it easier for you to manage, share, and work with a collection of resources as a group, instead of dealing with all your Connections and Credentials on an individual basis.</p>
 </details>
 
-<details><summary>See changes to your infra before you merge</summary>
+<details><summary><h4>See changes to your infra before you merge</h4></summary>
 
 <img src=".github/assets/images/readme/meshery-snapshot.png" width="50%" alt="Infrastructure snapshot preview in GitHub pull request" loading="lazy" align="center" />
 
@@ -153,19 +154,19 @@ Get snapshots of your infrastructure directly in your PRs. Preview your deployme
 
 <h3>Control all of your infrastructure with mesheryctl</h3>
 <br /><br />
-<p>Manage multiple Meshery deployments, import designs, and discover Kubernetes clusters with ease using Meshery CLI in your terminal.</p>
+<p>Whether managing multiple Meshery deployments, importing designs, discoverying Kubernetes clusters, do so with ease using Meshery CLI in your terminal.</p>
 <br /><br /> -->
 
 ## Platform Engineering with Meshery's Extension Points
 
 Extend Meshery as your self-service engineering platform by taking advantage of its [vast set of extensibility features](https://docs.meshery.io/extensibility), including gRPC adapters, hot-loadable React packages and Golang plugins, subscriptions on NATS topics, and consumable _and_ extendable API interfaces via REST and GraphQL. The great number of extension points in Meshery make it ideal as the foundation of your internal developer platform.
 
-<details><summary>Access the Cloud Native Patterns for Kubernetes</summary>
+<details><summary><h4>Access the Cloud Native Patterns for Kubernetes</h4></summary>
 
 <p>Design and manage all of your cloud native infrastructure using the design configurator in Meshery or start from a template using the patterns from the <a href="https://meshery.io/catalog" target="_blank" rel="noopener noreferrer">catalog</a>.</p>
 </details>
 
-Meshery offers robust capabilities for managing multiple tenants within a shared Kubernetes infrastructure. Meshery provides the tools and integrations necessary to create a secure, isolated, and manageable multi-tenant environments, allowing multiple teams or organizations with granular control over their role-based access controls.
+Meshery offers robust capabilities for managing multiple tenants within a shared Kubernetes infrastructure. Meshery provides the tools and integrations necessary to create secure, isolated, and manageable multi-tenant environments, allowing multiple teams or organizations with granular control over their role-based access controls.
 
 Meshery's "multi-player" functionality refers to its collaborative features that enable multiple users to interact with and manage cloud native infrastructure simultaneously. This is primarily facilitated through Meshery extensions.
 
@@ -178,7 +179,7 @@ Meshery offers load generation and performance characterization to help you asse
 <p>Create and reuse performance profiles for consistent characterization of the configuration of your infrastructure in context of how it performs.</p>
 
 <details>
-<summary>Manage the performance of your infrastructure and its workloads</summary>
+<summary><h4> Manage the performance of your infrastructure and its workloads</h4></summary>
 
 <img src =".github/assets/images/readme/meshery-performance.gif" alt="Meshery performance dashboard animation">
 
@@ -192,7 +193,7 @@ Baseline and track your cloud native performance from release to release.
 </details>
 
 <details>
-<summary>Load Generation and Microservice Performance Characterization</summary>
+<summary><h4>Load Generation and Microservice Performance Characterization</h4></summary>
 
 - **Load Generation:** Meshery uses the Fortio load generator to drive performance tests, with a pluggable load generator interface for extensibility.
 - **Configurable Performance Profiles:** Meshery provides a highly configurable set of load profiles with tunable facets, enabling users to generate TCP, gRPC, and HTTP load. You can customize parameters such as duration, concurrent threads, concurrent generators, and load generator type.
@@ -261,15 +262,14 @@ Our projects are community-built and welcome collaboration. 👍 Be sure to see 
 <div style="clear:both;">
 <h3>Find your MeshMate</h3>
 
-<p>MeshMates are experienced Meshery community members who will help you learn your way around, discover live projects, and expand your community network. Connect with a MeshMate today!</p>
+<p>MeshMates are experienced Meshery community members, who will help you learn your way around, discover live projects, and expand your community network. Connect with a MeshMate today!</p>
 
-Learn more about the <a href="https://meshery.io/community#meshmates">MeshMates</a> program. <br />
-
+<p>Learn more about the <a href="https://meshery.io/community#meshmates">MeshMates</a> program.</p>
 </div>
 <br /><br />
 <div style="display: flex; justify-content: center; align-items:center;">
 <div>
-<a href="https://meshery.io/community"><img alt="Meshery Community" src="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/community.png" width="140px" style="margin-right:36px; margin-bottom:7px;" align="left"/></a>
+<a href="https://meshery.io/community"><img alt="Meshery Community" src="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/community.png" style="margin-right:36px; margin-bottom:7px;" width="140px" align="left"/></a>
 </div>
 <div style="width:60%; padding-left: 16px; padding-right: 16px">
 <p>
@@ -286,7 +286,7 @@ Learn more about the <a href="https://meshery.io/community#meshmates">MeshMates<
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/slack.svg"  width="110px" />
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/slack.svg" width="110px" />
-  <img alt="Slack logo" src="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/slack.svg" width="110px" align="left" />
+  <img alt="Join Meshery Community Slack" src="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/slack.svg" width="110px" align="left" />
 </picture>
 </a>
 </div>
