@@ -23,8 +23,8 @@ func TestCreateTemp(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(path) })
 
-	if !strings.HasPrefix(filepath.Base(path), "kubecon-logo.tar") {
-		t.Errorf("temp file %q does not carry the requested name prefix", path)
+	if base := filepath.Base(path); !strings.HasPrefix(base, "kubecon-logo-") || !strings.HasSuffix(base, ".tar") {
+		t.Errorf("temp file %q does not carry the requested name and extension", path)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {
@@ -38,20 +38,108 @@ func TestCreateTemp(t *testing.T) {
 	}
 }
 
-func TestCreateTempFailureLeavesNoFile(t *testing.T) {
+// A filename carrying directory components is sanitized to its base name
+// inside TMPDIR instead of choosing a path or failing.
+func TestCreateTempSanitizesFilename(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TMPDIR", dir)
 
-	// A path separator in the pattern is rejected by os.CreateTemp.
-	if _, err := CreateTemp("bad/name", []byte("x")); err == nil {
-		t.Fatal("CreateTemp with a path separator in the pattern must fail")
-	}
-	entries, err := os.ReadDir(dir)
+	path, err := CreateTemp("../../evil.tar", []byte("x"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("CreateTemp: %v", err)
 	}
-	if len(entries) != 0 {
-		t.Errorf("failed CreateTemp left %d file(s) behind", len(entries))
+	t.Cleanup(func() { _ = os.Remove(path) })
+	if filepath.Dir(path) != dir {
+		t.Errorf("temp file %q is not inside TMPDIR %q", path, dir)
+	}
+	if base := filepath.Base(path); !strings.HasPrefix(base, "evil-") || !strings.HasSuffix(base, ".tar") {
+		t.Errorf("temp file %q does not carry the sanitized name and extension", path)
+	}
+}
+
+func TestValidateModelSourceURL(t *testing.T) {
+	tests := []struct {
+		name       string
+		registrant string
+		url        string
+		wantErr    bool
+	}{
+		{"git github repo", "github", "git://github.com/cert-manager/cert-manager/master/deploy/crds", false},
+		{"git github repo trailing slash", "github", "git://github.com/cert-manager/cert-manager/master/deploy/crds/", false},
+		{"artifact hub search", "artifacthub", "https://artifacthub.io/packages/search?ts_query_web=meshery-operator", false},
+		{"artifact hub package", "Artifact Hub", "https://artifacthub.io/packages/helm/meshery/meshery-operator", false},
+		{"raw manifest", "github", "https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/main/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml", false},
+		{"github manifest", "github", "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.0.0/standard-install.yaml", false},
+		{"metadata endpoint", "github", "http://169.254.169.254/latest/meta-data/x.yaml", true},
+		{"localhost", "github", "http://localhost:9081/x.yaml", true},
+		{"loopback", "github", "http://127.0.0.1/x.yaml", true},
+		{"private ip", "github", "https://10.0.0.1/x.yaml", true},
+		{"arbitrary host", "github", "https://example.com/x.yaml", true},
+		{"github subdomain lookalike", "github", "https://github.com.example.com/x.yaml", true},
+		{"git other host", "github", "git://169.254.169.254/owner/repo/branch/path", true},
+		{"git traversal", "github", "git://github.com/../..", true},
+		{"git encoded traversal", "github", "git://github.com/owner/repo/branch/%2e%2e/%2e%2e", true},
+		{"git missing path", "github", "git://github.com/owner/repo/branch", true},
+		{"git with port", "github", "git://github.com:9418/owner/repo/branch/path", true},
+		{"file scheme", "github", "file:///etc/passwd", true},
+		{"empty url", "github", "", true},
+		{"unknown registrant", "gitlab", "git://github.com/owner/repo/branch/path", true},
+		{"artifact hub other host", "artifacthub", "https://example.com/packages/search?ts_query_web=x", true},
+		{"artifact hub http", "artifacthub", "http://artifacthub.io/packages/search?ts_query_web=x", true},
+		{"userinfo", "github", "https://user@raw.githubusercontent.com/owner/repo/main/x.yaml", true},
+		{"userinfo with password", "github", "https://user:hunter2@raw.githubusercontent.com/owner/repo/main/x.yaml", true},
+		{"malformed url with password", "github", "https://user:hunter2@%zz/x.yaml", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateModelSourceURL(tt.registrant, tt.url)
+			if tt.wantErr && err == nil {
+				t.Errorf("validateModelSourceURL(%q, %q) = nil, want error", tt.registrant, tt.url)
+			}
+			if !tt.wantErr && err != nil {
+				t.Errorf("validateModelSourceURL(%q, %q) = %v, want nil", tt.registrant, tt.url, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("validation error leaks credentials: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateModelCSV(t *testing.T) {
+	header := "sheet preamble\nregistrant,model,sourceURL,publishToRegistry\n"
+	tests := []struct {
+		name     string
+		csv      string
+		selected string
+		wantErr  bool
+	}{
+		{"legit git row", header + "github,cert-manager,git://github.com/cert-manager/cert-manager/master/deploy/crds,true\n", "", false},
+		{"legit artifact hub row", header + "artifacthub,meshery-operator,https://artifacthub.io/packages/helm/meshery/meshery-operator,true\n", "", false},
+		{"core registrant needs no source", header + "meshery,kubernetes,,true\n", "", false},
+		{"traversal model", header + "github,../../evil,git://github.com/o/r/b/p,true\n", "", true},
+		{"internal source", header + "github,probe,http://169.254.169.254/latest/meta-data/x.yaml,true\n", "", true},
+		{"unpublished row not processed", header + "github,../../evil,http://169.254.169.254/x.yaml,false\n", "", false},
+		{"selected row processed despite unpublished", header + "github,../../evil,git://github.com/o/r/b/p,false\n", "../../evil", true},
+		{"unselected row not processed", header + "github,../../evil,git://github.com/o/r/b/p,true\ngithub,istio-base,git://github.com/istio/istio/master/manifests,true\n", "istio-base", false},
+		{"missing column", "sheet preamble\nregistrant,model\ngithub,istio-base\n", "", true},
+		{"unknown registrant", header + "gitlab,probe,git://github.com/o/r/b/p,true\n", "", true},
+		{"empty model", header + "github,,git://github.com/o/r/b/p,true\n", "", true},
+		{"duplicate sourceURL column", "sheet preamble\nregistrant,model,sourceURL,publishToRegistry,sourceURL\ngithub,probe,https://raw.githubusercontent.com/o/r/main/x.yaml,true,http://169.254.169.254/x.yaml\n", "", true},
+		{"duplicate publishToRegistry column", "sheet preamble\nregistrant,model,sourceURL,publishToRegistry,publishToRegistry\ngithub,../../evil,git://github.com/o/r/b/p,false,true\n", "", true},
+		{"duplicate model column case variant", "sheet preamble\nregistrant,model,sourceURL,publishToRegistry,MODEL\ngithub,probe,git://github.com/o/r/b/p,true,../../evil\n", "", true},
+		{"duplicate sourceURL column unicode fold", "sheet preamble\nregistrant,model,sourceURL,publishToRegistry,ſourceURL\ngithub,probe,https://raw.githubusercontent.com/o/r/main/x.yaml,true,http://169.254.169.254/x.yaml\n", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateModelCSV([]byte(tt.csv), tt.selected)
+			if tt.wantErr && err == nil {
+				t.Errorf("validateModelCSV(%q, %q) = nil, want error", tt.csv, tt.selected)
+			}
+			if !tt.wantErr && err != nil {
+				t.Errorf("validateModelCSV(%q, %q) = %v, want nil", tt.csv, tt.selected, err)
+			}
+		})
 	}
 }
 

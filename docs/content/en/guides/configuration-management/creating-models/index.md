@@ -74,6 +74,7 @@ Meshery UI | fa fa-desktop
     <code>https://artifacthub.io/packages/search?ts_query_web={model-name}</code>
   </li>
 </ul>
+<p>Source URLs are validated before Meshery Server fetches them: <code>git://</code> URLs must use <code>github.com</code>, Artifact Hub URLs must use <code>https://artifacthub.io</code>, and direct manifest URLs are limited to <code>github.com</code> and <code>raw.githubusercontent.com</code>. To generate a model from a manifest hosted elsewhere, rehost the manifest on GitHub or use a <code>git://</code> source; URL Import (see Importing Models) registers an already-built model file and does not generate a model from a manifest. The model name must be a single name without <code>/</code> or <code>..</code>.</p>
 
 {{% alert color="light" title="Need a Source URL?" %}}
 Check the<code>sourceURL</code>column in the <a href='https://docs.google.com/spreadsheets/d/1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw' target='_blank' rel='noopener'>Meshery Integration Sheet</a> and try one of the listed sources.

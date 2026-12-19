@@ -151,7 +151,30 @@ func ToMapStringInterface(mp interface{}) map[string]interface{} {
 const UI = "../../ui/public/static/img/meshmodels" //Relative to cmd/main.go
 var UISVGPaths = make([]string, 1)
 
+// IsSafePathComponent reports whether s can be interpolated into a filesystem
+// path as a single component without escaping its parent directory. Unlike
+// the handlers' isSafePathComponent wrapper, an empty string is rejected:
+// callers that require a name or version use this directly, and callers that
+// tolerate an empty value check for it first. Both separator spellings are
+// rejected so a value validated on one platform cannot traverse on another.
+func IsSafePathComponent(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return false
+	}
+	if strings.ContainsAny(s, `/\`) || strings.ContainsRune(s, '\x00') {
+		return false
+	}
+	return filepath.Base(s) == s
+}
+
 func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename string) (svgColorPath, svgWhitePath, svgCompletePath string) {
+	// dirname and filename come from model/component names, which can be
+	// attacker-controlled at registration time. Refuse to write anything
+	// unless both are single path components, so a hostile name cannot
+	// place SVG files outside the UI meshmodels directory (CWE-22).
+	if !IsSafePathComponent(dirname) || !IsSafePathComponent(filename) {
+		return "", "", ""
+	}
 
 	filename = strings.ToLower(filename)
 	successCreatingDirectory := false
@@ -215,6 +238,9 @@ func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename st
 	return
 }
 func WriteSVGsOnFileSystem(comp *component.ComponentDefinition) {
+	if comp == nil || comp.Model == nil {
+		return
+	}
 
 	if comp.Styles != nil {
 		writeSVGHelper(
@@ -477,9 +503,23 @@ func ReplaceSVGData(model *model.ModelDefinition) error {
 	return nil
 }
 func CreateVersionedDirectoryForModelAndComp(version, modelName string) (string, string, error) {
+	// Model name and version can both be attacker-influenced (request body
+	// and remote source metadata respectively). Require single path
+	// components and verify containment, so no caller can create
+	// directories outside the registry location (CWE-22).
+	if !IsSafePathComponent(modelName) {
+		return "", "", fmt.Errorf("invalid model name %q: must be a single path component", modelName)
+	}
+	if !IsSafePathComponent(version) {
+		return "", "", fmt.Errorf("invalid model version %q: must be a single path component", version)
+	}
 	modelLocation := filepath.Join(os.Getenv("HOME"), RegistryLocation)
 	modelDirPath := filepath.Join(modelLocation, modelName, version, DefVersion)
-	err := utils.CreateDirectory(modelDirPath)
+	rel, err := filepath.Rel(modelLocation, modelDirPath)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", "", fmt.Errorf("invalid model path %q: escapes the registry location", modelDirPath)
+	}
+	err = utils.CreateDirectory(modelDirPath)
 	if err != nil {
 		return "", "", err
 	}
