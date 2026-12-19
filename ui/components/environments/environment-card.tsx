@@ -229,6 +229,7 @@ const EnvironmentCard = ({
               >
                 <CustomTooltip title="Edit">
                   <IconButton
+                    aria-label={`Edit ${environmentDetails?.name ?? 'environment'}`}
                     onClick={(ev) => {
                       ev.stopPropagation();
                       onEdit(ev);
@@ -247,6 +248,7 @@ const EnvironmentCard = ({
                 </CustomTooltip>
                 <CustomTooltip title="Delete">
                   <IconButton
+                    aria-label={`Delete ${environmentDetails?.name ?? 'environment'}`}
                     onClick={(ev) => {
                       ev.stopPropagation();
                       onDelete(ev);
