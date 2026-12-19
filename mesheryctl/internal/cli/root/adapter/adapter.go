@@ -62,7 +62,15 @@ mesheryctl adapter remove [mesh-name]
 			if len(args) == 0 {
 				return cmd.Help()
 			}
-			return utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Use 'mesheryctl adapter --help' to display usage guide", args[0]))
+			msg := fmt.Sprintf("'%s' is an invalid subcommand. Use 'mesheryctl adapter --help' to display usage guide", args[0])
+			// SuggestionsFor does not apply cobra's default distance itself.
+			if cmd.SuggestionsMinimumDistance <= 0 {
+				cmd.SuggestionsMinimumDistance = 2
+			}
+			if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
+				msg += fmt.Sprintf(". Did you mean '%s'?", strings.Join(suggestions, "' or '"))
+			}
+			return utils.ErrInvalidArgument(errors.New(msg))
 		},
 	}
 )
