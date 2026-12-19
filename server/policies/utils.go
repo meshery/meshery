@@ -101,8 +101,8 @@ func staticUUID(seed interface{}) uuid.UUID {
 	return uuid.NewV5(uuid.NamespaceDNS, canonicalSeed(seed))
 }
 
-// matchName checks if a component name matches a selector pattern.
-// Supports wildcards ("*"), exact match, and anchored regex match.
+// matchName checks if a component or model name matches a selector pattern.
+// Supports wildcards ("*"), exact match, and regex match (unanchored for legacy model selectors).
 func matchName(name, pattern string) bool {
 	if pattern == "*" {
 		return true
@@ -110,8 +110,23 @@ func matchName(name, pattern string) bool {
 	if name == pattern {
 		return true
 	}
+	matched, err := regexp.MatchString(pattern, name)
+	return err == nil && matched
+}
+
+// matchKind checks if a component kind matches a selector pattern.
+// Supports wildcards ("*"), exact match, and anchored regex match so prefixes
+// or suffixes like "Role" and "RoleBinding" do not substring-match "ClusterRole"
+// or "ClusterRoleBinding".
+func matchKind(kind, pattern string) bool {
+	if pattern == "*" {
+		return true
+	}
+	if kind == pattern {
+		return true
+	}
 	p := `\A(?:` + pattern + `)\z`
-	matched, err := regexp.MatchString(p, name)
+	matched, err := regexp.MatchString(p, kind)
 	return err == nil && matched
 }
 

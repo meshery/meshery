@@ -738,7 +738,8 @@ func TestMatchLabelsPolicyIdentificationIsDeterministic(t *testing.T) {
 
 // TestClusterRoleAndRoleBindingNoCrossScopeOrGhostRelationships tests issue #21988:
 // Kind matching must be anchored so "Role" does not match "ClusterRole", and
-// "RoleBinding" or "Binding" does not match "ClusterRoleBinding".
+// "RoleBinding" or "Binding" does not match "ClusterRoleBinding", including when
+// Role and ClusterRole share the same metadata.name across scopes.
 func TestClusterRoleAndRoleBindingNoCrossScopeOrGhostRelationships(t *testing.T) {
 	crID, _ := uuid.FromString("00000000-0000-0000-0000-000000000001")
 	crbID, _ := uuid.FromString("00000000-0000-0000-0000-000000000002")
@@ -749,7 +750,7 @@ func TestClusterRoleAndRoleBindingNoCrossScopeOrGhostRelationships(t *testing.T)
 		Component:      component.Component{Kind: "ClusterRole"},
 		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
 		Configuration: map[string]interface{}{
-			"metadata": map[string]interface{}{"name": "cluster-admin"},
+			"metadata": map[string]interface{}{"name": "admin"},
 		},
 	}
 	clusterRole.ID = crID
@@ -758,7 +759,9 @@ func TestClusterRoleAndRoleBindingNoCrossScopeOrGhostRelationships(t *testing.T)
 		Component:      component.Component{Kind: "ClusterRoleBinding"},
 		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
 		Configuration: map[string]interface{}{
-			"roleRef": map[string]interface{}{"name": "cluster-admin"},
+			"spec": map[string]interface{}{
+				"roleRef": map[string]interface{}{"name": "admin"},
+			},
 		},
 	}
 	clusterRoleBinding.ID = crbID
@@ -767,7 +770,7 @@ func TestClusterRoleAndRoleBindingNoCrossScopeOrGhostRelationships(t *testing.T)
 		Component:      component.Component{Kind: "Role"},
 		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
 		Configuration: map[string]interface{}{
-			"metadata": map[string]interface{}{"name": "pod-reader"},
+			"metadata": map[string]interface{}{"name": "admin"},
 		},
 	}
 	role.ID = roleID
@@ -776,13 +779,15 @@ func TestClusterRoleAndRoleBindingNoCrossScopeOrGhostRelationships(t *testing.T)
 		Component:      component.Component{Kind: "RoleBinding"},
 		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
 		Configuration: map[string]interface{}{
-			"roleRef": map[string]interface{}{"name": "pod-reader"},
+			"spec": map[string]interface{}{
+				"roleRef": map[string]interface{}{"name": "admin"},
+			},
 		},
 	}
 	roleBinding.ID = rbID
 
 	// gbkch: ClusterRoleBinding -> ClusterRole
-	crbMutator := [][]string{{"configuration", "roleRef", "name"}}
+	crbMutator := [][]string{{"configuration", "spec", "roleRef", "name"}}
 	crMutated := [][]string{{"configuration", "metadata", "name"}}
 	gbkchRel := &relationship.RelationshipDefinition{
 		Kind:             relationship.Edge,
@@ -815,7 +820,7 @@ func TestClusterRoleAndRoleBindingNoCrossScopeOrGhostRelationships(t *testing.T)
 	gbkchRel.ID, _ = uuid.FromString("00000000-0000-0000-0000-000000000010")
 
 	// keceb: RoleBinding -> Role
-	rbMutator := [][]string{{"configuration", "roleRef", "name"}}
+	rbMutator := [][]string{{"configuration", "spec", "roleRef", "name"}}
 	roleMutated := [][]string{{"configuration", "metadata", "name"}}
 	kecebRel := &relationship.RelationshipDefinition{
 		Kind:             relationship.Edge,
@@ -864,8 +869,9 @@ func TestClusterRoleAndRoleBindingNoCrossScopeOrGhostRelationships(t *testing.T)
 		t.Fatalf("Expected 0 relationships from RoleBinding->Role on ClusterRole/ClusterRoleBinding, got %d ghost relationship(s)", len(kecebGhostMatches))
 	}
 
-	// Test 2: Design with all 4 components (ClusterRole, ClusterRoleBinding, Role, RoleBinding)
-	// Expected: gbkch produces only 1, keceb produces only 1. Total = 2, no cross-scope pairings.
+	// Test 2: Design with all 4 components sharing colliding name "admin" across scopes.
+	// Expected: gbkch produces only ClusterRoleBinding->ClusterRole, keceb produces only RoleBinding->Role,
+	// with zero duplicate ghost edges or cross-scope pairings (RoleBinding->ClusterRole or ClusterRoleBinding->Role).
 	designAll := makePatternFile([]*component.ComponentDefinition{clusterRole, clusterRoleBinding, role, roleBinding}, nil)
 	gbkchAll := policy.IdentifyRelationship(gbkchRel, designAll)
 	if len(gbkchAll) != 1 {

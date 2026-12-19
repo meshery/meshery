@@ -111,7 +111,7 @@ func resolveSelectorModels(name string, kinds map[string]map[string]bool) []stri
 	return resolved
 }
 
-// A selector matches a component only when matchName accepts both the
+// A selector matches a component only when matchKind accepts the kind and matchName accepts the
 // component's model name and its kind (isRelationshipFeasible). A selector
 // whose kind is not a component of the model it names can therefore never
 // match. Every selector kind in the seeded relationships must be a component
@@ -147,12 +147,12 @@ func TestRelationshipSelectorKindsExistInTheirModel(t *testing.T) {
 				if len(models) == 0 {
 					continue
 				}
-				// matchName uses anchored regex matching here, as at runtime, so this
+				// matchKind uses anchored regex matching here, as at runtime, so this
 				// proves the kind matches a component kind of the model.
 				matched := false
 				for _, model := range models {
 					for componentKind := range kinds[model] {
-						if matchName(componentKind, kind) {
+						if matchKind(componentKind, kind) {
 							matched = true
 							break
 						}
@@ -186,7 +186,7 @@ func TestRelationshipSelectorKindsExistInTheirModel(t *testing.T) {
 	for key := range knownUnmodelledSelectorKinds {
 		model, kind, _ := strings.Cut(key, "/")
 		for componentKind := range kinds[model] {
-			if matchName(componentKind, kind) {
+			if matchKind(componentKind, kind) {
 				t.Errorf("%s is pinned in knownUnmodelledSelectorKinds but %s now models %s; remove the pin", key, model, kind)
 				break
 			}

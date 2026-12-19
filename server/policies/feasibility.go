@@ -1,14 +1,14 @@
 package policies
 
 import (
-	"github.com/meshery/schemas/models/v1beta2/relationship"
 	"github.com/meshery/schemas/models/v1beta1/component"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 // isRelationshipFeasible checks if a selector matches a component (kind + model name).
 func isRelationshipFeasible(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
 	selKind := selectorItemKind(sel)
-	if !matchName(comp.Component.Kind, selKind) {
+	if !matchKind(comp.Component.Kind, selKind) {
 		return false
 	}
 	if sel.Model != nil {
@@ -112,7 +112,7 @@ func anySelectorMatches(comp *component.ComponentDefinition, sel relationship.Se
 }
 
 func selectorAndComponentKindMatches(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
-	return matchName(comp.Component.Kind, selectorItemKind(sel))
+	return matchKind(comp.Component.Kind, selectorItemKind(sel))
 }
 
 func selectorAndComponentModelMatches(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
