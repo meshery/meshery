@@ -387,6 +387,7 @@ function MesheryPatternCard_({
                 )}
                 <CustomTooltip title="Enter Fullscreen" arrow interactive placement="top">
                   <IconButton
+                    aria-label={fullScreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
                     onClick={(ev) =>
                       genericClickHandler(ev, () => {
                         {
@@ -457,6 +458,7 @@ function MesheryPatternCard_({
                   {/* Save button */}
                   <CustomTooltip title="Save" arrow interactive placement="bottom">
                     <IconButton
+                      aria-label="Save"
                       permissionKey={Keys.CatalogManagementEditDesign}
                       onClick={(ev) => genericClickHandler(ev, updateHandler)}
                       data-testid="pattern-btn-save"
@@ -468,6 +470,7 @@ function MesheryPatternCard_({
                   {/* Delete Button */}
                   <CustomTooltip title="Delete" arrow interactive placement="bottom">
                     <IconButton
+                      aria-label="Delete"
                       permissionKey={Keys.CatalogManagementDeleteADesign}
                       onClick={(ev) => genericClickHandler(ev, deleteHandler)}
                       data-testid="pattern-btn-delete"
