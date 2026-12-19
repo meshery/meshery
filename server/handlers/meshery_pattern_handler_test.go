@@ -678,16 +678,22 @@ func TestVerifyAndConvertToDesignSetsHelmDocumentID(t *testing.T) {
 		"Chart.yaml":          "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
 		"templates/shop.yaml": deploymentTemplate("api", "api:1"),
 	})
-	id := uuid.Must(uuid.NewV4())
-	snapshot := &models.MesheryPattern{
-		ID: &id, Name: "shop.tgz",
-		Type: sql.NullString{String: string(core.HelmChart), Valid: true},
-	}
 	provider := &legacyHelmProvider{mockPatternSourceProvider: &mockPatternSourceProvider{sourceContent: source}}
-	require.NoError(t, h.VerifyAndConvertToDesign(ctx, snapshot, provider))
-	var file design.PatternFile
-	require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
-	assert.Equal(t, id, file.ID)
+	seen := map[uuid.UUID]bool{}
+	for _, name := range []string{"shop", "shop.tgz"} {
+		id := uuid.Must(uuid.NewV4())
+		snapshot := &models.MesheryPattern{
+			ID: &id, Name: name,
+			Type: sql.NullString{String: string(core.HelmChart), Valid: true},
+		}
+		require.NoError(t, h.VerifyAndConvertToDesign(ctx, snapshot, provider))
+		var file design.PatternFile
+		require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
+		assert.Equal(t, id, file.ID, name)
+		assert.False(t, seen[file.ID], "two designs shared a document ID")
+		seen[file.ID] = true
+		assert.Equal(t, id, *snapshot.ID, "the record ID changed")
+	}
 }
 
 // TestConvertFileToDesign_UnsupportedExtensionWrappedAsErrConvertToDesign
