@@ -11,7 +11,7 @@ import (
 	"github.com/meshery/meshery/server/models/pattern/stages"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/v1beta1/connection"
-	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/stats"
 )
@@ -98,7 +98,7 @@ func TestProvisionClosesEachAdapterClientBeforeTheNextHost(t *testing.T) {
 	}
 
 	comp := mutateTestComponent("workload", "Deployment")
-	comp.Model = &modelv1beta1.ModelDefinition{Name: "kubernetes"}
+	comp.Model = &modelv1beta2.ModelDefinition{Name: "kubernetes"}
 
 	sap := &serviceActionProvider{log: log, userID: "user", patternName: "design"}
 	msgs, err := sap.Provision(stages.CompConfigPair{

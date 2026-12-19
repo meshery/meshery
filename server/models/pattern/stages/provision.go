@@ -38,24 +38,9 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 			return
 		}
 
-		annotations := processAnnotations(data.Pattern)
-
-		// Create provision plan
-		plan, err := planner.CreatePlan(*data.Pattern, annotations, prov.IsDelete())
+		plan, err := executionPlan(data, prov.IsDelete())
 		if err != nil {
 			act.Terminate(err)
-			return
-		}
-
-		// Check feasibility of the generated plan
-		feasible, err := plan.IsFeasible()
-		if err != nil {
-			act.Terminate(err)
-			return
-		}
-
-		if !feasible {
-			act.Terminate(planner.ErrCyclicDependency(data.Pattern.Name, prov.IsDelete()))
 			return
 		}
 
@@ -297,6 +282,30 @@ func modelName(comp component.ComponentDefinition) string {
 	return comp.Model.Name
 }
 
+// Dry run and provision both check dependencies before contacting the cluster.
+func executionPlan(data *Data, isDelete bool) (*planner.Plan, error) {
+	annotations := processAnnotations(data.Pattern)
+	// An undeploy leaves ignored components in place, so a dependency on
+	// one has nothing to wait for.
+	if isDelete {
+		annotations = append(annotations, ignoredComponents(data.declared)...)
+	}
+
+	plan, err := planner.CreatePlan(*data.Pattern, annotations, isDelete)
+	if err != nil {
+		return nil, err
+	}
+
+	feasible, err := plan.IsFeasible()
+	if err != nil {
+		return nil, err
+	}
+	if !feasible {
+		return nil, planner.ErrCyclicDependency(data.Pattern.Name, isDelete)
+	}
+	return plan, nil
+}
+
 // processAnnotations sets the non-semantic components of a design aside so that
 // they are never deployed, and returns them.
 func processAnnotations(pattern *pattern.PatternFile) []*component.ComponentDefinition {
@@ -315,6 +324,17 @@ func processAnnotations(pattern *pattern.PatternFile) []*component.ComponentDefi
 	pattern.Components = components
 
 	return annotations
+}
+
+func ignoredComponents(declared []*component.ComponentDefinition) []*component.ComponentDefinition {
+	ignored := []*component.ComponentDefinition{}
+	for _, c := range declared {
+		if c != nil && c.Status != nil && *c.Status == component.Ignored {
+			ignored = append(ignored, c)
+		}
+	}
+
+	return ignored
 }
 
 func generateHosts(cd component.ComponentDefinition, reg *meshmodel.RegistryManager) []connection.Connection {

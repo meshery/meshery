@@ -126,7 +126,7 @@ Bats will run the tests sequentially so we use a prefix code alphanumeric to be 
 - **prefix**: 3 digits alphanumeric code
 - **name**: command under test
   
-Example: `011-design`
+Example: `011-relationship`
 
 **Test File**
 

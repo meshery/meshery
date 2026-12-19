@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -25,6 +27,7 @@ import (
 	"github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/core"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
+	"helm.sh/helm/v3/pkg/chart"
 )
 
 // FileToImport is the internal tuple of bytes + filename that the
@@ -56,7 +59,7 @@ var designImportHTTPClient = serverutils.NewSafeHTTPClient(60 * time.Second)
 // before returning. On error, the returned importVariant carries any
 // context we could extract (the caller's supplied Name plus, for the
 // URL variant, the URL echoed in FileName) so that the downstream
-// ImportErrorEvent does not emit `Failed to import design '' from ''`
+// ImportErrorEvent can name the design and its source
 // for unhappy-path requests.
 func resolveImportVariant(body pattern.MesheryPatternImportRequestBody) (importVariant, error) {
 	filePayload, fileErr := body.AsMesheryPatternImportFilePayload()
@@ -146,8 +149,12 @@ func getFileNameFromResponse(resp *http.Response, fileURL string) string {
 	// ParseMediaType returns the filename parameter on its own, decoding
 	// filename* into it when present.
 	if contentDisp := resp.Header.Get("Content-Disposition"); contentDisp != "" {
-		if _, params, err := mime.ParseMediaType(contentDisp); err == nil && params["filename"] != "" {
-			return params["filename"]
+		if _, params, err := mime.ParseMediaType(contentDisp); err == nil {
+			// Keep the last path element: the name becomes a temporary
+			// directory name when the file is an archive.
+			if name := path.Base(strings.ReplaceAll(params["filename"], `\`, "/")); params["filename"] != "" && name != "." && name != "/" {
+				return name
+			}
 		}
 	}
 
@@ -182,8 +189,19 @@ func trackTime(logger logger.Handler, start time.Time, name string) {
 	}
 }
 
+type helmConversionMode uint8
+
+const (
+	helmDefaultsOnly helmConversionMode = iota
+	helmDiscoverDisabled
+)
+
 // ConvertFileToDesign returns the design file, the type of file that was identified during conversion, and any error
 func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler) (pattern.PatternFile, core.IaCFileTypes, error) {
+	return convertFileToDesign(context.Background(), fileToImport, registry, logger, helmDiscoverDisabled)
+}
+
+func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler, mode helmConversionMode) (pattern.PatternFile, core.IaCFileTypes, error) {
 
 	defer trackTime(logger, time.Now(), "ConvertFileToDesign")
 
@@ -232,7 +250,15 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 	}
 
 	now = time.Now()
-	manifest, err := ConvertFileToManifest(identifiedFile, fileToImport)
+	render := func() (string, error) {
+		return ConvertFileToManifest(identifiedFile, fileToImport)
+	}
+	var manifest string
+	if mode == helmDefaultsOnly && identifiedFile.Type == core.HelmChart {
+		manifest, err = runHelmRender(ctx, legacyHelmRenders, render)
+	} else {
+		manifest, err = render()
+	}
 	trackTime(logger, now, "ConvertFileToManifest")
 
 	if err != nil {
@@ -242,6 +268,43 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 	now = time.Now()
 	design, err := pCore.NewPatternFileFromK8sManifest(manifest, fileToImport.FileName, true, registry)
 	trackTime(logger, now, "ConvertManifestToDesign")
+
+	ch, isChart := identifiedFile.ParsedFile.(*chart.Chart)
+	if isChart && ctx.Err() != nil {
+		return emptyDesign, "", context.Cause(ctx)
+	}
+	empty := errors.Is(err, pCore.ErrEmptyK8sManifest)
+	if isChart && mode == helmDefaultsOnly && empty {
+		return design, identifiedFile.Type, nil
+	}
+	if isChart && mode == helmDiscoverDisabled && (err == nil || empty) {
+		now = time.Now()
+		disabled, discoveryErr := disabledHelmComponents(ctx, ch, manifest, registry, design.Components)
+		trackTime(logger, now, "FindDisabledHelmResources")
+		if err := context.Cause(ctx); err != nil {
+			return emptyDesign, "", err
+		}
+		if discoveryErr != nil {
+			// Keep independent settings when Helm rejects an override. A
+			// conflict or an invalid manifest discards all optional resources.
+			if empty && len(disabled) == 0 {
+				return emptyDesign, "", discoveryErr
+			}
+			if design.Metadata == nil {
+				design.Metadata = &pattern.PatternFile_Metadata{}
+			}
+			design.Metadata.Set("helmDiscoveryIncomplete", true)
+			if logger != nil {
+				logger.Warn(fmt.Errorf("could not import all disabled resources of the Helm chart: %w", discoveryErr))
+			}
+		}
+
+		// A chart can have every resource disabled and still be worth importing.
+		if len(disabled) > 0 && empty {
+			err = nil
+		}
+		design.Components = append(design.Components, disabled...)
+	}
 
 	if err != nil {
 		return emptyDesign, "", err
@@ -366,7 +429,7 @@ func (h *Handler) DesignFileImportHandler(
 
 	fileToImport := variant.File
 
-	design, sourceFileType, err := ConvertFileToDesign(fileToImport, h.registryManager, h.log)
+	design, sourceFileType, err := convertFileToDesign(r.Context(), fileToImport, h.registryManager, h.log, helmDiscoverDisabled)
 
 	if err != nil {
 		// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped

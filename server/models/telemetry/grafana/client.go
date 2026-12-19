@@ -348,6 +348,10 @@ func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, q
 				"step":  {step},
 			}
 			body, err := c.queryRangeWith(ctx, q.DS, params, sources, listErr)
+			if err == nil && !telemetry.IsJSONObject(body) {
+				body = nil
+				err = fmt.Errorf("grafana: invalid JSON object response from datasource query")
+			}
 			results[i] = BatchResult{ID: q.ID, Body: body, Err: err}
 		}(i, q)
 	}
@@ -419,7 +423,7 @@ func normalizeBoard(d rawDashboard) *Board {
 		}
 		panelDS := datasourceUID(rp.Datasource)
 		for _, rt := range rp.Targets {
-			if strings.TrimSpace(rt.Expr) == "" {
+			if rt.Hide || strings.TrimSpace(rt.Expr) == "" {
 				continue
 			}
 			dsUID := datasourceUID(rt.Datasource)
@@ -443,6 +447,7 @@ func normalizeBoard(d rawDashboard) *Board {
 			Query:      templateQueryString(rv.Query),
 			Multi:      rv.Multi,
 			IncludeAll: rv.IncludeAll,
+			AllValue:   rv.AllValue,
 			Current:    currentValues(rv.Current.Value),
 		})
 	}
