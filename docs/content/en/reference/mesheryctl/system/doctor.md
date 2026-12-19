@@ -49,7 +49,7 @@ mesheryctl system doctor --output-format json
 
 </div>
 </div>
-</pre> 
+</pre>
 
 ## Options
 
