@@ -273,6 +273,36 @@ func TestSaveMesheryPattern_PartialSavePreservesSourceContentAndType(t *testing.
 	}
 }
 
+func TestSaveMesheryPattern_OmittedFileAllowsMetadataUpdate(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id, seed := seedImportedPattern(t, db)
+	update := &MesheryPattern{
+		ID:                 &id,
+		Name:               "renamed",
+		Visibility:         Private,
+		CatalogData:        v1alpha1.CatalogData{PatternInfo: "updated info"},
+		PatternFileOmitted: true,
+	}
+
+	if _, err := mpp.SaveMesheryPattern(update); err != nil {
+		t.Fatalf("save metadata-only update: %v", err)
+	}
+
+	got := loadPattern(t, db, id)
+	if got.Name != update.Name {
+		t.Errorf("name = %q, want %q", got.Name, update.Name)
+	}
+	if got.Visibility != update.Visibility {
+		t.Errorf("visibility = %q, want %q", got.Visibility, update.Visibility)
+	}
+	if got.CatalogData.PatternInfo != update.CatalogData.PatternInfo {
+		t.Errorf("catalog info = %q, want %q", got.CatalogData.PatternInfo, update.CatalogData.PatternInfo)
+	}
+	if got.PatternFile != seed.PatternFile {
+		t.Errorf("pattern_file changed from %q to %q", seed.PatternFile, got.PatternFile)
+	}
+}
+
 func TestSaveMesheryPattern_PartialSavePreservesCreatedAt(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 	id, _ := seedImportedPattern(t, db)

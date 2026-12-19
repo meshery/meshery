@@ -327,14 +327,6 @@ func (mpp *MesheryPatternPersister) DeleteMesheryPatterns(patterns MesheryPatter
 // its file carries (0.0.1 when it carries none); a save with an ID (an update,
 // or a clone/seed that minted its own ID) bumps the patch of the file's version.
 func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
-	if err := validatePatternFileRoot(pattern.PatternFile); err != nil {
-		return nil, err
-	}
-	pf, err := patterns.GetPatternFormat(pattern.PatternFile)
-	if err != nil {
-		return nil, err
-	}
-
 	isNew := pattern.ID == nil
 	if isNew {
 		id, err := uuid.NewV4()
@@ -356,27 +348,38 @@ func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) 
 		exists = count > 0
 	}
 
-	// A save stores the file with the version it assigned, so a design created
-	// or imported without one reports 0.0.1 instead of no version at all.
-	if err := setSavedVersion(pf, isNew); err != nil {
-		return marshalSaveError(err), err
+	if !pattern.PatternFileOmitted || !exists {
+		if err := validatePatternFileRoot(pattern.PatternFile); err != nil {
+			return nil, err
+		}
+		pf, err := patterns.GetPatternFormat(pattern.PatternFile)
+		if err != nil {
+			return nil, err
+		}
+
+		// A save stores the file with the version it assigned, so a design created
+		// or imported without one reports 0.0.1 instead of no version at all.
+		if err := setSavedVersion(pf, isNew); err != nil {
+			return marshalSaveError(err), err
+		}
+		var newID *core.Uuid
+		if !exists && pattern.Visibility != Published {
+			newID = pattern.ID
+		}
+		submittedFile := pattern.PatternFile
+		stored, err := savedPatternFile(submittedFile, pf.Version, newID)
+		if err != nil {
+			return nil, err
+		}
+		pattern.PatternFile = stored
 	}
-	var newID *core.Uuid
-	if !exists && pattern.Visibility != Published {
-		newID = pattern.ID
-	}
-	submittedFile := pattern.PatternFile
-	stored, err := savedPatternFile(submittedFile, pf.Version, newID)
-	if err != nil {
-		return nil, err
-	}
-	pattern.PatternFile = stored
 
 	// Stamp before marshalling so the save/clone response carries the same
 	// owner contract as the GET paths. UserID/User are gorm:"-", so this is
 	// response shaping only - nothing extra is persisted.
 	stampLocalProviderOwner(pattern)
 
+	var err error
 	updated := exists
 	if exists {
 		err = mpp.updateSavedColumns(pattern)
