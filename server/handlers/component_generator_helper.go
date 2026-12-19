@@ -253,23 +253,25 @@ func normalizeRegistrant(registrant string) string {
 // safe HTTP client. The git:// and Artifact Hub forms are pinned to their
 // documented hosts so the contract stays explicit if MeshKit starts
 // honoring parts of the URL it currently ignores.
+// Validation errors deliberately omit the raw URL: it may carry
+// credentials, and these errors reach logs, responses, and events.
 func validateModelSourceURL(registrant, rawURL string) error {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return fmt.Errorf("source URL cannot be empty")
 	}
 	if strings.ContainsAny(rawURL, " \t\r\n\\") {
-		return fmt.Errorf("invalid source URL %q", rawURL)
+		return fmt.Errorf("invalid source URL")
 	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("invalid source URL %q: %w", rawURL, err)
+		return fmt.Errorf("invalid source URL: %w", err)
 	}
 	if parsed.User != nil {
-		return fmt.Errorf("invalid source URL %q: userinfo is not permitted", rawURL)
+		return fmt.Errorf("invalid source URL: userinfo is not permitted")
 	}
 	if parsed.Port() != "" {
-		return fmt.Errorf("invalid source URL %q: an explicit port is not permitted", rawURL)
+		return fmt.Errorf("invalid source URL: an explicit port is not permitted")
 	}
 	host := strings.ToLower(parsed.Hostname())
 	scheme := strings.ToLower(parsed.Scheme)
@@ -277,26 +279,26 @@ func validateModelSourceURL(registrant, rawURL string) error {
 	switch normalizeRegistrant(registrant) {
 	case "artifacthub":
 		if scheme != "https" || host != "artifacthub.io" {
-			return fmt.Errorf("invalid Artifact Hub source URL %q: must be an https://artifacthub.io URL", rawURL)
+			return fmt.Errorf("invalid Artifact Hub source URL: must be an https://artifacthub.io URL")
 		}
 		return nil
 	case "github":
 		switch scheme {
 		case "git":
 			if host != "github.com" {
-				return fmt.Errorf("invalid GitHub source URL %q: git:// URLs must use github.com", rawURL)
+				return fmt.Errorf("invalid GitHub source URL: git:// URLs must use github.com")
 			}
 			if parsed.RawQuery != "" || parsed.Fragment != "" {
-				return fmt.Errorf("invalid GitHub source URL %q: query and fragment are not permitted", rawURL)
+				return fmt.Errorf("invalid GitHub source URL: query and fragment are not permitted")
 			}
 			// git://github.com/<owner>/<repo>/<branch>/<path...>
 			segments := strings.Split(strings.TrimSuffix(strings.TrimPrefix(parsed.Path, "/"), "/"), "/")
 			if len(segments) < 4 {
-				return fmt.Errorf("invalid GitHub source URL %q: must specify owner, repository, branch, and path", rawURL)
+				return fmt.Errorf("invalid GitHub source URL: must specify owner, repository, branch, and path")
 			}
 			for _, segment := range segments {
 				if !utils.IsSafePathComponent(segment) {
-					return fmt.Errorf("invalid GitHub source URL %q: path segments must be single path components", rawURL)
+					return fmt.Errorf("invalid GitHub source URL: path segments must be single path components")
 				}
 			}
 			return nil
@@ -305,11 +307,11 @@ func validateModelSourceURL(registrant, rawURL string) error {
 				return err
 			}
 			if host != "github.com" && host != "raw.githubusercontent.com" {
-				return fmt.Errorf("invalid GitHub source URL %q: direct manifest URLs are limited to github.com and raw.githubusercontent.com; rehost the manifest on GitHub or use a git:// source (URL import registers an already-built model file, it does not generate a model from a manifest)", rawURL)
+				return fmt.Errorf("invalid GitHub source URL: direct manifest URLs are limited to github.com and raw.githubusercontent.com; rehost the manifest on GitHub or use a git:// source (URL import registers an already-built model file, it does not generate a model from a manifest)")
 			}
 			return nil
 		default:
-			return fmt.Errorf("invalid GitHub source URL %q: unsupported scheme %q", rawURL, parsed.Scheme)
+			return fmt.Errorf("invalid GitHub source URL: unsupported scheme %q", parsed.Scheme)
 		}
 	default:
 		return fmt.Errorf("unsupported registrant %q: must be github or artifacthub", registrant)

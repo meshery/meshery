@@ -42,7 +42,7 @@ A URL must point at the file itself, not at a web page that shows it.
 3. Choose how to provide the model:
     - **File Import**: pick a model file from your computer.
     - **URL Import**: enter a direct URL to a model file. URL import rejects private and internal addresses.
-    - **CSV Import**: step through uploading the model, component, and relationship CSV files. Each step offers a template to download.
+    - **CSV Import**: step through uploading the model, component, and relationship CSV files. Each step offers a template to download. Model rows are validated before generation: if a published row has an invalid model name or a disallowed source URL, the whole import is rejected, so correct that row or submit the eligible rows separately.
 4. Click **Import**. The model appears in the **Models** list.
 
 <a href="./images/ImportModel.gif"><img alt="Import-Model" style="width:100%;max-width:600px;height:auto;" src="./images/ImportModel.gif" /></a>

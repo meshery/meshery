@@ -87,6 +87,7 @@ func TestValidateModelSourceURL(t *testing.T) {
 		{"artifact hub other host", "artifacthub", "https://example.com/packages/search?ts_query_web=x", true},
 		{"artifact hub http", "artifacthub", "http://artifacthub.io/packages/search?ts_query_web=x", true},
 		{"userinfo", "github", "https://user@raw.githubusercontent.com/owner/repo/main/x.yaml", true},
+		{"userinfo with password", "github", "https://user:hunter2@raw.githubusercontent.com/owner/repo/main/x.yaml", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,6 +97,9 @@ func TestValidateModelSourceURL(t *testing.T) {
 			}
 			if !tt.wantErr && err != nil {
 				t.Errorf("validateModelSourceURL(%q, %q) = %v, want nil", tt.registrant, tt.url, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("validation error leaks credentials: %v", err)
 			}
 		})
 	}
