@@ -4,32 +4,8 @@
 commands:
   # Scoped to changed root-module Go packages (server/ excluding server/tools/, server/policies/wasm/, and generated code, plus mesheryctl/).
   # UI-only and docs-only changes pass lint locally without running npm/eslint; remote CI owns full UI lint.
-  lint: |
-    set -e
-    BASE=$(git merge-base upstream/master HEAD 2>/dev/null || git merge-base origin/master HEAD 2>/dev/null || git rev-parse HEAD~1)
-    CHANGED=$(git diff --name-only --no-renames --diff-filter=ACMRD "$BASE..HEAD" -- server/ mesheryctl/ | grep '\.go$' | grep -Ev '^(server/tools/|server/policies/wasm/|server/internal/graphql/generated/)|(\.pb|\.generated)\.go$' || true)
-    if [ -n "$CHANGED" ]; then
-      EXISTING=$(for f in $CHANGED; do [ -f "$f" ] && echo "$f"; done || true)
-      if [ -n "$EXISTING" ]; then
-        UNFORMATTED=$(gofmt -l $EXISTING)
-        if [ -n "$UNFORMATTED" ]; then
-          echo "$UNFORMATTED"
-          exit 1
-        fi
-      fi
-      PKGS=$(for d in $(echo "$CHANGED" | xargs -n1 dirname | sort -u); do ls "$d"/*.go >/dev/null 2>&1 && echo "./$d"; done || true)
-      if [ -n "$PKGS" ]; then
-        golangci-lint run --config=.github/.golangci.yml $PKGS
-        go run ./server/internal/lint/orderby/cmd/orderbylint $PKGS
-      fi
-    fi
-  format: |
-    set -e
-    BASE=$(git merge-base upstream/master HEAD 2>/dev/null || git merge-base origin/master HEAD 2>/dev/null || git rev-parse HEAD~1)
-    CHANGED=$({ git diff --name-only --diff-filter=ACMR "$BASE" -- server/ mesheryctl/; git ls-files --others --exclude-standard -- server/ mesheryctl/; } | sort -u | grep '\.go$' | grep -Ev '^(server/tools/|server/policies/wasm/|server/internal/graphql/generated/)|(\.pb|\.generated)\.go$' || true)
-    if [ -n "$CHANGED" ]; then
-      gofmt -w $CHANGED
-    fi
+  lint: go run ./server/internal/lint/nomistakes lint
+  format: go run ./server/internal/lint/nomistakes format
 
 ignore_patterns:
   - "models/**"

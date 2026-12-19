@@ -172,16 +172,16 @@ func ErrConvertConcurrentRequest() error {
 	return errors.New(ErrConvertConcurrentRequestCode, errors.Alert,
 		[]string{"Failed to convert concurrent-request"},
 		[]string{"Invalid concurrent-request value provided"},
-		[]string{"The concurrent-request flag value is not a valid integer"},
-		[]string{"Provide a valid integer value for concurrent-request", formatErrorWithReference()})
+		[]string{"The concurrent-request flag value is not an integer of 0 or more"},
+		[]string{"Provide an integer of 0 or more for concurrent-request", formatErrorWithReference()})
 }
 
 func ErrConvertQPS() error {
 	return errors.New(ErrConvertQPSCode, errors.Alert,
 		[]string{"Failed to convert qps"},
 		[]string{"Invalid qps value provided"},
-		[]string{"The qps flag value is not a valid integer"},
-		[]string{"Provide a valid integer value for qps", formatErrorWithReference()})
+		[]string{"The qps flag value is not an integer of 0 or more"},
+		[]string{"Provide an integer of 0 or more for qps", formatErrorWithReference()})
 }
 
 func ErrPerfProfileServer(err error) error {
