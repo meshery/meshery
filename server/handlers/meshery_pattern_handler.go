@@ -518,6 +518,9 @@ func (h *Handler) VerifyAndConvertToDesign(
 			meshkitPatternHelpers.AssignVersion(&design)
 		}
 		if sourceType == core.HelmChart && mesheryPattern.ID != nil {
+			// The converter leaves the document ID unset; use the record's UUID.
+			design.ID = *mesheryPattern.ID
+
 			// A read-only snapshot should give the same resource the same ID
 			// on the next read. Keep duplicate declarations distinct.
 			seen := make(map[string]int, len(design.Components))
