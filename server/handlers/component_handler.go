@@ -941,7 +941,7 @@ func processComponentDefinitions(entities []entity.Entity) []component.Component
 }
 
 // setRegistryLogger opens meshkit's registry log files. It is a variable so
-// tests can make it fail without touching the real home directory. It is
+// tests can replace it without touching the real home directory. It is
 // package-level state: a test that replaces it must not call t.Parallel and
 // must restore the original with t.Cleanup.
 var setRegistryLogger = meshkitRegistryUtils.SetLogger
@@ -1055,15 +1055,15 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 
 		relationshipCSVData, err := fetchBase64DataFromDataURL(importRequest.ImportBody.RelationshipCSV)
 		if err != nil {
-			h.handleError(rw, err, "Error fetching or decoding Model CSV")
-			h.sendErrorEvent(userID, provider, "Error fetching or decoding Model CSV", err, token)
+			h.handleError(rw, err, "Error fetching or decoding Relationship CSV")
+			h.sendErrorEvent(userID, provider, "Error fetching or decoding Relationship CSV", err, token)
 			return
 		}
 		relationshipCsvFile, err := os.CreateTemp("", "relationship-*.csv")
 		if err != nil {
-			err = ErrCreateFile(err, "Error creating temp file for Model CSV")
-			h.handleError(rw, err, "Error creating temp file for Model CSV")
-			h.sendErrorEvent(userID, provider, "Error creating temp file for Model CSV", err, token)
+			err = ErrCreateFile(err, "Error creating temp file for Relationship CSV")
+			h.handleError(rw, err, "Error creating temp file for Relationship CSV")
+			h.sendErrorEvent(userID, provider, "Error creating temp file for Relationship CSV", err, token)
 			return
 		}
 		defer func() {
@@ -1074,9 +1074,9 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 
 		_, err = relationshipCsvFile.Write(relationshipCSVData)
 		if err != nil {
-			err = ErrWritingIntoFile(err, "Error writing Model CSV to temp file")
-			h.handleError(rw, err, "Error writing Model CSV to temp file")
-			h.sendErrorEvent(userID, provider, "Error writing Model CSV to temp file", err, token)
+			err = ErrWritingIntoFile(err, "Error writing Relationship CSV to temp file")
+			h.handleError(rw, err, "Error writing Relationship CSV to temp file")
+			h.sendErrorEvent(userID, provider, "Error writing Relationship CSV to temp file", err, token)
 			return
 		}
 
@@ -1167,16 +1167,16 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		}
 		modelDirPath, compDirPath, err := utils.CreateVersionedDirectoryForModelAndComp(version, model.Model)
 		if err != nil {
-			h.handleError(rw, err, "Error decoding JSON into ModelCSV")
-			h.sendErrorEvent(userID, provider, "Error decoding JSON into ModelCSV", err, token)
+			h.handleError(rw, err, "Error creating model and component directories")
+			h.sendErrorEvent(userID, provider, "Error creating model and component directories", err, token)
 			return
 		}
 		filePath := filepath.Join(modelDirPath, model.Model+".json")
 		modelDef := model.CreateModelDefinition(version, utils.DefVersion)
 		err = modelDef.WriteModelDefinition(filePath, "json")
 		if err != nil {
-			h.handleError(rw, err, "Error decoding JSON into ModelCSV")
-			h.sendErrorEvent(userID, provider, "Error decoding JSON into ModelCSV", err, token)
+			h.handleError(rw, err, "Error writing model definition")
+			h.sendErrorEvent(userID, provider, "Error writing model definition", err, token)
 			return
 		}
 
