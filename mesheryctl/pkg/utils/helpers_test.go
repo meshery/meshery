@@ -20,6 +20,10 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"gopkg.in/yaml.v2"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/engine"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -1377,6 +1381,153 @@ func TestSetOverrideValues(t *testing.T) {
 		if !eq {
 			t.Errorf("SetOverrideValues %s got = %v want = %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+// renderMesheryChart renders the repository's Meshery chart with the given
+// values and returns the rendered manifests.
+func renderMesheryChart(t *testing.T, values map[string]any) (map[string]string, error) {
+	t.Helper()
+
+	meshery, err := loader.Load(filepath.Join("..", "..", "..", "install", "kubernetes", "helm", "meshery"))
+	if err != nil {
+		t.Fatalf("loading the Meshery chart: %v", err)
+	}
+	renderValues, err := chartutil.ToRenderValues(meshery, values, chartutil.ReleaseOptions{Name: "meshery", Namespace: "meshery", IsInstall: true}, nil)
+	if err != nil {
+		t.Fatalf("preparing the chart values: %v", err)
+	}
+	return engine.Render(meshery, renderValues)
+}
+
+// renderServerEnv renders the repository's Meshery chart with the given values
+// and returns the environment variables of the Meshery Server container.
+func renderServerEnv(t *testing.T, values map[string]any) map[string]any {
+	t.Helper()
+
+	manifests, err := renderMesheryChart(t, values)
+	if err != nil {
+		t.Fatalf("rendering the Meshery chart: %v", err)
+	}
+
+	var deployment struct {
+		Spec struct {
+			Template struct {
+				Spec struct {
+					Containers []struct {
+						Env []struct {
+							Name  string `yaml:"name"`
+							Value any    `yaml:"value"`
+						} `yaml:"env"`
+					} `yaml:"containers"`
+				} `yaml:"spec"`
+			} `yaml:"template"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal([]byte(manifests["meshery/templates/deployment.yaml"]), &deployment); err != nil {
+		t.Fatalf("parsing the rendered Deployment: %v", err)
+	}
+	if got := len(deployment.Spec.Template.Spec.Containers); got != 1 {
+		t.Fatalf("expected one container in the rendered Deployment, got %d", got)
+	}
+
+	env := map[string]any{}
+	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	return env
+}
+
+// assertServerEnv checks rendered environment variables. The wanted values are
+// strings, or nil for a null: Kubernetes refuses a bare boolean or number.
+func assertServerEnv(t *testing.T, env, want map[string]any) {
+	t.Helper()
+	for name, value := range want {
+		got, ok := env[name]
+		if !ok {
+			t.Errorf("env %s is missing, want %#v", name, value)
+		} else if got != value {
+			t.Errorf("env %s = %#v, want %#v", name, got, value)
+		}
+	}
+}
+
+// TestSetOverrideValuesRenderedByChart renders the chart with the values
+// `mesheryctl system start` passes to it. The quote marks SetOverrideValues puts
+// around booleans and numbers must not reach Meshery Server.
+func TestSetOverrideValuesRenderedByChart(t *testing.T) {
+	env := renderServerEnv(t, SetOverrideValues(&config.Context{
+		Operator: "disabled",
+		EnvVars: map[string]any{
+			"playground": true,
+			"debug":      "0",
+			"port":       8080,
+			"ratio":      "-1.5E3",
+			"event":      "mesheryLocal",
+			"note":       `say "hi"`,
+		},
+	}, "latest", "", ""))
+
+	assertServerEnv(t, env, map[string]any{
+		"DISABLE_OPERATOR": "true",
+		"PLAYGROUND":       "true",
+		"DEBUG":            "0",
+		"PORT":             "8080",
+		"RATIO":            "-1.5E3",
+		"EVENT":            "mesheryLocal",
+		"NOTE":             `say "hi"`,
+	})
+}
+
+// TestPlainEnvValuesRenderedByChart renders the chart with env values as a Helm
+// user writes them, without mesheryctl. They must arrive unchanged.
+func TestPlainEnvValuesRenderedByChart(t *testing.T) {
+	env := renderServerEnv(t, map[string]any{"env": map[string]any{
+		"BOOLEAN":        true,
+		"NUMBER":         9081,
+		"BOOLEAN_TEXT":   "false",
+		"NUMBER_TEXT":    "0",
+		"EMPTY":          "",
+		"UNSET":          nil,
+		"JSON":           `{"name":"meshery"}`,
+		"QUOTED_END":     `say "hi"`,
+		"QUOTED_TEXT":    `"bar"`,
+		"QUOTED_VERSION": `"1.2.3"`,
+		"QUOTED_EMPTY":   `""`,
+		"QUOTED_BOOLEAN": `"true"`,
+	}})
+
+	assertServerEnv(t, env, map[string]any{
+		"BOOLEAN":        "true",
+		"NUMBER":         "9081",
+		"BOOLEAN_TEXT":   "false",
+		"NUMBER_TEXT":    "0",
+		"EMPTY":          "",
+		"UNSET":          nil,
+		"JSON":           `{"name":"meshery"}`,
+		"QUOTED_END":     `say "hi"`,
+		"QUOTED_TEXT":    `"bar"`,
+		"QUOTED_VERSION": `"1.2.3"`,
+		"QUOTED_EMPTY":   `""`,
+		// The one exception: the chart can't tell this from a value mesheryctl wrapped.
+		"QUOTED_BOOLEAN": "true",
+	})
+}
+
+// TestPortCheckReadsEnvPortAsTheContainerGetsIt renders the chart with env.PORT
+// in quote marks. The port check drops only the one pair the env list drops, so
+// it passes only when Meshery Server reads the port that was checked.
+func TestPortCheckReadsEnvPortAsTheContainerGetsIt(t *testing.T) {
+	withPort := func(port string) map[string]any {
+		return map[string]any{"env": map[string]any{"PORT": port}}
+	}
+
+	// mesheryctl's one pair of quote marks: accepted, and the container gets the number.
+	assertServerEnv(t, renderServerEnv(t, withPort(`"8080"`)), map[string]any{"PORT": "8080"})
+
+	// Two pairs: the container would still get quote marks, and viper.GetInt reads 0.
+	if _, err := renderMesheryChart(t, withPort(`""8080""`)); err == nil || !strings.Contains(err.Error(), "env.PORT and service.target_port") {
+		t.Fatalf("rendering with env.PORT %q: err = %v, want the port check to refuse it", `""8080""`, err)
 	}
 }
 
