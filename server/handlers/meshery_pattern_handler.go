@@ -2460,7 +2460,9 @@ func mapModelRelatedData(reg *meshmodel.RegistryManager, patternFile *design.Pat
 			comp.Model.Metadata.SvgComplete = nil
 		}
 		comp.Capabilities = wc.Capabilities
-		if comp.Capabilities == nil {
+		// The template's capabilities describe Kubernetes components only; another model's
+		// component without capabilities must not inherit them.
+		if comp.Capabilities == nil && wc.Model.Name == models.K8sMeshModelMetadata.ModelName {
 			comp.Capabilities = models.K8sMeshModelMetadata.Capabilities
 		}
 		comp.Metadata.Genealogy = wc.Metadata.Genealogy
