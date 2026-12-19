@@ -117,6 +117,14 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	if c.baseURL == "" {
 		return nil, fmt.Errorf("grafana: empty base URL")
 	}
+	if c.requestSlots != nil {
+		select {
+		case c.requestSlots <- struct{}{}:
+			defer func() { <-c.requestSlots }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	u := c.baseURL + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -130,14 +138,6 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 		req.Header.Set("Authorization", c.authHeader)
 	}
 
-	if c.requestSlots != nil {
-		select {
-		case c.requestSlots <- struct{}{}:
-			defer func() { <-c.requestSlots }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("grafana: request to %s failed: %w", path, err)
@@ -260,6 +260,9 @@ func (c *Client) QueryRange(ctx context.Context, dsRef string, params url.Values
 // upstream error, oversized response, or transport/context error), that real
 // error is returned instead of being masked as DatasourceNotFoundError.
 func (c *Client) retryResolvedQueryRange(ctx context.Context, dsRef string, params url.Values, sources []Datasource, listErr error) ([]byte, error) {
+	if ctxErr := ctx.Err(); c.requestSlots != nil && ctxErr != nil && (errors.Is(listErr, ctxErr) || errors.Is(listErr, context.Cause(ctx))) {
+		return nil, ctxErr
+	}
 	if errors.Is(listErr, ErrResponseTooLarge) {
 		return nil, listErr
 	}

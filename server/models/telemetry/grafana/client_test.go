@@ -636,6 +636,45 @@ func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
 	}
 }
 
+func TestQueryRangeCanceledDuringDiscovery(t *testing.T) {
+	for _, mode := range []string{"batch", "single"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/datasources" {
+					cancel()
+					<-r.Context().Done()
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer srv.Close()
+
+			c := New(srv.URL, "", nil)
+			if mode == "single" {
+				_, err := c.QueryRange(ctx, "missing", nil)
+				var missing *DatasourceNotFoundError
+				if !errors.As(err, &missing) || missing.Ref != "missing" {
+					t.Fatalf("single query error = %v, want missing datasource", err)
+				}
+				return
+			}
+
+			queries := []BatchQuery{{ID: "A", DS: "first"}, {ID: "B", DS: "second"}}
+			results := c.QueryRangeBatch(ctx, "1", "2", "1", queries)
+			if len(results) != len(queries) {
+				t.Fatalf("got %d results for %d queries", len(results), len(queries))
+			}
+			for i, result := range results {
+				if result.ID != queries[i].ID || result.Body != nil || !errors.Is(result.Err, context.Canceled) {
+					t.Errorf("result %d = %+v, want cancellation for %s", i, result, queries[i].ID)
+				}
+			}
+		})
+	}
+}
+
 func TestQueryRangeBatchEmpty(t *testing.T) {
 	c := New("http://example.invalid", "", nil)
 	if got := c.QueryRangeBatch(context.Background(), "1", "2", "15", nil); len(got) != 0 {
