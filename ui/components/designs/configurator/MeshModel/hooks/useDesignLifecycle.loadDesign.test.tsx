@@ -22,13 +22,19 @@ const DEFAULT_DESIGN = {
 };
 
 function loadWith(patternFile: unknown) {
-  fetchDesign.mockReturnValue({ unwrap: () => Promise.resolve({ patternFile }) });
   const { result } = renderHook(() => useDesignLifecycle());
   return {
     result,
     run: async () => {
+      fetchDesign.mockReturnValue({ unwrap: () => Promise.resolve({ patternFile }) });
       await act(async () => {
         await result.current.loadDesign('design-1');
+      });
+    },
+    load: async (id: string, file: unknown) => {
+      fetchDesign.mockReturnValue({ unwrap: () => Promise.resolve({ patternFile: file }) });
+      await act(async () => {
+        await result.current.loadDesign(id);
       });
     },
   };
@@ -48,6 +54,20 @@ describe('useDesignLifecycle loadDesign', () => {
     const { result, run } = loadWith('name: My design\ncomponents: []');
     await run();
 
+    expect(result.current.designJson.name).toBe('My design');
+    expect(result.current.designId).toBe('design-1');
+  });
+
+  it('keeps the previous design and its id when a later load is rejected', async () => {
+    // Update and Delete act on designId while the page shows designJson, so a
+    // rejected load must not move one without the other.
+    const { result, load } = loadWith('name: My design\ncomponents: []');
+    await load('design-1', 'name: My design\ncomponents: []');
+    expect(result.current.designId).toBe('design-1');
+
+    await load('design-2', '~');
+
+    expect(result.current.designId).toBe('design-1');
     expect(result.current.designJson.name).toBe('My design');
   });
 });

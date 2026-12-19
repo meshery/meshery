@@ -185,12 +185,25 @@ export default function useDesignLifecycle() {
   const loadDesign = async (design_id) => {
     try {
       const data = await fetchDesign({ design_id }).unwrap();
-      setDesignId(design_id);
       // A design is a mapping, and an empty or null pattern file parses to
       // undefined. The page reads designJson.name, so anything else keeps the
       // default design rather than replacing it with nothing (#25359).
       const loadedDesign = jsYaml.load(data.patternFile);
-      if (isPlainObject(loadedDesign)) setDesignJson(loadedDesign);
+      if (!isPlainObject(loadedDesign)) {
+        // The document on screen and the id Update and Delete act on have to
+        // move together. Committing the id of a design that did not load would
+        // submit the design still on screen under that id, and delete it by
+        // that id, so a rejected load leaves both where they were.
+        notify({
+          message: `failed to load design file`,
+          event_type: EVENT_TYPES.ERROR,
+          details:
+            'The pattern file is empty or is not a design mapping, so the design on screen is unchanged.',
+        });
+        return;
+      }
+      setDesignId(design_id);
+      setDesignJson(loadedDesign);
     } catch (err) {
       notify({
         message: `failed to load design file`,
