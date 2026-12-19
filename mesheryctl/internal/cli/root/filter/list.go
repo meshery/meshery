@@ -83,7 +83,6 @@ mesheryctl filter list 'Test Filter'
 			if meshkiterrors.GetCode(err) == utils.ErrUnauthenticatedCode {
 				return err
 			}
-			utils.Log.Error(err)
 			return ErrFetchFilter(err)
 		}
 
