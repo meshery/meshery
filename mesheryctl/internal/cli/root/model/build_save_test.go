@@ -77,12 +77,26 @@ func TestModelBuildSaveArchive(t *testing.T) {
 		return errSave
 	}
 
+	// blockRename writes the archive and then puts a non-empty directory in the archive's
+	// place, so the save succeeds and the temporary file exists but the rename onto
+	// demo.tar fails
+	tempFileWritten := false
+	blockRename := func(_ gcrv1.Image, path, _ string) error {
+		if err := os.WriteFile(path, []byte("complete archive"), 0o644); err != nil {
+			return err
+		}
+		tempFileWritten = true
+		return os.MkdirAll(filepath.Join(filepath.Dir(path), saveTestArchiveName, "keep"), 0o755)
+	}
+
 	tests := []struct {
 		Name string
 		// Existing is what the working directory holds before the build: "file" for an
-		// archive from an earlier build, "directory" for a directory in the archive's place,
-		// or empty for nothing
+		// archive from an earlier build, or empty for nothing
 		Existing string
+		// RenameFails marks the case where the rename onto the archive fails; its error text
+		// depends on the platform, so only the error code is compared
+		RenameFails bool
 		// Save replaces the archive save; nil uses meshkitOci.SaveOCIArtifact
 		Save func(gcrv1.Image, string, string) error
 		// ExpectedError is the expected error; nil if the build must succeed
@@ -105,7 +119,8 @@ func TestModelBuildSaveArchive(t *testing.T) {
 		},
 		{
 			Name:          "given rename that fails when model build then no temporary file is left",
-			Existing:      "directory",
+			Save:          blockRename,
+			RenameFails:   true,
 			ExpectedError: ErrModelBuild(errors.New("rename fails")),
 			ExpectedFiles: []string{saveTestArchiveName},
 		},
@@ -127,9 +142,6 @@ func TestModelBuildSaveArchive(t *testing.T) {
 			switch tc.Existing {
 			case "file":
 				require.NoError(t, os.WriteFile(archivePath, []byte(saveTestExistingArchive), 0o644))
-			case "directory":
-				// a non-empty directory in the archive's place makes the rename fail
-				require.NoError(t, os.MkdirAll(filepath.Join(archivePath, "keep"), 0o755))
 			}
 
 			if tc.Save != nil {
@@ -143,8 +155,8 @@ func TestModelBuildSaveArchive(t *testing.T) {
 
 			if tc.ExpectedError != nil {
 				require.Error(t, err)
-				if tc.Existing == "directory" {
-					// the rename error text depends on the platform
+				if tc.RenameFails {
+					require.True(t, tempFileWritten, "the temporary file must be written before the rename")
 					require.Equal(t, ErrModelBuildCode, meshkiterrors.GetCode(err))
 					require.DirExists(t, filepath.Join(archivePath, "keep"))
 				} else {
