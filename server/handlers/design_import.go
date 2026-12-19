@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -148,8 +149,12 @@ func getFileNameFromResponse(resp *http.Response, fileURL string) string {
 	// ParseMediaType returns the filename parameter on its own, decoding
 	// filename* into it when present.
 	if contentDisp := resp.Header.Get("Content-Disposition"); contentDisp != "" {
-		if _, params, err := mime.ParseMediaType(contentDisp); err == nil && params["filename"] != "" {
-			return params["filename"]
+		if _, params, err := mime.ParseMediaType(contentDisp); err == nil {
+			// Keep the last path element: the name becomes a temporary
+			// directory name when the file is an archive.
+			if name := path.Base(strings.ReplaceAll(params["filename"], `\`, "/")); params["filename"] != "" && name != "." && name != "/" {
+				return name
+			}
 		}
 	}
 
