@@ -9,7 +9,7 @@
     "start": "NODE_ENV=production node server.js",
     "lint": "eslint . --cache",
     "lint:fix": "eslint . --cache --fix",
-    "clean": "rm -rf .next,out"
+    "clean": "node -e \"const fs = require('fs'); for (const d of ['.next', 'out']) fs.rmSync(d, { recursive: true, force: true });\""
   },
   "keywords": [],
   "author": "Meshery Authors",
