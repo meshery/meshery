@@ -133,9 +133,10 @@ test('fails when the total grows too much, whatever the chunks are called', (t) 
   const outDir = writeBuild(fixture, 'pr', { 'a-2222.js': 600, 'b-2222.js': 472 });
   const report = path.join(fixture, 'report.json');
 
+  const budget = writeBudget(fixture);
   const run = runAudit(
     ...['--out-dir', outDir, '--baseline', baseline],
-    ...['--budget', writeBudget(fixture), '--report', report],
+    ...['--budget', budget, '--report', report],
   );
 
   assert.equal(run.status, 1, run.stderr);
@@ -145,7 +146,7 @@ test('fails when the total grows too much, whatever the chunks are called', (t) 
   );
 
   // The report of a failed audit must still be there for CI to publish.
-  const rendered = runAudit('--render', report);
+  const rendered = runAudit('--render', report, '--budget', budget);
   assert.equal(rendered.status, 0, rendered.stderr);
   assert.match(rendered.stdout, /Status: \*\*FAIL\*\*/);
   assert.match(
@@ -153,6 +154,7 @@ test('fails when the total grows too much, whatever the chunks are called', (t) 
     /\| Total JavaScript \(raw\) \| 1\.00 kB \| 1\.07 kB \| \+0\.07 kB \|/,
   );
   assert.match(rendered.stdout, /\| Total growth \| 7\.20% \| 5% \| FAIL \|/);
+  assert.doesNotMatch(rendered.stdout, /different limits/);
 });
 
 test('allows values exactly at each limit and rejects one byte more', () => {
@@ -246,16 +248,14 @@ test('treats a report as untrusted input when rendering it', () => {
   report.current.largest.name = 'a.js`\n\n@everyone [x](https://example.com) <img src=x>|';
   report.status = 'pass';
 
-  const markdown = renderMarkdown(parseReport(report, 'report'));
+  const render = () => renderMarkdown({ ...parseReport(report, 'report'), budget: BUDGET });
+  const markdown = render();
   assert.match(markdown, /Status: \*\*FAIL\*\*/);
   assert.doesNotMatch(markdown, /@everyone|\[x\]|<img/);
 
   // A bare host name would be autolinked outside a code span.
   report.current.largest.name = 'www.example.com/login';
-  assert.match(
-    renderMarkdown(parseReport(report, 'report')),
-    /Chunk `www\.example\.com\/login` is/,
-  );
+  assert.match(render(), /Chunk `www\.example\.com\/login` is/);
 
   for (const totalBytes of ['1500', 0, -5, '| injected |']) {
     const invalid = { ...report, current: { ...report.current, totalBytes } };
@@ -263,4 +263,31 @@ test('treats a report as untrusted input when rendering it', () => {
   }
   assert.throws(() => parseReport({}, 'report'), /not a valid bundle measurement/);
   assert.throws(() => parseReport(null, 'report'), /not a valid bundle measurement/);
+});
+
+test('renders the status from the given budget, not the one in the report', (t) => {
+  const fixture = createFixture(t);
+  const report = path.join(fixture, 'report.json');
+  const inflated = { ...BUDGET, maxChunkBytes: 999999 };
+  fs.writeFileSync(
+    report,
+    JSON.stringify({ current: bundle(1500, 1200), base: null, budget: inflated }),
+  );
+
+  const run = runAudit('--render', report, '--budget', writeBudget(fixture));
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /Status: \*\*FAIL\*\*/);
+  assert.match(run.stdout, /measured with different limits/);
+  assert.match(run.stdout, /- `maxChunkBytes`: 1000 → 999999/);
+  assert.doesNotMatch(run.stdout, /`maxTotalBytes`/);
+});
+
+test('rejects a report whose sizes contradict each other', () => {
+  const parse = (current) => parseReport({ current, base: null, budget: BUDGET }, 'report');
+
+  assert.throws(() => parse(bundle(1000, 1001)), /sizes contradict each other/);
+  // Two chunks of at most 400 bytes cannot add up to 1,000.
+  assert.throws(() => parse(bundle(1000, 400)), /sizes contradict each other/);
+  assert.equal(parse(bundle(1000, 500)).current.totalBytes, 1000);
 });

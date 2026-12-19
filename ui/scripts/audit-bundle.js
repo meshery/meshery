@@ -19,7 +19,8 @@
  *   node scripts/audit-bundle.js --out-dir <dir>       # check a different build output
  *   node scripts/audit-bundle.js --budget <file>       # use a different budget file
  *   node scripts/audit-bundle.js --report <file>       # also write the measurements as JSON
- *   node scripts/audit-bundle.js --render <file>       # print a --report file as Markdown and exit
+ *   node scripts/audit-bundle.js --render <file>       # print a --report file as Markdown, checked
+ *                                                      # against --budget, and exit
  *
  * Exit code: 0 within budget, 1 over budget, 2 when the audit could not run.
  *
@@ -227,7 +228,9 @@ function renderText({ current, base, budget }, result) {
   return lines.join('\n') + '\n';
 }
 
-function renderMarkdown({ current, base, budget }) {
+// `budget` decides the status. `reportedBudget` is the one the audit used; when
+// they differ, the report says so instead of trusting it.
+function renderMarkdown({ current, base, budget, reportedBudget }) {
   const result = evaluate({ current, base, budget });
   const row = (label, pick, format) => {
     const change = base ? pick(current) - pick(base) : 0;
@@ -258,12 +261,24 @@ function renderMarkdown({ current, base, budget }) {
   if (result.failures.length > 0) {
     lines.push('', ...result.failures.map((message) => `- ${message}`));
   }
+
+  const changedLimits = Object.keys(budget).filter((key) => budget[key] !== reportedBudget[key]);
+  if (changedLimits.length > 0) {
+    lines.push(
+      '',
+      '**This pull request was measured with different limits.** The status above uses the base ' +
+        "limits; the check itself used the pull request's:",
+      '',
+      ...changedLimits.map((key) => `- \`${key}\`: ${budget[key]} → ${reportedBudget[key]}`),
+    );
+  }
   return lines.join('\n') + '\n';
 }
 
 // CI renders a pull request's report with write access to comments, so a report
 // is untrusted input: accept only the expected numbers, strip everything but
-// file-name characters from the chunk name, and drop all other fields.
+// file-name characters from the chunk name, and drop all other fields. Its budget
+// is returned only to be compared with a trusted one.
 function parseReport(report, source) {
   function parseBundle(bundle, label) {
     const sizes = [
@@ -276,6 +291,9 @@ function parseReport(report, source) {
       throw new Error(`${source}: "${label}" is not a valid bundle measurement.`);
     }
     const [rawBytes, gzipBytes, totalBytes, chunkCount] = sizes;
+    if (rawBytes > totalBytes || totalBytes > rawBytes * chunkCount) {
+      throw new Error(`${source}: the "${label}" sizes contradict each other.`);
+    }
     const name = bundle.largest.name.replace(/[^\w.~/-]/g, '_').slice(0, 200);
     return { largest: { name, rawBytes, gzipBytes }, totalBytes, chunkCount };
   }
@@ -283,7 +301,7 @@ function parseReport(report, source) {
   return {
     current: parseBundle(report?.current, 'current'),
     base: report.base === null ? null : parseBundle(report.base, 'base'),
-    budget: validateBudget(report.budget, source),
+    reportedBudget: validateBudget(report.budget, source),
   };
 }
 
@@ -299,14 +317,15 @@ function main(argv) {
     },
   });
 
+  const budget = validateBudget(readJson(options.budget, 'budget file'), options.budget);
   if (options.render !== undefined) {
     const report = parseReport(readJson(options.render, 'bundle report'), options.render);
-    process.stdout.write(renderMarkdown(report));
+    process.stdout.write(renderMarkdown({ ...report, budget }));
     return 0;
   }
 
   const audit = {
-    budget: validateBudget(readJson(options.budget, 'budget file'), options.budget),
+    budget,
     current: measureBundle(options['out-dir']),
     base: options.baseline === undefined ? null : measureBundle(options.baseline),
   };

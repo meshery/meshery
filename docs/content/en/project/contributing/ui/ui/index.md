@@ -127,7 +127,9 @@ For guidance on migrating `@mui/*` imports and color literals to `@sistent/siste
 
 Limits apply to raw sizes. Gzip sizes are reported because they approximate what a browser downloads, but they are not enforced.
 
-`.github/workflows/ui-bundle-size.yml` runs the audit on every pull request that changes `ui/`. It builds the pull request's merge commit and that commit's first parent, which is the `master` commit it was merged onto, so other changes landing on `master` never count as your growth. The result is in the workflow's job summary and in one pull request comment that is updated on each push.
+`.github/workflows/ui-bundle-size.yml` runs the audit on every pull request that changes `ui/`. It builds the pull request's merge commit and that commit's first parent, which is the `master` commit it was merged onto, so other changes landing on `master` never count as your growth. The result is in the workflow's job summary and in one pull request comment that is updated on each push. The comment judges the sizes against the limits on `master` and points out any limit the pull request changes, while the check itself uses the pull request's limits.
+
+The check fails visibly, but it is not a required status check. It runs only when `ui/` changes, so requiring it would block every other pull request.
 
 Run it locally from `ui/`:
 

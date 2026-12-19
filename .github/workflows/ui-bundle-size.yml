@@ -6,6 +6,10 @@ name: UI Bundle Size
 #
 # This job runs pull request code, so its token is read-only.
 # ui-bundle-size-comment.yml posts the result on the pull request.
+#
+# Do not make this a required status check: because of the path filter, pull
+# requests that do not touch ui/ never report it and would stay blocked. Requiring
+# it first needs a job that always runs and reports success for those.
 
 on:
   pull_request:

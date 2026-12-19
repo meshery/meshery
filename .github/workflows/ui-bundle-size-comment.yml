@@ -6,8 +6,9 @@ name: UI Bundle Size Comment
 # Security: this runs on workflow_run, from the default branch, so it can comment
 # on pull requests from forks, whose own runs get a read-only token. It never
 # checks out or runs pull request code. The report artifact is untrusted: the
-# default branch's audit-bundle.js validates it and renders only its numbers, and
-# the pull request is looked up from the triggering run, not read from the report.
+# default branch's audit-bundle.js validates it, renders only its numbers and
+# checks them against the default branch's budget. The pull request is looked up
+# from the triggering run, not read from the report.
 
 on:
   workflow_run:
@@ -29,6 +30,7 @@ jobs:
       github.repository == 'meshery/meshery' &&
       github.event.workflow_run.event == 'pull_request' &&
       (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'timed_out' ||
        github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     steps:
@@ -64,21 +66,21 @@ jobs:
             const { data } = await github.rest.actions.listWorkflowRunArtifacts({
               owner, repo, run_id: run.id, name: 'ui-bundle-report',
             });
-            if (data.artifacts.length === 0) {
-              core.notice(`Run ${run.id} stopped before measuring the bundle; not commenting on #${pr.number}.`);
-              return;
-            }
             core.setOutput('pr-number', pr.number);
+            core.setOutput('measured', data.artifacts.length > 0);
 
-      - name: Check out the audit script from the default branch
-        if: steps.find.outputs.pr-number != ''
+      - name: Check out the audit script and budget from the default branch
+        if: steps.find.outputs.measured == 'true'
         uses: actions/checkout@v6
         with:
-          sparse-checkout: ui/scripts
+          sparse-checkout: |
+            /ui/scripts/
+            /ui/bundle-budget.json
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Download the report
-        if: steps.find.outputs.pr-number != ''
+        if: steps.find.outputs.measured == 'true'
         uses: actions/download-artifact@v6
         with:
           name: ui-bundle-report
@@ -89,16 +91,28 @@ jobs:
       - name: Render the comment
         if: steps.find.outputs.pr-number != ''
         env:
+          MEASURED: ${{ steps.find.outputs.measured }}
           REPORT: ${{ runner.temp }}/ui-bundle-report/bundle-report.json
           COMMENT: ${{ runner.temp }}/comment.md
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
+        # A run that stopped before measuring (for example, a failed build) still
+        # replaces the comment, so it never shows an earlier commit's result.
         run: |
           {
             echo '<!-- meshery-ui-bundle-audit -->'
-            node ui/scripts/audit-bundle.js --render "$REPORT"
+            if [ "$MEASURED" = 'true' ]; then
+              node ui/scripts/audit-bundle.js --render "$REPORT" --budget ui/bundle-budget.json
+            else
+              echo '### UI Bundle Size Audit'
+              echo
+              echo 'Status: **NOT MEASURED**'
+              echo
+              echo 'The latest run stopped before it could measure the bundle, usually because a UI build failed.'
+            fi
             echo
-            echo "Measured at ${HEAD_SHA} ([workflow run](${RUN_URL})). [What to do when this fails](https://docs.meshery.io/project/contributing/ui/ui/#ui-bundle-size-audit)."
+            echo "Commit ${HEAD_SHA}, [workflow run](${RUN_URL}): ${CONCLUSION}. [What to do when this fails](https://docs.meshery.io/project/contributing/ui/ui/#ui-bundle-size-audit)."
           } > "$COMMENT"
 
       - name: Find existing bundle audit comment
