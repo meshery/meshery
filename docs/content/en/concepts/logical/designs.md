@@ -17,7 +17,7 @@ As the deployable unit in Meshery, a Design consists of [Components]({{< ref "co
   
 ### Features of Designs
 
-- Designs can be **cloned**. Cloning a Design creates a new Design that is a copy of the original Design. The new Design is owned by the user who cloned it.
+- Designs can be **cloned**. Cloning a Design creates a new Design that is a copy of the original Design and preserves its custom design-file metadata. JSON custom values are retained while whitespace and key ordering may change; YAML is decoded and re-encoded, which may normalize scalar formatting and discard comments or other presentation-only details. Cloning also preserves top-level custom fields and integer values rather than rounding them as floating-point numbers. Design files submitted for cloning or saving must be JSON or YAML objects; null, scalar, and array roots are rejected. The new Design is owned by the user who cloned it.
 - Designs can be **merged**. Merging a Design combines two Designs into a single Design. 
   <!-- - Designs can be forked. Forking a Design creates a new Design that is a copy of the original Design. The new Design is owned by the user who forked it. -->
 - Designs can be exported as JSON files or OCI images.

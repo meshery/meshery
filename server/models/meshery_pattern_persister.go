@@ -19,6 +19,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"gopkg.in/yaml.v2"
+	yamlv3 "gopkg.in/yaml.v3"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/encoding"
@@ -219,11 +220,14 @@ func (mpp *MesheryPatternPersister) CloneMesheryPattern(patternID string, cloneP
 		return nil, fmt.Errorf("unable to get design: %w", err)
 	}
 
+	if err := validatePatternFileRoot(mesheryPattern.PatternFile); err != nil {
+		return nil, err
+	}
+
 	id, err := uuid.NewV4()
 	if err != nil {
 		return nil, err
 	}
-
 	pf, err := patterns.GetPatternFormat(mesheryPattern.PatternFile)
 	if err != nil {
 		return nil, err
@@ -231,7 +235,7 @@ func (mpp *MesheryPatternPersister) CloneMesheryPattern(patternID string, cloneP
 	pf.ID = id
 	pf.Name = clonePatternRequest.Name
 	patterns.AssignVersion(pf)
-	patternFile, err := yaml.Marshal(pf)
+	patternFile, err := clonedPatternFile(mesheryPattern.PatternFile, id, clonePatternRequest.Name, pf.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -323,11 +327,6 @@ func (mpp *MesheryPatternPersister) DeleteMesheryPatterns(patterns MesheryPatter
 // its file carries (0.0.1 when it carries none); a save with an ID (an update,
 // or a clone/seed that minted its own ID) bumps the patch of the file's version.
 func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
-	pf, err := patterns.GetPatternFormat(pattern.PatternFile)
-	if err != nil {
-		return nil, err
-	}
-
 	isNew := pattern.ID == nil
 	if isNew {
 		id, err := uuid.NewV4()
@@ -349,27 +348,38 @@ func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) 
 		exists = count > 0
 	}
 
-	// A save stores the file with the version it assigned, so a design created
-	// or imported without one reports 0.0.1 instead of no version at all.
-	if err := setSavedVersion(pf, isNew); err != nil {
-		return marshalSaveError(err), err
+	if !pattern.PatternFileOmitted || !exists {
+		if err := validatePatternFileRoot(pattern.PatternFile); err != nil {
+			return nil, err
+		}
+		pf, err := patterns.GetPatternFormat(pattern.PatternFile)
+		if err != nil {
+			return nil, err
+		}
+
+		// A save stores the file with the version it assigned, so a design created
+		// or imported without one reports 0.0.1 instead of no version at all.
+		if err := setSavedVersion(pf, isNew); err != nil {
+			return marshalSaveError(err), err
+		}
+		var newID *core.Uuid
+		if !exists && pattern.Visibility != Published {
+			newID = pattern.ID
+		}
+		submittedFile := pattern.PatternFile
+		stored, err := savedPatternFile(submittedFile, pf.Version, newID)
+		if err != nil {
+			return nil, err
+		}
+		pattern.PatternFile = stored
 	}
-	var newID *core.Uuid
-	if !exists && pattern.Visibility != Published {
-		newID = pattern.ID
-	}
-	submittedFile := pattern.PatternFile
-	stored, err := savedPatternFile(submittedFile, pf.Version, newID)
-	if err != nil {
-		return nil, err
-	}
-	pattern.PatternFile = stored
 
 	// Stamp before marshalling so the save/clone response carries the same
 	// owner contract as the GET paths. UserID/User are gorm:"-", so this is
 	// response shaping only - nothing extra is persisted.
 	stampLocalProviderOwner(pattern)
 
+	var err error
 	updated := exists
 	if exists {
 		err = mpp.updateSavedColumns(pattern)
@@ -427,37 +437,56 @@ func setSavedVersion(pf *design.PatternFile, isNew bool) error {
 	return nil
 }
 
-// savedPatternFile stamps the version and, for a new local user design, its ID
-// into the submitted file instead of re-marshalling the parsed design:
-// yaml.Marshal drops keys the schema leaves
-// unmodelled (PatternFile_Metadata.AdditionalProperties is yaml:"-"), so the
-// save would lose submitted metadata it does not know.
-//
-// JSON input is spliced as map[string]json.RawMessage, keeping every nested
-// value byte-identical: decoding into map[string]interface{} turns numbers
-// into float64, so a buildId above 2^53 was stored as 9.007199254740992e+15.
-// The stored file stays JSON; readers parse with meshkit encoding.Unmarshal,
-// which accepts JSON and YAML.
-func savedPatternFile(patternFile, version string, newID *core.Uuid) (string, error) {
+// validatePatternFileRoot rejects non-object design roots before typed decoding.
+func validatePatternFileRoot(patternFile string) error {
 	if json.Valid([]byte(patternFile)) {
+		if !strings.HasPrefix(strings.TrimSpace(patternFile), "{") {
+			return ErrInvalidDesignFile()
+		}
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(patternFile), &doc); err != nil {
+			return err
+		}
+		if doc == nil {
+			return ErrInvalidDesignFile()
+		}
+		return nil
+	}
+
+	var root yamlv3.Node
+	if err := encoding.Unmarshal([]byte(patternFile), &root); err != nil {
+		return err
+	}
+	if root.Kind != yamlv3.DocumentNode || len(root.Content) != 1 || root.Content[0].Kind != yamlv3.MappingNode {
+		return ErrInvalidDesignFile()
+	}
+	return nil
+}
+
+// stampPatternFile stamps fields into a design file without re-marshalling
+// its parsed schema. JSON uses RawMessage to preserve nested values and large
+// integers: map[string]interface{} decodes numbers as float64, which can corrupt
+// values such as buildId above 2^53. YAML retains the existing MeshKit decoding
+// and yaml marshaling path.
+func stampPatternFile(patternFile string, fields map[string]string) (string, error) {
+	if json.Valid([]byte(patternFile)) {
+		trimmed := strings.TrimSpace(patternFile)
+		if !strings.HasPrefix(trimmed, "{") {
+			return "", ErrInvalidDesignFile()
+		}
 		var doc map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(patternFile), &doc); err != nil {
 			return "", err
 		}
 		if doc == nil {
-			doc = map[string]json.RawMessage{}
+			return "", ErrInvalidDesignFile()
 		}
-		bytv, err := json.Marshal(version)
-		if err != nil {
-			return "", err
-		}
-		doc["version"] = bytv
-		if newID != nil {
-			id, err := json.Marshal(newID)
+		for key, value := range fields {
+			encoded, err := json.Marshal(value)
 			if err != nil {
 				return "", err
 			}
-			doc["id"] = id
+			doc[key] = encoded
 		}
 		byt, err := json.Marshal(doc)
 		if err != nil {
@@ -465,22 +494,50 @@ func savedPatternFile(patternFile, version string, newID *core.Uuid) (string, er
 		}
 		return string(byt), nil
 	}
+
+	var root yamlv3.Node
+	if err := encoding.Unmarshal([]byte(patternFile), &root); err != nil {
+		return "", err
+	}
+	if root.Kind != yamlv3.DocumentNode || len(root.Content) != 1 || root.Content[0].Kind != yamlv3.MappingNode {
+		return "", ErrInvalidDesignFile()
+	}
+
 	var doc map[string]interface{}
 	if err := encoding.Unmarshal([]byte(patternFile), &doc); err != nil {
 		return "", err
 	}
 	if doc == nil {
-		doc = map[string]interface{}{}
+		return "", ErrInvalidDesignFile()
 	}
-	doc["version"] = version
-	if newID != nil {
-		doc["id"] = newID.String()
+	for key, value := range fields {
+		doc[key] = value
 	}
 	byt, err := yaml.Marshal(doc)
 	if err != nil {
 		return "", err
 	}
 	return string(byt), nil
+}
+
+// clonedPatternFile stamps the clone's id, name and version into the source
+// file while preserving custom metadata not represented by the typed schema.
+func clonedPatternFile(patternFile string, id uuid.UUID, name, version string) (string, error) {
+	return stampPatternFile(patternFile, map[string]string{
+		"id":      id.String(),
+		"name":    name,
+		"version": version,
+	})
+}
+
+// savedPatternFile stamps the version and, for a new local user design, its ID
+// into the submitted file while preserving unmodelled metadata.
+func savedPatternFile(patternFile, version string, newID *core.Uuid) (string, error) {
+	fields := map[string]string{"version": version}
+	if newID != nil {
+		fields["id"] = newID.String()
+	}
+	return stampPatternFile(patternFile, fields)
 }
 
 // updateSavedColumns updates an existing design with the columns the save
@@ -511,6 +568,9 @@ func (mpp *MesheryPatternPersister) SaveMesheryPatterns(mesheryPatterns []Mesher
 	finalPatterns := []MesheryPattern{}
 	for _, pattern := range mesheryPatterns {
 
+		if err := validatePatternFileRoot(pattern.PatternFile); err != nil {
+			return nil, err
+		}
 		pf, err := patterns.GetPatternFormat(pattern.PatternFile)
 		if err != nil {
 			return nil, err

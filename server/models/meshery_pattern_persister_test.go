@@ -20,6 +20,7 @@ import (
 	"github.com/meshery/meshkit/models/catalog/v1alpha1"
 	"github.com/meshery/meshkit/models/patterns"
 	schemasWorkspace "github.com/meshery/schemas/models/v1beta3/workspace"
+	yamlv3 "gopkg.in/yaml.v3"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -270,6 +271,36 @@ func TestSaveMesheryPattern_PartialSavePreservesSourceContentAndType(t *testing.
 	}
 	if got.Location["path"] != "demo.yaml" {
 		t.Errorf("location = %v, want the stored location", got.Location)
+	}
+}
+
+func TestSaveMesheryPattern_OmittedFileAllowsMetadataUpdate(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id, seed := seedImportedPattern(t, db)
+	update := &MesheryPattern{
+		ID:                 &id,
+		Name:               "renamed",
+		Visibility:         Private,
+		CatalogData:        v1alpha1.CatalogData{PatternInfo: "updated info"},
+		PatternFileOmitted: true,
+	}
+
+	if _, err := mpp.SaveMesheryPattern(update); err != nil {
+		t.Fatalf("save metadata-only update: %v", err)
+	}
+
+	got := loadPattern(t, db, id)
+	if got.Name != update.Name {
+		t.Errorf("name = %q, want %q", got.Name, update.Name)
+	}
+	if got.Visibility != update.Visibility {
+		t.Errorf("visibility = %q, want %q", got.Visibility, update.Visibility)
+	}
+	if got.CatalogData.PatternInfo != update.CatalogData.PatternInfo {
+		t.Errorf("catalog info = %q, want %q", got.CatalogData.PatternInfo, update.CatalogData.PatternInfo)
+	}
+	if got.PatternFile != seed.PatternFile {
+		t.Errorf("pattern_file changed from %q to %q", seed.PatternFile, got.PatternFile)
 	}
 }
 
@@ -789,6 +820,55 @@ func TestSaveMesheryPatterns_InvalidVersionReturnsErrorBody(t *testing.T) {
 
 // A clone is a new design: it takes the source's content, but not its creation
 // time, usage counters, catalog data or design-file identity.
+func TestPatternPersisterEntrypointsRejectNonObjectRoots(t *testing.T) {
+	if code := mkerrors.GetCode(ErrInvalidDesignFile()); code != "meshery-server-1529" {
+		t.Fatalf("invalid design file error code = %q, want %q", code, "meshery-server-1529")
+	}
+
+	t.Run("single save", func(t *testing.T) {
+		db, mpp := newPatternPersisterTestDB(t)
+		_, err := mpp.SaveMesheryPattern(&MesheryPattern{
+			Name: "invalid-root", PatternFile: `[]`,
+		})
+		if code := mkerrors.GetCode(err); code != ErrInvalidDesignFileCode {
+			t.Fatalf("error code = %q, want %q (err: %v)", code, ErrInvalidDesignFileCode, err)
+		}
+		if n := countPatterns(t, db); n != 0 {
+			t.Errorf("rows = %d, want 0", n)
+		}
+	})
+
+	t.Run("batch save", func(t *testing.T) {
+		db, mpp := newPatternPersisterTestDB(t)
+		_, err := mpp.SaveMesheryPatterns([]MesheryPattern{{
+			Name: "invalid-root", PatternFile: `[]`,
+		}})
+		if code := mkerrors.GetCode(err); code != ErrInvalidDesignFileCode {
+			t.Fatalf("error code = %q, want %q (err: %v)", code, ErrInvalidDesignFileCode, err)
+		}
+		if n := countPatterns(t, db); n != 0 {
+			t.Errorf("rows = %d, want 0", n)
+		}
+	})
+
+	t.Run("clone", func(t *testing.T) {
+		db, mpp := newPatternPersisterTestDB(t)
+		id, _ := seedImportedPattern(t, db)
+		if err := db.Model(&MesheryPattern{}).Where("id = ?", id).
+			Update("pattern_file", `[]`).Error; err != nil {
+			t.Fatalf("set invalid source design file: %v", err)
+		}
+
+		_, err := mpp.CloneMesheryPattern(id.String(), &MesheryClonePatternRequestBody{Name: "invalid-copy"})
+		if code := mkerrors.GetCode(err); code != ErrInvalidDesignFileCode {
+			t.Fatalf("error code = %q, want %q (err: %v)", code, ErrInvalidDesignFileCode, err)
+		}
+		if n := countPatterns(t, db); n != 1 {
+			t.Errorf("rows = %d, want 1", n)
+		}
+	})
+}
+
 func TestCloneMesheryPattern_InsertsNewRow(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 	id, seed := seedImportedPattern(t, db)
@@ -832,6 +912,244 @@ func TestCloneMesheryPattern_InsertsNewRow(t *testing.T) {
 	}
 	if original := loadPattern(t, db, id); original.Name != "persister-test" || original.PatternFile != seed.PatternFile {
 		t.Errorf("original changed by the clone: name %q, design file %q", original.Name, original.PatternFile)
+	}
+}
+
+func TestCloneMesheryPattern_PreservesCustomMetadata(t *testing.T) {
+	tests := []struct {
+		name        string
+		patternFile string
+		parse       func([]byte, interface{}) error
+	}{
+		{
+			name:        "JSON",
+			patternFile: `{"name":"original","schemaVersion":"designs.meshery.io/v1beta1","components":[],"metadata":{"owner":"x","buildId":42},"customTopLevel":{"enabled":true}}`,
+			parse:       json.Unmarshal,
+		},
+		{
+			name: "YAML",
+			patternFile: `name: original
+schemaVersion: designs.meshery.io/v1beta1
+components: []
+metadata:
+  owner: x
+  buildId: 42
+customTopLevel:
+  enabled: true
+`,
+			parse: encoding.Unmarshal,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mpp := newPatternPersisterTestDB(t)
+
+			id := uuid.Must(uuid.NewV4())
+			source := &MesheryPattern{
+				ID:          &id,
+				Name:        "original",
+				CreatedAt:   &persisterTestCreatedAt,
+				PatternFile: tc.patternFile,
+				Visibility:  Private,
+			}
+			if err := db.Create(source).Error; err != nil {
+				t.Fatalf("seed source: %v", err)
+			}
+
+			if _, err := mpp.CloneMesheryPattern(id.String(), &MesheryClonePatternRequestBody{Name: "copy"}); err != nil {
+				t.Fatalf("clone: %v", err)
+			}
+
+			var clone MesheryPattern
+			if err := db.First(&clone, "name = ?", "copy").Error; err != nil {
+				t.Fatalf("load clone: %v", err)
+			}
+
+			var doc map[string]interface{}
+			if err := tc.parse([]byte(clone.PatternFile), &doc); err != nil {
+				t.Fatalf("parse clone pattern file: %v", err)
+			}
+			metadata, ok := doc["metadata"].(map[string]interface{})
+			if !ok {
+				t.Fatalf("clone metadata = %v, want map", doc["metadata"])
+			}
+			if metadata["owner"] != "x" {
+				t.Errorf("clone metadata.owner = %v, want %q", metadata["owner"], "x")
+			}
+			if buildID, ok := metadata["buildId"].(float64); ok {
+				if buildID != 42 {
+					t.Errorf("clone metadata.buildId = %v, want 42", metadata["buildId"])
+				}
+			} else if metadata["buildId"] != 42 {
+				t.Errorf("clone metadata.buildId = %v, want 42", metadata["buildId"])
+			}
+			if _, ok := doc["customTopLevel"].(map[string]interface{}); !ok {
+				t.Errorf("clone customTopLevel = %v, want map", doc["customTopLevel"])
+			}
+			if doc["name"] != "copy" {
+				t.Errorf("clone design name = %v, want copy", doc["name"])
+			}
+			if doc["id"] != clone.ID.String() {
+				t.Errorf("clone design id = %v, want %s", doc["id"], clone.ID)
+			}
+			if doc["version"] != "0.0.1" {
+				t.Errorf("clone design version = %v, want 0.0.1", doc["version"])
+			}
+			if doc["schemaVersion"] != "designs.meshery.io/v1beta1" {
+				t.Errorf("clone design schemaVersion = %v, want designs.meshery.io/v1beta1", doc["schemaVersion"])
+			}
+		})
+	}
+}
+
+func TestCloneMesheryPattern_PreservesPersistedYAMLMetadata(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	source := &MesheryPattern{
+		ID:        &id,
+		Name:      "yaml-original",
+		CreatedAt: &persisterTestCreatedAt,
+		PatternFile: `name: yaml-original
+schemaVersion: designs.meshery.io/v1beta1
+components: []
+metadata:
+  owner: x
+  buildId: 9007199254740993
+customTopLevel:
+  enabled: true
+customTopLevelLabel: retained
+`,
+		Visibility: Private,
+	}
+	if err := db.Create(source).Error; err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+
+	if _, err := mpp.CloneMesheryPattern(id.String(), &MesheryClonePatternRequestBody{Name: "yaml-copy"}); err != nil {
+		t.Fatalf("clone persisted YAML: %v", err)
+	}
+
+	var clone MesheryPattern
+	if err := db.First(&clone, "name = ?", "yaml-copy").Error; err != nil {
+		t.Fatalf("load YAML clone: %v", err)
+	}
+
+	var doc yamlv3.Node
+	if err := yamlv3.Unmarshal([]byte(clone.PatternFile), &doc); err != nil {
+		t.Fatalf("parse clone YAML: %v", err)
+	}
+	root := doc.Content[0]
+	assertYAMLMappingScalar(t, root, "name", "yaml-copy")
+	assertYAMLMappingScalar(t, root, "id", clone.ID.String())
+	assertYAMLMappingScalar(t, root, "version", "0.0.1")
+	assertYAMLMappingScalar(t, root, "schemaVersion", "designs.meshery.io/v1beta1")
+	assertYAMLMappingScalar(t, root, "customTopLevelLabel", "retained")
+
+	metadata := yamlMappingValue(root, "metadata")
+	if metadata == nil {
+		t.Fatal("clone metadata is missing")
+	}
+	assertYAMLMappingScalar(t, metadata, "owner", "x")
+	assertYAMLMappingScalar(t, metadata, "buildId", "9007199254740993")
+
+	customTopLevel := yamlMappingValue(root, "customTopLevel")
+	if customTopLevel == nil {
+		t.Fatal("clone customTopLevel is missing")
+	}
+	assertYAMLMappingScalar(t, customTopLevel, "enabled", "true")
+}
+
+func yamlMappingValue(mapping *yamlv3.Node, key string) *yamlv3.Node {
+	if mapping == nil || mapping.Kind != yamlv3.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func assertYAMLMappingScalar(t *testing.T, mapping *yamlv3.Node, key, want string) {
+	t.Helper()
+	value := yamlMappingValue(mapping, key)
+	if value == nil {
+		t.Errorf("YAML key %q is missing", key)
+		return
+	}
+	if value.Kind != yamlv3.ScalarNode || value.Value != want {
+		t.Errorf("YAML key %q = %q (%v), want %q", key, value.Value, value.Kind, want)
+	}
+}
+
+func TestPatternFileSerializersRejectNonObjects(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	for _, tc := range []struct {
+		name string
+		file string
+		call func(string) (string, error)
+	}{
+		{name: "clone JSON null", file: "null", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone JSON array", file: "[]", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone JSON string", file: `"design"`, call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone JSON number", file: "123", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone YAML null", file: "~", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone YAML array", file: "[]", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone YAML string", file: "design", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "clone YAML number", file: "123", call: func(file string) (string, error) {
+			return clonedPatternFile(file, id, "copy", "0.0.1")
+		}},
+		{name: "save JSON null", file: "null", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save JSON array", file: "[]", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save JSON string", file: `"design"`, call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save JSON number", file: "123", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save YAML null", file: "~", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save YAML array", file: "[]", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save YAML string", file: "design", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save YAML number", file: "123", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+		{name: "save empty YAML", file: "", call: func(file string) (string, error) {
+			return savedPatternFile(file, "0.0.1", nil)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.call(tc.file); err == nil {
+				t.Fatal("expected a non-object design file to be rejected")
+			} else if code := mkerrors.GetCode(err); code != ErrInvalidDesignFileCode {
+				t.Fatalf("error code = %q, want %q; error: %v", code, ErrInvalidDesignFileCode, err)
+			}
+		})
 	}
 }
 

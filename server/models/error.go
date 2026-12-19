@@ -188,6 +188,7 @@ const (
 	ErrAmbiguousEnforcedProviderCode      = "meshery-server-1522"
 	ErrMigrateConnectionTypeCode          = "meshery-server-1526"
 	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1527"
+	ErrInvalidDesignFileCode              = "meshery-server-1529"
 )
 
 var (
@@ -1167,6 +1168,18 @@ func ErrInvalidDesignVersion(version string, err error) error {
 		[]string{fmt.Sprintf("The design version %q is not a valid semantic version: %v", version, err)},
 		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files"},
 		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again"},
+	)
+}
+
+// ErrInvalidDesignFile reports a design file whose root value is not an object.
+func ErrInvalidDesignFile() error {
+	return errors.New(
+		ErrInvalidDesignFileCode,
+		errors.Alert,
+		[]string{"Invalid design file"},
+		[]string{"design file must be an object"},
+		[]string{"The submitted design file is empty or its root value is not an object"},
+		[]string{"Provide a non-empty design file containing a JSON or YAML object"},
 	)
 }
 

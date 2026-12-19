@@ -73,6 +73,54 @@ func (f patternPOSTFixture) seed(t *testing.T, id uuid.UUID) {
 	}
 }
 
+func TestHandlePatternPOST_PreservesLargeJSONNumberAndCustomTopLevel(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	f.post(t, `{"name":"big-number","visibility":"private","designFile":{"name":"big-number","schemaVersion":"designs.meshery.io/v1beta1","components":[],"metadata":{"owner":"x","buildId":9007199254740993},"customTopLevel":{"enabled":true}}}`)
+
+	var saved models.MesheryPattern
+	if err := f.db.First(&saved, "name = ?", "big-number").Error; err != nil {
+		t.Fatalf("load saved design: %v", err)
+	}
+	dec := json.NewDecoder(strings.NewReader(saved.PatternFile))
+	dec.UseNumber()
+	var doc map[string]interface{}
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatalf("parse saved pattern file: %v", err)
+	}
+	metadata, ok := doc["metadata"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("metadata = %v, want map", doc["metadata"])
+	}
+	buildID, ok := metadata["buildId"].(json.Number)
+	if !ok || buildID.String() != "9007199254740993" {
+		t.Errorf("metadata.buildId = %v (%T), want 9007199254740993", metadata["buildId"], metadata["buildId"])
+	}
+	if _, ok := doc["customTopLevel"].(map[string]interface{}); !ok {
+		t.Errorf("customTopLevel = %v, want map", doc["customTopLevel"])
+	}
+}
+
+func TestHandlePatternPOST_RejectsNonObjectDesignFiles(t *testing.T) {
+	for _, body := range []string{
+		`{"name":"invalid-null","designFile":null}`,
+		`{"name":"invalid-array","designFile":[]}`,
+		`{"name":"invalid-number","designFile":123}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern", strings.NewReader(body))
+			rec := httptest.NewRecorder()
+			f.h.handlePatternPOST(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, f.provider)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400; body = %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), "design file must be an object") {
+				t.Errorf("body = %s, want invalid design file object-root message", rec.Body.String())
+			}
+		})
+	}
+}
+
 // TestHandlePatternPOST_ResaveKeepsStoredFields saves an existing imported
 // design through POST /api/pattern with the body the design editor sends (id,
 // name, designFile) and checks that the columns the body does not carry
@@ -226,7 +274,7 @@ func TestDesignPostPayload_TracksDesignFilePresence(t *testing.T) {
 		"pattern_file":     {`{"pattern_file":{"name":"d"}}`, true},
 		"empty designFile": {`{"designFile":{}}`, true},
 		"absent":           {`{"name":"d"}`, false},
-		"null designFile":  {`{"designFile":null}`, false},
+		"null designFile":  {`{"designFile":null}`, true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
