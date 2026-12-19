@@ -313,15 +313,19 @@ func (c *Client) LabelValues(ctx context.Context, label, match string) ([]string
 
 func (c *Client) labelValuesSegment(ctx context.Context, label string) (string, error) {
 	encoded := model.EscapeName(label, model.ValueEncodingEscaping)
-	if encoded == label {
+	// Some legacy-valid names are themselves encoded spellings of other labels.
+	ambiguous := encoded == label && model.UnescapeName(label, model.ValueEncodingEscaping) != label
+	if encoded == label && !ambiguous {
 		return label, nil
 	}
-	info, err := c.buildInfo(ctx)
-	if err != nil || (info.Application != "" && !strings.EqualFold(info.Application, "prometheus")) {
-		return encoded, nil
+	var version *semver.Version
+	if info, err := c.buildInfo(ctx); err == nil && (info.Application == "" || strings.EqualFold(info.Application, "prometheus")) {
+		version, _ = semver.StrictNewVersion(strings.TrimPrefix(info.Version, "v"))
 	}
-	version, err := semver.StrictNewVersion(strings.TrimPrefix(info.Version, "v"))
-	if err != nil {
+	if version == nil {
+		if ambiguous {
+			return "", fmt.Errorf("prometheus: cannot safely look up label %q without knowing whether the backend decodes label names", label)
+		}
 		return encoded, nil
 	}
 	if version.LessThan(minLabelValuesEncodingVersion) {
@@ -329,6 +333,10 @@ func (c *Client) labelValuesSegment(ctx context.Context, label string) (string, 
 			return "", fmt.Errorf("prometheus: looking up values for label %q requires Prometheus %s or newer (server reports %s)", label, minLabelValuesEncodingVersion, version)
 		}
 		return label, nil
+	}
+	if ambiguous {
+		// EscapeName passes legacy names through; quote their underscores for a decoding server.
+		encoded = "U__" + strings.ReplaceAll(label, "_", "__")
 	}
 	if decodeLabelSegment(encoded, version) == label {
 		return encoded, nil

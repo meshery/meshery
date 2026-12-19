@@ -178,29 +178,23 @@ func TestLabelNamesDecodesData(t *testing.T) {
 }
 
 func TestLabelValuesDecodesData(t *testing.T) {
-	var gotPath, gotMatch string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		if gotPath != "/api/v1/label/job/values" {
-			t.Errorf("unexpected request for legacy label: %s", gotPath)
-		}
-		gotMatch = r.URL.Query().Get("match[]")
-		_, _ = w.Write([]byte(`{"status":"success","data":["node","prometheus"]}`))
-	}))
-	defer srv.Close()
-
-	values, err := New(srv.URL, "", nil).LabelValues(context.Background(), "job", "up")
-	if err != nil {
-		t.Fatalf("LabelValues: %v", err)
-	}
-	if gotPath != "/api/v1/label/job/values" {
-		t.Errorf("path = %q", gotPath)
-	}
-	if gotMatch != "up" {
-		t.Errorf("match[] = %q, want up", gotMatch)
-	}
-	if !reflect.DeepEqual(values, []string{"node", "prometheus"}) {
-		t.Errorf("values = %v", values)
+	for _, label := range []string{"job", "U__6a_ob"} {
+		t.Run(label, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if want := "/api/v1/label/" + label + "/values"; r.URL.Path != want {
+					t.Errorf("path = %q, want %q", r.URL.Path, want)
+				}
+				if got := r.URL.Query().Get("match[]"); got != "up" {
+					t.Errorf("match[] = %q, want up", got)
+				}
+				_, _ = w.Write([]byte(`{"status":"success","data":["node","prometheus"]}`))
+			}))
+			defer srv.Close()
+			values, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "up")
+			if err != nil || !reflect.DeepEqual(values, []string{"node", "prometheus"}) {
+				t.Fatalf("LabelValues = %v, %v; want [node prometheus], nil", values, err)
+			}
+		})
 	}
 }
 
@@ -221,6 +215,9 @@ func TestLabelValuesRequestPath(t *testing.T) {
 		{"service.tier", "U__service_2e_tier", `{"version":"development"}`},
 		{"service-tier", "U__service_2d_tier", `{"application":"Mimir","version":"3.0.0"}`},
 		{"service/tier", "U__service_2f_tier", ""},
+		{"U__6a__", "U__6a__", `{"version":"3.0.0"}`},
+		{"U__6a__", "U__U____6a____", `{"version":"3.0.1"}`},
+		{"U__6a__", "U__U____6a____", `{"version":"3.5.0"}`},
 		// VictoriaMetrics v1.122.0 reports a compatibility version without an application name.
 		{"service.tier", "service.tier", `{"version":"2.24.0"}`},
 		{"service-tier", "service-tier", `{"version":"2.24.0"}`},
@@ -247,6 +244,22 @@ func TestLabelValuesRequestPath(t *testing.T) {
 				t.Fatalf("LabelValues = %v, %v; want [checkout], nil", values, err)
 			}
 		})
+	}
+}
+
+func TestLabelValuesAmbiguousNameRequiresKnownDecoder(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/status/buildinfo", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	})
+	mux.HandleFunc("/api/v1/label/", func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("sent an ambiguous lookup without knowing the decoder")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	_, err := New(srv.URL, "", nil).LabelValues(context.Background(), "U__6a__", "")
+	if err == nil || !strings.Contains(err.Error(), "U__6a__") {
+		t.Fatalf("expected a compatibility error for the ambiguous label, got %v", err)
 	}
 }
 

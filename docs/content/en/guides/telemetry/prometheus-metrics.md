@@ -79,7 +79,12 @@ encoding, Meshery checks the backend’s build information.
   Meshery also returns HTTP 502 if the decoder would change the fallback name.
 - If build information is unavailable, the version is unknown, or the backend
   identifies itself as a product other than Prometheus, Meshery attempts the
-  encoded lookup.
+  encoded lookup unless the label is ambiguous, as in the example below.
+
+For a label such as `U__6a__`, a decoding server would interpret the literal
+path as a request for `6a_`. Meshery preserves the requested name on known
+Prometheus versions and returns an error if it cannot determine which spelling
+the backend expects.
 
 ## Save panels
 
