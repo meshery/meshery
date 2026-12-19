@@ -3,7 +3,7 @@
   "evaluationQuery": "",
   "kind": "edge",
   "metadata": {
-    "description": "",
+    "description": "Defines the non-binding reference from a PriorityClass to a Deployment. Evaluates and automatically patches the priorityClassName field within the Deployment's configuration.",
     "isAnnotation": false,
     "styles": {
       "primaryColor": "",
@@ -15,7 +15,7 @@
     "displayName": "",
     "id": "00000000-0000-0000-0000-000000000000",
     "model": {
-      "version": "v1.38.0-alpha.1"
+      "version": "v1.37.0-rc.1"
     },
     "name": "kubernetes",
     "registrant": {
@@ -77,7 +77,7 @@
               "version": ""
             },
             "patch": {
-              "mutatorRef": [
+              "mutatedRef": [
                 [
                   "configuration",
                   "spec",
