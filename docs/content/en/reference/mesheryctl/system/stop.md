@@ -15,6 +15,11 @@ Stop Meshery
 ## Synopsis
 
 Stop all Meshery containers / remove all Meshery resources.
+
+For Kubernetes installations, `--force` deletes only resources owned by the
+`meshery` or `meshery-operator` Helm releases in the Meshery namespace. Resources
+owned by other Helm releases are preserved. With `--keep-namespace`, the
+namespace remains after the cleanup.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
