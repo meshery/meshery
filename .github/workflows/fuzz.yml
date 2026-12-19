@@ -24,10 +24,16 @@ jobs:
         include:
           - name: FuzzNewPatternFile
             package: ./server/models/pattern/core
+            cgo: "0"
           - name: FuzzNewPatternFileFromCytoscapeJSJSON
             package: ./server/models/pattern/core
+            cgo: "0"
+          - name: FuzzNewPatternFileFromK8sManifest
+            package: ./server/models/pattern/core
+            cgo: "1" # opens a SQLite-backed registry, which needs CGO
           - name: FuzzSanitizeFileName
             package: ./server/helpers/utils
+            cgo: "0"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -35,7 +41,7 @@ jobs:
           go-version-file: go.mod
       - name: Fuzz ${{ matrix.name }}
         env:
-          CGO_ENABLED: "0"
+          CGO_ENABLED: ${{ matrix.cgo || '0' }}
           TARGET: ${{ matrix.name }}
           PACKAGE: ${{ matrix.package }}
           FUZZTIME: ${{ github.event.inputs.fuzztime || '10m' }}
