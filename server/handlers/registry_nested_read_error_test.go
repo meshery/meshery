@@ -43,6 +43,8 @@ func TestNestedRegistryLookupsReturn500OnReadFailure(t *testing.T) {
 		{"components by category", h.GetMeshmodelComponentByCategory, map[string]string{"category": "Scheduling & Orchestration"}},
 		{"relationships by name", h.GetMeshmodelRelationshipByName, map[string]string{"model": "kubernetes", "name": "Network"}},
 		{"relationships", h.GetAllMeshmodelRelationships, nil},
+		{"policies by name", h.GetAllMeshmodelPoliciesByName, map[string]string{"model": "kubernetes", "name": "Network"}},
+		{"policies", h.GetAllMeshmodelPolicies, nil},
 	}
 
 	for _, tt := range tests {
