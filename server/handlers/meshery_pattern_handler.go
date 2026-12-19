@@ -42,7 +42,7 @@ import (
 	"github.com/meshery/schemas/models/v1beta2/component"
 	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 	design "github.com/meshery/schemas/models/v1beta3/design"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // MesheryPatternPOSTRequestBody refers to the type of request body that
@@ -489,13 +489,18 @@ func (h *Handler) VerifyAndConvertToDesign(
 
 		fileToImport := FileToImport{
 			Data:     sourceContent,
-			FileName: mesheryPattern.Name, // Use pattern name as filename, make sure extension is there
+			FileName: mesheryPattern.Name,
 		}
 
-		// This function requires a valid file extension in the filename to work.
-		// Note: Assuming MesheryPattern is already sanitized and identified, we are again going through
-		// sanitization and identification (which is a redundant step but it's a one off)
-		design, _, err := ConvertFileToDesign(fileToImport, h.registryManager, h.log)
+		// A design's display name can lack the extension of the original chart.
+		inferChart := mesheryPattern.Type.String == string(core.HelmChart) &&
+			filepath.Ext(mesheryPattern.Name) == "" && detectFileType(sourceContent) == ".tar.gz"
+		if inferChart {
+			fileToImport.FileName += ".tgz"
+		}
+
+		// Opening or downloading a legacy chart shouldn't wait for an import's optional renders.
+		design, sourceType, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log, helmDefaultsOnly)
 		if err != nil {
 			// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
 			// errors depending on which import-pipeline stage failed. Wrap
@@ -504,11 +509,33 @@ func (h *Handler) VerifyAndConvertToDesign(
 			return ErrConvertToDesign(err)
 		}
 
+		if inferChart && sourceType != core.HelmChart {
+			return ErrConvertToDesign(fmt.Errorf("expected a Helm chart for %q", mesheryPattern.Name))
+		}
+		if sourceType == core.HelmChart && design.Version == "" {
+			// Give the snapshot the version a first save would assign.
+			meshkitPatternHelpers.AssignVersion(&design)
+		}
+		if sourceType == core.HelmChart && mesheryPattern.ID != nil {
+			// A read-only snapshot should give the same resource the same ID
+			// on the next read. Keep duplicate declarations distinct.
+			seen := make(map[string]int, len(design.Components))
+			for _, comp := range design.Components {
+				key := helmComponentKey(comp)
+				comp.ID = uuid.NewV5(*mesheryPattern.ID, fmt.Sprintf("%s#%d", key, seen[key]))
+				seen[key]++
+			}
+		}
+
 		bytPattern, err := encoding.Marshal(design)
 		if err != nil {
 			return ErrEncodePattern(err)
 		}
 		mesheryPattern.PatternFile = string(bytPattern)
+		if sourceType == core.HelmChart {
+			// Saving this snapshot could undo an edit or recreate a deleted design.
+			return nil
+		}
 
 		resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
 		if err != nil {
@@ -877,7 +904,7 @@ func (h *Handler) DeleteMesheryPatternHandler(
 			"error": errPatternDelete,
 		}).WithDescription("Error: Could not delete design.").Build()
 		h.persistAndPublish(provider, token, userID, event)
-		writeMeshkitError(rw, errPatternDelete, http.StatusInternalServerError)
+		writeMeshkitError(rw, errPatternDelete, providerStatusOrInternal(err))
 		return
 	}
 

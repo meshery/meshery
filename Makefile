@@ -111,7 +111,7 @@ server-local: dep-check
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	OTEL_CONFIG=$(OTEL_CONFIG) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go
+	go run main.go error.go instance_id.go provider_registration.go
 
 ## Build Meshery Server on your local machine.
 build-server: dep-check
@@ -123,7 +123,7 @@ build-server: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	GOPROXY=https://proxy.golang.org,direct GO111MODULE=on go build ./server/cmd/main.go ./server/cmd/error.go ./server/cmd/instance_id.go
+	GOPROXY=https://proxy.golang.org,direct GO111MODULE=on go build ./server/cmd/main.go ./server/cmd/error.go ./server/cmd/instance_id.go ./server/cmd/provider_registration.go
 	chmod +x ./main
 
 ## Running the meshery server using binary.
@@ -161,7 +161,7 @@ server-stg: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server on your local machine.
 server: dep-check
@@ -170,13 +170,12 @@ server: dep-check
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=$(PORT) \
 	DEBUG=true \
-	USE_GO_POLICY_ENGINE=$(USE_GO_POLICY_ENGINE) \
 	OTEL_CONFIG=$(OTEL_CONFIG) \
 	PROVIDER_CAPABILITIES_FILEPATH=$(PROVIDER_CAPABILITIES_FILEPATH) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
 	MESHSYNC_DEFAULT_DEPLOYMENT_MODE=$${MESHSYNC_DEFAULT_DEPLOYMENT_MODE:-operator} \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server with some Meshery Adapters on your local machine.
 server-with-adapters: dep-check
@@ -188,7 +187,7 @@ server-with-adapters: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server on your local machine.
 ## Disable deployment of the Meshery Operator to your Kubernetes cluster(s).
@@ -202,7 +201,7 @@ server-without-operator: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server with no Kubernetes components on your local machine.
 server-skip-compgen:
@@ -215,7 +214,7 @@ server-skip-compgen:
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
  	SKIP_COMP_GEN=true \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server on your local machine.
 ## Do not generate and register Kubernetes models.
@@ -229,7 +228,7 @@ server-without-k8s: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 server-remote-provider: dep-check
 	cd server; cd cmd; go mod tidy; \
@@ -241,7 +240,7 @@ server-remote-provider: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 server-local-provider: dep-check
 	cd server; cd cmd; go mod tidy; \
@@ -253,7 +252,7 @@ server-local-provider: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server with no seed content.
 server-no-content:
@@ -266,7 +265,7 @@ server-no-content:
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	SKIP_DOWNLOAD_CONTENT=true \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 server-playground: dep-check
 	cd server; cd cmd; go mod tidy; \
@@ -279,7 +278,7 @@ server-playground: dep-check
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	PLAYGROUND=true \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Lint check Meshery Server.
 golangci: error dep-check
@@ -470,20 +469,13 @@ test-e2e-ci:
 	 @set -a; source .env; cd ui; set +a; npm run test:e2e:ci ; cd ..
 
 #-----------------------------------------------------------------------------
-# Rego Policies
+# Relationship Policies
 #-----------------------------------------------------------------------------
-.PHONY: policy-test policy-lint
+.PHONY: policy-test
 
-## Format and lint Rego policy files
-policy-lint:
-	@echo "Formatting Rego files..."
-	@opa fmt --write .
-	@echo "Linting Rego files..."
-	@regal lint --config-file ./server/policies/.regal/config.yaml ./models/meshery-core/0.7.2/v1.0.0/policies
-
-## Run Rego policy unit tests using OPA and Go test runner
+## Run the relationship evaluation engine tests
 policy-test:
-	@echo "Running OPA Rego policy tests..."
+	@echo "Running relationship policy tests..."
 	@cd server/policies && go test -v ./...
 
 ## Build the Go relationship engine as a wasm binary for browser/extension use
