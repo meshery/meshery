@@ -4,7 +4,8 @@
 commands:
   # Scoped to changed root-module Go packages (server/ excluding server/tools/, server/policies/wasm/, and generated code, plus mesheryctl/).
   # UI-only and docs-only changes pass lint locally without running npm/eslint; remote CI owns full UI lint.
-  lint: go run ./server/internal/lint/nomistakes lint
+  # Cached diagnostics contain absolute source paths, so keep them in this worktree.
+  lint: sh -c 'GOLANGCI_LINT_CACHE="$PWD/.go-cache/golangci-lint" exec go run ./server/internal/lint/nomistakes lint'
   format: go run ./server/internal/lint/nomistakes format
 
 ignore_patterns:
