@@ -11,7 +11,7 @@ const CustomDateTimeWidget = (props: DateTimeWidgetProps) => {
   const inputType = 'datetime-local';
   const value = utcToLocal(props.value);
   const onChange = (value: string) => {
-    props.onChange(localToUTC(value));
+    props.onChange(value ? localToUTC(value) : value);
   };
   return (
     <BaseInput

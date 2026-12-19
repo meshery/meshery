@@ -112,7 +112,7 @@ func resolveSelectorModels(name string, kinds map[string]map[string]bool) []stri
 }
 
 // A selector matches a component only when matchKind accepts the kind and matchName accepts the
-// component's model name and its kind (isRelationshipFeasible). A selector
+// component's model name (isRelationshipFeasible). A selector
 // whose kind is not a component of the model it names can therefore never
 // match. Every selector kind in the seeded relationships must be a component
 // kind of the model the selector names (meshery/meshery#23093). Selectors
