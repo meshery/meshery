@@ -2750,6 +2750,9 @@ func TestSignupStartPostCreateStateSaveFailureReportsOrphan(t *testing.T) {
 			if !strings.Contains(err.Error(), "code was sent") || !strings.Contains(err.Error(), "verification email") || !strings.Contains(err.Error(), "system login") {
 				t.Fatalf("unexpected error text: %v", err)
 			}
+			if n := strings.Count(err.Error(), "system login"); n != 1 {
+				t.Errorf("returned error has system login guidance %d times, want once: %v", n, err)
+			}
 			if tc.jsonOut {
 				if strings.TrimSpace(stdout) != "" {
 					t.Errorf("json failure mode printed non-empty stdout: %q", stdout)
