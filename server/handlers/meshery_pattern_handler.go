@@ -488,19 +488,25 @@ func (h *Handler) VerifyAndConvertToDesign(
 			mesheryPattern.SourceContent = sourceContent
 		}
 
-		fileToImport := FileToImport{
-			Data:     sourceContent,
-			FileName: mesheryPattern.Name,
-		}
-
 		// A design's display name can lack the extension of the original chart,
 		// or carry a version suffix like shop.v1 or shop-1.2.3.
-		chartName := strings.ToLower(mesheryPattern.Name)
-		hasChartExtension := strings.HasSuffix(chartName, ".tgz") || strings.HasSuffix(chartName, ".tar.gz")
-		inferChart := mesheryPattern.Type.String == string(core.HelmChart) &&
-			!hasChartExtension && detectFileType(sourceContent) == ".tar.gz"
-		if inferChart {
-			fileToImport.FileName += ".tgz"
+		fileName := mesheryPattern.Name
+		lowerName := strings.ToLower(fileName)
+		isCompressedChart := mesheryPattern.Type.String == string(core.HelmChart) &&
+			detectFileType(sourceContent) == ".tar.gz"
+		hasChartExtension := strings.HasSuffix(lowerName, ".tgz") || strings.HasSuffix(lowerName, ".tar.gz")
+		inferChart := isCompressedChart && !hasChartExtension
+		switch {
+		case inferChart:
+			fileName += ".tgz"
+		case isCompressedChart && strings.HasSuffix(lowerName, ".tar.gz"):
+			fileName = fileName[:len(fileName)-len(".tar.gz")] + ".tar.gz"
+		case isCompressedChart && strings.HasSuffix(lowerName, ".tgz"):
+			fileName = fileName[:len(fileName)-len(".tgz")] + ".tgz"
+		}
+		fileToImport := FileToImport{
+			Data:     sourceContent,
+			FileName: fileName,
 		}
 
 		// Opening or downloading a legacy chart shouldn't wait for an import's optional renders.

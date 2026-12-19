@@ -660,6 +660,8 @@ func TestVerifyAndConvertToDesignKeepsHelmComponentIDsAcrossReads(t *testing.T) 
 	assert.Equal(t, first, read(id, "shop"))
 	assert.Equal(t, first, read(id, "shop.v1"))
 	assert.Equal(t, first, read(id, "shop-1.2.3"))
+	assert.Equal(t, first, read(id, "shop.TGZ"))
+	assert.Equal(t, first, read(id, "shop.TAR.GZ"))
 	for _, cid := range read(uuid.Must(uuid.NewV4()), "shop.tgz") {
 		assert.NotContains(t, first, cid, "another design reused a component ID")
 	}
