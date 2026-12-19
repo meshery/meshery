@@ -10,6 +10,16 @@ type WorkspaceChangeHandler = NonNullable<
   React.ComponentProps<typeof WorkspaceActivityCard>['handleWorkspaceChange']
 >;
 
+// Deep links for each activity row (layer5io/meshery-cloud#3875). The designer
+// URL matches models.DesignLink and MyDesignsWidget. The workspaces page has no
+// per-id route, so every workspace opens the list. There is no in-app profile
+// for a user id, so getUserPath is omitted and the user stays plain text.
+const workspaceActivityLinkBuilders = {
+  getDesignPath: (designId: string) =>
+    designId ? `/extension/meshmap?mode=design&design=${encodeURIComponent(designId)}` : undefined,
+  getWorkspacePath: (workspaceId: string) => (workspaceId ? '/management/workspaces' : undefined),
+};
+
 const WorkspaceActivityWidget = () => {
   const { organization: currentOrg } = useSelector((state: RootState) => state.ui);
   const canViewWorkspaces = useHasPermission(Keys.WorkspaceManagementViewWorkspace);
@@ -73,6 +83,7 @@ const WorkspaceActivityWidget = () => {
       workspaces={workspaceOptions}
       isEventsLoading={canViewWorkspaces && (isEventsLoading || isWorkspacesLoading)}
       workspacePagePath="/management/workspaces"
+      linkBuilders={workspaceActivityLinkBuilders}
     />
   );
 };
