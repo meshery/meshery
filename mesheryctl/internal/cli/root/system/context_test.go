@@ -857,6 +857,8 @@ func TestContextSwitchCmdArgs(t *testing.T) {
 	}{
 		{name: "given no context name when system context switch then throw error with usage", args: []string{}, expectError: true},
 		{name: "given multiple context names when system context switch then throw error with usage", args: []string{"local1", "local2"}, expectError: true},
+		{name: "given an empty context name when system context switch then throw error with usage", args: []string{""}, expectError: true},
+		{name: "given a whitespace context name when system context switch then throw error with usage", args: []string{"   "}, expectError: true},
 		{name: "given one context name when system context switch then no error", args: []string{"local1"}, expectError: false},
 	}
 
