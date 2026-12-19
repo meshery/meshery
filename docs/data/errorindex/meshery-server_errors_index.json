@@ -8196,6 +8196,24 @@
       "suggestedRemediation": [
         "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
       ]
+    },
+    {
+      "code": "meshery-server-1529",
+      "moniker": "ErrPublishedVisibilityCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1529",
+      "severity": "alert",
+      "shortDescription": "The published visibility is reserved for catalog designs",
+      "longDescription": "Local provider user saves can only use the private or public visibility",
+      "probableCause": [
+        "The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider"
+      ],
+      "suggestedRemediation": [
+        "Save the design as private or public instead of published"
+      ]
     }
   ],
   "schemaVersion": 2

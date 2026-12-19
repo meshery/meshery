@@ -4633,6 +4633,15 @@
         "short_description": "An ignored component depends on a component being removed",
         "probable_cause": "The component you are removing is still in the dependsOn list of the ignored component",
         "suggested_remediation": "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+      },
+      "1529": {
+        "name": "ErrPublishedVisibilityCode",
+        "code": "1529",
+        "severity": "Alert",
+        "long_description": "Local provider user saves can only use the private or public visibility",
+        "short_description": "The published visibility is reserved for catalog designs",
+        "probable_cause": "The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider",
+        "suggested_remediation": "Save the design as private or public instead of published"
       }
     }
   }

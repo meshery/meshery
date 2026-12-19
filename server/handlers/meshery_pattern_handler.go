@@ -460,6 +460,20 @@ func (h *Handler) handlePatternPOST(
 
 }
 
+type convertedDesignSaver interface {
+	SaveConvertedMesheryPattern(pattern *models.MesheryPattern) ([]byte, error)
+}
+
+// saveConvertedDesign persists a design rewritten by an internal format
+// conversion. Local provider catalog designs keep Published visibility and
+// must bypass the user-save guard; remote providers use their normal save.
+func saveConvertedDesign(provider models.Provider, token string, pattern *models.MesheryPattern) ([]byte, error) {
+	if saver, ok := provider.(convertedDesignSaver); ok {
+		return saver.SaveConvertedMesheryPattern(pattern)
+	}
+	return provider.SaveMesheryPattern(token, pattern)
+}
+
 // VerifyAndConvertToDesign verifies and converts a pattern to design format if required.
 // A pattern is required to be converted to design format iff,
 // 1. pattern_file attribute is empty, and
@@ -537,7 +551,7 @@ func (h *Handler) VerifyAndConvertToDesign(
 			return nil
 		}
 
-		resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
+		resp, err := saveConvertedDesign(provider, token, mesheryPattern)
 		if err != nil {
 			return ErrSavePattern(err)
 		}
@@ -1542,7 +1556,7 @@ func (h *Handler) CloneMesheryPatternHandler(
 			return
 		}
 		pattern.PatternFile = patternFileStr
-		_, err = provider.SaveMesheryPattern(token, pattern)
+		_, err = saveConvertedDesign(provider, token, pattern)
 		if err != nil {
 			h.log.Error(ErrSavePattern(err))
 
@@ -2211,6 +2225,12 @@ func (h *Handler) handlePatternUpdate(
 	resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
 	if err != nil {
 		errPatternSave := ErrSavePattern(err)
+		status := http.StatusInternalServerError
+		var meshkitErr errors.Error
+		if len(resp) > 0 && json.Unmarshal(resp, &meshkitErr) == nil && len(meshkitErr.ShortDescription) > 0 {
+			errPatternSave = &meshkitErr
+			status = http.StatusBadRequest
+		}
 		h.log.Error(errPatternSave)
 
 		event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
@@ -2219,7 +2239,7 @@ func (h *Handler) handlePatternUpdate(
 
 		h.persistAndPublish(provider, token, userID, event)
 
-		writeMeshkitError(rw, errPatternSave, http.StatusInternalServerError)
+		writeMeshkitError(rw, errPatternSave, status)
 		return
 	}
 
