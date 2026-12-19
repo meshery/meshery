@@ -580,10 +580,10 @@ func cachedComponentConfiguration(comp *component.ComponentDefinition, design *p
 	return comp.Configuration
 }
 
-// resolveComponentPath resolves "_" wildcards in path against comp's envelope
-// first and its effective configuration second. The generic map is only built
-// when the path actually contains a wildcard; otherwise resolvePath would
-// return the path unchanged without reading it.
+// resolveComponentPath resolves "_" wildcards in path, using the non-empty
+// array from comp's envelope first and from its effective configuration second
+// at each wildcard prefix. When the path has no wildcard it is returned
+// unchanged without reading the component.
 func resolveComponentPath(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile, maps componentMapCache) []string {
 	if !slices.Contains(path, "_") {
 		return path

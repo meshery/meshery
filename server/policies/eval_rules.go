@@ -270,8 +270,9 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 
 // resolveComponentPaths resolves wildcards ("_") in a path against a component's effective data.
 // For paths starting with "configuration", it navigates the component's effective configuration
-// (resolving aliases against design). For other paths, it checks the component envelope first
-// and falls back to the effective configuration when no array is present there.
+// (resolving aliases against design). For other paths, it resolves each wildcard array against
+// the component envelope first and falls back to the effective configuration when the envelope
+// has no non-empty array there.
 func resolveComponentPaths(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile) [][]string {
 	if comp == nil || len(path) == 0 {
 		return [][]string{path}
@@ -413,7 +414,10 @@ func selectorItemKind(sel relationship.SelectorItem) string {
 }
 
 // configurationForComponentAtPath gets the value at a path in a component,
-// handling the "configuration" prefix and alias resolution.
+// handling the "configuration" prefix and alias resolution. Unprefixed paths
+// read the component envelope first and fall back to the effective
+// configuration when the envelope has no value, matching isConfigurationPath's
+// write target.
 func configurationForComponentAtPath(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile) interface{} {
 	if len(path) == 0 {
 		return nil

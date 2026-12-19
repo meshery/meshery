@@ -146,10 +146,11 @@ func newAddRelationshipAction(rel *relationship.RelationshipDefinition) PolicyAc
 // isConfigurationPath reports whether a mutator/mutated reference addresses the
 // component's effective configuration rather than the component envelope. A
 // leading "configuration" segment descends into Configuration; an unprefixed
-// path addresses Configuration when its value or its deepest existing prefix
-// resolves there rather than only in the envelope, matching the target
-// configurationForComponentAtPath reads through so applyComponentConfigPatches
-// writes and removes from the same object.
+// path addresses Configuration when the envelope has no value at the leaf and
+// either Configuration has a value there or Configuration's deepest existing
+// prefix is at least as deep as the envelope's (ties go to Configuration). This
+// matches the target configurationForComponentAtPath reads through so
+// applyComponentConfigPatches writes and removes from the same object.
 func isConfigurationPath(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile) bool {
 	if len(path) == 0 {
 		return false
