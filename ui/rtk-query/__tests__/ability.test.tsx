@@ -121,6 +121,103 @@ describe('ability — useGetCurrentAbilities', () => {
     renderHook(() => useGetCurrentAbilities({ id: 'org-7' }));
     expect(updateMock).toHaveBeenCalledWith([{ action: 'read', subject: 'connections' }]);
   });
+
+  it('does not call ability.update when org is missing (skipped)', async () => {
+    useGetUserKeysMock.mockReturnValue({ data: { keys: [] }, isLoading: false });
+    const { useGetCurrentAbilities } = await import('../ability');
+    const { renderHook } = await import('@testing-library/react');
+    renderHook(() => useGetCurrentAbilities(null));
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('does not wipe ability while keys are loading or fetching', async () => {
+    useGetUserKeysMock.mockReturnValue({ data: undefined, isLoading: true, isFetching: true });
+    const { useGetCurrentAbilities } = await import('../ability');
+    const { renderHook, rerender } = await import('@testing-library/react').then((m) => ({
+      ...m,
+      ...m.renderHook(({ org }) => useGetCurrentAbilities(org), {
+        initialProps: { org: { id: 'org-1' } },
+      }),
+    }));
+    expect(updateMock).not.toHaveBeenCalled();
+
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'old', function: 'Designs' }] },
+      isLoading: false,
+      isFetching: true,
+    });
+    rerender({ org: { id: 'org-2' } });
+    expect(updateMock).not.toHaveBeenCalled();
+
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'new', function: 'Workspaces' }] },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+    });
+    rerender({ org: { id: 'org-2' } });
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock).toHaveBeenCalledWith([{ action: 'new', subject: 'workspaces' }]);
+  });
+
+  it('does not wipe ability when keys query errors or data.keys is absent', async () => {
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [{ id: 'stale', function: 'Designs' }] },
+      isLoading: false,
+      isFetching: false,
+      isError: true,
+    });
+    const { useGetCurrentAbilities } = await import('../ability');
+    const { renderHook } = await import('@testing-library/react');
+    renderHook(() => useGetCurrentAbilities({ id: 'org-5' }));
+    expect(updateMock).not.toHaveBeenCalled();
+
+    useGetUserKeysMock.mockReturnValue({
+      data: {},
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+    });
+    renderHook(() => useGetCurrentAbilities({ id: 'org-5' }));
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('updates ability with empty rules when the server explicitly returns keys: []', async () => {
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys: [] },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+    });
+    const { useGetCurrentAbilities } = await import('../ability');
+    const { renderHook } = await import('@testing-library/react');
+    renderHook(() => useGetCurrentAbilities({ id: 'org-empty' }));
+    expect(updateMock).toHaveBeenCalledWith([]);
+  });
+
+  it('does not call ability.update synchronously during render', async () => {
+    const keys = [{ id: 'read', function: 'Connections' }];
+    useGetUserKeysMock.mockReturnValue({
+      data: { keys },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+    });
+    const { useGetCurrentAbilities } = await import('../ability');
+    const { render } = await import('@testing-library/react');
+    let calledDuringRender = false;
+    updateMock.mockImplementationOnce(() => {
+      calledDuringRender = true;
+    });
+    const Probe = () => {
+      useGetCurrentAbilities({ id: 'org-sync' });
+      const sawUpdate = calledDuringRender;
+      return React.createElement('div', { 'data-testid': 'probe' }, String(sawUpdate));
+    };
+    render(React.createElement(Probe));
+    expect(screen.getByTestId('probe')).toHaveTextContent('false');
+    expect(updateMock).toHaveBeenCalledWith([{ action: 'read', subject: 'connections' }]);
+  });
 });
 
 describe('ability — LoadSessionGuard component', () => {
