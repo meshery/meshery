@@ -334,12 +334,12 @@ func (c *Client) labelValuesSegment(ctx context.Context, label string) (string, 
 		}
 		return label, nil
 	}
-	if ambiguous {
-		// EscapeName passes legacy names through; quote their underscores for a decoding server.
-		encoded = "U__" + strings.ReplaceAll(label, "_", "__")
-	}
 	if decodeLabelSegment(encoded, version) == label {
 		return encoded, nil
+	}
+	if ambiguous {
+		// EscapeName passes legacy names through; quote their underscores for a decoding server.
+		return "U__" + strings.ReplaceAll(label, "_", "__"), nil
 	}
 	if !strings.Contains(label, "/") && decodeLabelSegment(label, version) == label {
 		return label, nil

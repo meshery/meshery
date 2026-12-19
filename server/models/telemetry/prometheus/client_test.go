@@ -218,6 +218,8 @@ func TestLabelValuesRequestPath(t *testing.T) {
 		{"U__6a__", "U__6a__", `{"version":"3.0.0"}`},
 		{"U__6a__", "U__U____6a____", `{"version":"3.0.1"}`},
 		{"U__6a__", "U__U____6a____", `{"version":"3.5.0"}`},
+		{"U__service_1f680_", "U__service_1f680_", `{"version":"3.0.1"}`},
+		{"U__service_1f680_", "U__U____service__1f680__", `{"version":"3.5.0"}`},
 		// VictoriaMetrics v1.122.0 reports a compatibility version without an application name.
 		{"service.tier", "service.tier", `{"version":"2.24.0"}`},
 		{"service-tier", "service-tier", `{"version":"2.24.0"}`},
