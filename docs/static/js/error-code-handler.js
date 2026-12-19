@@ -21,6 +21,10 @@ function displayErrorCode() {
     return;
   }
 
+  setErrorDetailsExpanded(parentRow, true);
+}
+
+function setErrorDetailsExpanded(parentRow, expanded) {
   const detailsId = parentRow.dataset.detailsId;
   if (!detailsId) {
     return;
@@ -31,9 +35,21 @@ function displayErrorCode() {
     return;
   }
 
-  hiddenRow.style.display = "table-row";
-  hiddenRow.style.visibility = "visible";
+  if (expanded === undefined) {
+    expanded = hiddenRow.style.visibility !== "visible";
+  }
+  hiddenRow.style.display = expanded ? "table-row" : "none";
+  hiddenRow.style.visibility = expanded ? "visible" : "hidden";
+  const toggle = parentRow.querySelector(".error-details-toggle");
+  if (toggle) toggle.setAttribute("aria-expanded", String(expanded));
 }
+
+document.addEventListener("click", function (event) {
+  const row = event.target.closest("tr[data-details-id]");
+  if (!row || event.target.closest("a")) return;
+
+  setErrorDetailsExpanded(row);
+});
 
 document.addEventListener("DOMContentLoaded", displayErrorCode);
 window.addEventListener("hashchange", displayErrorCode);
