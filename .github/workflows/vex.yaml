@@ -38,7 +38,7 @@ jobs:
           echo "vuln_count=$vulns" >> $GITHUB_OUTPUT
 
       - name: Meterian Scanner
-        uses: MeterianHQ/meterian-github-action@v1.0.17
+        uses: MeterianHQ/meterian-github-action@v1.0.19
         continue-on-error: true
         with:
             oss: true
