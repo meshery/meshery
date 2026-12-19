@@ -1140,14 +1140,15 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 		return nil, ErrUnmarshal(err, "User Pref")
 	}
 
-	prefLocal, _ := l.ReadFromPersister(up.ID.String())
-
 	// Guard up.Preferences: up is pre-initialized with a non-nil Preferences, so
 	// an absent `preferences` field stays non-nil; but an explicit
 	// `"preferences": null` from the remote provider overwrites it to nil.
 	// Nothing to merge or persist in that case.
 	if up.Preferences != nil {
-		if merged, ok := mergeRemoteUserPreferences(prefLocal, up.Preferences); ok {
+		prefLocal, err := l.ReadFromPersister(up.ID.String())
+		if err != nil && meshkiterrors.GetCode(err) != ErrUnmarshalCode {
+			l.Log.Warn(err)
+		} else if merged, ok := mergeRemoteUserPreferences(prefLocal, up.Preferences); ok {
 			_ = l.writePreservingUpdatedAt(up.ID.String(), merged)
 		}
 	}

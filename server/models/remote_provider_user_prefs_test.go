@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"gorm.io/gorm"
 )
 
 const (
@@ -261,5 +263,123 @@ func TestGetUserDetails_FirstRecordPreferencesKeepsNewerLocalPreferences(t *test
 	}
 	if got := after.RemoteProviderPreferences["badges"]; got != "remote" {
 		t.Fatalf("RemoteProviderPreferences[badges] = %v, want remote", got)
+	}
+}
+
+func TestGetUserDetails_TransientReadErrorKeepsLocalPreferences(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4()).String()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"id":          userID,
+			"preferences": staleRemoteUserPreferences(map[string]interface{}{"badges": "remote"}),
+		})
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: UsersProfile, Endpoint: "/user"}}
+	provider.SessionPreferencePersister = newTestSessionPreferencePersister(t)
+
+	if err := provider.WriteToPersister(userID, &Preference{}); err != nil {
+		t.Fatalf("seed local preferences: %v", err)
+	}
+	if err := provider.WriteToPersister(userID, &Preference{
+		MeshAdapters:              []*Adapter{{Location: userPrefsTestAdapterM1}, {Location: userPrefsTestAdapterM2}},
+		RemoteProviderPreferences: map[string]interface{}{"badges": "local"},
+	}); err != nil {
+		t.Fatalf("record local preferences: %v", err)
+	}
+	before, err := provider.ReadFromPersister(userID)
+	if err != nil {
+		t.Fatalf("read local preferences before GetUserDetails: %v", err)
+	}
+
+	var failedOnce atomic.Bool
+	if err := provider.SessionPreferencePersister.DB.Callback().Query().Before("gorm:query").Register("test:fail_first_pref_read", func(tx *gorm.DB) {
+		if tx.Statement.Table == "user_preferences" && failedOnce.CompareAndSwap(false, true) {
+			_ = tx.AddError(errors.New("database is locked"))
+		}
+	}); err != nil {
+		t.Fatalf("register query callback: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/user", nil)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+	user, err := provider.GetUserDetails(req)
+	if err != nil {
+		t.Fatalf("GetUserDetails: %v", err)
+	}
+	if user == nil || user.ID.String() != userID {
+		t.Fatalf("remote user ID was not decoded (got %v)", user)
+	}
+	if !failedOnce.Load() {
+		t.Fatal("query callback did not fire during GetUserDetails")
+	}
+
+	after, err := provider.ReadFromPersister(userID)
+	if err != nil {
+		t.Fatalf("read local preferences after GetUserDetails: %v", err)
+	}
+	want := []string{userPrefsTestAdapterM1, userPrefsTestAdapterM2}
+	if got := userPrefsTestAdapterLocations(after); !reflect.DeepEqual(got, want) {
+		t.Fatalf("local adapters = %v, want %v", got, want)
+	}
+	if got := after.RemoteProviderPreferences["badges"]; got != "local" {
+		t.Fatalf("RemoteProviderPreferences[badges] = %v, want local", got)
+	}
+	if !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatalf("UpdatedAt = %v, want %v", after.UpdatedAt, before.UpdatedAt)
+	}
+}
+
+func TestGetUserDetails_UnmarshalErrorReplacesCorruptLocalPreferences(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4()).String()
+	remoteUpdatedAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Nanosecond)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"id": userID,
+			"preferences": map[string]interface{}{
+				"meshAdapters":              []map[string]interface{}{{"adapterLocation": userPrefsTestAdapterM1}},
+				"remoteProviderPreferences": map[string]interface{}{"badges": "remote"},
+				"updatedAt":                 remoteUpdatedAt.Format(time.RFC3339Nano),
+			},
+		})
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: UsersProfile, Endpoint: "/user"}}
+	provider.SessionPreferencePersister = newTestSessionPreferencePersister(t)
+
+	if err := provider.SessionPreferencePersister.DB.Model(&UserPreference{}).Create(&UserPreference{
+		ID:              userID,
+		PreferenceBytes: []byte("{not-json"),
+	}).Error; err != nil {
+		t.Fatalf("seed corrupt local preferences: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/user", nil)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+	if _, err := provider.GetUserDetails(req); err != nil {
+		t.Fatalf("GetUserDetails: %v", err)
+	}
+
+	after, err := provider.ReadFromPersister(userID)
+	if err != nil {
+		t.Fatalf("read local preferences after GetUserDetails: %v", err)
+	}
+	want := []string{userPrefsTestAdapterM1}
+	if got := userPrefsTestAdapterLocations(after); !reflect.DeepEqual(got, want) {
+		t.Fatalf("local adapters = %v, want %v", got, want)
+	}
+	if got := after.RemoteProviderPreferences["badges"]; got != "remote" {
+		t.Fatalf("RemoteProviderPreferences[badges] = %v, want remote", got)
+	}
+	if !after.UpdatedAt.Equal(remoteUpdatedAt) {
+		t.Fatalf("UpdatedAt = %v, want %v", after.UpdatedAt, remoteUpdatedAt)
 	}
 }
