@@ -847,7 +847,20 @@ func TestProcessConnectionRegistration_KubernetesKind_PersistIdempotentWithSameC
 	trackerID := core.Uuid(uuid.Must(uuid.NewV4()))
 	ctxID := "ctx-idem-id"
 	// DB already has this context linked to trackerID (e.g. a retry of the same request).
-	if err := db.Create(&models.K8sContext{ID: ctxID, Name: "k8s-idem", ConnectionID: trackerID.String()}).Error; err != nil {
+	// Server/Cluster/Auth are populated so the state machine can initialize and the
+	// idempotent path runs end-to-end, failing only at the unreachable-cluster ping.
+	if err := db.Create(&models.K8sContext{
+		ID: ctxID, Name: "k8s-idem", ConnectionID: trackerID.String(),
+		Server: "https://127.0.0.1:1",
+		Cluster: map[string]interface{}{
+			"name":    "k8s-idem",
+			"cluster": map[string]interface{}{"server": "https://127.0.0.1:1"},
+		},
+		Auth: map[string]interface{}{
+			"name": "k8s-idem",
+			"user": map[string]interface{}{"token": "dummy-token"},
+		},
+	}).Error; err != nil {
 		t.Fatalf("save k8s context: %v", err)
 	}
 
@@ -869,7 +882,18 @@ func TestProcessConnectionRegistration_KubernetesKind_PersistIdempotentWithSameC
 	}
 	provider := &stubK8sContextProvider{
 		DefaultLocalProvider: base,
-		stubContext:          models.K8sContext{ID: ctxID, Name: "k8s-idem", ConnectionID: ""},
+		stubContext: models.K8sContext{
+			ID: ctxID, Name: "k8s-idem", ConnectionID: "",
+			Server: "https://127.0.0.1:1",
+			Cluster: map[string]interface{}{
+				"name":    "k8s-idem",
+				"cluster": map[string]interface{}{"server": "https://127.0.0.1:1"},
+			},
+			Auth: map[string]interface{}{
+				"name": "k8s-idem",
+				"user": map[string]interface{}{"token": "dummy-token"},
+			},
+		},
 	}
 
 	userUUID := uuid.Must(uuid.NewV4())
@@ -896,13 +920,27 @@ func TestProcessConnectionRegistration_KubernetesKind_PersistIdempotentWithSameC
 
 	h.ProcessConnectionRegistration(rec, req, nil, user, provider)
 
-	// Handler must NOT have refused with ErrUpdateConnection - idempotent path should proceed.
+	// Idempotent path must proceed past persistence and register the machine, which
+	// then fails at the unreachable-cluster ping (ErrSendMachineEventCode). An
+	// assertion that just rules out ErrUpdateConnection would pass even on an
+	// ErrInitializeMachine failure that never reached the event-send path, so
+	// pin the expected code and tracker membership explicitly.
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d. body: %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
 	var resp map[string]interface{}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal error response: %v", err)
 	}
-	if code, _ := resp["code"].(string); code == ErrUpdateConnectionCode {
+	code, _ := resp["code"].(string)
+	if code == ErrUpdateConnectionCode {
 		t.Fatalf("got ErrUpdateConnection on idempotent same-id path; body = %s", rec.Body.String())
+	}
+	if code != ErrSendMachineEventCode {
+		t.Fatalf("expected error code %s (ErrSendMachineEventCode) proving the idempotent path reached the event-send step, got %s; body = %s", ErrSendMachineEventCode, code, rec.Body.String())
+	}
+	if _, ok := tracker.Get(trackerID); !ok {
+		t.Fatal("expected newly initialized machine to be registered in tracker on idempotent path")
 	}
 	// DB must still hold trackerID (unchanged).
 	var current models.K8sContext
