@@ -29,4 +29,10 @@ func TestErrorSentencesAreNotSplit(t *testing.T) {
 
 	dirErr := ErrCreateDir(fmt.Errorf("boom"), "/tmp/meshery")
 	assert.Equal(t, "Error creating directory. Path: /tmp/meshery", errors.GetSDescription(dirErr))
+
+	composeErr := ErrUnmarshalDockerCompose(fmt.Errorf("boom"), "/tmp/meshery.yaml")
+	assert.Equal(t, "Error processing JSON response from Meshery Server. File: /tmp/meshery.yaml", errors.GetSDescription(composeErr))
+
+	clientErr := ErrCreatingDockerClient(fmt.Errorf("boom"))
+	assert.Equal(t, "Error occurred while creating Docker client from config file. Cause: boom", errors.GetLDescription(clientErr))
 }

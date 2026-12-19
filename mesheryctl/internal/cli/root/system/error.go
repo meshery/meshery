@@ -191,7 +191,8 @@ func ErrResetMeshconfig(err error) error {
 
 // MeshKit joins the strings of a field with ".", and the error reference exports
 // only string literals. So keep the fixed text as a literal and give a value its
-// own sentence.
+// own sentence. The value string starts with a space on purpose: the join
+// adds the period, but not the space after it.
 func ErrApplyManifest(err error, deleteStatus, updateStatus bool) error {
 	return errors.New(ErrApplyManifestCode, errors.Alert, []string{"Error applying manifest", fmt.Sprintf(" Update: %t, delete: %t", updateStatus, deleteStatus)}, []string{err.Error()}, []string{}, []string{})
 }
@@ -216,7 +217,7 @@ func ErrUnmarshalDockerCompose(err error, obj string) error {
 	return errors.New(
 		ErrUnmarshalDockerComposeCode,
 		errors.Alert,
-		[]string{"Error processing JSON response from Meshery Server", obj},
+		[]string{"Error processing JSON response from Meshery Server", fmt.Sprintf(" File: %s", obj)},
 		[]string{err.Error()},
 		[]string{"Either the JSON response is invalid or the Response is distorted"},
 		[]string{"Ensure Meshery Server is running and you have a strong network connection"})
@@ -318,7 +319,7 @@ func ErrCreatingDockerClient(err error) error {
 		ErrCreatingDockerClientCode,
 		errors.Critical,
 		[]string{"Failed to create Docker client"},
-		[]string{"Error occurred while creating Docker client from config file", err.Error()},
+		[]string{"Error occurred while creating Docker client from config file", fmt.Sprintf(" Cause: %v", err)},
 		[]string{"Missing or invalid docker config"},
 		[]string{"Please check the Docker config file for any errors or missing information. Make sure it is correctly formatted and contains all the required fields."})
 }
