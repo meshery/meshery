@@ -129,7 +129,7 @@ vi.mock('@/assets/icons', () => ({
 vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async () => {
   const { optionsList } = await import('@rjsf/utils');
   return {
-    default: function MockCatalogForm({ formData, formRef, jsonSchema, onChange, uiSchema, debounceChanges }: any) {
+    default: function MockCatalogForm({ formData, formRef, jsonSchema, onChange, uiSchema }: any) {
       const [data, setData] = React.useState(formData);
       const schemaRef = React.useRef({ ...jsonSchema });
       React.useEffect(() => {
@@ -157,7 +157,6 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
 
       React.useEffect(() => {
         if (data === formData) return;
-        if (!debounceChanges) return;
         const timer = setTimeout(() => onChange(data), 400);
         return () => clearTimeout(timer);
       }, [data, formData, onChange]);
@@ -168,34 +167,24 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
           <input
             aria-label="Catalog description"
             value={data?.patternInfo ?? ''}
-            onChange={(event) => {
-              const nextData = { ...data, patternInfo: event.target.value };
-              setData(nextData);
-              if (!debounceChanges) onChange(nextData);
-            }}
+            onChange={(event) => setData({ ...data, patternInfo: event.target.value })}
           />
           <input
             aria-label="Catalog caveats"
             value={data?.patternCaveats ?? ''}
-            onChange={(event) => {
-              const nextData = { ...data, patternCaveats: event.target.value };
-              setData(nextData);
-              if (!debounceChanges) onChange(nextData);
-            }}
+            onChange={(event) => setData({ ...data, patternCaveats: event.target.value })}
           />
           <select
             multiple
             aria-label="Technology"
             value={data?.compatibility ?? []}
             disabled={uiSchema?.compatibility?.['ui:disabled']}
-            onChange={(event) => {
-              const nextData = {
+            onChange={(event) =>
+              setData({
                 ...data,
                 compatibility: Array.from(event.target.selectedOptions, (option) => option.value),
-              };
-              setData(nextData);
-              if (!debounceChanges) onChange(nextData);
-            }}
+              })
+            }
           >
             {choices?.map(({ label, value }) => (
               <option key={String(value)} value={String(value)}>
@@ -824,8 +813,10 @@ describe('InfoModal', () => {
       if (editTechnology) {
         await userEvent.selectOptions(technology, 'Kubernetes');
       }
+      const actionButton = screen.getByRole('button', { name: action, exact: true });
+      await waitFor(() => expect(actionButton).toBeEnabled(), { timeout: 1000 });
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: action, exact: true }));
+        fireEvent.click(actionButton);
       });
 
       const requestBody =
@@ -1075,15 +1066,17 @@ describe('InfoModal', () => {
       const technology = await screen.findByRole('listbox', { name: 'Technology' });
       await screen.findByRole('option', { name: 'Kubernetes' });
       await user.selectOptions(technology, 'Kubernetes');
+      await waitFor(() => expect(screen.getByTestId('save-btn')).toBeEnabled(), { timeout: 1000 });
       await user.deselectOptions(technology, 'Kubernetes');
       await user.click(screen.getByRole('button', { name: action }));
       if (action === 'Save') {
         await waitFor(() => expect(updatePatternMock).toHaveBeenCalledTimes(1));
-        expect(JSON.parse(updatePatternMock.mock.calls[0]![0].updateBody).catalogData.compatibility).toEqual([]);
+        expect(
+          JSON.parse(updatePatternMock.mock.calls[0]![0].updateBody).catalogData.compatibility,
+        ).toEqual([]);
       } else {
         expect(publishMock).not.toHaveBeenCalled();
       }
     },
   );
-
 });

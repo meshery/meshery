@@ -494,7 +494,6 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
                     jsonSchema={catalogSchema}
                     uiSchema={uiSchema}
                     onChange={handleFormChange}
-                    debounceChanges={false}
                     liveValidate={false}
                     formRef={formRef}
                     hideTitle={true}
