@@ -305,10 +305,8 @@ printf '%s\n' "$PASS" | mesheryctl system signup start -p Meshery --email jane@e
 			ResendAvailableAt: translateServerTime(su.Verification.ResendAvailableAt, serverNow, localNow),
 		}
 		if _, err := savePendingSignupState(stateDir, state); err != nil {
+			// The root command prints the returned error, guidance included.
 			const msg = "A verification code was sent, but the pending sign-up state could not be saved locally, so this sign-up cannot be completed locally. Finish verification through the link in the verification email and then sign in with `mesheryctl system login`."
-			if !jsonOut {
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), msg)
-			}
 			return fmt.Errorf("%s: %w", msg, err)
 		}
 
@@ -410,9 +408,7 @@ mesheryctl system signup verify --signup-id 00000000-0000-0000-0000-000000000000
 			// The server already verified the account and minted a one-time token,
 			// so discard the pending state even though saving auth.json failed.
 			_ = os.Remove(statePath)
-			if !jsonOut {
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Your account was created and verified, but the token could not be saved. Sign in with `mesheryctl system login`.")
-			}
+			// The returned error carries the sign-in guidance.
 			return wrapVerifyTokenSaveError(tokenLocation, err)
 		}
 

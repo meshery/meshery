@@ -1846,6 +1846,7 @@ func TestSignupErrorsAreNotLogged(t *testing.T) {
 	}{
 		{name: "no terminal", code: ErrSignupTerminalRequiredCode},
 		{name: "two password sources", args: []string{"start", "-p", "Meshery", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", "pw.txt", "--password-stdin"}, code: ErrSignupInvalidInputCode},
+		{name: "malformed verification code", args: []string{"verify", "--signup-id", "6f1c2b7e-0000-4000-8000-000000000001", "--code", "abc"}, code: ErrSignupInvalidInputCode},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, logs, err := executeSignupCmdIO(t, nil, tc.args...)
@@ -2753,8 +2754,8 @@ func TestSignupStartPostCreateStateSaveFailureReportsOrphan(t *testing.T) {
 				if strings.TrimSpace(stdout) != "" {
 					t.Errorf("json failure mode printed non-empty stdout: %q", stdout)
 				}
-			} else if !strings.Contains(stdout, "system login") {
-				t.Errorf("text failure mode stdout missing email/login guidance: %q", stdout)
+			} else if strings.Contains(stdout, "system login") {
+				t.Errorf("text failure mode printed the guidance that the returned error already carries: %q", stdout)
 			}
 			assertNoSecretLeak(t, "post-create state save failure", stdout+stderr+logs+err.Error(), pw)
 		})
@@ -2801,8 +2802,8 @@ func TestSignupVerifyRemovesPendingStateOnTokenWriteFailure(t *testing.T) {
 				if strings.TrimSpace(stdout) != "" {
 					t.Errorf("json failure mode printed non-empty stdout: %q", stdout)
 				}
-			} else if !strings.Contains(stdout, "system login") {
-				t.Errorf("stdout missing system login guidance: %q", stdout)
+			} else if strings.Contains(stdout, "system login") {
+				t.Errorf("text failure mode printed the guidance that the returned error already carries: %q", stdout)
 			}
 			if _, statErr := os.Stat(statePath); !os.IsNotExist(statErr) {
 				t.Fatalf("stale pending state %s still exists after verified token-write failure (stat err=%v)", statePath, statErr)
