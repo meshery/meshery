@@ -109,6 +109,21 @@ it.each([
   expect(screen.getByLabelText('Panel title')).toHaveValue(name);
 });
 
+it('trims a manually edited panel title even when it matches the discovered name', () => {
+  previewHook.mockReturnValue([vi.fn(), { isFetching: false }]);
+  metricsHook.mockReturnValue({ data: [' CPU usage '] });
+  const onAdd = vi.fn();
+  renderExplorer(onAdd);
+  fireEvent.click(screen.getByRole('button', { name: 'CPU usage' }));
+  const title = screen.getByLabelText('Panel title');
+  fireEvent.change(title, { target: { value: ' ' } });
+  const add = screen.getByRole('button', { name: 'Add panel' });
+  expect(add).toBeDisabled();
+  fireEvent.change(title, { target: { value: ' CPU usage ' } });
+  fireEvent.click(add);
+  expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ title: 'CPU usage' }));
+});
+
 it('keeps PromQL captures and expands time macros in preview and saved panel requests', async () => {
   const expr =
     'label_replace(rate(http_requests_total[$__rate_interval]), "service", "$name$__interval_ms毫秒-${__range}-\\x24__interval", "job", "(?P<name>[^:]+):(?P<__range>.+)")';
