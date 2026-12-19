@@ -79,7 +79,13 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 	// Persist the freshly-resolved context (k8sContext, which now carries the
 	// server ID and version assigned above) rather than the machine's original
 	// copy, so a brand-new connection is created with its server ID already set.
-	_, err = provider.SaveK8sContext(token, k8sContext, nil)
+	connection, err := provider.SaveK8sContext(token, k8sContext, nil)
+	connectionID := ""
+	if err == nil {
+		if id := connection.ID.String(); id != "" && id != uuid.Nil.String() {
+			connectionID = id
+		}
+	}
 	if errors.Is(err, models.ErrContextAlreadyPersisted) {
 		machinectx.log.Info(fmt.Sprintf("context already persisted (\"%s\" at %s)", k8sContext.Name, k8sContext.Server))
 		// The connection already exists, but its persisted kubernetesServerId can
@@ -100,11 +106,17 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", k8sContext.Name, k8sContext.Server)).WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
 
-	// Update only the enriched server ID and version under setupLock, preserving
-	// any concurrent updates to other fields on the stored context.
+	// Update only the enriched server ID, version, and provider-assigned
+	// connection ID under setupLock, preserving any concurrent updates to other
+	// fields on the stored context. The connection ID returned by SaveK8sContext
+	// is authoritative for remote providers, which assign their own ID instead
+	// of using the locally derived Kubernetes context ID.
 	machinectx.setupLock.Lock()
 	machinectx.K8sContext.KubernetesServerID = k8sContext.KubernetesServerID
 	machinectx.K8sContext.Version = k8sContext.Version
+	if connectionID != "" {
+		machinectx.K8sContext.ConnectionID = connectionID
+	}
 	machinectx.setupLock.Unlock()
 
 	// machinectx.log.Debug("exiting execute func from discovered state", connection)
