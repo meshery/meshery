@@ -170,6 +170,13 @@ function countSignificantLines(src, file) {
   return count;
 }
 
+// Path of a scanned file relative to ui/, always with forward slashes so the
+// report is the same on every platform: path.relative() uses backslashes on
+// Windows.
+function relativeToUi(file) {
+  return path.relative(UI_ROOT, file).split(path.sep).join('/');
+}
+
 function main() {
   const args = process.argv.slice(2);
   const showAll = args.includes('--all');
@@ -186,9 +193,7 @@ function main() {
     try {
       src = fs.readFileSync(file, 'utf8');
     } catch (error) {
-      process.stderr.write(
-        `WARN size: unable to read ${path.relative(UI_ROOT, file)}: ${error.message}\n`,
-      );
+      process.stderr.write(`WARN size: unable to read ${relativeToUi(file)}: ${error.message}\n`);
       continue;
     }
 
@@ -197,13 +202,13 @@ function main() {
       lines = countSignificantLines(src, file);
     } catch (error) {
       process.stderr.write(
-        `WARN size: parser failed for ${path.relative(UI_ROOT, file)}; using non-empty-line fallback: ${error.message}\n`,
+        `WARN size: parser failed for ${relativeToUi(file)}; using non-empty-line fallback: ${error.message}\n`,
       );
       lines = src.split(/\r?\n/).filter((line) => line.trim() !== '').length;
     }
 
     if (lines < WARN_THRESHOLD) continue;
-    measured.push({ file: path.relative(UI_ROOT, file), lines });
+    measured.push({ file: relativeToUi(file), lines });
   }
   measured.sort((a, b) => b.lines - a.lines || a.file.localeCompare(b.file));
 
