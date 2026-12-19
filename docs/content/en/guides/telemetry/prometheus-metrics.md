@@ -62,6 +62,14 @@ replacement `$name$__interval` produces `api15s`. Both `${name$__interval}`
 and `${name${__interval}}` produce the literal label value `${name15s}`.
 Writing the leading dollar as `$$` gives the same label value.
 
+When using the telemetry `label_values` endpoint, pass the label name as
+written, for example `service.tier` or `service-tier`. Meshery handles the
+Prometheus encoding. If a name needs encoding and Prometheus reports a version
+older than 3.0.1, Meshery returns HTTP 502 with the required version. Meshery
+still attempts the lookup if build information is unavailable, the version is
+unknown, or the backend identifies itself as another product. Names such as
+`job` go directly to the values lookup.
+
 ## Save panels
 
 When a query is showing what you want:
