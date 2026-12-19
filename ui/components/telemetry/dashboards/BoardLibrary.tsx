@@ -43,7 +43,7 @@ function dashboardHref(
     const route = `/d/${encodeURIComponent(uid)}`;
     const path = dashboard.pathname.replace(/\/$/, '');
     const slugStart = path.lastIndexOf('/');
-    const hasSlug = path !== prefix + route && path.slice(0, slugStart).endsWith(route);
+    const hasSlug = path.slice(0, slugStart).endsWith(route);
     if (!hasSlug && !path.endsWith(route)) return undefined;
 
     if (prefix) {

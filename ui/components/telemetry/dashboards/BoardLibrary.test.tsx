@@ -26,7 +26,6 @@ it.each([
   ['/grafana', '/grafana/d/d/d', '/grafana/d/d/d', 'd'],
   ['/grafana', '/d/d/d', '/grafana/d/d/d', 'd'],
   ['/metrics/grafana', '/grafana/d/d/d/', '/metrics/grafana/d/d/d/', 'd'],
-  ['/d', '/d/d/d', '/d/d/d', 'd'],
   [
     '/metrics/grafana',
     '/grafana/d/new/node?orgId=1#panel',
@@ -42,6 +41,14 @@ it.each([
     );
   },
 );
+
+it('preserves the dashboard slug when the hit also matches a mounted slugless route', () => {
+  renderBoard('https://grafana.example/d', '/d/d/d', 'd');
+  expect(screen.getByRole('link', { name: 'Open dashboard in Grafana' })).toHaveAttribute(
+    'href',
+    'https://grafana.example/d/d/d/d',
+  );
+});
 
 it.each([
   'd/new',
