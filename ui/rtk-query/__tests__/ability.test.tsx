@@ -162,7 +162,7 @@ describe('ability — useGetCurrentAbilities', () => {
 
   it('does not wipe ability when keys query errors or data.keys is absent', async () => {
     useGetUserKeysMock.mockReturnValue({
-      data: undefined,
+      data: { keys: [{ id: 'stale', function: 'Designs' }] },
       isLoading: false,
       isFetching: false,
       isError: true,
