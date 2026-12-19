@@ -5292,7 +5292,7 @@ func (l *RemoteProvider) SaveConnection(conn *connections.ConnectionPayload, tok
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Save Connection")
+		return nil, withConnectionWriteResponse(ErrDataRead(err, "Save Connection"), resp)
 	}
 	l.Log.Debugf("RemoteProvider::SaveConnection: bdr value is [%s]", string(bdr))
 
@@ -5313,11 +5313,7 @@ func (l *RemoteProvider) SaveConnection(conn *connections.ConnectionPayload, tok
 		return decoded, nil
 	}
 
-	providerErr := ErrPost(fmt.Errorf("failed to save the connection \"%s\" of type \"%s\" with status \"%s\"", conn.Name, conn.Kind, conn.Status), string(bdr), resp.StatusCode)
-	if resp.StatusCode == http.StatusTooManyRequests {
-		providerErr = httputil.WithProviderRetryAfter(providerErr, resp.Header.Get("Retry-After"))
-	}
-	return nil, providerErr
+	return nil, withConnectionWriteResponse(ErrPost(fmt.Errorf("failed to save the connection \"%s\" of type \"%s\" with status \"%s\"", conn.Name, conn.Kind, conn.Status), string(bdr), resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, pageSize int, search, order string, filter string, status []string, kind []string, connType []string, name string) (*connections.ConnectionPage, error) {
@@ -5621,7 +5617,7 @@ func (l *RemoteProvider) UpdateConnectionById(token string, connection *connecti
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Update Connection")
+		return nil, withConnectionWriteResponse(ErrDataRead(err, "Update Connection"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -5632,11 +5628,21 @@ func (l *RemoteProvider) UpdateConnectionById(token string, connection *connecti
 		return &conn, nil
 	}
 
-	providerErr := ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
-	if resp.StatusCode == http.StatusTooManyRequests {
-		providerErr = httputil.WithProviderRetryAfter(providerErr, resp.Header.Get("Retry-After"))
+	return nil, withConnectionWriteResponse(ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode), resp)
+}
+
+// withConnectionWriteResponse tags a failed connection create or update with
+// the provider's status (only 4xx and 5xx are kept) and, for a 429, its
+// Retry-After, so the handler can pass both on. It also covers a refusal
+// whose body could not be read.
+func withConnectionWriteResponse(err error, resp *http.Response) error {
+	if _, ok := httputil.ProviderStatusCode(err); !ok {
+		err = httputil.WithProviderStatus(err, resp.StatusCode)
 	}
-	return nil, providerErr
+	if resp.StatusCode == http.StatusTooManyRequests {
+		err = httputil.WithProviderRetryAfter(err, resp.Header.Get("Retry-After"))
+	}
+	return err
 }
 
 // DeleteConnection - to delete a saved connection
