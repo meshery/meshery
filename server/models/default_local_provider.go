@@ -1750,12 +1750,9 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	if conn == nil {
 		return nil, ErrDBPut(stderrors.New("connection payload cannot be nil"))
 	}
-	// Always persist against the connection identified by the URL id. A payload
-	// that omits `id` (e.g. an RTK mutation that only forwards status+metadata)
-	// would otherwise carry a nil id, and GORM's Save() with a zero primary key
-	// INSERTs a new row — silently creating a duplicate connection instead of
-	// updating the intended one. Fail fast on an unparseable connId rather than
-	// falling back to a nil id and INSERTing that duplicate.
+	// A payload that omits `id` (e.g. an RTK mutation that only forwards
+	// status+metadata) needs the URL id to target the existing row. Fail fast on
+	// an unparseable connId rather than attempting an update without an ID.
 	id := conn.ID
 	if id == uuid.Nil {
 		parsedID, err := uuid.FromString(connId)
