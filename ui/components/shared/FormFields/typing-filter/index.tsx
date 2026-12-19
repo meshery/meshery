@@ -12,6 +12,14 @@ import React, { useState, useEffect } from 'react';
 import { iconSmall } from 'css/icons.styles';
 import { buildCustomInputProps } from './buildCustomInputProps';
 
+// Split at the first colon only, so a value that has colons of its own (author: svc:bot)
+// stays whole.
+function splitAtFirstColon(text: string): [string, string] {
+  const index = text.indexOf(':');
+  if (index === -1) return [text, ''];
+  return [text.slice(0, index), text.slice(index + 1)];
+}
+
 function transformData(data) {
   const result = {};
 
@@ -96,7 +104,7 @@ const TypingFilter = ({ filterSchema, placeholder, handleFilter, defaultFilters 
 
   const getOptions = () => {
     if (inputValue.includes(':')) {
-      const [filterTypeInput, searchValue = ''] = inputValue.split(':');
+      const [filterTypeInput, searchValue] = splitAtFirstColon(inputValue);
       const filterTypeInputLower = filterTypeInput.toLowerCase().trim();
 
       // Find the matching schema key
@@ -180,7 +188,8 @@ const TypingFilter = ({ filterSchema, placeholder, handleFilter, defaultFilters 
 
   const handleKeyDown = (event) => {
     if (event.key === 'Enter' && inputValue.includes(':')) {
-      const [filterType, value] = inputValue.split(':');
+      const [rawFilterType, value] = splitAtFirstColon(inputValue);
+      const filterType = rawFilterType.trim();
       const schemaKey = Object.keys(filterSchema).find(
         (key) => filterSchema[key].value.toLowerCase() === filterType.toLowerCase(),
       );
