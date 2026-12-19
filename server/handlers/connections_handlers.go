@@ -116,20 +116,48 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 
 				if k8scontext.ConnectionID == "" {
 					k8scontext.ConnectionID = connectionRegisterPayload.ID.String()
-					if persister := provider.GetGenericPersister(); persister != nil {
-						// Persist the connection_id so the in-memory k8scontext and the DB
-						// row do not diverge. On failure, abort registration rather than
-						// proceeding with an unpersisted value — the state machine below
-						// would otherwise run against a ConnectionID that is only
-						// in-memory, and any later load of this context from the DB
-						// (restart, another request, another replica) would see it as
-						// unconnected despite the user being told registration succeeded.
-						if dbErr := persister.Model(&models.K8sContext{}).Where("id = ? AND (connection_id IS NULL OR connection_id = '')", k8scontext.ID).Update("connection_id", k8scontext.ConnectionID).Error; dbErr != nil {
-							_err := ErrUpdateConnection(dbErr)
+					// Persist the connection_id so the in-memory k8scontext and the DB
+					// row do not diverge. Three failure modes have to be caught, since
+					// the state machine built below would otherwise run against a
+					// ConnectionID that was never written, and any later load of this
+					// context from the DB (restart, another request, another replica)
+					// would see it as unconnected or linked to a different connection:
+					//   1. No persister available — we cannot write at all.
+					//   2. The DB rejects the update.
+					//   3. The conditional update affects 0 rows because a concurrent
+					//      registration already set a different connection_id (race).
+					//      Re-registering the same id is treated as idempotent.
+					persister := provider.GetGenericPersister()
+					if persister == nil {
+						_err := ErrUpdateConnection(fmt.Errorf("no persister available to link k8s context %s", k8scontext.ID))
+						h.log.Error(_err)
+						writeMeshkitError(w, _err, http.StatusInternalServerError)
+						return
+					}
+					res := persister.Model(&models.K8sContext{}).Where("id = ? AND (connection_id IS NULL OR connection_id = ?)", k8scontext.ID, "").Update("connection_id", k8scontext.ConnectionID)
+					if res.Error != nil {
+						_err := ErrUpdateConnection(res.Error)
+						h.log.Error(_err)
+						writeMeshkitError(w, _err, http.StatusInternalServerError)
+						return
+					}
+					if res.RowsAffected == 0 {
+						// Row no longer matches the WHERE: either it is gone, or
+						// something else set connection_id first. Re-fetch to decide.
+						var current models.K8sContext
+						if fetchErr := persister.Where("id = ?", k8scontext.ID).First(&current).Error; fetchErr != nil {
+							_err := ErrUpdateConnection(fmt.Errorf("conditional update affected no rows and re-fetching k8s context %s failed: %w", k8scontext.ID, fetchErr))
 							h.log.Error(_err)
 							writeMeshkitError(w, _err, http.StatusInternalServerError)
 							return
 						}
+						if current.ConnectionID != k8scontext.ConnectionID {
+							_err := ErrUpdateConnection(fmt.Errorf("k8s context %s is already linked to connection %s; refusing to overwrite with %s", k8scontext.ID, current.ConnectionID, k8scontext.ConnectionID))
+							h.log.Error(_err)
+							writeMeshkitError(w, _err, http.StatusInternalServerError)
+							return
+						}
+						// Already linked to the same connection_id — idempotent, proceed.
 					}
 				}
 
