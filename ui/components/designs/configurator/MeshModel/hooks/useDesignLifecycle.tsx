@@ -186,7 +186,11 @@ export default function useDesignLifecycle() {
     try {
       const data = await fetchDesign({ design_id }).unwrap();
       setDesignId(design_id);
-      setDesignJson(jsYaml.load(data.patternFile));
+      // A design is a mapping, and an empty or null pattern file parses to
+      // undefined. The page reads designJson.name, so anything else keeps the
+      // default design rather than replacing it with nothing (#25359).
+      const loadedDesign = jsYaml.load(data.patternFile);
+      if (isPlainObject(loadedDesign)) setDesignJson(loadedDesign);
     } catch (err) {
       notify({
         message: `failed to load design file`,
