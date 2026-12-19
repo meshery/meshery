@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/schemas/models/v1beta3/workspace"
+	"github.com/stretchr/testify/assert"
 	"gorm.io/gorm"
 )
 
@@ -673,4 +674,182 @@ func TestWorkspaceHandlers_MissingWorkspace_ReturnsNotFound(t *testing.T) {
 
 		assertNotFound(t, rec)
 	})
+}
+
+// TestWorkspaceHandlers_NilProvider verifies that all 17 workspace handlers return
+// HTTP 500 ErrNilProvider when provider is nil instead of panicking.
+func TestWorkspaceHandlers_NilProvider(t *testing.T) {
+	const validUUID = "11111111-1111-1111-1111-111111111111"
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+
+	assertNilProvider := func(t *testing.T, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+	}
+
+	t.Run("GetWorkspacesHandler", func(t *testing.T) {
+		req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/workspaces?orgId="+validUUID, nil))
+		rec := httptest.NewRecorder()
+		h.GetWorkspacesHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("GetWorkspaceByIdHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/workspaces/"+validUUID+"?orgId="+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID})
+		rec := httptest.NewRecorder()
+		h.GetWorkspaceByIdHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("SaveWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/workspaces", strings.NewReader(`{"name":"test","organizationId":"`+validUUID+`"}`))
+		rec := httptest.NewRecorder()
+		h.SaveWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("DeleteWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodDelete, "/api/workspaces/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID})
+		rec := httptest.NewRecorder()
+		h.DeleteWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("UpdateWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPut, "/api/workspaces/"+validUUID, strings.NewReader(`{"name":"test"}`))
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID})
+		rec := httptest.NewRecorder()
+		h.UpdateWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("GetEnvironmentsOfWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/workspaces/"+validUUID+"/environments", nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID})
+		rec := httptest.NewRecorder()
+		h.GetEnvironmentsOfWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("GetDesignsOfWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/workspaces/"+validUUID+"/designs", nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID})
+		rec := httptest.NewRecorder()
+		h.GetDesignsOfWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("AddEnvironmentToWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/workspaces/"+validUUID+"/environments/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID, "environmentID": validUUID})
+		rec := httptest.NewRecorder()
+		h.AddEnvironmentToWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("RemoveEnvironmentFromWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodDelete, "/api/workspaces/"+validUUID+"/environments/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID, "environmentID": validUUID})
+		rec := httptest.NewRecorder()
+		h.RemoveEnvironmentFromWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("AddDesignToWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/workspaces/"+validUUID+"/designs/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID, "designID": validUUID})
+		rec := httptest.NewRecorder()
+		h.AddDesignToWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("RemoveDesignFromWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodDelete, "/api/workspaces/"+validUUID+"/designs/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID, "designID": validUUID})
+		rec := httptest.NewRecorder()
+		h.RemoveDesignFromWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("GetViewsOfWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/workspaces/"+validUUID+"/views", nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID})
+		rec := httptest.NewRecorder()
+		h.GetViewsOfWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("AddViewToWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/workspaces/"+validUUID+"/views/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID, "viewID": validUUID})
+		rec := httptest.NewRecorder()
+		h.AddViewToWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("RemoveViewFromWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodDelete, "/api/workspaces/"+validUUID+"/views/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID, "viewID": validUUID})
+		rec := httptest.NewRecorder()
+		h.RemoveViewFromWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("GetTeamsOfWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/workspaces/"+validUUID+"/teams", nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID})
+		rec := httptest.NewRecorder()
+		h.GetTeamsOfWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("AddTeamToWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/workspaces/"+validUUID+"/teams/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID, "teamID": validUUID})
+		rec := httptest.NewRecorder()
+		h.AddTeamToWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+
+	t.Run("RemoveTeamFromWorkspaceHandler", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodDelete, "/api/workspaces/"+validUUID+"/teams/"+validUUID, nil)
+		req = mux.SetURLVars(req, map[string]string{"id": validUUID, "teamID": validUUID})
+		rec := httptest.NewRecorder()
+		h.RemoveTeamFromWorkspaceHandler(rec, req, nil, nil, nil)
+		assertNilProvider(t, rec)
+	})
+}
+
+// TestWorkspaceHandlers_NilLogger verifies that handlers with nil logger do not panic.
+func TestWorkspaceHandlers_NilLogger(t *testing.T) {
+	h := &Handler{
+		config: &models.HandlerConfig{
+			Providers:          map[string]models.Provider{},
+			ProviderCookieName: "meshery-provider",
+		},
+		log: nil,
+	}
+
+	// Missing orgId logs an error; verify no panic when log is nil
+	req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/workspaces", nil))
+	rec := httptest.NewRecorder()
+	assert.NotPanics(t, func() {
+		h.GetWorkspacesHandler(rec, req, nil, nil, &models.DefaultLocalProvider{})
+	})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+// TestWorkspaceHandlers_NilReceiver verifies that a nil *Handler receiver does not panic.
+func TestWorkspaceHandlers_NilReceiver(t *testing.T) {
+	var h *Handler
+	req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/workspaces", nil))
+	rec := httptest.NewRecorder()
+
+	assert.NotPanics(t, func() {
+		h.GetWorkspacesHandler(rec, req, nil, nil, nil)
+	})
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
