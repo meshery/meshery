@@ -250,11 +250,6 @@
                   "configuration",
                   "spec",
                   "topic"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "routes"
                 ]
               ]
             }
