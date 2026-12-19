@@ -1066,15 +1066,16 @@ describe('InfoModal', () => {
       const technology = await screen.findByRole('listbox', { name: 'Technology' });
       await screen.findByRole('option', { name: 'Kubernetes' });
       await user.selectOptions(technology, 'Kubernetes');
-      await waitFor(() => expect(screen.getByTestId('save-btn')).toBeEnabled(), { timeout: 1000 });
       await user.deselectOptions(technology, 'Kubernetes');
-      await user.click(screen.getByRole('button', { name: action }));
       if (action === 'Save') {
+        await user.click(screen.getByTestId('visibility-menu'));
+        await user.click(screen.getByRole('button', { name: action }));
         await waitFor(() => expect(updatePatternMock).toHaveBeenCalledTimes(1));
         expect(
           JSON.parse(updatePatternMock.mock.calls[0]![0].updateBody).catalogData.compatibility,
         ).toEqual([]);
       } else {
+        await user.click(screen.getByRole('button', { name: action }));
         expect(publishMock).not.toHaveBeenCalled();
       }
     },

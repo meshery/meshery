@@ -146,8 +146,24 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   }, [hasTechnologyChoices, initialCompatibility, technologyModels]);
 
   useLayoutEffect(() => {
-    previousCompatibility.current = initialCompatibility;
-    if (hasTechnologyChoices) formRef.current?.setFieldValue('compatibility', initialCompatibility);
+    if (!hasTechnologyChoices || technologyEdited.current) return;
+
+    const applyInitialCompatibility = () => {
+      if (!formRef.current || technologyEdited.current) return false;
+      previousCompatibility.current = initialCompatibility;
+      formRef.current.setFieldValue('compatibility', initialCompatibility);
+      return true;
+    };
+
+    if (applyInitialCompatibility()) return;
+
+    const timer = setInterval(() => {
+      if (applyInitialCompatibility()) {
+        clearInterval(timer);
+      }
+    }, 50);
+
+    return () => clearInterval(timer);
   }, [hasTechnologyChoices, initialCompatibility]);
 
   const uiSchema = {
@@ -489,27 +505,40 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
                     maxWidth: '39rem',
                   }}
                 >
-                  <RJSFWrapper
-                    formData={initialCatalogData}
-                    jsonSchema={catalogSchema}
-                    uiSchema={uiSchema}
-                    onChange={handleFormChange}
-                    liveValidate={false}
-                    formRef={formRef}
-                    hideTitle={true}
-                    transformErrors={(errors) => {
-                      return errors?.map((error) => {
-                        if (
-                          error.property === '.compatibility' ||
-                          (error.name === 'required' &&
-                            error.params?.missingProperty === 'compatibility')
-                        ) {
-                          error.message = 'Please select at least one technology.';
-                        }
-                        return error;
-                      });
+                  <div
+                    onChangeCapture={(event) => {
+                      const target = event.target as HTMLElement | null;
+                      if (
+                        hasTechnologyChoices &&
+                        (target?.id === 'root_compatibility' ||
+                          target?.getAttribute?.('aria-label') === 'Technology')
+                      ) {
+                        technologyEdited.current = true;
+                      }
                     }}
-                  />
+                  >
+                    <RJSFWrapper
+                      formData={initialCatalogData}
+                      jsonSchema={catalogSchema}
+                      uiSchema={uiSchema}
+                      onChange={handleFormChange}
+                      liveValidate={false}
+                      formRef={formRef}
+                      hideTitle={true}
+                      transformErrors={(errors) => {
+                        return errors?.map((error) => {
+                          if (
+                            error.property === '.compatibility' ||
+                            (error.name === 'required' &&
+                              error.params?.missingProperty === 'compatibility')
+                          ) {
+                            error.message = 'Please select at least one technology.';
+                          }
+                          return error;
+                        });
+                      }}
+                    />
+                  </div>
                 </Grid>
               </Grid>
             </Grid>
