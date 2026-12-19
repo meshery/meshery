@@ -321,7 +321,8 @@ func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, 
 }
 
 // UpdateConnectionByID persists updates to an existing connection while
-// preserving its original created_at timestamp, and returns the stored row.
+// preserving its original created_at timestamp (and stored owner when omitted),
+// returning ErrResultNotFound if no matching row exists.
 func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Connection) (*connections.Connection, error) {
 	if cp == nil || cp.DB == nil {
 		return nil, ErrDBConnection
@@ -335,15 +336,14 @@ func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Conn
 
 	updatedConnection := connections.Connection{}
 	err := cp.DB.Transaction(func(tx *gorm.DB) error {
-		var existing connections.Connection
-		if err := tx.Where("id = ?", connection.ID).First(&existing).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrResultNotFound(err)
-			}
-			return ErrDBRead(err)
+		// Issue the UPDATE first so SQLite WAL takes a write lock immediately
+		// without upgrading an earlier read snapshot, and omit owner when nil
+		// so direct callers cannot clear stored ownership.
+		omitCols := []string{"created_at"}
+		if connection.Owner == nil {
+			omitCols = append(omitCols, "owner")
 		}
-
-		if err := tx.Model(connection).Select("*").Omit("created_at").Updates(connection).Error; err != nil {
+		if err := tx.Model(connection).Select("*").Omit(omitCols...).Updates(connection).Error; err != nil {
 			return ErrDBPut(err)
 		}
 

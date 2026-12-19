@@ -262,3 +262,63 @@ func TestUpdateConnectionByID_ExistingPreservesCreatedAtAndOwner(t *testing.T) {
 		t.Errorf("connections count = %d, want 1", n)
 	}
 }
+
+func TestUpdateConnectionByID_DirectCallWithNilOwnerPreservesStoredOwner(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	ownerID := mustUUID(t)
+	created := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
+
+	saved, err := cp.SaveConnection(&connections.Connection{
+		ID:             mustUUID(t),
+		Name:           "prom",
+		Kind:           "prometheus",
+		ConnectionType: "observability",
+		SubType:        "metrics",
+		Status:         connections.CONNECTED,
+		Owner:          &ownerID,
+		CreatedAt:      created,
+		UpdatedAt:      created,
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	// Direct UpdateConnectionByID with Owner nil must preserve the stored owner
+	// and created_at without inserting a second row.
+	got, err := cp.UpdateConnectionByID(&connections.Connection{
+		ID:             saved.ID,
+		Name:           "prom-direct-nil-owner",
+		Kind:           saved.Kind,
+		ConnectionType: saved.ConnectionType,
+		SubType:        saved.SubType,
+		Status:         connections.MAINTENANCE,
+		Owner:          nil,
+	})
+	if err != nil {
+		t.Fatalf("UpdateConnectionByID with nil Owner: %v", err)
+	}
+	if got.Name != "prom-direct-nil-owner" {
+		t.Errorf("Name = %q, want %q", got.Name, "prom-direct-nil-owner")
+	}
+	if got.Owner == nil || *got.Owner != ownerID {
+		t.Errorf("returned Owner = %v, want %v", got.Owner, ownerID)
+	}
+	if !got.CreatedAt.Equal(created) {
+		t.Errorf("returned CreatedAt = %v, want %v", got.CreatedAt, created)
+	}
+
+	stored, err := cp.GetConnection(saved.ID, "")
+	if err != nil {
+		t.Fatalf("GetConnection after direct nil-Owner update: %v", err)
+	}
+	if stored.Owner == nil || *stored.Owner != ownerID {
+		t.Errorf("stored Owner = %v, want %v", stored.Owner, ownerID)
+	}
+	if !stored.CreatedAt.Equal(created) {
+		t.Errorf("stored CreatedAt = %v, want %v", stored.CreatedAt, created)
+	}
+	if n := countPersistedConnections(t, cp); n != 1 {
+		t.Errorf("connections count = %d, want 1", n)
+	}
+}
