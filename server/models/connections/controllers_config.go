@@ -241,7 +241,7 @@ func mergeBrokerServiceConfig(override, base *controllersconfig.MesheryBrokerSer
 			if override.LoadBalancerClass == nil {
 				merged.LoadBalancerClass = nil
 			}
-			if override.LoadBalancerSourceRanges == nil {
+			if len(override.LoadBalancerSourceRanges) == 0 {
 				merged.LoadBalancerSourceRanges = nil
 			}
 		}

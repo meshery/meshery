@@ -297,7 +297,7 @@ func applyBrokerCR(
 			if svc.LoadBalancerClass != nil {
 				service["loadBalancerClass"] = *svc.LoadBalancerClass
 			}
-			if svc.LoadBalancerSourceRanges != nil {
+			if len(svc.LoadBalancerSourceRanges) > 0 {
 				service["loadBalancerSourceRanges"] = svc.LoadBalancerSourceRanges
 			}
 			if svc.ExternalEndpointOverride != nil {
