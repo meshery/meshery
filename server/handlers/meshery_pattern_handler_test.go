@@ -856,9 +856,6 @@ func (m *mockCloneProvider) GetProviderToken(r *http.Request) (string, error) {
 	return m.token, nil
 }
 
-// An invalid design version is client input: the save handler answers 400 with
-// the MeshKit error body the persister returned, so the client sees the actual
-// cause and code.
 func TestHandleProviderPatternSaveError_InvalidVersionReturnsBadRequest(t *testing.T) {
 	userID := uuid.Must(uuid.NewV4())
 	h := newTestHandler(t, map[string]models.Provider{}, "")
@@ -874,12 +871,13 @@ func TestHandleProviderPatternSaveError_InvalidVersionReturnsBadRequest(t *testi
 
 	h.handleProviderPatternSaveError(rec, eventBuilder, userID, body, saveErr, provider, "test-token")
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected status 400 Bad Request, got %d (body: %s)", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), models.ErrInvalidDesignVersionCode) {
-		t.Errorf("expected response to contain %q, got %s", models.ErrInvalidDesignVersionCode, rec.Body.String())
-	}
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+	assert.Equal(t, "Invalid design version", payload["error"])
+	assert.Equal(t, models.ErrInvalidDesignVersionCode, payload["code"])
+	assert.Equal(t, []any{"Set the design file's version to a semver string such as 0.0.1 and save again"}, payload["suggestedRemediation"])
 }
 
 func TestErrRequestBody_NilError(t *testing.T) {

@@ -1,8 +1,10 @@
 import ServiceMesheryIcon from '@/assets/icons/ServiceMesheryIcon';
 import { usePublishPatternMutation, useUpdatePatternFileMutation } from '@/rtk-query/design';
 import TooltipButton from '@/utils/TooltipButton';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 import { filterEmptyFields } from '@/utils/objects';
 import { Keys } from '@meshery/schemas/permissions';
+import type Form from '@rjsf/core';
 import {
   Avatar,
   Box,
@@ -30,7 +32,7 @@ import { Close, Lock, Public } from '@/assets/icons';
 import * as yaml from 'js-yaml';
 import _ from 'lodash';
 import { useSnackbar } from 'notistack';
-import React, { useEffect, useRef, useState, FC } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, FC } from 'react';
 import PatternIcon from '../../../../assets/icons/Pattern';
 import { MESHERY_CLOUD_PROD } from '../../../../constants/endpoints';
 import { iconMedium, iconSmall } from '../../../../css/icons.styles';
@@ -48,6 +50,7 @@ import { updateProgress } from '@/store/slices/mesheryUi';
 import { getMeshModels } from '@/api/meshmodel';
 import { useSelector } from 'react-redux';
 import RJSFWrapper from '@/components/meshery-mesh-interface/PatternService/RJSF_wrapper';
+import CustomSelectWidget from '@/components/meshery-mesh-interface/PatternService/RJSFCustomComponents/CustomSelectWidget';
 
 export const VIEW_VISIBILITY = {
   PUBLIC: 'public',
@@ -75,13 +78,13 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   } = props;
 
   const { user: currentUser } = useSelector((state) => state.ui);
-  const formRef = React.createRef();
-  const formStateRef = useRef();
-  const [isCatalogDataEqual, setIsCatalogDataEqual] = useState(false);
+  const formRef = useRef<Form>(null);
+  const technologyEdited = useRef(false);
+  const previousCompatibility = useRef<string[]>([]);
+  const [isCatalogDataEqual, setIsCatalogDataEqual] = useState(true);
   const [dataIsUpdated, setDataIsUpdated] = useState(false);
   const [visibility, setVisibility] = useState(selectedResource?.visibility);
   const [saveFormLoading, setSaveFormLoading] = useState(false);
-  const [uiSchema, setUiSchema] = useState({});
   const { notify } = useNotification();
   const canPublishDesign = useHasPermission(Keys.CatalogManagementPublishDesign);
 
@@ -94,33 +97,101 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   );
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
   const isOwner = currentUserID === resourceOwnerID;
-  const [meshModels, setMeshModels] = useState([]);
-  const [publishSchema, setPublishSchema] = useState({});
+  const [meshModels, setMeshModels] = useState<{ name: string; displayName: string }[]>([]);
+  const catalogData = selectedResource?.catalogData;
+  const savedCompatibility = catalogData?.compatibility;
 
   useEffect(() => {
-    const fetchModels = async () => {
-      const { models } = await getMeshModels();
-      const modelNames = _.uniqBy(
-        models?.map((model) => {
-          if (model.displayName && model.displayName !== '') {
-            return model.displayName;
-          }
-        }),
-        _.toLower,
+    getMeshModels()
+      .then((res) => setMeshModels(Array.isArray(res?.models) ? res.models : []))
+      .catch((error) =>
+        console.error(
+          'Error while loading compatibility options',
+          error instanceof Error ? error.message : 'Model registry request failed',
+        ),
       );
-      modelNames.sort();
-
-      // Modify the schema using the utility function
-      const modifiedSchema = modifyRJSFSchema(
-        publishCatalogItemSchema,
-        'properties.compatibility.items.enum',
-        modelNames,
-      );
-      setPublishSchema({ rjsfSchema: modifiedSchema, uiSchema: publishCatalogItemUiSchema });
-      setMeshModels(models);
-    };
-    fetchModels();
   }, []);
+
+  const technologyModels = useMemo(
+    () =>
+      _.uniqBy(
+        meshModels.filter((model) => model.displayName),
+        (model) => _.toLower(model.displayName),
+      ),
+    [meshModels],
+  );
+  const hasTechnologyChoices = technologyModels.length > 0;
+  const initialCompatibility = useMemo(() => {
+    if (!hasTechnologyChoices) return savedCompatibility ?? [];
+
+    const savedNames = new Set((savedCompatibility ?? []).map(_.toLower));
+    const savedLabels = new Set(
+      meshModels
+        .filter((model) => savedNames.has(_.toLower(model.name)))
+        .map((model) => _.toLower(model.displayName)),
+    );
+    return technologyModels
+      .filter((model) => savedLabels.has(_.toLower(model.displayName)))
+      .map((model) => model.displayName);
+  }, [hasTechnologyChoices, meshModels, savedCompatibility, technologyModels]);
+
+  const catalogSchema = useMemo(() => {
+    const choices = hasTechnologyChoices
+      ? technologyModels.map((model) => model.displayName).sort()
+      : _.uniq(initialCompatibility);
+    return modifyRJSFSchema(
+      { ...publishCatalogItemSchema, required: [] },
+      'properties.compatibility.items',
+      choices.length ? { type: 'string', enum: choices } : { type: 'string' },
+    );
+  }, [hasTechnologyChoices, initialCompatibility, technologyModels]);
+
+  useLayoutEffect(() => {
+    if (!hasTechnologyChoices || technologyEdited.current) return;
+
+    const applyInitialCompatibility = () => {
+      if (!formRef.current || technologyEdited.current) return false;
+      previousCompatibility.current = initialCompatibility;
+      formRef.current.setFieldValue('compatibility', initialCompatibility);
+      return true;
+    };
+
+    if (applyInitialCompatibility()) return;
+
+    const timer = setInterval(() => {
+      if (applyInitialCompatibility()) {
+        clearInterval(timer);
+      }
+    }, 50);
+
+    return () => clearInterval(timer);
+  }, [hasTechnologyChoices, initialCompatibility]);
+
+  const TechnologyWidget = useMemo(
+    () =>
+      function TechnologyWidget(props) {
+        return (
+          <CustomSelectWidget
+            {...props}
+            onChange={(value) => {
+              technologyEdited.current = true;
+              props.onChange(value);
+            }}
+          />
+        );
+      },
+    [],
+  );
+
+  const uiSchema = {
+    ...publishCatalogItemUiSchema,
+    'ui:readonly': isReadOnly,
+    compatibility: {
+      ...publishCatalogItemUiSchema.compatibility,
+      'ui:disabled': !hasTechnologyChoices,
+      'ui:widget': TechnologyWidget,
+    },
+  };
 
   const handleCopy = () => {
     navigator.clipboard.writeText(getSharableCommonHostAndprotocolLink(selectedResource));
@@ -136,18 +207,25 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
 
   const [publishCatalog] = usePublishPatternMutation();
 
-  const handlePublish = (formData) => {
-    const compatibilityStore = _.uniqBy(meshModels, (model) => _.toLower(model.displayName))
-      ?.filter((model) =>
-        formData?.compatibility?.some((comp) => _.toLower(comp) === _.toLower(model.displayName)),
-      )
-      ?.map((model) => model.name);
+  const isCompatibilityChanged = (labels: string[] = []) =>
+    hasTechnologyChoices &&
+    (technologyEdited.current || _.xor(labels, initialCompatibility).length > 0);
 
+  const getCompatibilityNames = (labels: string[] = []) => {
+    if (!isCompatibilityChanged(labels)) return savedCompatibility ?? [];
+
+    const selectedLabels = new Set(labels.map(_.toLower));
+    return technologyModels
+      .filter((model) => selectedLabels.has(_.toLower(model.displayName)))
+      .map((model) => model.name);
+  };
+
+  const handlePublish = (formData) => {
     const payload = {
       id: selectedResource?.id,
       catalogData: {
         ...formData,
-        compatibility: compatibilityStore,
+        compatibility: getCompatibilityNames(formData?.compatibility),
         type: _.toLower(formData?.type),
       },
     };
@@ -181,31 +259,26 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   };
 
   const handleSubmit = () => {
+    const form = formRef.current;
+    if (!form) return;
+
+    const { formData } = form.state;
     setSaveFormLoading(true);
-    const compatibilityStore = _.uniqBy(meshModels, (model) => _.toLower(model.displayName))
-      ?.filter((model) =>
-        formStateRef.current?.compatibility?.some(
-          (comp) => _.toLower(comp) === _.toLower(model.displayName),
-        ),
-      )
-      ?.map((model) => model.name);
 
-    let body = null;
-    let modifiedData = {
-      ...formStateRef.current,
-      type: formStateRef.current?.type?.toLowerCase(),
-      compatibility: compatibilityStore,
-    };
-
-    body = JSON.stringify({
+    const body = JSON.stringify({
       name: selectedResource.name,
-      catalogData: modifiedData,
+      catalogData: {
+        ...formData,
+        compatibility: getCompatibilityNames(formData?.compatibility),
+        type: formData?.type?.toLowerCase(),
+      },
       designFile: yaml.load(selectedResource.patternFile),
       id: selectedResource.id,
       visibility: visibility,
     });
 
     updatePattern({ updateBody: body })
+      .unwrap()
       .then(() => {
         setSaveFormLoading(false);
         notify({
@@ -217,90 +290,47 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       })
       .catch((error) => {
         setSaveFormLoading(false);
-        const errorMessage = error.response?.data?.message || error.message;
+        const isParsingError = error?.status === 'PARSING_ERROR';
+        const { message } = isParsingError
+          ? {
+              message:
+                typeof error.originalStatus === 'number'
+                  ? `Invalid server response (HTTP ${error.originalStatus})`
+                  : 'Invalid server response',
+            }
+          : formatApiError(error, 'Unknown error');
 
         notify({
-          message: `Error while saving ${selectedResource.name} data: ${errorMessage}`,
+          message: `Error while saving ${selectedResource.name} data: ${message}`,
           event_type: EVENT_TYPES.ERROR,
         });
 
-        console.error('Error while saving pattern data', error);
+        console.error('Error while saving pattern data', isParsingError ? message : error);
       });
   };
-  function normalizeCompatibility(arr) {
-    return (
-      arr?.map((item) => {
-        if (typeof item === 'string') {
-          return item.toLowerCase().split('-').join(' ');
-        }
-        return item;
-      }) || []
-    );
-  }
-  // Function to compare objects while normalizing case in compatibility array
-  function isEqualIgnoringCase(obj1, obj2) {
-    // Check each property one by one
-    const isEqualPatternCaveats = obj1.pattern_caveats === obj2.pattern_caveats;
-    const isEqualPatternInfo = obj1.pattern_info === obj2.pattern_info;
-    const isEqualType = obj1.type?.toLowerCase() === obj2.type?.toLowerCase();
-
-    // Normalize and compare compatibility array
-    const normalizedCompat1 = normalizeCompatibility(obj1.compatibility);
-    const normalizedCompat2 = normalizeCompatibility(obj2.compatibility);
-    const isEqualCompatibility = _.isEqual(normalizedCompat1, normalizedCompat2);
-
-    // Return true only if all properties are equal
-    return isEqualPatternCaveats && isEqualPatternInfo && isEqualType && isEqualCompatibility;
-  }
   const handleFormChange = (data) => {
-    formStateRef.current = data;
-    setIsCatalogDataEqual(isEqualIgnoringCase(selectedResource?.catalogData, data));
+    const labels = data.compatibility ?? [];
+    if (hasTechnologyChoices && _.xor(labels, previousCompatibility.current).length > 0) {
+      technologyEdited.current = true;
+    }
+    previousCompatibility.current = labels;
+    setIsCatalogDataEqual(
+      (catalogData?.patternCaveats ?? '') === (data.patternCaveats ?? '') &&
+        (catalogData?.patternInfo ?? '') === (data.patternInfo ?? '') &&
+        _.toLower(catalogData?.type) === _.toLower(data.type) &&
+        !isCompatibilityChanged(data.compatibility),
+    );
   };
 
-  useEffect(() => {
-    if (selectedResource?.catalogData && Object.keys(selectedResource?.catalogData).length > 0) {
-      if (meshModels) {
-        const compatibilitySet = new Set(
-          (selectedResource?.catalogData?.compatibility || []).map((comp) => comp.toLowerCase()),
-        );
-
-        const filteredCompatibilityArray = _.uniq(
-          meshModels
-            .filter((obj) => {
-              const modelName = obj.name.toLowerCase();
-              return compatibilitySet.has(modelName);
-            })
-            .map((obj) => obj.displayName),
-        );
-
-        let modifiedData = {
-          ...selectedResource.catalogData,
-          type: _.startCase(selectedResource?.catalogData?.type),
-          compatibility: filteredCompatibilityArray,
-        };
-        formStateRef.current = filterEmptyFields(modifiedData);
-      }
-    } else {
-      formStateRef.current = filterEmptyFields(selectedResource?.catalogData);
-    }
-  }, [selectedResource?.catalogData, meshModels]);
-
-  useEffect(() => {
-    if (publishSchema) {
-      // The compatibility/Technology field's `ui:widget: select` is defined in
-      // the canonical catalog form UI schema in meshery/schemas
-      // (constructs/v1beta2/catalog/forms/publish.ui.json), so it flows in via
-      // publishSchema.uiSchema. Do not re-patch it here - keeping presentation
-      // in the construct's schema is the single source of truth.
-      const newUiSchema = { ...publishSchema.uiSchema };
-
-      if (isReadOnly) {
-        newUiSchema['ui:readonly'] = true;
-      }
-
-      setUiSchema(newUiSchema);
-    }
-  }, [resourceOwnerID, publishSchema, currentUserID]);
+  const initialCatalogData = useMemo(
+    () =>
+      filterEmptyFields({
+        ...catalogData,
+        type: _.startCase(catalogData?.type),
+        compatibility: initialCompatibility,
+      }),
+    [catalogData, initialCompatibility],
+  );
 
   const shouldRenderSaveButton = () => {
     if (!isAdmin) {
@@ -313,11 +343,43 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
   };
 
   const handlePublishController = () => {
-    formRef.current.state.schema['required'] = publishSchema.rjsfSchema.required;
-    if (formRef.current && formRef.current.validateForm()) {
+    const form = formRef.current;
+    if (!form) return;
+
+    const effectiveCompatibility = getCompatibilityNames(form.state.formData?.compatibility);
+    const hasEffectiveCompatibility = effectiveCompatibility.length > 0;
+    const originalSchema = form.state.schema;
+    const originalCompatibility = originalSchema?.properties?.compatibility;
+    const required = publishCatalogItemSchema.required ?? [];
+
+    form.state.schema = hasEffectiveCompatibility
+      ? {
+          ...originalSchema,
+          required: required.filter((field: string) => field !== 'compatibility'),
+          properties: {
+            ...originalSchema.properties,
+            compatibility: {
+              ...originalCompatibility,
+              minItems: 0,
+            },
+          },
+        }
+      : {
+          ...originalSchema,
+          required,
+        };
+
+    let isValid = false;
+    try {
+      isValid = form.validateForm();
+    } finally {
+      form.state.schema = originalSchema;
+    }
+
+    if (isValid) {
       setSaveFormLoading(true);
       handleInfoModalClose();
-      handlePublish(formRef.current.state.formData);
+      handlePublish(form.state.formData);
       setSaveFormLoading(false);
     }
   };
@@ -461,30 +523,29 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
                     maxWidth: '39rem',
                   }}
                 >
-                  <RJSFWrapper
-                    formData={formStateRef.current}
-                    jsonSchema={{
-                      ...publishSchema.rjsfSchema,
-                      required: [],
-                    }}
-                    uiSchema={uiSchema}
-                    onChange={handleFormChange}
-                    liveValidate={false}
-                    formRef={formRef}
-                    hideTitle={true}
-                    transformErrors={(errors) => {
-                      return errors?.map((error) => {
-                        if (
-                          error.property === '.compatibility' ||
-                          (error.name === 'required' &&
-                            error.params?.missingProperty === 'compatibility')
-                        ) {
-                          error.message = 'Please select at least one technology.';
-                        }
-                        return error;
-                      });
-                    }}
-                  />
+                  <div>
+                    <RJSFWrapper
+                      formData={initialCatalogData}
+                      jsonSchema={catalogSchema}
+                      uiSchema={uiSchema}
+                      onChange={handleFormChange}
+                      liveValidate={false}
+                      formRef={formRef}
+                      hideTitle={true}
+                      transformErrors={(errors) => {
+                        return errors?.map((error) => {
+                          if (
+                            error.property === '.compatibility' ||
+                            (error.name === 'required' &&
+                              error.params?.missingProperty === 'compatibility')
+                          ) {
+                            error.message = 'Please select at least one technology.';
+                          }
+                          return error;
+                        });
+                      }}
+                    />
+                  </div>
                 </Grid>
               </Grid>
             </Grid>
