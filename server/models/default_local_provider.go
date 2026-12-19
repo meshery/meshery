@@ -1268,10 +1268,32 @@ func (l *DefaultLocalProvider) DeleteMesheryPatternResource(_, resourceID string
 	return l.MesheryPatternResourcePersister.DeletePatternResource(id)
 }
 
-// SaveMesheryPattern saves given pattern with the provider
+// SaveMesheryPattern saves given pattern with the provider.
+//
+// Published is reserved for catalog designs, which SeedContent writes through
+// MesheryPatternPersister.ReplaceSeededPatterns directly. User saves that set
+// Published are rejected here so a catalog refresh cannot delete a user design.
+// Normalize first: a client can send "Published" or padded variants, and the
+// exact-value check on the raw string would be bypassable.
 func (l *DefaultLocalProvider) SaveMesheryPattern(_ string, pattern *MesheryPattern) ([]byte, error) {
-	if pattern != nil && pattern.Visibility == Published {
-		return nil, fmt.Errorf("visibility %q is reserved for catalog designs on the local provider", Published)
+	if pattern != nil {
+		pattern.Visibility = normalizeVisibility(pattern.Visibility)
+		if pattern.Visibility == Published {
+			err := ErrPublishedVisibility()
+			return marshalSaveError(err), err
+		}
+	}
+	return l.MesheryPatternPersister.SaveMesheryPattern(pattern)
+}
+
+// SaveConvertedMesheryPattern persists a design file rewritten by an internal
+// format conversion, such as a view/download or clone of a legacy design. It
+// allows Published catalog designs to be upgraded in place and is deliberately
+// not part of the Provider interface, so user save paths keep using
+// SaveMesheryPattern and its Published guard.
+func (l *DefaultLocalProvider) SaveConvertedMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
+	if pattern != nil {
+		pattern.Visibility = normalizeVisibility(pattern.Visibility)
 	}
 	return l.MesheryPatternPersister.SaveMesheryPattern(pattern)
 }

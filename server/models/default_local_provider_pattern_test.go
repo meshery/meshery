@@ -3,22 +3,32 @@ package models
 import (
 	"strings"
 	"testing"
+
+	"github.com/gofrs/uuid"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 func TestDefaultLocalProviderSaveMesheryPatternRejectsPublished(t *testing.T) {
 	db, persister := newPatternPersisterTestDB(t)
 	provider := &DefaultLocalProvider{MesheryPatternPersister: persister}
 
-	_, err := provider.SaveMesheryPattern("token", &MesheryPattern{
-		Name:        "created-published",
-		PatternFile: persisterTestDesign,
-		Visibility:  Published,
-	})
-	if err == nil {
-		t.Fatal("expected published visibility to be rejected")
-	}
-	if !strings.Contains(err.Error(), Published) {
-		t.Fatalf("error %q should name the reserved visibility %q", err, Published)
+	for _, visibility := range []string{Published, "Published", " published ", "PUBLISHED", "\tPuBlIsHeD\n"} {
+		t.Run(visibility, func(t *testing.T) {
+			body, err := provider.SaveMesheryPattern("token", &MesheryPattern{
+				Name:        "created-published",
+				PatternFile: persisterTestDesign,
+				Visibility:  visibility,
+			})
+			if err == nil {
+				t.Fatalf("expected published visibility %q to be rejected", visibility)
+			}
+			if got := meshkiterrors.GetCode(err); got != ErrPublishedVisibilityCode {
+				t.Fatalf("error code = %q, want %q", got, ErrPublishedVisibilityCode)
+			}
+			if !strings.Contains(string(body), ErrPublishedVisibilityCode) {
+				t.Fatalf("error body %q should carry the MeshKit error code %q", body, ErrPublishedVisibilityCode)
+			}
+		})
 	}
 
 	var count int64
@@ -28,14 +38,119 @@ func TestDefaultLocalProviderSaveMesheryPatternRejectsPublished(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("published save wrote %d rows, want 0", count)
 	}
+}
 
-	for _, visibility := range []string{Private, Public} {
-		if _, err := provider.SaveMesheryPattern("token", &MesheryPattern{
-			Name:        "created-" + visibility,
-			PatternFile: persisterTestDesign,
-			Visibility:  visibility,
-		}); err != nil {
-			t.Fatalf("save with visibility %q: %v", visibility, err)
-		}
+func TestDefaultLocalProviderSaveMesheryPatternNormalizesVisibility(t *testing.T) {
+	db, persister := newPatternPersisterTestDB(t)
+	provider := &DefaultLocalProvider{MesheryPatternPersister: persister}
+
+	cases := []struct {
+		name     string
+		supplied string
+		want     string
+	}{
+		{name: "private title case", supplied: "Private", want: Private},
+		{name: "private padded", supplied: " private ", want: Private},
+		{name: "public upper case", supplied: "PUBLIC", want: Public},
+		{name: "public padded", supplied: "\tPublic\n", want: Public},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := provider.SaveMesheryPattern("token", &MesheryPattern{
+				Name:        tc.name,
+				PatternFile: persisterTestDesign,
+				Visibility:  tc.supplied,
+			}); err != nil {
+				t.Fatalf("save with visibility %q: %v", tc.supplied, err)
+			}
+
+			var stored MesheryPattern
+			if err := db.First(&stored, "name = ?", tc.name).Error; err != nil {
+				t.Fatal(err)
+			}
+			if stored.Visibility != tc.want {
+				t.Fatalf("stored visibility = %q, want %q", stored.Visibility, tc.want)
+			}
+		})
+	}
+}
+
+func TestDefaultLocalProviderSaveMesheryPatternRejectsPublishedResave(t *testing.T) {
+	for _, initial := range []string{Private, Public} {
+		t.Run(initial, func(t *testing.T) {
+			db, persister := newPatternPersisterTestDB(t)
+			provider := &DefaultLocalProvider{MesheryPatternPersister: persister}
+
+			created := &MesheryPattern{
+				Name:        "existing-" + initial,
+				PatternFile: persisterTestDesign,
+				Visibility:  initial,
+			}
+			if _, err := provider.SaveMesheryPattern("token", created); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+
+			body, err := provider.SaveMesheryPattern("token", &MesheryPattern{
+				ID:          created.ID,
+				Name:        "promoted",
+				PatternFile: persisterTestDesign,
+				Visibility:  " Published ",
+			})
+			if err == nil {
+				t.Fatal("expected re-save as published to be rejected")
+			}
+			if got := meshkiterrors.GetCode(err); got != ErrPublishedVisibilityCode {
+				t.Fatalf("error code = %q, want %q", got, ErrPublishedVisibilityCode)
+			}
+			if !strings.Contains(string(body), ErrPublishedVisibilityCode) {
+				t.Fatalf("error body %q should carry the MeshKit error code %q", body, ErrPublishedVisibilityCode)
+			}
+
+			var stored MesheryPattern
+			if err := db.First(&stored, "id = ?", *created.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if stored.Name != "existing-"+initial || stored.Visibility != initial {
+				t.Fatalf("stored name/visibility = %q/%q, want %q/%q", stored.Name, stored.Visibility, "existing-"+initial, initial)
+			}
+		})
+	}
+}
+
+func TestDefaultLocalProviderSaveConvertedMesheryPatternAllowsPublished(t *testing.T) {
+	db, persister := newPatternPersisterTestDB(t)
+	provider := &DefaultLocalProvider{MesheryPatternPersister: persister}
+
+	id := uuid.Must(uuid.NewV4())
+	seeded := &MesheryPattern{
+		ID:          &id,
+		Name:        "catalog-design",
+		PatternFile: persisterTestDesign,
+		Visibility:  Published,
+	}
+	if _, err := persister.SaveMesheryPattern(seeded); err != nil {
+		t.Fatalf("seed published design through persister: %v", err)
+	}
+	initialFile := seeded.PatternFile
+
+	if _, err := provider.SaveConvertedMesheryPattern(&MesheryPattern{
+		ID:          &id,
+		Name:        "catalog-design",
+		PatternFile: designWithVersion("0.1.0"),
+		Visibility:  Published,
+	}); err != nil {
+		t.Fatalf("internal conversion save of published design: %v", err)
+	}
+
+	var stored MesheryPattern
+	if err := db.First(&stored, "id = ?", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Visibility != Published {
+		t.Fatalf("stored visibility = %q, want %q", stored.Visibility, Published)
+	}
+	if stored.PatternFile == initialFile {
+		t.Fatalf("converted pattern file was not persisted: %q", stored.PatternFile)
 	}
 }

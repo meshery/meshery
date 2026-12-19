@@ -4660,6 +4660,15 @@
         "short_description": "Meshery Server could not index workspace design mappings",
         "probable_cause": "The database is read-only, locked by another process or not reachable",
         "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1532": {
+        "name": "ErrPublishedVisibilityCode",
+        "code": "1532",
+        "severity": "Alert",
+        "long_description": "Local provider user saves can only use the private or public visibility",
+        "short_description": "The published visibility is reserved for catalog designs",
+        "probable_cause": "The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider",
+        "suggested_remediation": "Save the design as private or public instead of published"
       }
     }
   }
