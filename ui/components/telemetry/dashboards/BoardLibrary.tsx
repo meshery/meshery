@@ -28,6 +28,25 @@ interface BoardLibraryProps {
   onTogglePin: (board: PinnedBoard, shouldPin: boolean) => void;
 }
 
+function dashboardHref(baseURL?: string, path?: string): string | undefined {
+  if (!baseURL || !path) return undefined;
+  try {
+    const base = new URL(baseURL);
+    if (base.protocol !== 'http:' && base.protocol !== 'https:') return undefined;
+    const dashboard = new URL(path, base.origin);
+    if (dashboard.origin !== base.origin) return undefined;
+
+    // Grafana includes its configured subpath in search hits. A proxy may supply the prefix instead.
+    const prefix = base.pathname.replace(/\/+$/, '');
+    if (dashboard.pathname !== prefix && !dashboard.pathname.startsWith(prefix + '/')) {
+      dashboard.pathname = prefix + dashboard.pathname;
+    }
+    return dashboard.href;
+  } catch {
+    return undefined;
+  }
+}
+
 const Row = styled(Box)(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
@@ -109,6 +128,7 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
         <List>
           {boards.map((board) => {
             const isPinned = pinnedUIDs.has(board.uid);
+            const href = dashboardHref(baseURL, board.url);
             return (
               <Row key={board.uid}>
                 <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -121,13 +141,13 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
                     ))}
                   </Box>
                 </Box>
-                {baseURL && board.url && (
+                {href && (
                   <Tooltip title="Open in Grafana">
                     <IconButton
                       size="small"
                       aria-label="Open dashboard in Grafana"
                       component="a"
-                      href={`${baseURL.replace(/\/$/, '')}${board.url}`}
+                      href={href}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
