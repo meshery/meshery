@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -309,8 +310,9 @@ func TestSaveModelArchiveFolderPart(t *testing.T) {
 	}
 }
 
-// TestModelBuildSaveArchiveMode checks the archive gets the mode it got before it was saved
-// through a temporary file: that of a file created by os.Create, 0666 before the umask.
+// TestModelBuildSaveArchiveMode checks the archive gets the mode it got when it was written in
+// place: a new archive that of a file created by os.Create, 0666 before the umask, and an
+// existing archive its own mode, which the rename would otherwise replace.
 func TestModelBuildSaveArchiveMode(t *testing.T) {
 	reference := filepath.Join(t.TempDir(), "reference.tar")
 	f, err := os.Create(reference)
@@ -319,10 +321,47 @@ func TestModelBuildSaveArchiveMode(t *testing.T) {
 	referenceInfo, err := os.Stat(reference)
 	require.NoError(t, err)
 
-	modelsDir, workDir := setupModelBuildSaveTest(t)
-	require.NoError(t, runModelBuildSave(t, modelsDir))
+	tests := []struct {
+		Name string
+		// ExistingMode is the mode of an archive from an earlier build; 0 for no archive
+		ExistingMode os.FileMode
+		ExpectedMode os.FileMode
+	}{
+		{
+			Name:         "given no existing archive when model build then archive gets the os.Create mode",
+			ExpectedMode: referenceInfo.Mode().Perm(),
+		},
+		{
+			Name:         "given existing 0600 archive when model build then archive keeps 0600",
+			ExistingMode: 0o600,
+			ExpectedMode: 0o600,
+		},
+		{
+			Name:         "given existing 0640 archive when model build then archive keeps 0640",
+			ExistingMode: 0o640,
+			ExpectedMode: 0o640,
+		},
+	}
 
-	info, err := os.Stat(filepath.Join(workDir, saveTestArchiveName))
-	require.NoError(t, err)
-	require.Equal(t, referenceInfo.Mode().Perm(), info.Mode().Perm())
+	for _, tc := range tests {
+		t.Run(tc.Name, func(t *testing.T) {
+			if tc.ExistingMode != 0 && runtime.GOOS == "windows" {
+				t.Skip("Windows file modes only carry the read-only flag")
+			}
+			modelsDir, workDir := setupModelBuildSaveTest(t)
+			archivePath := filepath.Join(workDir, saveTestArchiveName)
+			if tc.ExistingMode != 0 {
+				require.NoError(t, os.WriteFile(archivePath, []byte(saveTestExistingArchive), 0o644))
+				// chmod, unlike WriteFile, is not limited by the umask
+				require.NoError(t, os.Chmod(archivePath, tc.ExistingMode))
+			}
+
+			require.NoError(t, runModelBuildSave(t, modelsDir))
+
+			info, err := os.Stat(archivePath)
+			require.NoError(t, err)
+			require.Equal(t, tc.ExpectedMode, info.Mode().Perm())
+			requireValidArchive(t, archivePath)
+		})
+	}
 }

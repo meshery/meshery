@@ -392,8 +392,9 @@ var saveOCIArtifact = meshkitOci.SaveOCIArtifact
 // filesystem, where it replaces archivePath atomically on Unix; on Windows os.Rename still
 // replaces the existing file, though not atomically. On any failure, including a failed rename,
 // the temporary file is removed and an existing archive at archivePath is left unchanged.
-// A symlink at archivePath is followed, so its target is updated and the symlink kept, and an
-// existing archive that cannot be written is refused, as when the archive was written in place.
+// A symlink at archivePath is followed, so its target is updated and the symlink kept, an
+// existing archive that cannot be written is refused, and an existing archive's permission bits
+// are kept, as when the archive was written in place.
 func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err error) {
 	archivePath, err = resolveArchivePath(archivePath)
 	if err != nil {
@@ -405,10 +406,19 @@ func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err 
 	if err != nil && !os.IsNotExist(err) {
 		return meshkitOci.ErrSavingImage(err)
 	}
-	if err == nil {
-		if err = f.Close(); err != nil {
-			return err
+	existing := err == nil
+	var perm os.FileMode
+	if existing {
+		// writing in place kept the existing archive's mode; the rename would replace it
+		info, statErr := f.Stat()
+		closeErr := f.Close()
+		if statErr != nil {
+			return statErr
 		}
+		if closeErr != nil {
+			return closeErr
+		}
+		perm = info.Mode().Perm()
 	}
 
 	tmpPath, err := createModelArchiveTempFile(archivePath)
@@ -423,6 +433,11 @@ func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err 
 
 	if err = saveOCIArtifact(img, tmpPath, repositoryName); err != nil {
 		return err
+	}
+	if existing {
+		if err = os.Chmod(tmpPath, perm); err != nil {
+			return err
+		}
 	}
 	return os.Rename(tmpPath, archivePath)
 }
