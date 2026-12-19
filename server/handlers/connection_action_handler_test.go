@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
@@ -105,6 +106,148 @@ func TestPerformConnectionAction_FlushMeshsync_NilProvider_ReturnsInternalServer
 	}
 	if !strings.Contains(rec.Body.String(), "provider not initialized") {
 		t.Errorf("expected 'provider not initialized', got: %s", rec.Body.String())
+	}
+}
+
+type flushAuthorizationTestProvider struct {
+	*resetAuthProvider
+	lookupCalls int
+}
+
+func (p *flushAuthorizationTestProvider) GetConnectionByID(
+	_ string,
+	_ core.Uuid,
+) (*connections.Connection, int, error) {
+	p.lookupCalls++
+	return nil, http.StatusNotFound, nil
+}
+func TestPerformConnectionAction_FlushMeshsync_Authorization(t *testing.T) {
+	tests := []struct {
+		name          string
+		user          *models.User
+		wantForbidden bool
+	}{
+		{
+			name:          "plain member",
+			user:          resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["user"]}]}}`),
+			wantForbidden: true,
+		},
+		{
+			name:          "team admin",
+			user:          resetTestUser(t, `{"roleNames":["team admin"]}`),
+			wantForbidden: true,
+		},
+		{
+			name:          "nil caller",
+			user:          nil,
+			wantForbidden: true,
+		},
+		{
+			name:          "workspace admin",
+			user:          resetTestUser(t, `{"roleNames":["workspace admin"]}`),
+			wantForbidden: false,
+		},
+		{
+			name:          "workspace admin in one organization",
+			user:          resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["workspace admin"]}]}}`),
+			wantForbidden: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newConnectionActionTestHandler(t)
+
+			base := newControllersConfigFakeProvider()
+			provider := &flushAuthorizationTestProvider{
+				resetAuthProvider: &resetAuthProvider{
+					DefaultLocalProvider: base.DefaultLocalProvider,
+				},
+			}
+
+			connID := uuid.Must(uuid.NewV4())
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/api/integrations/connections/"+connID.String()+"/actions",
+				strings.NewReader(`{"action":"flushMeshsync"}`),
+			)
+			req = mux.SetURLVars(req, map[string]string{
+				"connectionId": connID.String(),
+			})
+
+			rec := httptest.NewRecorder()
+			h.PerformConnectionAction(rec, req, nil, tc.user, provider)
+
+			if tc.wantForbidden {
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("status = %d, want 403; body: %s", rec.Code, rec.Body.String())
+				}
+				var response struct {
+					Code string `json:"code"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+					t.Fatalf("unmarshal forbidden response: %v; body: %s", err, rec.Body.String())
+				}
+				if response.Code != ErrFlushMeshSyncForbiddenCode {
+					t.Fatalf("error code = %q, want %q", response.Code, ErrFlushMeshSyncForbiddenCode)
+				}
+				if provider.lookupCalls != 0 {
+					t.Fatalf("connection lookup calls = %d, want 0 before 403", provider.lookupCalls)
+				}
+				return
+			}
+
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404 after authorization; body: %s", rec.Code, rec.Body.String())
+			}
+			if provider.lookupCalls != 1 {
+				t.Fatalf("connection lookup calls = %d, want 1 after authorization", provider.lookupCalls)
+			}
+		})
+	}
+}
+
+func TestPerformConnectionAction_FlushMeshsync_LocalProviderExempt(t *testing.T) {
+	tests := []struct {
+		name string
+		user *models.User
+	}{
+		{
+			name: "nil caller",
+			user: nil,
+		},
+		{
+			name: "non-admin caller",
+			user: resetTestUser(t, `{"roleNames":["user"]}`),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newConnectionActionTestHandler(t)
+			provider := newControllersConfigFakeProvider()
+
+			connID := uuid.Must(uuid.NewV4())
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/api/integrations/connections/"+connID.String()+"/actions",
+				strings.NewReader(`{"action":"flushMeshsync"}`),
+			)
+			req = mux.SetURLVars(req, map[string]string{
+				"connectionId": connID.String(),
+			})
+
+			rec := httptest.NewRecorder()
+			h.PerformConnectionAction(rec, req, nil, tc.user, provider)
+
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf(
+					"status = %d, want 404 after local-provider authorization; body: %s",
+					rec.Code,
+					rec.Body.String(),
+				)
+			}
+		})
 	}
 }
 
@@ -401,6 +544,47 @@ func TestPerformConnectionAction_FlushMeshsync_DisconnectedDoesNotDeleteCache(t 
 	}
 	if count != 1 {
 		t.Errorf("cached MeshSync resource count = %d, want 1; disconnected flush must not delete cache", count)
+	}
+}
+
+func TestPerformConnectionAction_FlushMeshsync_MissingServerIDReturnsError(t *testing.T) {
+	baseProvider := newControllersConfigFakeProvider()
+	connectionID := seedKubernetesConnection(baseProvider, nil)
+	provider := &connectionActionFlushTestProvider{
+		controllersConfigFakeProvider: baseProvider,
+	}
+
+	h := newConnectionActionTestHandler(t)
+	machine, err := k8smachine.New(connectionID.String(), uuid.Must(uuid.NewV4()), h.log)
+	if err != nil {
+		t.Fatalf("failed to create Kubernetes state machine: %v", err)
+	}
+	machine.Context = &k8smachine.MachineCtx{
+		K8sContext: models.K8sContext{
+			ID: "test-context",
+		},
+	}
+	h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+	}
+	h.ConnectionToStateMachineInstanceTracker.Add(connectionID, machine)
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/api/integrations/connections/"+connectionID.String()+"/actions",
+		strings.NewReader(`{"action":"flushMeshsync"}`),
+	)
+	req = withToken(mux.SetURLVars(req, map[string]string{"connectionId": connectionID.String()}))
+	rec := httptest.NewRecorder()
+
+	user := resetTestUser(t, `{"roleNames":["workspace admin"]}`)
+	h.PerformConnectionAction(rec, req, nil, user, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 for missing Kubernetes server ID; body: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Kubernetes server ID is missing") {
+		t.Fatalf("expected missing server ID error, got: %s", rec.Body.String())
 	}
 }
 

@@ -289,6 +289,10 @@ func (h *Handler) flushMeshsyncAction(
 	user *models.User,
 	provider models.Provider,
 ) {
+	if !CanFlushMeshSyncData(user, provider) {
+		writeMeshkitError(w, ErrFlushMeshSyncForbidden(), http.StatusForbidden)
+		return
+	}
 	var userID core.Uuid
 	if user != nil {
 		userID = user.ID
@@ -331,11 +335,12 @@ func (h *Handler) flushMeshsyncAction(
 	// flushing cached resources, and requesting a MeshSync resync.
 	var resyncErr error
 	connected, flushErr := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
+		if k8sCtx.KubernetesServerID == nil {
+			return fmt.Errorf("Kubernetes server ID is missing for context %s", k8sCtx.Name)
+		}
 		flushCallback := func() error {
-			if serverID := k8sCtx.KubernetesServerID; serverID != nil {
-				if perr := models.FlushMeshSyncResourcesForCluster(provider.GetGenericPersister(), serverID.String()); perr != nil {
-					return models.ErrFlushMeshSyncData(perr, k8sCtx.Name, k8sCtx.Server)
-				}
+			if perr := models.FlushMeshSyncResourcesForCluster(provider.GetGenericPersister(), k8sCtx.KubernetesServerID.String()); perr != nil {
+				return models.ErrFlushMeshSyncData(perr, k8sCtx.Name, k8sCtx.Server)
 			}
 			return nil
 		}
