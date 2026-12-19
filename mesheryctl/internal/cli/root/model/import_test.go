@@ -537,3 +537,19 @@ func TestBuildEntityTypeLine_PanicGuards(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildEntityTypeLineHandlesBothUnknownCasings(t *testing.T) {
+	for _, entityType := range []string{"Unknown", "unknown"} {
+		t.Run(entityType, func(t *testing.T) {
+			logs := utils.SetupMeshkitLoggerTesting(t, false)
+			line := buildEntityTypeLine(
+				[]interface{}{"broken-model"},
+				[]interface{}{entityType},
+				"long description", "", "", "",
+			)
+			assert.Equal(t, "", line)
+			assert.Contains(t, logs.String(),
+				"Error encountered while importing model broken-model")
+		})
+	}
+}
