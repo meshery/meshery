@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 
@@ -279,5 +280,35 @@ func TestIsCoded(t *testing.T) {
 	}
 	if IsCoded(nil) {
 		t.Error("IsCoded(nil) = true, want false")
+	}
+}
+
+func TestReject_NilLogger_UpgradeFailure(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/integrations/connections/x/console/logs", nil)
+	rec := httptest.NewRecorder()
+
+	Reject(rec, req, nil, ErrConsoleLimit(1))
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+func TestSocket_NilLogger_HandleControl(t *testing.T) {
+	socket := &Socket{
+		resize: make(chan TerminalSize, resizeBufferFrames),
+		done:   make(chan struct{}),
+	}
+	socket.handleControl([]byte(`{`))
+}
+
+func TestSocket_NilLogger_EnqueueSlowConsumer(t *testing.T) {
+	socket := &Socket{
+		outbound: make(chan frame),
+		done:     make(chan struct{}),
+	}
+	err := socket.enqueue(frame{messageType: websocket.BinaryMessage, payload: []byte("x")})
+	if err != io.ErrClosedPipe {
+		t.Errorf("enqueue = %v, want io.ErrClosedPipe", err)
 	}
 }
