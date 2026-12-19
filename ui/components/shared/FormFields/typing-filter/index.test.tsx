@@ -396,6 +396,44 @@ describe('TypingFilter values that contain a colon', () => {
     expect(handleFilter).toHaveBeenCalledWith({ author: ['svc:bot'] });
   });
 
+  it('keeps every colon of a value with several colons', () => {
+    const handleFilter = vi.fn();
+    render(
+      <TypingFilter
+        filterSchema={filterSchema}
+        placeholder="Filter..."
+        handleFilter={handleFilter}
+        defaultFilters={[]}
+      />,
+    );
+
+    typeValue('author: a:b:c');
+
+    expect(lastAutocompleteProps.options).toEqual([
+      { type: 'AUTHOR', value: 'a:b:c', label: 'author: a:b:c' },
+    ]);
+    fireEvent.keyDown(screen.getByTestId('input-field'), { key: 'Enter' });
+    expect(handleFilter).toHaveBeenCalledWith({ author: ['a:b:c'] });
+  });
+
+  it('offers nothing and adds nothing while the value after the colon is empty', () => {
+    const handleFilter = vi.fn();
+    render(
+      <TypingFilter
+        filterSchema={filterSchema}
+        placeholder="Filter..."
+        handleFilter={handleFilter}
+        defaultFilters={[]}
+      />,
+    );
+
+    typeValue('author:');
+
+    expect(lastAutocompleteProps.options).toEqual([]);
+    fireEvent.keyDown(screen.getByTestId('input-field'), { key: 'Enter' });
+    expect(handleFilter).not.toHaveBeenCalled();
+  });
+
   it('adds the filter on Enter when there are spaces around the filter name', () => {
     const handleFilter = vi.fn();
     render(

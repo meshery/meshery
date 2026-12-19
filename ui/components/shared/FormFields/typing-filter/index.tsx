@@ -14,7 +14,7 @@ import { buildCustomInputProps } from './buildCustomInputProps';
 
 // Split at the first colon only, so a value that has colons of its own (author: svc:bot)
 // stays whole.
-function splitAtFirstColon(text) {
+function splitAtFirstColon(text: string): [string, string] {
   const index = text.indexOf(':');
   if (index === -1) return [text, ''];
   return [text.slice(0, index), text.slice(index + 1)];
