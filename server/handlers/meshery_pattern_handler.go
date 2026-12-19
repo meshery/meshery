@@ -269,6 +269,59 @@ func (p *DesignPostPayload) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func dehydrateRawDesignFile(raw json.RawMessage, designFile design.PatternFile) (json.RawMessage, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	var components []map[string]json.RawMessage
+	if err := json.Unmarshal(doc["components"], &components); err != nil {
+		return nil, err
+	}
+	if len(components) == 0 {
+		return raw, nil
+	}
+
+	for i, component := range designFile.Components {
+		if i >= len(components) {
+			break
+		}
+		componentJSON := components[i]
+		modelReference, err := json.Marshal(component.ModelReference)
+		if err != nil {
+			return nil, err
+		}
+		componentJSON["modelReference"] = modelReference
+		delete(componentJSON, "model")
+		delete(componentJSON, "capabilities")
+
+		if rawDefinition, ok := componentJSON["component"]; ok {
+			var definition map[string]json.RawMessage
+			if err := json.Unmarshal(rawDefinition, &definition); err != nil {
+				return nil, err
+			}
+			if definition != nil {
+				schema, err := json.Marshal(component.Component.Schema)
+				if err != nil {
+					return nil, err
+				}
+				definition["schema"] = schema
+				componentJSON["component"], err = json.Marshal(definition)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
+	var err error
+	doc["components"], err = json.Marshal(components)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(doc)
+}
+
 // PatternFileRequestHandler will handle requests of both type GET and POST
 // on the route /api/pattern
 func (h *Handler) PatternFileRequestHandler(
@@ -448,6 +501,12 @@ func (h *Handler) handlePatternPOST(
 	designFileBytes := []byte(requestPayload.RawDesignFile)
 	if len(designFileBytes) == 0 {
 		designFileBytes, err = encoding.Marshal(requestPayload.DesignFile)
+		if err != nil {
+			h.logErrorParsingRequestBody(rw, provider, err, userID, eventBuilder)
+			return
+		}
+	} else if trimmed := bytes.TrimSpace(designFileBytes); len(trimmed) > 0 && trimmed[0] == '{' {
+		designFileBytes, err = dehydrateRawDesignFile(designFileBytes, requestPayload.DesignFile)
 		if err != nil {
 			h.logErrorParsingRequestBody(rw, provider, err, userID, eventBuilder)
 			return

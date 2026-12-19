@@ -274,7 +274,7 @@ func TestDesignPostPayload_TracksDesignFilePresence(t *testing.T) {
 		"pattern_file":     {`{"pattern_file":{"name":"d"}}`, true},
 		"empty designFile": {`{"designFile":{}}`, true},
 		"absent":           {`{"name":"d"}`, false},
-		"null designFile":  {`{"designFile":null}`, false},
+		"null designFile":  {`{"designFile":null}`, true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

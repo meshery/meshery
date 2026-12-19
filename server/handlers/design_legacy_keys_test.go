@@ -49,12 +49,14 @@ const legacyDesignJSON = `{
   "name": "legacy-design",
   "schemaVersion": "designs.meshery.io/v1beta3",
   "version": "0.0.1",
+  "customTopLevel": {"buildId": 9007199254740993},
   "components": [{
     "id": "22222222-2222-4222-8222-222222222222",
     "schemaVersion": "components.meshery.io/v1beta1",
     "version": "v1.0.0",
     "displayName": "web",
     "description": "",
+    "customComponent": {"enabled": true},
     "format": "JSON",
     "model": {
       "id": "33333333-3333-4333-8333-333333333333",
@@ -173,6 +175,17 @@ func TestHandlePatternPOST_LegacyDesignKeepsRegistrant(t *testing.T) {
 	// other keys are not stored; the reference must still name its model and
 	// registrant.
 	requireModelReferenceKept(t, stored.PatternFile)
+
+	dec := json.NewDecoder(strings.NewReader(stored.PatternFile))
+	dec.UseNumber()
+	var saved map[string]any
+	require.NoError(t, dec.Decode(&saved))
+	customTopLevel, ok := saved["customTopLevel"].(map[string]any)
+	require.True(t, ok)
+	buildID, ok := customTopLevel["buildId"].(json.Number)
+	require.True(t, ok)
+	assert.Equal(t, "9007199254740993", buildID.String())
+	assert.Equal(t, map[string]any{"enabled": true}, firstComponent(t, stored.PatternFile)["customComponent"])
 }
 
 func requireModelReferenceKept(t *testing.T, designFile string) {
