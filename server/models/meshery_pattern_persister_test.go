@@ -20,6 +20,7 @@ import (
 	"github.com/meshery/meshkit/models/catalog/v1alpha1"
 	"github.com/meshery/meshkit/models/patterns"
 	schemasWorkspace "github.com/meshery/schemas/models/v1beta3/workspace"
+	yamlv3 "gopkg.in/yaml.v3"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -999,6 +1000,87 @@ customTopLevel:
 				t.Errorf("clone design schemaVersion = %v, want designs.meshery.io/v1beta1", doc["schemaVersion"])
 			}
 		})
+	}
+}
+
+func TestCloneMesheryPattern_PreservesPersistedYAMLMetadata(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	source := &MesheryPattern{
+		ID:        &id,
+		Name:      "yaml-original",
+		CreatedAt: &persisterTestCreatedAt,
+		PatternFile: `name: yaml-original
+schemaVersion: designs.meshery.io/v1beta1
+components: []
+metadata:
+  owner: x
+  buildId: 9007199254740993
+customTopLevel:
+  enabled: true
+customTopLevelLabel: retained
+`,
+		Visibility: Private,
+	}
+	if err := db.Create(source).Error; err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+
+	if _, err := mpp.CloneMesheryPattern(id.String(), &MesheryClonePatternRequestBody{Name: "yaml-copy"}); err != nil {
+		t.Fatalf("clone persisted YAML: %v", err)
+	}
+
+	var clone MesheryPattern
+	if err := db.First(&clone, "name = ?", "yaml-copy").Error; err != nil {
+		t.Fatalf("load YAML clone: %v", err)
+	}
+
+	var doc yamlv3.Node
+	if err := yamlv3.Unmarshal([]byte(clone.PatternFile), &doc); err != nil {
+		t.Fatalf("parse clone YAML: %v", err)
+	}
+	root := doc.Content[0]
+	assertYAMLMappingScalar(t, root, "name", "yaml-copy")
+	assertYAMLMappingScalar(t, root, "id", clone.ID.String())
+	assertYAMLMappingScalar(t, root, "version", "0.0.1")
+	assertYAMLMappingScalar(t, root, "schemaVersion", "designs.meshery.io/v1beta1")
+	assertYAMLMappingScalar(t, root, "customTopLevelLabel", "retained")
+
+	metadata := yamlMappingValue(root, "metadata")
+	if metadata == nil {
+		t.Fatal("clone metadata is missing")
+	}
+	assertYAMLMappingScalar(t, metadata, "owner", "x")
+	assertYAMLMappingScalar(t, metadata, "buildId", "9007199254740993")
+
+	customTopLevel := yamlMappingValue(root, "customTopLevel")
+	if customTopLevel == nil {
+		t.Fatal("clone customTopLevel is missing")
+	}
+	assertYAMLMappingScalar(t, customTopLevel, "enabled", "true")
+}
+
+func yamlMappingValue(mapping *yamlv3.Node, key string) *yamlv3.Node {
+	if mapping == nil || mapping.Kind != yamlv3.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func assertYAMLMappingScalar(t *testing.T, mapping *yamlv3.Node, key, want string) {
+	t.Helper()
+	value := yamlMappingValue(mapping, key)
+	if value == nil {
+		t.Errorf("YAML key %q is missing", key)
+		return
+	}
+	if value.Kind != yamlv3.ScalarNode || value.Value != want {
+		t.Errorf("YAML key %q = %q (%v), want %q", key, value.Value, value.Kind, want)
 	}
 }
 

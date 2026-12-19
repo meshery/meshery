@@ -161,6 +161,7 @@ type DesignPostPayload struct {
 	ID         *core.Uuid         `json:"id,omitempty"`
 	Name       string             `json:"name,omitempty"`
 	DesignFile design.PatternFile `json:"designFile"`
+	RawDesignFile json.RawMessage `json:"-"`
 	// UserID is the id of the design's owner, emitted as "userId" per the
 	// schemas v1beta3 design.MesheryPatternPayload contract. The remote
 	// provider (meshery-cloud) supplies it; Meshery's built-in provider is
@@ -208,6 +209,23 @@ func (p DesignPostPayload) MarshalJSON() ([]byte, error) {
 // receiver does not retain stale design data when the next payload
 // omits all four spellings.
 func (p *DesignPostPayload) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	p.RawDesignFile = nil
+	p.designFilePresent = false
+	for _, key := range []string{"designFile", "patternFile", "design_file", "pattern_file"} {
+		if rawValue, ok := raw[key]; ok {
+			p.designFilePresent = true
+			p.RawDesignFile = rawValue
+			break
+		}
+	}
+	trimmed := bytes.TrimSpace(p.RawDesignFile)
+	if len(trimmed) > 0 && trimmed[0] != '{' {
+		return nil
+	}
 	type alias DesignPostPayload
 	aux := &struct {
 		*alias
@@ -225,17 +243,28 @@ func (p *DesignPostPayload) UnmarshalJSON(data []byte) error {
 	// precedence-winning spelling below. Reset first so a reused receiver
 	// zeros cleanly when all four spellings are absent.
 	p.DesignFile = design.PatternFile{}
+	p.RawDesignFile = nil
 	p.designFilePresent = aux.DesignFileCanonical != nil || aux.PatternFileCanonical != nil ||
 		aux.DesignFileLegacy != nil || aux.PatternFileLegacy != nil
 	switch {
 	case aux.DesignFileCanonical != nil:
 		p.DesignFile = *aux.DesignFileCanonical
+		p.RawDesignFile = raw["designFile"]
 	case aux.PatternFileCanonical != nil:
 		p.DesignFile = *aux.PatternFileCanonical
+		p.RawDesignFile = raw["patternFile"]
 	case aux.DesignFileLegacy != nil:
 		p.DesignFile = *aux.DesignFileLegacy
+		p.RawDesignFile = raw["design_file"]
 	case aux.PatternFileLegacy != nil:
 		p.DesignFile = *aux.PatternFileLegacy
+		p.RawDesignFile = raw["pattern_file"]
+	}
+	for _, key := range []string{"designFile", "patternFile", "design_file", "pattern_file"} {
+		if rawValue, ok := raw[key]; ok && len(p.RawDesignFile) == 0 {
+			p.designFilePresent = true
+			p.RawDesignFile = rawValue
+		}
 	}
 	return nil
 }
@@ -416,11 +445,13 @@ func (h *Handler) handlePatternPOST(
 	// Dehydrate the pattern before saving to the database to reduce size
 	meshkitPatternHelpers.DehydratePattern(&requestPayload.DesignFile)
 
-	designFileBytes, err := encoding.Marshal(requestPayload.DesignFile)
-
-	if err != nil {
-		h.logErrorParsingRequestBody(rw, provider, err, userID, eventBuilder)
-		return
+	designFileBytes := []byte(requestPayload.RawDesignFile)
+	if len(designFileBytes) == 0 {
+		designFileBytes, err = encoding.Marshal(requestPayload.DesignFile)
+		if err != nil {
+			h.logErrorParsingRequestBody(rw, provider, err, userID, eventBuilder)
+			return
+		}
 	}
 
 	designFile := string(designFileBytes)
