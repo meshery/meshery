@@ -1108,7 +1108,7 @@ func signupPrompt(label string, mask rune) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer prompt.Close()
+	defer func() { _ = prompt.Close() }()
 	return prompt.Readline()
 }
 
