@@ -68,6 +68,7 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 		wantAction         string
 		wantDesc           string
 		checkUserActedUpon bool
+		checkExportErrMeta bool
 	}{
 		{
 			name:              "failed parse omits downloaded event",
@@ -102,6 +103,7 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 			wantDownloadedCnt: 0,
 			wantAction:        "download",
 			wantDesc:          fmt.Sprintf("Failed to export design %q in %s format.", "bad-export", converter.K8sManifest),
+			checkExportErrMeta: true,
 		},
 		{
 			name:               "failed oci export omits downloaded event",
@@ -205,18 +207,27 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 
 			downloadedDesc := fmt.Sprintf("Downloaded %q design", tt.patternName)
 			var downloadedCnt int
-			var foundExpected bool
-			for _, ev := range persisted {
+			var matchedEvent *events.Event
+			for i := range persisted {
+				ev := &persisted[i]
 				if ev.Description == downloadedDesc {
 					downloadedCnt++
 				}
 				if ev.Category == "pattern" && ev.Action == tt.wantAction && ev.Description == tt.wantDesc {
-					foundExpected = true
+					matchedEvent = ev
 				}
 			}
 
 			assert.Equal(t, tt.wantDownloadedCnt, downloadedCnt, "events for %s: %+v", tt.name, persisted)
-			assert.True(t, foundExpected, "expected category=pattern action=%s desc=%q in %+v", tt.wantAction, tt.wantDesc, persisted)
+			require.NotNil(t, matchedEvent, "expected category=pattern action=%s desc=%q in %+v", tt.wantAction, tt.wantDesc, persisted)
+			if tt.checkExportErrMeta {
+				assert.Equal(t, patID.String(), matchedEvent.Metadata[models.EventMetadataDesignID])
+				assert.Equal(t, tt.patternName, matchedEvent.Metadata[models.EventMetadataDesignName])
+				assert.Contains(t, matchedEvent.Metadata[models.EventMetadataDesignLink], patID.String())
+				errMeta, ok := matchedEvent.Metadata["error"].(map[string]interface{})
+				require.True(t, ok, "expected structured metadata.error map, got %T: %+v", matchedEvent.Metadata["error"], matchedEvent.Metadata["error"])
+				assert.Equal(t, ErrExportPatternInFormatCode, errMeta["code"])
+			}
 		})
 	}
 

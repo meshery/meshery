@@ -1113,9 +1113,12 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		patternFile, err := formatConverter.Convert(pattern.PatternFile)
 		if err != nil {
 			err = ErrExportPatternInFormat(err, exportFormat, pattern.Name)
-			event := newDownloadEvent().ActedUpon(designID).WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": err,
-			}).WithDescription(fmt.Sprintf("Failed to export design %q in %s format.", pattern.Name, exportFormat)).Build()
+			eventBuilder := newDownloadEvent().
+				ActedUpon(designID).
+				WithSeverity(events.Error).
+				WithMetadata(models.DesignEventIdentity(models.ServerURLFromRequest(r), designID, pattern.Name, "")).
+				WithDescription(fmt.Sprintf("Failed to export design %q in %s format.", pattern.Name, exportFormat))
+			event := models.AttachEventError(eventBuilder, err, h.log).Build()
 			h.persistAndPublish(provider, token, userID, event)
 			if h.log != nil {
 				h.log.Error(err)
