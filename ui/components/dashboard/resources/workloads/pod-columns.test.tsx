@@ -1,5 +1,6 @@
 import MUIDataTable from '@sistent/mui-datatables';
-import { render, screen } from '@testing-library/react';
+import { TableHead } from '@sistent/sistent';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -9,10 +10,6 @@ vi.mock('../../../../utils/multi-ctx', () => ({
 }));
 vi.mock('../../../connections/ConnectionChip', () => ({
   TooltipWrappedConnectionChip: () => null,
-}));
-vi.mock('../sortable-table-cell', () => ({
-  DefaultTableCell: () => null,
-  SortableTableCell: () => null,
 }));
 vi.mock('../../../../utils/Enum', () => ({
   CoreConnectionKinds: {
@@ -45,6 +42,42 @@ describe('buildPodColumns', () => {
   it('returns the Pod name and non-empty columns', () => {
     expect(cfg.name).toBe('Pod');
     expect(cfg.columns.length).toBeGreaterThan(0);
+  });
+
+  it('sorts by API version when its header is clicked', () => {
+    const index = cfg.columns.findIndex(({ name }) => name === 'apiVersion');
+    const { options, name, label } = cfg.columns[index];
+    const sortColumn = vi.fn();
+
+    expect(options).toMatchObject({ sort: true, sortThirdClickReset: true });
+    render(
+      <table>
+        <TableHead>
+          <tr>{options.customHeadRender({ index, name, label }, sortColumn, { name })}</tr>
+        </TableHead>
+      </table>,
+    );
+
+    fireEvent.click(screen.getByRole('columnheader', { name: 'API version' }));
+    expect(sortColumn).toHaveBeenCalledExactlyOnceWith(index);
+  });
+
+  it('aligns column views with the columns and their visibility breakpoints', () => {
+    expect(cfg.colViews.map(([name]) => name)).toEqual(cfg.columns.map(({ name }) => name));
+    expect(cfg.colViews.map(([, breakpoint]) => breakpoint)).toEqual([
+      'na',
+      'xs',
+      'na',
+      's',
+      's',
+      'm',
+      'm',
+      'm',
+      'm',
+      'xs',
+      'l',
+      'xs',
+    ]);
   });
 
   const restarts = (status?: object | null, spec?: object | null) => {
