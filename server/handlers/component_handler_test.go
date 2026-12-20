@@ -296,6 +296,30 @@ func TestExportModel_RequiresNameOrID(t *testing.T) {
 	assert.Contains(t, rw.Body.String(), "either model id or model name is required")
 }
 
+// TestExportModel_RejectsIDAndName verifies that selecting by both id and
+// name is rejected, matching the CLI contract. Without the guard the filter
+// would accept both (and, when they point at the same model, export it).
+func TestExportModel_RejectsIDAndName(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	id := seedTestExportModelWithDisplayName(t, rm, "both-selectors-model", "Both Selectors Model")
+
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/meshmodels/models/export?id=%s&name=both-selectors-model&fileType=tar", id), nil)
+	rw := httptest.NewRecorder()
+
+	h.ExportModel(rw, req)
+
+	resp := rw.Result()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, rw.Body.String(), "only one of model id or model name may be specified")
+}
+
 func TestExportModel_OCI(t *testing.T) {
 	rm, _ := newTestRegistryDB(t)
 	modelName := "oci-model"
@@ -429,6 +453,45 @@ func TestExportModel_AmbiguousPartialName(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &errResp))
 	assert.Contains(t, errResp.Error, fmt.Sprintf("aerospike-kubernetes-operator (id: %s", aerospikeID))
 	assert.Contains(t, errResp.Error, fmt.Sprintf("kubernetes (id: %s", kubernetesID))
+}
+
+// TestExportModel_AmbiguousPartialNameNotTruncated verifies that the greedy
+// fallback sees the full match set. The registry applies Limit/Offset only
+// when the filter sets them and ExportModel leaves both at zero, so every
+// match must be reported even when there are more than the server's default
+// page size. A paginated query here would either truncate the candidate list
+// or make a partial name look unique.
+func TestExportModel_AmbiguousPartialNameNotTruncated(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	const modelCount = DefaultPageSizeForMeshModelComponents + 5
+	ids := make(map[string]uuid.UUID, modelCount)
+	for i := 0; i < modelCount; i++ {
+		name := fmt.Sprintf("page-model-%02d", i)
+		ids[name] = seedTestExportModelWithDisplayName(t, rm, name, fmt.Sprintf("Page Model %02d", i))
+	}
+
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?name=page-model&fileType=tar", nil)
+	rw := httptest.NewRecorder()
+
+	h.ExportModel(rw, req)
+
+	resp := rw.Result()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+
+	var errResp struct {
+		Error string `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &errResp))
+	for name, id := range ids {
+		assert.Contains(t, errResp.Error, fmt.Sprintf("%s (id: %s", name, id), "candidate %s is missing from the ambiguity error", name)
+	}
 }
 
 // TestExportModel_ByID verifies that a model can be exported by ID even when
