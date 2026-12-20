@@ -46,6 +46,14 @@ func TestHTTPRunnerResultsUnmarshalJSON(t *testing.T) {
 		}
 	})
 
+	t.Run("rejects distinct RetCodes keys for the same integer", func(t *testing.T) {
+		payload := []byte(`{"RetCodes":{"200":500,"0200":3}}`)
+		var res HTTPRunnerResults
+		if err := json.Unmarshal(payload, &res); err == nil {
+			t.Fatal("expected an error for colliding RetCodes keys 200 and 0200")
+		}
+	})
+
 	t.Run("returns error on non-numeric RetCodes value", func(t *testing.T) {
 		payload := []byte(`{"RequestedQPS":10,"ActualDuration":1.0,"RetCodes":{"200":"500"}}`)
 		var res HTTPRunnerResults

@@ -143,6 +143,9 @@ func (r *HTTPRunnerResults) UnmarshalJSON(data []byte) error {
 			if err != nil {
 				return fmt.Errorf("invalid RetCodes key %q: %w", k, err)
 			}
+			if _, exists := updatedMap[key]; exists {
+				return fmt.Errorf("duplicate RetCodes key %d", key)
+			}
 			num, ok := v.(json.Number)
 			if !ok {
 				return fmt.Errorf("invalid RetCodes value type %T for key %q", v, k)
