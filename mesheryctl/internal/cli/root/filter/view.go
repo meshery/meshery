@@ -232,10 +232,7 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 			addedOnPage++
 		}
 
-		completionCount := page.TotalCount
-		if viewAll {
-			completionCount = maxTotalCount
-		}
+		completionCount := maxTotalCount
 		if len(result.Filters) >= completionCount {
 			result.Page = 0
 			result.PageSize = uint64(len(result.Filters))

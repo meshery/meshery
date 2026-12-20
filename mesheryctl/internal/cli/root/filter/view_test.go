@@ -214,16 +214,19 @@ func TestFetchFilterSearchDeduplicatesAndGuardsProgress(t *testing.T) {
 	})
 }
 
-func TestFetchFilterPagesNameSearchUsesCurrentTotal(t *testing.T) {
+func TestFetchFilterPagesNameSearchDoesNotTreatFallingTotalAsComplete(t *testing.T) {
 	calls := 0
 	got, err := fetchFilterPages("falling", false, func(string) (*models.MesheryFilterPage, error) {
 		calls++
 		if calls == 1 {
-			return &models.MesheryFilterPage{PageSize: 1, TotalCount: 2, Filters: []*models.MesheryFilter{{Name: "first"}}}, nil
+			return &models.MesheryFilterPage{PageSize: 1, TotalCount: 3, Filters: []*models.MesheryFilter{{Name: "first"}}}, nil
 		}
-		return &models.MesheryFilterPage{PageSize: 1, TotalCount: 1, Filters: []*models.MesheryFilter{{Name: "second"}}}, nil
+		if calls == 2 {
+			return &models.MesheryFilterPage{PageSize: 1, TotalCount: 1, Filters: []*models.MesheryFilter{{Name: "second"}}}, nil
+		}
+		return &models.MesheryFilterPage{PageSize: 1, TotalCount: 1, Filters: []*models.MesheryFilter{{Name: "third"}}}, nil
 	})
-	if err != nil || calls != 2 || len(got.Filters) != 2 {
+	if err != nil || calls != 3 || len(got.Filters) != 3 {
 		t.Fatalf("pages=%d result=%v error=%v", calls, got, err)
 	}
 }
