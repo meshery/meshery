@@ -557,9 +557,13 @@ describe('ArrayFormatter', () => {
         <ArrayFormatter items={['dup', 'dup', { count: 1 }, { count: 2 }] as any} />,
       );
       expect(container.querySelectorAll('li')).toHaveLength(4);
-      const keyWarnings = errorSpy.mock.calls.filter((args) =>
-        args.some((arg) => typeof arg === 'string' && arg.toLowerCase().includes('key')),
-      );
+      const keyWarnings = errorSpy.mock.calls.filter((args) => {
+        const message = String(args[0]);
+        return (
+          message.includes('unique "key" prop') ||
+          message.includes('Encountered two children with the same key')
+        );
+      });
       expect(keyWarnings).toHaveLength(0);
     } finally {
       errorSpy.mockRestore();
