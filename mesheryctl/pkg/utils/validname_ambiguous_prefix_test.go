@@ -292,6 +292,70 @@ func TestScanNamePagesAcceptsConfirmedListAtScanLimit(t *testing.T) {
 	}
 }
 
+// TestValidNameFallsBackToFullReadForNonASCII verifies that a non-ASCII name is
+// still confirmed when the server's ASCII-only case folding would drop it from
+// a search result.
+func TestValidNameFallsBackToFullReadForNonASCII(t *testing.T) {
+	var searches []string
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		search := r.URL.Query().Get("search")
+		searches = append(searches, search)
+		if search != "" {
+			// SQLite's built-in lower leaves É unchanged, so a search for its
+			// Go-lowercased form finds nothing.
+			_, _ = w.Write([]byte(`{"filters":[],"totalCount":0}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"filters":[{"name":"Écho","id":"id-echo"}],"totalCount":1}`))
+	})
+
+	name, id, ok, err := ValidName(srv.URL, "Écho", "filter")
+	if err != nil || !ok || name != "Écho" || id != "id-echo" {
+		t.Fatalf("got name=%q id=%q ok=%v err=%v, want Écho/id-echo", name, id, ok, err)
+	}
+	if len(searches) != 2 || searches[1] != "" {
+		t.Fatalf("searches = %q, want the confirmation to read without a search", searches)
+	}
+}
+
+// TestValidNameLongerNameDoesNotBlockExactMatch verifies that the confirmation
+// judges the resolution, not the raw prefix set: a longer name appearing later
+// does not change which filter the exact name selects.
+func TestValidNameLongerNameDoesNotBlockExactMatch(t *testing.T) {
+	reads := 0
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		reads++
+		if reads == 1 {
+			_, _ = w.Write([]byte(`{"filters":[{"name":"dup","id":"id-dup"}],"totalCount":1}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"filters":[{"name":"dup","id":"id-dup"},{"name":"dup-a","id":"id-a"}],"totalCount":2}`))
+	})
+
+	name, id, ok, err := ValidName(srv.URL, "dup", "filter")
+	if err != nil || !ok || name != "dup" || id != "id-dup" {
+		t.Fatalf("longer name blocked the exact match: name=%q id=%q ok=%v err=%v", name, id, ok, err)
+	}
+}
+
+// TestValidNamePrefixBecomingAmbiguousIsRefused verifies that a prefix which
+// gains a match between the reads is not used for a delete.
+func TestValidNamePrefixBecomingAmbiguousIsRefused(t *testing.T) {
+	reads := 0
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		reads++
+		if reads == 1 {
+			_, _ = w.Write([]byte(`{"filters":[{"name":"dup-a","id":"id-a"}],"totalCount":1}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"filters":[{"name":"dup-a","id":"id-a"},{"name":"dup-b","id":"id-b"}],"totalCount":2}`))
+	})
+
+	if _, id, ok, err := ValidName(srv.URL, "dup-", "filter"); err == nil {
+		t.Fatalf("prefix that became ambiguous resolved to id %q (ok=%v)", id, ok)
+	}
+}
+
 // TestValidNameRejectsIncompleteList verifies that a list the server marks as
 // larger than what mesheryctl could fetch is not used to prove that a name is
 // unique.

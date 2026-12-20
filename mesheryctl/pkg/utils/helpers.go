@@ -985,30 +985,6 @@ func scanNamePages(mesheryServerUrl, configuration, search string, pageSize, max
 	return nameIdMap, nil
 }
 
-// sameNameIDs reports whether two name-to-IDs maps describe the same set of
-// IDs under each name, ignoring page order.
-func sameNameIDs(a, b map[string][]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for name, ids := range a {
-		other, ok := b[name]
-		if !ok || len(ids) != len(other) {
-			return false
-		}
-		set := make(map[string]bool, len(ids))
-		for _, id := range ids {
-			set[id] = true
-		}
-		for _, id := range other {
-			if !set[id] {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // relevantNames keeps only the names a query for args can resolve: the exact
 // name and every longer name sharing it as a prefix.
 func relevantNames(m map[string][]string, args string) map[string][]string {
@@ -1021,11 +997,17 @@ func relevantNames(m map[string][]string, args string) map[string][]string {
 	return relevant
 }
 
-// sameNameIDsFor reports whether two reads agree on every name that can match
-// args. A rename of an unrelated resource is ignored: it cannot change the
-// outcome, and failing on it would block a delete the operator asked for.
-func sameNameIDsFor(a, b map[string][]string, args string) bool {
-	return sameNameIDs(relevantNames(a, args), relevantNames(b, args))
+// searchableName reports whether the server's name search can be trusted to
+// find every literal match of args. The Local provider lowercases stored names
+// in SQL, and SQLite's built-in lower folds ASCII only, so a non-ASCII argument
+// could be folded differently there than in Go and be left out of the results.
+func searchableName(args string) bool {
+	for _, r := range args {
+		if r > unicode.MaxASCII {
+			return false
+		}
+	}
+	return true
 }
 
 // countNameIDs returns the number of IDs across every name.
@@ -1155,15 +1137,23 @@ func ValidName(mesheryServerUrl, args string, configuration string) (string, str
 		return name, id, ok, err
 	}
 
-	// The resolved name is about to delete something, so confirm the answer
-	// against a second read. Asking the server to search for args keeps that
-	// confirmation to the names that can match instead of transferring the
-	// whole list again.
-	second, err := getNameIDs(mesheryServerUrl, configuration, args)
+	// The resolved name is about to delete something, so confirm that a
+	// second read still resolves the query to the same resource. Comparing
+	// the resolution rather than the raw match set keeps a longer name that
+	// appears later from blocking an exact-match delete, while a prefix that
+	// became ambiguous still stops it.
+	search := ""
+	if searchableName(args) {
+		// Asking the server to search keeps the confirmation to the names
+		// that can match instead of transferring the whole list again.
+		search = args
+	}
+	second, err := getNameIDs(mesheryServerUrl, configuration, search)
 	if err != nil {
 		return "", "", false, err
 	}
-	if !sameNameIDsFor(first, second, args) {
+	confirmedName, confirmedID, confirmed, confirmErr := resolveName(second, args)
+	if confirmErr != nil || !confirmed || confirmedName != name || confirmedID != id {
 		return "", "", false, ErrIDLookupUnstable(int64(countNameIDs(relevantNames(first, args))))
 	}
 	return name, id, true, nil
