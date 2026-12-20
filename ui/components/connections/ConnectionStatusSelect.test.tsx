@@ -7,6 +7,7 @@ vi.mock('@sistent/sistent', async () => {
   return { FormControl, MenuItem };
 });
 
+// Use MUI directly so the test exercises the select semantics without the theme wrapper.
 vi.mock('./styles', async () => {
   const { Select, MenuItem } = await import('@mui/material');
   return { ConnectionStyledSelect: Select, ConnectionStyledMenuItem: MenuItem };
@@ -26,7 +27,12 @@ it('gives each connection status control a unique id and an accessible name', ()
 
   const controls = screen.getAllByRole('combobox', { name: 'Connection status' });
   expect(controls).toHaveLength(2);
-  expect(controls[0].id).toBeTruthy();
-  expect(controls[1].id).toBeTruthy();
+  for (const control of controls) {
+    expect(control.id).toBeTruthy();
+    const labelIds = control.getAttribute('aria-labelledby')?.split(/\s+/) ?? [];
+    for (const id of labelIds) {
+      expect(document.getElementById(id)).not.toBeNull();
+    }
+  }
   expect(controls[0].id).not.toBe(controls[1].id);
 });
