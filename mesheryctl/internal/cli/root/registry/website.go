@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -124,7 +125,8 @@ func (m websiteModel) mergedComponents(all map[string]map[string][]meshkitRegist
 
 // withDistinctIcons appends the version to the name of each component whose icons
 // would overwrite different icons of an earlier component, as published icon paths
-// are derived from the component name alone.
+// are derived from the component name alone. A number follows the version if that
+// name is taken as well.
 func (m websiteModel) withDistinctIcons(comps []meshkitRegistryUtils.ComponentCSV) []meshkitRegistryUtils.ComponentCSV {
 	type icons struct{ color, white string }
 	written := map[string]icons{}
@@ -132,10 +134,18 @@ func (m websiteModel) withDistinctIcons(comps []meshkitRegistryUtils.ComponentCS
 		comp := &comps[i]
 		// A component without icons is published with those of its model.
 		own := icons{color: cmp.Or(comp.SVGColor, m.SVGColor), white: cmp.Or(comp.SVGWhite, m.SVGWhite)}
-		if existing, ok := written[componentSlug(comp.Component)]; ok && existing != own {
+		overwrites := func(name string) bool {
+			existing, ok := written[componentSlug(name)]
+			return ok && existing != own
+		}
+		if overwrites(comp.Component) {
 			// Versions such as cert-manager.io/v1 must not add a path segment.
-			version := strings.ReplaceAll(cmp.Or(comp.Version, "unversioned"), "/", "-")
-			comp.Component += " " + version
+			version := strings.ReplaceAll(cmp.Or(strings.TrimSpace(comp.Version), "unversioned"), "/", "-")
+			versioned := comp.Component + " " + version
+			comp.Component = versioned
+			for n := 2; overwrites(comp.Component); n++ {
+				comp.Component = fmt.Sprintf("%s %d", versioned, n)
+			}
 		}
 		written[componentSlug(comp.Component)] = own
 	}

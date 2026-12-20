@@ -101,6 +101,48 @@ func TestMergedComponents_KeepsDistinctVersions(t *testing.T) {
 	}))
 }
 
+func TestWithDistinctIcons(t *testing.T) {
+	type comp = meshkitRegistryUtils.ComponentCSV
+	tests := []struct {
+		name  string
+		comps []comp
+		want  []string
+	}{
+		{
+			name:  "blank version",
+			comps: []comp{{Component: "issuer", SVGColor: "a"}, {Component: "issuer", Version: "   ", SVGColor: "b"}},
+			want:  []string{"issuer", "issuer-unversioned"},
+		},
+		{
+			name: "versioned name is taken",
+			comps: []comp{
+				{Component: "issuer", Version: "v1", SVGColor: "a"},
+				{Component: "issuer-v2", Version: "v1", SVGColor: "b"},
+				{Component: "issuer", Version: "v2", SVGColor: "c"},
+			},
+			want: []string{"issuer", "issuer-v2", "issuer-v2-2"},
+		},
+		{
+			name: "versioned name is taken by the same icons",
+			comps: []comp{
+				{Component: "issuer", Version: "v1", SVGColor: "a"},
+				{Component: "issuer-v2", Version: "v1", SVGColor: "b"},
+				{Component: "issuer", Version: "v2", SVGColor: "b"},
+			},
+			want: []string{"issuer", "issuer-v2", "issuer-v2"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			for _, c := range (websiteModel{}).withDistinctIcons(tt.comps) {
+				got = append(got, componentSlug(c.Component))
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestMergedRelationships(t *testing.T) {
 	binding := meshkitRegistryUtils.RelationshipCSV{RowIndex: 1, Model: "cert-manager", KIND: "edge", Type: "binding"}
 	repeated := binding
