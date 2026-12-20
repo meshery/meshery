@@ -274,7 +274,7 @@ func TestMergeCredentialSecrets(t *testing.T) {
 		}
 	})
 
-	t.Run("migrates legacy string wrapper when canonical auth is supplied", func(t *testing.T) {
+	t.Run("migrates grafana legacy string wrapper when canonical auth is supplied", func(t *testing.T) {
 		existing := map[string]interface{}{
 			"credentialName": "legacy-grafana",
 			"secret":         "old-tok",
@@ -283,17 +283,17 @@ func TestMergeCredentialSecrets(t *testing.T) {
 			"grafanaAPIKey": "new-tok",
 		}
 
-		got := MergeCredentialSecrets(existing, incoming)
+		got := MergeCredentialSecretsForType("grafana", existing, incoming)
 		want := map[string]interface{}{
 			"grafanaAPIKey": "new-tok",
 		}
 
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("MergeCredentialSecrets() = %#v, want %#v", got, want)
+			t.Fatalf("MergeCredentialSecretsForType() = %#v, want %#v", got, want)
 		}
 	})
 
-	t.Run("migrates legacy string wrapper when canonical auth is omitted", func(t *testing.T) {
+	t.Run("migrates grafana legacy string wrapper when canonical auth is omitted", func(t *testing.T) {
 		existing := map[string]interface{}{
 			"credentialName": "legacy-grafana",
 			"secret":         "old-tok",
@@ -302,14 +302,76 @@ func TestMergeCredentialSecrets(t *testing.T) {
 			"grafanaURL": "https://grafana.example",
 		}
 
-		got := MergeCredentialSecrets(existing, incoming)
+		got := MergeCredentialSecretsForType("Grafana", existing, incoming)
 		want := map[string]interface{}{
 			"grafanaURL":    "https://grafana.example",
 			"grafanaAPIKey": "old-tok",
 		}
 
 		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("MergeCredentialSecretsForType() = %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("strips empty grafana legacy string wrapper to empty map", func(t *testing.T) {
+		existing := map[string]interface{}{
+			"credentialName": "legacy-grafana",
+			"secret":         "",
+		}
+
+		got := MergeCredentialSecretsForType("grafana", existing, map[string]interface{}{})
+		want := map[string]interface{}{}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("MergeCredentialSecretsForType() = %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("leaves non-grafana and untyped legacy string wrappers intact", func(t *testing.T) {
+		existing := map[string]interface{}{
+			"credentialName": "prom-cred",
+			"secret":         "user:pass",
+		}
+		incoming := map[string]interface{}{
+			"prometheusURL": "https://prom.example",
+		}
+		want := map[string]interface{}{
+			"credentialName": "prom-cred",
+			"secret":         "user:pass",
+			"prometheusURL":  "https://prom.example",
+		}
+
+		if got := MergeCredentialSecretsForType("prometheus", existing, incoming); !reflect.DeepEqual(got, want) {
+			t.Fatalf("MergeCredentialSecretsForType(prometheus) = %#v, want %#v", got, want)
+		}
+		if got := MergeCredentialSecrets(existing, incoming); !reflect.DeepEqual(got, want) {
 			t.Fatalf("MergeCredentialSecrets() = %#v, want %#v", got, want)
+		}
+		if auth := CredentialAuthSecret(want); auth != "user:pass" {
+			t.Fatalf("CredentialAuthSecret() = %q, want %q", auth, "user:pass")
+		}
+	})
+
+	t.Run("does not migrate nested secret string in grafana credential", func(t *testing.T) {
+		existing := map[string]interface{}{
+			"auth": map[string]interface{}{
+				"secret": "nested-tok",
+			},
+		}
+		incoming := map[string]interface{}{
+			"auth": map[string]interface{}{
+				"label": "primary",
+			},
+		}
+
+		got := MergeCredentialSecretsForType("grafana", existing, incoming)
+		want := map[string]interface{}{
+			"auth": map[string]interface{}{
+				"secret": "nested-tok",
+				"label":  "primary",
+			},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("MergeCredentialSecretsForType() = %#v, want %#v", got, want)
 		}
 	})
 

@@ -1,5 +1,7 @@
 package models
 
+import "strings"
+
 // credential_secret.go is the single place Meshery decides what a persisted
 // credential's `secret` map actually contains. Four shapes exist in production
 // and every one of them has to keep reading:
@@ -125,10 +127,24 @@ func authSecretFromPayload(payload map[string]interface{}) string {
 	return value
 }
 
+func legacyAuthMigrationKey(credentialType string) (string, bool) {
+	if strings.EqualFold(credentialType, "grafana") {
+		return "grafanaAPIKey", true
+	}
+	return "", false
+}
+
 // MergeCredentialSecrets returns a new map containing existing secret entries
 // overlaid recursively with incoming entries. Keys omitted by incoming (such as
 // unchanged writeOnly password fields) remain intact at every nesting level.
 func MergeCredentialSecrets(existing, incoming map[string]interface{}) map[string]interface{} {
+	return MergeCredentialSecretsForType("", existing, incoming)
+}
+
+// MergeCredentialSecretsForType behaves like MergeCredentialSecrets and
+// additionally migrates a top-level legacy string wrapper to its canonical auth
+// field when credentialType has one.
+func MergeCredentialSecretsForType(credentialType string, existing, incoming map[string]interface{}) map[string]interface{} {
 	if existing == nil && incoming == nil {
 		return nil
 	}
@@ -141,11 +157,11 @@ func MergeCredentialSecrets(existing, incoming map[string]interface{}) map[strin
 		resolvedIncoming = unwrapped
 	}
 	merged := cloneSecretMap(resolvedExisting)
-	if existing != nil && isLegacyWrapper(existing) {
+	if authKey, ok := legacyAuthMigrationKey(credentialType); ok && existing != nil && isLegacyWrapper(existing) {
 		if legacyToken, ok := existing["secret"].(string); ok {
 			merged = make(map[string]interface{})
-			if legacyToken != "" && len(canonicalAuthSecretKeys) > 0 {
-				merged[canonicalAuthSecretKeys[0]] = legacyToken
+			if legacyToken != "" {
+				merged[authKey] = legacyToken
 			}
 		}
 	}
