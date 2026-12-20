@@ -2,6 +2,11 @@ package helpers
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/docker/docker/api/types/container"
@@ -547,5 +552,90 @@ func assertAdaptersEqual(t *testing.T, got, want []models.Adapter) {
 		if gotAdapter.GitCommitSHA != wantAdapter.GitCommitSHA {
 			t.Errorf("expected adapter %q git SHA %q, got %q", wantAdapter.Location, wantAdapter.GitCommitSHA, gotAdapter.GitCommitSHA)
 		}
+	}
+}
+
+func TestAdaptersTrackerBarePort(t *testing.T) {
+	ctx := context.Background()
+	tracker := NewAdaptersTracker([]string{" 010000 ", "10000"})
+	assertAdaptersEqual(t, tracker.GetAdapters(ctx), []models.Adapter{{Location: "10000"}})
+	tracker.RemoveAdapter(ctx, models.Istio)
+	assertAdaptersEqual(t, tracker.GetAdapters(ctx), nil)
+
+	tracker = NewAdaptersTracker([]string{"010000", "other:10000"})
+	tracker.AddAdapter(ctx, models.Istio)
+	assertAdaptersEqual(t, tracker.GetAdapters(ctx), []models.Adapter{
+		{Name: models.Istio.Name, Location: "meshery-istio:10000"}, {Location: "other:10000"},
+	})
+	tracker.RemoveAdapter(ctx, models.Adapter{Name: models.Istio.Name, Location: " 010000 "})
+	assertAdaptersEqual(t, tracker.GetAdapters(ctx), []models.Adapter{{Location: "other:10000"}})
+	for _, invalid := range []string{"00000", "065536", "+10000"} {
+		if got := NormalizeAdapterLocation(invalid); got != invalid {
+			t.Errorf("invalid port %q normalized to %q", invalid, got)
+		}
+	}
+}
+
+func TestDeployAdapterDockerNetworks(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		networks    string
+		startStatus int
+		wantSuccess bool
+	}{
+		{"empty", "{}", 0, false},
+		{"unmatched", `{"unrelated":{}}`, 0, false},
+		{"start fails", `{"mesh":{}}`, http.StatusInternalServerError, false},
+		{"started", `{"mesh":{}}`, http.StatusNoContent, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var started atomic.Bool
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/_ping":
+					w.Header().Set("API-Version", "1.47")
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					fmt.Fprintf(w, `[{"Image":"meshery/meshery:stable","NetworkSettings":{"Networks":%s}}]`, tc.networks)
+				case strings.HasSuffix(r.URL.Path, "/images/create"):
+					fmt.Fprint(w, "{}")
+				case strings.HasSuffix(r.URL.Path, "/networks"):
+					fmt.Fprint(w, `[{"Name":"mesh","Id":"network-id"}]`)
+				case strings.HasSuffix(r.URL.Path, "/containers/create"):
+					if tc.startStatus == 0 {
+						t.Error("container created without a matching network")
+					}
+					w.WriteHeader(http.StatusCreated)
+					fmt.Fprint(w, `{"Id":"adapter-id"}`)
+				case strings.HasSuffix(r.URL.Path, "/networks/network-id/connect"):
+					fmt.Fprint(w, "{}")
+				case strings.HasSuffix(r.URL.Path, "/containers/adapter-id/start") && tc.startStatus != 0:
+					started.Store(true)
+					w.WriteHeader(tc.startStatus)
+				default:
+					t.Errorf("unexpected Docker request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer daemon.Close()
+			t.Setenv("DOCKER_HOST", "tcp://"+daemon.Listener.Addr().String())
+			t.Setenv("DOCKER_TLS_VERIFY", "")
+			t.Setenv("DOCKER_CERT_PATH", "")
+			t.Setenv("DOCKER_API_VERSION", "1.47")
+			ctx := context.Background()
+			tracker := NewAdaptersTracker(nil)
+			err := tracker.deployAdapter(ctx, models.Istio, "docker")
+			if (err == nil) != tc.wantSuccess {
+				t.Fatalf("deploy error = %v, want success = %t", err, tc.wantSuccess)
+			}
+			if started.Load() != (tc.startStatus != 0) {
+				t.Fatal("unexpected Docker start behavior")
+			}
+			var want []models.Adapter
+			if tc.wantSuccess {
+				want = []models.Adapter{{Name: models.Istio.Name, Location: "meshery-istio:10000"}}
+			}
+			assertAdaptersEqual(t, tracker.GetAdapters(ctx), want)
+		})
 	}
 }

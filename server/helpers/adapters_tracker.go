@@ -47,9 +47,14 @@ func NewAdaptersTracker(adapterURLs []string) *AdaptersTracker {
 
 // AddAdapter is used to add new adapters to the collection
 func (a *AdaptersTracker) AddAdapter(_ context.Context, adapter models.Adapter) {
-	adapter.Location = NormalizeAdapterLocation(adapter.Location)
+	loc := NormalizeAdapterLocation(adapter.Location)
+	adapter.Location = trackerLocation(adapter.Name, loc)
 	a.adaptersLock.Lock()
 	defer a.adaptersLock.Unlock()
+	// Replace any bare startup entry with the reachable Docker alias.
+	if loc != adapter.Location {
+		delete(a.adapters, loc)
+	}
 	a.adapters[adapter.Location] = adapter
 }
 
@@ -59,6 +64,9 @@ func (a *AdaptersTracker) RemoveAdapter(_ context.Context, adapter models.Adapte
 	a.adaptersLock.Lock()
 	defer a.adaptersLock.Unlock()
 	delete(a.adapters, loc)
+	if target := trackerLocation(adapter.Name, loc); target != loc {
+		delete(a.adapters, target)
+	}
 }
 
 // GetAdapters returns the list of existing adapters
@@ -137,9 +145,29 @@ func CanonicalizeAdapterLocation(location string) (string, error) {
 	return canonical, nil
 }
 
-// NormalizeAdapterLocation returns the canonical location when valid,
+func canonicalBarePort(location string) (string, bool) {
+	port, err := strconv.ParseUint(strings.TrimSpace(location), 10, 16)
+	if err != nil || port == 0 {
+		return "", false
+	}
+	return strconv.FormatUint(port, 10), true
+}
+
+// A bare port alone is not a dialable address. Named Docker adapters use
+// their network alias, while startup entries may not yet have a name.
+func trackerLocation(name, location string) string {
+	if port, ok := canonicalBarePort(location); ok && strings.TrimSpace(name) != "" {
+		return net.JoinHostPort(strings.TrimSpace(name), port)
+	}
+	return location
+}
+
+// NormalizeAdapterLocation returns the canonical location or bare port when valid,
 // or the whitespace-trimmed input otherwise.
 func NormalizeAdapterLocation(location string) string {
+	if port, ok := canonicalBarePort(location); ok {
+		return port
+	}
 	if canonical, err := CanonicalizeAdapterLocation(location); err == nil {
 		return canonical
 	}
@@ -149,10 +177,8 @@ func NormalizeAdapterLocation(location string) string {
 // parseDockerAdapterLocation also accepts the bare port defaults in models.Adapter.
 // Keep host validation unchanged for other consumers of parseAdapterLocation.
 func parseDockerAdapterLocation(location string) (string, string, error) {
-	loc := strings.TrimSpace(location)
-	if port, err := strconv.ParseUint(loc, 10, 16); err == nil && port > 0 {
-		normalized := strconv.FormatUint(port, 10)
-		return normalized, normalized, nil
+	if port, ok := canonicalBarePort(location); ok {
+		return port, port, nil
 	}
 	return parseAdapterLocation(location)
 }
@@ -163,9 +189,12 @@ func extractAdapterPort(location string) (string, error) {
 }
 
 // DeployAdapter deploys the adapter on the current platform (Docker or Kubernetes) and then adds it to the collection.
-func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adapter) (err error) {
+func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adapter) error {
+	return a.deployAdapter(ctx, adapter, utils.GetPlatform())
+}
+
+func (a *AdaptersTracker) deployAdapter(ctx context.Context, adapter models.Adapter, platform string) (err error) {
 	adapter.Location = NormalizeAdapterLocation(adapter.Location)
-	platform := utils.GetPlatform()
 
 	// Deploy to current platform
 	switch platform {
@@ -217,6 +246,7 @@ func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adap
 			return ErrDeployingAdapterInDocker(fmt.Errorf("meshery network not found"))
 		}
 
+		deployed := false
 		for netName := range mesheryNetworkSettings.Networks {
 			nets, err := cli.NetworkList(ctx, network.ListOptions{})
 			if err != nil {
@@ -261,8 +291,12 @@ func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adap
 					if err := cli.ContainerStart(ctx, adapterContainerCreatedBody.ID, container.StartOptions{}); err != nil {
 						return ErrDeployingAdapterInDocker(err)
 					}
+					deployed = true
 				}
 			}
+		}
+		if !deployed {
+			return ErrDeployingAdapterInDocker(fmt.Errorf("no matching network found for adapter %q", adapter.Location))
 		}
 
 	case "kubernetes":
