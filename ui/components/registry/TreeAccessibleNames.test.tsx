@@ -34,41 +34,59 @@ const common = {
   setShowDetailsData: noop,
 };
 
-describe('registry trees expose meaningful accessible names', () => {
-  it('names each tree for what it lists, never "controlled"', () => {
-    render(
-      <>
-        <ComponentTree {...common} lastComponentRef={ref} isComponentFetching={false} />
-        <ConnectionDefinitionTree
-          {...common}
-          lastConnectionRef={ref}
-          isConnectionFetching={false}
-        />
-        <RelationshipTree {...common} view="Relationships" lastRegistrantRef={ref} />
-        <MesheryTreeViewRegistrants
-          {...common}
-          lastRegistrantRef={ref}
-          isRegistrantFetching={false}
-          showDetailsData={{ type: '', data: {} }}
-        />
-        <MesheryTreeViewModel
-          {...common}
-          lastModelRef={ref}
-          isModelFetching={false}
-          showDetailsData={{ type: '', data: {} }}
-        />
-      </>,
-    );
+// Each case renders exactly one tree and asserts that tree's own name, so a
+// name swapped between two components cannot pass. RTL unmounts between cases.
+const cases: Array<[string, string, () => React.ReactElement]> = [
+  [
+    'ComponentTree',
+    'Components',
+    () => <ComponentTree {...common} lastComponentRef={ref} isComponentFetching={false} />,
+  ],
+  [
+    'ConnectionDefinitionTree',
+    'Connection definitions',
+    () => (
+      <ConnectionDefinitionTree {...common} lastConnectionRef={ref} isConnectionFetching={false} />
+    ),
+  ],
+  [
+    'RelationshipTree',
+    'Relationships',
+    () => <RelationshipTree {...common} view="Relationships" lastRegistrantRef={ref} />,
+  ],
+  [
+    'MesheryTreeViewRegistrants',
+    'Registrants',
+    () => (
+      <MesheryTreeViewRegistrants
+        {...common}
+        lastRegistrantRef={ref}
+        isRegistrantFetching={false}
+        showDetailsData={{ type: '', data: {} }}
+      />
+    ),
+  ],
+  [
+    'MesheryTreeViewModel',
+    'Models',
+    () => (
+      <MesheryTreeViewModel
+        {...common}
+        lastModelRef={ref}
+        isModelFetching={false}
+        showDetailsData={{ type: '', data: {} }}
+      />
+    ),
+  ],
+];
 
-    for (const name of [
-      'Components',
-      'Connection definitions',
-      'Relationships',
-      'Registrants',
-      'Models',
-    ]) {
-      expect(screen.getByRole('tree', { name })).toBeInTheDocument();
-    }
+describe('registry trees expose meaningful accessible names', () => {
+  it.each(cases)('%s is named "%s" and nothing else', (_component, name, renderTree) => {
+    render(renderTree());
+
+    const trees = screen.getAllByRole('tree');
+    expect(trees).toHaveLength(1);
+    expect(trees[0]).toHaveAccessibleName(name);
     expect(screen.queryByRole('tree', { name: 'controlled' })).not.toBeInTheDocument();
   });
 });
