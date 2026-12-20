@@ -1469,3 +1469,6 @@ workspace:
           description: (optional) organization ID to search workspace by name
 
 exp:
+  name: exp
+  description: Preview experimental commands
+  usage: mesheryctl exp [flags]
