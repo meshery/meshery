@@ -1073,6 +1073,14 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		downloadEvent := events.DesignDownloadEvent(designID, pattern.Name, userID, systemID)
 		h.persistAndPublish(provider, token, userID, downloadEvent)
 	}
+	newExportErrorEvent := func(desc string, err error) *events.Event {
+		builder := newDownloadEvent().
+			ActedUpon(designID).
+			WithSeverity(events.Error).
+			WithMetadata(models.DesignEventIdentity(models.ServerURLFromRequest(r), designID, pattern.Name, "")).
+			WithDescription(desc)
+		return models.AttachEventError(builder, err, h.log).Build()
+	}
 
 	err = h.VerifyAndConvertToDesign(r.Context(), pattern, provider)
 	if err != nil {
@@ -1113,12 +1121,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		patternFile, err := formatConverter.Convert(pattern.PatternFile)
 		if err != nil {
 			err = ErrExportPatternInFormat(err, exportFormat, pattern.Name)
-			eventBuilder := newDownloadEvent().
-				ActedUpon(designID).
-				WithSeverity(events.Error).
-				WithMetadata(models.DesignEventIdentity(models.ServerURLFromRequest(r), designID, pattern.Name, "")).
-				WithDescription(fmt.Sprintf("Failed to export design %q in %s format.", pattern.Name, exportFormat))
-			event := models.AttachEventError(eventBuilder, err, h.log).Build()
+			event := newExportErrorEvent(fmt.Sprintf("Failed to export design %q in %s format.", pattern.Name, exportFormat), err)
 			h.persistAndPublish(provider, token, userID, event)
 			if h.log != nil {
 				h.log.Error(err)
@@ -1151,14 +1154,13 @@ func (h *Handler) DownloadMesheryPatternHandler(
 	if ociFormat {
 		tmpDir, err := oci.CreateTempOCIContentDir()
 		if err != nil {
-			h.log.Error(ErrCreateDir(err, "OCI"))
+			wrappedErr := ErrCreateDir(err, "OCI")
+			h.log.Error(wrappedErr)
 
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": ErrCreateDir(err, "OCI"),
-			}).WithDescription("Error creating tmp directory under ~/.meshery/content/").Build()
+			event := newExportErrorEvent("Error creating tmp directory under ~/.meshery/content/", wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 
-			writeMeshkitError(rw, ErrCreateDir(err, "OCI"), http.StatusInternalServerError)
+			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
 		defer func() {
@@ -1170,13 +1172,12 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		tmpDesignFile := filepath.Join(tmpDir, "design.yml")
 		file, err := os.Create(tmpDesignFile)
 		if err != nil {
-			h.log.Error(ErrCreateFile(err, tmpDesignFile))
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": ErrCreateFile(err, tmpDesignFile),
-			}).WithDescription(fmt.Sprintf("Error creating tmp file %s", tmpDesignFile)).Build()
+			wrappedErr := ErrCreateFile(err, tmpDesignFile)
+			h.log.Error(wrappedErr)
+			event := newExportErrorEvent(fmt.Sprintf("Error creating tmp file %s", tmpDesignFile), wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 
-			writeMeshkitError(rw, ErrCreateFile(err, tmpDesignFile), http.StatusInternalServerError)
+			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
 		defer func() {
@@ -1193,9 +1194,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 
 			err = ErrEncodePattern(err)
 			h.log.Error(err)
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": err,
-			}).WithDescription(fmt.Sprintf("Failed to export design \"%s\" as OCI image.", pattern.Name)).Build()
+			event := newExportErrorEvent(fmt.Sprintf("Failed to export design \"%s\" as OCI image.", pattern.Name), err)
 			h.persistAndPublish(provider, token, userID, event)
 
 			writeMeshkitError(rw, err, http.StatusInternalServerError)
@@ -1207,9 +1206,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		if err != nil {
 			err = ErrEncodePattern(err)
 			h.log.Error(err)
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": err,
-			}).WithDescription(fmt.Sprintf("Failed to export design \"%s\" as OCI image.", pattern.Name)).Build()
+			event := newExportErrorEvent(fmt.Sprintf("Failed to export design \"%s\" as OCI image.", pattern.Name), err)
 			h.persistAndPublish(provider, token, userID, event)
 
 			writeMeshkitError(rw, err, http.StatusInternalServerError)
@@ -1217,21 +1214,21 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		}
 
 		if _, err := file.Write(ymlDesign); err != nil {
-			h.log.Error(ErrWritingIntoFile(err, tmpDesignFile))
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": ErrWritingIntoFile(err, tmpDesignFile),
-			}).WithDescription(fmt.Sprintf("Error writing into tmp design file %s at %s", pattern.Name, tmpDesignFile)).Build()
+			wrappedErr := ErrWritingIntoFile(err, tmpDesignFile)
+			h.log.Error(wrappedErr)
+			event := newExportErrorEvent(fmt.Sprintf("Error writing into tmp design file %s at %s", pattern.Name, tmpDesignFile), wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 
-			writeMeshkitError(rw, ErrWritingIntoFile(err, tmpDesignFile), http.StatusInternalServerError)
+			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
 
 		artifactHubPkgFilePath := filepath.Join(tmpDir, "artifacthub-pkg.yml")
 		artifactHubPkgFile, err := os.Create(artifactHubPkgFilePath)
 		if err != nil {
-			h.log.Error(ErrCreateFile(err, "artifacthub-pkg.yml"))
-			event := newDownloadEvent().WithSeverity(events.Error).WithDescription(fmt.Sprintf("Unable to create artifacthub pkg for the design \"%s\"", pattern.Name)).WithMetadata(map[string]interface{}{"error": err}).Build()
+			wrappedErr := ErrCreateFile(err, "artifacthub-pkg.yml")
+			h.log.Error(wrappedErr)
+			event := newExportErrorEvent(fmt.Sprintf("Unable to create artifacthub pkg for the design \"%s\"", pattern.Name), wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 		} else {
 			defer func() {
@@ -1242,7 +1239,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		data, err := createArtifactHubPkg(pattern, strings.Trim(fmt.Sprintf("%s %s", user.FirstName, user.LastName), " "))
 		if err != nil {
 			h.log.Error(err)
-			event := newDownloadEvent().WithSeverity(events.Error).WithDescription(fmt.Sprintf("Unable to create artifacthub pkg for the design \"%s\"", pattern.Name)).WithMetadata(map[string]interface{}{"error": err}).Build()
+			event := newExportErrorEvent(fmt.Sprintf("Unable to create artifacthub pkg for the design \"%s\"", pattern.Name), err)
 			h.persistAndPublish(provider, token, userID, event)
 		}
 
@@ -1258,43 +1255,40 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		if err != nil {
 			err = ErrWritingIntoFile(err, "artifacthub-pkg.yml")
 			h.log.Error(err)
-			event := newDownloadEvent().WithSeverity(events.Error).WithDescription(fmt.Sprintf("Unable to create artifacthub pkg for the design \"%s\"", pattern.Name)).WithMetadata(map[string]interface{}{"error": err}).Build()
+			event := newExportErrorEvent(fmt.Sprintf("Unable to create artifacthub pkg for the design \"%s\"", pattern.Name), err)
 			h.persistAndPublish(provider, token, userID, event)
 		}
 
 		ociImg, err := oci.BuildImage(tmpDir)
 		if err != nil {
-			h.log.Error(ErrBuildOCIImg(err))
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": ErrBuildOCIImg(err),
-			}).WithDescription(fmt.Sprintf("Error building OCI Image from contents at %s", tmpDesignFile)).Build()
+			wrappedErr := ErrBuildOCIImg(err)
+			h.log.Error(wrappedErr)
+			event := newExportErrorEvent(fmt.Sprintf("Error building OCI Image from contents at %s", tmpDesignFile), wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 
-			writeMeshkitError(rw, ErrBuildOCIImg(err), http.StatusInternalServerError)
+			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
 
 		digest, err := ociImg.Digest()
 		if err != nil {
-			h.log.Error(ErrBuildOCIImg(err))
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": ErrBuildOCIImg(err),
-			}).WithDescription(fmt.Sprintf("Error getting image digest for %s", tmpDesignFile)).Build()
+			wrappedErr := ErrBuildOCIImg(err)
+			h.log.Error(wrappedErr)
+			event := newExportErrorEvent(fmt.Sprintf("Error getting image digest for %s", tmpDesignFile), wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 
-			writeMeshkitError(rw, ErrBuildOCIImg(err), http.StatusInternalServerError)
+			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
 
 		size, err := ociImg.Size()
 		if err != nil {
-			h.log.Error(ErrBuildOCIImg(err))
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": ErrBuildOCIImg(err),
-			}).WithDescription(fmt.Sprintf("Error getting calculating image size for %s", tmpDesignFile)).Build()
+			wrappedErr := ErrBuildOCIImg(err)
+			h.log.Error(wrappedErr)
+			event := newExportErrorEvent(fmt.Sprintf("Error getting calculating image size for %s", tmpDesignFile), wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 
-			writeMeshkitError(rw, ErrBuildOCIImg(err), http.StatusInternalServerError)
+			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
 
@@ -1307,25 +1301,23 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		tmpOCITarFilePath := filepath.Join(tmpDir, "design.tar")
 		err = oci.SaveOCIArtifact(ociImg, tmpOCITarFilePath, repositoryName)
 		if err != nil {
-			h.log.Error(ErrSaveOCIArtifact(err))
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": ErrSaveOCIArtifact(err),
-			}).WithDescription(fmt.Sprintf("Failed to save OCI Artifact %s temporarily", tmpOCITarFilePath)).Build()
+			wrappedErr := ErrSaveOCIArtifact(err)
+			h.log.Error(wrappedErr)
+			event := newExportErrorEvent(fmt.Sprintf("Failed to save OCI Artifact %s temporarily", tmpOCITarFilePath), wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 
-			writeMeshkitError(rw, ErrSaveOCIArtifact(err), http.StatusInternalServerError)
+			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
 
 		ociTarFile, err := os.OpenFile(tmpOCITarFilePath, os.O_RDONLY, 0444)
 		if err != nil {
-			h.log.Error(ErrOpenFile(tmpOCITarFilePath))
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": ErrOpenFile(tmpOCITarFilePath),
-			}).WithDescription(fmt.Sprintf("Failed to read contents of OCI Artifact %s", tmpOCITarFilePath)).Build()
+			wrappedErr := ErrOpenFile(tmpOCITarFilePath)
+			h.log.Error(wrappedErr)
+			event := newExportErrorEvent(fmt.Sprintf("Failed to read contents of OCI Artifact %s", tmpOCITarFilePath), wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 
-			writeMeshkitError(rw, ErrOpenFile(tmpOCITarFilePath), http.StatusInternalServerError)
+			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
 		defer func() {
@@ -1333,13 +1325,12 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		}()
 		content, err := io.ReadAll(ociTarFile)
 		if err != nil {
-			h.log.Error(ErrIOReader(err))
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": ErrIOReader(err),
-			}).WithDescription(fmt.Sprintf("Failed to read contents of OCI artifact %s", tmpOCITarFilePath)).Build()
+			wrappedErr := ErrIOReader(err)
+			h.log.Error(wrappedErr)
+			event := newExportErrorEvent(fmt.Sprintf("Failed to read contents of OCI artifact %s", tmpOCITarFilePath), wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 
-			writeMeshkitError(rw, ErrIOReader(err), http.StatusInternalServerError)
+			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
 
@@ -1356,10 +1347,9 @@ func (h *Handler) DownloadMesheryPatternHandler(
 			// Headers have already been committed and the tar stream has
 			// started — we cannot send a fresh JSON error response here.
 			// Log and emit the event, then return.
-			h.log.Error(ErrIOReader(err))
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": ErrIOReader(err),
-			}).WithDescription("Failed to save contents of OCI Artifact at requested path").Build()
+			wrappedErr := ErrIOReader(err)
+			h.log.Error(wrappedErr)
+			event := newExportErrorEvent("Failed to save contents of OCI Artifact at requested path", wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 
 			return
@@ -1373,7 +1363,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		data, err := createArtifactHubPkg(pattern, strings.Trim(fmt.Sprintf("%s %s", user.FirstName, user.LastName), " "))
 		if err != nil {
 			h.log.Error(err)
-			event := newDownloadEvent().WithSeverity(events.Error).WithDescription(fmt.Sprintf("Unable to create artifacthub pkg for the design \"%s\"", pattern.Name)).WithMetadata(map[string]interface{}{"error": err}).Build()
+			event := newExportErrorEvent(fmt.Sprintf("Unable to create artifacthub pkg for the design \"%s\"", pattern.Name), err)
 			h.persistAndPublish(provider, token, userID, event)
 
 			writeMeshkitError(rw, err, http.StatusInternalServerError)
@@ -1383,7 +1373,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		if err != nil {
 			wrappedErr := ErrCompressArtifact(err)
 			h.log.Error(wrappedErr)
-			event := newDownloadEvent().WithSeverity(events.Error).WithDescription(fmt.Sprintf("Unable to compress artifacthub pkg for design \"%s\".", pattern.Name)).WithMetadata(map[string]interface{}{"error": wrappedErr}).Build()
+			event := newExportErrorEvent(fmt.Sprintf("Unable to compress artifacthub pkg for design \"%s\".", pattern.Name), wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 			tarWriter.Close()
 			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
@@ -1400,9 +1390,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		if err != nil {
 			err = ErrEncodePattern(err)
 			h.log.Error(err)
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": err,
-			}).WithDescription(fmt.Sprintf("Failed to export design \"%s\" as package.", pattern.Name)).Build()
+			event := newExportErrorEvent(fmt.Sprintf("Failed to export design \"%s\" as package.", pattern.Name), err)
 			h.persistAndPublish(provider, token, userID, event)
 
 			writeMeshkitError(rw, err, http.StatusInternalServerError)
@@ -1412,7 +1400,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		if err != nil {
 			wrappedErr := ErrCompressArtifact(err)
 			h.log.Error(wrappedErr)
-			event := newDownloadEvent().WithSeverity(events.Error).WithDescription(fmt.Sprintf("Unable to compress design \"%s\" and artifacthub pkg.", pattern.Name)).WithMetadata(map[string]interface{}{"error": wrappedErr}).Build()
+			event := newExportErrorEvent(fmt.Sprintf("Unable to compress design \"%s\" and artifacthub pkg.", pattern.Name), wrappedErr)
 			h.persistAndPublish(provider, token, userID, event)
 			tarWriter.Close()
 			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)

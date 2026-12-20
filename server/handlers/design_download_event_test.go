@@ -67,19 +67,18 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 	k8sExportQuery := "?export=" + url.QueryEscape(string(converter.K8sManifest))
 
 	tests := []struct {
-		name               string
-		query              string
-		patternName        string
-		patternType        string
-		patternFile        string
-		sourceContent      []byte
-		wantStatus         int
-		wantDownloadedCnt  int
-		wantAction         string
-		wantSeverity       events.EventSeverity
-		wantDesc           string
-		checkUserActedUpon bool
-		checkExportErrMeta bool
+		name              string
+		query             string
+		patternName       string
+		patternType       string
+		patternFile       string
+		sourceContent     []byte
+		wantStatus        int
+		wantDownloadedCnt int
+		wantAction        string
+		wantSeverity      events.EventSeverity
+		wantDesc          string
+		wantErrCode       string
 	}{
 		{
 			name:              "failed parse omits downloaded event",
@@ -104,32 +103,32 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 			wantDesc:          `The "bad-chart" is not in the design format, failed to convert and persist the original source content from "helm-chart" to design file format`,
 		},
 		{
-			name:               "failed format export omits downloaded event",
-			query:              k8sExportQuery,
-			patternName:        "bad-export",
-			patternType:        "design",
-			patternFile:        invalidSchemaDesign,
-			sourceContent:      []byte(invalidSchemaDesign),
-			wantStatus:         http.StatusInternalServerError,
-			wantDownloadedCnt:  0,
-			wantAction:         "download",
-			wantSeverity:       events.Error,
-			wantDesc:           fmt.Sprintf("Failed to export design %q in %s format.", "bad-export", converter.K8sManifest),
-			checkExportErrMeta: true,
+			name:              "failed format export omits downloaded event",
+			query:             k8sExportQuery,
+			patternName:       "bad-export",
+			patternType:       "design",
+			patternFile:       invalidSchemaDesign,
+			sourceContent:     []byte(invalidSchemaDesign),
+			wantStatus:        http.StatusInternalServerError,
+			wantDownloadedCnt: 0,
+			wantAction:        "download",
+			wantSeverity:      events.Error,
+			wantDesc:          fmt.Sprintf("Failed to export design %q in %s format.", "bad-export", converter.K8sManifest),
+			wantErrCode:       ErrExportPatternInFormatCode,
 		},
 		{
-			name:               "failed oci export omits downloaded event",
-			query:              "?oci=true",
-			patternName:        "bad-oci",
-			patternType:        "design",
-			patternFile:        invalidSchemaDesign,
-			sourceContent:      []byte(invalidSchemaDesign),
-			wantStatus:         http.StatusInternalServerError,
-			wantDownloadedCnt:  0,
-			wantAction:         "download",
-			wantSeverity:       events.Error,
-			wantDesc:           `Failed to export design "bad-oci" as OCI image.`,
-			checkUserActedUpon: true,
+			name:              "failed oci export omits downloaded event",
+			query:             "?oci=true",
+			patternName:       "bad-oci",
+			patternType:       "design",
+			patternFile:       invalidSchemaDesign,
+			sourceContent:     []byte(invalidSchemaDesign),
+			wantStatus:        http.StatusInternalServerError,
+			wantDownloadedCnt: 0,
+			wantAction:        "download",
+			wantSeverity:      events.Error,
+			wantDesc:          `Failed to export design "bad-oci" as OCI image.`,
+			wantErrCode:       ErrEncodePatternCode,
 		},
 		{
 			name:              "successful yaml download records one downloaded event",
@@ -215,11 +214,7 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
 
 			var persisted []events.Event
-			if tt.checkUserActedUpon {
-				require.NoError(t, db.Where("acted_upon IN (?, ?)", patID, user.ID).Find(&persisted).Error)
-			} else {
-				require.NoError(t, db.Where("acted_upon = ?", patID).Find(&persisted).Error)
-			}
+			require.NoError(t, db.Where("acted_upon = ?", patID).Find(&persisted).Error)
 			require.NotEmpty(t, persisted)
 
 			downloadedDesc := fmt.Sprintf("Downloaded %q design", tt.patternName)
@@ -237,13 +232,13 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 
 			assert.Equal(t, tt.wantDownloadedCnt, downloadedCnt, "events for %s: %+v", tt.name, persisted)
 			require.NotNil(t, matchedEvent, "expected category=pattern action=%s severity=%s desc=%q in %+v", tt.wantAction, tt.wantSeverity, tt.wantDesc, persisted)
-			if tt.checkExportErrMeta {
+			if tt.wantErrCode != "" {
 				assert.Equal(t, patID.String(), matchedEvent.Metadata[models.EventMetadataDesignID])
 				assert.Equal(t, tt.patternName, matchedEvent.Metadata[models.EventMetadataDesignName])
 				assert.Contains(t, matchedEvent.Metadata[models.EventMetadataDesignLink], patID.String())
 				errMeta, ok := matchedEvent.Metadata["error"].(map[string]interface{})
 				require.True(t, ok, "expected structured metadata.error map, got %T: %+v", matchedEvent.Metadata["error"], matchedEvent.Metadata["error"])
-				assert.Equal(t, ErrExportPatternInFormatCode, errMeta["code"])
+				assert.Equal(t, tt.wantErrCode, errMeta["code"])
 			}
 		})
 	}
@@ -299,17 +294,25 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 					assert.NotEqual(t, downloadedDesc, ev.Description, "unexpected downloaded event after write failure: %+v", ev)
 				}
 				if tc.name == "oci" {
-					var foundWriteErr bool
+					var writeErrEvent *events.Event
 					var errorCnt int
-					for _, ev := range persisted {
+					for i := range persisted {
+						ev := &persisted[i]
 						if ev.Severity == events.Error {
 							errorCnt++
 						}
 						if ev.Category == "pattern" && ev.Action == "download" && ev.Severity == events.Error && ev.Description == "Failed to save contents of OCI Artifact at requested path" {
-							foundWriteErr = true
+							writeErrEvent = ev
 						}
 					}
-					assert.True(t, foundWriteErr, "expected OCI write-failure event in %+v", persisted)
+					require.NotNil(t, writeErrEvent, "expected OCI write-failure event in %+v", persisted)
+					assert.Equal(t, patID, writeErrEvent.ActedUpon)
+					assert.Equal(t, patID.String(), writeErrEvent.Metadata[models.EventMetadataDesignID])
+					assert.Equal(t, designName, writeErrEvent.Metadata[models.EventMetadataDesignName])
+					assert.Contains(t, writeErrEvent.Metadata[models.EventMetadataDesignLink], patID.String())
+					errMeta, ok := writeErrEvent.Metadata["error"].(map[string]interface{})
+					require.True(t, ok, "expected structured metadata.error map, got %T: %+v", writeErrEvent.Metadata["error"], writeErrEvent.Metadata["error"])
+					assert.Equal(t, ErrIOReaderCode, errMeta["code"])
 					assert.Equal(t, 1, errorCnt, "unexpected error events in %+v", persisted)
 				} else {
 					assert.Empty(t, persisted, "unexpected events after write failure for %s: %+v", tc.name, persisted)
