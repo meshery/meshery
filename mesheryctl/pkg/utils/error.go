@@ -86,6 +86,7 @@ var (
 	ErrDockerComposeStopCode          = "mesheryctl-1228"
 	ErrGitHubAPIResponseCode          = "mesheryctl-1255"
 	ErrAmbiguousIDCode                = "mesheryctl-1256"
+	ErrAmbiguousNameCode              = "mesheryctl-1285"
 	ErrProviderNotFoundCode           = "mesheryctl-1259"
 	ErrProviderAmbiguousCode          = "mesheryctl-1260"
 	ErrIDLookupIncompleteCode         = "mesheryctl-1261"
@@ -495,10 +496,20 @@ func ErrInvalidNameOrID(err error) error {
 
 func ErrAmbiguousID(prefix string, matches []string) error {
 	return errors.New(ErrAmbiguousIDCode, errors.Alert,
-		[]string{"Ambiguous name or ID prefix"},
+		[]string{"Ambiguous ID prefix"},
+		[]string{fmt.Sprintf("%q matches %d IDs, including: %s", prefix, len(matches), strings.Join(matches[:min(10, len(matches))], ", "))},
+		[]string{"The provided ID prefix is shared by more than one item."},
+		[]string{"Provide more characters of the ID, or the full ID."})
+}
+
+// ErrAmbiguousName reports a name or name prefix shared by more than one
+// resource. It mirrors ErrAmbiguousID for callers resolving names.
+func ErrAmbiguousName(prefix string, matches []string) error {
+	return errors.New(ErrAmbiguousNameCode, errors.Alert,
+		[]string{"Ambiguous name prefix"},
 		[]string{fmt.Sprintf("%q matches %d items, including: %s", prefix, len(matches), strings.Join(matches[:min(10, len(matches))], ", "))},
-		[]string{"The provided name or ID prefix is shared by more than one item."},
-		[]string{"Provide more characters of the name or ID, or the full name or ID."})
+		[]string{"The provided name prefix is shared by more than one item."},
+		[]string{"Provide more characters of the name, or the full name."})
 }
 
 // ErrIDLookupIncomplete reports that a paginated ID lookup stopped before

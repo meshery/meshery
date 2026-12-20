@@ -35,7 +35,7 @@ func TestDeleteCmd(t *testing.T) {
 				{
 					Method:       "GET",
 					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
-					Response:     "filter.list.api.response.golden",
+					Response:     "delete.filter.list.api.response.golden",
 					ResponseCode: 200,
 				},
 				{
@@ -63,7 +63,7 @@ func TestDeleteCmd(t *testing.T) {
 				{
 					Method:       "GET",
 					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
-					Response:     "filter.list.api.response.golden",
+					Response:     "delete.filter.list.api.response.golden",
 					ResponseCode: 200,
 				},
 				{

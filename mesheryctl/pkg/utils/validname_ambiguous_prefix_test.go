@@ -81,6 +81,23 @@ func TestValidNameAmbiguousDuplicateExactName(t *testing.T) {
 	}
 }
 
+// TestValidNameCountsDuplicateMatches verifies that the ambiguity report
+// counts resources, not distinct names: "du" matches dup, dup-a and dup-b, and
+// the message must say three even though each name is distinct.
+func TestValidNameCountsDuplicateMatches(t *testing.T) {
+	srv := newValidNameTestServer(t, threeFilters)
+
+	for i := 0; i < 50; i++ {
+		_, _, _, err := ValidName(srv.URL, "du", "filter")
+		if err == nil {
+			t.Fatalf("call %d: shared prefix resolved without an error", i)
+		}
+		if !strings.Contains(err.Error(), "matches 3") {
+			t.Fatalf("call %d: expected all three matches in the error, got %v", i, err)
+		}
+	}
+}
+
 // TestValidNameRejectsIncompleteList verifies that a response the server marks
 // as truncated (totalCount larger than the returned page) is not used to prove
 // that a name is unique.

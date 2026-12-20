@@ -910,7 +910,6 @@ func GetName(mesheryServerUrl, configuration string) (map[string][]string, error
 		}
 		if hasTotalCount {
 			if int64(len(seen)) >= totalCount || len(configs) == 0 {
-				exhausted = len(configs) == 0
 				break
 			}
 		} else if len(configs) < pageSize {
@@ -927,7 +926,7 @@ func GetName(mesheryServerUrl, configuration string) (map[string][]string, error
 	// A truncated list cannot prove that a name is unique, so refuse to
 	// resolve from it rather than accepting a match that might have a
 	// same-named sibling on a later page.
-	if !exhausted && hasTotalCount && int64(len(seen)) < totalCount {
+	if hasTotalCount && int64(len(seen)) < totalCount {
 		return nil, ErrIDLookupIncomplete(totalCount, int64(len(seen)))
 	}
 	if !exhausted && !hasTotalCount && len(seen) >= maxPages*pageSize {
@@ -1001,29 +1000,30 @@ func ValidName(mesheryServerUrl, args string, configuration string) (string, str
 	if ids := nameIdMap[args]; len(ids) == 1 {
 		return args, ids[0], true, nil
 	} else if len(ids) > 1 {
-		return "", "", false, ErrAmbiguousID(args, ids)
+		return "", "", false, ErrAmbiguousName(args, ids)
 	}
 
 	// A map iteration has no stable order, so collecting every prefix match
 	// and only deciding once the set is known is what keeps a shared prefix
 	// from selecting a different resource on each run.
 	matches := make([]string, 0, len(nameIdMap))
-	matchedIDs := 0
+	matchedIDs := make([]string, 0, len(nameIdMap))
 	for name, ids := range nameIdMap {
 		if strings.HasPrefix(name, args) {
 			matches = append(matches, name)
-			matchedIDs += len(ids)
+			matchedIDs = append(matchedIDs, ids...)
 		}
 	}
 	sort.Strings(matches)
+	sort.Strings(matchedIDs)
 
-	switch matchedIDs {
+	switch len(matchedIDs) {
 	case 0:
 		return "", "", false, nil
 	case 1:
-		return matches[0], nameIdMap[matches[0]][0], true, nil
+		return matches[0], matchedIDs[0], true, nil
 	default:
-		return "", "", false, ErrAmbiguousID(args, matches)
+		return "", "", false, ErrAmbiguousName(args, matchedIDs)
 	}
 }
 

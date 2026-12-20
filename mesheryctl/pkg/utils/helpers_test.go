@@ -733,7 +733,7 @@ func TestValidId(t *testing.T) {
 			ids:          manyIDs,
 			input:        "e",
 			wantErr:      ErrAmbiguousID("e", manyIDs),
-			wantErrText:  `"e" matches 12 items, including: ` + strings.Join(manyIDs[:10], ", "),
+			wantErrText:  `"e" matches 12 IDs, including: ` + strings.Join(manyIDs[:10], ", "),
 			wantRequests: 1,
 		},
 		{

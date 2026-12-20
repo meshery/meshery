@@ -2515,10 +2515,10 @@
       "shortDescription": "Failed to convert concurrent-request",
       "longDescription": "Invalid concurrent-request value provided",
       "probableCause": [
-        "The concurrent-request flag value is not a valid integer"
+        "The concurrent-request flag value is not an integer of 0 or more"
       ],
       "suggestedRemediation": [
-        "Provide a valid integer value for concurrent-request"
+        "Provide an integer of 0 or more for concurrent-request"
       ]
     },
     {
@@ -2533,10 +2533,10 @@
       "shortDescription": "Failed to convert qps",
       "longDescription": "Invalid qps value provided",
       "probableCause": [
-        "The qps flag value is not a valid integer"
+        "The qps flag value is not an integer of 0 or more"
       ],
       "suggestedRemediation": [
-        "Provide a valid integer value for qps"
+        "Provide an integer of 0 or more for qps"
       ]
     },
     {
@@ -3941,12 +3941,12 @@
       },
       "numericCode": "1256",
       "severity": "alert",
-      "shortDescription": "Ambiguous name or ID prefix",
+      "shortDescription": "Ambiguous ID prefix",
       "probableCause": [
-        "The provided name or ID prefix is shared by more than one item."
+        "The provided ID prefix is shared by more than one item."
       ],
       "suggestedRemediation": [
-        "Provide more characters of the name or ID, or the full name or ID."
+        "Provide more characters of the ID, or the full ID."
       ]
     },
     {
@@ -4420,6 +4420,23 @@
         "Retry the operation",
         "Ensure the directory containing the token file is secure",
         "Run `mesheryctl system login` to re-authenticate"
+      ]
+    },
+    {
+      "code": "mesheryctl-1285",
+      "moniker": "ErrAmbiguousNameCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1285",
+      "severity": "alert",
+      "shortDescription": "Ambiguous name prefix",
+      "probableCause": [
+        "The provided name prefix is shared by more than one item."
+      ],
+      "suggestedRemediation": [
+        "Provide more characters of the name, or the full name."
       ]
     }
   ],
