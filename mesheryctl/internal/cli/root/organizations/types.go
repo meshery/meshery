@@ -29,15 +29,6 @@ func (id organizationID) String() string {
 	return string(id)
 }
 
-func (id *organizationID) UnmarshalJSON(data []byte) error {
-	var value string
-	if err := json.Unmarshal(data, &value); err != nil {
-		return err
-	}
-	*id = organizationID(value)
-	return nil
-}
-
 // organizationListItem is the part of an organization that the CLI displays.
 // Fields the CLI does not show (owner, metadata, ...) are deliberately left
 // out: several of them are UUID-typed in the provider contract too, and
