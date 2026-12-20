@@ -103,7 +103,10 @@ var clipboard = new Clipboard('.clipbtn', {
         var container = trigger.closest('pre') || trigger.closest('.highlight') || trigger.closest('.rest-api-try-item__url-wrap');
         var content = container ? container.querySelector('.clipboardjs') : null;
         var text = content ? content.textContent : '';
-        return text.trim().replace(/^[ \t]*\$[ \t]+/gm, '');
+        // Drop blank lines around a block without shifting its first line to the left.
+        var block = text.trimEnd().replace(/^(?:[ \t]*\r?\n)+/, '');
+        if (!block.includes('\n')) block = block.trimStart();
+        return block.replace(/^[ \t]*\$[ \t]+/gm, '');
     }
 });
 
