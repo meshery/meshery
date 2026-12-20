@@ -23,13 +23,11 @@ import (
 	"os"
 	"strings"
 
-	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v2"
 )
 
 var designUndeployCmd = &cobra.Command{
@@ -95,8 +93,6 @@ mesheryctl design undeploy -f [file | URL]
 			}
 		}
 
-		designURLPath := "api/pattern"
-
 		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy"
 
 		trimmedFile := strings.TrimSpace(file)
@@ -114,41 +110,15 @@ mesheryctl design undeploy -f [file | URL]
 			designFile = string(content)
 		}
 
-		jsonValues, _ := json.Marshal(map[string]interface{}{
-			"K8sManifest": designFile,
-		})
-
-		resp, err := api.Add(designURLPath, bytes.NewBuffer(jsonValues), nil)
+		payload := models.MesheryPatternFileDeployPayload{
+			PatternFile: designFile,
+		}
+		payloadBytes, err := json.Marshal(payload)
 		if err != nil {
-			return err
-		}
-		defer func() { _ = resp.Body.Close() }()
-
-		var response []*models.MesheryPattern
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return utils.ErrReadFromBody(err)
+			return utils.ErrMarshal(err)
 		}
 
-		err = json.Unmarshal(body, &response)
-		if err != nil {
-			return utils.ErrUnmarshal(err)
-		}
-
-		if len(response) == 0 {
-			return ErrDesignNotFound(file)
-		}
-
-		utils.Log.Debug("design file converted to design")
-
-		patternFile := response[0].PatternFile
-		patternFileByt, err := yaml.Marshal(patternFile)
-		if err != nil {
-			return models.ErrMarshallingDesignIntoYAML(err)
-		}
-
-		req, err = utils.NewRequest("DELETE", deployURL, bytes.NewBuffer(patternFileByt))
+		req, err = utils.NewRequest(http.MethodDelete, deployURL, bytes.NewBuffer(payloadBytes))
 		if err != nil {
 			return err
 		}
@@ -159,7 +129,7 @@ mesheryctl design undeploy -f [file | URL]
 		}
 
 		defer func() { _ = res.Body.Close() }()
-		body, err = io.ReadAll(res.Body)
+		body, err := io.ReadAll(res.Body)
 		if err != nil {
 			return utils.ErrReadFromBody(err)
 		}

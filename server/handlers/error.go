@@ -120,7 +120,6 @@ const (
 	ErrPublishCatalogFilterCode            = "meshery-server-1105"
 	ErrGetMeshModelsCode                   = "meshery-server-1106"
 	ErrGetUserDetailsCode                  = "meshery-server-1107"
-	ErrResolvingRelationshipCode           = "meshery-server-1108"
 	ErrGetLatestVersionCode                = "meshery-server-1109"
 	ErrCreateFileCode                      = "meshery-server-1110"
 	ErrLoadCertificateCode                 = "meshery-server-1111"
@@ -164,7 +163,6 @@ const (
 	ErrGetCapabilitiesCode                 = "meshery-server-1363"
 	ErrExportPatternInFormatCode           = "meshery-server-1364"
 	ErrFileTypeCode                        = "meshery-server-1366"
-	ErrCreatingOPAInstanceCode             = "meshery-server-1367"
 	ErrEncodeResponseCode                  = "meshery-server-1374"
 	ErrTransientProviderCode               = "meshery-server-1378"
 	ErrServeSchemaCode                     = "meshery-server-1381"
@@ -734,7 +732,7 @@ func ErrPublishCatalogFilter(err error) error {
 }
 
 func ErrGetMeshModels(err error) error {
-	return errors.New(ErrGetMeshModelsCode, errors.Alert, []string{"could not get meshmodel entities"}, []string{err.Error()}, []string{"Meshmodel entity could not be converted into valid json", "data in the registry was inconsistent"}, []string{"make sure correct and consistent data is present inside the registry", "drop the Meshmodel tables and restart Meshery server"})
+	return errors.New(ErrGetMeshModelsCode, errors.Alert, []string{"could not get meshmodel entities"}, []string{err.Error()}, []string{"The registry datastore could not be read", "Meshmodel entity could not be converted into valid json"}, []string{"Check that the Meshery datastore is reachable and not locked, then retry", "If the failure persists, check the Meshery server logs for the underlying database error"})
 }
 
 func ErrGetComponentDefinition(err error) error {
@@ -743,10 +741,6 @@ func ErrGetComponentDefinition(err error) error {
 
 func ErrGetUserDetails(err error) error {
 	return errors.New(ErrGetUserDetailsCode, errors.Alert, []string{"could not get user details"}, []string{err.Error()}, []string{"User details could not be fetched from provider", "Your provider may not be reachable", "No user exists for the provided token"}, []string{"Make sure provider is reachable", "Make sure you are logged in", "Make sure you are using a valid token"})
-}
-
-func ErrResolvingRegoRelationship(err error) error {
-	return errors.New(ErrResolvingRelationshipCode, errors.Alert, []string{"could not resolve rego relationship"}, []string{err.Error()}, []string{"The rego evaluation engine failed to resolve policies", "Design-File/Application-File is in incorrect format", "The policy query is invalid", "The evaluation engine response is unexpected for the code written"}, []string{"Make sure the design-file/application-file is a valid yaml", "Make sure you're providing correct rego query", "Make sure the server is evaluating the query correctly, add some logs"})
 }
 
 func ErrCreateFile(err error, obj string) error {
@@ -882,9 +876,6 @@ func ErrExportPatternInFormat(err error, format, designName string) error {
 }
 func ErrEncodeResponse(err error) error {
 	return errors.New(ErrEncodeResponseCode, errors.Alert, []string{"failed to encode and write response"}, []string{err.Error()}, []string{"Client may have disconnected before the response was fully written", "Response data could not be serialized to JSON"}, []string{"If the issue persists, check server logs for details"})
-}
-func ErrCreatingOPAInstance(err error) error {
-	return errors.New(ErrCreatingOPAInstanceCode, errors.Alert, []string{"Error creating OPA Instance."}, []string{err.Error()}, []string{"Unable to create OPA instance, policies will not be evaluated."}, []string{"Ensure relationships are registered"})
 }
 func ErrServeSchema(err error) error {
 	return errors.New(ErrServeSchemaCode, errors.Alert, []string{"Failed to serve the requested schema"}, []string{err.Error()}, []string{"Requested resource's schema could not be found or read"}, []string{"Ensure the resource name is spelled correctly and that the schema is bundled with the server"})
@@ -1114,11 +1105,11 @@ func ErrEmptyConnectionID() error {
 // policy_relationship_handler.go with structured MeshKit metadata when the
 // handler surfaces it over the wire. Emitted with HTTP 504 Gateway Timeout.
 func ErrPolicyEvalTimeout(timeout fmt.Stringer) error {
-	return errors.New(ErrPolicyEvalTimeoutCode, errors.Alert, []string{"Relationship policy evaluation timed out"}, []string{fmt.Sprintf("The relationship policy evaluator did not return a response within %s.", timeout)}, []string{"The design is large enough that the policy engine needs more than the configured timeout.", "One of the Rego/Go policies under evaluation is in a slow path or infinite loop."}, []string{"Increase the POLICY_EVAL_TIMEOUT setting (default 3m) if the design genuinely needs more time, or retry with a smaller design."})
+	return errors.New(ErrPolicyEvalTimeoutCode, errors.Alert, []string{"Relationship policy evaluation timed out"}, []string{fmt.Sprintf("The relationship policy evaluator did not return a response within %s.", timeout)}, []string{"The design is large enough that the policy engine needs more than the configured timeout.", "One of the relationship policies under evaluation is in a slow path or infinite loop."}, []string{"Increase the POLICY_EVAL_TIMEOUT setting (default 3m) if the design genuinely needs more time, or retry with a smaller design."})
 }
 
 // ErrPolicyEval wraps a generic policy-evaluation failure returned by the
-// relationship evaluator (OPA/Rego or the Go engine). Emitted with HTTP 500.
+// relationship evaluation engine. Emitted with HTTP 500.
 func ErrPolicyEval(err error) error {
 	return errors.New(ErrPolicyEvalCode, errors.Alert, []string{"Relationship policy evaluation failed"}, []string{err.Error()}, []string{"A registered relationship policy returned an error during evaluation.", "A cycle or invalid declaration in the design triggered an engine panic recovered as an error."}, []string{"Inspect server logs for the underlying policy error. If the design has recently been edited, revert the most recent change and retry."})
 }
