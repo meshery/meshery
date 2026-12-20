@@ -80,7 +80,7 @@ Meshery knows the [Dapr model]({{< ref "extensions/models/dapr/index.md" >}}) fr
 ```bash
 helm repo add dapr https://dapr.github.io/helm-charts/
 helm repo update
-helm pull dapr/dapr            # downloads dapr-<version>.tgz for the UI import above
+helm pull dapr/dapr --version 1.19   # downloads the 1.19 chart for the UI import above
 helm upgrade --install dapr dapr/dapr \
   --version=1.19 \
   --namespace dapr-system \
@@ -105,8 +105,9 @@ If the Playground has no `redis-master` Service, deploy the Bitnami Redis chart 
 
 1. Pull the chart into a file you can import.
 2. In Meshery, go to **Configuration** > **Designs** > **Import Design**, name it `redis-state-store`, and upload the chart archive.
-3. Deploy it to the Playground cluster, following [Step 5](#step-5-deploy-the-design).
-4. Confirm in Operator mode that the `redis-master` Service and the `redis` Secret exist.
+3. In the design, set the Redis workload's image repository to `bitnamilegacy/redis`. Chart 17.11.3 points at a `bitnami/redis` tag that Bitnami has moved to that repository.
+4. Deploy it to the Playground cluster, following [Step 5](#step-5-deploy-the-design).
+5. Confirm in Operator mode that the `redis-master` Service and the `redis` Secret exist.
 
 <details>
 <summary>CLI: install Redis</summary>
@@ -117,12 +118,13 @@ helm install redis oci://registry-1.docker.io/bitnamicharts/redis \
   --version 17.11.3 \
   --namespace default \
   --set "architecture=standalone" \
-  --set "master.persistence.size=1Gi"
+  --set "master.persistence.size=1Gi" \
+  --set "image.repository=bitnamilegacy/redis"
 kubectl get service redis-master
 kubectl get secret redis
 ```
 
-The chart creates the `redis-master` Service on port 6379 and the `redis` Secret with the `redis-password` key, which is exactly what the design's `statestore` component expects. The Bitnami Redis chart is pinned to 17.11.3, the version these steps were verified against on 2026-12-20; adjust `--version` if you need a newer release. If your cluster already has Redis under another name, keep it and change the component in Step 4 instead.
+The chart creates the `redis-master` Service on port 6379 and the `redis` Secret with the `redis-password` key, which is exactly what the design's `statestore` component expects. The Bitnami Redis chart is pinned to 17.11.3, the version these steps were verified against on 2026-12-20; adjust `--version` if you need a newer release. Chart 17.11.3 defaults to the `docker.io/bitnami/redis:7.0.11-debian-11-r12` image, which Bitnami has moved to the `bitnamilegacy` repository, so the command above overrides `image.repository`; without that override the Redis Pod cannot pull its image on a fresh cluster. If your cluster already has Redis under another name, keep it and change the component in Step 4 instead.
 
 </details>
 
@@ -308,7 +310,7 @@ The manifests are in the quickstart's [`deploy/`](https://github.com/dapr/quicks
 | `nodeapp` logs `Failed to persist state` or returns 500 on `/order` | The `statestore` cannot reach Redis. Check the Service and Secret names, that Redis is running, and that the component is in the same namespace as the apps. |
 | `pythonapp` logs connection errors | `nodeapp` is not ready yet; the loop retries every second. Check `nodeapp` and its sidecar first. |
 | No Environments in the deploy wizard | Assign your cluster Connection to an Environment. See [Registering a Connection]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}). |
-| The `redis` image cannot be pulled | Use another Redis deployment or the Playground's existing Redis, then update `statestore` in Step 4. |
+| The `redis` image cannot be pulled | For chart 17.11.3, set the image repository to `bitnamilegacy/redis`. Otherwise use another Redis deployment or the Playground's existing Redis, then update `statestore` in Step 4. |
 | Orders are stored but `/order` is empty | No order has been written yet, or the key changed. Wait for the `pythonapp` loop, or post an order yourself (Step 7). |
 | Design shows a component as ignored | Check its status in the design. `ignored` components are skipped on deploy; set them to `enabled` if you need them. |
 
