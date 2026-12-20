@@ -10,7 +10,13 @@ Meshery chart for deploying Meshery
 | ---- | ------ | --- |
 | Meshery Authors | <maintainers@meshery.io> |  |
 
-Bundled Cilium defaults to `meshery-server`. If the Meshery Server uses a different account, set `meshery-cilium.serviceAccountNameOverride` to that account or configure a dedicated Cilium account. A nonempty override selects an existing account and takes precedence over `meshery-cilium.serviceAccount`. Use `meshery-cilium.serviceAccount.name` to select a named account and set `meshery-cilium.serviceAccount.create=true` to create the account. With creation enabled and no name set, the chart uses the adapter's full name.
+## Bundled Cilium ServiceAccount
+
+When `meshery-cilium.enabled` is `true`, the adapter uses `meshery-server` by default. If Meshery Server uses a different ServiceAccount, Helm requires an explicit Cilium account selection. Set `meshery-cilium.serviceAccountNameOverride` to the Server's account to share it, or select a separate account using these settings:
+
+1. `meshery-cilium.serviceAccountNameOverride` selects an existing account and takes precedence over both settings below, including account creation.
+2. `meshery-cilium.serviceAccount.name` selects a named account. With creation disabled, the account must already exist.
+3. `meshery-cilium.serviceAccount.create=true` creates the account using the configured name or, when no name is set, the adapter's full name.
 
 ## Values
 
