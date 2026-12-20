@@ -312,7 +312,8 @@ func TestSaveModelArchiveFolderPart(t *testing.T) {
 
 // TestModelBuildSaveArchiveMode checks the archive gets the mode it got when it was written in
 // place: a new archive that of a file created by os.Create, 0666 before the umask, and an
-// existing archive its own mode, which the rename would otherwise replace.
+// existing archive its own mode, which the rename would otherwise replace. While the save is
+// writing, the temporary file replacing an existing archive must be no more readable than 0600.
 func TestModelBuildSaveArchiveMode(t *testing.T) {
 	reference := filepath.Join(t.TempDir(), "reference.tar")
 	f, err := os.Create(reference)
@@ -325,21 +326,26 @@ func TestModelBuildSaveArchiveMode(t *testing.T) {
 		Name string
 		// ExistingMode is the mode of an archive from an earlier build; 0 for no archive
 		ExistingMode os.FileMode
-		ExpectedMode os.FileMode
+		// ExpectedSaveMode is the temporary file's mode while the archive is written to it
+		ExpectedSaveMode os.FileMode
+		ExpectedMode     os.FileMode
 	}{
 		{
-			Name:         "given no existing archive when model build then archive gets the os.Create mode",
-			ExpectedMode: referenceInfo.Mode().Perm(),
+			Name:             "given no existing archive when model build then archive gets the os.Create mode",
+			ExpectedSaveMode: referenceInfo.Mode().Perm(),
+			ExpectedMode:     referenceInfo.Mode().Perm(),
 		},
 		{
-			Name:         "given existing 0600 archive when model build then archive keeps 0600",
-			ExistingMode: 0o600,
-			ExpectedMode: 0o600,
+			Name:             "given existing 0600 archive when model build then it is written at 0600 and keeps 0600",
+			ExistingMode:     0o600,
+			ExpectedSaveMode: 0o600,
+			ExpectedMode:     0o600,
 		},
 		{
-			Name:         "given existing 0640 archive when model build then archive keeps 0640",
-			ExistingMode: 0o640,
-			ExpectedMode: 0o640,
+			Name:             "given existing 0640 archive when model build then it is written at 0600 and keeps 0640",
+			ExistingMode:     0o640,
+			ExpectedSaveMode: 0o600,
+			ExpectedMode:     0o640,
 		},
 	}
 
@@ -356,7 +362,23 @@ func TestModelBuildSaveArchiveMode(t *testing.T) {
 				require.NoError(t, os.Chmod(archivePath, tc.ExistingMode))
 			}
 
+			// record the temporary file's mode before and after the real save writes to it
+			var saveModes []os.FileMode
+			recordMode := func(path string) {
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				saveModes = append(saveModes, info.Mode().Perm())
+			}
+			saveOCIArtifact = func(img gcrv1.Image, path, repositoryName string) error {
+				recordMode(path)
+				err := meshkitOci.SaveOCIArtifact(img, path, repositoryName)
+				recordMode(path)
+				return err
+			}
+			t.Cleanup(func() { saveOCIArtifact = meshkitOci.SaveOCIArtifact })
+
 			require.NoError(t, runModelBuildSave(t, modelsDir))
+			require.Equal(t, []os.FileMode{tc.ExpectedSaveMode, tc.ExpectedSaveMode}, saveModes, "temporary file mode while the archive is written")
 
 			info, err := os.Stat(archivePath)
 			require.NoError(t, err)

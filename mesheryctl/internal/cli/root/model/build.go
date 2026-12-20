@@ -431,6 +431,12 @@ func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err 
 		}
 	}()
 
+	if existing {
+		// keep the contents no more readable than the archive being replaced while writing
+		if err = os.Chmod(tmpPath, 0o600); err != nil {
+			return err
+		}
+	}
 	if err = saveOCIArtifact(img, tmpPath, repositoryName); err != nil {
 		return err
 	}
