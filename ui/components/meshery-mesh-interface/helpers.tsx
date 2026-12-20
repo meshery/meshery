@@ -115,12 +115,13 @@ function deepEqual(left, right) {
     const leftKeys = Object.keys(left);
     if (leftKeys.length !== Object.keys(right).length) return false;
     return leftKeys.every(
-      (key) =>
-        Object.prototype.hasOwnProperty.call(right, key) && deepEqual(left[key], right[key]),
+      (key) => Object.prototype.hasOwnProperty.call(right, key) && deepEqual(left[key], right[key]),
     );
   }
   return false;
 }
+
+const UNKNOWN_PREVIOUS = Symbol('unknownPrevious');
 
 function similarityScore(value, candidate) {
   if (Array.isArray(value) && Array.isArray(candidate)) {
@@ -163,15 +164,22 @@ function alignPreviousItems(value, previousValue) {
     if (matched[index]) return;
     let bestIndex = -1;
     let bestScore = 0;
+    let ambiguous = false;
     previousValue.forEach((candidate, candidateIndex) => {
       if (used[candidateIndex]) return;
       const score = similarityScore(item, candidate);
-      const isSameIndexTie = score === bestScore && score > 0 && candidateIndex === index;
-      if (score > bestScore || isSameIndexTie) {
+      if (score > bestScore) {
         bestScore = score;
         bestIndex = candidateIndex;
+        ambiguous = false;
+      } else if (score === bestScore && score > 0) {
+        ambiguous = true;
       }
     });
+    if (ambiguous) {
+      aligned[index] = UNKNOWN_PREVIOUS;
+      return;
+    }
     if (bestIndex === -1) return;
     used[bestIndex] = true;
     aligned[index] = previousValue[bestIndex];
@@ -249,6 +257,7 @@ function getPropertySchema(schema, key, value) {
 }
 
 function sanitizeValueWithSchema(value, schema, previousValue) {
+  if (previousValue === UNKNOWN_PREVIOUS) return value;
   if (!isPlainObject(schema)) return value;
 
   if (schema.type === 'array') {

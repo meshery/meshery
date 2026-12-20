@@ -468,8 +468,14 @@ describe('sanitizeNumericArrayItems', () => {
       pair: ['', 2],
       rules: [{ value: '' }],
     };
+    const snapshot = structuredClone(value);
 
-    expect(sanitizeNumericArrayItems(value, schema)).toBe(value);
+    expect(sanitizeNumericArrayItems(value, schema)).toEqual({
+      levels: ['', 1],
+      pair: ['', 2],
+      rules: [{ value: '' }],
+    });
+    expect(value).toEqual(snapshot);
   });
 
   it('leaves $ref schemas unresolved (schemas arrive dereferenced)', () => {
@@ -483,8 +489,10 @@ describe('sanitizeNumericArrayItems', () => {
       },
     };
     const value = { ports: ['', 8080] };
+    const snapshot = structuredClone(value);
 
-    expect(sanitizeNumericArrayItems(value, schema)).toBe(value);
+    expect(sanitizeNumericArrayItems(value, schema)).toEqual({ ports: ['', 8080] });
+    expect(value).toEqual(snapshot);
   });
 
   it('leaves numeric arrays inside additionalProperties map values untouched', () => {
@@ -503,8 +511,12 @@ describe('sanitizeNumericArrayItems', () => {
       },
     };
     const value = { attributes: { foo: { ints: ['', 1] } } };
+    const snapshot = structuredClone(value);
 
-    expect(sanitizeNumericArrayItems(value, schema)).toBe(value);
+    expect(sanitizeNumericArrayItems(value, schema)).toEqual({
+      attributes: { foo: { ints: ['', 1] } },
+    });
+    expect(value).toEqual(snapshot);
   });
 
   it('leaves pre-existing numeric array entries untouched when the array value is unchanged', () => {
@@ -517,8 +529,13 @@ describe('sanitizeNumericArrayItems', () => {
     };
     const previous = { name: 'old', ports: [null, '', 8080] };
     const value = { name: 'new', ports: [null, '', 8080] };
+    const snapshot = structuredClone(value);
 
-    expect(sanitizeNumericArrayItems(value, schema, previous)).toBe(value);
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      name: 'new',
+      ports: [null, '', 8080],
+    });
+    expect(value).toEqual(snapshot);
   });
 
   it('sanitizes a numeric array when its value changed since the previous settings', () => {
@@ -585,8 +602,12 @@ describe('sanitizeNumericArrayItems', () => {
       },
     };
     const value = { spec: { items: [{ name: 'second', ports: [null, 90] }] } };
+    const snapshot = structuredClone(value);
 
-    expect(sanitizeNumericArrayItems(value, schema, previous)).toBe(value);
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      spec: { items: [{ name: 'second', ports: [null, 90] }] },
+    });
+    expect(value).toEqual(snapshot);
   });
 
   it('preserves unchanged nested numeric arrays when a surviving item is edited and a sibling removed', () => {
@@ -612,8 +633,43 @@ describe('sanitizeNumericArrayItems', () => {
       ],
     };
     const value = { items: [{ name: 'renamed', ports: [null, 90] }] };
+    const snapshot = structuredClone(value);
 
-    expect(sanitizeNumericArrayItems(value, schema, previous)).toBe(value);
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ name: 'renamed', ports: [null, 90] }],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('preserves pre-existing numeric array entries when previous items cannot be aligned unambiguously', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'renamed', ports: [null, 80] },
+        { name: 'second', ports: [null, 90] },
+      ],
+    };
+    const value = { items: [{ name: 'renamed', ports: [null, 90] }] };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ name: 'renamed', ports: [null, 90] }],
+    });
+    expect(value).toEqual(snapshot);
   });
 
   it('still sanitizes a changed nested numeric array after a sibling object-array item is removed', () => {
@@ -741,8 +797,15 @@ describe('sanitizeNumericArrayItems', () => {
     };
     const ambiguousValue = { values: ['', 1] };
     const unmatchedValue = { mode: 'other', values: ['', 1] };
+    const ambiguousSnapshot = structuredClone(ambiguousValue);
+    const unmatchedSnapshot = structuredClone(unmatchedValue);
 
-    expect(sanitizeNumericArrayItems(ambiguousValue, ambiguousSchema)).toBe(ambiguousValue);
-    expect(sanitizeNumericArrayItems(unmatchedValue, unmatchedSchema)).toBe(unmatchedValue);
+    expect(sanitizeNumericArrayItems(ambiguousValue, ambiguousSchema)).toEqual({ values: ['', 1] });
+    expect(ambiguousValue).toEqual(ambiguousSnapshot);
+    expect(sanitizeNumericArrayItems(unmatchedValue, unmatchedSchema)).toEqual({
+      mode: 'other',
+      values: ['', 1],
+    });
+    expect(unmatchedValue).toEqual(unmatchedSnapshot);
   });
 });
