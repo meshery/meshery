@@ -10,7 +10,7 @@ Like a Google Doc, Designs are your primary tool for collaborative authorship of
 As the deployable unit in Meshery, a Design consists of [Components]({{< ref "concepts/logical/components.md" >}}) and [Relationships]({{< ref "concepts/logical/relationships/index.md" >}}). Designs are how you can describe your desired infrastructure state.
 
 {{% alert color="info" title="Designs, Applications, and Patterns" %}}
-**Design** is the current name for this construct. **Application** is an earlier name that still appears in older documentation, URLs, and some provider endpoints, and **Pattern** is the name used by the API and the stored file format, as well as for a Design kept as a reusable template. They are names for the same underlying object, not three different formats. See [Patterns]({{< ref "concepts/logical/patterns.md" >}}) for the full explanation.
+**Design** is the current name for this construct. **Application** is an earlier name that still appears in older documentation and URLs, and **Pattern** is the name used by the API and the stored file format, as well as for a Design kept as a reusable template. They are names for the same underlying object, not three different formats. See [Patterns]({{< ref "concepts/logical/patterns.md" >}}) for the full explanation.
 {{% /alert %}}
 
 ### Constraints on Designs

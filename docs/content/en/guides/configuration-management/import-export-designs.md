@@ -27,7 +27,7 @@ You can import any of these formats:
 
 Meshery Server identifies the format from the file itself. It converts Helm charts, Docker Compose files, and Kustomize packages to a Kubernetes manifest, matches each resource's `apiVersion` and `kind` to a component in the registry, builds a design from the matched components, and saves the design. Importing does not deploy anything. Deploy the design afterward from Meshery UI or with `mesheryctl design deploy`.
 
-A file such as `emojivoto.yaml` is imported as a design regardless of which import flow you use. If you have seen the same file listed under Patterns or used the older "Import Application" flow, you have not found a second kind of object: Application and Pattern are earlier names for a Design. See [Patterns]({{< ref "concepts/logical/patterns.md" >}}) for how the three terms relate.
+A file such as `emojivoto.yaml` is imported as a Design. Older documentation may refer to an "Import Application" flow; Application and Pattern are earlier names for a Design, not a second kind of object. See [Patterns]({{< ref "concepts/logical/patterns.md" >}}) for how the three terms relate.
 
 ## Import a design
 
