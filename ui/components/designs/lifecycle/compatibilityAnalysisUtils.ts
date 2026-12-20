@@ -169,6 +169,8 @@ export function buildCompatibilityAnalysis({
 }): CompatibilityAnalysisData {
   const designComponents = design?.components || design?.pattern_file?.components || [];
   const annotationNames = new Set<string>();
+  const deployableNames = new Set<string>();
+  const deployableAliases = new Map<string, Set<string>>();
   const resourcesMap: Record<string, ResourceRow> = {};
   const allResourceNames: string[] = [];
 
@@ -183,6 +185,13 @@ export function buildCompatibilityAnalysis({
     const name = comp.displayName || comp.name || comp.id;
     if (name) {
       allResourceNames.push(name);
+      [comp.displayName, comp.name, comp.id].forEach((alias) => {
+        if (typeof alias !== 'string' || !alias) return;
+        deployableNames.add(alias);
+        const owners = deployableAliases.get(alias) || new Set<string>();
+        owners.add(name);
+        deployableAliases.set(alias, owners);
+      });
       resourcesMap[name] = {
         resourceName: name,
         kind: comp.component?.kind || comp.kind || 'Resource',
@@ -195,7 +204,7 @@ export function buildCompatibilityAnalysis({
 
   // A deployable resource takes precedence when an annotation shares its key.
   const isAnnotationOnly = (key: string) =>
-    annotationNames.has(key) && !Object.hasOwn(resourcesMap, key);
+    annotationNames.has(key) && !deployableNames.has(key);
 
   // 1. Resolve cluster list
   const clusterMap: Record<string, ClusterInfo> = {};
@@ -260,13 +269,28 @@ export function buildCompatibilityAnalysis({
 
   // 2. Merge dry-run results into the resource rows
   if (dryRunResponse && typeof dryRunResponse === 'object') {
-    Object.entries(dryRunResponse).forEach(([compName, contextMap]: [string, any]) => {
+    const responseEntries = Object.entries(dryRunResponse).sort(
+      ([nameA], [nameB]) =>
+        Number(Object.hasOwn(resourcesMap, nameA)) - Number(Object.hasOwn(resourcesMap, nameB)),
+    );
+    responseEntries.forEach(([compName, contextMap]: [string, any]) => {
       if (isAnnotationOnly(compName)) return;
 
-      if (!resourcesMap[compName]) {
-        allResourceNames.push(compName);
-        resourcesMap[compName] = {
-          resourceName: compName,
+      let resourceKey = compName;
+      if (!Object.hasOwn(resourcesMap, compName)) {
+        const aliasOwners = deployableAliases.get(compName);
+        const [owner] = aliasOwners || [];
+        if (aliasOwners?.size === 1 && owner) {
+          resourceKey = owner;
+        } else if (deployableNames.has(compName)) {
+          return;
+        }
+      }
+
+      if (!Object.hasOwn(resourcesMap, resourceKey)) {
+        allResourceNames.push(resourceKey);
+        resourcesMap[resourceKey] = {
+          resourceName: resourceKey,
           kind: 'Component',
           apiVersion: 'v1',
           clusterResults: {},
@@ -280,10 +304,10 @@ export function buildCompatibilityAnalysis({
 
           if (result?.component) {
             if (result.component.kind) {
-              resourcesMap[compName].kind = result.component.kind;
+              resourcesMap[resourceKey].kind = result.component.kind;
             }
             if (result.component.version) {
-              resourcesMap[compName].apiVersion = result.component.version;
+              resourcesMap[resourceKey].apiVersion = result.component.version;
             }
           }
 
@@ -317,14 +341,14 @@ export function buildCompatibilityAnalysis({
           }
 
           const possibleFix = !isSuccess
-            ? generatePossibleFix(errorMessage, resourcesMap[compName].kind, clusterName)
+            ? generatePossibleFix(errorMessage, resourcesMap[resourceKey].kind, clusterName)
             : undefined;
 
           const dependencyImpact = !isSuccess
-            ? generateDependencyImpact(compName, resourcesMap[compName].kind, allResourceNames)
+            ? generateDependencyImpact(resourceKey, resourcesMap[resourceKey].kind, allResourceNames)
             : undefined;
 
-          resourcesMap[compName].clusterResults[clusterId] = {
+          resourcesMap[resourceKey].clusterResults[clusterId] = {
             status,
             errorMessage: errorMessage || undefined,
             errorType: errorType || undefined,
