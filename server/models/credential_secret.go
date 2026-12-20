@@ -199,7 +199,7 @@ func mergeCredentialSecretsForType(credentialType string, existing, incoming map
 		if hasExplicitCanonical {
 			delete(merged, "secret")
 			legacySecretReplaced = true
-		} else if hasExistingCanonical || emptyStoredLegacyWrapper {
+		} else {
 			incomingSecret, exists := resolvedIncoming["secret"]
 			secretStr, isString := incomingSecret.(string)
 			if exists && (incomingSecret == nil || isString) {
