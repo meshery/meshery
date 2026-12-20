@@ -924,10 +924,10 @@ func getNameIDs(mesheryServerUrl, configuration string) (map[string][]string, er
 			if !ok {
 				continue
 			}
-			name, ok := m["name"].(string)
-			if !ok || name == "" {
-				continue
-			}
+			// An empty name is a stored value: the import path accepts a
+			// filter whose YAML name is empty. Keep its ID under "" so the
+			// number of IDs still matches the reported total.
+			name, _ := m["name"].(string)
 			id, ok := m["id"].(string)
 			if !ok || id == "" {
 				continue

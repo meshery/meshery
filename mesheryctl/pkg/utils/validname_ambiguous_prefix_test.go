@@ -105,6 +105,18 @@ func TestValidNameCountsDuplicateMatches(t *testing.T) {
 	}
 }
 
+// TestValidNameKeepsEmptyNames verifies that a filter stored with an empty
+// name still counts toward the reported total. Skipping it would make every
+// lookup look incomplete even when the list was fully read.
+func TestValidNameKeepsEmptyNames(t *testing.T) {
+	srv := newValidNameTestServer(t, `{"filters":[{"name":"","id":"id-empty"},{"name":"only","id":"id-only"}],"totalCount":2}`)
+
+	name, id, ok, err := ValidName(srv.URL, "only", "filter")
+	if err != nil || !ok || name != "only" || id != "id-only" {
+		t.Fatalf("got name=%q id=%q ok=%v err=%v, want only/id-only", name, id, ok, err)
+	}
+}
+
 // TestValidNameRejectsIncompleteList verifies that a list the server marks as
 // larger than what mesheryctl could fetch is not used to prove that a name is
 // unique.
@@ -143,7 +155,7 @@ func TestValidNameRejectsUnstableList(t *testing.T) {
 
 	if _, id, _, err := ValidName(srv.URL, "only", "filter"); err == nil {
 		t.Fatalf("unstable list resolved to id %q without an error", id)
-	} else if !strings.Contains(err.Error(), "changed while it was read") {
+	} else if !strings.Contains(err.Error(), "Item list changed during lookup") {
 		t.Fatalf("expected the unstable-lookup error, got %v", err)
 	}
 }
@@ -161,7 +173,7 @@ func TestValidNameRejectsChangedTotal(t *testing.T) {
 
 	if _, id, _, err := ValidName(srv.URL, "only", "filter"); err == nil {
 		t.Fatalf("list with a changing total resolved to id %q without an error", id)
-	} else if !strings.Contains(err.Error(), "changed while it was read") {
+	} else if !strings.Contains(err.Error(), "Item list changed during lookup") {
 		t.Fatalf("expected the unstable-lookup error, got %v", err)
 	}
 }
@@ -175,7 +187,7 @@ func TestValidNameRejectsRepeatedID(t *testing.T) {
 
 	if _, id, _, err := ValidName(srv.URL, "only", "filter"); err == nil {
 		t.Fatalf("repeated-ID list resolved to id %q without an error", id)
-	} else if !strings.Contains(err.Error(), "changed while it was read") {
+	} else if !strings.Contains(err.Error(), "Item list changed during lookup") {
 		t.Fatalf("expected the unstable-lookup error, got %v", err)
 	}
 }

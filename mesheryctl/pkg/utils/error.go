@@ -509,7 +509,7 @@ func ErrAmbiguousID(prefix string, matches []string) error {
 func ErrAmbiguousName(prefix string, matches []string) error {
 	return errors.New(ErrAmbiguousNameCode, errors.Alert,
 		[]string{"Ambiguous name prefix"},
-		[]string{fmt.Sprintf("%q matches %d items, including: %s", prefix, len(matches), strings.Join(matches[:min(10, len(matches))], ", "))},
+		[]string{"More than one item matches the provided name prefix", fmt.Sprintf("%q matches %d items, including: %s", prefix, len(matches), strings.Join(matches[:min(10, len(matches))], ", "))},
 		[]string{"The provided name prefix is shared by more than one item."},
 		[]string{"Provide more characters of the name, or the full ID."})
 }
@@ -520,7 +520,7 @@ func ErrAmbiguousName(prefix string, matches []string) error {
 func ErrDuplicateName(name string, ids []string) error {
 	return errors.New(ErrDuplicateNameCode, errors.Alert,
 		[]string{"Duplicate name"},
-		[]string{fmt.Sprintf("%q is the name of %d items, including: %s", name, len(ids), strings.Join(ids[:min(10, len(ids))], ", "))},
+		[]string{"More than one item shares the provided name", fmt.Sprintf("%q is the name of %d items, including: %s", name, len(ids), strings.Join(ids[:min(10, len(ids))], ", "))},
 		[]string{"Several items share this name, so the name alone cannot identify one."},
 		[]string{"Provide the full ID of the item to use, instead of its name."})
 }
@@ -531,7 +531,7 @@ func ErrDuplicateName(name string, ids []string) error {
 func ErrIDLookupUnstable(fetched int64) error {
 	return errors.New(ErrIDLookupUnstableCode, errors.Alert,
 		[]string{"Item list changed during lookup"},
-		[]string{fmt.Sprintf("the item list changed while it was read (%d items fetched); the lookup may be incomplete", fetched)},
+		[]string{"The item list changed while mesheryctl was reading it", fmt.Sprintf("%d items fetched; the lookup may be incomplete", fetched)},
 		[]string{"Another client modified the list between page requests."},
 		[]string{"Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."})
 }

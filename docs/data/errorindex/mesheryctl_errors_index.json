@@ -4432,6 +4432,7 @@
       "numericCode": "1284",
       "severity": "alert",
       "shortDescription": "Ambiguous name prefix",
+      "longDescription": "More than one item matches the provided name prefix",
       "probableCause": [
         "The provided name prefix is shared by more than one item."
       ],
@@ -4449,6 +4450,7 @@
       "numericCode": "1285",
       "severity": "alert",
       "shortDescription": "Duplicate name",
+      "longDescription": "More than one item shares the provided name",
       "probableCause": [
         "Several items share this name, so the name alone cannot identify one."
       ],
@@ -4466,6 +4468,7 @@
       "numericCode": "1286",
       "severity": "alert",
       "shortDescription": "Item list changed during lookup",
+      "longDescription": "The item list changed while mesheryctl was reading it",
       "probableCause": [
         "Another client modified the list between page requests."
       ],
