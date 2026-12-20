@@ -128,11 +128,17 @@ func (mc *MesheryCtlConfig) CheckIfCurrentContextIsValid() (*Context, error) {
 	}
 
 	ctx, exists := mc.Contexts[mc.CurrentContext]
-	if exists {
-		return &ctx, nil
+	if !exists {
+		return &Context{}, errors.New("current context " + mc.CurrentContext + " does not exist")
+	}
+	// A context with no endpoint is not usable: every request built from it
+	// fails later with an opaque "unsupported protocol scheme" error. Report
+	// the misconfigured context here instead.
+	if ctx.GetEndpoint() == "" {
+		return &Context{}, fmt.Errorf("current context %q has no endpoint; set one with `mesheryctl system context create %s --url <url> --set`, or fix the endpoint in the meshconfig", mc.CurrentContext, mc.CurrentContext)
 	}
 
-	return &Context{}, errors.New("current context " + mc.CurrentContext + " does not exist")
+	return &ctx, nil
 }
 func (mc *MesheryCtlConfig) CheckIfGivenContextIsValid(name string) (*Context, error) {
 	ctx, exists := mc.Contexts[name]

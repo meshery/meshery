@@ -951,3 +951,46 @@ func TestDeleteTokenFromConfigRefusesTokenInUse(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckIfCurrentContextRequiresEndpoint(t *testing.T) {
+	valid := Context{
+		Endpoint: "http://localhost:9081",
+		Platform: "docker",
+		Token:    "default",
+		Channel:  "stable",
+		Version:  "latest",
+	}
+
+	for _, tc := range []struct {
+		name    string
+		ctx     Context
+		wantErr bool
+	}{
+		{name: "endpoint set", ctx: valid, wantErr: false},
+		{name: "endpoint empty", ctx: Context{Platform: "docker", Token: "default"}, wantErr: true},
+		{name: "endpoint is only slashes", ctx: Context{Endpoint: "///", Platform: "docker", Token: "default"}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := MesheryCtlConfig{
+				Contexts:       map[string]Context{"local": tc.ctx},
+				CurrentContext: "local",
+			}
+			got, err := cfg.CheckIfCurrentContextIsValid()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error for %s, got context %+v", tc.name, got)
+				}
+				if !strings.Contains(err.Error(), "local") {
+					t.Fatalf("error should name the context, got: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got.GetEndpoint() != tc.ctx.Endpoint {
+				t.Fatalf("got endpoint %q, want %q", got.GetEndpoint(), tc.ctx.Endpoint)
+			}
+		})
+	}
+}
