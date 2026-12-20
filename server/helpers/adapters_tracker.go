@@ -47,25 +47,25 @@ func NewAdaptersTracker(adapterURLs []string) *AdaptersTracker {
 
 // AddAdapter is used to add new adapters to the collection
 func (a *AdaptersTracker) AddAdapter(_ context.Context, adapter models.Adapter) {
-	loc := NormalizeAdapterLocation(adapter.Location)
-	adapter.Location = trackerLocation(adapter.Name, loc)
+	target, bare := trackerLocations(adapter)
+	adapter.Location = target
 	a.adaptersLock.Lock()
 	defer a.adaptersLock.Unlock()
 	// Replace any bare startup entry with the reachable Docker alias.
-	if loc != adapter.Location {
-		delete(a.adapters, loc)
+	if bare != "" {
+		delete(a.adapters, bare)
 	}
 	a.adapters[adapter.Location] = adapter
 }
 
 // RemoveAdapter is used to remove existing adapters from the collection
 func (a *AdaptersTracker) RemoveAdapter(_ context.Context, adapter models.Adapter) {
-	loc := NormalizeAdapterLocation(adapter.Location)
+	target, bare := trackerLocations(adapter)
 	a.adaptersLock.Lock()
 	defer a.adaptersLock.Unlock()
-	delete(a.adapters, loc)
-	if target := trackerLocation(adapter.Name, loc); target != loc {
-		delete(a.adapters, target)
+	delete(a.adapters, target)
+	if bare != "" {
+		delete(a.adapters, bare)
 	}
 }
 
@@ -155,11 +155,20 @@ func canonicalBarePort(location string) (string, bool) {
 
 // A bare port alone is not a dialable address. Named Docker adapters use
 // their network alias, while startup entries may not yet have a name.
-func trackerLocation(name, location string) string {
-	if port, ok := canonicalBarePort(location); ok && strings.TrimSpace(name) != "" {
-		return net.JoinHostPort(strings.TrimSpace(name), port)
+func trackerLocations(adapter models.Adapter) (target, bare string) {
+	location := NormalizeAdapterLocation(adapter.Location)
+	name := strings.TrimSpace(adapter.Name)
+	if name != "" {
+		if port, ok := canonicalBarePort(location); ok {
+			return net.JoinHostPort(name, port), port
+		}
+		if host, port, err := net.SplitHostPort(location); err == nil && host == name {
+			if port, ok := canonicalBarePort(port); ok {
+				return location, port
+			}
+		}
 	}
-	return location
+	return location, ""
 }
 
 // NormalizeAdapterLocation returns the canonical location or bare port when valid,

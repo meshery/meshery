@@ -569,6 +569,21 @@ func TestAdaptersTrackerBarePort(t *testing.T) {
 	})
 	tracker.RemoveAdapter(ctx, models.Adapter{Name: models.Istio.Name, Location: " 010000 "})
 	assertAdaptersEqual(t, tracker.GetAdapters(ctx), []models.Adapter{{Location: "other:10000"}})
+
+	alias := models.Adapter{Name: models.Istio.Name, Location: "meshery-istio:10000"}
+	other := models.Adapter{Name: models.Istio.Name, Location: "other:10000"}
+	tracker = NewAdaptersTracker([]string{"010000"})
+	tracker.AddAdapter(ctx, other)
+	assertAdaptersEqual(t, tracker.GetAdapters(ctx), []models.Adapter{{Location: "10000"}, other})
+	tracker.RemoveAdapter(ctx, other)
+	assertAdaptersEqual(t, tracker.GetAdapters(ctx), []models.Adapter{{Location: "10000"}})
+	tracker.AddAdapter(ctx, alias)
+	assertAdaptersEqual(t, tracker.GetAdapters(ctx), []models.Adapter{alias})
+
+	tracker = NewAdaptersTracker([]string{"010000", "meshery-istio:010000", "other:10000"})
+	tracker.RemoveAdapter(ctx, alias)
+	assertAdaptersEqual(t, tracker.GetAdapters(ctx), []models.Adapter{{Location: "other:10000"}})
+
 	for _, invalid := range []string{"00000", "065536", "+10000"} {
 		if got := NormalizeAdapterLocation(invalid); got != invalid {
 			t.Errorf("invalid port %q normalized to %q", invalid, got)
@@ -577,16 +592,19 @@ func TestAdaptersTrackerBarePort(t *testing.T) {
 }
 
 func TestDeployAdapterDockerNetworks(t *testing.T) {
+	alias := models.Adapter{Name: models.Istio.Name, Location: "meshery-istio:10000"}
 	for _, tc := range []struct {
 		name        string
+		adapter     models.Adapter
 		networks    string
 		startStatus int
 		wantSuccess bool
 	}{
-		{"empty", "{}", 0, false},
-		{"unmatched", `{"unrelated":{}}`, 0, false},
-		{"start fails", `{"mesh":{}}`, http.StatusInternalServerError, false},
-		{"started", `{"mesh":{}}`, http.StatusNoContent, true},
+		{"empty", alias, "{}", 0, false},
+		{"unmatched", alias, `{"unrelated":{}}`, 0, false},
+		{"start fails", alias, `{"mesh":{}}`, http.StatusInternalServerError, false},
+		{"started", alias, `{"mesh":{}}`, http.StatusNoContent, true},
+		{"bare port started", models.Istio, `{"mesh":{}}`, http.StatusNoContent, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var started atomic.Bool
@@ -623,17 +641,17 @@ func TestDeployAdapterDockerNetworks(t *testing.T) {
 			t.Setenv("DOCKER_CERT_PATH", "")
 			t.Setenv("DOCKER_API_VERSION", "1.47")
 			ctx := context.Background()
-			tracker := NewAdaptersTracker(nil)
-			err := tracker.deployAdapter(ctx, models.Istio, "docker")
+			tracker := NewAdaptersTracker([]string{"010000", "other:10000"})
+			err := tracker.deployAdapter(ctx, tc.adapter, "docker")
 			if (err == nil) != tc.wantSuccess {
 				t.Fatalf("deploy error = %v, want success = %t", err, tc.wantSuccess)
 			}
 			if started.Load() != (tc.startStatus != 0) {
 				t.Fatal("unexpected Docker start behavior")
 			}
-			var want []models.Adapter
+			want := []models.Adapter{{Location: "10000"}, {Location: "other:10000"}}
 			if tc.wantSuccess {
-				want = []models.Adapter{{Name: models.Istio.Name, Location: "meshery-istio:10000"}}
+				want[0] = models.Adapter{Name: models.Istio.Name, Location: "meshery-istio:10000"}
 			}
 			assertAdaptersEqual(t, tracker.GetAdapters(ctx), want)
 		})
