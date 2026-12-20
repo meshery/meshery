@@ -65,3 +65,9 @@ Create the name of the service account to use
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "meshery-cilium.useParentServiceAccount" -}}
+{{- if and .Values.useMesheryServerServiceAccount (not (or .Values.serviceAccountNameOverride .Values.serviceAccount.create .Values.serviceAccount.name)) -}}
+true
+{{- end -}}
+{{- end -}}

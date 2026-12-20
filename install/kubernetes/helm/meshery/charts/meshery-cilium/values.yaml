@@ -21,7 +21,7 @@ imagePullSecrets: []
 nameOverride: ""
 # By default, this is provided by the top-level chart as "meshery-xxxx"
 fullnameOverride: ""
-# By default, this is provided by the top-level chart as "meshery-server"
+# Use an existing ServiceAccount in place of the serviceAccount settings below.
 serviceAccountNameOverride: ""
 
 serviceAccount:
