@@ -133,12 +133,21 @@ function jsonSchemaBuilder(schema, uiSchema) {
     // empty slot: serialising the design then writes `null`, which is not a
     // valid `string` item. An empty string is, so emit '' instead.
     //
-    // Only plain string items are handled here. Enum items resolve their own
-    // empty value (see CustomSelectWidget), object items have no scalar empty
-    // value, and a tuple schema (`items` is an array) has no single item type
-    // to describe here, so all three are deliberately left alone. Number and
-    // integer items share the empty-slot problem but are not covered yet.
-    if (schema.items?.type === 'string' && !schema.items.enum) {
+    // Only plain string items are handled here. Enum items (including an empty
+    // `enum: []`) resolve their own empty value (see CustomSelectWidget), object
+    // items have no scalar empty value, and a tuple schema (`items` is an array)
+    // has no single item type to describe here, so all three are deliberately
+    // left alone. Number and integer items share the empty-slot problem but are
+    // not covered yet (tracked in #26131).
+    //
+    // This matches the shapes the schema generator emits. Across the generated
+    // component schemas, an array's `items` never uses a type array
+    // (`type: ['string', 'null']`) and never an empty enum; nullability is
+    // spelled `nullable: true` alongside `type: 'string'`, and scalar unions
+    // (e.g. `oneOf` of formats) still carry `type: 'string'`, so both are
+    // covered here. Items whose only shape is `oneOf`/`anyOf` without `type`
+    // also carry `properties` (object unions) and have no scalar empty value.
+    if (schema.items?.type === 'string' && !Array.isArray(schema.items.enum)) {
       uiSchema['items']['ui:emptyValue'] = '';
     }
 
