@@ -129,10 +129,13 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 
 ## Caveats and limitations
 
-- **A shell can open before Meshery knows the default container.** In that case
-  the terminal shows “Attached (container unconfirmed)”. During a rollout the
-  exec request can resolve a different default from the one announced at startup.
-  Selecting a named container opens a new shell pinned to that name.
+- **A shell requires a running container.** Terminal availability follows
+  per-container runtime state, even when the pod phase is not `Running`. The
+  terminal defaults to a running regular container when possible; if no
+  container is running, Meshery keeps logs available and reports the pod phase
+  and selected container state. Selecting a named container that is waiting,
+  terminated, or not yet reported is rejected with its state (including a
+  Kubernetes waiting reason when available).
 - **Switching log targets clears the pane.** Changing the Connection, resource
   type, namespace, resource name, or resolved container clears the previous
   output. Switching between the default and its explicit name keeps the output
