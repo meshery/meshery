@@ -20,7 +20,6 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/meshery/meshery/server/models"
 	"github.com/spf13/cobra"
 )
 
@@ -73,7 +72,7 @@ mesheryctl organization list --count
 	},
 }
 
-func processOrgData(orgs *models.OrganizationsPage) ([][]string, int64) {
+func processOrgData(orgs *organizationsPage) ([][]string, int64) {
 	if orgs == nil {
 		return [][]string{}, 0
 	}
