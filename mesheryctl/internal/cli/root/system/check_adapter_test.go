@@ -1,6 +1,7 @@
 package system
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -58,7 +59,7 @@ func TestRunComponentsHealthChecksAdapterOptional(t *testing.T) {
 			syncStatus:       http.StatusOK,
 			syncBody:         oneAdapterInSync,
 			adapterStatus:    http.StatusServiceUnavailable,
-			wantLogs:         []string{"!! Meshery Adapter for meshery-istio:10000 is running but not reachable"},
+			wantLogs:         []string{"!! Meshery Adapter for meshery-istio:10000 returned status 503"},
 			wantAdapterCalls: 1,
 		},
 		{
@@ -92,6 +93,38 @@ func TestRunComponentsHealthChecksAdapterOptional(t *testing.T) {
 			assert.Equal(t, prevFailure+tt.wantFailureDelta, failure)
 		})
 	}
+}
+
+// TestRunAdapterChecksEscapeAdapterLocation verifies that an adapter location
+// containing query delimiters is sent as a single query parameter, so the
+// server is asked about the same adapter name the check reports.
+func TestRunAdapterChecksEscapeAdapterLocation(t *testing.T) {
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+	origToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	t.Cleanup(func() { utils.TokenFlag = origToken })
+	prevFailure := failure
+	t.Cleanup(func() { failure = prevFailure })
+
+	const location = `meshery-istio:10000&x=1#frag`
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/system/sync",
+		httpmock.NewStringResponder(http.StatusOK, fmt.Sprintf(`{"meshAdapters":[{"adapterLocation":%q}]}`, location)))
+
+	var queried []string
+	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/system/adapters",
+		func(req *http.Request) (*http.Response, error) {
+			queried = append(queried, req.URL.Query().Get("adapter"))
+			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+		})
+
+	hc := &HealthChecker{Options: &HealthCheckOptions{PrintLogs: true}, mctlCfg: mctlCfg}
+	failure = prevFailure
+	hc.runAdapterStatusChecks()
+	assert.NoError(t, hc.runAdapterHealthChecks(""))
+	assert.Equal(t, []string{location, location}, queried)
 }
 
 // TestRunAdapterHealthChecksWithoutAdapters verifies that checking all adapters
