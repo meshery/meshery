@@ -5,7 +5,7 @@ model: dapr
 params:
    kind: Component
 categories: [tutorials]
-weight: 20
+weight: 30
 aliases:
 - /guides/tutorials/hello-kubernetes-with-dapr
 ---
@@ -281,7 +281,7 @@ If you used `dapr init -k --dev` to install the control plane plus Redis and Zip
 dapr uninstall -k --dev
 ```
 
-`--dev` removes the `dapr-dev-redis` and `dapr-dev-zipkin` deployments along with the Dapr control plane. Add `--all` only if you also want to remove the Dapr CRDs and no other Dapr installation on the cluster needs them.
+`--dev` removes the `dapr-dev-redis` and `dapr-dev-zipkin` deployments along with the Dapr control plane. Only add `--all` if you also want to remove the Dapr CRDs; removing a CRD deletes its custom resources in every namespace, so inspect and back up any Components, Configurations, or other Dapr custom resources you want to keep before using it, and make sure no other Dapr installation on the cluster needs the CRDs.
 
 </details>
 
