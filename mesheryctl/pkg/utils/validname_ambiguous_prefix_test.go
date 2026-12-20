@@ -134,17 +134,23 @@ func TestValidNameKeepsEmptyNames(t *testing.T) {
 	}
 }
 
+// fullNamePage returns a full page of 10,000 filters with the given filter
+// first, so a test server can exercise the page-size boundary.
+func fullNamePage(name, id string) string {
+	var page strings.Builder
+	fmt.Fprintf(&page, `{"filters":[{"name":%q,"id":%q}`, name, id)
+	for i := 1; i < 10000; i++ {
+		fmt.Fprintf(&page, `,{"name":"other-%d","id":"id-other-%d"}`, i, i)
+	}
+	page.WriteString(`],"totalCount":10000}`)
+	return page.String()
+}
+
 // TestValidNameReadsPastFullPageAtTotalCount verifies that a full first page
 // reaching totalCount does not end the scan: a concurrent insert can move an
 // older row behind the next offset while totalCount still matches the page.
 func TestValidNameReadsPastFullPageAtTotalCount(t *testing.T) {
-	var page0 strings.Builder
-	page0.WriteString(`{"filters":[{"name":"dup-a","id":"id-a"}`)
-	for i := 1; i < 10000; i++ {
-		fmt.Fprintf(&page0, `,{"name":"other-%d","id":"id-other-%d"}`, i, i)
-	}
-	page0.WriteString(`],"totalCount":10000}`)
-	body0 := page0.String()
+	body0 := fullNamePage("dup-a", "id-a")
 
 	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("page") == "" {
@@ -159,6 +165,26 @@ func TestValidNameReadsPastFullPageAtTotalCount(t *testing.T) {
 		t.Fatalf("full first page at totalCount resolved to id %q and hid dup-b", id)
 	} else {
 		AssertMeshkitErrorsEqual(t, err, expected)
+	}
+}
+
+// TestValidNameConfirmsFullPageAtTotalCount verifies that an unchanged list
+// whose first page exactly matches totalCount is accepted after the empty
+// confirmation page, rather than being refused at the scan limit.
+func TestValidNameConfirmsFullPageAtTotalCount(t *testing.T) {
+	body0 := fullNamePage("only", "id-only")
+
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "" {
+			_, _ = w.Write([]byte(body0))
+			return
+		}
+		_, _ = w.Write([]byte(`{"filters":[],"totalCount":10000}`))
+	})
+
+	name, id, ok, err := ValidName(srv.URL, "only", "filter")
+	if err != nil || !ok || name != "only" || id != "id-only" {
+		t.Fatalf("got name=%q id=%q ok=%v err=%v, want only/id-only", name, id, ok, err)
 	}
 }
 

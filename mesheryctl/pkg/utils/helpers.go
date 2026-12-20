@@ -872,14 +872,17 @@ func getNameIDs(mesheryServerUrl, configuration string) (map[string][]string, er
 		firstTotal    int64
 		hasFirstTotal bool
 	)
-	// exhausted records that the server returned a page with no items, which
-	// is its own answer that the list ended, whatever totalCount said.
+	// exhausted records that the server confirmed the end of the list with an
+	// empty page, or with a short page after the reported total was reached.
 	exhausted := false
 	// stable records that every page so far described the same list. A page
 	// that changes the reported total, or repeats an ID, breaks that.
 	stable := true
 
-	for page := 0; page < maxPages; page++ {
+	// maxPages full pages are read, plus one confirmation page: a full page
+	// that reaches totalCount can still hide a row moved by a concurrent
+	// insert, so the next page must confirm the list ended.
+	for page := 0; page <= maxPages; page++ {
 		url := fmt.Sprintf("%s/api/%s?pagesize=%d", mesheryServerUrl, configuration, pageSize)
 		if page > 0 {
 			url += fmt.Sprintf("&page=%d", page)
@@ -962,6 +965,7 @@ func getNameIDs(mesheryServerUrl, configuration string) (map[string][]string, er
 			// moved an older row behind the next offset. Only a short page
 			// can end the list once totalCount is reached.
 			if len(configs) < pageSize && int64(len(seen)) >= totalCount {
+				exhausted = true
 				break
 			}
 		} else if len(configs) < pageSize {
@@ -984,7 +988,7 @@ func getNameIDs(mesheryServerUrl, configuration string) (map[string][]string, er
 	if hasTotalCount && int64(len(seen)) < totalCount {
 		return nil, ErrIDLookupIncomplete(totalCount, int64(len(seen)))
 	}
-	if !exhausted && len(seen) >= maxPages*pageSize {
+	if !exhausted && len(seen) > maxPages*pageSize {
 		return nil, ErrIDLookupPageLimit(int64(len(seen)))
 	}
 	return nameIdMap, nil
