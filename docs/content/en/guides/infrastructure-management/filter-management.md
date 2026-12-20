@@ -93,7 +93,7 @@ If your provider enables the [Meshery Catalog](https://meshery.io/catalog) and y
 Select one or more filters in table view and click the delete icon, then confirm **Delete**.
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
-Delete by name, ID, or a unique prefix of either. ID prefixes are checked before names, so provide the full ID to select a filter unambiguously. If the prefix matches more than one filter, the command fails and lists the matches, so provide more characters or the full name or ID.
+Delete by name, ID, or a unique prefix of either. ID prefixes are checked before names, so provide the full ID to select a filter unambiguously. An exact name match takes precedence over longer names sharing the prefix; if the name or prefix still matches more than one filter (for example, two filters with the same name), the command fails and lists the matches.
 
 ```bash
 mesheryctl filter delete "rate-limit"
