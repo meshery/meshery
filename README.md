@@ -120,6 +120,8 @@ Meshery is built to be extended. Its [extension points](https://docs.meshery.io/
 
 [Meshery Academies](https://docs.meshery.io/extensions/academies) turn Meshery into a hands-on learning platform with learning paths, scenario-based challenges, and certifications such as the [Certified Meshery Contributor](https://meshery.io/community/certifications) (CMC).
 
+<a name="running"></a>
+
 ## Get started
 
 ### Try Meshery in your browser
