@@ -4633,6 +4633,15 @@
         "short_description": "An ignored component depends on a component being removed",
         "probable_cause": "The component you are removing is still in the dependsOn list of the ignored component",
         "suggested_remediation": "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+      },
+      "1529": {
+        "name": "ErrInvalidComponentIDCode",
+        "code": "1529",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "A design contains nil component entries or components with missing or duplicate identifiers",
+        "probable_cause": "The design contains a nil component entry, was hand-edited without component ids, or had a component block copied without assigning a fresh UUID",
+        "suggested_remediation": "Remove any nil component entries, ensure every component in the design has a unique non-empty id, and try again"
       }
     }
   }
