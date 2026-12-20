@@ -216,9 +216,9 @@ make ui-build            # Build and export UI
 make ui                  # Run UI development server (port 3000)
 
 # CLI (mesheryctl)
-cd mesheryctl && make    # Build mesheryctl binary
-go test --short ./...    # Run unit tests
-go test -run Integration ./...  # Run integration tests
+(cd mesheryctl && make)                     # Build mesheryctl binary
+go test --short ./mesheryctl/...            # Run unit tests
+go test -run Integration ./mesheryctl/...   # Run integration tests
 
 # Docker
 make docker-build        # Build Docker container
@@ -343,7 +343,7 @@ git checkout -b feature/my-contribution
 # Make changes and test thoroughly
 make build-server
 make ui-build
-cd mesheryctl && make
+(cd mesheryctl && make)
 
 # Commit with sign-off (DCO)
 git commit -s -m "[Component] Description"
@@ -372,8 +372,6 @@ git push origin feature/my-contribution
 ### 4. Quality Assurance
 
 ```bash
-# Run every command from the repository root; subshells keep `cd` from leaking.
-
 # Go linting
 make golangci
 (cd mesheryctl && make lint)
@@ -382,8 +380,7 @@ make golangci
 (cd ui && npm run lint)
 
 # Run tests
-# server/ and mesheryctl/ share the root go.mod, so both Go test commands
-# use root-relative package paths, as .github/workflows/go-testing-ci.yml does.
+# server/ and mesheryctl/ share the root go.mod, so Go tests run from the root (as in CI).
 go test --short ./server/...
 go test --short ./mesheryctl/...
 (cd ui && npm test)
@@ -565,7 +562,7 @@ make docker-build        # Build container
 ### Test Commands
 ```bash
 go test --short ./server/...        # Server tests
-go test --short ./mesheryctl/...    # CLI tests (root-relative, same module)
+go test --short ./mesheryctl/...    # CLI tests
 (cd ui && npm test)                 # UI tests
 ```
 
