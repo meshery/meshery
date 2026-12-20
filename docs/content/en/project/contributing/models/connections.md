@@ -130,7 +130,7 @@ Four shapes exist in stored data in total - the canonical one plus three others 
 | Legacy double-nested | `{"credentialName": "x", "secret": {...}}` | one level down |
 | Legacy string | `{"secret": "<token>"}` | a bare string |
 
-Legacy rows are never rewritten - tolerance is what keeps them working. Two mirrored helpers own the whole decision, and every read site goes through them rather than reaching into the map:
+There is no bulk backfill for legacy rows - tolerance is what keeps untouched rows working. When an existing credential is updated through the local provider (`DefaultLocalProvider.UpdateUserCredential`) without changing its type, a Grafana legacy string wrapper is migrated to `grafanaAPIKey` (or cleared to `{}` if empty), while non-Grafana legacy string wrappers are left intact; any update whose resulting secret is `{}` explicitly clears a non-empty stored `secret` in the database. Two mirrored helpers own the read decision, and every read site goes through them rather than reaching into the map:
 
 - **Go** - `models.CredentialPayload` (the object carrying the credential's fields) and `models.CredentialAuthSecret` (the string auth material) in `server/models/credential_secret.go`.
 - **TypeScript** - `resolveCredentialPayload` and `resolveCredentialAuthSecret` in `ui/utils/credentialSecret.ts`.
