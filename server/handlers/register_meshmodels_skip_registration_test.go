@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -13,6 +15,9 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/models/registration"
+	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
 // A file import with registration skipped must still produce the model on
@@ -59,7 +64,7 @@ func TestRegisterMeshmodels_SkipRegistration_RetainsGeneratedModel(t *testing.T)
 		t.Errorf("expected the response to report the retained model, got: %s", body)
 	}
 
-	modelPath := filepath.Join(home, utils.RegistryLocation, "retained-model", "1.2.3", utils.DefVersion, "model.json")
+	modelPath := filepath.Join(home, utils.RegistryLocation, "retained-model", "unknown", "1.2.3", "model.json")
 	data, err := os.ReadFile(modelPath)
 	if err != nil {
 		t.Fatalf("expected the generated model at %s, got: %v", modelPath, err)
@@ -73,5 +78,227 @@ func TestRegisterMeshmodels_SkipRegistration_RetainsGeneratedModel(t *testing.T)
 	}
 	if retained.Name != "retained-model" {
 		t.Errorf("retained model name = %q, want %q", retained.Name, "retained-model")
+	}
+}
+
+// registerMeshmodelsUpload posts data as a file upload to the register
+// endpoint, with registration either requested or skipped.
+func registerMeshmodelsUpload(t *testing.T, h *Handler, provider models.Provider, fileName string, data []byte, register bool) *httptest.ResponseRecorder {
+	t.Helper()
+
+	payload, err := json.Marshal(map[string]interface{}{
+		"uploadType": "file",
+		"register":   register,
+		"importBody": map[string]interface{}{
+			"file_name":  fileName,
+			"model_file": base64.StdEncoding.EncodeToString(data),
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal request: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", bytes.NewReader(payload))
+	rec := httptest.NewRecorder()
+	h.RegisterMeshmodels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+	return rec
+}
+
+func zipFiles(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("create zip entry %s: %v", name, err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatalf("write zip entry %s: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// A standalone component definition has no model entity. PkgUnit rejects
+// that, but the CLI accepts it as a Meshery definition, so generation must
+// still retain the component instead of failing the request.
+func TestRegisterMeshmodels_SkipRegistration_RetainsComponentOnlyUpload(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	h, provider := newDeleteConnectionFixture(t)
+
+	componentDefinition := []byte(`{
+  "schemaVersion": "components.meshery.io/v1beta1",
+  "version": "0.1.0",
+  "displayName": "Standalone Component",
+  "format": "JSON",
+  "model": {"name": "standalone-model", "version": "0.1.0", "displayName": "Standalone Model"},
+  "component": {"version": "v1", "kind": "StandaloneComponent", "schema": "{}"},
+  "capabilities": []
+}`)
+	rec := registerMeshmodelsUpload(t, h, provider, "component.json", componentDefinition, false)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "registration skipped") || !strings.Contains(body, "standalone-model") {
+		t.Errorf("expected the response to report the retained definitions, got: %s", body)
+	}
+
+	compPath := filepath.Join(home, utils.RegistryLocation, "standalone-model", "unknown", "0.1.0", "components", "component-0.json")
+	data, err := os.ReadFile(compPath)
+	if err != nil {
+		t.Fatalf("expected the generated component at %s, got: %v", compPath, err)
+	}
+	var retained component.ComponentDefinition
+	if err := json.Unmarshal(data, &retained); err != nil {
+		t.Fatalf("unmarshal retained component: %v", err)
+	}
+	if retained.Component.Kind != "StandaloneComponent" {
+		t.Errorf("retained component kind = %q, want %q", retained.Component.Kind, "StandaloneComponent")
+	}
+}
+
+// PkgUnit returns a valid model even when a sibling definition could not be
+// parsed, recording the failure in the error store. The generation-only
+// response must report it rather than claim a clean output.
+func TestRegisterMeshmodels_SkipRegistration_ReportsParserFailures(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	h, provider := newDeleteConnectionFixture(t)
+
+	modelDefinition := []byte(`{
+  "schemaVersion": "models.meshery.io/v1beta1",
+  "name": "partially-valid-model",
+  "displayName": "Partially Valid Model",
+  "version": "1.2.3",
+  "category": {"name": "Uncategorized"},
+  "subCategory": "Uncategorized",
+  "registrant": {"kind": "github", "hostname": "github.com"},
+  "status": "enabled",
+  "metadata": {}
+}`)
+	// getEntity cannot decode a string into the component object.
+	brokenComponent := []byte(`{"schemaVersion":"components.meshery.io/v1beta1","component":"not-an-object"}`)
+	archive := zipFiles(t, map[string][]byte{
+		"model.json":            modelDefinition,
+		"broken-component.json": brokenComponent,
+	})
+
+	rec := registerMeshmodelsUpload(t, h, provider, "model.zip", archive, false)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	var response models.RegistryAPIResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("unmarshal response: %v; body: %s", err, rec.Body.String())
+	}
+	if response.EntityCount.TotalErrCount != 1 || response.EntityCount.ErrCompCount != 1 {
+		t.Errorf("error counts = %+v, want one component error", response.EntityCount)
+	}
+	if !strings.Contains(response.ErrMsg, "encountered error for 1 entity") {
+		t.Errorf("expected the response to report the parser failure, got: %q", response.ErrMsg)
+	}
+
+	modelPath := filepath.Join(home, utils.RegistryLocation, "partially-valid-model", "unknown", "1.2.3", "model.json")
+	if _, err := os.Stat(modelPath); err != nil {
+		t.Errorf("expected the valid model to be retained at %s, got: %v", modelPath, err)
+	}
+}
+
+// The model version and the definition version are separate fields. Packages
+// that share a name and definition version but differ in model version must
+// not land in the same retention directory.
+func TestRetainGeneratedModel_SeparatesModelAndDefinitionVersions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	first := registration.PackagingUnit{Model: modelv1beta1.ModelDefinition{
+		Name:    "shared-name",
+		Version: "1.0.0",
+		Model:   modelv1beta1.Model{Version: "1.0.0"},
+	}}
+	second := registration.PackagingUnit{Model: modelv1beta1.ModelDefinition{
+		Name:    "shared-name",
+		Version: "1.0.0",
+		Model:   modelv1beta1.Model{Version: "2.0.0"},
+	}}
+
+	_, firstPath, err := retainGeneratedModel(&first)
+	if err != nil {
+		t.Fatalf("retain first model: %v", err)
+	}
+	_, secondPath, err := retainGeneratedModel(&second)
+	if err != nil {
+		t.Fatalf("retain second model: %v", err)
+	}
+
+	if firstPath == secondPath {
+		t.Fatalf("both packages were retained at the same path: %s", firstPath)
+	}
+	for _, path := range []string{firstPath, secondPath} {
+		if _, err := os.Stat(filepath.Join(path, "model.json")); err != nil {
+			t.Errorf("expected a model definition at %s, got: %v", path, err)
+		}
+	}
+}
+
+// WriteComponentDefinition names a component file after its kind alone and
+// skips an existing file, so components that share a kind must be serialized
+// separately.
+func TestRetainGeneratedModel_KeepsComponentsWithSameKind(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	pkg := registration.PackagingUnit{
+		Model: modelv1beta1.ModelDefinition{
+			Name:    "multi-version",
+			Version: "1.0.0",
+			Model:   modelv1beta1.Model{Version: "1.0.0"},
+		},
+		Components: []component.ComponentDefinition{
+			{Component: component.Component{Kind: "Deployment", Version: "apps/v1", Schema: "{}"}},
+			{Component: component.Component{Kind: "Deployment", Version: "extensions/v1beta1", Schema: "{}"}},
+		},
+	}
+
+	_, modelPath, err := retainGeneratedModel(&pkg)
+	if err != nil {
+		t.Fatalf("retain package: %v", err)
+	}
+
+	compDir := filepath.Join(modelPath, "components")
+	entries, err := os.ReadDir(compDir)
+	if err != nil {
+		t.Fatalf("read components dir: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("retained %d components, want 2", len(entries))
+	}
+
+	retainedVersions := map[string]bool{}
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(compDir, entry.Name()))
+		if err != nil {
+			t.Fatalf("read %s: %v", entry.Name(), err)
+		}
+		var retained component.ComponentDefinition
+		if err := json.Unmarshal(data, &retained); err != nil {
+			t.Fatalf("unmarshal %s: %v", entry.Name(), err)
+		}
+		retainedVersions[retained.Component.Version] = true
+	}
+	for _, want := range []string{"apps/v1", "extensions/v1beta1"} {
+		if !retainedVersions[want] {
+			t.Errorf("component version %q was not retained; got %v", want, retainedVersions)
+		}
 	}
 }

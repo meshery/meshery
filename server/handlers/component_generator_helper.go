@@ -279,16 +279,23 @@ func (h *Handler) handleRegistrationAndError(registrationHelper registration.Reg
 			addUnsuccessfulEntry("", response, meshkitFileUtils.ErrEmptyModel(), "Empty Model")
 		}
 
-		for _, errEntry := range regErrorStore.GetEntityRegErrors() {
-			if errEntry.EntityType == "Unknown" {
-				errEntry.EntityType = ""
-			}
-			incrementCountersOnErr(mu, errEntry.EntityType, response)
-			path := errEntry.EntityName
-			err := errEntry.Err
-			entityTypeStr := string(errEntry.EntityType)
-			addUnsuccessfulEntry(path, response, err, entityTypeStr)
+		applyEntityRegErrors(mu, response, regErrorStore.GetEntityRegErrors())
+	}
+}
+
+// applyEntityRegErrors appends the failures recorded while parsing or
+// registering definitions to response, so a caller that skips registration
+// still reports an incomplete output.
+func applyEntityRegErrors(mu *sync.Mutex, response *models.RegistryAPIResponse, errEntries []models.EntityRegError) {
+	for _, errEntry := range errEntries {
+		if errEntry.EntityType == "Unknown" {
+			errEntry.EntityType = ""
 		}
+		incrementCountersOnErr(mu, errEntry.EntityType, response)
+		path := errEntry.EntityName
+		err := errEntry.Err
+		entityTypeStr := string(errEntry.EntityType)
+		addUnsuccessfulEntry(path, response, err, entityTypeStr)
 	}
 }
 func (h *Handler) sendFileEvent(userID core.Uuid, provider models.Provider, response *models.RegistryAPIResponse, token string) {
