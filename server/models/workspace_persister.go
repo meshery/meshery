@@ -82,13 +82,12 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
 	switch order {
 	case "owner desc":
-		query = query.Order("owner desc nulls last")
+		query = query.Order("owner desc nulls last, updated_at desc, id asc")
 	case "owner asc":
-		query = query.Order("owner asc nulls last")
+		query = query.Order("owner asc nulls last, updated_at desc, id asc")
 	default:
 		query = query.Order(order)
 	}
-	query = query.Order("updated_at desc, id asc")
 
 	// Count total records
 	count := int64(0)
