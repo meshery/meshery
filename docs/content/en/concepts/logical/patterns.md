@@ -17,7 +17,7 @@ Meshery has used three names for the same underlying construct. Today only **Des
 | **Application** | Older documentation, URLs, and legacy records from before the rename | An earlier name for a Design, usually one onboarded from a Kubernetes manifest. |
 | **Pattern** | The server API (`/api/pattern`), the stored design file (a pattern file), the Catalog, and this page | The name the API and file format use for a saved Design. In the reusable sense, a Pattern is a Design kept as a template. |
 
-The names do not describe three file formats. Meshery Server serves saved Designs from `/api/pattern`; there is no separate `/api/application` endpoint (see [GraphQL APIs]({{< ref "reference/graphql-apis.md" >}}) for the retired GraphQL operations and their REST replacements). Legacy application records can still exist after migration, but no route in this revision returns them. The file Meshery stores for a Design is still called a pattern file.
+The names do not describe three file formats. Meshery Server serves saved Designs from `/api/pattern`; there is no separate `/api/application` endpoint (see [GraphQL APIs]({{< ref "reference/graphql-apis.md" >}}) for the retired GraphQL operations and their REST replacements). Legacy application records from before the rename may still exist in storage, but the API does not expose them; there is no `/api/application` endpoint. The file Meshery stores for a Design is still called a pattern file.
 
 ### Why the same YAML can be both
 
@@ -32,7 +32,7 @@ In practice:
 - Say **Pattern** when you mean the reusable form, a Catalog entry, or the `/api/pattern` API and file format.
 
 {{% alert color="warning" title="Future Feature" %}}
-Patterns as parameterized templates - a Design whose variable values are replaced by another user - are a roadmap item, planned for v0.9.0. The terminology above describes the names in use today.
+Patterns as parameterized templates - a Design whose variable values are replaced by another user - are a roadmap item. The terminology above describes the names in use today.
 {{% /alert %}}
 
 ## Related reading
