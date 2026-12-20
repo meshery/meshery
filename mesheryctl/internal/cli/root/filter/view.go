@@ -241,7 +241,7 @@ func fetchFilterPages(searchTerm string, fetch func(string) (*models.MesheryFilt
 				continue
 			}
 
-			if filter.ID == nil || filter.ID.IsNil() {
+			if filter.ID == nil {
 				if strictFilterIDs {
 					return nil, display.ErrPagination(
 						fmt.Errorf("invalid filter response: received a filter without an ID"),
@@ -250,10 +250,18 @@ func fetchFilterPages(searchTerm string, fetch func(string) (*models.MesheryFilt
 				}
 			} else {
 				id := filter.ID.String()
-				if _, exists := seenIDs[id]; exists {
-					continue
+				if strictFilterIDs && filter.ID.IsNil() {
+					return nil, display.ErrPagination(
+						fmt.Errorf("invalid filter response: received a filter without an ID"),
+						pageNum,
+					)
 				}
-				seenIDs[id] = struct{}{}
+				if id != "" && id != "00000000-0000-0000-0000-000000000000" {
+					if _, exists := seenIDs[id]; exists {
+						continue
+					}
+					seenIDs[id] = struct{}{}
+				}
 			}
 
 			result.Filters = append(result.Filters, filter)
