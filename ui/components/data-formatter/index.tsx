@@ -245,11 +245,12 @@ export const LinkFormatters = {
 };
 
 export const TextWithLinks = ({ text, ...typographyProps }) => {
+  if (text == null) return null;
   // Regular expression to find HTTP links in the text
   const linkRegex = /(https?:\/\/[^\s]+)/g;
 
   // Split the text into parts, alternating between text and link components
-  const parts = typeof text === 'string' ? text.split(linkRegex) : [];
+  const parts = typeof text === 'string' ? text.split(linkRegex) : [String(text)];
 
   // Map the parts to React elements
   const elements = parts.map((part, idx) => {
@@ -285,7 +286,7 @@ export const KeyValue = ({ Key, Value, style }) => {
         }}
       />
 
-      {React.isValidElement(Value) ? (
+      {Value == null ? null : React.isValidElement(Value) ? (
         Value
       ) : (
         <SectionBody
@@ -342,7 +343,8 @@ export const SectionBody = ({ body, style = {} }) => {
 };
 export const ArrayFormatter = ({ items, style }) => {
   const theme = useTheme();
-  const safeItems = Array.isArray(items) ? items : [];
+  if (items == null) return null;
+  const safeItems = Array.isArray(items) ? items : [items];
   return (
     <ol
       style={{

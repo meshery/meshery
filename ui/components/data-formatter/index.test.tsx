@@ -335,9 +335,9 @@ describe('TextWithLinks', () => {
     }
   });
 
-  it('handles undefined / non-string input without crashing', () => {
-    const { container } = render(<TextWithLinks text={undefined as any} />);
-    expect(container).toBeInTheDocument();
+  it('handles nullish input by returning null', () => {
+    const { container } = render(<TextWithLinks text={null as any} />);
+    expect(container.firstChild).toBeNull();
   });
 });
 
@@ -347,9 +347,12 @@ describe('KeyValue', () => {
     expect(screen.getByText(/some key here/)).toBeInTheDocument();
   });
 
-  it('handles nullish Key values without throwing', () => {
-    const { container } = render(<KeyValue Key={undefined as any} Value="val" />);
-    expect(container.textContent).toContain('val');
+  it('handles nullish Key values without throwing and handles nullish Value', () => {
+    const { container: container1 } = render(<KeyValue Key={undefined as any} Value="val" />);
+    expect(container1.textContent).toContain('val');
+    const { container: container2 } = render(<KeyValue Key="x" Value={null as any} />);
+    expect(container2.textContent).not.toContain('val');
+    expect(container2.firstChild).toBeInTheDocument();
   });
 
   it('renders the value as-is when it is a React element', () => {
@@ -393,9 +396,9 @@ describe('ArrayFormatter', () => {
     }
   });
 
-  it('handles non-array items safely without crashing', () => {
+  it('handles null/undefined items safely without crashing', () => {
     const { container } = render(<ArrayFormatter items={null as any} style={{}} />);
-    expect(container.querySelectorAll('li')).toHaveLength(0);
+    expect(container.firstChild).toBeNull();
   });
 });
 
