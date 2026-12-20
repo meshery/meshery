@@ -2,6 +2,7 @@ package registry
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 	meshkitUtils "github.com/meshery/meshkit/utils"
+	"github.com/meshery/meshkit/utils/manifests"
 )
 
 // websiteModel is a model to publish, along with the rows that were dropped
@@ -117,21 +119,45 @@ func (m websiteModel) mergedComponents(all map[string]map[string][]meshkitRegist
 			}
 		}
 	}
-	return merged
+	return m.withDistinctIcons(merged)
+}
+
+// withDistinctIcons appends the version to the name of each component whose icons
+// would overwrite different icons of an earlier component, as published icon paths
+// are derived from the component name alone.
+func (m websiteModel) withDistinctIcons(comps []meshkitRegistryUtils.ComponentCSV) []meshkitRegistryUtils.ComponentCSV {
+	type icons struct{ color, white string }
+	written := map[string]icons{}
+	for i := range comps {
+		comp := &comps[i]
+		// A component without icons is published with those of its model.
+		own := icons{color: cmp.Or(comp.SVGColor, m.SVGColor), white: cmp.Or(comp.SVGWhite, m.SVGWhite)}
+		if existing, ok := written[componentSlug(comp.Component)]; ok && existing != own {
+			// Versions such as cert-manager.io/v1 must not add a path segment.
+			version := strings.ReplaceAll(cmp.Or(comp.Version, "unversioned"), "/", "-")
+			comp.Component += " " + version
+		}
+		written[componentSlug(comp.Component)] = own
+	}
+	return comps
+}
+
+// componentSlug returns the name under which MeshKit publishes a component.
+func componentSlug(name string) string {
+	return meshkitUtils.FormatName(manifests.FormatToReadableString(name))
 }
 
 // mergedRelationships returns the relationships of every raw model name in the
-// group without exact duplicates. Relationships are keyed by model name alone, so
-// there is nothing to merge when the group shares a single name.
+// group without exact duplicates. The relationships of a model without duplicates
+// are returned as they are.
 func (m websiteModel) mergedRelationships(all map[string][]meshkitRegistryUtils.RelationshipCSV) []meshkitRegistryUtils.RelationshipCSV {
-	names := m.modelNames()
-	if len(names) == 1 {
+	if len(m.duplicates) == 0 {
 		return all[m.Model]
 	}
 
 	var merged []meshkitRegistryUtils.RelationshipCSV
 	seen := map[meshkitRegistryUtils.RelationshipCSV]bool{}
-	for _, name := range names {
+	for _, name := range m.modelNames() {
 		for _, rel := range all[name] {
 			// The sheet position and the spelling of the model name do not
 			// make a relationship distinct.

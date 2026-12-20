@@ -101,6 +101,21 @@ func TestMergedComponents_KeepsDistinctVersions(t *testing.T) {
 	}))
 }
 
+func TestMergedRelationships(t *testing.T) {
+	binding := meshkitRegistryUtils.RelationshipCSV{RowIndex: 1, Model: "cert-manager", KIND: "edge", Type: "binding"}
+	repeated := binding
+	repeated.RowIndex = 2
+	network := meshkitRegistryUtils.RelationshipCSV{RowIndex: 3, Model: "cert-manager", KIND: "edge", Type: "network"}
+	all := map[string][]meshkitRegistryUtils.RelationshipCSV{"cert-manager": {binding, repeated, network}}
+	row := meshkitRegistryUtils.ModelCSV{Model: "cert-manager"}
+
+	withDuplicate := websiteModel{ModelCSV: row, duplicates: []meshkitRegistryUtils.ModelCSV{row}}
+	assert.Equal(t, []meshkitRegistryUtils.RelationshipCSV{binding, network}, withDuplicate.mergedRelationships(all))
+
+	withoutDuplicate := websiteModel{ModelCSV: row}
+	assert.Equal(t, all["cert-manager"], withoutDuplicate.mergedRelationships(all))
+}
+
 // A model name with a slash cannot be published, since icons are written to a
 // path derived from it, so its encoding is covered here.
 func TestRenderWebsiteData_EscapesNames(t *testing.T) {

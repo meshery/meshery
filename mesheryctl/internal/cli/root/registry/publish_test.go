@@ -261,6 +261,39 @@ func TestWebsiteSystem_MergesDuplicateComponentsAndRelationships(t *testing.T) {
 	}
 }
 
+func TestWebsiteSystem_KeepsIconsOfComponentVersions(t *testing.T) {
+	root, _ := setupWebsitePublish(t, "js")
+	row := meshkitRegistryUtils.ModelCSV{Registrant: "artifacthub", Model: "cert-manager", SVGColor: "<svg>model</svg>"}
+	models = []meshkitRegistryUtils.ModelCSV{row, row}
+	components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{
+		"artifacthub": {"cert-manager": {
+			{Component: "Issuer", Version: "cert-manager.io/v1", SVGColor: "<svg>v1</svg>"},
+			{Component: "Issuer", Version: "cert-manager.io/v2", SVGColor: "<svg>v2</svg>"},
+			{Component: "Issuer"},
+			{Component: "Order", Version: "v1"},
+			{Component: "Order", Version: "v2"},
+		}},
+	}
+
+	require.NoError(t, websiteSystem())
+
+	page := readFile(t, root, "meshery.io", "collections", "_models", "cert-manager", "cert-manager.md")
+	icons := filepath.Join(root, "meshery.io", "assets", "images", "integration", "cert-manager", "components")
+	want := map[string]string{
+		"issuer":                    "<svg>v1</svg>",
+		"issuer-cert-manager.io-v2": "<svg>v2</svg>",
+		"issuer-unversioned":        "<svg>model</svg>",
+		"order":                     "<svg>model</svg>",
+	}
+	assert.Len(t, dirNames(t, icons), len(want))
+	for name, svg := range want {
+		assert.Equal(t, svg, readFile(t, icons, name, "icons", "color", name+"-color.svg"))
+		assert.Contains(t, page, "/"+name+"-color.svg")
+	}
+	// Versions sharing an icon keep their name.
+	assert.Equal(t, 2, strings.Count(page, "- name: order\n"))
+}
+
 func TestWebsiteSystem_JSEscapesSpecialCharacters(t *testing.T) {
 	root, _ := setupWebsitePublish(t, "js")
 	const name = `my "quoted" \ model`
