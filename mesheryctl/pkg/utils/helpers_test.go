@@ -882,8 +882,8 @@ func TestValidName(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if got := r.URL.Query().Get("page_size"); got != "10000" {
-					t.Errorf("GetName sent page_size=%q, want %q", got, "10000")
+				if got := r.URL.Query().Get("pagesize"); got != "10000" {
+					t.Errorf("GetName sent pagesize=%q, want %q", got, "10000")
 				}
 				entries := make([]string, 0, len(tt.names))
 				for name, id := range tt.names {

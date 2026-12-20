@@ -832,40 +832,120 @@ func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
 	return 0, false
 }
 
-// GetName returns a of name:id from meshery server endpoint /api/{configurations}
-func GetName(mesheryServerUrl, configuration string) (map[string]string, error) {
-	url := mesheryServerUrl + "/api/" + configuration + "?page_size=10000"
+// NameID pairs a configuration's name with its server ID.
+type NameID struct {
+	Name string
+	ID   string
+}
+
+// GetName returns the name and ID of every configuration from /api/{configurations},
+// following pagination and preserving duplicate names.
+func GetName(mesheryServerUrl, configuration string) ([]NameID, error) {
+	populatePrefix := ""
+	if configuration == "pattern" {
+		populatePrefix = "populate=pattern_file&"
+	}
 	configType := configuration + "s"
-	nameIdMap := make(map[string]string)
-	req, err := NewRequest("GET", url, nil)
-	if err != nil {
-		return nameIdMap, err
+	var entries []NameID
+	seenIDs := map[string]bool{}
+
+	const pageSize = 10000
+	const maxPages = 50
+
+	var totalCount int64
+	var hasTotalCount bool
+	completed := false
+
+	for page := 0; page < maxPages; page++ {
+		var url string
+		if page == 0 {
+			url = fmt.Sprintf("%s/api/%s?%spagesize=%d", mesheryServerUrl, configuration, populatePrefix, pageSize)
+		} else {
+			url = fmt.Sprintf("%s/api/%s?%spagesize=%d&page=%d", mesheryServerUrl, configuration, populatePrefix, pageSize, page)
+		}
+
+		req, err := NewRequest("GET", url, nil)
+		if err != nil {
+			return entries, err
+		}
+
+		res, err := MakeRequest(req)
+		if err != nil {
+			return entries, err
+		}
+
+		body, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if err != nil {
+			return entries, ErrReadResponseBody(err)
+		}
+
+		var dat map[string]interface{}
+		if err = encoding.Unmarshal(body, &dat); err != nil {
+			return entries, ErrUnmarshal(errors.Wrap(err, "failed to unmarshal response body"))
+		}
+		if dat == nil {
+			if page == 0 {
+				return entries, ErrNotFound(errors.New("no data found"))
+			}
+			completed = true
+			break
+		}
+		if dat[configType] == nil {
+			if page == 0 {
+				return entries, ErrNotFound(errors.New("no results found"))
+			}
+			completed = true
+			break
+		}
+
+		configs, ok := dat[configType].([]interface{})
+		if !ok {
+			if page == 0 {
+				return entries, ErrNotFound(errors.New("no results found"))
+			}
+			return entries, ErrInvalidAPIResponse(errors.New("expected an array of results"))
+		}
+		if len(configs) == 0 {
+			completed = true
+			break
+		}
+
+		for _, config := range configs {
+			m, ok := config.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			name, ok := m["name"].(string)
+			if !ok || name == "" {
+				continue
+			}
+			id, ok := m["id"].(string)
+			if !ok || id == "" || seenIDs[id] {
+				continue
+			}
+			seenIDs[id] = true
+			entries = append(entries, NameID{Name: name, ID: id})
+		}
+
+		if count, ok := ParseTotalCount(dat); ok {
+			totalCount, hasTotalCount = count, true
+		}
+		if hasTotalCount && int64(len(entries)) >= totalCount {
+			completed = true
+			break
+		}
+		if !hasTotalCount && len(configs) < pageSize {
+			completed = true
+			break
+		}
 	}
 
-	res, err := MakeRequest(req)
-	if err != nil {
-		return nameIdMap, err
+	if !completed {
+		return entries, ErrIDLookupPageLimit(int64(len(entries)))
 	}
 
-	defer func() { _ = res.Body.Close() }()
-	body, err := io.ReadAll(res.Body)
-	if err != nil {
-		return nameIdMap, ErrReadResponseBody(err)
-	}
-	var dat map[string]interface{}
-	if err = encoding.Unmarshal(body, &dat); err != nil {
-		return nameIdMap, ErrUnmarshal(errors.Wrap(err, "failed to unmarshal response body"))
-	}
-	if dat == nil {
-		return nameIdMap, ErrNotFound(errors.New("no data found"))
-	}
-	if dat[configType] == nil {
-		return nameIdMap, ErrNotFound(errors.New("no results found"))
-	}
-	for _, config := range dat[configType].([]interface{}) {
-		nameIdMap[config.(map[string]interface{})["name"].(string)] = config.(map[string]interface{})["id"].(string)
-	}
-	return nameIdMap, nil
+	return entries, nil
 }
 
 // DeleteConfiguration deletes configuration from meshery server endpoint /api/{configurations}/{id}
@@ -920,32 +1000,42 @@ func ValidId(mesheryServerUrl, args string, configuration string) (string, bool,
 }
 
 // ValidName - Check if args is a valid name or a valid name prefix and returns the full name and ID.
-// An exact name match wins; a prefix shared by more than one name is rejected as ambiguous.
+// An exact name match wins; a name or prefix that resolves to more than one filter is rejected as ambiguous.
 func ValidName(mesheryServerUrl, args string, configuration string) (string, string, bool, error) {
-	nameIdMap, err := GetName(mesheryServerUrl, configuration)
+	entries, err := GetName(mesheryServerUrl, configuration)
 	if err != nil {
 		return "", "", false, err
 	}
 
-	var matches []string
-	for name := range nameIdMap {
-		if name == args {
-			return name, nameIdMap[name], true, nil
+	var exactMatches []NameID
+	var prefixMatches []NameID
+	for _, entry := range entries {
+		if entry.Name == args {
+			exactMatches = append(exactMatches, entry)
+			continue
 		}
-		if strings.HasPrefix(name, args) {
-			matches = append(matches, name)
+		if strings.HasPrefix(entry.Name, args) {
+			prefixMatches = append(prefixMatches, entry)
 		}
 	}
 
-	if len(matches) > 1 {
-		sort.Strings(matches)
-		return "", "", false, ErrAmbiguousName(args, matches)
+	matches := exactMatches
+	if len(matches) == 0 {
+		matches = prefixMatches
+	}
+	if len(matches) == 0 {
+		return "", "", false, nil
 	}
 	if len(matches) == 1 {
-		return matches[0], nameIdMap[matches[0]], true, nil
+		return matches[0].Name, matches[0].ID, true, nil
 	}
 
-	return "", "", false, nil
+	names := make([]string, 0, len(matches))
+	for _, match := range matches {
+		names = append(names, match.Name)
+	}
+	sort.Strings(names)
+	return "", "", false, ErrAmbiguousName(args, names)
 }
 
 // AskForInput asks the user for an input and checks if it is in the available values.
