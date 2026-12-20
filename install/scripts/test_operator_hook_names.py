@@ -41,6 +41,23 @@ class OperatorHookNamesTest(unittest.TestCase):
         for hook in a:
             self.assertNotEqual(a[hook], b[hook])
 
+    def test_separators_at_overflow_cutoff(self):
+        hooks_by_cutoff = {
+            37: ("webhook-teardown",),
+            43: ("crd-update", "cr-cleanup"),
+        }
+        dns_label = r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?"
+        dns_subdomain = rf"\A{dns_label}(?:\.{dns_label})*\Z"
+        for cutoff, hooks in hooks_by_cutoff.items():
+            for ending in (".", "--"):
+                prefix = "a" * (cutoff - len(ending))
+                fullname = prefix + ending + "production-long"
+                names = job_names(fullname)
+                for hook in hooks:
+                    with self.subTest(cutoff=cutoff, ending=ending, hook=hook):
+                        self.assertRegex(names[hook], dns_subdomain)
+                        self.assertRegex(names[hook], rf"\A{prefix}-[a-z0-9]")
+
 
 if __name__ == "__main__":
     unittest.main()

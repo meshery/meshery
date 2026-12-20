@@ -83,6 +83,7 @@ fullnames that differ only beyond the truncation point. */}}
 {{- $name -}}
 {{- else -}}
 {{- $prefixLength := int (sub 53 (len .hook)) -}}
-{{- printf "%s-%s-%s" (trunc $prefixLength .fullname | trimSuffix "-") (sha256sum .fullname | trunc 8) .hook -}}
+{{- $prefix := regexReplaceAll "[.-]+$" (trunc $prefixLength .fullname) "" -}}
+{{- printf "%s-%s-%s" $prefix (sha256sum .fullname | trunc 8) .hook -}}
 {{- end -}}
 {{- end -}}
