@@ -156,7 +156,6 @@ func mergeCredentialSecretsForType(credentialType string, existing, incoming map
 	}
 	merged := cloneSecretMap(resolvedExisting)
 	migratedLegacyString := false
-	emptyStoredLegacyWrapper := false
 	migrationAuthKey, isGrafana := legacyAuthMigrationKey(credentialType)
 	if isGrafana && existing != nil && isLegacyWrapper(existing) {
 		if legacyToken, ok := existing["secret"].(string); ok {
@@ -164,8 +163,6 @@ func mergeCredentialSecretsForType(credentialType string, existing, incoming map
 			if legacyToken != "" {
 				merged[migrationAuthKey] = legacyToken
 				migratedLegacyString = true
-			} else {
-				emptyStoredLegacyWrapper = true
 			}
 		}
 	}
@@ -181,12 +178,6 @@ func mergeCredentialSecretsForType(credentialType string, existing, incoming map
 			if rotated {
 				if isGrafana {
 					delete(merged, "secret")
-				}
-				return merged, migratedLegacyString
-			}
-			if emptyStoredLegacyWrapper {
-				if secretStr != "" {
-					merged[migrationAuthKey] = secretStr
 				}
 				return merged, migratedLegacyString
 			}
