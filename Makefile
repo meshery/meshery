@@ -334,9 +334,9 @@ verify-dco:
 			if printf '%s\n' "$$rbody" | grep -qxF "I, $$a, hereby add my Signed-off-by to this commit: $$c" && printf '%s\n' "$$rsig" | grep -qxF -e "$$a"; then ok=1; break; fi; \
 		done; \
 		if [ "$$ok" -eq 1 ]; then continue; fi; \
-		bad="$$bad$$(git log -1 --format='%h %s' $$c)\n"; \
+		bad="$$bad$$(git log -1 --format='%n%h %s' $$c)"; \
 	done; \
-	if [ -n "$$bad" ]; then echo "commits without a valid Signed-off-by:"; printf '%b' "$$bad"; exit 1; fi
+	if [ -n "$$bad" ]; then printf 'commits without a valid Signed-off-by:%s\n' "$$bad"; exit 1; fi
 
 verify-lint:
 	@echo "verify: golangci-lint (server, server/tools, mesheryctl)"
