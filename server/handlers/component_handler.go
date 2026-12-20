@@ -1511,6 +1511,14 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		hasRelationships = true
 	}
 
+	// id and name are two ways to select the same model; combining them
+	// filters on both and would also leave the ambiguity message without a
+	// coherent name context. The CLI enforces the same contract, so reject it
+	// here for direct API callers too.
+	if modelId != "" && name != "" {
+		writeJSONError(rw, "only one of model id or model name may be specified", http.StatusBadRequest)
+		return
+	}
 	if modelId == "" && name == "" {
 		writeJSONError(rw, "either model id or model name is required", http.StatusBadRequest)
 		return
