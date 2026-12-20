@@ -652,7 +652,11 @@ func (hc *HealthChecker) runComponentsHealthChecks() error {
 	if hc.Options.PrintLogs {
 		utils.Log.Info("\nMeshery Components \n--------------")
 	}
-	return hc.runAdapterHealthChecks("")
+	// Adapters are optional components: Meshery is healthy without any, so
+	// their status is reported without failing the system check. The explicit
+	// --adapters and --adapter flags keep the strict checks below.
+	hc.runAdapterStatusChecks()
+	return nil
 }
 
 // brokerPodNames are the cleaned pod names the Meshery Broker runs under.
@@ -851,12 +855,9 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 	return nil
 }
 
-// runAdapterHealthChecks executes health-checks for Adapters
-// If no adapter is specified all the adapters are checked
-func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
-	baseURL := hc.mctlCfg.GetBaseMesheryURL()
-	client := &http.Client{Timeout: 10 * time.Second}
-	var adapters []*models.Adapter
+// fetchConfiguredAdapters returns the adapters registered with the Meshery
+// server for the current session.
+func (hc *HealthChecker) fetchConfiguredAdapters() ([]*models.Adapter, error) {
 	// Bound session discovery so a server that accepts the connection but never
 	// answers /api/system/sync fails the diagnostic instead of hanging it. The
 	// deadline is scoped to this request; it does not change GetSessionData for
@@ -865,9 +866,63 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 	defer cancelSession()
 	prefs, err := utils.GetSessionDataWithContext(sessionCtx, hc.mctlCfg)
 	if err != nil {
+		return nil, err
+	}
+	return prefs.MeshAdapters, nil
+}
+
+// runAdapterStatusChecks reports the status of the adapters that are deployed.
+// Meshery runs without adapters, so an unavailable adapter list or an
+// unreachable adapter is only a warning: it is never counted as a failure of
+// the surrounding system check.
+func (hc *HealthChecker) runAdapterStatusChecks() {
+	adapters, err := hc.fetchConfiguredAdapters()
+	if err != nil {
+		utils.Log.Warnf("!! unable to check adapters: %s", err)
+		return
+	}
+	if len(adapters) == 0 {
+		utils.Log.Info("- No components configured in current context")
+		return
+	}
+
+	url := hc.mctlCfg.GetBaseMesheryURL()
+	client := &http.Client{Timeout: 10 * time.Second}
+	for _, adapter := range adapters {
+		name := adapter.Location
+		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", url, name), nil)
+		if err != nil {
+			utils.Log.Warnf("!! unable to check Meshery Adapter for %s ", name)
+			continue
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			utils.Log.Warnf("!! failed to connect to Meshery Adapter for %s ", name)
+			continue
+		}
+
+		statusCode := resp.StatusCode
+		_ = resp.Body.Close()
+
+		if statusCode != http.StatusOK {
+			utils.Log.Warnf("!! Meshery Adapter for %s is running but not reachable", name)
+			continue
+		}
+		utils.Log.Infof("✓ %s adapter is running and reachable", name)
+	}
+}
+
+// runAdapterHealthChecks executes health-checks for Adapters
+// If no adapter is specified all the adapters are checked
+func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
+	url := hc.mctlCfg.GetBaseMesheryURL()
+	client := &http.Client{Timeout: 10 * time.Second}
+	var adapters []*models.Adapter
+	meshAdapters, err := hc.fetchConfiguredAdapters()
+	if err != nil {
 		return err
 	}
-	for _, adapter := range prefs.MeshAdapters {
+	for _, adapter := range meshAdapters {
 		if adapterName != "" {
 			name := strings.Split(adapter.Location, ":")[0]
 			if adapterName == name || adapterName == adapter.Location {
