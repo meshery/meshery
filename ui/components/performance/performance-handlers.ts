@@ -1,8 +1,10 @@
 import { URLValidator } from '../../utils/URLValidator';
+import { isValidJSON } from '../../utils/validators';
 
 /**
- * Setters bag for `createPerformanceFormChangeHandler`. Each field maps 1:1
- * to a `setX` call from the parent component's `useState` hooks.
+ * State and setter bag for `createPerformanceFormChangeHandler`. The current
+ * values provide cross-field validation context; the setters map to the
+ * parent component's `useState` hooks.
  */
 export interface PerformanceFormSetters {
   setProfileName: (v: string) => void;
@@ -20,7 +22,17 @@ export interface PerformanceFormSetters {
   setJsonError: (v: boolean) => void;
   setDisableTest: (v: boolean) => void;
   setUrlError: (v: boolean) => void;
+  url: string;
+  getUrl?: () => string;
+  additionalOptions: string;
 }
+
+export const shouldDisablePerformanceTest = (url: string, additionalOptions: unknown) => {
+  if (url && !URLValidator(url)) {
+    return true;
+  }
+  return additionalOptions ? !isValidJSON(additionalOptions) : !URLValidator(url);
+};
 
 /**
  * createPerformanceFormChangeHandler builds the `handleChange(name)(event)`
@@ -29,8 +41,8 @@ export interface PerformanceFormSetters {
  * for `url` validation, `caCertificate` file upload, and `additional_options`
  * JSON parsing.
  *
- * Extracted in Phase 5.a so the entry point stays under the 600-line size
- * budget. No behaviour changes — only the setters are now received as a bag.
+ * Extracted so the entry point stays under the 600-line size budget and the
+ * form's validation transitions can be tested independently.
  */
 export const createPerformanceFormChangeHandler = (setters: PerformanceFormSetters) => {
   const {
@@ -49,9 +61,18 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
     setJsonError,
     setDisableTest,
     setUrlError,
+    url,
+    getUrl,
+    additionalOptions,
   } = setters;
+  let currentUrl = url;
+  const getCurrentUrl = () => (getUrl ? getUrl() : currentUrl);
 
   return (name: string) => (event: any) => {
+    if (!event || !event.target) {
+      return;
+    }
+
     const { value } = event.target;
     if (name === 'caCertificate') {
       if (!event.target.files?.length) return;
@@ -61,44 +82,51 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
       reader.addEventListener('load', (evt: any) => {
         setCaCertificate({
           name: file.name,
-          file: evt.target.result,
+          file: evt?.target?.result,
         });
       });
       reader.readAsText(file);
     }
 
-    if (name === 'url' && value !== '') {
-      let urlPattern = value;
-
-      let val = URLValidator(urlPattern);
-      if (!val) {
-        setDisableTest(true);
-        setUrlError(true);
+    if (name === 'url') {
+      currentUrl = value;
+      if (value !== '') {
+        if (!URLValidator(value)) {
+          setUrlError(true);
+        } else {
+          setUrlError(false);
+        }
+        setDisableTest(shouldDisablePerformanceTest(value, additionalOptions));
       } else {
-        setDisableTest(false);
         setUrlError(false);
+        setDisableTest(shouldDisablePerformanceTest(value, additionalOptions));
       }
-    } else setUrlError(false);
+    }
 
     if (name === 'additional_options') {
       // Check if the target event is an input element (typing) or a file input (upload)
-      const isFileUpload = event.target.getAttribute('type') === 'file';
+      const isFileUpload =
+        typeof event.target.getAttribute === 'function'
+          ? event.target.getAttribute('type') === 'file'
+          : event.target.type === 'file';
 
       if (isFileUpload) {
         // Handle file upload
-        const file = event.target.files[0];
+        const file = event.target.files?.[0];
         if (file) {
           const reader = new FileReader();
-          reader.onload = (event: any) => {
+          reader.onload = (uploadEvent: any) => {
             try {
-              const fileContent = event.target.result;
-              // Validate JSON
-              JSON.parse(fileContent);
+              const fileContent = uploadEvent?.target?.result ?? '';
+              // Validate JSON (empty file means no options, matching typed input)
+              if (fileContent !== '') JSON.parse(fileContent);
               setAdditionalOptions(fileContent);
               setJsonError(false);
+              setDisableTest(shouldDisablePerformanceTest(getCurrentUrl(), fileContent));
             } catch {
-              setAdditionalOptions(event.target.result);
+              setAdditionalOptions(uploadEvent?.target?.result ?? '');
               setJsonError(true);
+              setDisableTest(true);
             }
           };
           reader.readAsText(file);
@@ -110,9 +138,11 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
           if (value !== '') JSON.parse(value);
           setAdditionalOptions(value);
           setJsonError(false);
+          setDisableTest(shouldDisablePerformanceTest(getCurrentUrl(), value));
         } catch {
           setAdditionalOptions(value);
           setJsonError(true);
+          setDisableTest(true);
         }
       }
     }

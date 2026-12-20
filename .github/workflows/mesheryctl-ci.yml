@@ -18,21 +18,23 @@ permissions:
 jobs:
   mesheryctl_docs:
     if: "always() && github.event_name != 'pull_request' && github.repository == 'meshery/meshery' "
+    # Serialize this workflow's own runs per ref. A shared group would let a queued
+    # feature-dispatch run replace a pending master publication, because GitHub
+    # replaces pending jobs even with cancel-in-progress: false. Scoping by ref
+    # keeps master runs serialized without that. Unrelated pushes to master can
+    # still land mid-run, which the push retry below handles.
+    concurrency:
+      group: mesheryctl-docs-update-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     steps:
-      - name: Skip if needed
-        run: |
-          echo "this is it ${{ needs.SkipIfNeeded.outputs.skipdocupdate }} "
-          if [ "${{github.event_name }}" == "push" ];then
-            echo "version=edge" >> $GITHUB_ENV
-          fi
-          if [ "${{github.event_name }}" == "release" ];then
-            echo "version=${GITHUB_REF/refs\/tags\//}" >> $GITHUB_ENV
-          fi
       - uses: actions/checkout@v6
         with:
           repository: meshery/meshery
           token: ${{ secrets.GH_ACCESS_TOKEN }}
+      # Pull before deleting/regenerating docs so a concurrent master push does not fail on a dirty working tree.
+      - name: Pull changes from remote
+        run: git pull --rebase origin master
       - name: Setup go
         uses: actions/setup-go@v6
         with:
@@ -46,10 +48,8 @@ jobs:
           cd mesheryctl
           make docs
 
-      - name: Pull changes from remote
-        run: git pull origin master
-
       - name: Commit ✅
+        id: commit
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
           file_pattern: docs
@@ -58,3 +58,24 @@ jobs:
           commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
           commit_options: "--signoff"
           commit_message: "[Docs] Update Meshery Docs CLI Reference"
+          # The regeneration can take long enough for master to move. The action does not
+          # rebase before pushing, so a non-fast-forward push would drop the docs commit;
+          # commit here and push with a retry that rebases first instead.
+          skip_push: true
+      - name: Push generated docs
+        # Only a run whose ref is master may publish to master. A workflow_dispatch
+        # from a feature branch still regenerates docs for validation, but must not
+        # push that branch's commits to master.
+        if: steps.commit.outputs.changes_detected == 'true' && github.ref == 'refs/heads/master'
+        run: |
+          for attempt in 1 2 3; do
+            if git push origin HEAD:master; then
+              exit 0
+            fi
+            echo "::warning::push rejected; rebasing on origin/master (attempt ${attempt}/3)"
+            # Replaying the docs commit needs a committer identity; the auto-commit
+            # action only sets one for its own commit command.
+            git -c user.name="l5io" -c user.email="ci@meshery.io" pull --rebase origin master
+          done
+          echo "::error::could not push the regenerated docs after 3 attempts"
+          exit 1

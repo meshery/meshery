@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { CustomTooltip, NoSsr } from '@sistent/sistent';
 import {
   alpha,
@@ -9,9 +9,6 @@ import {
   CircularProgress,
   Box,
   useTheme,
-  Checkbox,
-  Collapse,
-  IconButton,
 } from '@sistent/sistent';
 import Filter from './filter';
 import BellIcon from '../../../assets/icons/BellIcon';
@@ -25,6 +22,8 @@ import {
   getStatusStyle,
 } from './constants';
 import Notification from './notification';
+import { BulkActions, RetryAlert } from './BulkActions';
+import { fetchAfterPendingRead, useDeleteAllNotifications } from './deleteAllNotifications';
 import {
   Container,
   DarkBackdrop,
@@ -43,29 +42,22 @@ import {
   loadEvents,
   loadNextPage,
   retryCurrentPage,
-  selectAreAllEventsChecked,
-  selectCheckedEvents,
   selectEvents,
   selectLoadError,
   selectSeverity,
   toggleNotificationCenter,
-  updateCheckAllEvents,
 } from '../../../store/slices/events';
 import {
-  useDeleteEventsMutation,
   useGetEventsSummaryQuery,
   useLazyGetEventsQuery,
-  useUpdateEventsMutation,
 } from '../../../rtk-query/notificationCenter';
 import DoneIcon from '../../../assets/icons/DoneIcon';
 import { hasClass } from '../../../utils/Elements';
-import ReadIcon from '../../../assets/icons/ReadIcon';
-import UnreadIcon from '../../../assets/icons/UnreadIcon';
 import { useNotification } from '../../../utils/hooks/useNotification';
 import { useActorRef } from '@xstate/react';
 import { operationsCenterActor } from 'machines/operationsCenter';
-import { useDispatch, useSelector } from 'react-redux';
-import { DeleteIcon, ErrorBoundary } from '@sistent/sistent';
+import { useDispatch, useSelector, useStore } from 'react-redux';
+import { ErrorBoundary } from '@sistent/sistent';
 import CustomErrorFallback from '../../shared/ErrorBoundary/ErrorBoundary';
 
 export const NotificationCenterContext = React.createContext({
@@ -259,113 +251,6 @@ const Loading = () => {
   );
 };
 
-const BulkActions = () => {
-  const checkedEvents = useSelector(selectCheckedEvents);
-  const noEventsPresent = useSelector((state) => selectEvents(state).length === 0);
-  const [deleteEvents, { isLoading: isDeleting }] = useDeleteEventsMutation();
-  const [updateEvents, { isLoading: isUpdatingStatus }] = useUpdateEventsMutation();
-
-  // stores which update is currently going on , usefull to know which action is going
-  // if multiple updates can be triggered from same mutator , only single bulk action is allowed at a time
-  const [curentOngoingUpdate, setCurrentOngoingUpdate] = useState(null);
-  const isActionInProgress = isDeleting || isUpdatingStatus;
-
-  const dispatch = useDispatch();
-  const areAllEventsChecked = useSelector(selectAreAllEventsChecked);
-  const handleCheckboxChange = (_e, v) => {
-    dispatch(updateCheckAllEvents(v));
-  };
-  const resetSelection = () => {
-    dispatch(updateCheckAllEvents(false));
-  };
-
-  const handleDelete = () => {
-    deleteEvents({
-      ids: checkedEvents.map((e) => e.id),
-    }).then(resetSelection);
-  };
-
-  const handleChangeStatus = (status) => {
-    setCurrentOngoingUpdate(status);
-    updateEvents({
-      ids: checkedEvents.map((e) => e.id),
-      updatedFields: {
-        status,
-      },
-    }).then(resetSelection);
-  };
-
-  const BulkActionButton = ({ isLoading, isDisabled, tooltip, Icon, onClick }) => {
-    const disabled = isDisabled || isActionInProgress;
-    if (isLoading) {
-      return (
-        <div style={iconMedium}>
-          <CircularProgress size={iconMedium.height} />
-        </div>
-      );
-    }
-    return (
-      <CustomTooltip title={tooltip} placement="top">
-        <div>
-          <IconButton onClick={onClick} disabled={disabled}>
-            <Icon
-              {...iconMedium}
-              style={{
-                opacity: disabled ? 0.5 : 1,
-              }}
-              fill="currentColor"
-            />
-          </IconButton>
-        </div>
-      </CustomTooltip>
-    );
-  };
-
-  if (noEventsPresent) {
-    return null;
-  }
-
-  return (
-    <Box
-      sx={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: '0.15rem',
-      }}
-    >
-      <Box sx={{ display: 'flex', alignItems: 'center' }}>
-        <Checkbox checked={areAllEventsChecked} color="primary" onChange={handleCheckboxChange} />
-        <Typography variant="body2">
-          {areAllEventsChecked ? `Selected ${checkedEvents.length} notifications` : 'Select All'}
-        </Typography>
-      </Box>
-      <Collapse in={checkedEvents.length > 0}>
-        <Box sx={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-          <BulkActionButton
-            tooltip="Delete selected notifications"
-            Icon={DeleteIcon}
-            isLoading={isDeleting}
-            onClick={handleDelete}
-          />
-          <BulkActionButton
-            tooltip="Mark selected notifications as read"
-            Icon={ReadIcon}
-            isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.READ}
-            onClick={() => handleChangeStatus(STATUS.READ)}
-          />
-          <BulkActionButton
-            tooltip="Mark selected notifications as unread"
-            Icon={UnreadIcon}
-            isLoading={isUpdatingStatus && curentOngoingUpdate == STATUS.UNREAD}
-            onClick={() => handleChangeStatus(STATUS.UNREAD)}
-          />
-        </Box>
-      </Collapse>
-    </Box>
-  );
-};
-
 const EventsView = ({ handleLoadNextPage, handleRetry, isFetching, hasMore, loadError }) => {
   const events = useSelector(selectEvents);
   // const page = useSelector((state) => state.events.current_view.page);
@@ -412,21 +297,7 @@ const EventsView = ({ handleLoadNextPage, handleRetry, isFetching, hasMore, load
       <div ref={lastEventRef}></div>
       {isFetching && hasMore && <Loading />}
       {loadError && !isFetching && (
-        <Box
-          role="alert"
-          sx={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '0.5rem',
-            padding: '1rem',
-          }}
-        >
-          <Typography variant="body2">Couldn&apos;t load more notifications.</Typography>
-          <Button variant="outlined" size="small" onClick={handleRetry}>
-            Retry
-          </Button>
-        </Box>
+        <RetryAlert message="Couldn't load more notifications." onRetry={handleRetry} />
       )}
     </>
   );
@@ -440,12 +311,18 @@ const NotificationCenterDrawer = () => {
     setDrawerAnchor: setAnchorEl,
   } = useContext(NotificationCenterContext);
   const isNotificationCenterOpen = useSelector((state) => state.events.isNotificationCenterOpen);
-  const [fetchEvents, { isFetching }] = useLazyGetEventsQuery();
+  const store = useStore();
+  const [triggerFetchEvents, { isFetching }] = useLazyGetEventsQuery();
+  const fetchEvents = useMemo(
+    () => fetchAfterPendingRead(store, triggerFetchEvents),
+    [store, triggerFetchEvents],
+  );
   const hasMore = useSelector((state) => state.events.current_view.has_more);
   const loadError = useSelector(selectLoadError);
   const initialViewToLoad = useSelector((state) => state.events.view_to_fetch_on_open);
 
   const [isLoadingFilters, setIsLoadingFilters] = useState(false); // whether we are loading filters and basically should show loading spinner as we are loading the whole page
+  const requestedFilters = useRef(initialViewToLoad?.filters || {});
 
   useEffect(() => {
     dispatch(
@@ -471,14 +348,16 @@ const NotificationCenterDrawer = () => {
   // const { showFullNotificationCenter } = props;
   const open = Boolean(anchorEl) || isNotificationCenterOpen;
   const handleFilter = async (filters) => {
+    requestedFilters.current = filters;
     setIsLoadingFilters(true);
     await dispatch(loadEvents(fetchEvents, 0, filters));
     setIsLoadingFilters(false);
   };
+  const deleteAllRun = useDeleteAllNotifications(() => handleFilter(requestedFilters.current));
   const drawerRef = useRef();
   const clickwayHandler = (e) => {
     // checks if event has occured/bubbled up from clicking inside notificationcenter or on the bell icon
-    if (drawerRef.current.contains(e.target) || toggleButtonRef.current.contains(e.target)) {
+    if (drawerRef.current?.contains(e.target) || toggleButtonRef?.current?.contains(e.target)) {
       return;
     }
     // check for element with toggle class
@@ -511,7 +390,7 @@ const NotificationCenterDrawer = () => {
                 <Divider light />
                 <Container>
                   <Filter handleFilter={handleFilter}></Filter>
-                  <BulkActions />
+                  <BulkActions deleteAllRun={deleteAllRun} />
 
                   {isLoadingFilters ? (
                     <Loading />

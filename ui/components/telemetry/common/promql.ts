@@ -2,27 +2,14 @@ import type { TimeWindow } from './types';
 
 export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/**
- * resolveExpr substitutes Grafana global time macros and (optionally) dashboard
- * template variables into a PromQL expression so it can be executed directly.
- * Any remaining (unknown) `$var` token falls back to `.*` for a best-effort
- * render. With an empty varValues map it performs macro expansion only — which
- * is the common case for hand-written Prometheus panel queries.
- */
-export function resolveExpr(
-  expr: string,
-  varValues: Record<string, string>,
-  window: TimeWindow,
-): string {
-  if (!expr) return expr;
+const timeMacroReference = /\$\{(__\w+)\}|\$(__\w+)/g;
+
+function timeMacros(window: TimeWindow): Record<string, string> {
   const step = Math.max(1, window.step);
   const rangeSec = Math.max(1, window.end - window.start);
   const rateInterval = Math.max(step * 4, step + 15);
 
-  let out = expr;
-
-  // Global time macros (must run before generic variable substitution).
-  const macros: Record<string, string> = {
+  return {
     $__rate_interval_ms: String(rateInterval * 1000),
     $__rate_interval: `${rateInterval}s`,
     $__interval_ms: String(step * 1000),
@@ -31,40 +18,327 @@ export function resolveExpr(
     $__range_s: String(rangeSec),
     $__range: `${rangeSec}s`,
   };
+}
+
+function stringValue(literal: string, offsets?: number[]): string {
+  const raw = literal.slice(1, -1);
+  if (literal[0] === '`' || !raw.includes('\\')) return raw;
+
+  const control: Record<string, string> = {
+    a: '\x07',
+    b: '\b',
+    f: '\f',
+    n: '\n',
+    r: '\r',
+    t: '\t',
+    v: '\v',
+  };
+  const chars =
+    /((?:\\(?:x[89a-fA-F][\da-fA-F]|[23][0-7]{2}))+)|\\(x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[0-7]{3}|.)|./gsu;
+  let value = '';
+  for (const match of raw.matchAll(chars)) {
+    const [source, byteEscapes, escape] = match;
+    let char = source;
+    if (byteEscapes) {
+      const bytes = byteEscapes
+        .slice(1)
+        .split('\\')
+        .map((byte) => (byte.startsWith('x') ? parseInt(byte.slice(1), 16) : parseInt(byte, 8)));
+      char = new TextDecoder('utf-8', { ignoreBOM: true }).decode(Uint8Array.from(bytes));
+    } else if (escape?.length === 1) {
+      char = control[escape] ?? escape;
+    } else if (escape) {
+      const octal = /^[0-7]/.test(escape);
+      const code = parseInt(octal ? escape : escape.slice(1), octal ? 8 : 16);
+      char = code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD';
+    }
+    value += char;
+    if (offsets) {
+      for (let i = value.length - char.length + 1; i <= value.length; i++) {
+        offsets[i] = match.index + source.length;
+      }
+    }
+  }
+  return value;
+}
+
+function captureNames(literal: string): Set<string> {
+  const pattern = stringValue(literal);
+  const names = new Set<string>();
+  const syntax = /\\Q.*?(?:\\E|$)|\\.|\[:\^?[a-z]+:\]|\[|\]|\(\?P?<(\w+)>/gsu;
+  let inClass = false;
+  let match: RegExpExecArray | null;
+  while ((match = syntax.exec(pattern))) {
+    if (match[0] === '[' && !inClass) {
+      inClass = true;
+      if (pattern[syntax.lastIndex] === '^') syntax.lastIndex++;
+      if (pattern[syntax.lastIndex] === ']') syntax.lastIndex++;
+    } else if (match[0] === ']') {
+      inClass = false;
+    } else if (!inClass && match[1]) {
+      names.add(match[1]);
+    }
+  }
+  return names;
+}
+
+function expandReplacement(
+  literal: string,
+  expand: (source: string) => string,
+  captures: Set<string>,
+) {
+  const offsets: number[] = [];
+  const value = stringValue(literal, offsets);
+  const referencesAndText = /\$\$|\$\{([\p{L}\p{Nd}_]+)\}|\$([\p{L}\p{Nd}_]+)|[^$]+|\$/gu;
+  const sourceOffset = (index: number) => 1 + (offsets[index] ?? index);
+  const parts = Array.from(value.matchAll(referencesAndText), (part) => {
+    const start = sourceOffset(part.index);
+    const source = literal.slice(start, sourceOffset(part.index + part[0].length));
+    const name = part[1] ?? part[2];
+    const text = name && !captures.has(name) ? expand(source) : source;
+    const nameOffset = part[2] ? sourceOffset(part.index + 1) - start : 0;
+    const expanded = text !== source;
+    const decoded = expanded ? stringValue(literal[0] + text + literal[0]) : part[0];
+    return { text, nameOffset, decoded, expanded };
+  });
+  if (!parts.some((part) => part.expanded)) return literal;
+  const expandedValue = parts.map((part) => part.decoded).join('');
+  let offset = 0;
+  const body = parts.map(({ text, nameOffset, decoded, expanded }, i) => {
+    referencesAndText.lastIndex = offset;
+    offset += decoded.length;
+    // A literal dollar before a brace must stay literal if expansion forms a capture name.
+    if (decoded === '$' && referencesAndText.exec(expandedValue)?.[1]) return text + '$';
+    if (nameOffset && !expanded && parts[i + 1]?.expanded) {
+      return `${text.slice(0, nameOffset)}{${text.slice(nameOffset)}}`;
+    }
+    return text;
+  });
+  return literal[0] + body.join('') + literal.slice(sourceOffset(value.length));
+}
+
+/** Expand time macros while preserving capture references for Prometheus to resolve. */
+export function expandTimeMacros(expr: string, window: TimeWindow): string {
+  if (!/\$\{?__/.test(expr)) return expr;
+  const macros = timeMacros(window);
+  const expand = (token: string) =>
+    token.replace(timeMacroReference, (ref, braced, bare, offset) => {
+      let start = offset;
+      while (token[start - 1] === '\\') start--;
+      if (token[0] !== '`' && (offset - start) % 2 === 1) return ref;
+      const name = braced ?? bare;
+      return macros[`$${name}`] ?? ref;
+    });
+
+  const tokens: string[] = [];
+  const tokenPattern =
+    /#[^\r\n]*|"(?:\\[^\n]|[^"\\\n])*"|'(?:\\[^\n]|[^'\\\n])*'|`[^`]*`|\$\{__\w+\}|\$__\w+|[\w:]+|\s+|\S/g;
+  const calls: { depth: number; arg: number; replacement?: number }[] = [];
+  let depth = 0;
+  let previous = '';
+  for (const match of expr.matchAll(tokenPattern)) {
+    const token = match[0];
+    const isString = /^["'`]/.test(token);
+    if (isString && token.length === 1) {
+      // No closing quote. Leave the rest for Prometheus to diagnose.
+      tokens.push(expr.slice(match.index));
+      break;
+    }
+    const i = tokens.length;
+    tokens.push(token);
+    if (token.startsWith('#') || !token.trim()) continue;
+    const call = calls.at(-1);
+    if (token === '(' || token === '[' || token === '{') {
+      depth++;
+      if (token === '(' && previous === 'label_replace') calls.push({ depth, arg: 1 });
+    } else if (token === ')' || token === ']' || token === '}') {
+      if (call?.depth === depth) calls.pop();
+      depth--;
+    } else if (token === ',' && call?.depth === depth) {
+      call.arg++;
+    } else if (call?.arg === 3 && isString) {
+      call.replacement = i;
+    } else {
+      tokens[i] = expand(token);
+      if (call?.arg === 5 && call.replacement !== undefined && isString) {
+        const replacement = tokens[call.replacement]!;
+        tokens[call.replacement] = expandReplacement(replacement, expand, captureNames(tokens[i]));
+      }
+    }
+    previous = token;
+  }
+  return tokens.join('');
+}
+
+export type RenderCustomAll = (
+  quote: string,
+  withWindow: (source: string) => string,
+) => { value: string; regex: string; pattern: boolean };
+export type VariableValues = Record<string, string | RenderCustomAll>;
+
+export function interpolate<T>(
+  source: string,
+  references: RegExp,
+  replacement: (match: RegExpExecArray) => (string | T)[],
+): (string | T)[] {
+  const parts: (string | T)[] = [];
+  let offset = 0;
+  for (const match of source.matchAll(references)) {
+    if (match.index > offset) parts.push(source.slice(offset, match.index));
+    parts.push(...replacement(match));
+    offset = match.index + match[0].length;
+  }
+  if (offset < source.length) parts.push(source.slice(offset));
+  return parts;
+}
+
+export function variableReferences(names: readonly string[], nested = false): RegExp {
+  const known =
+    [...names]
+      .sort((a, b) => b.length - a.length)
+      .map(escapeRegExp)
+      .join('|') || '(?!)';
+  const bracedFormat = nested ? 'regex' : '[^}]+';
+  const bracketFormat = nested ? 'regex' : '[^\\]]+';
+  return new RegExp(
+    `\\$\\{(${known})(?::(${bracedFormat}))?\\}|\\[\\[(${known})(?::(${bracketFormat}))?\\]\\]|\\$(${known})\\b`,
+    'g',
+  );
+}
+
+function quoteRegexPattern(regex: string, quote: string): string {
+  const pattern = regex.replace(
+    /["'`\p{Cc}]/gu,
+    (ch) => `\\x${ch.charCodeAt(0).toString(16).padStart(2, '0')}`,
+  );
+  return quote === '"' || quote === "'" ? pattern.replaceAll('\\', '\\\\') : pattern;
+}
+
+export function quotedRegexValue(value: string, quote: string): string {
+  return quoteRegexPattern(escapeRegExp(value), quote);
+}
+
+/** Resolve time macros and template variables in a Grafana dashboard query. */
+export function resolveExpr(expr: string, varValues: VariableValues, window: TimeWindow): string {
+  if (!expr.includes('$') && !expr.includes('[[')) return expr;
+  const known = variableReferences(Object.keys(varValues));
+  const unknown = /\$\{(?!__)[A-Za-z_]\w*(?::[^}]+)?\}|\$(?!__)[A-Za-z_]\w*/g;
+  const references = new RegExp(known.source + '|' + unknown.source, 'g');
+  if (expr.search(references) === -1 && expr.search(timeMacroReference) === -1) return expr;
+  const macros = timeMacros(window);
+  let out = expr;
   for (const [macro, value] of Object.entries(macros)) {
     out = out
-      .split(`${macro}`)
+      .split(macro)
       .join(value)
       .split(`\${${macro.slice(1)}}`)
       .join(value);
   }
-
-  // A variable that resolves to a regex — the match-all `.*` (unset / "All") or a
-  // multi-value alternation `a|b` — is only meaningful inside a regex matcher.
-  // Dashboards frequently use an exact matcher (e.g. `cluster="$cluster"`), which
-  // would become `cluster=".*"` and match the literal string `.*` (returning no
-  // data). Upgrade `=`/`!=` to `=~`/`!~` for matchers referencing such variables
-  // before substituting, so the query returns data as Grafana would.
+  const ordinary: { ref: RegExp; value: string; pattern: boolean }[] = [];
+  const custom = new Map<string, RenderCustomAll>();
   for (const [name, value] of Object.entries(varValues)) {
-    if (value !== '.*' && !value.includes('|')) continue; // concrete single value: leave `=` as-is
-    const n = escapeRegExp(name);
-    const ref = `(?:\\$\\{${n}(?::[^}]+)?\\}|\\[\\[${n}(?::[^\\]]+)?\\]\\]|\\$${n}\\b)`;
-    const exactMatcher = new RegExp(`([a-zA-Z_]\\w*)\\s*(!?=)(?!~)\\s*("[^"]*${ref}[^"]*")`, 'g');
-    out = out.replace(
-      exactMatcher,
-      (_m, label, op, quoted) => `${label}${op === '=' ? '=~' : '!~'}${quoted}`,
+    if (typeof value === 'string') {
+      const pattern = value === '.*' || value.includes('|');
+      ordinary.push({ ref: variableReferences([name]), value, pattern });
+    } else {
+      custom.set(name, value);
+    }
+  }
+  const customRefs = variableReferences([...custom.keys()]);
+  const remaining = new RegExp(customRefs.source + '|' + unknown.source, 'g');
+  const withWindow = (source: string) =>
+    source.replace(
+      timeMacroReference,
+      (ref, braced, bare) => macros['$' + (braced ?? bare)] ?? ref,
     );
+
+  function customParts(source: string, quote: string) {
+    return interpolate(source, remaining, (match) => {
+      const render = custom.get(match[1] ?? match[3] ?? match[5]!);
+      return [render ? render(quote, withWindow) : { value: '.*', regex: '.*', pattern: true }];
+    });
   }
 
-  // Known template variables: ${name}, $name, [[name]] / [[name:format]].
-  for (const [name, value] of Object.entries(varValues)) {
-    const n = escapeRegExp(name);
-    const re = new RegExp(`\\$\\{${n}(?::[^}]+)?\\}|\\[\\[${n}(?::[^\\]]+)?\\]\\]|\\$${n}\\b`, 'g');
-    out = out.replace(re, value);
-  }
+  const textOf = (part: string | { value: string }) =>
+    typeof part === 'string' ? part : part.value;
+  const regexOf = (part: string | { regex: string }) =>
+    typeof part === 'string' ? part : part.regex;
+  const braceCustomRefs = (source: string) =>
+    source.replace(
+      customRefs,
+      (_, braced, _format, bracketed, _bracketFormat, bare) =>
+        '${' + (braced ?? bracketed ?? bare) + '}',
+    );
+  const substituteOrdinary = (source: string) => {
+    let text = braceCustomRefs(source);
+    for (const { ref, value } of ordinary) text = text.replace(ref, () => braceCustomRefs(value));
+    return text;
+  };
 
-  // Any leftover non-macro variable -> match-all, so the query still runs.
-  out = out.replace(/\$\{(?!__)[A-Za-z_]\w*(?::[^}]+)?\}|\$(?!__)[A-Za-z_]\w*/g, '.*');
+  const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/.source;
+  const label = '(?:' + stringLiteral + '|(?:[a-zA-Z_0-9]|' + known.source + ')+)';
+  const gap = '\\s*(?:#[^\\r\\n]*[\\r\\n]\\s*)*';
+  // Always consume the whole label, even when no exact matcher follows it.
+  const matcher = `(?<name>${label})(?:(?<before>${gap})(?<op>!?=)(?<after>${gap})(?<quoted>${stringLiteral}))?`;
+  const fragments = new RegExp([matcher, '#[^\\r\\n]*', unknown.source].join('|'), 'g');
+  return interpolate(out, fragments, (match) => {
+    const { name = '', before, op, after, quoted = '' } = match.groups!;
+    const source = match[0];
+    if (!op) {
+      if (source.startsWith('#') || source.search(references) === -1) return [source];
+      const quote = /^["'\x60]/.test(source) ? source[0]! : '';
+      const expand = (text: string) =>
+        customParts(substituteOrdinary(text), quote).map(textOf).join('');
+      return [quote ? expand(source) : source.replace(references, expand)];
+    }
+    const ordinaryName = substituteOrdinary(name);
+    const resolvedName = customParts(ordinaryName, name[0]!).map(textOf).join('');
+    const quote = quoted[0]!;
+    const body = quoted.slice(1, -1);
+    const prefix = resolvedName + before;
+    const regexOp = op === '=' ? '=~' : '!~';
+    const ordinaryBody = substituteOrdinary(body);
+    if (ordinaryName.search(customRefs) === -1 && ordinaryBody.search(customRefs) === -1) {
+      const bareLabel = /[a-zA-Z_]\d*$/.test(name) && !before?.trim() && !after?.trim();
+      const operand = bareLabel ? /^"([^"]*)"/.exec(quoted)?.[1] : undefined;
+      const upgrade =
+        operand !== undefined &&
+        ordinary.some(({ pattern, ref }) => pattern && operand.search(ref) !== -1);
+      const value = ordinaryBody.replace(unknown, '.*');
+      return [prefix + (upgrade ? regexOp : op) + after + quote + value + quote];
+    }
 
-  return out;
+    let saved: (string | { value: string })[] = [body];
+    for (const { ref, value, pattern } of ordinary) {
+      saved = saved.flatMap((part) =>
+        typeof part === 'string'
+          ? interpolate(part, ref, () => [pattern ? { value } : value])
+          : [{ value: part.value.replace(ref, () => value) }],
+      );
+    }
+    const parts = saved.flatMap((part) => {
+      if (typeof part === 'string') return customParts(part, quote);
+      const nested = customParts(part.value, '"');
+      const value = nested.map(textOf).join('');
+      const pattern = nested.map(regexOf).join('');
+      const regex =
+        quote === '"' ? pattern : quoteRegexPattern(stringValue('"' + pattern + '"'), quote);
+      return [{ value, regex, pattern: true }];
+    });
+    const upgrade = parts.some((part) => typeof part !== 'string' && part.pattern);
+    if (!upgrade) return [prefix + op + after + quote + parts.map(textOf).join('') + quote];
+
+    let fixed = '';
+    let result = '';
+    const literal = () => quotedRegexValue(stringValue(quote + fixed + quote), quote);
+    for (const part of parts) {
+      if (typeof part === 'string' || !part.pattern) {
+        fixed += textOf(part);
+      } else {
+        result += literal() + (parts.length === 1 ? part.regex : '(' + part.regex + ')');
+        fixed = '';
+      }
+    }
+    return [prefix + regexOp + after + quote + result + literal() + quote];
+  }).join('');
 }

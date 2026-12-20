@@ -1,6 +1,7 @@
 package system
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,8 +11,10 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
 
@@ -53,6 +56,21 @@ func TestContextViewCmd(t *testing.T) {
 			Name:             "view with specified context as argument",
 			Args:             []string{"context", "view", "local2"},
 			ExpectedResponse: "viewWithContextExpected.golden",
+		},
+		{
+			Name:             "view with specified context as argument and --all=false",
+			Args:             []string{"context", "view", "local2", "--all=false"},
+			ExpectedResponse: "viewWithContextExpected.golden",
+		},
+		{
+			Name:             "view with context flag and --all=false",
+			Args:             []string{"context", "view", "--context", "local2", "--all=false"},
+			ExpectedResponse: "viewWithContextExpected.golden",
+		},
+		{
+			Name:             "view with --all=false and no context",
+			Args:             []string{"context", "view", "--all=false"},
+			ExpectedResponse: "view.golden",
 		},
 		{
 			Name:             "view with all flag set",
@@ -590,4 +608,270 @@ func TestContextSwitchCmd(t *testing.T) {
 func resetVariables() {
 	//reset context before tests
 	tempCntxt = ""
+}
+
+func resetDeleteContextState() {
+	contextDeleteFlags = cmdContextDeleteFlags{}
+	if f := deleteContextCmd.Flags().Lookup("set"); f != nil {
+		_ = f.Value.Set("")
+		f.Changed = false
+	}
+}
+
+func stubContextWriteError(t *testing.T, writeErr error) {
+	t.Helper()
+	if writeErr == nil {
+		return
+	}
+	origWriteConfig := writeContextConfig
+	writeContextConfig = func() error {
+		return writeErr
+	}
+	t.Cleanup(func() {
+		writeContextConfig = origWriteConfig
+	})
+}
+
+func TestContextSwitchCmd_ConfigWriteBehavior(t *testing.T) {
+	tests := []struct {
+		name               string
+		writeErr           error
+		wantErr            bool
+		wantCurrentContext string
+	}{
+		{
+			name:               "successful config write logs switch message and persists config",
+			wantErr:            false,
+			wantCurrentContext: "gke",
+		},
+		{
+			name:               "failed config write returns error without switch success message",
+			writeErr:           errors.New("permission denied"),
+			wantErr:            true,
+			wantCurrentContext: "local",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetVariables()
+			configuration = nil
+			setupContextTestEnv(t)
+			t.Cleanup(BreakupFunc)
+
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			defer buf.Reset()
+
+			configPath := viper.ConfigFileUsed()
+			beforeBytes, err := os.ReadFile(configPath)
+			require.NoError(t, err)
+
+			stubContextWriteError(t, tt.writeErr)
+
+			SystemCmd.SetOut(buf)
+			SystemCmd.SetErr(buf)
+			SystemCmd.SetArgs([]string{"context", "switch", "gke"})
+			err = SystemCmd.Execute()
+
+			output := buf.String()
+			afterBytes, readErr := os.ReadFile(configPath)
+			require.NoError(t, readErr)
+
+			var persisted struct {
+				CurrentContext string `yaml:"current-context"`
+			}
+			require.NoError(t, yaml.Unmarshal(afterBytes, &persisted))
+			assert.Equal(t, tt.wantCurrentContext, persisted.CurrentContext)
+
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Equal(t, config.ErrWriteMeshConfigCode, meshkiterrors.GetCode(err))
+				assert.Contains(t, err.Error(), tt.writeErr.Error())
+				assert.NotContains(t, output, "switched to context")
+				assert.Equal(t, beforeBytes, afterBytes)
+
+				require.NotNil(t, configuration)
+				assert.Equal(t, tt.wantCurrentContext, configuration.CurrentContext)
+				assert.Equal(t, tt.wantCurrentContext, viper.GetString("current-context"))
+
+				reloadedCfg, reloadErr := config.GetMesheryCtl(viper.GetViper())
+				require.NoError(t, reloadErr)
+				assert.Equal(t, tt.wantCurrentContext, reloadedCfg.CurrentContext)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Contains(t, output, "switched to context 'gke'")
+		})
+	}
+}
+
+func TestContextDeleteCmd_ConfigWriteBehavior(t *testing.T) {
+	tests := []struct {
+		name               string
+		args               []string
+		targetContext      string
+		silent             bool
+		writeErr           error
+		wantErr            bool
+		wantCurrentContext string
+		wantContexts       []string
+		wantMissing        []string
+		wantLogs           []string
+		forbidLogs         []string
+	}{
+		{
+			name:               "successful config write for non-current context logs delete message and removes context",
+			args:               []string{"context", "delete", "gke"},
+			targetContext:      "gke",
+			wantErr:            false,
+			wantCurrentContext: "local",
+			wantContexts:       []string{"local"},
+			wantMissing:        []string{"gke"},
+			wantLogs:           []string{"deleted context gke"},
+		},
+		{
+			name:               "successful config write for current context logs switch and delete messages",
+			args:               []string{"context", "delete", "local", "--set", "gke"},
+			targetContext:      "local",
+			silent:             true,
+			wantErr:            false,
+			wantCurrentContext: "gke",
+			wantContexts:       []string{"gke"},
+			wantMissing:        []string{"local"},
+			wantLogs:           []string{`The current context is now "gke"`, "deleted context local"},
+		},
+		{
+			name:               "failed config write for non-current context returns error without delete success message",
+			args:               []string{"context", "delete", "gke"},
+			targetContext:      "gke",
+			writeErr:           errors.New("permission denied"),
+			wantErr:            true,
+			wantCurrentContext: "local",
+			wantContexts:       []string{"local", "gke"},
+			forbidLogs:         []string{"deleted context"},
+		},
+		{
+			name:               "failed config write for current context returns error without switch or delete success messages",
+			args:               []string{"context", "delete", "local", "--set", "gke"},
+			targetContext:      "local",
+			silent:             true,
+			writeErr:           errors.New("permission denied"),
+			wantErr:            true,
+			wantCurrentContext: "local",
+			wantContexts:       []string{"local", "gke"},
+			forbidLogs:         []string{"The current context is now", "deleted context"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetVariables()
+			resetDeleteContextState()
+			configuration = nil
+			setupContextTestEnv(t)
+			t.Cleanup(func() {
+				resetDeleteContextState()
+				BreakupFunc()
+			})
+
+			origSilent := utils.SilentFlag
+			utils.SilentFlag = tt.silent
+			t.Cleanup(func() {
+				utils.SilentFlag = origSilent
+			})
+
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			defer buf.Reset()
+
+			configPath := viper.ConfigFileUsed()
+			beforeBytes, err := os.ReadFile(configPath)
+			require.NoError(t, err)
+
+			beforeCfg, err := config.GetMesheryCtl(viper.GetViper())
+			require.NoError(t, err)
+
+			stubContextWriteError(t, tt.writeErr)
+
+			SystemCmd.SetOut(buf)
+			SystemCmd.SetErr(buf)
+			SystemCmd.SetArgs(tt.args)
+			err = SystemCmd.Execute()
+
+			output := buf.String()
+			afterBytes, readErr := os.ReadFile(configPath)
+			require.NoError(t, readErr)
+
+			var persisted struct {
+				Contexts       map[string]interface{} `yaml:"contexts"`
+				CurrentContext string                 `yaml:"current-context"`
+			}
+			require.NoError(t, yaml.Unmarshal(afterBytes, &persisted))
+			assert.Equal(t, tt.wantCurrentContext, persisted.CurrentContext)
+			for _, ctx := range tt.wantContexts {
+				assert.Contains(t, persisted.Contexts, ctx)
+			}
+			for _, ctx := range tt.wantMissing {
+				assert.NotContains(t, persisted.Contexts, ctx)
+			}
+
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Equal(t, config.ErrWriteMeshConfigCode, meshkiterrors.GetCode(err))
+				assert.Contains(t, err.Error(), tt.writeErr.Error())
+				for _, msg := range tt.forbidLogs {
+					assert.NotContains(t, output, msg)
+				}
+				assert.Equal(t, beforeBytes, afterBytes)
+
+				require.NotNil(t, configuration)
+				restoredCtx, exists := configuration.Contexts[tt.targetContext]
+				assert.True(t, exists)
+				assert.Equal(t, beforeCfg.Contexts[tt.targetContext], restoredCtx)
+				assert.Equal(t, beforeCfg.Contexts, configuration.Contexts)
+				assert.Equal(t, tt.wantCurrentContext, configuration.CurrentContext)
+				assert.Equal(t, tt.wantCurrentContext, viper.GetString("current-context"))
+
+				reloadedCfg, reloadErr := config.GetMesheryCtl(viper.GetViper())
+				require.NoError(t, reloadErr)
+				assert.Equal(t, beforeCfg.Contexts, reloadedCfg.Contexts)
+				assert.Equal(t, tt.wantCurrentContext, reloadedCfg.CurrentContext)
+				return
+			}
+
+			require.NoError(t, err)
+			for _, msg := range tt.wantLogs {
+				assert.Contains(t, output, msg)
+			}
+		})
+	}
+}
+
+func TestContextSwitchCmdArgs(t *testing.T) {
+	expectedError := utils.ErrInvalidArgument(fmt.Errorf("only one argument must be provided\nUsage: mesheryctl system context switch [context-name]\nRun 'mesheryctl system context switch --help' to see detailed help message"))
+
+	tests := []struct {
+		name        string
+		args        []string
+		expectError bool
+	}{
+		{name: "given no context name when system context switch then throw error with usage", args: []string{}, expectError: true},
+		{name: "given multiple context names when system context switch then throw error with usage", args: []string{"local1", "local2"}, expectError: true},
+		{name: "given an empty context name when system context switch then throw error with usage", args: []string{""}, expectError: true},
+		{name: "given a whitespace context name when system context switch then throw error with usage", args: []string{"   "}, expectError: true},
+		{name: "given one context name when system context switch then no error", args: []string{"local1"}, expectError: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := switchContextCmd.Args(switchContextCmd, tt.args)
+			if tt.expectError {
+				assert.Error(t, err)
+				assert.Equal(t, expectedError.Error(), err.Error())
+				assert.Contains(t, err.Error(), contextSwitchUsageMsg)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
 }

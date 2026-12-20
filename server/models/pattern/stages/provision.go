@@ -1,6 +1,7 @@
 package stages
 
 import (
+	"context"
 	stderrors "errors"
 	"fmt"
 
@@ -17,6 +18,7 @@ import (
 )
 
 type CompConfigPair struct {
+	Context   context.Context
 	Component component.ComponentDefinition
 	Hosts     []connection.Connection
 }
@@ -36,24 +38,9 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 			return
 		}
 
-		annotations := processAnnotations(data.Pattern)
-
-		// Create provision plan
-		plan, err := planner.CreatePlan(*data.Pattern, annotations, prov.IsDelete())
+		plan, err := executionPlan(data, prov.IsDelete())
 		if err != nil {
 			act.Terminate(err)
-			return
-		}
-
-		// Check feasibility of the generated plan
-		feasible, err := plan.IsFeasible()
-		if err != nil {
-			act.Terminate(err)
-			return
-		}
-
-		if !feasible {
-			act.Terminate(planner.ErrCyclicDependency(data.Pattern.Name, prov.IsDelete()))
 			return
 		}
 
@@ -67,7 +54,11 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 		}
 
 		// Execute the plan
-		err = plan.Execute(func(name string, component component.ComponentDefinition) (ok bool) {
+		ctx := data.Ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		err = plan.Execute(ctx, func(ctx context.Context, name string, component component.ComponentDefinition) (ok bool) {
 			defer func() {
 				if r := recover(); r != nil {
 					log.Errorf("panic during component provisioning for %s (%s): %v", component.DisplayName, name, r)
@@ -79,7 +70,17 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 				}
 			}()
 
-			ccp := CompConfigPair{}
+			if err := ctx.Err(); err != nil {
+				data.Lock.Lock()
+				data.Other[fmt.Sprintf("%s%s", name, ProvisionSuffixKey)] = dispatchFailureMessage(component, err, data.Pattern.Name, prov.IsDelete())
+				errs = append(errs, err)
+				data.Lock.Unlock()
+				return false
+			}
+
+			ccp := CompConfigPair{
+				Context: ctx,
+			}
 
 			// meshkit's orchestration.EnrichComponentWithMesheryMetadata operates
 			// on *v1beta3/component.ComponentDefinition; bridge to that type,
@@ -144,6 +145,16 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 			data.Lock.Unlock()
 		}, log)
 		if err != nil {
+			if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
+				data.Lock.Lock()
+				for _, comp := range data.Pattern.Components {
+					key := fmt.Sprintf("%s%s", comp.ID.String(), ProvisionSuffixKey)
+					if _, exists := data.Other[key]; !exists {
+						data.Other[key] = dispatchFailureMessage(*comp, err, data.Pattern.Name, prov.IsDelete())
+					}
+				}
+				data.Lock.Unlock()
+			}
 			act.Terminate(err)
 			return
 		}
@@ -271,6 +282,30 @@ func modelName(comp component.ComponentDefinition) string {
 	return comp.Model.Name
 }
 
+// Dry run and provision both check dependencies before contacting the cluster.
+func executionPlan(data *Data, isDelete bool) (*planner.Plan, error) {
+	annotations := processAnnotations(data.Pattern)
+	// An undeploy leaves ignored components in place, so a dependency on
+	// one has nothing to wait for.
+	if isDelete {
+		annotations = append(annotations, ignoredComponents(data.declared)...)
+	}
+
+	plan, err := planner.CreatePlan(*data.Pattern, annotations, isDelete)
+	if err != nil {
+		return nil, err
+	}
+
+	feasible, err := plan.IsFeasible()
+	if err != nil {
+		return nil, err
+	}
+	if !feasible {
+		return nil, planner.ErrCyclicDependency(data.Pattern.Name, isDelete)
+	}
+	return plan, nil
+}
+
 // processAnnotations sets the non-semantic components of a design aside so that
 // they are never deployed, and returns them.
 func processAnnotations(pattern *pattern.PatternFile) []*component.ComponentDefinition {
@@ -289,6 +324,17 @@ func processAnnotations(pattern *pattern.PatternFile) []*component.ComponentDefi
 	pattern.Components = components
 
 	return annotations
+}
+
+func ignoredComponents(declared []*component.ComponentDefinition) []*component.ComponentDefinition {
+	ignored := []*component.ComponentDefinition{}
+	for _, c := range declared {
+		if c != nil && c.Status != nil && *c.Status == component.Ignored {
+			ignored = append(ignored, c)
+		}
+	}
+
+	return ignored
 }
 
 func generateHosts(cd component.ComponentDefinition, reg *meshmodel.RegistryManager) []connection.Connection {
