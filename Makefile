@@ -305,13 +305,28 @@ verify: verify-fmt verify-dco verify-lint verify-orderby verify-test
 
 verify-fmt:
 	@echo "verify: gofmt (changed files)"
-	@files=$$(git diff --name-only --diff-filter=ACMR $(VERIFY_BASE)...HEAD -- '*.go' | xargs -r gofmt -l); \
+	@set -e; \
+	git rev-parse --verify --quiet '$(VERIFY_BASE)^{commit}' >/dev/null || { echo "unknown VERIFY_BASE: $(VERIFY_BASE)"; exit 1; }; \
+	list=$$(mktemp); trap 'rm -f "$$list"' EXIT; \
+	git diff -z --name-only --diff-filter=ACMR $(VERIFY_BASE)...HEAD -- '*.go' > "$$list"; \
+	files=""; \
+	if [ -s "$$list" ]; then files=$$(xargs -0 gofmt -l < "$$list"); fi; \
 	if [ -n "$$files" ]; then echo "needs gofmt:"; echo "$$files"; exit 1; fi
 
 verify-dco:
 	@echo "verify: DCO (commits ahead of $(VERIFY_BASE))"
-	@bad=$$(git log --no-merges --format='%h %s' --invert-grep --grep='^Signed-off-by: ' $(VERIFY_BASE)..HEAD); \
-	if [ -n "$$bad" ]; then echo "commits missing Signed-off-by:"; echo "$$bad"; exit 1; fi
+	@set -e; \
+	git rev-parse --verify --quiet '$(VERIFY_BASE)^{commit}' >/dev/null || { echo "unknown VERIFY_BASE: $(VERIFY_BASE)"; exit 1; }; \
+	bad=""; \
+	for c in $$(git rev-list --no-merges $(VERIFY_BASE)..HEAD); do \
+		signers=$$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' $$c); \
+		a=$$(git log -1 --format='%an <%ae>' $$c); m=$$(git log -1 --format='%cn <%ce>' $$c); \
+		if printf '%s\n' "$$signers" | grep -qxF -e "$$a" -e "$$m"; then continue; fi; \
+		fixed=$$(git log -F --grep="$$c" --format=%H $(VERIFY_BASE)..HEAD | grep -vc "^$$c$$" || true); \
+		if [ "$$fixed" -gt 0 ]; then continue; fi; \
+		bad="$$bad$$(git log -1 --format='%h %s' $$c)\n"; \
+	done; \
+	if [ -n "$$bad" ]; then echo "commits without a valid Signed-off-by:"; printf '%b' "$$bad"; exit 1; fi
 
 verify-lint:
 	@echo "verify: golangci-lint (server, server/tools, mesheryctl)"
