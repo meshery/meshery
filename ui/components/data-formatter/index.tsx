@@ -180,21 +180,21 @@ export const FormatId = ({ id }) => {
   );
 };
 
-export const createColumnUiSchema = (input: any = {}) => {
-  const { metadata, numCols } = input ?? {};
-  if (!metadata || typeof metadata !== 'object' || !numCols || typeof numCols !== 'object') {
-    return {};
+const columnSpan = (count: unknown) => {
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 12) {
+    return null;
   }
-  return Object.keys(metadata).reduce((schema, key) => {
-    schema[key] = Object.keys(numCols).reduce((colSpan, colKey) => {
-      const cols = numCols[colKey];
-      return {
-        ...colSpan,
-        [colKey]:
-          typeof cols === 'number' && Number.isFinite(cols) && cols > 0
-            ? Math.floor(12 / cols)
-            : 12,
-      };
+  return Math.floor(12 / count);
+};
+
+export const createColumnUiSchema = (options: any = {}) => {
+  const { metadata, numCols } = options ?? {};
+  const metadataKeys = metadata && typeof metadata === 'object' ? Object.keys(metadata) : [];
+  const columnKeys = numCols && typeof numCols === 'object' ? Object.keys(numCols) : [];
+  return metadataKeys.reduce((schema, key) => {
+    schema[key] = columnKeys.reduce((colSpan, columnKey) => {
+      const span = columnSpan(numCols[columnKey]);
+      return span === null ? colSpan : { ...colSpan, [columnKey]: span };
     }, {});
     return schema;
   }, {});

@@ -329,7 +329,15 @@ describe('createColumnUiSchema', () => {
     expect(schema.a).toEqual({});
   });
 
-  it('returns empty schema safely for nullish metadata or numCols', () => {
+  it('skips invalid numCols values', () => {
+    const schema = createColumnUiSchema({
+      metadata: { a: {} },
+      numCols: { zero: 0, negative: -2, fractional: 2.5, text: 'x', tooBig: 13, valid: 3, one: 1 },
+    });
+    expect(schema.a).toEqual({ valid: 4, one: 12 });
+  });
+
+  it('returns an empty schema safely for nullish metadata or numCols', () => {
     expect(createColumnUiSchema(undefined as any)).toEqual({});
     expect(createColumnUiSchema(null as any)).toEqual({});
     expect(createColumnUiSchema()).toEqual({});
@@ -337,12 +345,12 @@ describe('createColumnUiSchema', () => {
     expect(createColumnUiSchema({ metadata: { a: {} }, numCols: null } as any)).toEqual({});
   });
 
-  it('falls back to full-width span (12) for zero, negative, NaN, or non-numeric numCols values', () => {
+  it('skips zero, negative, NaN, and non-finite numCols values', () => {
     const schema = createColumnUiSchema({
       metadata: { a: {} },
       numCols: { zero: 0, neg: -2, nan: Number.NaN, str: '2', inf: Number.POSITIVE_INFINITY },
     });
-    expect(schema.a).toEqual({ zero: 12, neg: 12, nan: 12, str: 12, inf: 12 });
+    expect(schema.a).toEqual({});
   });
 });
 
