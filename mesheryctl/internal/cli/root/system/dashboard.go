@@ -271,7 +271,7 @@ var tcpCheck = meshkitutils.TcpCheck
 // and no external endpoint is available.
 func resolveMesheryEndpoint(endpoint *meshkitutils.Endpoint, restConfigHost string) (string, error) {
 	if endpoint == nil {
-		return "", fmt.Errorf("meshery endpoint is nil")
+		return "", ErrMesheryEndpointUnreachable("Meshery endpoint is nil")
 	}
 
 	if endpoint.Internal != nil && endpoint.Internal.Address != "" && endpoint.Internal.Port != 0 {
@@ -301,13 +301,10 @@ func resolveMesheryEndpoint(endpoint *meshkitutils.Endpoint, restConfigHost stri
 		}
 	}
 
-	internalAddr := ""
-	var internalPort int32
-	if endpoint.Internal != nil {
-		internalAddr = endpoint.Internal.Address
-		internalPort = endpoint.Internal.Port
+	if endpoint.Internal != nil && endpoint.Internal.Address != "" && endpoint.Internal.Port != 0 {
+		return "", ErrMesheryEndpointUnreachable(fmt.Sprintf("Internal endpoint %s:%d is unreachable and no external endpoint is available", endpoint.Internal.Address, endpoint.Internal.Port))
 	}
-	return "", fmt.Errorf("internal endpoint %s:%d is unreachable and no external endpoint is available; run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding", internalAddr, internalPort)
+	return "", ErrMesheryEndpointUnreachable("No internal or external endpoint is available")
 }
 
 // navigateToBrowser opens a URL in the default browser. Tests replace it.
