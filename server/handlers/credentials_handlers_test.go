@@ -750,11 +750,9 @@ func TestGetUserCredentials_RejectsNonNumericPaging(t *testing.T) {
 			if body.Code != ErrInvalidPagingParamCode {
 				t.Fatalf("error code = %q, want %q (body=%q)", body.Code, ErrInvalidPagingParamCode, rec.Body.String())
 			}
-			if raw := rec.Body.String(); !strings.Contains(raw, tc.wantParam) {
-				t.Fatalf("error body does not name %q: %q", tc.wantParam, raw)
-			}
-			if raw := rec.Body.String(); !strings.Contains(raw, tc.wantValue) {
-				t.Fatalf("error body does not include the rejected value %q: %q", tc.wantValue, raw)
+			wantLong := fmt.Sprintf("query parameter %q must be an integer, got %q", tc.wantParam, tc.wantValue)
+			if len(body.LongDescription) != 1 || body.LongDescription[0] != wantLong {
+				t.Fatalf("longDescription = %q, want [%q] (body=%q)", body.LongDescription, wantLong, rec.Body.String())
 			}
 		})
 	}
