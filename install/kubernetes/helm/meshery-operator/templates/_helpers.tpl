@@ -82,6 +82,7 @@ fullnames that differ only beyond the truncation point. */}}
 {{- if le (len $name) 63 -}}
 {{- $name -}}
 {{- else -}}
+{{- /* Of the 63 characters, 8 go to the hash and 2 to hyphens. The prefix and hook share the remaining 53. */ -}}
 {{- $prefixLength := int (sub 53 (len .hook)) -}}
 {{- $prefix := regexReplaceAll "[.-]+$" (trunc $prefixLength .fullname) "" -}}
 {{- printf "%s-%s-%s" $prefix (sha256sum .fullname | trunc 8) .hook -}}

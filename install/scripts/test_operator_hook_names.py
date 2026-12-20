@@ -55,6 +55,7 @@ class OperatorHookNamesTest(unittest.TestCase):
                 names = job_names(fullname)
                 for hook in hooks:
                     with self.subTest(cutoff=cutoff, ending=ending, hook=hook):
+                        self.assertLessEqual(len(names[hook]), 63)
                         self.assertRegex(names[hook], dns_subdomain)
                         self.assertRegex(names[hook], rf"\A{prefix}-[a-z0-9]")
 
