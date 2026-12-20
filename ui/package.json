@@ -11,7 +11,7 @@
     "format": "npx prettier --write \"**/*.{ts,tsx,js,jsx,md,json}\"",
     "build": "npm run clean && cross-env next build",
     "build-fast": "cross-env NODE_OPTIONS='--max-old-space-size=12288' next build",
-    "start": "NODE_ENV=production node ui_dev_server.js",
+    "start": "cross-env NODE_ENV=production node ui_dev_server.js",
     "export": "node scripts/export-shim.js",
     "export-playground": "npm run clean && cross-env PLAYGROUND=true next build && rm -rf playground && mv out playground",
     "test:e2e": "ALLURE_LABEL_project=Meshery ALLURE_LABEL_type=e2e PLAYWRIGHT_JSON_OUTPUT_NAME=results.json npx playwright test  --reporter json",
