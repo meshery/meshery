@@ -112,7 +112,7 @@ func TestSelectFilterByName(t *testing.T) {
 
 func TestFetchFilterSearchPages(t *testing.T) {
 	calls := 0
-	got, err := fetchFilterSearch("auth & token", func(raw string) (*models.MesheryFilterPage, error) {
+	got, err := fetchFilterPages("auth & token", func(raw string) (*models.MesheryFilterPage, error) {
 		u, parseErr := url.Parse(raw)
 		if parseErr != nil {
 			t.Fatal(parseErr)
@@ -147,7 +147,7 @@ func TestFetchFilterSearchDeduplicatesAndGuardsProgress(t *testing.T) {
 
 	t.Run("rejects overlapping page that adds no new filter IDs", func(t *testing.T) {
 		calls := 0
-		_, err := fetchFilterSearch("dup", func(string) (*models.MesheryFilterPage, error) {
+		_, err := fetchFilterPages("dup", func(string) (*models.MesheryFilterPage, error) {
 			calls++
 			if calls == 1 {
 				return &models.MesheryFilterPage{
@@ -173,7 +173,7 @@ func TestFetchFilterSearchDeduplicatesAndGuardsProgress(t *testing.T) {
 
 	t.Run("deduplicates repeated IDs while preserving distinct same-name filters", func(t *testing.T) {
 		calls := 0
-		got, err := fetchFilterSearch("dup", func(string) (*models.MesheryFilterPage, error) {
+		got, err := fetchFilterPages("dup", func(string) (*models.MesheryFilterPage, error) {
 			calls++
 			if calls == 1 {
 				return &models.MesheryFilterPage{
