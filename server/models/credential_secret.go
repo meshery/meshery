@@ -182,7 +182,14 @@ func mergeCredentialSecretsForType(credentialType string, existing, incoming map
 	legacySecretReplaced := false
 	if authKey, ok := legacyAuthMigrationKey(credentialType); ok {
 		_, hasExplicitCanonical := resolvedIncoming[authKey]
-		if _, hasExistingCanonical := merged[authKey]; hasExistingCanonical && !hasExplicitCanonical {
+		_, hasExistingCanonical := merged[authKey]
+		emptyStoredLegacyWrapper := false
+		if existing != nil && isLegacyWrapper(existing) {
+			if legacyToken, ok := existing["secret"].(string); ok && legacyToken == "" {
+				emptyStoredLegacyWrapper = true
+			}
+		}
+		if (hasExistingCanonical || emptyStoredLegacyWrapper) && !hasExplicitCanonical {
 			if secretStr, ok := resolvedIncoming["secret"].(string); ok {
 				merged[authKey] = secretStr
 				legacySecretReplaced = true
