@@ -21,8 +21,6 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
-	"github.com/meshery/meshkit/utils"
-	"github.com/meshery/meshsync/pkg/model"
 	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/viper"
 )
@@ -184,6 +182,107 @@ func (h *Handler) notFoundProbeThrottleOrDefault() *notFoundProbeThrottle {
 		return h.notFoundProbeThrottle
 	}
 	return defaultNotFoundProbeThrottle
+}
+
+// k8sDiscoveryCooldown bounds how often request-path middleware resets and
+// probes a connected Kubernetes context in the background.
+const k8sDiscoveryCooldown = time.Minute
+
+type k8sDiscoveryEntry struct {
+	lastProbed time.Time
+	inFlight   bool
+}
+
+// k8sDiscoveryThrottle debounces background Discovery probes for connected
+// Kubernetes contexts on HTTP request paths (issue #25989). It tracks both
+// an in-flight flag and a per-connection cooldown timestamp under a single mutex
+// so concurrent or rapid sequential requests do not reset active state machines
+// or spawn Discovery goroutine storms.
+type k8sDiscoveryThrottle struct {
+	mu       sync.Mutex
+	now      func() time.Time
+	interval time.Duration
+	entries  map[string]k8sDiscoveryEntry
+}
+
+func newK8sDiscoveryThrottle(now func() time.Time, interval time.Duration) *k8sDiscoveryThrottle {
+	if now == nil {
+		now = time.Now
+	}
+	return &k8sDiscoveryThrottle{
+		now:      now,
+		interval: interval,
+		entries:  make(map[string]k8sDiscoveryEntry),
+	}
+}
+
+func discoveryThrottleKey(connectionUUID core.Uuid, k8sContext *models.K8sContext) string {
+	if connectionUUID != uuid.Nil {
+		return connectionUUID.String()
+	}
+	if k8sContext != nil && k8sContext.ID != "" {
+		return k8sContext.ID
+	}
+	return ""
+}
+
+// tryStart atomically checks whether key is idle and outside its cooldown
+// window, marking it in-flight when allowed.
+func (t *k8sDiscoveryThrottle) tryStart(key string) bool {
+	if t == nil || key == "" {
+		return true
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	for k, e := range t.entries {
+		if !e.inFlight && now.Sub(e.lastProbed) >= t.interval {
+			delete(t.entries, k)
+		}
+	}
+	if e, ok := t.entries[key]; ok && (e.inFlight || now.Sub(e.lastProbed) < t.interval) {
+		return false
+	}
+	t.entries[key] = k8sDiscoveryEntry{
+		lastProbed: now,
+		inFlight:   true,
+	}
+	return true
+}
+
+// finish clears the in-flight flag for key and refreshes its cooldown timestamp
+// upon Discovery completion.
+func (t *k8sDiscoveryThrottle) finish(key string) {
+	if t == nil || key == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, ok := t.entries[key]; ok {
+		t.entries[key] = k8sDiscoveryEntry{
+			lastProbed: t.now(),
+			inFlight:   false,
+		}
+	}
+}
+
+// abort clears an in-flight reservation when Discovery cannot be launched.
+func (t *k8sDiscoveryThrottle) abort(key string) {
+	if t == nil || key == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.entries, key)
+}
+
+var defaultK8sDiscoveryThrottle = newK8sDiscoveryThrottle(time.Now, k8sDiscoveryCooldown)
+
+func (h *Handler) k8sDiscoveryThrottleOrDefault() *k8sDiscoveryThrottle {
+	if h != nil && h.k8sDiscoveryThrottle != nil {
+		return h.k8sDiscoveryThrottle
+	}
+	return defaultK8sDiscoveryThrottle
 }
 
 // legacyProviderAliasWarnOnce ensures the "None"->"Local" deprecation warning
@@ -527,7 +626,6 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 		return nil, err
 	}
 	userUUID := user.ID
-	smInstanceTracker := h.ConnectionToStateMachineInstanceTracker
 	connectedK8sContexts, err := provider.LoadAllK8sContext(token)
 
 	k8sContextPassedByUser := []models.K8sContext{}
@@ -568,60 +666,11 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 	ctx = context.WithValue(ctx, models.KubeClustersKey, k8sContextPassedByUser)
 	ctx = context.WithValue(ctx, models.AllKubeClusterKey, connectedK8sContexts)
 
-	var operatorTracker *models.OperatorTracker
-	var k8scontextChannel *models.K8scontextChan
-	var eventBroadcaster *models.Broadcast
-	if h.config != nil {
-		operatorTracker = h.config.OperatorTracker
-		k8scontextChannel = h.config.K8scontextChannel
-		eventBroadcaster = h.config.EventBroadcaster
-	}
-
 	for _, k8sContext := range k8sContextsFromKubeConfig {
 		if k8sContext == nil {
 			continue
 		}
-		machineCtx := &kubernetes.MachineCtx{
-			K8sContext:         *k8sContext,
-			MesheryCtrlsHelper: h.MesheryCtrlsHelper,
-			K8sCompRegHelper:   h.K8sCompRegHelper,
-			OperatorTracker:    operatorTracker,
-			K8scontextChannel:  k8scontextChannel,
-			EventBroadcaster:   eventBroadcaster,
-			RegistryManager:    h.registryManager,
-		}
-		connectionUUID := uuid.FromStringOrNil(k8sContext.ConnectionID)
-
-		inst, err := mhelpers.InitializeMachineWithContext(
-			machineCtx,
-			ctx,
-			connectionUUID,
-			userUUID,
-			smInstanceTracker,
-			h.log,
-			provider,
-			machines.DefaultState,
-			"kubernetes",
-			kubernetes.AssignInitialCtx,
-		)
-		if err != nil && h.log != nil {
-			h.log.Error(err)
-		}
-
-		// Skip a machine that failed to initialize rather than nil-dereferencing
-		// on ResetState/SendEvent. The connection stays stuck until the tracker
-		// entry is removed; see mhelpers.HasMachineContext for why.
-		if !mhelpers.HasMachineContext(inst) {
-			continue
-		}
-		inst.ResetState()
-		go func(inst *machines.StateMachine) {
-			// Discovery outlives the request but must not wait indefinitely on Kubernetes.
-			discoveryCtx, cancel := backgroundDiscoveryContext(ctx)
-			defer cancel()
-			event, err := inst.SendEvent(discoveryCtx, machines.Discovery, nil)
-			h.reportBackgroundDiscovery(provider, token, userUUID, event, err)
-		}(inst)
+		h.discoverK8sContext(ctx, provider, token, userUUID, k8sContext, nil, false)
 	}
 	return ctx, nil
 }
@@ -798,13 +847,10 @@ func (h *Handler) K8sFSMMiddleware(next func(http.ResponseWriter, *http.Request,
 	}
 }
 
-type dataHandlerToClusterID struct {
-	mdh       models.MeshsyncDataHandler
-	clusterID string
-}
-
-// K8sFSMMiddleware re-runs background discovery across connected Kubernetes contexts and registers meshsync handlers.
-// It defensively extracts cluster contexts and guards against nil user or provider values to prevent runtime panics.
+// K8sFSMMiddleware re-runs throttled background discovery across connected
+// Kubernetes contexts and probes NOTFOUND contexts. It defensively extracts
+// cluster contexts and guards against nil user or provider values to prevent
+// runtime panics.
 func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider, user *models.User) {
 	if h == nil {
 		return
@@ -824,74 +870,17 @@ func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider,
 		userUUID = user.ID
 	}
 
-	dataHandlers := []*dataHandlerToClusterID{}
-	clusterIDs := []string{}
 	for _, k8sContext := range connectedK8sContexts {
 		if k8sContext == nil {
 			continue
 		}
-		inst := h.discoverK8sContext(ctx, provider, token, userUUID, k8sContext, nil, false)
-		if inst == nil {
-			continue
-		}
-		kubernesMachineCtx, err := utils.Cast[*kubernetes.MachineCtx](inst.GetContext())
-		if err != nil {
-			if h.log != nil {
-				h.log.Error(err)
-			}
-			continue
-		}
-		if kubernesMachineCtx != nil && kubernesMachineCtx.MesheryCtrlsHelper != nil {
-			mdh := kubernesMachineCtx.MesheryCtrlsHelper.GetMeshSyncDataHandlersForEachContext()
-			if mdh != nil {
-				if k8sContext.KubernetesServerID == nil {
-					continue
-				}
-				dataHandlers = append(dataHandlers, &dataHandlerToClusterID{
-					mdh:       *mdh,
-					clusterID: k8sContext.KubernetesServerID.String(),
-				})
-				clusterIDs = append(clusterIDs, k8sContext.KubernetesServerID.String())
-			}
-		}
+		h.discoverK8sContext(ctx, provider, token, userUUID, k8sContext, nil, false)
 	}
 
 	// Probe NOTFOUND connections so their unreachable condition can resolve
 	// when the cluster comes back (issue #22955). These contexts are loaded
 	// separately and are never added to AllKubeClusterKey.
 	h.probeNotFoundK8sContexts(ctx, provider, token, userUUID, connectedK8sContexts)
-
-	if provider == nil || len(clusterIDs) == 0 {
-		return
-	}
-	genericPersister := provider.GetGenericPersister()
-	if genericPersister == nil {
-		return
-	}
-
-	var resources []model.KubernetesResource
-
-	err := genericPersister.Model(&model.KubernetesResource{}).
-		Preload("KubernetesResourceMeta").
-		Joins("JOIN kubernetes_resource_object_meta ON kubernetes_resource_object_meta.id = kubernetes_resources.id").
-		Where("kubernetes_resources.cluster_id IN (?)", clusterIDs).Where(&model.KubernetesResource{Kind: "Service"}).Where("lower(kubernetes_resource_object_meta.name) LIKE ? OR lower(kubernetes_resource_object_meta.name) LIKE ?", "%grafana%", "%prometheus%").Find(&resources).Error
-
-	if err != nil {
-		if h.log != nil {
-			h.log.Error(ErrFetchMeshSyncResources(err))
-		}
-		return
-	}
-
-	regQueue := models.GetMeshSyncRegistrationQueue()
-
-	for _, resource := range resources {
-		for _, dh := range dataHandlers {
-			if dh.clusterID == resource.ClusterID {
-				go regQueue.Send(models.MeshSyncRegistrationData{MeshsyncDataHandler: dh.mdh, Obj: resource})
-			}
-		}
-	}
 }
 
 // discoverK8sContext initializes (or reuses) the state machine for a
@@ -908,6 +897,24 @@ func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider,
 // the existing CONNECTED status, and skipping would freeze outage detection
 // for a connection whose rotated credentials are broken.
 func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provider, token string, userUUID uuid.UUID, k8sContext *models.K8sContext, afterProbe func(event *events.Event, err error), skipProbeOnRefreshFailure bool) *machines.StateMachine {
+	connectionUUID := uuid.FromStringOrNil(k8sContext.ConnectionID)
+	var (
+		throttle    *k8sDiscoveryThrottle
+		throttleKey string
+	)
+	if !skipProbeOnRefreshFailure {
+		throttle = h.k8sDiscoveryThrottleOrDefault()
+		throttleKey = discoveryThrottleKey(connectionUUID, k8sContext)
+		if !throttle.tryStart(throttleKey) {
+			if h.ConnectionToStateMachineInstanceTracker != nil && connectionUUID != uuid.Nil {
+				if inst, ok := h.ConnectionToStateMachineInstanceTracker.Get(connectionUUID); ok {
+					return inst
+				}
+			}
+			return nil
+		}
+	}
+
 	var operatorTracker *models.OperatorTracker
 	var k8scontextChannel *models.K8scontextChan
 	var eventBroadcaster *models.Broadcast
@@ -926,7 +933,6 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 		EventBroadcaster:   eventBroadcaster,
 		RegistryManager:    h.registryManager,
 	}
-	connectionUUID := uuid.FromStringOrNil(k8sContext.ConnectionID)
 
 	inst, err := mhelpers.InitializeMachineWithContext(
 		machineCtx,
@@ -947,6 +953,9 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 	// Skip a machine that failed to initialize rather than nil-dereferencing
 	// on ResetState/SendEvent. See mhelpers.HasMachineContext for why.
 	if !mhelpers.HasMachineContext(inst) {
+		if throttle != nil {
+			throttle.abort(throttleKey)
+		}
 		return nil
 	}
 
@@ -976,11 +985,17 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 		return oldCtx
 	})
 	if refreshErr != nil && skipProbeOnRefreshFailure {
+		if throttle != nil {
+			throttle.abort(throttleKey)
+		}
 		return nil
 	}
 
 	inst.ResetState()
 	go func(inst *machines.StateMachine) {
+		if throttle != nil {
+			defer throttle.finish(throttleKey)
+		}
 		discoveryCtx, cancel := backgroundDiscoveryContext(ctx)
 		defer cancel()
 		event, err := inst.SendEvent(discoveryCtx, machines.Discovery, nil)

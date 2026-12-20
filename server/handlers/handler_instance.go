@@ -41,7 +41,10 @@ type Handler struct {
 	applyControllersConfigToCluster         func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error)
 	// notFoundProbeThrottle gates background Discovery probes of NOTFOUND
 	// Kubernetes connections; see notFoundProbeThrottle in middlewares.go.
-	notFoundProbeThrottle  *notFoundProbeThrottle
+	notFoundProbeThrottle *notFoundProbeThrottle
+	// k8sDiscoveryThrottle debounces connected Kubernetes Discovery probes on
+	// the HTTP request path; see k8sDiscoveryThrottle in middlewares.go.
+	k8sDiscoveryThrottle   *k8sDiscoveryThrottle
 	evalTracker            *evaluationTracker
 	adapterOperations      *adapterOperationOwners
 	adapterPreferenceLocks adapterPreferenceLockSet
@@ -83,6 +86,7 @@ func NewHandlerInstance(
 		ConnectionToStateMachineInstanceTracker: connToInstanceTracker,
 		MeshsyncDefaultDeploymentMode:           meshsyncDefaultDeploymentMode,
 		notFoundProbeThrottle:                   newNotFoundProbeThrottle(time.Now, notFoundProbeInterval),
+		k8sDiscoveryThrottle:                    newK8sDiscoveryThrottle(time.Now, k8sDiscoveryCooldown),
 		evalTracker:                             newEvaluationTracker(),
 	}
 
