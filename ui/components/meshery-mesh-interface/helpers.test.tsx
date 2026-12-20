@@ -471,4 +471,181 @@ describe('sanitizeNumericArrayItems', () => {
 
     expect(sanitizeNumericArrayItems(value, schema)).toBe(value);
   });
+
+  it('leaves $ref schemas unresolved (schemas arrive dereferenced)', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        ports: { $ref: '#/$defs/ports' },
+      },
+      $defs: {
+        ports: { type: 'array', items: { type: 'integer' } },
+      },
+    };
+    const value = { ports: ['', 8080] };
+
+    expect(sanitizeNumericArrayItems(value, schema)).toBe(value);
+  });
+
+  it('leaves numeric arrays inside additionalProperties map values untouched', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        attributes: {
+          type: 'object',
+          additionalProperties: {
+            type: 'object',
+            properties: {
+              ints: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const value = { attributes: { foo: { ints: ['', 1] } } };
+
+    expect(sanitizeNumericArrayItems(value, schema)).toBe(value);
+  });
+
+  it('leaves pre-existing numeric array entries untouched when the array value is unchanged', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        ports: { type: 'array', items: { type: 'integer' } },
+      },
+    };
+    const previous = { name: 'old', ports: [null, '', 8080] };
+    const value = { name: 'new', ports: [null, '', 8080] };
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toBe(value);
+  });
+
+  it('sanitizes a numeric array when its value changed since the previous settings', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        ports: { type: 'array', items: { type: 'integer' } },
+      },
+    };
+    const previous = { ports: ['', 8080] };
+    const value = { ports: ['', 9090] };
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({ ports: [9090] });
+  });
+
+  it('preserves unchanged nested numeric arrays while sanitizing changed siblings', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        spec: {
+          type: 'object',
+          properties: {
+            ports: { type: 'array', items: { type: 'integer' } },
+            replicas: { type: 'array', items: { type: 'integer' } },
+          },
+        },
+      },
+    };
+    const previous = { spec: { ports: [null, 80], replicas: ['', 1] } };
+    const value = { spec: { ports: [null, 80], replicas: ['', 2] } };
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      spec: { ports: [null, 80], replicas: [2] },
+    });
+  });
+
+  it('selects the matching oneOf branch for the current object', () => {
+    const schema = {
+      type: 'object',
+      oneOf: [
+        {
+          properties: {
+            mode: { const: 'numeric' },
+            values: { type: 'array', items: { type: 'integer' } },
+          },
+        },
+        {
+          properties: {
+            mode: { const: 'text' },
+            values: { type: 'array', items: { type: 'string' } },
+          },
+        },
+      ],
+    };
+    const numericValue = { mode: 'numeric', values: ['', 1] };
+    const textValue = { mode: 'text', values: ['', 'a'] };
+
+    expect(sanitizeNumericArrayItems(numericValue, schema)).toEqual({
+      mode: 'numeric',
+      values: [1],
+    });
+    expect(sanitizeNumericArrayItems(textValue, schema)).toEqual({
+      mode: 'text',
+      values: ['', 'a'],
+    });
+  });
+
+  it('selects the matching anyOf branch using an enum discriminator', () => {
+    const schema = {
+      type: 'object',
+      anyOf: [
+        {
+          properties: {
+            mode: { enum: ['numeric'] },
+            values: { type: 'array', items: { type: 'number' } },
+          },
+        },
+        {
+          properties: {
+            mode: { enum: ['text'] },
+            values: { type: 'array', items: { type: 'string' } },
+          },
+        },
+      ],
+    };
+    const numericValue = { mode: 'numeric', values: ['', 1.5] };
+    const textValue = { mode: 'text', values: ['', 'a'] };
+
+    expect(sanitizeNumericArrayItems(numericValue, schema)).toEqual({
+      mode: 'numeric',
+      values: [1.5],
+    });
+    expect(sanitizeNumericArrayItems(textValue, schema)).toEqual({
+      mode: 'text',
+      values: ['', 'a'],
+    });
+  });
+
+  it('leaves arrays untouched when union branches are ambiguous or unmatched', () => {
+    const ambiguousSchema = {
+      type: 'object',
+      oneOf: [
+        { properties: { values: { type: 'array', items: { type: 'integer' } } } },
+        { properties: { values: { type: 'array', items: { type: 'string' } } } },
+      ],
+    };
+    const unmatchedSchema = {
+      type: 'object',
+      oneOf: [
+        {
+          properties: {
+            mode: { const: 'numeric' },
+            values: { type: 'array', items: { type: 'integer' } },
+          },
+        },
+        {
+          properties: {
+            mode: { const: 'text' },
+            values: { type: 'array', items: { type: 'string' } },
+          },
+        },
+      ],
+    };
+    const ambiguousValue = { values: ['', 1] };
+    const unmatchedValue = { mode: 'other', values: ['', 1] };
+
+    expect(sanitizeNumericArrayItems(ambiguousValue, ambiguousSchema)).toBe(ambiguousValue);
+    expect(sanitizeNumericArrayItems(unmatchedValue, unmatchedSchema)).toBe(unmatchedValue);
+  });
 });

@@ -54,10 +54,15 @@ function PatternServiceFormCore_({
 
   const child = React.useRef(null);
 
+  // Preserve empty arrays (e.g. a numeric array the user cleared) in both handlers.
   const submitHandler = (val) => {
     try {
       onSubmit?.(
-        createPatternFromConfig({ [getPatternAttributeName(schemaSet.workload)]: val }, namespace),
+        createPatternFromConfig(
+          { [getPatternAttributeName(schemaSet.workload)]: val },
+          namespace,
+          true,
+        ),
       );
     } catch (e) {
       console.log('error while submitting form-data', e);
@@ -66,13 +71,19 @@ function PatternServiceFormCore_({
 
   const deleteHandler = (val) => {
     onDelete?.(
-      createPatternFromConfig({ [getPatternAttributeName(schemaSet.workload)]: val }, namespace),
+      createPatternFromConfig(
+        { [getPatternAttributeName(schemaSet.workload)]: val },
+        namespace,
+        true,
+      ),
       true,
     );
   };
 
   const handleSettingsChange = (nextSettings) => {
-    setSettings(sanitizeNumericArrayItems(nextSettings, schemaSet.workload));
+    // Only arrays whose value changed since the stored settings are sanitized;
+    // pre-existing items in untouched arrays are preserved.
+    setSettings(sanitizeNumericArrayItems(nextSettings, schemaSet.workload, getSettingsRefValue()));
   };
 
   const propagatedChildren = () => [
