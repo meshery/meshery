@@ -67,7 +67,7 @@ If both are there, skip to Step 3. The Playground cluster may already provide on
 
 ### Install Dapr
 
-Meshery knows the [Dapr model]({{< ref "extensions/models/dapr/index.md" >}}) from Artifact Hub, but the control plane itself runs in the cluster. If your Playground does not already have it (and if you cannot install cluster-wide resources there, use a cluster where Dapr is already available):
+Meshery knows the [Dapr model]({{< ref "extensions/models/dapr/index.md" >}}) from Artifact Hub, but the control plane itself runs in the cluster. Installing the control plane is cluster-wide. On a shared Playground, do this only if no other user depends on a different Dapr version and you are allowed to add cluster-scoped resources there; otherwise use a cluster where Dapr is already available:
 
 1. Download the Dapr Helm chart (the command is in the CLI section below). The chart is also what a cluster administrator would install.
 2. In Meshery, go to **Configuration** > **Designs** and click **Import Design**. Name it `dapr-control-plane`, choose **File Upload**, and upload the chart archive. Meshery renders the chart with the `default` release namespace, so the imported control plane components use the `default` namespace; change their namespace to `dapr-system` before deploying if you want to match the CLI install.
@@ -88,6 +88,8 @@ helm upgrade --install dapr dapr/dapr \
   --wait
 kubectl get pods --namespace dapr-system
 ```
+
+The CLI commands above pin Dapr 1.19, the release these steps were verified against on 2026-12-20. If that chart is no longer available or you need a newer release, change `--version` and re-check the CRD and component compatibility notes.
 
 If you have the Dapr CLI and want Redis and Zipkin installed as well, `dapr init -k --dev` installs the control plane plus `dapr-dev-redis` and `dapr-dev-zipkin` in the `default` namespace. Then point the design's `statestore` at `dapr-dev-redis-master:6379` with the Secret `dapr-dev-redis`, as described in Step 4.
 
@@ -120,7 +122,7 @@ kubectl get service redis-master
 kubectl get secret redis
 ```
 
-The chart creates the `redis-master` Service on port 6379 and the `redis` Secret with the `redis-password` key, which is exactly what the design's `statestore` component expects. If your cluster already has Redis under another name, keep it and change the component in Step 4 instead.
+The chart creates the `redis-master` Service on port 6379 and the `redis` Secret with the `redis-password` key, which is exactly what the design's `statestore` component expects. The Bitnami Redis chart is pinned to 17.11.3, the version these steps were verified against on 2026-12-20; adjust `--version` if you need a newer release. If your cluster already has Redis under another name, keep it and change the component in Step 4 instead.
 
 </details>
 
