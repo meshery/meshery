@@ -41,7 +41,7 @@ func dedupeModelsForWebsite(rows []meshkitRegistryUtils.ModelCSV) []websiteModel
 		if fields := differingModelFields(kept.ModelCSV, row); len(fields) > 0 {
 			utils.Log.Warnf("duplicate row %q of model %q differs in %s; publishing the first row", row.Model, kept.Model, strings.Join(fields, ", "))
 		} else {
-			utils.Log.Warnf("skipping identical duplicate row %q of model %q", row.Model, kept.Model)
+			utils.Log.Warnf("skipping duplicate row %q of model %q: no published field differs", row.Model, kept.Model)
 		}
 	}
 
