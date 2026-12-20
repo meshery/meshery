@@ -178,12 +178,14 @@ export const FormatId = ({ id }) => {
   );
 };
 
-export const createColumnUiSchema = ({ metadata, numCols }) => {
-  return Object.keys(metadata).reduce((schema, key) => {
-    schema[key] = Object.keys(numCols).reduce(
-      (colSpan, key) => ({
+export const createColumnUiSchema = ({ metadata, numCols } = {}) => {
+  const metadataKeys = metadata && typeof metadata === 'object' ? Object.keys(metadata) : [];
+  const columnKeys = numCols && typeof numCols === 'object' ? Object.keys(numCols) : [];
+  return metadataKeys.reduce((schema, key) => {
+    schema[key] = columnKeys.reduce(
+      (colSpan, columnKey) => ({
         ...colSpan,
-        [key]: Math.floor(12 / numCols[key]),
+        [columnKey]: Math.floor(12 / numCols[columnKey]),
       }),
       {},
     );
@@ -228,7 +230,7 @@ export const LinkFormatters = {
   },
   DEFAULT: {
     base_url: '',
-    formatter: (link) => <Link title={_.truncate(link, 30)} href={link} />,
+    formatter: (link) => <Link title={_.truncate(link, { length: 30 })} href={link} />,
   },
 };
 
@@ -265,7 +267,7 @@ export const KeyValue = ({ Key, Value, style }) => {
       }}
     >
       <SectionBody
-        body={Key.replaceAll('_', ' ')}
+        body={String(Key ?? '').replaceAll('_', ' ')}
         style={{
           textTransform: 'capitalize',
           overflow: 'hidden',
@@ -330,6 +332,9 @@ export const SectionBody = ({ body, style = {} }) => {
 };
 export const ArrayFormatter = ({ items, style }) => {
   const theme = useTheme();
+  // Normalize so a non-array value renders instead of crashing on .map, and
+  // key by index because items may be objects or repeated strings.
+  const list = Array.isArray(items) ? items : items == null ? [] : [items];
   return (
     <ol
       style={{
@@ -338,8 +343,8 @@ export const ArrayFormatter = ({ items, style }) => {
         margin: '0rem',
       }}
     >
-      {items.map((item) => (
-        <li key={item} style={{ color: theme.palette.text.tertiary, ...style }}>
+      {list.map((item, index) => (
+        <li key={index} style={{ color: theme.palette.text.tertiary, ...style }}>
           <Level>
             <DynamicFormatter data={item} />
           </Level>
