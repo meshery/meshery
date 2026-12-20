@@ -16,7 +16,6 @@ package root
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -44,6 +43,8 @@ mesheryctl completion bash > $(brew --prefix)/etc/bash_completion.d/mesheryctl
 // Might need to start a new shell for this setup to take effect.
 $ echo "autoload -U compinit; compinit" >> ~/.zshrc
 source <(mesheryctl completion zsh)
+// To load mesheryctl completions in every new session, execute once:
+$ echo 'source <(mesheryctl completion zsh)' >> ~/.zshrc
 
 // zsh on osx / oh-my-zsh
 COMPLETION_DIR=$(echo $fpath | grep -o '[^ ]*completions' | grep -v cache) && mkdir -p $COMPLETION_DIR && mesheryctl completion zsh > "${COMPLETION_DIR}/_mesheryctl"
@@ -51,6 +52,7 @@ COMPLETION_DIR=$(echo $fpath | grep -o '[^ ]*completions' | grep -v cache) && mk
 // ### fish:
 mesheryctl completion fish | source
 // To load fish shell completions for each session, execute once:
+mkdir -p ~/.config/fish/completions
 mesheryctl completion fish > ~/.config/fish/completions/mesheryctl.fish`
 
 // completionCmd represents the completion command
@@ -74,11 +76,11 @@ var completionCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		switch args[0] {
 		case "bash":
-			return cmd.Root().GenBashCompletion(os.Stdout)
+			return cmd.Root().GenBashCompletion(cmd.OutOrStdout())
 		case "zsh":
-			return cmd.Root().GenZshCompletion(os.Stdout)
+			return cmd.Root().GenZshCompletion(cmd.OutOrStdout())
 		case "fish":
-			return cmd.Root().GenFishCompletion(os.Stdout, true)
+			return cmd.Root().GenFishCompletion(cmd.OutOrStdout(), true)
 		default:
 			return errors.New("shell not supported, requires one of the shells eg: [bash|zsh|fish]")
 		}

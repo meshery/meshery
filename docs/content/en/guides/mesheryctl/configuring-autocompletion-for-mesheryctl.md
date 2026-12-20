@@ -50,10 +50,11 @@ Follow the "Caveats" that `brew install` prints to source `bash_completion` from
     echo "autoload -U compinit; compinit" >> ~/.zshrc
     ```
 
-2. Load `mesheryctl` completion in the current shell:
+2. Load `mesheryctl` completion in the current shell and in every new one:
 
     ```bash
     source <(mesheryctl completion zsh)
+    echo 'source <(mesheryctl completion zsh)' >> ~/.zshrc
     ```
 
 3. Start a new shell for the change to take effect.
@@ -81,6 +82,7 @@ mesheryctl completion fish | source
 To load it in every session, write it to fish's completions directory once:
 
 ```bash
+mkdir -p ~/.config/fish/completions
 mesheryctl completion fish > ~/.config/fish/completions/mesheryctl.fish
 ```
 

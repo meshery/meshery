@@ -107,6 +107,16 @@ source &lt;(mesheryctl completion zsh)
 </div>
 </pre> 
 
+To load mesheryctl completions in every new session, execute once:
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+$ echo 'source &lt;(mesheryctl completion zsh)' &gt;&gt; ~/.zshrc
+
+</div>
+</div>
+</pre> 
+
 zsh on osx / oh-my-zsh
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -131,6 +141,7 @@ To load fish shell completions for each session, execute once:
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
+mkdir -p ~/.config/fish/completions
 mesheryctl completion fish &gt; ~/.config/fish/completions/mesheryctl.fish
 
 </div>
