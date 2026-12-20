@@ -331,7 +331,7 @@ verify-dco:
 			[ "$$ra" = "$$a" ] || continue; \
 			rsig=$$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' $$r); \
 			rbody=$$(git log -1 --format=%B $$r); \
-			if printf '%s\n' "$$rbody" | grep -qxF "I, $$a, hereby add my Signed-off-by to this commit: $$c" && printf '%s\n' "$$rsig" | grep -qxF "$$a"; then ok=1; break; fi; \
+			if printf '%s\n' "$$rbody" | grep -qxF "I, $$a, hereby add my Signed-off-by to this commit: $$c" && printf '%s\n' "$$rsig" | grep -qxF -e "$$a"; then ok=1; break; fi; \
 		done; \
 		if [ "$$ok" -eq 1 ]; then continue; fi; \
 		bad="$$bad$$(git log -1 --format='%h %s' $$c)\n"; \
