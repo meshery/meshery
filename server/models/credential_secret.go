@@ -142,14 +142,6 @@ func MergeCredentialSecrets(existing, incoming map[string]interface{}) map[strin
 	return merged
 }
 
-// MergeCredentialSecretsForType behaves like MergeCredentialSecrets and
-// additionally migrates a top-level legacy string wrapper to its canonical auth
-// field when credentialType has one.
-func MergeCredentialSecretsForType(credentialType string, existing, incoming map[string]interface{}) map[string]interface{} {
-	merged, _ := mergeCredentialSecretsForType(credentialType, existing, incoming)
-	return merged
-}
-
 func mergeCredentialSecretsForType(credentialType string, existing, incoming map[string]interface{}) (map[string]interface{}, bool) {
 	if existing == nil && incoming == nil {
 		return nil, false

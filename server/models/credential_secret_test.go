@@ -283,13 +283,13 @@ func TestMergeCredentialSecrets(t *testing.T) {
 			"grafanaAPIKey": "new-tok",
 		}
 
-		got := MergeCredentialSecretsForType("grafana", existing, incoming)
+		got, _ := mergeCredentialSecretsForType("grafana", existing, incoming)
 		want := map[string]interface{}{
 			"grafanaAPIKey": "new-tok",
 		}
 
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("MergeCredentialSecretsForType() = %#v, want %#v", got, want)
+			t.Fatalf("mergeCredentialSecretsForType() = %#v, want %#v", got, want)
 		}
 	})
 
@@ -302,14 +302,14 @@ func TestMergeCredentialSecrets(t *testing.T) {
 			"grafanaURL": "https://grafana.example",
 		}
 
-		got := MergeCredentialSecretsForType("Grafana", existing, incoming)
+		got, _ := mergeCredentialSecretsForType("Grafana", existing, incoming)
 		want := map[string]interface{}{
 			"grafanaURL":    "https://grafana.example",
 			"grafanaAPIKey": "old-tok",
 		}
 
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("MergeCredentialSecretsForType() = %#v, want %#v", got, want)
+			t.Fatalf("mergeCredentialSecretsForType() = %#v, want %#v", got, want)
 		}
 	})
 
@@ -319,10 +319,10 @@ func TestMergeCredentialSecrets(t *testing.T) {
 			"secret":         "",
 		}
 
-		got := MergeCredentialSecretsForType("grafana", existing, map[string]interface{}{})
+		got, _ := mergeCredentialSecretsForType("grafana", existing, map[string]interface{}{})
 		want := map[string]interface{}{}
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("MergeCredentialSecretsForType() = %#v, want %#v", got, want)
+			t.Fatalf("mergeCredentialSecretsForType() = %#v, want %#v", got, want)
 		}
 	})
 
@@ -340,8 +340,8 @@ func TestMergeCredentialSecrets(t *testing.T) {
 			"prometheusURL":  "https://prom.example",
 		}
 
-		if got := MergeCredentialSecretsForType("prometheus", existing, incoming); !reflect.DeepEqual(got, want) {
-			t.Fatalf("MergeCredentialSecretsForType(prometheus) = %#v, want %#v", got, want)
+		if got, _ := mergeCredentialSecretsForType("prometheus", existing, incoming); !reflect.DeepEqual(got, want) {
+			t.Fatalf("mergeCredentialSecretsForType(prometheus) = %#v, want %#v", got, want)
 		}
 		if got := MergeCredentialSecrets(existing, incoming); !reflect.DeepEqual(got, want) {
 			t.Fatalf("MergeCredentialSecrets() = %#v, want %#v", got, want)
@@ -363,7 +363,7 @@ func TestMergeCredentialSecrets(t *testing.T) {
 			},
 		}
 
-		got := MergeCredentialSecretsForType("grafana", existing, incoming)
+		got, _ := mergeCredentialSecretsForType("grafana", existing, incoming)
 		want := map[string]interface{}{
 			"auth": map[string]interface{}{
 				"secret": "nested-tok",
@@ -371,7 +371,7 @@ func TestMergeCredentialSecrets(t *testing.T) {
 			},
 		}
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("MergeCredentialSecretsForType() = %#v, want %#v", got, want)
+			t.Fatalf("mergeCredentialSecretsForType() = %#v, want %#v", got, want)
 		}
 	})
 
