@@ -994,8 +994,7 @@
         "type": "client"
       },
       "numericCode": "1064",
-      "severity": "alert",
-      "shortDescription": "Error applying manifest with update:. and delete:"
+      "severity": "alert"
     },
     {
       "code": "mesheryctl-1065",
@@ -1005,8 +1004,7 @@
         "type": "client"
       },
       "numericCode": "1065",
-      "severity": "alert",
-      "shortDescription": "Error applying operator manifests with update:. and delete:"
+      "severity": "alert"
     },
     {
       "code": "mesheryctl-1066",
@@ -1029,15 +1027,7 @@
       "numericCode": "1067",
       "severity": "alert",
       "shortDescription": "Unsupported platform",
-      "longDescription": "The provided platform is not supported.",
-      "probableCause": [
-        "The platform",
-        "is not supported for the deployment of Meshery."
-      ],
-      "suggestedRemediation": [
-        "Supported platforms are:\n\n- docker\n- kubernetes\n\n Verify this setting in your meshconfig at",
-        "or verify by executing `mesheryctl system context view`"
-      ]
+      "longDescription": "The provided platform is not supported."
     },
     {
       "code": "mesheryctl-1068",
