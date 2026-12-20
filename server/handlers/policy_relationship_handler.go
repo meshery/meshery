@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -186,8 +187,19 @@ func mergeTraceUnique(dst, src *pattern.Trace) {
 			dst.ComponentsRemoved = append(dst.ComponentsRemoved, c)
 		}
 	}
+	// A component mutated again by a later pass must report its newer snapshot,
+	// otherwise the trace describes an older state than the design it ships
+	// with. The cross-list compSeen guard still applies to the first sighting.
 	for _, c := range src.ComponentsUpdated {
-		if !compSeen[c.ID] {
+		replaced := false
+		for i := range dst.ComponentsUpdated {
+			if dst.ComponentsUpdated[i].ID == c.ID {
+				dst.ComponentsUpdated[i] = c
+				replaced = true
+				break
+			}
+		}
+		if !replaced && !compSeen[c.ID] {
 			compSeen[c.ID] = true
 			dst.ComponentsUpdated = append(dst.ComponentsUpdated, c)
 		}
@@ -212,13 +224,23 @@ func mergeTraceUnique(dst, src *pattern.Trace) {
 	}
 }
 
-// deduplicateActions removes duplicate actions by (op, id) key.
+// deduplicateActions removes duplicate actions by (op, id, path) key.
+//
+// The path is part of the key because one component can legitimately be
+// mutated at several paths in a single evaluation, and keying on (op, id)
+// alone collapsed those into the first one. For a key that does repeat - the
+// same component and path mutated again by a later pass - the later action
+// wins and keeps the earlier one's position, so the reported value matches the
+// design that ships with it rather than the first pass's intermediate value.
+// Ops that carry no path, such as add and delete, serialize to an empty path
+// and so keep their original (op, id) behaviour.
 func deduplicateActions(actions []pattern.Action) []pattern.Action {
 	type key struct {
-		op string
-		id string
+		op   string
+		id   string
+		path string
 	}
-	seen := make(map[key]bool)
+	seen := make(map[key]int)
 	var result []pattern.Action
 	for _, a := range actions {
 		id := ""
@@ -239,19 +261,44 @@ func deduplicateActions(actions []pattern.Action) []pattern.Action {
 				}
 			}
 		}
-		k := key{op: a.Op, id: id}
-		if !seen[k] {
-			seen[k] = true
-			result = append(result, a)
+		path := ""
+		if a.Value != nil {
+			if v, ok := a.Value["path"]; ok {
+				// JSON rather than %v: fmt renders both ["spec", "a b"] and
+				// ["spec a", "b"] as "[spec a b]", which would collapse two
+				// distinct updates into one.
+				if encoded, err := json.Marshal(v); err == nil {
+					path = string(encoded)
+				} else {
+					path = fmt.Sprintf("%v", v)
+				}
+			}
 		}
+		k := key{op: a.Op, id: id, path: path}
+		if idx, ok := seen[k]; ok {
+			result[idx] = a
+			continue
+		}
+		seen[k] = len(result)
+		result = append(result, a)
 	}
 	return result
 }
 
+// doesntNeedReeval reports whether an evaluation produced no action whose effect
+// a later pass could still depend on. Component mutations qualify: side effects
+// for every relationship are generated against the pre-patch design and applied
+// afterwards, so a relationship reading a field another relationship mutates
+// sees the stale value until the next pass. update_component is listed for the
+// same reason as update_component_configuration - the two differ only in
+// whether the mutated path addresses the component envelope or its
+// configuration, so leaving it out left envelope mutations unconverged where
+// configuration mutations converge.
 func doesntNeedReeval(response pattern.EvaluationResponse) bool {
 
 	for _, action := range response.Actions {
-		if action.Op == "delete_component" || action.Op == "add_component" || action.Op == "update_component_configuration" {
+		switch action.Op {
+		case "delete_component", "add_component", "update_component", "update_component_configuration":
 			return false
 		}
 	}
@@ -259,9 +306,21 @@ func doesntNeedReeval(response pattern.EvaluationResponse) bool {
 	return true
 }
 
+// designGraphJSON encodes the components and relationships of a design, the
+// part of a pass's input that its actions change. A pass that leaves them
+// unchanged hands the next pass the same input, so running it cannot progress -
+// as with an update_component to a key the component envelope cannot hold.
+func designGraphJSON(design pattern.PatternFile) ([]byte, error) {
+	return json.Marshal(struct {
+		Components    []*component.ComponentDefinition       `json:"components"`
+		Relationships []*relationship.RelationshipDefinition `json:"relationships"`
+	}{design.Components, design.Relationships})
+}
+
 // MAX_RE_EVALUATION_DEPTH is the maximum number of re-evaluation passes. The loop also
-// stops early when the caller's evalIterations limit is reached, or when the response
-// contains no further re-evaluation-triggering actions. Reaching this depth limit logs a
+// stops early when the caller's evalIterations limit is reached, when the response
+// contains no further re-evaluation-triggering actions, or when a pass leaves the
+// design's components and relationships unchanged. Reaching this depth limit logs a
 // warning and returns a partial result.
 const MAX_RE_EVALUATION_DEPTH = 5
 
@@ -401,7 +460,18 @@ func (h *Handler) EvaluateDesign(
 
 	var lastEvaluationResponse pattern.EvaluationResponse
 	lastEvaluationResponse.Design = relationshipPolicyEvalPayload.Design
+	options := relationshipPolicyEvalPayload.Options
+	returnDiffOnly := options != nil && options.ReturnDiffOnly != nil && *options.ReturnDiffOnly
+	var inputRelationships []relationshipSnapshot
+	if returnDiffOnly {
+		var err error
+		inputRelationships, err = snapshotActiveRelationships(lastEvaluationResponse.Design.Relationships)
+		if err != nil {
+			return pattern.EvaluationResponse{}, err
+		}
+	}
 
+	hydratedAdditionIDs := make(map[legacycoremodel.Uuid]bool)
 	// Pre-fetch and convert registered relationships once, outside the re-evaluation loop.
 	var convertedRels []*relationship.RelationshipDefinition
 	if h.registryManager != nil {
@@ -421,6 +491,8 @@ func (h *Handler) EvaluateDesign(
 			return pattern.EvaluationResponse{}, err
 		}
 
+		graphBefore, graphBeforeErr := designGraphJSON(lastEvaluationResponse.Design)
+
 		evaluationResponse, err := h.GoEngine.EvaluateDesign(lastEvaluationResponse.Design, convertedRels)
 		if err != nil {
 			if h.log != nil {
@@ -437,7 +509,12 @@ func (h *Handler) EvaluateDesign(
 		evaluationResponse.Trace = pattern.Trace{
 			ComponentsAdded: savedTrace.ComponentsAdded,
 		}
-		_ = processEvaluationResponse(h.registryManager, relationshipPolicyEvalPayload, &evaluationResponse)
+		_ = processEvaluationResponse(h.registryManager, &evaluationResponse)
+		if returnDiffOnly {
+			for _, comp := range evaluationResponse.Trace.ComponentsAdded {
+				hydratedAdditionIDs[comp.ID] = true
+			}
+		}
 		evaluationResponse.Trace = savedTrace
 
 		evaluatedAliases := ResolveAliasesInDesign(evaluationResponse.Design)
@@ -450,7 +527,10 @@ func (h *Handler) EvaluateDesign(
 		lastEvaluationResponse.Actions = append(lastEvaluationResponse.Actions, evaluationResponse.Actions...)
 		mergeTraceUnique(&lastEvaluationResponse.Trace, &evaluationResponse.Trace)
 
-		if evalIterations == i+1 || doesntNeedReeval(evaluationResponse) {
+		graphAfter, graphAfterErr := designGraphJSON(evaluationResponse.Design)
+		designUnchanged := graphBeforeErr == nil && graphAfterErr == nil && bytes.Equal(graphBefore, graphAfter)
+
+		if evalIterations == i+1 || doesntNeedReeval(evaluationResponse) || designUnchanged {
 			if h.log != nil {
 				h.log.Info("Evaluation completed in iteration ", i+1)
 			}
@@ -468,8 +548,14 @@ func (h *Handler) EvaluateDesign(
 	currentTime := time.Now()
 	lastEvaluationResponse.Timestamp = &currentTime
 
-	// Deduplicate actions by (op, id) to avoid duplicates from re-evaluation iterations.
+	// Deduplicate actions by (op, id, path) to avoid duplicates from re-evaluation iterations.
 	lastEvaluationResponse.Actions = deduplicateActions(lastEvaluationResponse.Actions)
+
+	if returnDiffOnly {
+		if err := projectEvaluationDiff(&lastEvaluationResponse, inputRelationships, hydratedAdditionIDs); err != nil {
+			return pattern.EvaluationResponse{}, err
+		}
+	}
 
 	// dehydrate the design file components to remove unnecessary details.
 	// Same v1beta1 ↔ v1beta3 bridge rationale as the HydratePattern call
@@ -492,7 +578,87 @@ func (h *Handler) EvaluateDesign(
 	return lastEvaluationResponse, nil
 }
 
-func processEvaluationResponse(reg *registry.RegistryManager, evalPayload pattern.EvaluationRequest, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
+type relationshipSnapshot struct {
+	id   legacycoremodel.Uuid
+	data []byte
+}
+
+func isActiveRelationship(rel *relationship.RelationshipDefinition) bool {
+	return rel != nil && (rel.Status == nil || *rel.Status != relationship.Deleted)
+}
+
+// Snapshot the public JSON values before evaluation can mutate them. Changes to
+// internal fields such as ModelId do not affect the response contract.
+func snapshotActiveRelationships(relationships []*relationship.RelationshipDefinition) ([]relationshipSnapshot, error) {
+	snapshots := make([]relationshipSnapshot, 0, len(relationships))
+	for _, rel := range relationships {
+		if !isActiveRelationship(rel) {
+			continue
+		}
+		data, err := json.Marshal(rel)
+		if err != nil {
+			return nil, fmt.Errorf("snapshot relationship %s: %w", rel.ID, err)
+		}
+		snapshots = append(snapshots, relationshipSnapshot{id: rel.ID, data: data})
+	}
+	return snapshots, nil
+}
+
+// projectEvaluationDiff runs after the final Go engine pass, comparing the
+// pre-evaluation active snapshot with the evaluated design to determine net changes.
+func projectEvaluationDiff(response *pattern.EvaluationResponse, original []relationshipSnapshot, hydratedAdditionIDs map[legacycoremodel.Uuid]bool) error {
+	before := make(map[legacycoremodel.Uuid][]byte, len(original))
+	for _, rel := range original {
+		if _, seen := before[rel.id]; !seen {
+			before[rel.id] = rel.data
+		}
+	}
+	visitedFinal := make(map[legacycoremodel.Uuid]bool, len(response.Design.Relationships))
+	changed := []*relationship.RelationshipDefinition{}
+	for _, rel := range response.Design.Relationships {
+		if !isActiveRelationship(rel) || visitedFinal[rel.ID] {
+			continue
+		}
+		visitedFinal[rel.ID] = true
+		if previous, ok := before[rel.ID]; ok {
+			current, err := json.Marshal(rel)
+			if err != nil {
+				return fmt.Errorf("compare relationship %s: %w", rel.ID, err)
+			}
+			if !bytes.Equal(previous, current) {
+				changed = append(changed, rel)
+			}
+		} else {
+			changed = append(changed, rel)
+		}
+	}
+	for _, rel := range original {
+		if visitedFinal[rel.id] {
+			continue
+		}
+		visitedFinal[rel.id] = true
+		var removed relationship.RelationshipDefinition
+		if err := json.Unmarshal(rel.data, &removed); err != nil {
+			return fmt.Errorf("restore removed relationship %s: %w", rel.id, err)
+		}
+		status := relationship.Deleted
+		removed.Status = &status
+		changed = append(changed, &removed)
+	}
+
+	response.Design.Relationships = changed
+
+	components := []*component.ComponentDefinition{}
+	for _, comp := range response.Design.Components {
+		if comp != nil && hydratedAdditionIDs[comp.ID] {
+			components = append(components, comp)
+		}
+	}
+	response.Design.Components = components
+	return nil
+}
+
+func processEvaluationResponse(reg *registry.RegistryManager, evalResponse *pattern.EvaluationResponse) []*component.ComponentDefinition {
 
 	registryCache := &registry.RegistryEntityCache{}
 
@@ -581,30 +747,6 @@ func processEvaluationResponse(reg *registry.RegistryManager, evalPayload patter
 
 	cmps := append(compsAdded, compsUpdated...)
 	hydrateAddComponentActions(evalResponse.Actions, compsAdded)
-
-	if evalPayload.Options != nil && evalPayload.Options.ReturnDiffOnly != nil && *evalPayload.Options.ReturnDiffOnly {
-		evalResponse.Design.Relationships = []*relationship.RelationshipDefinition{}
-		evalResponse.Design.Components = []*component.ComponentDefinition{}
-
-		for _, relationship := range evalResponse.Trace.RelationshipsAdded {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-		for _, relationship := range evalResponse.Trace.RelationshipsRemoved {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-
-		for _, relationship := range evalResponse.Trace.RelationshipsUpdated {
-			_r := relationship
-			evalResponse.Design.Relationships = append(evalResponse.Design.Relationships, &_r)
-		}
-
-		for _, cmp := range cmps {
-			evalResponse.Design.Components = append(evalResponse.Design.Components, &cmp)
-		}
-		return unknownComponents
-	}
 
 	designComponents := evalResponse.Design.Components
 	evalResponse.Design.Components = []*component.ComponentDefinition{}
@@ -1097,7 +1239,7 @@ func (h *Handler) GetAllMeshmodelPoliciesByName(rw http.ResponseWriter, r *http.
 		greedy = true
 	}
 
-	entities, totalCount, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
+	entities, totalCount, _, err := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
 		Kind:      name,
 		ModelName: typ,
 		Greedy:    greedy,
@@ -1106,6 +1248,12 @@ func (h *Handler) GetAllMeshmodelPoliciesByName(rw http.ResponseWriter, r *http.
 		OrderOn:   order,
 		Sort:      sort,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var pgSize int64
 	if limit == 0 {
@@ -1141,7 +1289,7 @@ func (h *Handler) GetAllMeshmodelPolicies(rw http.ResponseWriter, r *http.Reques
 		greedy = true
 	}
 
-	entities, totalCount, _, _ := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
+	entities, totalCount, _, err := h.registryManager.GetEntities(&regv1beta1.PolicyFilter{
 		ModelName: typ,
 		Greedy:    greedy,
 		Limit:     limit,
@@ -1149,6 +1297,12 @@ func (h *Handler) GetAllMeshmodelPolicies(rw http.ResponseWriter, r *http.Reques
 		OrderOn:   order,
 		Sort:      sort,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var pgSize int64
 

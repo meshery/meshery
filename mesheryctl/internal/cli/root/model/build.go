@@ -1,18 +1,26 @@
 package model
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 
+	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitOci "github.com/meshery/meshkit/models/oci"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 type cmdModelBuildFlags struct {
@@ -28,7 +36,9 @@ var buildModelCmd = &cobra.Command{
 Model files are taken from [path]/[model-name]/[model-version] folder.
 Expects input to be in the format scaffolded by the model init command.
 When only [model-name] is provided, the model directory must contain exactly one version directory.
-Root-level files such as README.md, .gitignore, and LICENSE do not affect this validation.
+A version directory is a subdirectory holding model.json or model.yaml, directly or one level down.
+Root-level files such as README.md, .gitignore, and LICENSE, and other subdirectories such as docs, do not affect this validation.
+A path to a model directory, such as models/knative-serving, is refused as [model-name]/[model-version]; pass its parent directory with --path instead, as in: mesheryctl model build knative-serving --path models
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/build`,
 	Example: `
 // Create an OCI-compliant package from the model files
@@ -89,28 +99,53 @@ mesheryctl model build [model-name]/[model-version]
 			}
 		}
 
-		// check that if only model name specified then model folder contains only one subfolder
-		if version == "" {
-			buildModelHasExactlyOneSubfolder := func(dir string) bool {
-				entries, err := os.ReadDir(dir)
-				if err != nil {
-					return false
-				}
-
-				count := 0
-				for _, entry := range entries {
-					if entry.IsDir() && mesheryctlflags.IsSemver(entry.Name()) {
-						count++
-					}
-				}
-
-				return count == 1
+		// a path to a model directory, such as models/knative-serving, is split into
+		// name "models" and version "knative-serving"; refuse it, as it would package
+		// every version of the model, and point to the --path form instead
+		if version != "" {
+			isModelPath, err := isModelDirectory(folder, name, version)
+			if err != nil {
+				return ErrModelBuild(err)
 			}
-
-			if !buildModelHasExactlyOneSubfolder(folder) {
+			if isModelPath {
 				return ErrModelBuildFromStrings(
 					errBuildUsage,
-					errBuildMultiVersionNotSupported,
+					fmt.Sprintf(
+						errBuildModelPathAsVersion,
+						inputParam,
+						version,
+						shellQuote(version),
+						shellQuote(filepath.Join(cmdModelBuildFlagsProvided.Path, name)),
+					),
+				)
+			}
+		}
+
+		// if only model name is specified then model folder must contain exactly one version directory,
+		// as the whole model folder is packaged and one image holds one version
+		if version == "" {
+			versions, err := findModelVersionDirs(folder)
+			if err != nil {
+				return ErrModelBuild(err)
+			}
+
+			if len(versions) == 0 {
+				return ErrModelBuildFromStrings(
+					errBuildUsage,
+					fmt.Sprintf(
+						errBuildNoVersionFound,
+						folder,
+					),
+				)
+			}
+
+			if len(versions) > 1 {
+				return ErrModelBuildFromStrings(
+					errBuildUsage,
+					fmt.Sprintf(
+						errBuildMultiVersionNotSupported,
+						strings.Join(versions, ", "),
+					),
 				)
 			}
 		}
@@ -143,7 +178,7 @@ mesheryctl model build [model-name]/[model-version]
 		imageName := buildModelCompileImageName(name, version, "tar")
 
 		utils.Log.Infof("Saving OCI artifact as %s", imageName)
-		if err := meshkitOci.SaveOCIArtifact(img, imageName, name); err != nil {
+		if err := saveModelArchive(img, imageName, ociRepositoryName(name)); err != nil {
 			return ErrModelBuild(err)
 		}
 
@@ -167,6 +202,175 @@ func buildModelParseModelInput(input string) (name, version string) {
 	return
 }
 
+// findModelVersionDirs returns the names of the version directories in modelDir.
+// Version names follow no single format (v1.24.2, 4.1.18, knative-v1.24.2), so a version is
+// recognized by the model definition it holds. This leaves out directories such as docs.
+func findModelVersionDirs(modelDir string) ([]string, error) {
+	entries, err := os.ReadDir(modelDir)
+	if err != nil {
+		return nil, err
+	}
+
+	versions := []string{}
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		hasDefinition, err := hasModelDefinition(filepath.Join(modelDir, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		if hasDefinition {
+			versions = append(versions, entry.Name())
+		}
+	}
+
+	return versions, nil
+}
+
+// hasModelDefinition checks whether dir holds a model definition file, either directly
+// (as scaffolded by model init) or one level down (as in the models directory of this repository).
+func hasModelDefinition(dir string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+
+	candidates := []string{dir}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			candidates = append(candidates, filepath.Join(dir, entry.Name()))
+		}
+	}
+
+	for _, candidate := range candidates {
+		for _, name := range []string{"model.json", "model.yaml"} {
+			info, err := os.Stat(filepath.Join(candidate, name))
+			if err != nil && !os.IsNotExist(err) {
+				return false, err
+			}
+			if err == nil && !info.IsDir() {
+				return true, nil
+			}
+		}
+	}
+
+	return false, nil
+}
+
+// isModelDirectory reports whether versionDir, given as [model-name]/[model-version], is a model
+// directory rather than a version of model name. It holds version directories, and either is not
+// itself a version (as in the models directory of this repository), or its versions define a model
+// named after versionDir (as scaffolded by model init). It is never one when its definitions belong
+// to model name, as in a version whose definitions are nested deeper than one level.
+func isModelDirectory(versionDir, name, version string) (bool, error) {
+	versions, err := findModelVersionDirs(versionDir)
+	if err != nil {
+		return false, err
+	}
+	if len(versions) == 0 {
+		return false, nil
+	}
+
+	declared := []string{}
+	for _, v := range versions {
+		names, err := declaredModelNames(filepath.Join(versionDir, v))
+		if err != nil {
+			return false, err
+		}
+		declared = append(declared, names...)
+	}
+	if slices.Contains(declared, name) {
+		return false, nil
+	}
+
+	isVersion, err := hasModelDefinition(versionDir)
+	if err != nil {
+		return false, err
+	}
+	if !isVersion {
+		return true, nil
+	}
+
+	return slices.Contains(declared, version), nil
+}
+
+// shellQuote returns s as a single word of the suggested command, quoted only when it holds
+// whitespace or characters special to the shell, for the shell of the platform mesheryctl runs on.
+func shellQuote(s string) string {
+	return shellQuoteFor(runtime.GOOS, s)
+}
+
+// shellQuoteFor quotes s for the shells of goos. On Windows it uses double quotes, which group
+// a word in cmd.exe, PowerShell and Git Bash alike and need no escaping, as Windows paths cannot
+// contain a double quote; % (cmd.exe) and $ or ` (PowerShell) are still expanded inside them.
+// Elsewhere it uses POSIX single quotes (sh, bash, zsh), inside which nothing is expanded.
+func shellQuoteFor(goos, s string) string {
+	if goos == "windows" {
+		if s != "" && windowsShellSafe.MatchString(s) {
+			return s
+		}
+		return `"` + s + `"`
+	}
+	if s != "" && shellSafe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// declaredModelNames returns the model names declared by the model definitions in dir, directly
+// or one level down, as found by hasModelDefinition. A definition that cannot be parsed is skipped,
+// as the build itself does not parse definitions.
+func declaredModelNames(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	candidates := []string{dir}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			candidates = append(candidates, filepath.Join(dir, entry.Name()))
+		}
+	}
+
+	names := []string{}
+	for _, candidate := range candidates {
+		for _, file := range []string{"model.json", "model.yaml"} {
+			path := filepath.Join(candidate, file)
+			info, err := os.Stat(path)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if info.IsDir() {
+				continue
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+
+			definition := map[string]any{}
+			if file == "model.json" {
+				err = json.Unmarshal(data, &definition)
+			} else {
+				err = yaml.Unmarshal(data, &definition)
+			}
+			if err != nil {
+				continue
+			}
+			if declared, ok := definition["name"].(string); ok && declared != "" {
+				names = append(names, declared)
+			}
+		}
+	}
+
+	return names, nil
+}
+
 func buildModelCompileFolderName(path string, name string, version string) string {
 	dirParts := make([]string, 0, 3)
 	if path != "" {
@@ -177,6 +381,150 @@ func buildModelCompileFolderName(path string, name string, version string) strin
 		dirParts = append(dirParts, version)
 	}
 	return filepath.Join(dirParts...)
+}
+
+// saveOCIArtifact writes the model image as an OCI archive; tests replace it to simulate failures.
+var saveOCIArtifact = meshkitOci.SaveOCIArtifact
+
+// saveModelArchive saves img as an OCI archive at archivePath without ever leaving a partial
+// archive there. It saves to a hidden temporary file in the same directory and renames it to
+// archivePath only after the save succeeds. The same directory keeps the rename on one
+// filesystem, where it replaces archivePath atomically on Unix; on Windows os.Rename still
+// replaces the existing file, though not atomically. On any failure, including a failed rename,
+// the temporary file is removed and an existing archive at archivePath is left unchanged.
+// A symlink at archivePath is followed, so its target is updated and the symlink kept, an
+// existing archive that cannot be written is refused, and an existing archive's permission bits
+// are kept, as when the archive was written in place.
+func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err error) {
+	archivePath, err = resolveArchivePath(archivePath)
+	if err != nil {
+		return err
+	}
+
+	// renaming over a read-only archive would replace it, where writing in place was refused
+	f, err := os.OpenFile(archivePath, os.O_WRONLY, 0)
+	if err != nil && !os.IsNotExist(err) {
+		return meshkitOci.ErrSavingImage(err)
+	}
+	existing := err == nil
+	var perm os.FileMode
+	if existing {
+		// writing in place kept the existing archive's mode; the rename would replace it
+		info, statErr := f.Stat()
+		closeErr := f.Close()
+		if statErr != nil {
+			return statErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		perm = info.Mode().Perm()
+	}
+
+	// a new archive gets the mode os.Create gives it; the replacement for an existing archive is
+	// created no more readable than 0600, since a file opened while wider stays readable through
+	// that descriptor after a later chmod, and gets the existing mode just before the rename
+	createMode := os.FileMode(0o666)
+	if existing {
+		createMode = 0o600
+	}
+	tmpPath, err := createModelArchiveTempFile(archivePath, createMode)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err = saveOCIArtifact(img, tmpPath, repositoryName); err != nil {
+		return err
+	}
+	if existing {
+		if err = os.Chmod(tmpPath, perm); err != nil {
+			return err
+		}
+	}
+	return os.Rename(tmpPath, archivePath)
+}
+
+// maxArchiveSymlinks bounds how many symlinks resolveArchivePath follows, so a symlink loop fails
+const maxArchiveSymlinks = 255
+
+// resolveArchivePath returns the file an archive at archivePath is written to: archivePath
+// itself, or the file a symlink there points to. Writing the archive in place followed the
+// symlink, so renaming over the symlink itself would replace it with a regular file and leave
+// its target stale. For a dangling symlink it returns the missing target, which os.Create
+// creates when it follows the symlink.
+func resolveArchivePath(archivePath string) (string, error) {
+	info, err := os.Lstat(archivePath)
+	if os.IsNotExist(err) {
+		return archivePath, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return archivePath, nil
+	}
+
+	resolved, err := filepath.EvalSymlinks(archivePath)
+	if err == nil {
+		return resolved, nil
+	}
+	if !os.IsNotExist(err) {
+		return "", err
+	}
+
+	// dangling symlink: follow the links one at a time to the missing target
+	path := archivePath
+	for range maxArchiveSymlinks {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		info, err := os.Lstat(target)
+		if os.IsNotExist(err) || (err == nil && info.Mode()&os.ModeSymlink == 0) {
+			return target, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		path = target
+	}
+	return "", &os.PathError{Op: "resolve", Path: archivePath, Err: errors.New("too many levels of symbolic links")}
+}
+
+// createModelArchiveTempFile creates an empty hidden file next to archivePath, named
+// .<name>-<random><ext>, with mode before the umask, and returns its path. Unlike
+// os.CreateTemp, which always uses 0600, the caller chooses the mode: 0666 gives a new archive
+// the mode os.Create gives it.
+func createModelArchiveTempFile(archivePath string, mode os.FileMode) (string, error) {
+	dir, base := filepath.Split(archivePath)
+	ext := filepath.Ext(base)
+	prefix := "." + strings.TrimSuffix(base, ext) + "-"
+
+	// os.CreateTemp also gives up after 10000 name collisions
+	for range 10000 {
+		path := filepath.Join(dir, prefix+strconv.FormatUint(uint64(rand.Uint32()), 10)+ext)
+		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if err := f.Close(); err != nil {
+			_ = os.Remove(path)
+			return "", err
+		}
+		return path, nil
+	}
+	return "", &os.PathError{Op: "createtemp", Path: filepath.Join(dir, prefix+"*"+ext), Err: os.ErrExist}
 }
 
 func buildModelCompileImageName(name string, version string, extension string) string {
@@ -193,6 +541,39 @@ func buildModelCompileImageName(name string, version string, extension string) s
 		name,
 		extension,
 	)
+}
+
+var (
+	ociRepositoryNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$`)
+	ociRepositoryNameInvalid = regexp.MustCompile(`[^a-z0-9]+`)
+	shellSafe                = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+	windowsShellSafe         = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./\\-]+$`)
+)
+
+const (
+	ociRepositoryNameMinLength = 2
+	ociRepositoryNameMaxLength = 255
+)
+
+// ociRepositoryName normalizes modelName into a valid OCI distribution
+// repository name so SaveOCIArtifact succeeds when the model directory name
+// contains spaces or other characters disallowed in image references.
+func ociRepositoryName(modelName string) string {
+	if len(modelName) >= ociRepositoryNameMinLength && len(modelName) <= ociRepositoryNameMaxLength &&
+		ociRepositoryNamePattern.MatchString(modelName) {
+		return modelName
+	}
+	sanitized := strings.Trim(ociRepositoryNameInvalid.ReplaceAllString(strings.ToLower(modelName), "-"), "-")
+	if len(sanitized) > ociRepositoryNameMaxLength {
+		sanitized = strings.TrimRight(sanitized[:ociRepositoryNameMaxLength], "-")
+	}
+	switch {
+	case sanitized == "":
+		return "model"
+	case len(sanitized) < ociRepositoryNameMinLength:
+		return sanitized + "-model"
+	}
+	return sanitized
 }
 
 // hasGitMetadata checks whether .git exists anywhere within src (as a file or directory).

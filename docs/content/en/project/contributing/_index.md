@@ -228,7 +228,13 @@ The automated pipeline executes 9 structured stages:
 <h4>7. Troubleshooting Common Pitfalls</h4>
 <ul>
 <li><strong>Sparse / Partial &amp; Shallow Clones:</strong> Shallow clones fail when pushing to the local gate repository with <code>shallow update not allowed</code>. Unshallow history first (<code>git fetch --unshallow</code>), and note that blobless partial clones (<code>--filter=blob:none</code>) trigger large promisor fetches when pushing to an empty local gate bare repository.</li>
-<li><strong>Native Windows vs. WSL2 / Linux Codespaces:</strong> Running <code>no-mistakes</code> natively on Windows can fail on long-path worktrees and runner invocation (see <a href="https://github.com/meshery/meshery/issues/24674">#24674</a>). Use <strong>WSL2</strong> or a <strong>Linux GitHub Codespace</strong> for a reliable run.</li>
+<li><strong>Native Windows vs. WSL2 / Linux Codespaces:</strong> Running <code>no-mistakes</code> natively on Windows can fail on long-path worktrees and runner invocation (see <a href="https://github.com/meshery/meshery/issues/24674">#24674</a>). Use <strong>WSL2</strong> or a <strong>Linux GitHub Codespace</strong> for a reliable run. If you must run natively:
+<ul>
+<li>Enable long paths in both your clone and the gate repository before the first run (<code>git config core.longpaths true</code>); without it, worktree creation fails with <code>Filename too long</code>.</li>
+<li>Keep about 15 GB free on the drive: the gate repository and each run's worktree hold a full copy of the repository, and worktree setup alone can take 10 minutes or more.</li>
+<li>Keep the daemon in its own long-lived terminal (<code>no-mistakes daemon run</code>); a daemon spawned by a short-lived command can exit with it and fail the run.</li>
+</ul>
+</li>
 <li><strong>GitHub Codespaces <code>HTTP 403</code> in <code>step pr</code>:</strong> Fork Codespaces inject an ambient <code>GITHUB_TOKEN</code> that overrides <code>gh auth login</code>, causing <code>step pr</code> to fail with <code>gh: Resource not accessible by integration (HTTP 403)</code>. Unset <code>GITHUB_TOKEN</code> and export your authenticated CLI token before running the gate:
 <pre><code>unset GITHUB_TOKEN
 export GH_TOKEN="$(gh auth token)"</code></pre>
