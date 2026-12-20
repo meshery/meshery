@@ -431,4 +431,30 @@ func TestMergeCredentialSecrets(t *testing.T) {
 		}
 	})
 
+	t.Run("mixed legacy replacement updates canonical Grafana auth", func(t *testing.T) {
+		existing := map[string]interface{}{
+			"credentialName": "legacy-grafana",
+			"secret":         "old-token",
+		}
+		incoming := map[string]interface{}{
+			"grafanaURL": "https://g.example",
+			"secret":     "new-token",
+		}
+
+		got, _ := mergeCredentialSecretsForType("grafana", existing, incoming)
+		want := map[string]interface{}{
+			"grafanaURL":    "https://g.example",
+			"grafanaAPIKey": "new-token",
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("mergeCredentialSecretsForType() = %#v, want %#v", got, want)
+		}
+		if _, exists := got["secret"]; exists {
+			t.Fatalf("legacy secret key remains after replacement: %#v", got)
+		}
+		if auth := CredentialAuthSecret(got); auth != "new-token" {
+			t.Fatalf("CredentialAuthSecret() = %q, want %q", auth, "new-token")
+		}
+	})
+
 }

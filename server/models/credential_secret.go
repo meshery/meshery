@@ -179,7 +179,20 @@ func mergeCredentialSecretsForType(credentialType string, existing, incoming map
 			}
 		}
 	}
+	legacySecretReplaced := false
+	if authKey, ok := legacyAuthMigrationKey(credentialType); ok {
+		_, hasExplicitCanonical := resolvedIncoming[authKey]
+		if _, hasExistingCanonical := merged[authKey]; hasExistingCanonical && !hasExplicitCanonical {
+			if secretStr, ok := resolvedIncoming["secret"].(string); ok {
+				merged[authKey] = secretStr
+				legacySecretReplaced = true
+			}
+		}
+	}
 	for k, v := range resolvedIncoming {
+		if k == "secret" && legacySecretReplaced {
+			continue
+		}
 		if inMap, ok := v.(map[string]interface{}); ok {
 			if exMap, ok := merged[k].(map[string]interface{}); ok {
 				merged[k] = MergeCredentialSecrets(exMap, inMap)
