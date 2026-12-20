@@ -29,9 +29,7 @@ func TestDedupeModelsForWebsite(t *testing.T) {
 	assert.Equal(t, rows[3], deduped[2].ModelCSV)
 	assert.Empty(t, deduped[2].duplicates)
 
-	registrants, names := deduped[1].registrantsAndNames()
-	assert.Equal(t, []string{"artifacthub", "github", "meshery"}, registrants)
-	assert.Equal(t, []string{"Cert Manager", "cert-manager"}, names)
+	assert.Equal(t, []string{"Cert Manager", "cert-manager"}, deduped[1].modelNames())
 
 	assert.Empty(t, dedupeModelsForWebsite(nil))
 }
@@ -47,6 +45,34 @@ func TestMergedComponents_ModelWithoutDuplicatesIsUntouched(t *testing.T) {
 	assert.Equal(t, comps, model.mergedComponents(map[string]map[string][]meshkitRegistryUtils.ComponentCSV{
 		"artifacthub": {"cert-manager": comps},
 		"github":      {"cert-manager": {{Component: "Challenge"}}},
+	}))
+}
+
+func TestMergedComponents_ReadsOnlyPublishedRows(t *testing.T) {
+	model := websiteModel{
+		ModelCSV: meshkitRegistryUtils.ModelCSV{Registrant: "artifacthub", Model: "cert-manager"},
+		duplicates: []meshkitRegistryUtils.ModelCSV{
+			{Registrant: "github", Model: "Cert Manager"},
+			{Registrant: "artifacthub", Model: "Cert Manager"},
+		},
+	}
+
+	assert.Equal(t, []meshkitRegistryUtils.ComponentCSV{
+		{Component: "Issuer", Description: "first row"},
+		{Component: "Challenge", Description: "second row"},
+		{Component: "Order", Description: "third row"},
+	}, model.mergedComponents(map[string]map[string][]meshkitRegistryUtils.ComponentCSV{
+		"artifacthub": {
+			"cert-manager": {{Component: "Issuer", Description: "first row"}},
+			"Cert Manager": {
+				{Component: "Challenge", Description: "third row"},
+				{Component: "Order", Description: "third row"},
+			},
+		},
+		"github": {
+			"Cert Manager": {{Component: "Challenge", Description: "second row"}},
+			"cert-manager": {{Component: "Unpublished"}},
+		},
 	}))
 }
 

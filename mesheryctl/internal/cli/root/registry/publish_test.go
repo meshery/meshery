@@ -177,8 +177,9 @@ func TestWebsiteSystem_JSDeduplicatesModels(t *testing.T) {
 			duplicate: with(func(m *meshkitRegistryUtils.ModelCSV) {
 				m.DocsURL = "https://docs.meshery.io/second"
 				m.SVGColor = "<svg>second</svg>"
+				m.HowItWorks = "second"
 			}),
-			wantLog: `duplicate row "cert-manager" of model "cert-manager" differs in DocsURL, SVGColor`,
+			wantLog: `duplicate row "cert-manager" of model "cert-manager" differs in DocsURL, SVGColor, HowItWorks`,
 		},
 	}
 

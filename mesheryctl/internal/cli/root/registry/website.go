@@ -61,6 +61,15 @@ func differingModelFields(a, b meshkitRegistryUtils.ModelCSV) []string {
 		{"SVGColor", a.SVGColor == b.SVGColor},
 		{"SVGWhite", a.SVGWhite == b.SVGWhite},
 		{"Description", a.Description == b.Description},
+		{"PageSubtTitle", a.PageSubtTitle == b.PageSubtTitle},
+		{"Feature1", a.Feature1 == b.Feature1},
+		{"Feature2", a.Feature2 == b.Feature2},
+		{"Feature3", a.Feature3 == b.Feature3},
+		{"HowItWorks", a.HowItWorks == b.HowItWorks},
+		{"HowItWorksDetails", a.HowItWorksDetails == b.HowItWorksDetails},
+		{"PublishToSites", a.PublishToSites == b.PublishToSites},
+		{"AboutProject", a.AboutProject == b.AboutProject},
+		{"StandardBlurb", a.StandardBlurb == b.StandardBlurb},
 	} {
 		if !field.equal {
 			fields = append(fields, field.name)
@@ -69,21 +78,23 @@ func differingModelFields(a, b meshkitRegistryUtils.ModelCSV) []string {
 	return fields
 }
 
-// registrantsAndNames returns the distinct registrants and raw model names used
-// across the kept row and its duplicates, those of the kept row first.
-func (m websiteModel) registrantsAndNames() (registrants, names []string) {
-	seenRegistrants, seenNames := map[string]bool{}, map[string]bool{}
-	for _, row := range append([]meshkitRegistryUtils.ModelCSV{m.ModelCSV}, m.duplicates...) {
-		if !seenRegistrants[row.Registrant] {
-			seenRegistrants[row.Registrant] = true
-			registrants = append(registrants, row.Registrant)
-		}
-		if !seenNames[row.Model] {
-			seenNames[row.Model] = true
+// rows returns the kept row followed by its duplicates, in sheet order.
+func (m websiteModel) rows() []meshkitRegistryUtils.ModelCSV {
+	return append([]meshkitRegistryUtils.ModelCSV{m.ModelCSV}, m.duplicates...)
+}
+
+// modelNames returns the distinct raw model names used across the kept row and
+// its duplicates, that of the kept row first.
+func (m websiteModel) modelNames() []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, row := range m.rows() {
+		if !seen[row.Model] {
+			seen[row.Model] = true
 			names = append(names, row.Model)
 		}
 	}
-	return registrants, names
+	return names
 }
 
 // mergedComponents returns the components of the kept row and its duplicates,
@@ -96,14 +107,11 @@ func (m websiteModel) mergedComponents(all map[string]map[string][]meshkitRegist
 
 	var merged []meshkitRegistryUtils.ComponentCSV
 	seen := map[string]bool{}
-	registrants, names := m.registrantsAndNames()
-	for _, registrant := range registrants {
-		for _, name := range names {
-			for _, comp := range all[registrant][name] {
-				if !seen[comp.Component] {
-					seen[comp.Component] = true
-					merged = append(merged, comp)
-				}
+	for _, row := range m.rows() {
+		for _, comp := range all[row.Registrant][row.Model] {
+			if !seen[comp.Component] {
+				seen[comp.Component] = true
+				merged = append(merged, comp)
 			}
 		}
 	}
@@ -114,7 +122,7 @@ func (m websiteModel) mergedComponents(all map[string]map[string][]meshkitRegist
 // group without exact duplicates. Relationships are keyed by model name alone, so
 // there is nothing to merge when the group shares a single name.
 func (m websiteModel) mergedRelationships(all map[string][]meshkitRegistryUtils.RelationshipCSV) []meshkitRegistryUtils.RelationshipCSV {
-	_, names := m.registrantsAndNames()
+	names := m.modelNames()
 	if len(names) == 1 {
 		return all[m.Model]
 	}
