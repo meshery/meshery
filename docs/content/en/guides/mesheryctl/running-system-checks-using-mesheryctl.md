@@ -63,6 +63,12 @@ context's platform for this run. See the
 [doctor reference]({{< ref "reference/mesheryctl/system/doctor.md" >}})
 for the checks and verdict.
 
+Use `--output-format json` (or `yaml`) to print the result as a machine-readable
+document on stdout, for example `mesheryctl system doctor -o json`. The exit
+status is still non-zero when issues are found.
+
+If doctor cannot start the checks at all (for example an unsupported platform), it prints a normal error and writes no JSON or YAML document to stdout.
+
 ## Check one part of a deployment
 
 Each of these flags runs only its own check:
@@ -72,6 +78,34 @@ Each of these flags runs only its own check:
 | Every registered Meshery Adapter | `mesheryctl system check --adapters` (or `--components`) |
 | One Meshery Adapter | `mesheryctl system check --adapter meshery-istio`, or include the port: `--adapter meshery-istio:10000` |
 | Meshery Operator, MeshSync, and Meshery Broker (Kubernetes only) | `mesheryctl system check --operator` |
+
+For each component in the `meshery` namespace, one non-terminating pod in
+the `Running` phase with `Ready=True` is enough. The check ignores
+Job pods (including Helm hooks) and Meshery Server pods, even when their
+names resemble a component's name.
+
+The check fails if no ready Meshery Operator pod is controlled by a
+ReplicaSet. The check looks for the standard pod name (`meshery-operator`
+after removing generated suffixes) or the label
+`app.kubernetes.io/name=meshery-operator`. The image repository determines
+when the check requires one of these identifiers.
+
+- Stock images (`meshery/meshery-operator` or `docker.io/meshery/meshery-operator`)
+  match with any command, even without either identifier.
+- Mirrors whose repository ends in `/meshery/meshery-operator` match with any
+  command if either identifier is present. If neither identifier is present, the
+  container must be named `manager` and its `command` must be exactly `["/manager"]`.
+- Other custom mirror paths, such as `registry.example.com/platform/operator`,
+  require at least one identifier and a container `command` of exactly
+  `["/manager"]`. The container name alone cannot identify the Operator.
+
+When the exact command is required, put additional flags in `args`. For example,
+use `command: ["/manager"]` and `args: ["--enable-leader-election"]`.
+Using `command: ["/manager", "--enable-leader-election"]` fails this check.
+
+After the Operator passes, the check counts a failure for each dependency with
+no ready pods. A ready Broker pod also triggers a check of the Broker custom
+resource's advertised endpoints.
 
 The adapter checks ask Meshery Server for your session, so log in with `mesheryctl system login` first. If the session request times out, the adapter check fails.
 

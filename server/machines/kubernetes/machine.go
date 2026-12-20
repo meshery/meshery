@@ -111,23 +111,34 @@ func Initial() machines.State {
 }
 
 type MachineCtx struct {
-	K8sContext          models.K8sContext
-	MesheryCtrlsHelper  *models.MesheryControllersHelper
-	K8sCompRegHelper    *models.ComponentsRegistrationHelper
-	EventBroadcaster    *models.Broadcast
-	clientset           *kubernetes.Client
-	log                 logger.Handler
-	OperatorTracker     *models.OperatorTracker
-	K8scontextChannel   *models.K8scontextChan
-	RegistryManager     *meshmodel.RegistryManager
-	setupLock           sync.Mutex
-	lifecycleLock       sync.Mutex
-	setupInProgress     bool
-	retryPending        bool
-	disconnected        bool
+	K8sContext         models.K8sContext
+	MesheryCtrlsHelper *models.MesheryControllersHelper
+	K8sCompRegHelper   *models.ComponentsRegistrationHelper
+	EventBroadcaster   *models.Broadcast
+	clientset          *kubernetes.Client
+	log                logger.Handler
+	OperatorTracker    *models.OperatorTracker
+	K8scontextChannel  *models.K8scontextChan
+	RegistryManager    *meshmodel.RegistryManager
+	setupLock          sync.Mutex
+	// controllerLock serializes connect attach and async detach work without
+	// holding setupLock across I/O. Lock order: controllerLock -> setupLock,
+	// and controllerLock -> MesheryControllersHelper.lifecycleMu.
+	controllerLock   sync.Mutex
+	lifecycleLock    sync.Mutex
+	setupInProgress  bool
+	setupBumpedEpoch bool
+	retryPending     bool
+	disconnected     bool
+	// lifecycleEpoch increments when a new lifecycle context begins after
+	// disconnect/init so a queued detachFromClusterAsyncForEpoch skips teardown
+	// if a newer connected epoch has already started.
+	lifecycleEpoch      uint64
+	sessionEpoch        uint64
 	lifecycleCtx        context.Context
 	lifecycleCancel     context.CancelFunc
 	detachFromClusterFn func(context.Context, models.K8sContext)
+	detachWG            sync.WaitGroup
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
@@ -164,21 +175,41 @@ func (m *MachineCtx) LifecycleContext() context.Context {
 }
 
 func (m *MachineCtx) detachFromClusterAsync(ctx context.Context, k8sCtx models.K8sContext) {
+	m.setupLock.Lock()
+	epoch := m.lifecycleEpoch
+	m.setupLock.Unlock()
+	m.detachFromClusterAsyncForEpoch(ctx, k8sCtx, epoch)
+}
+
+func (m *MachineCtx) detachFromClusterAsyncForEpoch(ctx context.Context, k8sCtx models.K8sContext, detachEpoch uint64) {
 	detachBaseCtx := context.WithoutCancel(ctx)
+	m.detachWG.Add(1)
 	go func() {
+		defer m.detachWG.Done()
+		m.controllerLock.Lock()
+		defer m.controllerLock.Unlock()
+
 		m.setupLock.Lock()
-		defer m.setupLock.Unlock()
-		detachCtx, cancelDetach := context.WithTimeout(detachBaseCtx, 30*time.Second)
-		defer cancelDetach()
-		if m.detachFromClusterFn != nil {
-			m.detachFromClusterFn(detachCtx, k8sCtx)
+		if m.lifecycleEpoch != detachEpoch {
+			m.setupLock.Unlock()
 			return
 		}
-		if m.MesheryCtrlsHelper != nil {
+		detachFn := m.detachFromClusterFn
+		ctrlsHelper := m.MesheryCtrlsHelper
+		operatorTracker := m.OperatorTracker
+		m.setupLock.Unlock()
+
+		detachCtx, cancelDetach := context.WithTimeout(detachBaseCtx, 30*time.Second)
+		defer cancelDetach()
+		if detachFn != nil {
+			detachFn(detachCtx, k8sCtx)
+			return
+		}
+		if ctrlsHelper != nil {
 			// Releases this connection's claim on the cluster's Meshery Operator
 			// without uninstalling it: the operator is cluster-scoped and other
 			// connections may still depend on it.
-			m.MesheryCtrlsHelper.DetachFromCluster(detachCtx, m.OperatorTracker, k8sCtx)
+			ctrlsHelper.DetachFromCluster(detachCtx, operatorTracker, k8sCtx)
 		}
 	}()
 }
@@ -204,16 +235,11 @@ func (m *MachineCtx) IsDisconnected() bool {
 	return m.disconnected
 }
 
-// SetDisconnected updates the connection lifecycle state while serializing
-// against cache flushes. Always acquire lifecycleLock before setupLock.
-func (m *MachineCtx) SetDisconnected(disconnected bool) {
-	m.lifecycleLock.Lock()
-	defer m.lifecycleLock.Unlock()
-
-	m.setupLock.Lock()
+func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	m.disconnected = disconnected
 	if disconnected {
 		m.retryPending = false
+		m.setupBumpedEpoch = false
 		if m.lifecycleCancel != nil {
 			m.lifecycleCancel()
 			m.lifecycleCancel = nil
@@ -222,9 +248,35 @@ func (m *MachineCtx) SetDisconnected(disconnected bool) {
 			cancel()
 			m.lifecycleCtx = ctx
 		}
-	} else if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
+		return
+	}
+	if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
+		m.lifecycleEpoch++
+		m.sessionEpoch++
 		m.resetLifecycleLocked()
 	}
+}
+
+func (m *MachineCtx) disconnectForDetach() (models.K8sContext, uint64) {
+	m.lifecycleLock.Lock()
+	defer m.lifecycleLock.Unlock()
+
+	m.setupLock.Lock()
+	m.setDisconnectedLocked(true)
+	k8sCtx := m.K8sContext
+	epoch := m.lifecycleEpoch
+	m.setupLock.Unlock()
+	return k8sCtx, epoch
+}
+
+// SetDisconnected updates the connection lifecycle state while serializing
+// against cache flushes. Always acquire lifecycleLock before setupLock.
+func (m *MachineCtx) SetDisconnected(disconnected bool) {
+	m.lifecycleLock.Lock()
+	defer m.lifecycleLock.Unlock()
+
+	m.setupLock.Lock()
+	m.setDisconnectedLocked(disconnected)
 	m.setupLock.Unlock()
 }
 

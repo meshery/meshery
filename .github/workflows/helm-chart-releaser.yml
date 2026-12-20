@@ -13,6 +13,8 @@ on:
       - 'master'
     paths:
       - 'install/kubernetes/**'
+      - 'install/scripts/test_adapter_ingress.py'
+      - 'install/scripts/test_meshery_ingress.py'
   workflow_call:      
   workflow_dispatch:
     inputs:
@@ -53,6 +55,10 @@ jobs:
         ./install/scripts/check-operator-chart-appversions.sh install/kubernetes/helm/meshery-operator
     - name: Validate Meshery probe ports
       run: /usr/bin/python3 install/scripts/test_meshery_probe_port.py
+    - name: Validate Meshery Ingress TLS hosts
+      run: /usr/bin/python3 install/scripts/test_meshery_ingress.py
+    - name: Validate adapter Ingress backends
+      run: /usr/bin/python3 install/scripts/test_adapter_ingress.py
     - name: Validate operator Ingress backends
       run: /usr/bin/python3 install/scripts/test_operator_ingress.py
     - name: validate meshery-operator

@@ -19,14 +19,17 @@ export const downloadFileFromUrl = (url, name) => {
 };
 
 /*
+ * Fetches the file before initiating a browser download. Rejections let callers
+ * distinguish request failures from successful retrieval; resolution does not
+ * confirm that the browser has saved the file to disk.
  * @param {string} type - must be a supported type (pattern, filter); throws if invalid
  * @param {string} id - id of the file to download
- * @param {string} name - name of the file to download
+ * @param {string} name - fallback filename when Content-Disposition has no filename
  * @param {string} source_type - source type of the file to download
  * @throws {Error} if type is not a supported download type
- * @returns {void}
+ * @returns {Promise<void>}
  */
-export default function downloadContent({ id, type, name, source_type, params }) {
+export default async function downloadContent({ id, type, name, source_type, params }) {
   const downloadFn = Object.prototype.hasOwnProperty.call(DOWNLOAD_PATH, type)
     ? DOWNLOAD_PATH[type]
     : undefined;
@@ -37,7 +40,32 @@ export default function downloadContent({ id, type, name, source_type, params })
   if (!uri) {
     throw new Error(`Invalid type of content to download: ${type}`);
   }
-  downloadFileFromUrl(uri, name);
+  const response = await fetch(uri, { redirect: 'error' });
+  if (!response.ok) {
+    throw new Error(`Download failed (HTTP ${response.status})`);
+  }
+  const disposition = response.headers.get('Content-Disposition');
+  const filename = disposition?.match(/(?:^|;)\s*filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/i);
+  const rawDownloadName = filename?.[1]?.replace(/\\(.)/g, '$1') || filename?.[2]?.trim() || name;
+  const downloadName = (() => {
+    if (![...rawDownloadName].every((char) => char.charCodeAt(0) <= 255)) {
+      return rawDownloadName;
+    }
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(
+        Uint8Array.from(rawDownloadName, (char) => char.charCodeAt(0)),
+      );
+    } catch {
+      return rawDownloadName;
+    }
+  })();
+  const blob = await response.blob();
+  const url = window.URL.createObjectURL(blob);
+  try {
+    downloadFileFromUrl(url, downloadName);
+  } finally {
+    setTimeout(() => window.URL.revokeObjectURL(url), 0);
+  }
 }
 
 export const downloadFileFromContent = (content, fileName, type) => {
