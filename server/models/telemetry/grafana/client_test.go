@@ -1069,3 +1069,54 @@ func TestGetBoardStatCalculation(t *testing.T) {
 		}
 	}
 }
+
+// TestQueryRangeFallbackSurfacesDatasourceListFailure verifies that a failed
+// datasource-list lookup is reported as the upstream failure instead of being
+// masked as a missing datasource. A 503 while resolving a name must not tell
+// the user the datasource does not exist, and a direct UID query in the same
+// batch must still succeed.
+func TestQueryRangeFallbackSurfacesDatasourceListFailure(t *testing.T) {
+	const okPayload = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/datasources":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`list unavailable`))
+		case "/api/datasources/proxy/uid/dev-cortex/api/v1/query_range":
+			w.WriteHeader(http.StatusNotFound)
+		case "/api/datasources/proxy/uid/abc123/api/v1/query_range":
+			_, _ = w.Write([]byte(okPayload))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "", nil)
+
+	_, err := c.QueryRange(context.Background(), "dev-cortex", url.Values{"query": {"up"}})
+	if err == nil {
+		t.Fatal("single query: expected error, got nil")
+	}
+	var dsErr *DatasourceNotFoundError
+	if errors.As(err, &dsErr) {
+		t.Fatalf("single query: list failure was masked as DatasourceNotFoundError: %v", err)
+	}
+	if got := StatusCode(err); got != http.StatusServiceUnavailable {
+		t.Fatalf("single query: status = %d, want %d (%v)", got, http.StatusServiceUnavailable, err)
+	}
+
+	results := c.QueryRangeBatch(context.Background(), "1", "2", "15", []BatchQuery{
+		{ID: "1:A", DS: "dev-cortex", Query: "up"},
+		{ID: "2:A", DS: "abc123", Query: "up"},
+	})
+	if len(results) != 2 {
+		t.Fatalf("batch query: got %d results, want 2", len(results))
+	}
+	if results[0].Err == nil || errors.As(results[0].Err, &dsErr) {
+		t.Fatalf("batch query: list failure was masked as DatasourceNotFoundError: %v", results[0].Err)
+	}
+	if results[1].Err != nil || string(results[1].Body) != okPayload {
+		t.Fatalf("batch query: direct uid result = %+v, want success", results[1])
+	}
+}
