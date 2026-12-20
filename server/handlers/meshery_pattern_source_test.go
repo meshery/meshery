@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -199,14 +200,16 @@ func TestGetMesheryPatternSourceHandler_Success_OriginalDesign(t *testing.T) {
 		sourceType  string
 		content     []byte
 		contentType string
+		attachment  bool
 	}{
-		{"OCI archive", "meshery-design", archive, "application/x-tar"},
-		{"Design archive", string(models.Design), archive, "application/x-tar"},
-		{"text design", "meshery-design", []byte(legacyDesignJSON), "application/x-yaml"},
-		{"Kubernetes Manifest archive", string(models.K8sManifest), archive, "application/x-yaml"},
-		{"Docker Compose archive", string(models.DockerCompose), archive, "application/x-yaml"},
-		{"other source archive", "other", archive, "application/x-yaml"},
-		{"Helm Chart text", string(models.HelmChart), []byte(legacyDesignJSON), "application/x-tar"},
+		{"OCI archive", "meshery-design", archive, "application/tar", true},
+		{"Design archive", string(models.Design), archive, "application/tar", true},
+		{"text design", "meshery-design", []byte(legacyDesignJSON), "application/x-yaml", false},
+		{"legacy text design", string(models.Design), []byte(legacyDesignJSON), "application/x-yaml", false},
+		{"Kubernetes Manifest archive", string(models.K8sManifest), archive, "application/x-yaml", false},
+		{"Docker Compose archive", string(models.DockerCompose), archive, "application/x-yaml", false},
+		{"other source archive", "other", archive, "application/x-yaml", false},
+		{"Helm Chart text", string(models.HelmChart), []byte(legacyDesignJSON), "application/x-tar", false},
 	}
 
 	for _, tc := range tests {
@@ -227,6 +230,15 @@ func TestGetMesheryPatternSourceHandler_Success_OriginalDesign(t *testing.T) {
 			}
 			if got := rec.Header().Get("Content-Type"); got != tc.contentType {
 				t.Errorf("expected Content-Type %q, got %q", tc.contentType, got)
+			}
+			disposition := rec.Header().Get("Content-Disposition")
+			if tc.attachment {
+				kind, params, err := mime.ParseMediaType(disposition)
+				if err != nil || kind != "attachment" || params["filename"] != patID.String()+".tar" {
+					t.Errorf("expected a .tar attachment for %s, got %q", patID, disposition)
+				}
+			} else if disposition != "" {
+				t.Errorf("unexpected Content-Disposition %q", disposition)
 			}
 			if !bytes.Equal(rec.Body.Bytes(), tc.content) {
 				t.Errorf("downloaded bytes differ from the original source")

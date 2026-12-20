@@ -31,6 +31,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	encoding "github.com/meshery/meshkit/encoding"
 	meshkitutils "github.com/meshery/meshkit/utils"
+	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -235,7 +236,8 @@ func generateFilename(patternName, design, designType, sourceType, contentType s
 	case "original":
 		if models.DesignType(sourceType) == models.HelmChart {
 			filename += ".tar.gz"
-		} else if (models.DesignType(sourceType) == models.Design || sourceType == "meshery-design") && mediaType == "application/x-tar" {
+		} else if (sourceType == string(core.MesheryDesign) || sourceType == string(models.Design)) &&
+			(mediaType == "application/tar" || mediaType == "application/x-tar") {
 			filename += ".tar"
 		} else {
 			filename += ".yaml"
@@ -352,9 +354,13 @@ func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (mode
 }
 
 func getUniqueFilename(filename string) string {
-	base, ext := filepath.Split(strings.TrimSuffix(filename, filepath.Ext(filename)))
+	ext := filepath.Ext(filename)
+	if strings.HasSuffix(filename, ".tar.gz") {
+		ext = ".tar.gz"
+	}
+	base := strings.TrimSuffix(filename, ext)
 	for i := 1; ; i++ {
-		if _, err := os.Stat(filename); os.IsNotExist(err) {
+		if _, err := os.Lstat(filename); err != nil {
 			break
 		}
 		filename = fmt.Sprintf("%s(%d)%s", base, i, ext)

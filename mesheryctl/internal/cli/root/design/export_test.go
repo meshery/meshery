@@ -319,16 +319,17 @@ func TestExportDesignFileExtension(t *testing.T) {
 	}
 
 	tests := []struct {
-		name, designType, sourceType, downloadPath, wantFile, contentType string
+		name, designType, sourceType, downloadPath, wantFile, contentType, wantRepeat string
 	}{
-		{"oci image is a tar", "oci", string(models.Design), "?oci=true", "my-design_ef1234567890.tar", ""},
-		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", ""},
-		{"original kubernetes manifest with tar media type is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "application/x-tar"},
-		{"original docker compose with tar media type is yaml", "original", string(models.DockerCompose), "/Docker%20Compose", "my-design_ef1234567890.yaml", "application/x-tar"},
-		{"original helm chart is a gzipped tar", "original", string(models.HelmChart), "/Helm%20Chart", "my-design_ef1234567890.tar.gz", "application/x-tar"},
-		{"original OCI archive is a tar", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.tar", "application/x-tar"},
-		{"original Design archive is a tar", "original", string(models.Design), "/Design", "my-design_ef1234567890.tar", "application/x-tar"},
-		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml"},
+		{"oci image is a tar", "oci", string(models.Design), "?oci=true", "my-design_ef1234567890.tar", "", "my-design_ef1234567890(1).tar"},
+		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "", "my-design_ef1234567890(1).yaml"},
+		{"original kubernetes manifest with tar media type is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "application/x-tar", "my-design_ef1234567890(1).yaml"},
+		{"original docker compose with tar media type is yaml", "original", string(models.DockerCompose), "/Docker%20Compose", "my-design_ef1234567890.yaml", "application/x-tar", "my-design_ef1234567890(1).yaml"},
+		{"original helm chart is a gzipped tar", "original", string(models.HelmChart), "/Helm%20Chart", "my-design_ef1234567890.tar.gz", "application/x-tar", "my-design_ef1234567890(1).tar.gz"},
+		{"original OCI archive is a tar", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.tar", "application/tar", "my-design_ef1234567890(1).tar"},
+		{"original Design archive is a tar", "original", string(models.Design), "/Design", "my-design_ef1234567890.tar", "application/x-tar", "my-design_ef1234567890(1).tar"},
+		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml", "my-design_ef1234567890(1).yaml"},
+		{"original legacy text design is yaml", "original", string(models.Design), "/Design", "my-design_ef1234567890.yaml", "application/x-yaml", "my-design_ef1234567890(1).yaml"},
 	}
 
 	for _, tt := range tests {
@@ -367,23 +368,17 @@ func TestExportDesignFileExtension(t *testing.T) {
 			outputDir = t.TempDir()
 			defer func() { outputDir = prevOutputDir }()
 
-			if err := exportDesign(testContext.BaseURL, design, tt.designType); err != nil {
-				t.Fatalf("exportDesign: %v", err)
-			}
-
-			gotContent, err := os.ReadFile(filepath.Join(outputDir, tt.wantFile))
-			if err != nil {
-				entries, _ := os.ReadDir(outputDir)
-				var got []string
-
-				for _, e := range entries {
-					got = append(got, e.Name())
+			for _, filename := range []string{tt.wantFile, tt.wantRepeat} {
+				if err := exportDesign(testContext.BaseURL, design, tt.designType); err != nil {
+					t.Fatalf("exportDesign: %v", err)
 				}
-
-				t.Fatalf("expected %s to be written, directory has %v", tt.wantFile, got)
-			}
-			if !bytes.Equal(gotContent, content) {
-				t.Fatal("exported file content differs from the downloaded source")
+				got, err := os.ReadFile(filepath.Join(outputDir, filename))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(got, content) {
+					t.Errorf("exported file %s differs from the downloaded source", filename)
+				}
 			}
 		})
 	}

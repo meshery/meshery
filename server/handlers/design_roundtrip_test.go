@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -469,7 +470,7 @@ func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
 		patterns: make(map[string]*models.MesheryPattern),
 	}}
 
-	importArchive := func(name, filename string, content []byte) {
+	importArchive := func(name, filename string, content []byte) *models.MesheryPattern {
 		t.Helper()
 		var body pattern.MesheryPatternImportRequestBody
 		if err := body.FromMesheryPatternImportFilePayload(pattern.MesheryPatternImportFilePayload{
@@ -489,17 +490,22 @@ func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
 		if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
 			t.Fatalf("import %s: status=%d, body=%s", filename, rec.Code, rec.Body.String())
 		}
+		var imported models.MesheryPattern
+		if err := json.Unmarshal(rec.Body.Bytes(), &imported); err != nil {
+			t.Fatalf("decode imported design: %v", err)
+		}
+		if imported.ID == nil {
+			t.Fatal("imported design has no ID")
+		}
+		saved := prov.patterns[imported.ID.String()]
+		if saved == nil {
+			t.Fatalf("imported design %s was not saved", imported.ID)
+		}
+		return saved
 	}
 
-	importArchive("original-oci", "source.tar", archive)
-	if len(prov.patterns) != 1 {
-		t.Fatalf("expected one imported design, got %d", len(prov.patterns))
-	}
-	var id string
-	var saved *models.MesheryPattern
-	for id, saved = range prov.patterns {
-		break
-	}
+	saved := importArchive("original-oci", "source.tar", archive)
+	id := saved.ID.String()
 	if !bytes.Equal(saved.SourceContent, archive) {
 		t.Fatal("initial import did not preserve the original archive")
 	}
@@ -514,13 +520,23 @@ func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("original source download: status=%d, body=%s", rec.Code, rec.Body.String())
 	}
-	if got := rec.Header().Get("Content-Type"); got != "application/x-tar" {
-		t.Fatalf("original source Content-Type = %q, want application/x-tar", got)
+	if got := rec.Header().Get("Content-Type"); got != "application/tar" {
+		t.Fatalf("original source Content-Type = %q, want application/tar", got)
 	}
 	if !bytes.Equal(rec.Body.Bytes(), archive) {
 		t.Fatal("original export changed the archive bytes")
 	}
 
-	// The CLI uses the verified tar content type to choose this extension.
-	importArchive("reimported-oci", "exported.tar", rec.Body.Bytes())
+	disposition := rec.Header().Get("Content-Disposition")
+	kind, params, err := mime.ParseMediaType(disposition)
+	if err != nil || kind != "attachment" || params["filename"] != id+".tar" {
+		t.Fatalf("expected a .tar attachment for %s, got %q", id, disposition)
+	}
+	reimported := importArchive("reimported-oci", params["filename"], rec.Body.Bytes())
+	if reimported.ID.String() == id || len(prov.patterns) != 2 {
+		t.Fatal("reimport did not save a distinct design")
+	}
+	if !bytes.Equal(reimported.SourceContent, archive) {
+		t.Fatal("reimport did not preserve the original archive in storage")
+	}
 }
