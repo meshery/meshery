@@ -69,6 +69,56 @@ describe('compatibilityAnalysisUtils', () => {
   });
 
   describe('buildCompatibilityAnalysis', () => {
+    const web = { displayName: 'web', component: { kind: 'Deployment' } };
+    const note = { displayName: 'note', metadata: { isAnnotation: true } };
+    const selectedK8sContexts = ['east', 'west'];
+
+    it('keeps the same matrix and next steps when a visual annotation is added', () => {
+      const analyze = (components: (typeof web | typeof note)[]) =>
+        buildCompatibilityAnalysis({
+          design: { schemaVersion: 'designs.meshery.io/v1beta1', components },
+          selectedK8sContexts,
+          dryRunResponse: { web: { east: { success: true }, west: { success: true } } },
+        });
+
+      expect(analyze([web, note])).toEqual(analyze([web]));
+    });
+
+    it('keeps genuine gaps on the affected cluster in an annotated pattern file', () => {
+      const result = buildCompatibilityAnalysis({
+        design: { pattern_file: { components: [web, note] } },
+        selectedK8sContexts,
+        dryRunResponse: { web: { east: { success: true } } },
+      });
+
+      expect(result.metrics).toMatchObject({ totalResources: 1, incompleteCount: 1 });
+      expect(result.resources[0]?.clusterResults.west?.status).toBe('incomplete');
+      expect(result.clusterSummaries.map((summary) => summary.incomplete)).toEqual([0, 1]);
+      expect(result.nextSteps).not.toContain('Design is ready for deployment.');
+    });
+
+    it('keeps a deployable component even when no cluster returns a result for it', () => {
+      const result = buildCompatibilityAnalysis({
+        design: { components: [web, note] },
+        selectedK8sContexts,
+        dryRunResponse: {},
+      });
+
+      expect(result.resources.map((resource) => resource.resourceName)).toEqual(['web']);
+      expect(result.metrics.incompleteCount).toBe(1);
+    });
+
+    it('reports no resources or deployment readiness for an annotation-only design', () => {
+      const result = buildCompatibilityAnalysis({
+        design: { schemaVersion: 'designs.meshery.io/v1beta1', components: [note] },
+        selectedK8sContexts,
+        dryRunResponse: {},
+      });
+
+      expect(result.resources).toHaveLength(0);
+      expect(result.nextSteps).toEqual(['No resources found to validate.']);
+    });
+
     it('builds a multi-cluster matrix from dryRunResponse', () => {
       const dryRunResponse = {
         frontend: {

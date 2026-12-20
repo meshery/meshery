@@ -1,5 +1,6 @@
 import { trueRandom } from '../lib/trueRandom';
 import * as jsYaml from 'js-yaml';
+import { isDesignAnnotation } from './isDesignAnnotation';
 import { findWorkloadByName } from './workloadFilter';
 import { APP_MODE, EVENT_TYPES } from './Enum';
 import _ from 'lodash';
@@ -434,11 +435,9 @@ export const processDesign = (design = {}) => {
     };
   }
 
-  const isAnnotation = (component) => component?.metadata?.isAnnotation;
-
   const components = Array.isArray(normalizedDesign.components) ? normalizedDesign.components : [];
-  const configurableComponents = components.filter(_.negate(isAnnotation));
-  const annotationComponents = components.filter(isAnnotation);
+  const configurableComponents = components.filter(_.negate(isDesignAnnotation));
+  const annotationComponents = components.filter(isDesignAnnotation);
 
   return {
     configurableComponents,

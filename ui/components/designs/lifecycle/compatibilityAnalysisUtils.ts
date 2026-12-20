@@ -3,6 +3,8 @@
  * into a consolidated compatibility matrix.
  */
 
+import { isDesignAnnotation } from '@/utils/isDesignAnnotation';
+
 export type CompatibilityStatus = 'success' | 'warning' | 'failed' | 'incomplete';
 
 export interface ClusterInfo {
@@ -232,6 +234,8 @@ export function buildCompatibilityAnalysis({
   const allResourceNames: string[] = [];
 
   designComponents.forEach((comp: any) => {
+    if (isDesignAnnotation(comp)) return;
+
     const name = comp.displayName || comp.name || comp.id;
     if (name) {
       allResourceNames.push(name);
