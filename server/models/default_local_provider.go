@@ -2055,11 +2055,7 @@ func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential 
 		toUpdate := *credential
 		typeChanged := toUpdate.Type != "" && !strings.EqualFold(toUpdate.Type, updatedCredential.Type)
 		if !typeChanged {
-			if _, ok := legacyAuthMigrationKey(updatedCredential.Type); ok && isLegacyWrapper(updatedCredential.Secret) {
-				legacyToken, ok := updatedCredential.Secret["secret"].(string)
-				migratedLegacyStringSecret = ok && legacyToken != ""
-			}
-			toUpdate.Secret = MergeCredentialSecretsForType(updatedCredential.Type, updatedCredential.Secret, credential.Secret)
+			toUpdate.Secret, migratedLegacyStringSecret = mergeCredentialSecretsForType(updatedCredential.Type, updatedCredential.Secret, credential.Secret)
 		} else if toUpdate.Secret == nil {
 			toUpdate.Secret = core.Map{}
 		}

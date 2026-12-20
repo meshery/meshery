@@ -138,15 +138,21 @@ func legacyAuthMigrationKey(credentialType string) (string, bool) {
 // overlaid recursively with incoming entries. Keys omitted by incoming (such as
 // unchanged writeOnly password fields) remain intact at every nesting level.
 func MergeCredentialSecrets(existing, incoming map[string]interface{}) map[string]interface{} {
-	return MergeCredentialSecretsForType("", existing, incoming)
+	merged, _ := mergeCredentialSecretsForType("", existing, incoming)
+	return merged
 }
 
 // MergeCredentialSecretsForType behaves like MergeCredentialSecrets and
 // additionally migrates a top-level legacy string wrapper to its canonical auth
 // field when credentialType has one.
 func MergeCredentialSecretsForType(credentialType string, existing, incoming map[string]interface{}) map[string]interface{} {
+	merged, _ := mergeCredentialSecretsForType(credentialType, existing, incoming)
+	return merged
+}
+
+func mergeCredentialSecretsForType(credentialType string, existing, incoming map[string]interface{}) (map[string]interface{}, bool) {
 	if existing == nil && incoming == nil {
-		return nil
+		return nil, false
 	}
 	resolvedExisting := existing
 	if unwrapped := CredentialPayload(existing); unwrapped != nil {
@@ -157,11 +163,13 @@ func MergeCredentialSecretsForType(credentialType string, existing, incoming map
 		resolvedIncoming = unwrapped
 	}
 	merged := cloneSecretMap(resolvedExisting)
+	migratedLegacyString := false
 	if authKey, ok := legacyAuthMigrationKey(credentialType); ok && existing != nil && isLegacyWrapper(existing) {
 		if legacyToken, ok := existing["secret"].(string); ok {
 			merged = make(map[string]interface{})
 			if legacyToken != "" {
 				merged[authKey] = legacyToken
+				migratedLegacyString = true
 			}
 		}
 	}
@@ -175,7 +183,7 @@ func MergeCredentialSecretsForType(credentialType string, existing, incoming map
 				}
 			}
 			if rotated {
-				return merged
+				return merged, migratedLegacyString
 			}
 		}
 	}
@@ -190,7 +198,7 @@ func MergeCredentialSecretsForType(credentialType string, existing, incoming map
 		}
 		merged[k] = v
 	}
-	return merged
+	return merged, migratedLegacyString
 }
 
 func cloneSecretMap(src map[string]interface{}) map[string]interface{} {

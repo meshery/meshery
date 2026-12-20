@@ -375,4 +375,60 @@ func TestMergeCredentialSecrets(t *testing.T) {
 		}
 	})
 
+	t.Run("reports legacy string migration only when a non-empty wrapper is migrated", func(t *testing.T) {
+		tests := []struct {
+			name           string
+			credentialType string
+			existing       map[string]interface{}
+			incoming       map[string]interface{}
+			wantMigrated   bool
+			want           map[string]interface{}
+		}{
+			{
+				name:           "grafana non-empty legacy string with canonical update",
+				credentialType: "grafana",
+				existing:       map[string]interface{}{"credentialName": "legacy-grafana", "secret": "old-tok"},
+				incoming:       map[string]interface{}{"grafanaURL": "https://grafana.example"},
+				wantMigrated:   true,
+				want:           map[string]interface{}{"grafanaAPIKey": "old-tok", "grafanaURL": "https://grafana.example"},
+			},
+			{
+				name:           "grafana non-empty legacy string rotated by legacy incoming string",
+				credentialType: "grafana",
+				existing:       map[string]interface{}{"credentialName": "legacy-grafana", "secret": "old-tok"},
+				incoming:       map[string]interface{}{"secret": "new-tok"},
+				wantMigrated:   true,
+				want:           map[string]interface{}{"grafanaAPIKey": "new-tok"},
+			},
+			{
+				name:           "grafana empty legacy string is cleared without migration log",
+				credentialType: "grafana",
+				existing:       map[string]interface{}{"credentialName": "legacy-grafana", "secret": ""},
+				incoming:       map[string]interface{}{},
+				wantMigrated:   false,
+				want:           map[string]interface{}{},
+			},
+			{
+				name:           "prometheus legacy string is not migrated",
+				credentialType: "prometheus",
+				existing:       map[string]interface{}{"credentialName": "legacy-prom", "secret": "user:pass"},
+				incoming:       map[string]interface{}{},
+				wantMigrated:   false,
+				want:           map[string]interface{}{"credentialName": "legacy-prom", "secret": "user:pass"},
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				got, migrated := mergeCredentialSecretsForType(tt.credentialType, tt.existing, tt.incoming)
+				if migrated != tt.wantMigrated {
+					t.Fatalf("migrated = %v, want %v", migrated, tt.wantMigrated)
+				}
+				if !reflect.DeepEqual(got, tt.want) {
+					t.Fatalf("got = %#v, want %#v", got, tt.want)
+				}
+			})
+		}
+	})
+
 }
