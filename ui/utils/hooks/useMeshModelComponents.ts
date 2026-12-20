@@ -19,18 +19,22 @@ const handleError = (e) => {
   console.error('MeshModel error occurred', e);
 };
 
+function apiGroupKindKey(component) {
+  const version = component.version || '';
+  const slash = version.lastIndexOf('/');
+  const group = slash === -1 ? '' : version.slice(0, slash);
+  return `${group}/${component.kind}`;
+}
+
 function componentToLatestApiVersion(components) {
   const componentToAPiVersionMap = {}; // this is for storing all the apiVersions of similar components in order to get the most recent at the end
 
   [...components].forEach((componentDef) => {
-    if (componentToAPiVersionMap?.[componentDef.component.kind]) {
-      componentToAPiVersionMap[componentDef.component.kind] = [
-        ...componentToAPiVersionMap[componentDef.component.kind],
-        componentDef.component.version,
-      ];
-    } else {
-      componentToAPiVersionMap[componentDef.component.kind] = [componentDef.component.version];
-    }
+    const key = apiGroupKindKey(componentDef.component);
+    componentToAPiVersionMap[key] = [
+      ...(componentToAPiVersionMap[key] || []),
+      componentDef.component.version,
+    ];
   });
 
   Object.keys(componentToAPiVersionMap).forEach((key) => {
@@ -60,7 +64,8 @@ function removeDuplicateMeshModelComponents(componentDefs) {
     .map((componentDef) => ({
       // on all unique components, set the apiVersion to latest one
       ...componentDef,
-      apiVersion: cmpToApiVersion[componentDef.component.kind] || componentDef.component.version, // fallback in case of mishap
+      apiVersion:
+        cmpToApiVersion[apiGroupKindKey(componentDef.component)] || componentDef.component.version, // fallback in case of mishap
     }));
 }
 
@@ -132,7 +137,7 @@ function convertToArray(item) {
   return [item];
 }
 
-export function useMeshModelComponents() {
+export function useMeshModelComponents({ groupVersions = true } = {}) {
   const [meshmodelComponents, setMeshModelComponents] = useState({});
   const [categories, setCategories] = useState([]);
   const [models, setModels] = useState({});
@@ -155,14 +160,12 @@ export function useMeshModelComponents() {
 
     getModelFromCategoryApi(category)
       .then((response) => {
-        setModels(
-          Object.assign(
-            { ...models },
-            {
-              [category]: sortAndGroupVersionsInModel(response.models),
-            },
-          ),
-        );
+        setModels((previous) => ({
+          ...previous,
+          [category]: groupVersions
+            ? sortAndGroupVersionsInModel(response.models)
+            : response.models,
+        }));
       })
       .catch(handleError);
   }

@@ -11,7 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestQueryRangeResponseSizeLimit(t *testing.T) {
@@ -179,6 +181,39 @@ func TestGetBoardNormalizesPanelsAndDatasources(t *testing.T) {
 	}
 }
 
+func TestGetBoardSkipsHiddenTargets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"dashboard":{"panels":[
+			{"type":"row","collapsed":true,"panels":[
+				{"id":43,"type":"timeseries","targets":[
+					{"refId":"A","expr":"node_filesystem_avail_bytes"},
+					{"refId":"B","expr":"node_filesystem_free_bytes","hide":true},
+					{"refId":"C","expr":"node_filesystem_size_bytes","hide":false}]}
+			]},
+			{"id":44,"targets":[{"refId":"A","expr":"up","hide":true}]}
+		]}}`))
+	}))
+	defer srv.Close()
+
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "node-exporter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(board.Panels) != 2 || board.Panels[0].ID != 43 || board.Panels[1].ID != 44 {
+		t.Fatalf("expected both panels in order, got %+v", board.Panels)
+	}
+	want := []Target{
+		{RefID: "A", Expr: "node_filesystem_avail_bytes"},
+		{RefID: "C", Expr: "node_filesystem_size_bytes"},
+	}
+	if got := board.Panels[0].Targets; !reflect.DeepEqual(got, want) {
+		t.Errorf("mixed targets: got %+v, want %+v", got, want)
+	}
+	if got := board.Panels[1].Targets; len(got) != 0 {
+		t.Errorf("all-hidden panel: got %+v, want no targets", got)
+	}
+}
+
 func TestDatasourceUID(t *testing.T) {
 	cases := []struct {
 		name string
@@ -282,7 +317,8 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 		"templating":{"list":[
 			{"name":"node","label":"Node","type":"query","query":"up","multi":true,"includeAll":true,
 				"current":{"value":["n1","n2"]}},
-			{"name":"job","type":"custom","query":{"query":"a,b"},"current":{"value":"a"}}
+			{"name":"job","type":"custom","query":{"query":"a,b"},"current":{"value":"a"}},
+			{"name":"Deployment","type":"query","includeAll":true,"allValue":"()","current":{"value":"$__all"}}
 		]}}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(body))
@@ -293,8 +329,8 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetBoard: %v", err)
 	}
-	if len(board.TemplateVars) != 2 {
-		t.Fatalf("expected 2 template vars, got %d", len(board.TemplateVars))
+	if len(board.TemplateVars) != 3 {
+		t.Fatalf("expected 3 template vars, got %d", len(board.TemplateVars))
 	}
 	node := board.TemplateVars[0]
 	if !node.Multi || !node.IncludeAll || node.Query != "up" {
@@ -302,6 +338,10 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 	}
 	if !reflect.DeepEqual(node.Current, []string{"n1", "n2"}) {
 		t.Errorf("node.Current = %v, want [n1 n2]", node.Current)
+	}
+	deployment := board.TemplateVars[2]
+	if deployment.AllValue != "()" || !reflect.DeepEqual(deployment.Current, []string{"$__all"}) {
+		t.Errorf("unexpected Deployment var: %+v", deployment)
 	}
 	job := board.TemplateVars[1]
 	if job.Query != "a,b" || !reflect.DeepEqual(job.Current, []string{"a"}) {
@@ -501,6 +541,192 @@ func TestQueryRangeBatch(t *testing.T) {
 
 	if dsListCalls != 1 {
 		t.Errorf("expected 1 datasource-list lookup for the whole batch, got %d", dsListCalls)
+	}
+}
+
+func TestQueryRangeBatchValidUIDSkipsDiscovery(t *testing.T) {
+	const data = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/datasources/proxy/uid/prom-main/api/v1/query_range" {
+			t.Errorf("unexpected request to %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(data))
+	}))
+	defer srv.Close()
+	results := New(srv.URL, "", nil).QueryRangeBatch(context.Background(), "1", "2", "1", []BatchQuery{{ID: "A", DS: "prom-main", Query: "up"}})
+	if len(results) != 1 || results[0].Err != nil || string(results[0].Body) != data {
+		t.Fatalf("unexpected results: %+v", results)
+	}
+}
+
+func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
+	const expectedLimit = 8
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var active, peak atomic.Int32
+	saturated := make(chan struct{})
+	overLimit := make(chan struct{}, 1)
+	releaseProxy := make(chan struct{})
+	var attempts atomic.Int32
+	var discoveryCalls atomic.Int32
+	directUID := make(chan string, 1)
+	discoveryStarted := make(chan struct{})
+	releaseDiscovery := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := active.Add(1)
+		defer active.Add(-1)
+		for prev := peak.Load(); n > prev; prev = peak.Load() {
+			if peak.CompareAndSwap(prev, n) {
+				if prev < expectedLimit && n >= expectedLimit {
+					close(saturated)
+				}
+				if n > expectedLimit {
+					select {
+					case overLimit <- struct{}{}:
+					default:
+					}
+				}
+				break
+			}
+		}
+		select {
+		case <-releaseProxy:
+		case <-r.Context().Done():
+			return
+		}
+		if r.URL.Path == "/api/datasources" {
+			if discoveryCalls.Add(1) > 1 {
+				t.Error("batch requested discovery more than once")
+			} else {
+				close(discoveryStarted)
+			}
+			select {
+			case <-releaseDiscovery:
+				_, _ = w.Write([]byte(`[]`))
+			case <-r.Context().Done():
+			}
+			return
+		}
+		if attempts.Add(1) <= expectedLimit {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case <-discoveryStarted:
+		case <-r.Context().Done():
+			return
+		}
+		directUID <- strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/datasources/proxy/uid/"), "/api/v1/query_range")
+		_, _ = w.Write([]byte(`{"status":"success"}`))
+	}))
+	defer srv.Close()
+
+	queries := make([]BatchQuery, expectedLimit+1)
+	for i := range queries {
+		ref := "ds-" + strconv.Itoa(i)
+		queries[i] = BatchQuery{ID: ref, DS: ref, Query: "up"}
+	}
+	done := make(chan []BatchResult, 1)
+	go func() {
+		done <- New(srv.URL, "", nil).QueryRangeBatch(ctx, "1", "2", "1", queries)
+	}()
+
+	// Hold the first wave open so an extra proxy call would exceed the limit.
+	select {
+	case <-saturated:
+	case <-ctx.Done():
+		t.Fatal("batch did not fill its request slots")
+	}
+	select {
+	case <-overLimit:
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(releaseProxy)
+	var uid string
+	select {
+	case uid = <-directUID:
+	case <-ctx.Done():
+		t.Fatal("the direct UID did not reach the proxy while discovery was blocked")
+	}
+	close(releaseDiscovery)
+	results := <-done
+	if got := peak.Load(); got > expectedLimit {
+		t.Errorf("peak concurrent requests = %d, limit %d", got, expectedLimit)
+	}
+	if len(results) != len(queries) {
+		t.Fatalf("got %d results for %d queries", len(results), len(queries))
+	}
+	for i, result := range results {
+		if result.ID != queries[i].ID {
+			t.Fatalf("result %d has ID %q, want %q", i, result.ID, queries[i].ID)
+		}
+		if result.ID == uid {
+			if result.Err != nil || string(result.Body) != `{"status":"success"}` {
+				t.Errorf("direct UID %s: %+v", uid, result)
+			}
+		} else {
+			var missing *DatasourceNotFoundError
+			if !errors.As(result.Err, &missing) || missing.Ref != result.ID {
+				t.Errorf("unresolved reference %s: %v", result.ID, result.Err)
+			}
+		}
+	}
+}
+
+func TestQueryRangeCanceledAfterSuccessfulDiscovery(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	c := New(srv.URL, "", nil)
+	_, err := c.queryRangeWith(ctx, "missing", nil, func() ([]Datasource, error) {
+		cancel()
+		return nil, nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("query error = %v, want cancellation", err)
+	}
+}
+
+func TestQueryRangeCanceledDuringDiscovery(t *testing.T) {
+	for _, mode := range []string{"batch", "single"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/datasources" {
+					cancel()
+					<-r.Context().Done()
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer srv.Close()
+
+			c := New(srv.URL, "", nil)
+			if mode == "single" {
+				_, err := c.QueryRange(ctx, "missing", nil)
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("single query error = %v, want cancellation", err)
+				}
+				return
+			}
+
+			queries := []BatchQuery{{ID: "A", DS: "first"}, {ID: "B", DS: "second"}}
+			results := c.QueryRangeBatch(ctx, "1", "2", "1", queries)
+			if len(results) != len(queries) {
+				t.Fatalf("got %d results for %d queries", len(results), len(queries))
+			}
+			for i, result := range results {
+				if result.ID != queries[i].ID || result.Body != nil || !errors.Is(result.Err, context.Canceled) {
+					t.Errorf("result %d = %+v, want cancellation for %s", i, result, queries[i].ID)
+				}
+			}
+		})
 	}
 }
 
@@ -706,5 +932,84 @@ func TestQueryRangeFallbackStillReturnsNotFoundWhenResolvedUID404s(t *testing.T)
 	})
 	if len(results) != 1 || !errors.As(results[0].Err, &dsErr) || dsErr.Ref != "dev-cortex" {
 		t.Fatalf("batch query: got %+v, want *DatasourceNotFoundError for dev-cortex", results)
+	}
+}
+
+// TestQueryRangeBatchIsolatesInvalidJSONBody verifies that a 200 OK upstream
+// response containing non-JSON, truncated JSON, whitespace, an empty body, or
+// non-object JSON (null, scalar, array) is reported as a per-query error with
+// Body == nil rather than leaving invalid or non-object bytes in BatchResult.Body.
+func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
+	const okPayload = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/datasources" {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
+		switch r.URL.Query().Get("query") {
+		case "ok":
+			_, _ = w.Write([]byte(okPayload))
+		case "ok_ws":
+			_, _ = w.Write([]byte(" \t\r\n" + okPayload + "\r\n "))
+		case "html":
+			_, _ = w.Write([]byte("<html><body>Sign in</body></html>"))
+		case "empty":
+			w.WriteHeader(http.StatusOK)
+		case "whitespace":
+			_, _ = w.Write([]byte("   \n\t  "))
+		case "truncated":
+			_, _ = w.Write([]byte(`{"status":"success"`))
+		case "null":
+			_, _ = w.Write([]byte("null"))
+		case "number":
+			_, _ = w.Write([]byte("123"))
+		case "array":
+			_, _ = w.Write([]byte("[]"))
+		case "string":
+			_, _ = w.Write([]byte(`"ok"`))
+		case "leading_ff":
+			_, _ = w.Write([]byte("\f" + okPayload))
+		case "trailing_ff":
+			_, _ = w.Write([]byte(okPayload + "\f"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "", nil)
+	results := c.QueryRangeBatch(context.Background(), "1", "2", "15", []BatchQuery{
+		{ID: "q_ok", DS: "prom-uid", Query: "ok"},
+		{ID: "q_ok_ws", DS: "prom-uid", Query: "ok_ws"},
+		{ID: "q_html", DS: "prom-uid", Query: "html"},
+		{ID: "q_empty", DS: "prom-uid", Query: "empty"},
+		{ID: "q_ws", DS: "prom-uid", Query: "whitespace"},
+		{ID: "q_trunc", DS: "prom-uid", Query: "truncated"},
+		{ID: "q_null", DS: "prom-uid", Query: "null"},
+		{ID: "q_number", DS: "prom-uid", Query: "number"},
+		{ID: "q_array", DS: "prom-uid", Query: "array"},
+		{ID: "q_string", DS: "prom-uid", Query: "string"},
+		{ID: "q_leading_ff", DS: "prom-uid", Query: "leading_ff"},
+		{ID: "q_trailing_ff", DS: "prom-uid", Query: "trailing_ff"},
+	})
+	if len(results) != 12 {
+		t.Fatalf("expected 12 results, got %d", len(results))
+	}
+	if results[0].Err != nil || string(results[0].Body) != okPayload {
+		t.Fatalf("q_ok: got body=%q err=%v, want body=%q err=nil", string(results[0].Body), results[0].Err, okPayload)
+	}
+	if results[1].Err != nil || strings.TrimSpace(string(results[1].Body)) != okPayload {
+		t.Fatalf("q_ok_ws: got body=%q err=%v, want trimmed body=%q err=nil", string(results[1].Body), results[1].Err, okPayload)
+	}
+	for _, r := range results[2:] {
+		if r.Err == nil || !strings.Contains(r.Err.Error(), "invalid JSON") {
+			t.Errorf("%s: expected invalid JSON error, got %v (body=%q)", r.ID, r.Err, string(r.Body))
+		}
+		if r.Body != nil {
+			t.Errorf("%s: expected nil Body on invalid JSON error, got %q", r.ID, string(r.Body))
+		}
+	}
+	if _, err := json.Marshal(results); err != nil {
+		t.Fatalf("json.Marshal(results) failed: %v", err)
 	}
 }

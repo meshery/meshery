@@ -171,4 +171,90 @@ describe('buildServiceColumns', () => {
     addressInRow('b', '198.51.100.32');
     addressInRow('a', 'db.example.com');
   });
+
+  const renderPorts = (
+    spec?: object | string,
+    switchView = vi.fn(),
+    meshSyncResources: unknown[] = [],
+  ) => {
+    const attributes: Record<string, string | undefined> = {
+      'spec.attribute': typeof spec === 'string' ? spec : JSON.stringify(spec),
+    };
+    const portsCfg = buildServiceColumns({
+      switchView,
+      meshSyncResources,
+      k8sConfig: {},
+      connectionMetadataState: {},
+      workloadType: 'Service',
+      ping: () => {},
+    });
+    const rowData = portsCfg.columns.map(({ name }) => attributes[name]);
+    const index = portsCfg.columns.findIndex(({ label }) => label === 'Ports');
+    const cell = portsCfg.columns[index]!.options.customBodyRender!(rowData[index], {
+      rowData,
+      rowIndex: 0,
+    });
+    return { ...render(<>{cell}</>), switchView };
+  };
+
+  it('includes the allocated nodePort for a NodePort Service', () => {
+    const { container } = renderPorts({
+      type: 'NodePort',
+      ports: [{ port: 80, targetPort: 'http', protocol: 'TCP', nodePort: 32080 }],
+    });
+    expect(container.textContent).toBe('80/http:TCP (NodePort: 32080)');
+  });
+
+  it('preserves port/targetPort:protocol for a ClusterIP Service without nodePort', () => {
+    const { container } = renderPorts({
+      type: 'ClusterIP',
+      ports: [{ port: 80, targetPort: 8080, protocol: 'TCP' }],
+    });
+    expect(container.textContent).toBe('80/8080:TCP');
+  });
+
+  it('shows nodePort when allocated on a LoadBalancer Service and omits it when absent', () => {
+    const withNodePort = renderPorts({
+      type: 'LoadBalancer',
+      ports: [{ port: 443, targetPort: 8443, protocol: 'TCP', nodePort: 31443 }],
+    });
+    expect(withNodePort.container.textContent).toBe('443/8443:TCP (NodePort: 31443)');
+
+    const withoutNodePort = renderPorts({
+      type: 'LoadBalancer',
+      ports: [{ port: 443, targetPort: 8443, protocol: 'TCP' }],
+    });
+    expect(withoutNodePort.container.textContent).toBe('443/8443:TCP');
+  });
+
+  it.each([undefined, null])('omits NodePort when nodePort is %s', (nodePort) => {
+    const { container } = renderPorts({
+      type: 'NodePort',
+      ports: [{ port: 80, targetPort: 'http', protocol: 'TCP', nodePort }],
+    });
+    expect(container.textContent).toBe('80/http:TCP');
+  });
+
+  it('renders an empty cell when ports are missing or spec is malformed', () => {
+    expect(renderPorts({}).container.textContent).toBe('');
+    expect(renderPorts('{').container.textContent).toBe('');
+  });
+
+  it('preserves comma and View all action when multiple ports are present', () => {
+    const resource = { metadata: { name: 'multi-port-svc' } };
+    const { container, switchView } = renderPorts(
+      {
+        type: 'NodePort',
+        ports: [
+          { port: 80, targetPort: 'http', protocol: 'TCP', nodePort: 32080 },
+          { port: 443, targetPort: 'https', protocol: 'TCP', nodePort: 32443 },
+        ],
+      },
+      vi.fn(),
+      [resource],
+    );
+    expect(container.textContent).toBe('80/http:TCP (NodePort: 32080),View all');
+    screen.getByText('View all').click();
+    expect(switchView).toHaveBeenCalledWith('single', resource);
+  });
 });

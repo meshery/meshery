@@ -112,6 +112,31 @@ That rewrites the branch, so settle it first with anyone else working on it, and
 automation that is tracking the branch by commit hash - a force push moves the tip out from
 under both.
 </li>
+
+<li>
+<code>git rebase --signoff</code> stamps whoever runs it, which leaves the DCO check red on a branch
+that carries more than one author's commits and costs a second force push. DCO wants a sign-off
+naming each commit's <em>author</em>, so derive it per commit. A sign-off is the author's own
+certification of the DCO. Use this only when every author of a commit in the rebase range has
+agreed to sign off, because the command amends every commit in that range:
+
+<pre><code>$ git rebase &lt;base-branch&gt; --exec 'git commit --amend --no-edit --allow-empty --trailer \
+    "Signed-off-by=$(git log -1 --pretty="%an &lt;%ae&gt;")"'</code></pre>
+
+This needs Git 2.32 or newer, the release that added <code>git commit --trailer</code>; check with
+<code>git --version</code> first. On an older Git the rebase stops at the first commit with an
+unknown-option error. Run <code>git rebase --abort</code> to return to the branch as it was, upgrade
+Git, and start the rebase again.
+
+The rebase replays the range as linear commits and does not recreate merge commits, so a change
+that exists only in a merge commit (a manual conflict resolution, say) is lost when you force-push.
+Before you run it, list the merges in the range and check each for manual changes:
+
+<pre><code>$ git rev-list --merges &lt;base-branch&gt;..HEAD</code></pre>
+
+Keep any such changes before you force-push, or use a repair method that preserves the merge
+commits.
+</li>
 </ul>
 </details>
 
@@ -203,7 +228,13 @@ The automated pipeline executes 9 structured stages:
 <h4>7. Troubleshooting Common Pitfalls</h4>
 <ul>
 <li><strong>Sparse / Partial &amp; Shallow Clones:</strong> Shallow clones fail when pushing to the local gate repository with <code>shallow update not allowed</code>. Unshallow history first (<code>git fetch --unshallow</code>), and note that blobless partial clones (<code>--filter=blob:none</code>) trigger large promisor fetches when pushing to an empty local gate bare repository.</li>
-<li><strong>Native Windows vs. WSL2 / Linux Codespaces:</strong> Running <code>no-mistakes</code> natively on Windows can fail on long-path worktrees and runner invocation (see <a href="https://github.com/meshery/meshery/issues/24674">#24674</a>). Use <strong>WSL2</strong> or a <strong>Linux GitHub Codespace</strong> for a reliable run.</li>
+<li><strong>Native Windows vs. WSL2 / Linux Codespaces:</strong> Running <code>no-mistakes</code> natively on Windows can fail on long-path worktrees and runner invocation (see <a href="https://github.com/meshery/meshery/issues/24674">#24674</a>). Use <strong>WSL2</strong> or a <strong>Linux GitHub Codespace</strong> for a reliable run. If you must run natively:
+<ul>
+<li>Enable long paths in both your clone and the gate repository before the first run (<code>git config core.longpaths true</code>); without it, worktree creation fails with <code>Filename too long</code>.</li>
+<li>Keep about 15 GB free on the drive: the gate repository and each run's worktree hold a full copy of the repository, and worktree setup alone can take 10 minutes or more.</li>
+<li>Keep the daemon in its own long-lived terminal (<code>no-mistakes daemon run</code>); a daemon spawned by a short-lived command can exit with it and fail the run.</li>
+</ul>
+</li>
 <li><strong>GitHub Codespaces <code>HTTP 403</code> in <code>step pr</code>:</strong> Fork Codespaces inject an ambient <code>GITHUB_TOKEN</code> that overrides <code>gh auth login</code>, causing <code>step pr</code> to fail with <code>gh: Resource not accessible by integration (HTTP 403)</code>. Unset <code>GITHUB_TOKEN</code> and export your authenticated CLI token before running the gate:
 <pre><code>unset GITHUB_TOKEN
 export GH_TOKEN="$(gh auth token)"</code></pre>

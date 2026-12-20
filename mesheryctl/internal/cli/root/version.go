@@ -73,19 +73,19 @@ mesheryctl version
 				// Create config file if not present in meshery folder
 				err = utils.CreateConfigFile()
 				if err != nil {
-					utils.Log.Error(ErrCreatingConfigFile)
+					return ErrCreatingConfigFile
 				}
 
 				// Add Token to context file
 				err = config.AddTokenToConfig(utils.TemplateToken, utils.DefaultConfigPath)
 				if err != nil {
-					utils.Log.Error(ErrAddingTokenToConfig)
+					return ErrAddingTokenToConfig
 				}
 
 				// Add Context to context file
 				err = config.AddContextToConfig("local", utils.TemplateContext, utils.DefaultConfigPath, true, false)
 				if err != nil {
-					utils.Log.Error(ErrAddingContextToConfig)
+					return ErrAddingContextToConfig
 				}
 
 				utils.Log.Info(
@@ -95,7 +95,7 @@ mesheryctl version
 
 				mctlCfg, err = config.GetMesheryCtl(viper.GetViper())
 				if err != nil {
-					utils.Log.Error(ErrUnmarshallingConfigFile)
+					return ErrUnmarshallingConfigFile
 				}
 				currCtx, err := mctlCfg.GetCurrentContext()
 				if err != nil {

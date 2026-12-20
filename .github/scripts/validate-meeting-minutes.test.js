@@ -9,13 +9,63 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const {
   validateFiles,
   listAllChangedFiles,
   MAX_ENUMERABLE_FILES,
 } = require(path.join(__dirname, 'validate-meeting-minutes.js'));
+
+const parseWorkflow = (source) => JSON.parse(execFileSync(
+  'ruby',
+  [
+    '-ryaml',
+    '-rjson',
+    '-e',
+    'puts JSON.generate(YAML.safe_load(STDIN.read))',
+  ],
+  { input: source, encoding: 'utf8' },
+));
+
+const triggerKeys = (source) => {
+  const workflow = parseWorkflow(source);
+  // Ruby's YAML implementation parses the GitHub Actions `on` key as a
+  // boolean under YAML 1.1. Normalize that representation explicitly.
+  const normalizedTriggers = workflow.on ?? workflow.true;
+  if (Array.isArray(normalizedTriggers)) return normalizedTriggers;
+  return normalizedTriggers && typeof normalizedTriggers === 'object'
+    ? Object.keys(normalizedTriggers)
+    : [];
+};
+
+test('auto-merge workflow has no branch-dispatchable token-using trigger', () => {
+  const workflowPath = path.join(
+    __dirname,
+    '..',
+    'workflows',
+    'auto-merge-meeting-minutes.yml',
+  );
+  const keys = triggerKeys(fs.readFileSync(workflowPath, 'utf8'));
+
+  assert.ok(!keys.includes('workflow_dispatch'));
+  assert.ok(keys.includes('pull_request_target'));
+});
+
+test('trigger guard normalizes quoted keys and sequence-form triggers', () => {
+  const quoted = triggerKeys([
+    'on:',
+    '  pull_request_target: {}',
+    '  "workflow_dispatch": {}',
+  ].join('\n'));
+  assert.ok(quoted.includes('pull_request_target'));
+  assert.ok(quoted.includes('workflow_dispatch'));
+
+  const sequence = triggerKeys('on: [pull_request_target]');
+  assert.deepEqual(sequence, ['pull_request_target']);
+});
 
 const meetingFile = (i) => ({ filename: `docs/meetings/2026/week-${i}.md` });
 
@@ -88,4 +138,86 @@ test('listAllChangedFiles follows pagination (not a single 100-file page)', asyn
   assert.equal(calledWith.fn, github.rest.pulls.listFiles);
   assert.equal(calledWith.params.per_page, 100);
   assert.equal(calledWith.params.pull_number, 20161);
+});
+
+test('rejects path traversal and non-canonical segments inside docs/meetings/', () => {
+  const traversal = validateFiles([
+    { filename: 'docs/meetings/../.github/workflows/evil.yml' },
+  ]);
+  assert.equal(traversal.isValid, false);
+  assert.deepEqual(traversal.invalidFiles, [
+    'docs/meetings/../.github/workflows/evil.yml',
+  ]);
+
+  const dotSegment = validateFiles([
+    { filename: 'docs/meetings/./week-1.md' },
+  ]);
+  assert.equal(dotSegment.isValid, false);
+
+  const emptySegment = validateFiles([
+    { filename: 'docs/meetings//week-1.md' },
+  ]);
+  assert.equal(emptySegment.isValid, false);
+
+  const backslash = validateFiles([
+    { filename: 'docs/meetings/2026\\..\\evil.yml' },
+  ]);
+  assert.equal(backslash.isValid, false);
+});
+
+test('fails closed on non-array input and malformed file records', () => {
+  assert.equal(validateFiles(null).isValid, false);
+  assert.equal(validateFiles(undefined).isValid, false);
+
+  const malformed = validateFiles([{ filename: '' }, { filename: 123 }, null]);
+  assert.equal(malformed.isValid, false);
+  assert.equal(malformed.invalidFiles.length, 3);
+
+  const badPrev = validateFiles([
+    { filename: 'docs/meetings/2026/a.md', previous_filename: 42 },
+  ]);
+  assert.equal(badPrev.isValid, false);
+  assert.deepEqual(badPrev.invalidFiles, ['<invalid-previous-filename>']);
+});
+
+test('treats null previous_filename as absent, rejects empty, and rejects NUL bytes', () => {
+  // Non-rename records project `previous_filename` as null; the record must
+  // stay valid or every ordinary auto-merge PR would be blocked.
+  const nullPrev = validateFiles([
+    { filename: 'docs/meetings/2026/a.md', previous_filename: null },
+  ]);
+  assert.equal(nullPrev.isValid, true);
+  assert.deepEqual(nullPrev.validFiles, ['docs/meetings/2026/a.md']);
+  assert.deepEqual(nullPrev.invalidFiles, []);
+
+  const emptyPrev = validateFiles([
+    { filename: 'docs/meetings/2026/a.md', previous_filename: '' },
+  ]);
+  assert.equal(emptyPrev.isValid, false);
+  assert.deepEqual(emptyPrev.invalidFiles, ['<invalid-previous-filename>']);
+
+  const nulByte = validateFiles([
+    { filename: 'docs/meetings/2026/a\u0000.md' },
+  ]);
+  assert.equal(nulByte.isValid, false);
+  assert.deepEqual(nulByte.invalidFiles, ['docs/meetings/2026/a\u0000.md']);
+});
+
+test('rejects rename traversal in previous_filename and accepts plain valid meeting paths', () => {
+  const renameTraversal = validateFiles([
+    {
+      filename: 'docs/meetings/2026/week-1.md',
+      previous_filename: 'docs/meetings/../.github/workflows/evil.yml',
+      status: 'renamed',
+    },
+  ]);
+  assert.equal(renameTraversal.isValid, false);
+  assert.deepEqual(renameTraversal.invalidFiles, [
+    'docs/meetings/../.github/workflows/evil.yml',
+  ]);
+
+  const valid = validateFiles([{ filename: 'docs/meetings/2026/week-1.md' }]);
+  assert.equal(valid.isValid, true);
+  assert.deepEqual(valid.validFiles, ['docs/meetings/2026/week-1.md']);
+  assert.deepEqual(valid.invalidFiles, []);
 });

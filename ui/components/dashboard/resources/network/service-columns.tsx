@@ -145,7 +145,7 @@ export const buildServiceColumns = ({
               <div style={{ display: 'flex' }}>
                 {ports?.slice(0, 1).map((p, i) => (
                   <div key={i}>
-                    {`${p.port}/${p.targetPort}:${p.protocol}`}
+                    {`${p.port}/${p.targetPort}:${p.protocol}${p.nodePort != null ? ` (NodePort: ${p.nodePort})` : ''}`}
                     {ports.length > 1 && i === 0 && ','}
                   </div>
                 ))}

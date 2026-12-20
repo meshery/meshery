@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Box,
+  Button,
   Chip,
   CircularProgress,
   Collapse,
@@ -14,6 +15,7 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import {
+  PANEL_LOAD_ERROR,
   useGetGrafanaBoardQuery,
   useGetGrafanaDatasourcesQuery,
   useQueryGrafanaRangeBatchQuery,
@@ -21,14 +23,14 @@ import {
 import Panel from '../common/Panel';
 import TelemetryError from '../common/TelemetryError';
 import { parsePromMatrix } from '../common/time';
-import { buildVarValues, resolveDatasourceUid, resolveExpr } from './resolve';
+import { buildVarValues, resolveDatasource, resolveExpr } from './resolve';
 import type { Board, ChartSeries, Datasource, PinnedBoard, TimeWindow } from './types';
 
 interface BoardViewProps {
   connectionID: string;
   board: PinnedBoard;
   timeWindow: TimeWindow;
-  onRemove: (board: PinnedBoard) => void;
+  onRemove?: (board: PinnedBoard) => void;
 }
 
 // One resolved query for the batch request, plus the client-side context needed
@@ -39,6 +41,9 @@ interface ResolvedQuery {
   legendFormat?: string;
   ds: string;
   query: string;
+  // Set when the target's datasource reference cannot be resolved; the query
+  // is then reported on its panel instead of being sent elsewhere.
+  error?: string;
 }
 
 interface PanelState {
@@ -82,15 +87,13 @@ const ExpandButton = styled(IconButton, {
 
 /**
  * BoardView loads a Grafana dashboard, resolves every panel's queries, and
- * fetches them all in a SINGLE batched request (the backend fans out to Grafana
- * concurrently). Results are distributed to each presentational Panel, so a
- * board renders with one round trip instead of one request per panel target.
+ * fetches them in bounded batches. Query IDs associate each result with its panel.
  */
 const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, onRemove }) => {
   const theme = useTheme();
   const [open, setOpen] = useState(true);
   const {
-    data,
+    currentData,
     isFetching,
     isError,
     error: boardError,
@@ -98,17 +101,32 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
     { connectionID, uid: board.uid },
     { skip: !connectionID || !board.uid },
   );
-  const fullBoard = data as Board | undefined;
+  // currentData, not data: RTK Query keeps the last successful result in `data`
+  // across argument changes, which would leak the previous connection's board.
+  const fullBoard = currentData as Board | undefined;
 
   // Datasources resolve `$datasource` variables and datasource names to concrete
   // UIDs; cached per connection by RTK Query. Wait for them before querying so
   // references resolve correctly on the first request.
   const {
-    data: datasourcesData,
-    isLoading: datasourcesLoading,
+    currentData: datasourcesCurrent,
+    isFetching: datasourcesFetching,
+    isSuccess: datasourcesSuccess,
+    isError: datasourcesIsError,
     error: datasourcesError,
+    refetch: refetchDatasources,
   } = useGetGrafanaDatasourcesQuery({ connectionID }, { skip: !connectionID });
-  const datasources = (datasourcesData as Datasource[] | undefined) ?? [];
+  // currentData keeps a pending connection from borrowing the previous
+  // connection's catalog. `isFetching` (not `isLoading`) covers a refetch of an
+  // argument whose previous result is still cached.
+  const datasources = (datasourcesCurrent as Datasource[] | undefined) ?? [];
+  // The catalog has completed for this connection (successfully or not). Type
+  // constraints are only trustworthy when it completed successfully: a failed
+  // listing must not masquerade as an empty catalog and turn saved targets into
+  // type errors.
+  const datasourcesSettled =
+    !!connectionID && !datasourcesFetching && (datasourcesSuccess || datasourcesIsError);
+  const datasourcesReady = datasourcesSettled && !datasourcesIsError;
 
   // Resolve every panel target into an executable query once per board/window.
   const resolved = useMemo<ResolvedQuery[]>(() => {
@@ -118,17 +136,28 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
     for (const panel of fullBoard.panels) {
       (panel.targets ?? []).forEach((t, idx) => {
         if (!t.expr || t.expr.trim() === '') return;
+        const { uid, error } = resolveDatasource(
+          t.datasourceUid,
+          fullBoard.templateVars,
+          datasources,
+          { typed: datasourcesReady },
+        );
         out.push({
           id: `${panel.id}:${t.refId || idx}`,
           panelId: panel.id,
           legendFormat: t.legendFormat,
-          ds: resolveDatasourceUid(t.datasourceUid, fullBoard.templateVars, datasources),
+          ds: uid,
           query: resolveExpr(t.expr, varValues, timeWindow),
+          error,
         });
       });
     }
     return out;
-  }, [fullBoard, datasources, timeWindow]);
+  }, [fullBoard, datasources, datasourcesReady, timeWindow]);
+
+  // Unresolvable targets are reported on their panel and never sent to a
+  // datasource of a different type.
+  const executable = useMemo(() => resolved.filter((q) => !q.error), [resolved]);
 
   const batchArg = useMemo(
     () => ({
@@ -136,25 +165,24 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
       start: String(timeWindow.start),
       end: String(timeWindow.end),
       step: String(timeWindow.step),
-      queries: resolved.map((q) => ({ id: q.id, ds: q.ds, query: q.query })),
+      queries: executable.map((q) => ({ id: q.id, ds: q.ds, query: q.query })),
     }),
-    [connectionID, timeWindow, resolved],
+    [connectionID, timeWindow, executable],
   );
 
   const {
-    data: batchData,
+    currentData: batchData,
     isFetching: batchFetching,
     isError: batchError,
   } = useQueryGrafanaRangeBatchQuery(batchArg, {
-    skip: datasourcesLoading || resolved.length === 0,
+    skip: !datasourcesSettled || executable.length === 0,
   });
 
   // Index batch results by query id for distribution to panels.
-  const resultsById = useMemo(() => {
-    const map = new Map<string, { response?: any; error?: string }>();
-    for (const r of (batchData as any)?.results ?? []) map.set(r.id, r);
-    return map;
-  }, [batchData]);
+  const resultsById = useMemo(
+    () => new Map(batchData?.results.map((r) => [r.id, r] as const)),
+    [batchData],
+  );
 
   // Compute each panel's series / loading / error from the shared batch result.
   const panelStates = useMemo(() => {
@@ -167,20 +195,42 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         continue;
       }
       const series: ChartSeries[] = [];
-      let error: string | null = batchError ? 'Failed to load panel data' : null;
+      // Every target can carry a distinct resolver error; report all of them
+      // (in target order, without duplicates) instead of only the first.
+      const resolverErrors: string[] = [];
+      const resultErrors: string[] = [];
+      let missingResult = false;
       for (const t of targets) {
+        if (t.error) {
+          if (!resolverErrors.includes(t.error)) resolverErrors.push(t.error);
+          continue;
+        }
         const r = resultsById.get(t.id);
         if (!r) continue;
         if (r.error) {
-          error = error ?? r.error;
+          if (r.error === PANEL_LOAD_ERROR) missingResult = true;
+          else if (!resultErrors.includes(r.error)) resultErrors.push(r.error);
           continue;
         }
         series.push(...parsePromMatrix(r.response, t.legendFormat));
       }
-      states.set(panel.id, { series, loading: batchFetching, error });
+      const errors = [...resolverErrors, ...resultErrors];
+      if (missingResult && resultErrors.length === 0) errors.push(PANEL_LOAD_ERROR);
+      if (batchError && targets.some((t) => !t.error) && !errors.includes(PANEL_LOAD_ERROR)) {
+        errors.push(PANEL_LOAD_ERROR);
+      }
+      const error = errors.length > 0 ? errors.join(' ') : null;
+      states.set(panel.id, {
+        series,
+        // A pending datasource catalog keeps the panel loading: resolution is
+        // not final yet. A resolver-only panel has nothing to batch, so it can
+        // report its resolution error immediately.
+        loading: (batchFetching && targets.some((t) => !t.error)) || !datasourcesSettled,
+        error,
+      });
     }
     return states;
-  }, [fullBoard, resolved, resultsById, batchFetching, batchError]);
+  }, [fullBoard, resolved, resultsById, batchFetching, batchError, datasourcesSettled]);
 
   return (
     <Section>
@@ -203,9 +253,10 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         <Tooltip title="Remove from telemetry">
           <IconButton
             size="small"
+            disabled={!onRemove}
             onClick={(e) => {
               e.stopPropagation();
-              onRemove(board);
+              onRemove?.(board);
             }}
           >
             <DeleteIcon />
@@ -214,12 +265,21 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
       </Header>
 
       <Collapse in={open} unmountOnExit>
-        {!isError && fullBoard && datasourcesError && (
+        {!isError && fullBoard && datasourcesIsError && (
           <Box sx={{ p: 2 }}>
             <TelemetryError
               error={datasourcesError}
-              fallback="Could not load Grafana datasources"
+              fallback="Could not load Grafana datasources. Retry to resolve datasource variables."
             />
+            <Button
+              size="small"
+              variant="outlined"
+              sx={{ mt: 1 }}
+              onClick={() => refetchDatasources()}
+              disabled={datasourcesFetching}
+            >
+              Retry
+            </Button>
           </Box>
         )}
         {isError ? (
@@ -240,11 +300,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         ) : (
           <PanelGrid>
             {fullBoard.panels.map((panel) => {
-              const state = panelStates.get(panel.id) ?? {
-                series: [],
-                loading: batchFetching,
-                error: null,
-              };
+              const state = panelStates.get(panel.id)!;
               return (
                 <Box
                   key={panel.id}
@@ -259,6 +315,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
                     series={state.series}
                     loading={state.loading}
                     error={state.error}
+                    showDataOnError={!batchError}
                   />
                 </Box>
               );
