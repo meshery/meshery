@@ -5,15 +5,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-// newValidNameTestServer serves the filters used by the ValidName tests and
-// installs a token file so NewRequest can authenticate.
-func newValidNameTestServer(t *testing.T) *httptest.Server {
+// newValidNameTestServer serves body for every request and installs a token
+// file so NewRequest can authenticate.
+func newValidNameTestServer(t *testing.T, body string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"filters":[{"name":"dup","id":"id-dup"},{"name":"dup-a","id":"id-a"},{"name":"dup-b","id":"id-b"}],"totalCount":3}`))
+		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -28,10 +29,12 @@ func newValidNameTestServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
+const threeFilters = `{"filters":[{"name":"dup","id":"id-dup"},{"name":"dup-a","id":"id-a"},{"name":"dup-b","id":"id-b"}],"totalCount":3}`
+
 // TestValidNamePrefersExactMatch verifies that a name that exists verbatim wins
 // over the longer names it prefixes, as ValidId already does for IDs.
 func TestValidNamePrefersExactMatch(t *testing.T) {
-	srv := newValidNameTestServer(t)
+	srv := newValidNameTestServer(t, threeFilters)
 
 	for i := 0; i < 50; i++ {
 		name, id, ok, err := ValidName(srv.URL, "dup", "filter")
@@ -47,22 +50,44 @@ func TestValidNamePrefersExactMatch(t *testing.T) {
 // resource changes from run to run - a delete-by-prefix could remove a
 // different resource each time.
 func TestValidNameAmbiguousPrefix(t *testing.T) {
-	srv := newValidNameTestServer(t)
+	srv := newValidNameTestServer(t, threeFilters)
 
-	seen := map[string]bool{}
 	for i := 0; i < 50; i++ {
 		_, id, ok, err := ValidName(srv.URL, "dup-", "filter")
-		if err != nil {
-			continue
+		if err == nil {
+			t.Fatalf("call %d: ambiguous prefix resolved to id %q (ok=%v) without an error", i, id, ok)
 		}
-		if ok {
-			seen[id] = true
+		if !strings.Contains(err.Error(), "matches 2") {
+			t.Fatalf("call %d: expected the ambiguity error, got %v", i, err)
 		}
 	}
-	if len(seen) > 1 {
-		t.Fatalf("ValidName selected different filters across runs for one prefix: %v", seen)
+}
+
+// TestValidNameAmbiguousDuplicateExactName verifies that an exact name carried
+// by several resources is reported as ambiguous. Duplicate names are allowed,
+// and GetName keeps every ID for a name, so the exact-match shortcut must not
+// collapse them into one.
+func TestValidNameAmbiguousDuplicateExactName(t *testing.T) {
+	srv := newValidNameTestServer(t, `{"filters":[{"name":"dup","id":"id-dup-1"},{"name":"dup","id":"id-dup-2"}],"totalCount":2}`)
+
+	for i := 0; i < 50; i++ {
+		_, id, ok, err := ValidName(srv.URL, "dup", "filter")
+		if err == nil {
+			t.Fatalf("call %d: duplicate exact name resolved to id %q (ok=%v) without an error", i, id, ok)
+		}
+		if !strings.Contains(err.Error(), "matches 2") {
+			t.Fatalf("call %d: expected the ambiguity error, got %v", i, err)
+		}
 	}
-	if len(seen) == 1 {
-		t.Fatalf("ValidName silently selected a filter for an ambiguous prefix: %v", seen)
+}
+
+// TestValidNameRejectsIncompleteList verifies that a response the server marks
+// as truncated (totalCount larger than the returned page) is not used to prove
+// that a name is unique.
+func TestValidNameRejectsIncompleteList(t *testing.T) {
+	srv := newValidNameTestServer(t, `{"filters":[{"name":"only","id":"id-only"}],"totalCount":5}`)
+
+	if _, id, _, err := ValidName(srv.URL, "only", "filter"); err == nil {
+		t.Fatalf("truncated list resolved to id %q without an error", id)
 	}
 }

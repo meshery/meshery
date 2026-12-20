@@ -3941,12 +3941,12 @@
       },
       "numericCode": "1256",
       "severity": "alert",
-      "shortDescription": "Ambiguous ID prefix",
+      "shortDescription": "Ambiguous name or ID prefix",
       "probableCause": [
-        "The provided ID prefix is shared by more than one item."
+        "The provided name or ID prefix is shared by more than one item."
       ],
       "suggestedRemediation": [
-        "Provide more characters of the ID, or the full ID."
+        "Provide more characters of the name or ID, or the full name or ID."
       ]
     },
     {

@@ -833,37 +833,105 @@ func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
 }
 
 // GetName returns a of name:id from meshery server endpoint /api/{configurations}
-func GetName(mesheryServerUrl, configuration string) (map[string]string, error) {
-	url := mesheryServerUrl + "/api/" + configuration + "?page_size=10000"
+func GetName(mesheryServerUrl, configuration string) (map[string][]string, error) {
 	configType := configuration + "s"
-	nameIdMap := make(map[string]string)
-	req, err := NewRequest("GET", url, nil)
-	if err != nil {
-		return nameIdMap, err
+	nameIdMap := make(map[string][]string)
+	seen := map[string]bool{}
+
+	const pageSize = 10000
+	const maxPages = 50
+
+	var totalCount int64
+	var hasTotalCount bool
+	// exhausted records that the server returned a page with no items, which
+	// is its own answer that the list ended, whatever totalCount said.
+	exhausted := false
+
+	for page := 0; page < maxPages; page++ {
+		url := fmt.Sprintf("%s/api/%s?pagesize=%d", mesheryServerUrl, configuration, pageSize)
+		if page > 0 {
+			url += fmt.Sprintf("&page=%d", page)
+		}
+
+		req, err := NewRequest("GET", url, nil)
+		if err != nil {
+			return nameIdMap, err
+		}
+
+		res, err := MakeRequest(req)
+		if err != nil {
+			return nameIdMap, err
+		}
+
+		body, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if err != nil {
+			return nameIdMap, ErrReadResponseBody(err)
+		}
+
+		var dat map[string]interface{}
+		if err = encoding.Unmarshal(body, &dat); err != nil {
+			return nameIdMap, ErrUnmarshal(errors.Wrap(err, "failed to unmarshal response body"))
+		}
+		if dat == nil || dat[configType] == nil {
+			if page == 0 {
+				return nameIdMap, ErrNotFound(errors.New("no results found"))
+			}
+			exhausted = true
+			break
+		}
+
+		configs, ok := dat[configType].([]interface{})
+		if !ok {
+			return nameIdMap, ErrInvalidAPIResponse(errors.New("expected an array of results"))
+		}
+
+		added := 0
+		for _, config := range configs {
+			m, ok := config.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			name, ok := m["name"].(string)
+			if !ok || name == "" {
+				continue
+			}
+			id, ok := m["id"].(string)
+			if !ok || id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			nameIdMap[name] = append(nameIdMap[name], id)
+			added++
+		}
+
+		if count, ok := ParseTotalCount(dat); ok {
+			totalCount, hasTotalCount = count, true
+		}
+		if hasTotalCount {
+			if int64(len(seen)) >= totalCount || len(configs) == 0 {
+				exhausted = len(configs) == 0
+				break
+			}
+		} else if len(configs) < pageSize {
+			exhausted = true
+			break
+		}
+		// A page that adds nothing new would repeat forever; stop and let the
+		// checks below report whether the list is known to be incomplete.
+		if added == 0 {
+			break
+		}
 	}
 
-	res, err := MakeRequest(req)
-	if err != nil {
-		return nameIdMap, err
+	// A truncated list cannot prove that a name is unique, so refuse to
+	// resolve from it rather than accepting a match that might have a
+	// same-named sibling on a later page.
+	if !exhausted && hasTotalCount && int64(len(seen)) < totalCount {
+		return nil, ErrIDLookupIncomplete(totalCount, int64(len(seen)))
 	}
-
-	defer func() { _ = res.Body.Close() }()
-	body, err := io.ReadAll(res.Body)
-	if err != nil {
-		return nameIdMap, ErrReadResponseBody(err)
-	}
-	var dat map[string]interface{}
-	if err = encoding.Unmarshal(body, &dat); err != nil {
-		return nameIdMap, ErrUnmarshal(errors.Wrap(err, "failed to unmarshal response body"))
-	}
-	if dat == nil {
-		return nameIdMap, ErrNotFound(errors.New("no data found"))
-	}
-	if dat[configType] == nil {
-		return nameIdMap, ErrNotFound(errors.New("no results found"))
-	}
-	for _, config := range dat[configType].([]interface{}) {
-		nameIdMap[config.(map[string]interface{})["name"].(string)] = config.(map[string]interface{})["id"].(string)
+	if !exhausted && !hasTotalCount && len(seen) >= maxPages*pageSize {
+		return nil, ErrIDLookupPageLimit(int64(len(seen)))
 	}
 	return nameIdMap, nil
 }
@@ -927,27 +995,33 @@ func ValidName(mesheryServerUrl, args string, configuration string) (string, str
 	}
 
 	// An exact name is not ambiguous with the prefixes that extend it,
-	// mirroring ValidId's exact-match precedence.
-	if _, exact := nameIdMap[args]; exact {
-		return args, nameIdMap[args], true, nil
+	// mirroring ValidId's exact-match precedence - but only when exactly one
+	// resource carries it. Duplicate names are allowed, so several IDs for
+	// the exact name are an ambiguity too.
+	if ids := nameIdMap[args]; len(ids) == 1 {
+		return args, ids[0], true, nil
+	} else if len(ids) > 1 {
+		return "", "", false, ErrAmbiguousID(args, ids)
 	}
 
 	// A map iteration has no stable order, so collecting every prefix match
 	// and only deciding once the set is known is what keeps a shared prefix
 	// from selecting a different resource on each run.
 	matches := make([]string, 0, len(nameIdMap))
-	for name := range nameIdMap {
+	matchedIDs := 0
+	for name, ids := range nameIdMap {
 		if strings.HasPrefix(name, args) {
 			matches = append(matches, name)
+			matchedIDs += len(ids)
 		}
 	}
 	sort.Strings(matches)
 
-	switch len(matches) {
+	switch matchedIDs {
 	case 0:
 		return "", "", false, nil
 	case 1:
-		return matches[0], nameIdMap[matches[0]], true, nil
+		return matches[0], nameIdMap[matches[0]][0], true, nil
 	default:
 		return "", "", false, ErrAmbiguousID(args, matches)
 	}
