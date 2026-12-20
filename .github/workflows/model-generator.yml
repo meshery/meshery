@@ -103,6 +103,8 @@ jobs:
           body: |
             Automated model and component updates from the Model Component Generator and Updater workflow.
 
+            This pull request changes `models/`, so master's ruleset requires maintainer approval and a no-mistakes gate waiver before it can merge. Auto-merge is enabled and will complete the merge once those requirements are satisfied.
+
             Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
       - name: Enable auto-merge
