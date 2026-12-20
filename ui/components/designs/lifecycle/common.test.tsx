@@ -142,7 +142,21 @@ describe('CheckBoxField', () => {
 
   it('renders helpText tooltip when supplied', () => {
     render(<CheckBoxField label="opt" checked={false} onChange={vi.fn()} helpText="more info" />);
-    expect(screen.getByTestId('checkbox-field-help-icon')).toBeInTheDocument();
+    const helpButton = screen.getByTestId('checkbox-field-help-icon');
+    expect(helpButton).toBeInTheDocument();
+    expect(helpButton).toHaveAttribute('aria-label', 'Help for opt');
+  });
+
+  it('falls back to "Help" aria-label when label is not a string', () => {
+    render(
+      <CheckBoxField
+        label={<span>Custom label</span>}
+        checked={false}
+        onChange={vi.fn()}
+        helpText="more info"
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Help' })).toBeInTheDocument();
   });
 
   it('disables the checkbox when disabled is true', () => {
