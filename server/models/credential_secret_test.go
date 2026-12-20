@@ -175,6 +175,20 @@ func TestCredentialAuthSecret(t *testing.T) {
 }
 
 func TestMergeCredentialSecrets(t *testing.T) {
+	t.Run("clears migrated Grafana auth when incoming legacy secret is null", func(t *testing.T) {
+		existing := map[string]interface{}{
+			"credentialName": "legacy-grafana",
+			"secret":         "old-token",
+		}
+		incoming := map[string]interface{}{
+			"secret": nil,
+		}
+
+		got, _ := mergeCredentialSecretsForType("grafana", existing, incoming)
+		if auth := CredentialAuthSecret(got); auth != "" {
+			t.Fatalf("CredentialAuthSecret() = %q, want empty after null clear; result: %#v", auth, got)
+		}
+	})
 	t.Run("preserves omitted top-level and nested secret keys and updates provided ones", func(t *testing.T) {
 		existing := map[string]interface{}{
 			"clusterName":      "prod",
