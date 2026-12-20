@@ -73,6 +73,34 @@ describe('compatibilityAnalysisUtils', () => {
     const note = { displayName: 'note', metadata: { isAnnotation: true } };
     const selectedK8sContexts = ['east', 'west'];
 
+    it('counts a deployable named __proto__ even without a result', () => {
+      const result = buildCompatibilityAnalysis({
+        design: { components: [{ ...web, displayName: '__proto__' }, note] },
+        selectedK8sContexts,
+        dryRunResponse: {},
+      });
+
+      expect(result.resources.map((row) => row.resourceName)).toEqual(['__proto__']);
+      expect(result.metrics).toMatchObject({ totalResources: 1, incompleteCount: 1 });
+      expect(result.nextSteps).not.toContain('Design is ready for deployment.');
+    });
+
+    it('keeps separate rows for repeated labels and only assigns unambiguous results', () => {
+      const result = buildCompatibilityAnalysis({
+        design: { components: [{ ...web, id: 'a' }, { ...web, id: 'b' }, note] },
+        selectedK8sContexts: ['east'],
+        dryRunResponse: { web: { east: { success: true } }, a: { east: { success: true } } },
+      });
+
+      expect(result.resources.map((row) => row.component.id)).toEqual(['a', 'b']);
+      expect(new Set(result.resources.map((row) => row.resourceName)).size).toBe(2);
+      expect(result.resources.map((row) => row.clusterResults.east.status)).toEqual([
+        'success',
+        'incomplete',
+      ]);
+      expect(result.nextSteps).not.toContain('Design is ready for deployment.');
+    });
+
     it('excludes visual annotations from resource counts and readiness results', () => {
       const result = buildCompatibilityAnalysis({
         design: { schemaVersion: 'designs.meshery.io/v1beta1', components: [web, note] },
@@ -216,7 +244,7 @@ describe('compatibilityAnalysisUtils', () => {
           ],
         },
         selectedK8sContexts: ['east'],
-        dryRunResponse: { 'shared-name': { east: { success: true } } },
+        dryRunResponse: { 'shared-name': { east: { success: true }, phantom: { success: true } } },
       });
 
       expect(result.resources.map((resource) => resource.resourceName)).toEqual([

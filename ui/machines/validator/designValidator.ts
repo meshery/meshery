@@ -8,6 +8,7 @@ import {
 } from '@sistent/sistent';
 import { useSelector } from '@xstate/react';
 import { encodeDesignFile, processDesign } from '@/utils/utils';
+import { isDesignAnnotation } from '@/utils/isDesignAnnotation';
 import { designsApi } from '@/rtk-query/design';
 import { initiateQuery } from '@/rtk-query/utils';
 
@@ -139,12 +140,25 @@ const DryRunDesignActor = fromPromise(async ({ input: { validationPayload } }) =
         },
       ]
     : [];
-  const validationResults = formatDryRunResponse(dryRunResults.data?.dryRunResponse);
-  const matrixEntry = dryRunResults.data?.dryRunResponse
+  // The server serializes its nil result map as null after removing annotations.
+  // An absent response or a request error does not represent a completed dry run.
+  let rawDryRunResponse = dryRunResults.data?.dryRunResponse;
+  const components = design?.components ?? design?.pattern_file?.components;
+  if (
+    rawDryRunResponse === null &&
+    !dryRunResults.error &&
+    Array.isArray(components) &&
+    components.length > 0 &&
+    components.every(isDesignAnnotation)
+  ) {
+    rawDryRunResponse = {};
+  }
+  const validationResults = formatDryRunResponse(rawDryRunResponse);
+  const matrixEntry = rawDryRunResponse
     ? [
         {
           type: 'CompatibilityMatrix',
-          rawDryRunResponse: dryRunResults.data?.dryRunResponse,
+          rawDryRunResponse,
         },
       ]
     : [];

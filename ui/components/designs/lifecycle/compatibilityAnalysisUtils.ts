@@ -169,41 +169,70 @@ export function buildCompatibilityAnalysis({
 }): CompatibilityAnalysisData {
   const designComponents = design?.components || design?.pattern_file?.components || [];
   const annotationNames = new Set<string>();
-  const deployableNames = new Set<string>();
   const deployableAliases = new Map<string, Set<string>>();
-  const resourcesMap: Record<string, ResourceRow> = {};
+  const resourcesMap: Record<string, ResourceRow> = Object.create(null);
   const allResourceNames: string[] = [];
+  const labelCounts = new Map<string, number>();
+  const reservedKeys = new Set(Object.keys(dryRunResponse || {}));
+  const deployables: { comp: any; label: string; aliases: string[] }[] = [];
 
   designComponents.forEach((comp: any) => {
+    const aliases = [comp.displayName, comp.name, comp.id].filter(
+      (value) => typeof value === 'string' && value,
+    );
+    aliases.forEach((alias) => reservedKeys.add(alias));
     if (isDesignAnnotation(comp)) {
-      [comp.displayName, comp.name, comp.id].forEach((name) => {
-        if (typeof name === 'string' && name) annotationNames.add(name);
-      });
+      aliases.forEach((alias) => annotationNames.add(alias));
       return;
     }
 
-    const name = comp.displayName || comp.name || comp.id;
-    if (name) {
-      allResourceNames.push(name);
-      [comp.displayName, comp.name, comp.id].forEach((alias) => {
-        if (typeof alias !== 'string' || !alias) return;
-        deployableNames.add(alias);
-        const owners = deployableAliases.get(alias) || new Set<string>();
-        owners.add(name);
-        deployableAliases.set(alias, owners);
-      });
-      resourcesMap[name] = {
-        resourceName: name,
-        kind: comp.component?.kind || comp.kind || 'Resource',
-        apiVersion: comp.component?.version || comp.apiVersion || 'v1',
-        component: comp,
-        clusterResults: {},
-      };
-    }
+    const label = aliases[0];
+    if (!label) return;
+    labelCounts.set(label, (labelCounts.get(label) || 0) + 1);
+    deployables.push({ comp, label, aliases });
   });
 
-  // A deployable resource takes precedence when an annotation shares its key.
-  const isAnnotationOnly = (key: string) => annotationNames.has(key) && !deployableNames.has(key);
+  // A shared label cannot identify a single component. Keep both rows and
+  // resolve their results only through unambiguous aliases.
+  const suffixes = new Map<string, number>();
+  deployables.forEach(({ comp, label, aliases }) => {
+    let name = label;
+    if ((labelCounts.get(label) || 0) > 1) {
+      let suffix = suffixes.get(label) || 0;
+      do {
+        name = `${label} (${++suffix})`;
+      } while (reservedKeys.has(name));
+      suffixes.set(label, suffix);
+      reservedKeys.add(name);
+    }
+
+    allResourceNames.push(name);
+    aliases.forEach((alias) => {
+      const owners = deployableAliases.get(alias) || new Set<string>();
+      owners.add(name);
+      deployableAliases.set(alias, owners);
+    });
+    resourcesMap[name] = {
+      resourceName: name,
+      kind: comp.component?.kind || comp.kind || 'Resource',
+      apiVersion: comp.component?.version || comp.apiVersion || 'v1',
+      component: comp,
+      clusterResults: {},
+    };
+  });
+
+  // Resolve once so ignored entries cannot introduce clusters during discovery.
+  const responseEntries: { resourceKey: string; contextMap: any; exact: boolean }[] = [];
+  if (dryRunResponse && typeof dryRunResponse === 'object') {
+    Object.entries(dryRunResponse).forEach(([key, contextMap]) => {
+      const exact = Object.hasOwn(resourcesMap, key);
+      const owners = deployableAliases.get(key);
+      if (!exact && owners && owners.size !== 1) return;
+      if (!owners && annotationNames.has(key)) return;
+      const [owner] = owners || [];
+      responseEntries.push({ resourceKey: exact ? key : (owner ?? key), contextMap, exact });
+    });
+  }
 
   // 1. Resolve cluster list
   const clusterMap: Record<string, ClusterInfo> = {};
@@ -237,24 +266,20 @@ export function buildCompatibilityAnalysis({
   });
 
   // Also discover any cluster IDs in the dryRunResponse (excluding 'all')
-  if (dryRunResponse && typeof dryRunResponse === 'object') {
-    Object.entries(dryRunResponse).forEach(([compName, contextMap]: [string, any]) => {
-      if (isAnnotationOnly(compName)) return;
-
-      if (contextMap && typeof contextMap === 'object') {
-        Object.keys(contextMap).forEach((ctxId) => {
-          if (ctxId && ctxId !== 'all' && !clusterMap[ctxId]) {
-            clusterMap[ctxId] = {
-              id: ctxId,
-              name: `cluster-${ctxId.slice(0, 6)}`,
-              version: 'Unknown',
-              status: 'unknown',
-            };
-          }
-        });
-      }
-    });
-  }
+  responseEntries.forEach(({ contextMap }) => {
+    if (contextMap && typeof contextMap === 'object') {
+      Object.keys(contextMap).forEach((ctxId) => {
+        if (ctxId && ctxId !== 'all' && !clusterMap[ctxId]) {
+          clusterMap[ctxId] = {
+            id: ctxId,
+            name: `cluster-${ctxId.slice(0, 6)}`,
+            version: 'Unknown',
+            status: 'unknown',
+          };
+        }
+      });
+    }
+  });
 
   const clusters = Object.values(clusterMap);
   if (clusters.length === 0) {
@@ -266,26 +291,10 @@ export function buildCompatibilityAnalysis({
     });
   }
 
-  // 2. Merge dry-run results into the resource rows
-  if (dryRunResponse && typeof dryRunResponse === 'object') {
-    const responseEntries = Object.entries(dryRunResponse).sort(
-      ([nameA], [nameB]) =>
-        Number(Object.hasOwn(resourcesMap, nameA)) - Number(Object.hasOwn(resourcesMap, nameB)),
-    );
-    responseEntries.forEach(([compName, contextMap]: [string, any]) => {
-      if (isAnnotationOnly(compName)) return;
-
-      let resourceKey = compName;
-      if (!Object.hasOwn(resourcesMap, compName)) {
-        const aliasOwners = deployableAliases.get(compName);
-        const [owner] = aliasOwners || [];
-        if (aliasOwners?.size === 1 && owner) {
-          resourceKey = owner;
-        } else if (deployableNames.has(compName)) {
-          return;
-        }
-      }
-
+  // 2. Merge exact keys last so they take precedence over alias results.
+  responseEntries
+    .sort((a, b) => Number(a.exact) - Number(b.exact))
+    .forEach(({ resourceKey, contextMap }) => {
       if (!Object.hasOwn(resourcesMap, resourceKey)) {
         allResourceNames.push(resourceKey);
         resourcesMap[resourceKey] = {
@@ -362,7 +371,6 @@ export function buildCompatibilityAnalysis({
         });
       }
     });
-  }
 
   // Ensure every cluster has a result status for each resource (mark 'incomplete' if absent)
   const resources = Object.values(resourcesMap);
