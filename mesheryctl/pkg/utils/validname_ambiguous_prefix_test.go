@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -114,6 +115,33 @@ func TestValidNameKeepsEmptyNames(t *testing.T) {
 	name, id, ok, err := ValidName(srv.URL, "only", "filter")
 	if err != nil || !ok || name != "only" || id != "id-only" {
 		t.Fatalf("got name=%q id=%q ok=%v err=%v, want only/id-only", name, id, ok, err)
+	}
+}
+
+// TestValidNameReadsPastFullPageAtTotalCount verifies that a full first page
+// reaching totalCount does not end the scan: a concurrent insert can move an
+// older row behind the next offset while totalCount still matches the page.
+func TestValidNameReadsPastFullPageAtTotalCount(t *testing.T) {
+	var page0 strings.Builder
+	page0.WriteString(`{"filters":[{"name":"dup-a","id":"id-a"}`)
+	for i := 1; i < 10000; i++ {
+		fmt.Fprintf(&page0, `,{"name":"other-%d","id":"id-other-%d"}`, i, i)
+	}
+	page0.WriteString(`],"totalCount":10000}`)
+	body0 := page0.String()
+
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "" {
+			_, _ = w.Write([]byte(body0))
+			return
+		}
+		_, _ = w.Write([]byte(`{"filters":[{"name":"dup-b","id":"id-b"}],"totalCount":10000}`))
+	})
+
+	if _, id, _, err := ValidName(srv.URL, "dup", "filter"); err == nil {
+		t.Fatalf("full first page at totalCount resolved to id %q and hid dup-b", id)
+	} else if !strings.Contains(err.Error(), "matches 2") {
+		t.Fatalf("expected the ambiguity error, got %v", err)
 	}
 }
 

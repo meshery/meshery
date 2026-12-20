@@ -953,8 +953,15 @@ func getNameIDs(mesheryServerUrl, configuration string) (map[string][]string, er
 			}
 			totalCount, hasTotalCount = count, true
 		}
+		if len(configs) == 0 {
+			exhausted = true
+			break
+		}
 		if hasTotalCount {
-			if int64(len(seen)) >= totalCount || len(configs) == 0 {
+			// A full page can end at totalCount while a concurrent insert
+			// moved an older row behind the next offset. Only a short page
+			// can end the list once totalCount is reached.
+			if len(configs) < pageSize && int64(len(seen)) >= totalCount {
 				break
 			}
 		} else if len(configs) < pageSize {
@@ -977,7 +984,7 @@ func getNameIDs(mesheryServerUrl, configuration string) (map[string][]string, er
 	if hasTotalCount && int64(len(seen)) < totalCount {
 		return nil, ErrIDLookupIncomplete(totalCount, int64(len(seen)))
 	}
-	if !exhausted && !hasTotalCount && len(seen) >= maxPages*pageSize {
+	if !exhausted && len(seen) >= maxPages*pageSize {
 		return nil, ErrIDLookupPageLimit(int64(len(seen)))
 	}
 	return nameIdMap, nil
