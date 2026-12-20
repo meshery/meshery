@@ -15,6 +15,7 @@
 package system
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -164,5 +165,51 @@ func TestUnsupportedPlatformErrorRejects(t *testing.T) {
 				t.Fatalf("expected error code %s, got %s from %v", ErrUnsupportedPlatformCode, got, err)
 			}
 		})
+	}
+}
+
+func TestDoctorCancelledContextReturnsContextError(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	config := "contexts:\n" +
+		"  local:\n" +
+		"    endpoint: http://localhost:9081\n" +
+		"    platform: kubernetes\n" +
+		"current-context: local\n"
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	viper.SetConfigFile(configPath)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	oldCfgFile := utils.CfgFile
+	oldPlatformFlag := utils.PlatformFlag
+	oldTempContext := tempContext
+	oldFormat := doctorOutputFormat
+	oldCmdCtx := doctorCmd.Context()
+	utils.CfgFile = configPath
+	utils.PlatformFlag = ""
+	tempContext = ""
+	doctorOutputFormat = "text"
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	doctorCmd.SetContext(ctx)
+	t.Cleanup(func() {
+		utils.CfgFile = oldCfgFile
+		utils.PlatformFlag = oldPlatformFlag
+		tempContext = oldTempContext
+		doctorOutputFormat = oldFormat
+		doctorCmd.SetContext(oldCmdCtx)
+	})
+
+	utils.SetupMeshkitLoggerTesting(t, false)
+	err := doctorCmd.RunE(doctorCmd, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected doctor to return context.Canceled, got %v", err)
 	}
 }

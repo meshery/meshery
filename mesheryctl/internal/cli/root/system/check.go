@@ -408,6 +408,9 @@ func isLocalhostEndpoint(endpoint string) bool {
 
 // Run healthchecks to verify if kubernetes client can be initialized and can be queried
 func (hc *HealthChecker) runKubernetesAPIHealthCheck(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if hc.Options.PrintLogs {
 		utils.Log.Info("\nKubernetes API \n--------------")
 	}
@@ -755,6 +758,9 @@ func componentPodStatus(pods []corev1.Pod) map[string]bool {
 
 // runOperatorHealthChecks executes health-checks for Operators
 func (hc *HealthChecker) runOperatorHealthChecks(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if hc.Options.PrintLogs {
 		utils.Log.Info("\nMeshery Operators \n--------------")
 	}

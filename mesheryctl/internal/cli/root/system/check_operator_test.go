@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
@@ -119,16 +121,23 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 	terminatingPod.DeletionTimestamp = &now
 
 	for _, tc := range []struct {
-		name      string
-		pods      []corev1.Pod
-		wantError string
-		wantCode  string
-		wantLogs  []string
+		name       string
+		pods       []corev1.Pod
+		wantError  string
+		wantCode   string
+		wantLogs   []string
+		nilContext bool
 	}{
 		{
 			name:     "ready pods with the NATS broker",
 			pods:     []corev1.Pod{readyOperator, readyPod(meshSyncName), readyPod("meshery-nats-0")},
 			wantLogs: []string{"Meshery Operator is running", "Meshsync is running", "Meshery Broker is running", "Meshery Broker CR contains Status.Endpoint"},
+		},
+		{
+			name:       "ready pods with a nil context",
+			pods:       []corev1.Pod{readyOperator, readyPod(meshSyncName), readyPod("meshery-nats-0")},
+			wantLogs:   []string{"Meshery Operator is running", "Meshsync is running", "Meshery Broker is running", "Meshery Broker CR contains Status.Endpoint"},
+			nilContext: true,
 		},
 		{
 			name:     "ready replica still counts when another replica is crashing",
@@ -250,27 +259,13 @@ func TestOperatorHealthChecksPodReadiness(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			kubeconfig := filepath.Join(t.TempDir(), "config")
-			require.NoError(t, os.WriteFile(kubeconfig, []byte(fmt.Sprintf(`apiVersion: v1
-kind: Config
-clusters:
-- name: test
-  cluster:
-    server: %s
-contexts:
-- name: test
-  context:
-    cluster: test
-    user: test
-users:
-- name: test
-  user: {}
-current-context: test
-`, server.URL)), 0o600))
-			t.Setenv("KUBECONFIG", kubeconfig)
-			t.Setenv("KUBERNETES_SERVICE_HOST", "")
+			testKubeconfig(t, server.URL)
 
-			err := (&HealthChecker{Options: &HealthCheckOptions{}}).runOperatorHealthChecks(context.Background())
+			ctx := context.Background()
+			if tc.nilContext {
+				ctx = nil
+			}
+			err := (&HealthChecker{Options: &HealthCheckOptions{}}).runOperatorHealthChecks(ctx)
 			if tc.wantError == "" {
 				require.NoError(t, err)
 			} else {
@@ -309,4 +304,89 @@ func TestIsMesheryOperatorPod(t *testing.T) {
 			assert.Equal(t, tc.want, isMesheryOperatorPod(pod, owner, "custom-operator"))
 		})
 	}
+}
+
+func testKubeconfig(t *testing.T, serverURL string) {
+	t.Helper()
+	kubeconfig := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, os.WriteFile(kubeconfig, []byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+users:
+- name: test
+  user: {}
+current-context: test
+`, serverURL)), 0o600))
+	t.Setenv("KUBECONFIG", kubeconfig)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+}
+
+func TestKubernetesAPIHealthCheckNilContext(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/api/v1/pods" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(corev1.PodList{
+			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"},
+		})
+	}))
+	t.Cleanup(server.Close)
+	testKubeconfig(t, server.URL)
+
+	hc := &HealthChecker{Options: &HealthCheckOptions{}, context: &config.Context{Platform: platformKubernetes}}
+	err := hc.runKubernetesAPIHealthCheck(nil)
+	require.NoError(t, err)
+}
+
+// TestKubernetesAPIHealthCheckCancelsPodList verifies the pod list runs with
+// the caller's context: canceling it aborts the in-flight API request and
+// surfaces context.Canceled rather than a generic list failure.
+func TestKubernetesAPIHealthCheckCancelsPodList(t *testing.T) {
+	previousFailure := failure
+	t.Cleanup(func() { failure = previousFailure })
+	failure = 0
+
+	requestStarted := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/pods" {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case requestStarted <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(corev1.PodList{
+				TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"},
+			})
+		}
+	}))
+	t.Cleanup(server.Close)
+	testKubeconfig(t, server.URL)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-requestStarted
+		cancel()
+	}()
+
+	hc := &HealthChecker{Options: &HealthCheckOptions{}, context: &config.Context{Platform: platformKubernetes}}
+	err := hc.runKubernetesAPIHealthCheck(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, failure)
 }

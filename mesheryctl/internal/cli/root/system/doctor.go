@@ -16,6 +16,7 @@ package system
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -143,8 +144,18 @@ mesheryctl system doctor --output-format json`,
 		// doctorVerdict adds these sources so both kinds count toward the exit.
 		failure = 0
 		var checkErrors []error
+		cmdCtx := cmd.Context()
+		if cmdCtx == nil {
+			cmdCtx = context.Background()
+		}
 		runCheck := func(check func() error) {
+			if cmdCtx.Err() != nil {
+				return
+			}
 			if err := check(); err != nil {
+				if cmdCtx.Err() != nil {
+					return
+				}
 				checkErrors = append(checkErrors, err)
 			}
 		}
@@ -153,7 +164,7 @@ mesheryctl system doctor --output-format json`,
 			runCheck(hc.runDockerHealthChecks)
 		}
 		if hc.Options.RunKubernetesChecks {
-			runCheck(func() error { return hc.runKubernetesHealthChecks(cmd.Context()) })
+			runCheck(func() error { return hc.runKubernetesHealthChecks(cmdCtx) })
 		}
 		if hc.Options.RunVersionChecks {
 			runCheck(hc.runMesheryVersionHealthChecks)
@@ -162,7 +173,11 @@ mesheryctl system doctor --output-format json`,
 			runCheck(hc.runComponentsHealthChecks)
 		}
 		if hc.Options.RunOperatorChecks {
-			runCheck(func() error { return hc.runOperatorHealthChecks(cmd.Context()) })
+			runCheck(func() error { return hc.runOperatorHealthChecks(cmdCtx) })
+		}
+
+		if err := cmdCtx.Err(); err != nil {
+			return err
 		}
 
 		if structured {
