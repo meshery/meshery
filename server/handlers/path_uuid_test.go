@@ -569,3 +569,4 @@ func TestRequirePathUUID_NilLogger_DoesNotPanic(t *testing.T) {
 		t.Errorf("code = %q, want %q", decoded.Code, models.ErrInvalidUUIDValueCode)
 	}
 }
+

@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
-	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 // AliasPolicy handles alias relationships (hierarchical parent alias).

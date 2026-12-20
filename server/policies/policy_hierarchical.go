@@ -3,8 +3,8 @@ package policies
 import (
 	"strings"
 
-	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
+	"github.com/meshery/schemas/models/v1beta1/pattern"
 )
 
 // HierarchicalParentChildPolicy handles hierarchical parent-child (inventory) relationships.

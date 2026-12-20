@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
-	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 // buildMatchlabelsBenchFixture returns n Pods sharing label values across a
