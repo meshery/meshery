@@ -76,6 +76,15 @@ func makeRequest(urlPath string, httpMethod string, body io.Reader, headers map[
 		return nil, utils.ErrLoadConfig(err)
 	}
 
+	currentContext, err := mctlCfg.GetCurrentContext()
+	if err != nil {
+		return nil, utils.ErrLoadConfig(err)
+	}
+
+	if err := mctlCfg.ValidateEndpoint(currentContext); err != nil {
+		return nil, err
+	}
+
 	baseUrl := mctlCfg.GetBaseMesheryURL()
 
 	utils.Log.Debugf("%s %s/%s\n", httpMethod, baseUrl, urlPath)

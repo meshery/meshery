@@ -952,7 +952,7 @@ func TestDeleteTokenFromConfigRefusesTokenInUse(t *testing.T) {
 	})
 }
 
-func TestCheckIfCurrentContextRequiresEndpoint(t *testing.T) {
+func TestValidateEndpointRequiresEndpoint(t *testing.T) {
 	valid := Context{
 		Endpoint: "http://localhost:9081",
 		Platform: "docker",
@@ -975,10 +975,10 @@ func TestCheckIfCurrentContextRequiresEndpoint(t *testing.T) {
 				Contexts:       map[string]Context{"local": tc.ctx},
 				CurrentContext: "local",
 			}
-			got, err := cfg.CheckIfCurrentContextIsValid()
+			err := cfg.ValidateEndpoint(&tc.ctx)
 			if tc.wantErr {
 				if err == nil {
-					t.Fatalf("expected an error for %s, got context %+v", tc.name, got)
+					t.Fatalf("expected an error for %s, got none", tc.name)
 				}
 				if !strings.Contains(err.Error(), "local") {
 					t.Fatalf("error should name the context, got: %v", err)
@@ -988,9 +988,22 @@ func TestCheckIfCurrentContextRequiresEndpoint(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if got.GetEndpoint() != tc.ctx.Endpoint {
-				t.Fatalf("got endpoint %q, want %q", got.GetEndpoint(), tc.ctx.Endpoint)
-			}
 		})
+	}
+}
+
+// An endpoint-less context is still a valid current context: commands that never
+// talk to the server, such as `system stop`, have to keep working from it.
+func TestCheckIfCurrentContextAcceptsMissingEndpoint(t *testing.T) {
+	cfg := MesheryCtlConfig{
+		Contexts:       map[string]Context{"local": {Platform: "docker", Token: "default"}},
+		CurrentContext: "local",
+	}
+	got, err := cfg.CheckIfCurrentContextIsValid()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.GetEndpoint() != "" {
+		t.Fatalf("got endpoint %q, want empty", got.GetEndpoint())
 	}
 }

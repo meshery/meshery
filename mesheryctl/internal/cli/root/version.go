@@ -137,6 +137,15 @@ mesheryctl version --output-format yaml
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		currentContext, err := mctlCfg.GetCurrentContext()
+		if err != nil {
+			return err
+		}
+
+		if err := mctlCfg.ValidateEndpoint(currentContext); err != nil {
+			return err
+		}
+
 		build := constants.GetMesheryctlVersion()
 		commit := constants.GetMesheryctlCommitsha()
 		server := fetchServerVersion(mctlCfg.GetBaseMesheryURL())

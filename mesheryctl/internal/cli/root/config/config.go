@@ -128,17 +128,11 @@ func (mc *MesheryCtlConfig) CheckIfCurrentContextIsValid() (*Context, error) {
 	}
 
 	ctx, exists := mc.Contexts[mc.CurrentContext]
-	if !exists {
-		return &Context{}, errors.New("current context " + mc.CurrentContext + " does not exist")
-	}
-	// A context with no endpoint is not usable: every request built from it
-	// fails later with an opaque "unsupported protocol scheme" error. Report
-	// the misconfigured context here instead.
-	if ctx.GetEndpoint() == "" {
-		return &Context{}, fmt.Errorf("current context %q has no endpoint; set one with `mesheryctl system context create %s --url <url> --set`, or fix the endpoint in the meshconfig", mc.CurrentContext, mc.CurrentContext)
+	if exists {
+		return &ctx, nil
 	}
 
-	return &ctx, nil
+	return &Context{}, errors.New("current context " + mc.CurrentContext + " does not exist")
 }
 func (mc *MesheryCtlConfig) CheckIfGivenContextIsValid(name string) (*Context, error) {
 	ctx, exists := mc.Contexts[name]
@@ -147,6 +141,19 @@ func (mc *MesheryCtlConfig) CheckIfGivenContextIsValid(name string) (*Context, e
 	}
 
 	return &Context{}, errors.New("context " + name + " does not exist")
+}
+
+// ValidateEndpoint reports a context that has no usable endpoint. Such a context is
+// accepted by CheckIfCurrentContextIsValid, because commands that never talk to the
+// server (such as `system stop`) still work from it, but every request built from it
+// fails later with an opaque `unsupported protocol scheme ""`. The request path calls
+// this before it builds a URL.
+func (mc *MesheryCtlConfig) ValidateEndpoint(ctx *Context) error {
+	if ctx.GetEndpoint() == "" {
+		return fmt.Errorf("current context %q has no endpoint; set one with `mesheryctl system context create %s --url <url> --set`, or fix the endpoint in the meshconfig", mc.CurrentContext, mc.CurrentContext)
+	}
+
+	return nil
 }
 
 // GetBaseMesheryURL returns the base meshery server URL
