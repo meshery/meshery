@@ -167,6 +167,36 @@ export function buildCompatibilityAnalysis({
   selectedK8sConnections?: any[];
   selectedK8sContexts?: string[];
 }): CompatibilityAnalysisData {
+  const designComponents = design?.components || design?.pattern_file?.components || [];
+  const annotationNames = new Set<string>();
+  const resourcesMap: Record<string, ResourceRow> = {};
+  const allResourceNames: string[] = [];
+
+  designComponents.forEach((comp: any) => {
+    if (isDesignAnnotation(comp)) {
+      [comp.displayName, comp.name, comp.id].forEach((name) => {
+        if (typeof name === 'string' && name) annotationNames.add(name);
+      });
+      return;
+    }
+
+    const name = comp.displayName || comp.name || comp.id;
+    if (name) {
+      allResourceNames.push(name);
+      resourcesMap[name] = {
+        resourceName: name,
+        kind: comp.component?.kind || comp.kind || 'Resource',
+        apiVersion: comp.component?.version || comp.apiVersion || 'v1',
+        component: comp,
+        clusterResults: {},
+      };
+    }
+  });
+
+  // A deployable resource takes precedence when an annotation shares its key.
+  const isAnnotationOnly = (key: string) =>
+    annotationNames.has(key) && !Object.hasOwn(resourcesMap, key);
+
   // 1. Resolve cluster list
   const clusterMap: Record<string, ClusterInfo> = {};
 
@@ -200,7 +230,9 @@ export function buildCompatibilityAnalysis({
 
   // Also discover any cluster IDs in the dryRunResponse (excluding 'all')
   if (dryRunResponse && typeof dryRunResponse === 'object') {
-    Object.values(dryRunResponse).forEach((contextMap: any) => {
+    Object.entries(dryRunResponse).forEach(([compName, contextMap]: [string, any]) => {
+      if (isAnnotationOnly(compName)) return;
+
       if (contextMap && typeof contextMap === 'object') {
         Object.keys(contextMap).forEach((ctxId) => {
           if (ctxId && ctxId !== 'all' && !clusterMap[ctxId]) {
@@ -226,32 +258,11 @@ export function buildCompatibilityAnalysis({
     });
   }
 
-  // 2. Resolve resources from design or dryRunResponse
-  const resourcesMap: Record<string, ResourceRow> = {};
-
-  // If design components are present, seed the resources
-  const designComponents = design?.components || design?.pattern_file?.components || [];
-  const allResourceNames: string[] = [];
-
-  designComponents.forEach((comp: any) => {
-    if (isDesignAnnotation(comp)) return;
-
-    const name = comp.displayName || comp.name || comp.id;
-    if (name) {
-      allResourceNames.push(name);
-      resourcesMap[name] = {
-        resourceName: name,
-        kind: comp.component?.kind || comp.kind || 'Resource',
-        apiVersion: comp.component?.version || comp.apiVersion || 'v1',
-        component: comp,
-        clusterResults: {},
-      };
-    }
-  });
-
-  // Parse dryRunResponse entries
+  // 2. Merge dry-run results into the resource rows
   if (dryRunResponse && typeof dryRunResponse === 'object') {
     Object.entries(dryRunResponse).forEach(([compName, contextMap]: [string, any]) => {
+      if (isAnnotationOnly(compName)) return;
+
       if (!resourcesMap[compName]) {
         allResourceNames.push(compName);
         resourcesMap[compName] = {

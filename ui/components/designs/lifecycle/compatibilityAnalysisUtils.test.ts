@@ -84,6 +84,47 @@ describe('compatibilityAnalysisUtils', () => {
       expect(analyze([web, note])).toEqual(analyze([web]));
     });
 
+    it('excludes every annotation alias from response resources and cluster discovery', () => {
+      const annotation = {
+        displayName: 'note',
+        name: 'annotation-name',
+        id: 'annotation-id',
+        metadata: { isAnnotation: true },
+      };
+      const result = buildCompatibilityAnalysis({
+        design: { components: [web, annotation] },
+        selectedK8sContexts: ['east'],
+        dryRunResponse: {
+          web: { east: { success: true } },
+          note: { annotationCluster: { success: true } },
+          'annotation-name': { annotationCluster: { success: true } },
+          'annotation-id': { annotationCluster: { success: true } },
+        },
+      });
+
+      expect(result.resources.map((resource) => resource.resourceName)).toEqual(['web']);
+      expect(result.clusters.map((cluster) => cluster.id)).toEqual(['east']);
+      expect(result.metrics.succeededCount).toBe(1);
+      expect(result.nextSteps).toContain('Design is ready for deployment.');
+    });
+
+    it('keeps a deployment result when an annotation alias matches its resource key', () => {
+      const annotation = { ...note, name: 'web' };
+      const result = buildCompatibilityAnalysis({
+        design: { components: [web, annotation] },
+        selectedK8sContexts: ['east'],
+        dryRunResponse: { web: { east: { success: true }, west: { success: true } } },
+      });
+
+      expect(result.resources[0]?.clusterResults.east?.status).toBe('success');
+      expect(result.clusters.map((cluster) => cluster.id)).toEqual(['east', 'west']);
+      expect(result.metrics).toMatchObject({
+        totalResources: 1,
+        succeededCount: 1,
+        incompleteCount: 0,
+      });
+    });
+
     it('keeps genuine gaps on the affected cluster in an annotated pattern file', () => {
       const result = buildCompatibilityAnalysis({
         design: { pattern_file: { components: [web, note] } },
@@ -113,6 +154,17 @@ describe('compatibilityAnalysisUtils', () => {
         design: { schemaVersion: 'designs.meshery.io/v1beta1', components: [note] },
         selectedK8sContexts,
         dryRunResponse: {},
+      });
+
+      expect(result.resources).toHaveLength(0);
+      expect(result.nextSteps).toEqual(['No resources found to validate.']);
+    });
+
+    it('ignores results returned for an annotation-only design', () => {
+      const result = buildCompatibilityAnalysis({
+        design: { components: [note] },
+        selectedK8sContexts,
+        dryRunResponse: { note: { east: { success: true }, west: { success: true } } },
       });
 
       expect(result.resources).toHaveLength(0);
