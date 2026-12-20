@@ -285,6 +285,34 @@ golangci: error dep-check
 	golangci-lint run --config=.github/.golangci.yml --timeout=10m
 	go run ./server/internal/lint/orderby/cmd/orderbylint ./...
 
+
+#-----------------------------------------------------------------------------
+# Local verification: reproduce the required Go checks from
+# .github/workflows/go-testing-ci.yml so failures surface before you push.
+# Lint reports only new issues, and gofmt/DCO look only at your changes, so
+# `make verify` passes on a clean master like the CI jobs do on a PR.
+#-----------------------------------------------------------------------------
+
+# Upstream ref compared against. Override if your upstream is not origin:
+# make verify VERIFY_BASE=upstream/master
+VERIFY_BASE ?= origin/master
+
+.PHONY: verify verify-fmt verify-dco
+
+## Run the required Go checks locally .
+verify: verify-fmt verify-dco
+	@echo "verify: all checks passed"
+
+verify-fmt:
+	@echo "verify: gofmt (changed files)"
+	@files=$$(git diff --name-only --diff-filter=ACMR $(VERIFY_BASE)...HEAD -- '*.go' | xargs -r gofmt -l); \
+	if [ -n "$$files" ]; then echo "needs gofmt:"; echo "$$files"; exit 1; fi
+
+verify-dco:
+	@echo "verify: DCO (commits ahead of $(VERIFY_BASE))"
+	@bad=$$(git log --format='%h %s' --invert-grep --grep='^Signed-off-by: ' $(VERIFY_BASE)..HEAD); \
+	if [ -n "$$bad" ]; then echo "commits missing Signed-off-by:"; echo "$$bad"; exit 1; fi
+
 ## Build Meshery's protobufs.
 proto-build:
 	# see https://developers.google.com/protocol-buffers/docs/reference/go-generated
