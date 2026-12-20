@@ -886,11 +886,11 @@ func (hc *HealthChecker) runAdapterStatusChecks() {
 		return
 	}
 
-	url := hc.mctlCfg.GetBaseMesheryURL()
+	baseURL := hc.mctlCfg.GetBaseMesheryURL()
 	client := &http.Client{Timeout: 10 * time.Second}
 	for _, adapter := range adapters {
 		name := adapter.Location
-		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", url, name), nil)
+		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", baseURL, url.QueryEscape(name)), nil)
 		if err != nil {
 			utils.Log.Warnf("!! unable to check Meshery Adapter for %s ", name)
 			continue
@@ -905,7 +905,7 @@ func (hc *HealthChecker) runAdapterStatusChecks() {
 		_ = resp.Body.Close()
 
 		if statusCode != http.StatusOK {
-			utils.Log.Warnf("!! Meshery Adapter for %s is running but not reachable", name)
+			utils.Log.Warnf("!! Meshery Adapter for %s returned status %d", name, statusCode)
 			continue
 		}
 		utils.Log.Infof("✓ %s adapter is running and reachable", name)
@@ -915,7 +915,7 @@ func (hc *HealthChecker) runAdapterStatusChecks() {
 // runAdapterHealthChecks executes health-checks for Adapters
 // If no adapter is specified all the adapters are checked
 func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
-	url := hc.mctlCfg.GetBaseMesheryURL()
+	baseURL := hc.mctlCfg.GetBaseMesheryURL()
 	client := &http.Client{Timeout: 10 * time.Second}
 	var adapters []*models.Adapter
 	meshAdapters, err := hc.fetchConfiguredAdapters()
@@ -963,7 +963,7 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 		if statusCode != http.StatusOK {
 			if hc.Options.PrintLogs { // incase we're printing logs
 				failure++
-				utils.Log.Infof("!! Meshery Adapter for %s is running but not reachable", name)
+				utils.Log.Infof("!! Meshery Adapter for %s returned status %d", name, statusCode)
 			} else { // or we're supposed to grab the errors
 				return utils.ErrAdapterNotReachable(name)
 			}
