@@ -281,7 +281,7 @@ test.describe.serial('Connection Management Tests', () => {
 
       // Open the row's status dropdown and choose "disconnected".
       await row.getByRole('combobox', { name: 'Connection status' }).click();
-      await page.getByRole('option', { name: 'disconnected' }).click();
+      await page.getByRole('option', { name: 'Disconnect', exact: true }).click();
 
       // Confirm the transition in the shared modal.
       await expect(page.getByTestId('connection-transition-modal')).toBeVisible();
@@ -301,7 +301,7 @@ test.describe.serial('Connection Management Tests', () => {
         .filter({ has: page.getByText('disconnected', { exact: true }) })
         .first();
       await restored.getByRole('combobox', { name: 'Connection status' }).click();
-      await page.getByRole('option', { name: 'connected' }).click();
+      await page.getByRole('option', { name: 'Connect', exact: true }).click();
       await expect(page.getByTestId('connection-transition-modal')).toBeVisible();
       // Verify the restore PUT like the disconnect leg, so a failed restore is
       // surfaced (not left to the snackbar alone) and state is left as found.
