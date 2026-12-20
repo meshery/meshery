@@ -55,7 +55,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 Create the name of the service account to use
 */}}
 {{- define "meshery-cilium.serviceAccountName" -}}
-{{- if .Values.serviceAccountNameOverride -}}
+{{- if and (hasSuffix "/meshery/charts/meshery-cilium/templates" (printf "/%s" .Template.BasePath)) (include "meshery-cilium.usesDefaultServiceAccount" .Values) -}}
+    {{- include "meshery-cilium.bundledServiceAccountName" . -}}
+{{- else if .Values.serviceAccountNameOverride -}}
     {{- .Values.serviceAccountNameOverride -}}
 {{- else -}}
 {{- if .Values.serviceAccount.create -}}
@@ -66,8 +68,12 @@ Create the name of the service account to use
 {{- end -}}
 {{- end -}}
 
-{{- define "meshery-cilium.useParentServiceAccount" -}}
-{{- if and .Values.useMesheryServerServiceAccount (not (or .Values.serviceAccountNameOverride .Values.serviceAccount.create .Values.serviceAccount.name)) -}}
+{{- define "meshery-cilium.usesDefaultServiceAccount" -}}
+{{- if not (or .serviceAccountNameOverride .serviceAccount.create .serviceAccount.name) -}}
 true
 {{- end -}}
+{{- end -}}
+
+{{- define "meshery-cilium.bundledServiceAccountName" -}}
+meshery-server
 {{- end -}}

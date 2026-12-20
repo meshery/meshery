@@ -41,7 +41,7 @@ jobs:
     - uses: actions/checkout@v6
     - uses: azure/setup-helm@v3.5
       with:
-        version: 'v3.7.2'
+        version: 'v3.6.0' # default is latest stable
       id: install
     - name: validate meshery
       run: helm lint install/kubernetes/helm/meshery --with-subcharts

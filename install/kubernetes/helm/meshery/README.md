@@ -10,7 +10,7 @@ Meshery chart for deploying Meshery
 | ---- | ------ | --- |
 | Meshery Authors | <maintainers@meshery.io> |  |
 
-Bundled Cilium uses the Meshery Server ServiceAccount by default and requires Helm 3.7 or newer. A nonempty `meshery-cilium.serviceAccountNameOverride` selects an existing account. Otherwise, `meshery-cilium.serviceAccount.name` selects a named account and `meshery-cilium.serviceAccount.create=true` creates the account, using the adapter's full name if no name is set.
+Bundled Cilium defaults to `meshery-server`. If the Meshery Server uses a different account, set `meshery-cilium.serviceAccountNameOverride` to that account or configure a dedicated Cilium account. A nonempty override selects an existing account and takes precedence over `meshery-cilium.serviceAccount`. Use `meshery-cilium.serviceAccount.name` to select a named account and set `meshery-cilium.serviceAccount.create=true` to create the account. With creation enabled and no name set, the chart uses the adapter's full name.
 
 ## Values
 
@@ -36,7 +36,6 @@ Bundled Cilium uses the Meshery Server ServiceAccount by default and requires He
 | ingress.tls                                     | list | `[]`                                                                                                                                                                                                  |  |
 | meshery-cilium.enabled                          | bool | `false`                                                                                                                                                                                               | Enable to deploy this Meshery Adapter upon initial deployment. Meshery Adapters can be deployed post-installation using either Meshery CLI or UI. |
 | meshery-cilium.fullnameOverride                 | string | `"meshery-cilium"`                                                                                                                                                                                    |  |
-| meshery-cilium.useMesheryServerServiceAccount | bool | `true` | Use the Meshery Server ServiceAccount when Cilium has no custom ServiceAccount settings. |
 | meshery-consul.enabled                          | bool | `false`                                                                                                                                                                                               | Enable to deploy this Meshery Adapter upon initial deployment. Meshery Adapters can be deployed post-installation using either Meshery CLI or UI. |
 | meshery-consul.fullnameOverride                 | string | `"meshery-consul"`                                                                                                                                                                                    |  |
 | meshery-consul.serviceAccountNameOverride       | string | `"meshery-server"`                                                                                                                                                                                    |  |

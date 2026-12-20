@@ -1,8 +1,0 @@
-{{- $cilium := index .Values "meshery-cilium" -}}
-{{- if and $cilium $cilium.enabled -}}
-{{- with index .Subcharts "meshery-cilium" -}}
-{{- if include "meshery-cilium.useParentServiceAccount" . -}}
-{{- include "meshery-cilium.deployment" (list . (include "meshery.serviceAccountName" $)) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}

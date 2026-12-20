@@ -12,10 +12,15 @@ CILIUM = "meshery-cilium"
 NAMESPACE = "meshery-test"
 
 
-def render(chart, *settings):
+def render_args(chart, *settings):
     args = ["helm", "template", "demo", str(chart), "--namespace", NAMESPACE]
     for setting in settings:
         args.extend(["--set", setting])
+    return args
+
+
+def render(chart, *settings, options=()):
+    args = [*render_args(chart, *settings), *options]
     return [doc for doc in yaml.safe_load_all(subprocess.check_output(args, text=True)) if doc]
 
 
@@ -39,15 +44,22 @@ class CiliumServiceAccountTest(unittest.TestCase):
     def test_bundled_account(self):
         cases = (
             ((), "meshery-server", (), "meshery-server"),
-            (("serviceAccount.name=team-server",), "team-server", (), "team-server"),
-            (("serviceAccount.name=", "serviceAccount.create=true"), "demo-meshery", (), "demo-meshery"),
-            (("serviceAccount.name=",), "default", (), "default"),
+            (
+                ("serviceAccount.name=team-server", f"{CILIUM}.serviceAccountNameOverride=team-server"),
+                "team-server",
+                (),
+                "team-server",
+            ),
             ((f"{CILIUM}.serviceAccount.create=true",), CILIUM, (CILIUM,), "meshery-server"),
             (
-                (f"{CILIUM}.serviceAccount.create=true", f"{CILIUM}.serviceAccount.name=cilium-scoped"),
+                (
+                    "serviceAccount.name=team-server",
+                    f"{CILIUM}.serviceAccount.create=true",
+                    f"{CILIUM}.serviceAccount.name=cilium-scoped",
+                ),
                 "cilium-scoped",
                 ("cilium-scoped",),
-                "meshery-server",
+                "team-server",
             ),
             ((f"{CILIUM}.serviceAccount.name=existing",), "existing", (), "meshery-server"),
             (
@@ -69,6 +81,35 @@ class CiliumServiceAccountTest(unittest.TestCase):
                 self.assertEqual(
                     [subject for binding in bindings for subject in binding["subjects"]],
                     [{"kind": "ServiceAccount", "name": server_account, "namespace": NAMESPACE}],
+                )
+
+    def test_custom_server_account_requires_adapter_selection(self):
+        for settings, account in (
+            (("serviceAccount.name=team-server",), "team-server"),
+            (("serviceAccount.name=", "serviceAccount.create=true"), "demo-meshery"),
+            (("serviceAccount.name=",), "default"),
+        ):
+            with self.subTest(settings=settings):
+                result = subprocess.run(
+                    render_args(CHART, f"{CILIUM}.enabled=true", *settings),
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'Meshery Server uses ServiceAccount "{account}"', result.stderr)
+                self.assertIn(f"Set {CILIUM}.serviceAccountNameOverride", result.stderr)
+
+    def test_default_deployment_path_on_install_and_upgrade(self):
+        template = ("--show-only", f"charts/{CILIUM}/templates/deployment.yaml")
+        for settings, options in (
+            ((), template),
+            ((f"{CILIUM}.useMesheryServerServiceAccount=null",), (*template, "--is-upgrade")),
+        ):
+            with self.subTest(options=options):
+                [deployment] = render(CHART, f"{CILIUM}.enabled=true", *settings, options=options)
+                self.assertEqual(
+                    deployment["spec"]["template"]["spec"]["serviceAccountName"],
+                    "meshery-server",
                 )
 
     def test_standalone_account(self):
