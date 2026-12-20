@@ -36,12 +36,17 @@ func TestSystemLogsPrintsOnlyLinesFromThePod(t *testing.T) {
 		case "/api/v1/namespaces/meshery/pods/broker-0/log":
 			// This container has not logged anything.
 		default:
+			t.Errorf("unexpected request path %q", r.URL.Path)
 			http.NotFound(w, r)
 		}
 	})
 	origCtx := logsCmd.Context()
+	origFollow := systemLogsFlags.Follow
 	logsCmd.SetContext(context.Background())
-	t.Cleanup(func() { logsCmd.SetContext(origCtx) })
+	t.Cleanup(func() {
+		logsCmd.SetContext(origCtx)
+		systemLogsFlags.Follow = origFollow
+	})
 
 	for _, follow := range []bool{false, true} {
 		systemLogsFlags.Follow = follow
