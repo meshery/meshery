@@ -149,7 +149,7 @@ func (mc *MesheryCtlConfig) CheckIfGivenContextIsValid(name string) (*Context, e
 // fails later with an opaque `unsupported protocol scheme ""`. The request path calls
 // this before it builds a URL.
 func (mc *MesheryCtlConfig) ValidateEndpoint(ctx *Context) error {
-	if ctx.GetEndpoint() == "" {
+	if strings.TrimSpace(ctx.GetEndpoint()) == "" {
 		return fmt.Errorf("current context %q has no endpoint; set one with `mesheryctl system context create %s --url <url> --set`, or fix the endpoint in the meshconfig", mc.CurrentContext, mc.CurrentContext)
 	}
 
