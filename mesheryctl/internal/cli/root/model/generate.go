@@ -2,12 +2,14 @@ package model
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -50,16 +52,16 @@ var generateModelCmd = &cobra.Command{
 	Use:   "generate",
 	Short: "Generate models from a file",
 	Long: `Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name.
-When a URL is given without a template, the referenced model file is downloaded and imported directly.
+A template drives generation for Kubernetes manifests and source archives (for example Helm charts). When the URL points to a Meshery model definition, the file is downloaded and imported directly, and --template is ignored.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/generate`,
 	Example: ` 
 // Generate a model from a CSV directory
 mesheryctl model generate -f [path-to-csv-directory]
 
-// Generate a model from a URL to a model file
+// Generate a model from a URL to a Meshery model definition
 mesheryctl model generate -f [URL]
 
-// Generate a model from a URL based on a JSON template
+// Generate a model from a Kubernetes manifest or source archive using a JSON template
 mesheryctl model generate -f [URL] -t [path-to-template.json]
 
 // Generate a model from a URL based on a JSON template skipping registration
@@ -146,7 +148,7 @@ func init() {
 }
 
 func (u *UrlModelGenerator) Generate() error {
-	utils.Log.Info("Generating model from URL: ", u.Url)
+	utils.Log.Info("Generating model from URL: ", redactURL(u.Url))
 
 	// Non-http(s) sources (for example git:// repositories) are fetched by
 	// the server, which needs a template describing the model.
@@ -159,15 +161,23 @@ func (u *UrlModelGenerator) Generate() error {
 		return err
 	}
 
-	// A Kubernetes manifest is a source of components for a model described
-	// by the template, as before. Any other file is a model definition (or a
-	// model archive) and is registered through the same path as a local file.
-	if isKubernetesManifest(data) {
-		if u.TemplateFile == "" {
-			return ErrTemplateFileNotPresent()
+	switch sourceKind := classifyModelSource(data); {
+	// A model definition already describes a complete model, so a template
+	// cannot add anything to it: import it directly and say so rather than
+	// silently dropping the template.
+	case sourceKind == modelSourceDefinition:
+		if u.TemplateFile != "" {
+			utils.Log.Warnf("--template is ignored for model definition URLs; the downloaded model is imported directly")
 		}
+		err = registerModel(data, nil, nil, fileName, "file", u.Url, "", !u.SkipRegister)
+	// A template still selects server-side generation for Kubernetes
+	// manifests and source archives (for example Helm charts), as it did for
+	// every URL before.
+	case u.TemplateFile != "":
 		err = u.registerFromTemplate()
-	} else {
+	case sourceKind == modelSourceManifest:
+		return ErrTemplateFileNotPresent()
+	default:
 		err = registerModel(data, nil, nil, fileName, "file", u.Url, "", !u.SkipRegister)
 	}
 	if err != nil {
@@ -214,13 +224,44 @@ func isHTTPURL(rawURL string) bool {
 	return (parsedURL.Scheme == "http" || parsedURL.Scheme == "https") && parsedURL.Host != ""
 }
 
-// downloadModelFromURL fetches a model file over http(s). A non-200 response
-// is reported with both the URL and the status, so a broken link is not
-// mistaken for an invalid model.
-func downloadModelFromURL(rawURL string) ([]byte, string, error) {
+// redactURL removes credentials (userinfo) and query parameters, which can
+// carry signed tokens, from rawURL before it is shown in output or logs. The
+// scheme, host and path stay so a failure can still be diagnosed. A URL that
+// cannot be parsed is hidden completely.
+func redactURL(rawURL string) string {
 	parsedURL, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, "", utils.ErrParsingUrl(err)
+		return "<redacted URL>"
+	}
+	parsedURL.User = nil
+	parsedURL.RawQuery = ""
+	parsedURL.Fragment = ""
+	return parsedURL.String()
+}
+
+// urlInTextPattern finds URLs embedded in free-form text such as an error
+// message.
+var urlInTextPattern = regexp.MustCompile(`https?://[^\s"'<>]+`)
+
+// redactURLsInError removes credentials and query parameters from every URL
+// in err's message, because net/http errors embed the request URL and may
+// rewrite parts of it before doing so.
+func redactURLsInError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(urlInTextPattern.ReplaceAllStringFunc(err.Error(), redactURL))
+}
+
+// downloadModelFromURL fetches a model file over http(s). A response other
+// than 200 or 203 is reported with both the URL and the status, so a broken
+// link is not mistaken for an invalid model. HTTP 203 is a successful
+// response with a complete body.
+func downloadModelFromURL(rawURL string) ([]byte, string, error) {
+	displayURL := redactURL(rawURL)
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, "", utils.ErrParsingUrl(redactURLsInError(err))
 	}
 	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
 		return nil, "", utils.ErrParsingUrl(fmt.Errorf("unsupported protocol %q: only http and https URLs can be downloaded", parsedURL.Scheme))
@@ -228,20 +269,20 @@ func downloadModelFromURL(rawURL string) ([]byte, string, error) {
 
 	response, err := modelDownloadClient.Get(rawURL)
 	if err != nil {
-		return nil, "", utils.ErrDownloadFile(err, rawURL)
+		return nil, "", utils.ErrDownloadFile(redactURLsInError(err), displayURL)
 	}
 	defer utils.SafeClose(response.Body)
 
-	if response.StatusCode != http.StatusOK {
-		return nil, "", utils.ErrDownloadFile(fmt.Errorf("unexpected HTTP status %s", response.Status), rawURL)
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusNonAuthoritativeInfo {
+		return nil, "", utils.ErrDownloadFile(fmt.Errorf("unexpected HTTP status %s", response.Status), displayURL)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxModelDownloadSize+1))
 	if err != nil {
-		return nil, "", utils.ErrDownloadFile(err, rawURL)
+		return nil, "", utils.ErrDownloadFile(err, displayURL)
 	}
 	if len(data) > maxModelDownloadSize {
-		return nil, "", utils.ErrDownloadFile(fmt.Errorf("file exceeds the maximum allowed size of %d bytes", maxModelDownloadSize), rawURL)
+		return nil, "", utils.ErrDownloadFile(fmt.Errorf("file exceeds the maximum allowed size of %d bytes", maxModelDownloadSize), displayURL)
 	}
 
 	return data, modelFileNameFromURL(parsedURL), nil
@@ -258,10 +299,92 @@ func modelFileNameFromURL(parsedURL *url.URL) string {
 	return name
 }
 
+// modelSourceKind is what downloaded model data looks like, which decides
+// whether a template still applies.
+type modelSourceKind int
+
+const (
+	modelSourceUnknown modelSourceKind = iota
+	modelSourceManifest
+	modelSourceDefinition
+	modelSourceArchive
+)
+
+// classifyModelSource identifies downloaded content. A Meshery definition is
+// checked before a Kubernetes manifest because definitions can also carry
+// apiVersion and kind at the top level in some schema versions; schemaVersion
+// is the field that distinguishes them.
+func classifyModelSource(data []byte) modelSourceKind {
+	switch {
+	case isMesheryDefinition(data):
+		return modelSourceDefinition
+	case isKubernetesManifest(data):
+		return modelSourceManifest
+	case isArchive(data):
+		return modelSourceArchive
+	default:
+		return modelSourceUnknown
+	}
+}
+
+// isMesheryDefinition reports whether data contains a Meshery model,
+// component, relationship or connection definition, recognized by its
+// top-level schemaVersion. JSON is valid YAML, so both formats are covered.
+func isMesheryDefinition(data []byte) bool {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var document interface{}
+		if err := decoder.Decode(&document); err != nil {
+			return false
+		}
+		if hasSchemaVersion(document) {
+			return true
+		}
+	}
+}
+
+// hasSchemaVersion reports whether document, or an element of a document that
+// is a list, carries a non-empty schemaVersion.
+func hasSchemaVersion(document interface{}) bool {
+	switch doc := document.(type) {
+	case map[string]interface{}:
+		schemaVersion, _ := doc["schemaVersion"].(string)
+		return schemaVersion != ""
+	case []interface{}:
+		for _, item := range doc {
+			if hasSchemaVersion(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isArchive reports whether data starts with the magic bytes of an archive
+// format the server can unpack. Helm charts (.tgz) and model archives (.tar,
+// .tar.gz, .zip) all match; a template keeps driving server-side generation
+// for them.
+func isArchive(data []byte) bool {
+	switch {
+	case bytes.HasPrefix(data, []byte{0x1f, 0x8b}): // gzip
+		return true
+	case bytes.HasPrefix(data, []byte("PK\x03\x04")): // zip
+		return true
+	case bytes.HasPrefix(data, []byte("BZh")): // bzip2
+		return true
+	case bytes.HasPrefix(data, []byte{0xfd, '7', 'z', 'X', 'Z', 0x00}): // xz
+		return true
+	case len(data) > 262 && string(data[257:262]) == "ustar": // tar
+		return true
+	}
+	return false
+}
+
 // isKubernetesManifest reports whether data contains at least one Kubernetes
 // resource, recognized by a document with both apiVersion and kind. JSON is
-// valid YAML, so both formats are covered. Model definitions do not carry
-// those fields at the top level, and archives are not decodable as YAML.
+// valid YAML, so both formats are covered. Meshery definitions, which can also
+// carry those fields, are excluded by their schemaVersion, and archives are
+// not decodable as YAML.
 func isKubernetesManifest(data []byte) bool {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	for {
@@ -276,10 +399,14 @@ func isKubernetesManifest(data []byte) bool {
 }
 
 // hasKubernetesResourceFields reports whether document, or an element of a
-// document that is a list, carries both apiVersion and kind.
+// document that is a list, carries both apiVersion and kind and is not a
+// Meshery definition.
 func hasKubernetesResourceFields(document interface{}) bool {
 	switch doc := document.(type) {
 	case map[string]interface{}:
+		if hasSchemaVersion(doc) {
+			return false
+		}
 		apiVersion, _ := doc["apiVersion"].(string)
 		kind, _ := doc["kind"].(string)
 		return apiVersion != "" && kind != ""

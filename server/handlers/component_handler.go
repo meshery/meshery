@@ -1051,6 +1051,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 	}()
 	userID := user.ID
 	var message string
+	var generationOnlyMessage string
 
 	token, err := provider.GetProviderToken(r)
 	if err != nil {
@@ -1323,6 +1324,28 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		dir = registration.NewDir(tempFilePath)
 		if importRequest.Register {
 			registrationHelper.Register(dir)
+		} else {
+			// Generation-only: the registry is the only consumer of a parsed
+			// package, so skipping registration used to discard the upload
+			// with the temporary file. Parse it and keep the generated
+			// definitions under the models directory instead.
+			pkg, err := dir.PkgUnit(regErrorStore)
+			if err != nil {
+				h.handleError(rw, err, "Error generating model from file")
+				h.sendErrorEvent(userID, provider, "Error generating model from file", err, token)
+				return
+			}
+			retainedName, retainedPath, err := retainGeneratedModel(&pkg)
+			if err != nil {
+				h.handleError(rw, err, "Error retaining generated model")
+				h.sendErrorEvent(userID, provider, "Error retaining generated model", err, token)
+				return
+			}
+			generationOnlyMessage = fmt.Sprintf("Model %s generated at %s; registration skipped", retainedName, retainedPath)
+			response.ModelName = append(response.ModelName, retainedName)
+			response.EntityCount.ModelCount = 1
+			response.EntityCount.CompCount = len(pkg.Components)
+			response.EntityCount.RelCount = len(pkg.Relationships)
 		}
 	case "urlImport":
 		downloadFile := func(targetURL string) ([]byte, error) {
@@ -1388,6 +1411,11 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		}
 	}
 
+	if generationOnlyMessage != "" {
+		h.sendSuccessResponse(rw, userID, provider, generationOnlyMessage, "", &response, token)
+		return
+	}
+
 	h.handleRegistrationAndError(registrationHelper, &mu, &response, regErrorStore)
 	var errMsg string
 	message = writeMessageString(&response)
@@ -1397,6 +1425,65 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 
 	h.sendSuccessResponse(rw, userID, provider, message, errMsg, &response, token)
 
+}
+
+// retainGeneratedModel writes a parsed model package to the models directory
+// without registering it, so a generation-only request still leaves output
+// that can be inspected or registered later.
+func retainGeneratedModel(pkg *registration.PackagingUnit) (string, string, error) {
+	// The name and version come from the uploaded file, so they must not be
+	// able to escape the models directory when joined into its path.
+	modelName := pkg.Model.Name
+	if modelName == "" || !isSafePathComponent(modelName) {
+		modelName = "model"
+	}
+	version := string(pkg.Model.Version)
+	if version == "" || !isSafePathComponent(version) {
+		version = "unknown"
+	}
+	modelDirPath, compDirPath, err := utils.CreateVersionedDirectoryForModelAndComp(version, modelName)
+	if err != nil {
+		return "", "", err
+	}
+
+	if err := pkg.Model.WriteModelDefinition(filepath.Join(modelDirPath, "model.json"), "json"); err != nil {
+		return "", "", err
+	}
+	for i, comp := range pkg.Components {
+		// WriteComponentDefinition names the file after the user-controlled
+		// component kind, so only use it when that cannot escape the
+		// directory. Otherwise fall back to an index-based name.
+		if comp.Component.Kind != "" && isSafePathComponent(comp.Component.Kind) {
+			if _, err := comp.WriteComponentDefinition(compDirPath, "json"); err != nil {
+				return "", "", err
+			}
+			continue
+		}
+		data, err := json.MarshalIndent(comp, "", "  ")
+		if err != nil {
+			return "", "", err
+		}
+		if err := os.WriteFile(filepath.Join(compDirPath, fmt.Sprintf("component-%d.json", i)), data, 0644); err != nil {
+			return "", "", err
+		}
+	}
+	if len(pkg.Relationships) > 0 {
+		relationshipDirPath := filepath.Join(modelDirPath, "relationships")
+		if err := os.MkdirAll(relationshipDirPath, 0755); err != nil {
+			return "", "", err
+		}
+		for i, rel := range pkg.Relationships {
+			data, err := json.MarshalIndent(rel, "", "  ")
+			if err != nil {
+				return "", "", err
+			}
+			relationshipPath := filepath.Join(relationshipDirPath, fmt.Sprintf("relationship-%d.json", i))
+			if err := os.WriteFile(relationshipPath, data, 0644); err != nil {
+				return "", "", err
+			}
+		}
+	}
+	return modelName, modelDirPath, nil
 }
 
 var (
