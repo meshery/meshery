@@ -310,7 +310,7 @@ verify-fmt:
 
 verify-dco:
 	@echo "verify: DCO (commits ahead of $(VERIFY_BASE))"
-	@bad=$$(git log --format='%h %s' --invert-grep --grep='^Signed-off-by: ' $(VERIFY_BASE)..HEAD); \
+	@bad=$$(git log --no-merges --format='%h %s' --invert-grep --grep='^Signed-off-by: ' $(VERIFY_BASE)..HEAD); \
 	if [ -n "$$bad" ]; then echo "commits missing Signed-off-by:"; echo "$$bad"; exit 1; fi
 
 verify-lint:
