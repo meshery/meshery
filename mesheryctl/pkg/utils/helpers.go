@@ -813,7 +813,11 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 // ParseTotalCount reads the total item count from a paginated list response,
 // accepting both the current "totalCount" field and the legacy "total_count" field.
 func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
-	for _, key := range []string{"totalCount", "total_count"} {
+	return parseCountField(dat, "totalCount", "total_count")
+}
+
+func parseCountField(dat map[string]interface{}, keys ...string) (int64, bool) {
+	for _, key := range keys {
 		if v, ok := dat[key]; ok && v != nil {
 			switch val := v.(type) {
 			case float64:
@@ -921,6 +925,10 @@ func GetName(mesheryServerUrl, configuration string) ([]NameID, error) {
 		if count, ok := ParseTotalCount(dat); ok && (!hasTotalCount || count > totalCount) {
 			totalCount, hasTotalCount = count, true
 		}
+		effectivePageSize := int64(pageSize)
+		if size, ok := parseCountField(dat, "pageSize", "page_size"); ok && size > 0 {
+			effectivePageSize = size
+		}
 		if len(configs) == 0 {
 			if err := incompleteErr(); err != nil {
 				return entries, err
@@ -946,14 +954,7 @@ func GetName(mesheryServerUrl, configuration string) ([]NameID, error) {
 			entries = append(entries, NameID{Name: name, ID: id})
 		}
 
-		if hasTotalCount && int64(len(seenIDs)) >= totalCount {
-			if err := incompleteErr(); err != nil {
-				return entries, err
-			}
-			completed = true
-			break
-		}
-		if !hasTotalCount && len(configs) < pageSize {
+		if int64(len(configs)) < effectivePageSize {
 			if err := incompleteErr(); err != nil {
 				return entries, err
 			}

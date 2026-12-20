@@ -4436,7 +4436,7 @@
         "The provided name prefix is shared by more than one item."
       ],
       "suggestedRemediation": [
-        "Provide more characters of the name, or the full name."
+        "Provide more characters of the name, or the full name; if the full name matches more than one item, provide the full ID."
       ]
     }
   ],

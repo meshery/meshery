@@ -45,6 +45,9 @@ func TestValidNamePaginatesAllResults(t *testing.T) {
 		case "1":
 			pagesStarted++
 			_, _ = fmt.Fprintf(w, `{"page":1,"pageSize":1,"totalCount":2,"filters":[{"name":"dup-b","id":%q}]}`, idB)
+		case "2":
+			pagesStarted++
+			_, _ = fmt.Fprint(w, `{"page":2,"pageSize":1,"totalCount":2,"filters":[]}`)
 		default:
 			_, _ = fmt.Fprint(w, `{"filters":[]}`)
 		}
@@ -57,9 +60,35 @@ func TestValidNamePaginatesAllResults(t *testing.T) {
 		t.Fatal("expected ambiguity error across pages")
 	}
 	AssertMeshkitErrorsEqual(t, err, ErrAmbiguousName("dup", []string{"dup-a", "dup-b"}))
-	if pagesStarted != 2 {
-		t.Fatalf("GetName requested %d pages, want 2", pagesStarted)
+	if pagesStarted != 3 {
+		t.Fatalf("GetName requested %d pages, want 3", pagesStarted)
 	}
+}
+
+func TestValidNameConfirmsCappedPageDespiteStaleTotal(t *testing.T) {
+	const (
+		idA      = "dc76a1b2-0000-4000-8000-000000000031"
+		idB      = "dc76a1b2-0000-4000-8000-000000000032"
+		idFiller = "dc76a1b2-0000-4000-8000-000000000033"
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch page := r.URL.Query().Get("page"); page {
+		case "", "0":
+			_, _ = fmt.Fprintf(w, `{"page":0,"pageSize":2,"totalCount":2,"filters":[{"name":"dup-a","id":%q},{"name":"filler","id":%q}]}`, idA, idFiller)
+		case "1":
+			_, _ = fmt.Fprintf(w, `{"page":1,"pageSize":2,"totalCount":2,"filters":[{"name":"dup-b","id":%q}]}`, idB)
+		default:
+			_, _ = fmt.Fprint(w, `{"filters":[]}`)
+		}
+	}))
+	defer server.Close()
+	setupAuthenticatedContext(t, server.URL)
+
+	_, _, _, err := ValidName(server.URL, "dup", "filter")
+	if err == nil {
+		t.Fatal("expected ambiguity error when a capped page hides a duplicate name")
+	}
+	AssertMeshkitErrorsEqual(t, err, ErrAmbiguousName("dup", []string{"dup-a", "dup-b"}))
 }
 
 func TestValidNameKeepsLargestReportedTotal(t *testing.T) {
