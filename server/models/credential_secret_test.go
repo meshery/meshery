@@ -175,6 +175,23 @@ func TestCredentialAuthSecret(t *testing.T) {
 }
 
 func TestMergeCredentialSecrets(t *testing.T) {
+	t.Run("explicit canonical Grafana clear removes legacy secret fallback", func(t *testing.T) {
+		existing := map[string]interface{}{
+			"grafanaURL": "https://grafana.example.com",
+			"secret":     "old-token",
+		}
+		incoming := map[string]interface{}{
+			"grafanaAPIKey": "",
+		}
+
+		got, _ := mergeCredentialSecretsForType("grafana", existing, incoming)
+		if auth := CredentialAuthSecret(got); auth != "" {
+			t.Fatalf("CredentialAuthSecret() = %q, want empty after canonical clear; result: %#v", auth, got)
+		}
+		if _, exists := got["secret"]; exists {
+			t.Fatalf("merged credential retained legacy secret fallback: %#v", got)
+		}
+	})
 	t.Run("does not persist legacy wrapper metadata during mixed Grafana replacement", func(t *testing.T) {
 		existing := map[string]interface{}{
 			"credentialName": "legacy-grafana",

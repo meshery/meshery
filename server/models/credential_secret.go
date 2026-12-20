@@ -191,8 +191,13 @@ func mergeCredentialSecretsForType(credentialType string, existing, incoming map
 	}
 	legacySecretReplaced := false
 	if isGrafana {
-		_, hasExplicitCanonical := resolvedIncoming[migrationAuthKey]
+		explicitCanonical, hasExplicitCanonical := resolvedIncoming[migrationAuthKey]
 		_, hasExistingCanonical := merged[migrationAuthKey]
+		if hasExplicitCanonical {
+			if canonicalSecret, ok := explicitCanonical.(string); ok && canonicalSecret == "" {
+				delete(merged, "secret")
+			}
+		}
 		if (hasExistingCanonical || emptyStoredLegacyWrapper) && !hasExplicitCanonical {
 			if incomingSecret, exists := resolvedIncoming["secret"]; exists && incomingSecret == nil {
 				merged[migrationAuthKey] = ""
