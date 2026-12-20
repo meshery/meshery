@@ -856,6 +856,16 @@ func TestContainerStateHandling(t *testing.T) {
 		if !strings.Contains(selectedCaps.Reason, "terminated") || strings.Contains(selectedCaps.Reason, "CrashLoopBackOff") {
 			t.Errorf("Capabilities reason = %q, want the selected terminated container's state", selectedCaps.Reason)
 		}
+		if selectedCaps.Terminal {
+			t.Error("Terminal = true for an explicitly selected terminated container, want false")
+		}
+
+		_, err = d.Capabilities(context.Background(), console.TargetRef{
+			Resource: "pod", Namespace: "default", Name: "not-running", Container: "missing",
+		})
+		if err == nil || errors.GetCode(err) != console.ErrInvalidTargetCode {
+			t.Errorf("Capabilities for unknown container = %v, want ErrInvalidTarget", err)
+		}
 
 		for name, wantSubstr := range map[string]string{
 			"waiting":    "CrashLoopBackOff",
@@ -874,6 +884,31 @@ func TestContainerStateHandling(t *testing.T) {
 			if !strings.Contains(err.Error(), string(corev1.PodPending)) {
 				t.Errorf("OpenTerminal(%s) error = %q, want pod phase %q", name, err.Error(), corev1.PodPending)
 			}
+		}
+	})
+
+	t.Run("terminal capability follows an explicitly selected container", func(t *testing.T) {
+		p := pod("partial", "default", corev1.PodRunning, "ready", "starting")
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{
+			{Name: "ready", State: running},
+			{Name: "starting", State: waiting},
+		}
+		d := &driver{clientset: fake.NewSimpleClientset(p)}
+
+		caps, err := d.Capabilities(context.Background(), console.TargetRef{
+			Resource: "pod", Namespace: "default", Name: "partial", Container: "starting",
+		})
+		if err != nil {
+			t.Fatalf("Capabilities: %v", err)
+		}
+		if caps.Terminal {
+			t.Error("Terminal = true for a selected waiting container, want false")
+		}
+		if !caps.Logs || !strings.Contains(caps.Reason, string(corev1.PodRunning)) || !strings.Contains(caps.Reason, "CrashLoopBackOff") {
+			t.Errorf("Capabilities = %+v, want logs, pod phase, and selected container waiting reason", caps)
+		}
+		if strings.Contains(caps.Reason, "no running containers") {
+			t.Errorf("Capabilities reason = %q, but another container is running", caps.Reason)
 		}
 	})
 }

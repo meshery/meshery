@@ -157,6 +157,11 @@ func (d *driver) attach(ctx context.Context, target console.TargetRef) (*corev1.
 		Logs:       true,
 		Containers: containerNames(pod),
 	}
+	if target.Container != "" {
+		if _, err := resolveContainer(target, caps); err != nil {
+			return nil, console.Capabilities{}, err
+		}
+	}
 
 	// Exec needs a live container process, so terminal eligibility and defaults
 	// come from per-container runtime state.
@@ -172,19 +177,20 @@ func (d *driver) attach(ctx context.Context, target console.TargetRef) (*corev1.
 		caps.DefaultContainer = defaultContainer(pod, caps.Containers)
 	}
 	caps.Terminal = len(running) > 0
+	reasonContainer := caps.DefaultContainer
+	if target.Container != "" {
+		caps.Terminal = isContainerRunning(pod, target.Container)
+		reasonContainer = target.Container
+	}
 	if !caps.Terminal {
-		caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase and has no running containers; an interactive terminal requires a running container."
-		reasonContainer := caps.DefaultContainer
-		if target.Container != "" {
-			for _, name := range caps.Containers {
-				if name == target.Container {
-					reasonContainer = target.Container
-					break
-				}
-			}
+		phaseReason := "The pod is in the " + string(pod.Status.Phase) + " phase"
+		if len(running) == 0 {
+			phaseReason += " and has no running containers"
 		}
 		if reasonContainer != "" {
-			caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase and has no running containers. " + nonRunningReason(pod, reasonContainer)
+			caps.Reason = phaseReason + ". " + nonRunningReason(pod, reasonContainer)
+		} else {
+			caps.Reason = phaseReason + "; an interactive terminal requires a running container."
 		}
 	}
 
