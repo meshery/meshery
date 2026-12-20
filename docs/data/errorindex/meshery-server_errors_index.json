@@ -8316,6 +8316,65 @@
       ]
     },
     {
+      "code": "meshery-server-1536",
+      "moniker": "ErrRelationshipModelNotRegisteredCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1536",
+      "severity": "alert",
+      "shortDescription": "The relationship's model is not registered",
+      "probableCause": [
+        "The model has not been registered with this Meshery Server",
+        "The model reference has neither the ID of a registered model nor both a name and a model version",
+        "The model is registered under a different version or by a different kind of registrant",
+        "The model is registered but ignored"
+      ],
+      "suggestedRemediation": [
+        "Register the model before registering its relationships",
+        "Set the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models",
+        "If the model is ignored, enable it in the registry"
+      ]
+    },
+    {
+      "code": "meshery-server-1537",
+      "moniker": "ErrRegisterRelationshipCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1537",
+      "severity": "alert",
+      "shortDescription": "Could not register the relationship",
+      "longDescription": "The relationship could not be written to the registry",
+      "probableCause": [
+        "The registry datastore could not be written"
+      ],
+      "suggestedRemediation": [
+        "Check that the Meshery datastore is reachable and not locked, then retry",
+        "If the failure persists, check the Meshery server logs for the underlying database error"
+      ]
+    },
+    {
+      "code": "meshery-server-1538",
+      "moniker": "ErrExportModelEntityTypeCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1538",
+      "severity": "alert",
+      "shortDescription": "Failed to export model due to an unexpected registry entity type",
+      "longDescription": "Unexpected entity value type returned by registry",
+      "probableCause": [
+        "The registry returned an unexpected entity type for the requested model."
+      ],
+      "suggestedRemediation": [
+        "Check the Meshery server logs and verify the model record in the registry datastore."
+      ]
+    },
+    {
       "code": "meshery-server-1539",
       "moniker": "ErrConnectionKindConflictCode",
       "component": {
@@ -8330,6 +8389,23 @@
       ],
       "suggestedRemediation": [
         "Register the connection under a new ID, or delete the existing connection first"
+      ]
+    },
+    {
+      "code": "meshery-server-1540",
+      "moniker": "ErrInvalidPagingParamCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1540",
+      "severity": "alert",
+      "shortDescription": "Invalid paging query parameter",
+      "probableCause": [
+        "The value is not a base-10 integer"
+      ],
+      "suggestedRemediation": [
+        "Omit the parameter to use its default, or pass a non-negative whole number"
       ]
     }
   ],

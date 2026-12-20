@@ -712,3 +712,117 @@ func TestSaveAndUpdateUserCredential_RejectUnsafeKubeCredential(t *testing.T) {
 		}
 	})
 }
+
+// TestGetUserCredentials_RejectsNonNumericPaging pins that an unparsable
+// `page` or `pageSize` is a 400 instead of being silently read as zero and
+// replaced by the defaults. The discarded strconv.Atoi errors made malformed
+// requests look like page 0 with the default page size.
+func TestGetUserCredentials_RejectsNonNumericPaging(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		query     string
+		wantParam string
+		wantValue string
+	}{
+		{"non-numeric page", "page=abc", "page", "abc"},
+		{"non-numeric pageSize", "page=1&pageSize=xyz", "pageSize", "xyz"},
+		{"non-numeric page_size", "page=1&page_size=xyz", "page_size", "xyz"},
+		{"non-numeric legacy alias next to pageSize", "pageSize=20&page_size=xyz", "page_size", "xyz"},
+		{"non-numeric deprecated pagesize", "page=1&pagesize=abc", "pagesize", "abc"},
+		{"non-numeric pagesize next to pageSize", "pageSize=20&pagesize=abc", "pagesize", "abc"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			p := newCredentialSpyProvider()
+
+			req := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials?"+tc.query, nil)
+			rec := httptest.NewRecorder()
+
+			h.GetUserCredentials(rec, req, nil, &models.User{}, p)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			if got := p.observedList.Load(); got != nil {
+				t.Fatalf("provider was invoked with page/pageSize %v, want no call", *got)
+			}
+			body := decodeErrorBody(t, rec.Body.Bytes())
+			if body.Code != ErrInvalidPagingParamCode {
+				t.Fatalf("error code = %q, want %q (body=%q)", body.Code, ErrInvalidPagingParamCode, rec.Body.String())
+			}
+			if raw := rec.Body.String(); !strings.Contains(raw, tc.wantParam) {
+				t.Fatalf("error body does not name %q: %q", tc.wantParam, raw)
+			}
+			if raw := rec.Body.String(); !strings.Contains(raw, tc.wantValue) {
+				t.Fatalf("error body does not include the rejected value %q: %q", tc.wantValue, raw)
+			}
+		})
+	}
+}
+
+// TestGetUserCredentials_PagingDefaultsAndPrecedence pins that empty paging
+// parameters still fall back to the defaults and that a valid camelCase
+// pageSize wins over a valid legacy page_size.
+func TestGetUserCredentials_PagingDefaultsAndPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		query        string
+		wantPage     int
+		wantPageSize int
+	}{
+		{"no paging parameters", "", 0, 10},
+		{"empty paging values", "page=&pageSize=", 0, 10},
+		{"valid page and pageSize", "page=2&pageSize=25", 2, 25},
+		{"pageSize wins over page_size", "pageSize=20&page_size=5", 0, 20},
+		{"deprecated pagesize is honoured", "pagesize=30", 0, 25},
+		{"pageSize wins over pagesize", "pageSize=20&pagesize=5", 0, 20},
+		{"zero pageSize falls back to default", "pageSize=0", 0, 10},
+		{"negative pageSize falls back to default", "pageSize=-5", 0, 10},
+		{"negative page is clamped to zero", "page=-1&pageSize=5", 0, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			p := newCredentialSpyProvider()
+
+			req := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials?"+tc.query, nil)
+			rec := httptest.NewRecorder()
+
+			h.GetUserCredentials(rec, req, nil, &models.User{}, p)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusOK, rec.Body.String())
+			}
+			got := p.observedList.Load()
+			if got == nil {
+				t.Fatal("provider GetUserCredentials was not invoked")
+			}
+			if got[0] != tc.wantPage || got[1] != tc.wantPageSize {
+				t.Fatalf("page/pageSize = %v, want [%d %d]", *got, tc.wantPage, tc.wantPageSize)
+			}
+		})
+	}
+}
+
+// TestGetUserCredentials_TruncatesEchoedPagingValue pins that a hostile long
+// value is not reflected back in full in the 400 response.
+func TestGetUserCredentials_TruncatesEchoedPagingValue(t *testing.T) {
+	long := strings.Repeat("a", 200)
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	p := newCredentialSpyProvider()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials?pageSize="+long, nil)
+	rec := httptest.NewRecorder()
+
+	h.GetUserCredentials(rec, req, nil, &models.User{}, p)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+	raw := rec.Body.String()
+	if strings.Contains(raw, strings.Repeat("a", 33)) {
+		t.Fatalf("error body reflects more than 32 bytes of the input: %q", raw)
+	}
+	if !strings.Contains(raw, strings.Repeat("a", 32)+"...") {
+		t.Fatalf("error body does not carry the truncated value: %q", raw)
+	}
+}
