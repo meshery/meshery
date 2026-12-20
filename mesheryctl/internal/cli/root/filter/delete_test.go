@@ -66,6 +66,45 @@ func TestDeleteCmd(t *testing.T) {
 			},
 			ExpectedResponse: "delete.rollout.output.golden",
 			ExpectError:      false,
+		}, {
+			Name: "Delete unique name prefix",
+			Args: []string{"delete", "Rollout"},
+			URLs: []utils.MockURL{
+				{
+					Method:       "DELETE",
+					URL:          testContext.BaseURL + "/api/filter/d0e09134-acb6-4c71-b051-3d5611653f70",
+					Response:     "delete.rollout.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "delete.filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000&search=Rollout",
+					Response:     "delete.filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectedResponse: "delete.rollout.output.golden",
+			ExpectError:      false,
+		}, {
+			Name: "Delete ambiguous name prefix",
+			Args: []string{"delete", "dup"},
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000",
+					Response:     "delete.filter.ambiguous.api.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError: true,
+			ExpectedError: utils.ErrInvalidNameOrID(
+				utils.ErrAmbiguousName("dup", []string{"dup-a", "dup-b"}, []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"})),
 		},
 	}
 

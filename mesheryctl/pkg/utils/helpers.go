@@ -1153,7 +1153,10 @@ func ValidName(mesheryServerUrl, args string, configuration string) (string, str
 		return "", "", false, err
 	}
 	confirmedName, confirmedID, confirmed, confirmErr := resolveName(second, args)
-	if confirmErr != nil || !confirmed || confirmedName != name || confirmedID != id {
+	if confirmErr != nil {
+		return "", "", false, confirmErr
+	}
+	if !confirmed || confirmedName != name || confirmedID != id {
 		return "", "", false, ErrIDLookupUnstable(int64(countNameIDs(relevantNames(first, args))))
 	}
 	return name, id, true, nil

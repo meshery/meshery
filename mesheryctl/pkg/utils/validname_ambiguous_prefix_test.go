@@ -345,7 +345,8 @@ func TestValidNameLongerNameDoesNotBlockExactMatch(t *testing.T) {
 }
 
 // TestValidNamePrefixBecomingAmbiguousIsRefused verifies that a prefix which
-// gains a match between the reads is not used for a delete.
+// gains a match between the reads is refused with the ambiguity error instead
+// of deleting.
 func TestValidNamePrefixBecomingAmbiguousIsRefused(t *testing.T) {
 	reads := 0
 	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -357,8 +358,11 @@ func TestValidNamePrefixBecomingAmbiguousIsRefused(t *testing.T) {
 		_, _ = w.Write([]byte(`{"filters":[{"name":"dup-a","id":"id-a"},{"name":"dup-b","id":"id-b"}],"totalCount":2}`))
 	})
 
+	expected := ErrAmbiguousName("dup-", []string{"dup-a", "dup-b"}, []string{"id-a", "id-b"})
 	if _, id, ok, err := ValidName(srv.URL, "dup-", "filter"); err == nil {
 		t.Fatalf("prefix that became ambiguous resolved to id %q (ok=%v)", id, ok)
+	} else {
+		AssertMeshkitErrorsEqual(t, err, expected)
 	}
 }
 
@@ -384,10 +388,30 @@ func TestValidNameRejectsIncompleteList(t *testing.T) {
 	}
 }
 
-// TestValidNameRejectsUnstableList verifies that two reads which disagree are
-// rejected: a write between the reads could otherwise let the prefix resolve
-// to one resource although another still matches it.
+// TestValidNameRejectsUnstableList verifies that two reads resolving to
+// different IDs are rejected with ErrIDLookupUnstable rather than deleting a
+// changed resource.
 func TestValidNameRejectsUnstableList(t *testing.T) {
+	reads := 0
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		reads++
+		if reads == 1 {
+			_, _ = w.Write([]byte(`{"filters":[{"name":"only","id":"id-only"}],"totalCount":1}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"filters":[{"name":"only","id":"id-only-2"}],"totalCount":1}`))
+	})
+
+	if _, id, _, err := ValidName(srv.URL, "only", "filter"); err == nil {
+		t.Fatalf("unstable list resolved to id %q without an error", id)
+	} else {
+		AssertMeshkitErrorsEqual(t, err, ErrIDLookupUnstable(1))
+	}
+}
+
+// TestValidNameExactBecomingDuplicateIsRefused verifies that an exact name
+// which becomes duplicated between the reads returns ErrDuplicateName.
+func TestValidNameExactBecomingDuplicateIsRefused(t *testing.T) {
 	reads := 0
 	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		reads++
@@ -399,9 +423,9 @@ func TestValidNameRejectsUnstableList(t *testing.T) {
 	})
 
 	if _, id, _, err := ValidName(srv.URL, "only", "filter"); err == nil {
-		t.Fatalf("unstable list resolved to id %q without an error", id)
-	} else if !strings.Contains(err.Error(), "Item list changed during lookup") {
-		t.Fatalf("expected the unstable-lookup error, got %v", err)
+		t.Fatalf("duplicate list resolved to id %q without an error", id)
+	} else {
+		AssertMeshkitErrorsEqual(t, err, ErrDuplicateName("only", []string{"id-only", "id-only-2"}))
 	}
 }
 
