@@ -36,7 +36,9 @@ func pod(name, namespace string, phase corev1.PodPhase, containers ...string) *c
 }
 
 func TestCapabilitiesRunningPod(t *testing.T) {
-	d := &driver{clientset: fake.NewSimpleClientset(pod("web", "default", corev1.PodRunning, "app", "sidecar"))}
+	p := pod("web", "default", corev1.PodRunning, "app", "sidecar")
+	p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
+	d := &driver{clientset: fake.NewSimpleClientset(p)}
 
 	caps, err := d.Capabilities(context.Background(), console.TargetRef{
 		Resource: "pod", Namespace: "default", Name: "web",
@@ -55,6 +57,23 @@ func TestCapabilitiesRunningPod(t *testing.T) {
 	}
 	if len(caps.Containers) != 2 {
 		t.Errorf("Containers = %v, want both containers", caps.Containers)
+	}
+}
+
+func TestCapabilitiesRunningPodWithoutContainerStatuses(t *testing.T) {
+	d := &driver{clientset: fake.NewSimpleClientset(pod("web", "default", corev1.PodRunning, "app"))}
+
+	caps, err := d.Capabilities(context.Background(), console.TargetRef{
+		Resource: "pod", Namespace: "default", Name: "web",
+	})
+	if err != nil {
+		t.Fatalf("Capabilities: %v", err)
+	}
+	if caps.Terminal {
+		t.Error("Terminal = true without a running container status, want false")
+	}
+	if !caps.Logs || len(caps.Containers) != 1 {
+		t.Errorf("Logs=%v Containers=%v, want logs available and app preserved", caps.Logs, caps.Containers)
 	}
 }
 
@@ -247,6 +266,7 @@ func deployment(name, namespace string, selector map[string]string) *appsv1.Depl
 func TestCapabilitiesResolvesOwnerWorkloads(t *testing.T) {
 	selector := map[string]string{"app": "meshsync"}
 	running := labelledPod("meshery-meshsync-7d9f", "meshery", corev1.PodRunning, selector, "meshsync")
+	running.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "meshsync", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
 
 	t.Run("deployment", func(t *testing.T) {
 		d := &driver{clientset: fake.NewSimpleClientset(
@@ -670,6 +690,9 @@ func TestContainerStateHandling(t *testing.T) {
 		}
 		if caps.DefaultContainer != "app" {
 			t.Errorf("DefaultContainer = %q, want %q for logs", caps.DefaultContainer, "app")
+		}
+		if !strings.Contains(caps.Reason, "no running containers") {
+			t.Errorf("Reason = %q, want explanation for missing running containers", caps.Reason)
 		}
 	})
 

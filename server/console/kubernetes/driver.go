@@ -158,12 +158,10 @@ func (d *driver) attach(ctx context.Context, target console.TargetRef) (*corev1.
 		Containers: containerNames(pod),
 	}
 
-	// Exec needs a live container process. When container statuses are
-	// populated on a running pod, prefer running containers for the default
-	// target and disable terminal access if none are running. When statuses are
-	// absent, fall back to the pod phase.
+	// Exec needs a live container process, so terminal eligibility and defaults
+	// come from per-container runtime state.
 	var running []string
-	if pod.Status.Phase == corev1.PodRunning && hasContainerStatuses(pod) {
+	if pod.Status.Phase == corev1.PodRunning {
 		for _, name := range caps.Containers {
 			if isContainerRunning(pod, name) {
 				running = append(running, name)
@@ -174,10 +172,7 @@ func (d *driver) attach(ctx context.Context, target console.TargetRef) (*corev1.
 			caps.Reason = "The pod has no running containers; an interactive terminal requires a running container."
 		}
 	} else {
-		caps.Terminal = pod.Status.Phase == corev1.PodRunning
-		if !caps.Terminal {
-			caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase; an interactive terminal requires a running pod."
-		}
+		caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase; an interactive terminal requires a running pod."
 	}
 
 	if len(running) > 0 {
@@ -354,7 +349,7 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 	if err != nil {
 		return err
 	}
-	if hasContainerStatuses(pod) && !isContainerRunning(pod, container) {
+	if !isContainerRunning(pod, container) {
 		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, nonRunningReason(pod, container))
 	}
 
@@ -553,14 +548,6 @@ func containerNames(pod *corev1.Pod) []string {
 		names = append(names, c.Name)
 	}
 	return names
-}
-
-// hasContainerStatuses reports whether the pod status includes any per-container
-// state across regular, init, or ephemeral containers.
-func hasContainerStatuses(pod *corev1.Pod) bool {
-	return len(pod.Status.ContainerStatuses) > 0 ||
-		len(pod.Status.InitContainerStatuses) > 0 ||
-		len(pod.Status.EphemeralContainerStatuses) > 0
 }
 
 func containerState(pod *corev1.Pod, name string) (corev1.ContainerState, bool) {
