@@ -74,3 +74,15 @@ app.kubernetes.io/name: {{ include "meshery-operator.name" .context | trunc 46 |
 app.kubernetes.io/instance: {{ .context.Release.Name }}
 app.kubernetes.io/component: {{ .component }}
 {{- end -}}
+
+{{/* Kubernetes uses the Job name as a label. Keep the hook suffix and distinguish
+fullnames that differ only beyond the truncation point. */}}
+{{- define "meshery-operator.hookJobName" -}}
+{{- $name := printf "%s-%s" .fullname .hook -}}
+{{- if le (len $name) 63 -}}
+{{- $name -}}
+{{- else -}}
+{{- $prefixLength := int (sub 53 (len .hook)) -}}
+{{- printf "%s-%s-%s" (trunc $prefixLength .fullname | trimSuffix "-") (sha256sum .fullname | trunc 8) .hook -}}
+{{- end -}}
+{{- end -}}

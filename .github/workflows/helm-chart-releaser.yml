@@ -14,6 +14,7 @@ on:
     paths:
       - 'install/kubernetes/**'
       - 'install/scripts/test_adapter_ingress.py'
+      - 'install/scripts/test_operator_hook_names.py'
       - 'install/scripts/test_meshery_ingress.py'
   workflow_call:      
   workflow_dispatch:
@@ -59,6 +60,8 @@ jobs:
       run: /usr/bin/python3 install/scripts/test_meshery_ingress.py
     - name: Validate adapter Ingress backends
       run: /usr/bin/python3 install/scripts/test_adapter_ingress.py
+    - name: Validate operator hook Job names
+      run: /usr/bin/python3 install/scripts/test_operator_hook_names.py
     - name: Validate operator Ingress backends
       run: /usr/bin/python3 install/scripts/test_operator_ingress.py
     - name: validate meshery-operator
