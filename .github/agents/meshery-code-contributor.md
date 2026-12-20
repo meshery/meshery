@@ -336,6 +336,7 @@ if err != nil {
 # Fork the repository on GitHub
 # Clone your fork
 git clone https://github.com/YOUR_USERNAME/meshery.git
+cd meshery
 
 # Create a feature branch
 git checkout -b feature/my-contribution
