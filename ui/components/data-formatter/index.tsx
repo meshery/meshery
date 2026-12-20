@@ -373,6 +373,8 @@ export const SectionBody = ({ body, style = {} }) => {
 export const ArrayFormatter = ({ items, style }) => {
   const theme = useTheme();
   if (items == null) return null;
+  // Normalize so a non-array value renders instead of crashing on .map, and
+  // key by index because items may be objects or repeated strings.
   const safeItems = Array.isArray(items) ? items : [items];
   return (
     <ol
