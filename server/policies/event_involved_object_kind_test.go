@@ -28,9 +28,11 @@ func loadTestRelationship(t *testing.T, filename string) *relationship.Relations
 func TestEventInvolvedObjectKindMustMatchTarget(t *testing.T) {
 	deploymentRule := loadTestRelationship(t, "edge-non-binding-reference-ruxea.json")
 	serviceRule := loadTestRelationship(t, "edge-non-binding-reference-mzmlr.json")
+	podRule := loadTestRelationship(t, "edge-binding-reference-ektiy.json")
 
 	deployment := newTestComponent("web", "Deployment")
 	service := newTestComponent("web", "Service")
+	pod := newTestComponent("web", "Pod")
 
 	newEvent := func(targetKind, targetName string) *component.ComponentDefinition {
 		ev := newTestComponent("ev-web", "Event")
@@ -44,12 +46,15 @@ func TestEventInvolvedObjectKindMustMatchTarget(t *testing.T) {
 		return ev
 	}
 
-	t.Run("event referencing Pod does not match same-named Deployment or Service", func(t *testing.T) {
+	t.Run("event referencing Pod matches only Pod", func(t *testing.T) {
 		ev := newEvent("Pod", "web")
 		design := &pattern.PatternFile{
-			Components: []*component.ComponentDefinition{ev, deployment, service},
+			Components: []*component.ComponentDefinition{ev, deployment, service, pod},
 		}
 
+		if got := identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(podRule, design); len(got) != 1 {
+			t.Fatalf("expected 1 Event->Pod match for Pod event, got %d", len(got))
+		}
 		if got := identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(deploymentRule, design); len(got) != 0 {
 			t.Fatalf("expected 0 Event->Deployment matches for Pod event, got %d", len(got))
 		}
@@ -61,7 +66,7 @@ func TestEventInvolvedObjectKindMustMatchTarget(t *testing.T) {
 	t.Run("event referencing Deployment matches only Deployment", func(t *testing.T) {
 		ev := newEvent("Deployment", "web")
 		design := &pattern.PatternFile{
-			Components: []*component.ComponentDefinition{ev, deployment, service},
+			Components: []*component.ComponentDefinition{ev, deployment, service, pod},
 		}
 
 		if got := identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(deploymentRule, design); len(got) != 1 {
@@ -70,12 +75,15 @@ func TestEventInvolvedObjectKindMustMatchTarget(t *testing.T) {
 		if got := identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(serviceRule, design); len(got) != 0 {
 			t.Fatalf("expected 0 Event->Service matches, got %d", len(got))
 		}
+		if got := identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(podRule, design); len(got) != 0 {
+			t.Fatalf("expected 0 Event->Pod matches for Deployment event, got %d", len(got))
+		}
 	})
 
 	t.Run("event referencing Service matches only Service", func(t *testing.T) {
 		ev := newEvent("Service", "web")
 		design := &pattern.PatternFile{
-			Components: []*component.ComponentDefinition{ev, deployment, service},
+			Components: []*component.ComponentDefinition{ev, deployment, service, pod},
 		}
 
 		if got := identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(serviceRule, design); len(got) != 1 {
@@ -83,6 +91,9 @@ func TestEventInvolvedObjectKindMustMatchTarget(t *testing.T) {
 		}
 		if got := identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(deploymentRule, design); len(got) != 0 {
 			t.Fatalf("expected 0 Event->Deployment matches, got %d", len(got))
+		}
+		if got := identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(podRule, design); len(got) != 0 {
+			t.Fatalf("expected 0 Event->Pod matches for Service event, got %d", len(got))
 		}
 	})
 }
