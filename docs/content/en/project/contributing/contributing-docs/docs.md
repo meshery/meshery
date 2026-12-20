@@ -429,27 +429,27 @@ You can include block quotes to emphasize text.
 
 Integration pages ([example]({{< ref "extensions/models/aws/index.md" >}})) are automatically generated, however, integration specific documentation is often needed.
 
-[modelscustominfo](https://github.com/meshery/meshery/tree/master/docs/data/modelscustominfo) collection holds custom markdown files. Follow these steps:
+The [modelscustominfo](https://github.com/meshery/meshery/tree/master/docs/data/modelscustominfo) directory holds this custom content as Hugo data files. Follow these steps:
 
-1. Create a file inside the `modelscustominfo` collection.
-2. Ensure the file includes frontmatter with the `title` key, set to the title of the integration.
+1. Create a YAML file in `docs/data/modelscustominfo/`.
+2. Name the file after the `title` of the model page, in lowercase, with spaces replaced by hyphens. The model page layouts look up the file using this key.
+3. Put the content under a single `content` key. The value is HTML, and it is rendered on the model page below the list of components.
 
-The content that follows the frontmatter in this file will be automatically parsed and rendered on the integration page
+{{% alert color="warning" title="Use YAML, not Markdown" %}}
+Hugo reads every file in `data/` as a data file. A Markdown (`.md`) file in `data/modelscustominfo/` stops the whole site build with `unmarshal of format "" is not supported`.
+{{% /alert %}}
 
 Example:
 
-file: `modelscustominfo/aad.md`
+file: `data/modelscustominfo/aws-ec2.yml`
 
 ```yaml
----
-title: Azure Active Directory (AAD)
----
-<h2>Azure Active Directory (AAD)</h2>
-
+content: |
+  <h1>How to Deploy AWS EC2 Instances with Meshery</h1>
+  <p>Learn how to configure, deploy, and manage AWS EC2 instances using Meshery.</p>
 ```
 
-In this example, the heading "<b>Azure Active Directory</b>" will be displayed on the integration page:
-[Azure Active Directory Integration Page]({{< ref "extensions/models/aad-pod-identity/index.md" >}})
+The AWS EC2 model page has the title `AWS EC2`, so its file is `aws-ec2.yml`. The HTML in `content` is displayed on the [AWS EC2 Integration Page]({{< ref "extensions/models/aws-ec2-controller/index.md" >}}).
 
 ### Suggested Reading
 
