@@ -2041,6 +2041,7 @@ func (l *DefaultLocalProvider) GetUserCredentials(_ *http.Request, userID string
 
 func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential *Credential) (*Credential, error) {
 	updatedCredential := &Credential{}
+	migratedLegacyStringSecret := false
 	err := l.GetGenericPersister().Transaction(func(tx *gorm.DB) error {
 		live := tx.Model(&Credential{}).Where("user_id = ? AND id = ? AND deleted_at is NULL", credential.UserId, credential.ID).Session(&gorm.Session{})
 		// Updates on a missing or deleted row matches nothing and is not an
@@ -2054,6 +2055,10 @@ func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential 
 		toUpdate := *credential
 		typeChanged := toUpdate.Type != "" && !strings.EqualFold(toUpdate.Type, updatedCredential.Type)
 		if !typeChanged {
+			if isLegacyWrapper(updatedCredential.Secret) {
+				legacyToken, ok := updatedCredential.Secret["secret"].(string)
+				migratedLegacyStringSecret = ok && legacyToken != ""
+			}
 			toUpdate.Secret = MergeCredentialSecrets(updatedCredential.Secret, credential.Secret)
 		} else if toUpdate.Secret == nil {
 			toUpdate.Secret = core.Map{}
@@ -2074,6 +2079,9 @@ func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if migratedLegacyStringSecret && l.Log != nil {
+		l.Log.Info("Migrated legacy string credential secret to canonical auth field")
 	}
 	return updatedCredential, nil
 }

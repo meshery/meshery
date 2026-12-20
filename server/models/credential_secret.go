@@ -141,6 +141,14 @@ func MergeCredentialSecrets(existing, incoming map[string]interface{}) map[strin
 		resolvedIncoming = unwrapped
 	}
 	merged := cloneSecretMap(resolvedExisting)
+	if existing != nil && isLegacyWrapper(existing) {
+		if legacyToken, ok := existing["secret"].(string); ok {
+			merged = make(map[string]interface{})
+			if legacyToken != "" && len(canonicalAuthSecretKeys) > 0 {
+				merged[canonicalAuthSecretKeys[0]] = legacyToken
+			}
+		}
+	}
 	if incoming != nil && isLegacyWrapper(incoming) {
 		if secretStr, ok := incoming["secret"].(string); ok {
 			rotated := false

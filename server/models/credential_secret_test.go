@@ -273,4 +273,44 @@ func TestMergeCredentialSecrets(t *testing.T) {
 			t.Fatalf("CredentialAuthSecret() = %q, want %q", auth, "rotated-api-key")
 		}
 	})
+
+	t.Run("migrates legacy string wrapper when canonical auth is supplied", func(t *testing.T) {
+		existing := map[string]interface{}{
+			"credentialName": "legacy-grafana",
+			"secret":         "old-tok",
+		}
+		incoming := map[string]interface{}{
+			"grafanaAPIKey": "new-tok",
+		}
+
+		got := MergeCredentialSecrets(existing, incoming)
+		want := map[string]interface{}{
+			"grafanaAPIKey": "new-tok",
+		}
+
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("MergeCredentialSecrets() = %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("migrates legacy string wrapper when canonical auth is omitted", func(t *testing.T) {
+		existing := map[string]interface{}{
+			"credentialName": "legacy-grafana",
+			"secret":         "old-tok",
+		}
+		incoming := map[string]interface{}{
+			"grafanaURL": "https://grafana.example",
+		}
+
+		got := MergeCredentialSecrets(existing, incoming)
+		want := map[string]interface{}{
+			"grafanaURL":    "https://grafana.example",
+			"grafanaAPIKey": "old-tok",
+		}
+
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("MergeCredentialSecrets() = %#v, want %#v", got, want)
+		}
+	})
+
 }
