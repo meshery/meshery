@@ -267,6 +267,16 @@ func TestLocalUpdateUserCredential(t *testing.T) {
 				},
 			},
 			{
+				name: "empty legacy string wrapper with null incoming secret",
+				secret: core.Map{
+					"credentialName": "legacy-grafana",
+					"secret":         "",
+				},
+				incoming: core.Map{
+					"secret": nil,
+				},
+			},
+			{
 				name: "empty legacy nested wrapper",
 				secret: core.Map{
 					"credentialName": "legacy-grafana",
