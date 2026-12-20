@@ -70,6 +70,7 @@ func runViewAll(t *testing.T, pages []models.MesheryFilterPage) (string, string,
 		}
 
 		page := models.MesheryFilterPage{
+			PageSize:   pages[0].PageSize,
 			TotalCount: pages[len(pages)-1].TotalCount,
 			Filters:    []*models.MesheryFilter{},
 		}
@@ -93,7 +94,9 @@ func requireExportedFilters(t *testing.T, raw []byte, want []*models.MesheryFilt
 
 	var got models.MesheryFilterPage
 	require.NoError(t, json.Unmarshal(raw, &got))
+	require.Zero(t, got.Page)
 	require.Equal(t, len(want), got.TotalCount)
+	require.Equal(t, uint64(len(want)), got.PageSize)
 	require.Len(t, got.Filters, len(want))
 	for i := range want {
 		require.Equal(t, want[i].ID, got.Filters[i].ID, "filter at index %d", i)
@@ -150,24 +153,36 @@ func TestFilterViewAllExportsEveryPage(t *testing.T) {
 
 func TestFilterViewAllRejectsIncompleteExport(t *testing.T) {
 	tests := []struct {
-		name  string
-		pages []models.MesheryFilterPage
+		name        string
+		pages       []models.MesheryFilterPage
+		wantMessage string
 	}{
 		{
-			name: "provider stops returning filters",
+			name:        "provider stops returning filters",
+			wantMessage: "incomplete filter export: received 2 of 3 filters",
 			pages: []models.MesheryFilterPage{
 				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(1, 2)},
 			},
 		},
 		{
-			name: "provider repeats a page",
+			name:        "provider repeats a page",
+			wantMessage: "incomplete filter export: received 2 of 3 filters",
 			pages: []models.MesheryFilterPage{
 				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(1, 2)},
 				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(1, 2)},
 			},
 		},
 		{
-			name: "falling total does not hide an incomplete export",
+			name:        "inconsistent page size",
+			wantMessage: "filter page size changed",
+			pages: []models.MesheryFilterPage{
+				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(1, 2)},
+				{PageSize: 3, TotalCount: 3, Filters: numberedFilters(3, 3)},
+			},
+		},
+		{
+			name:        "falling total does not hide an incomplete export",
+			wantMessage: "incomplete filter export: received 3 of 4 filters",
 			pages: []models.MesheryFilterPage{
 				{PageSize: 2, TotalCount: 4, Filters: numberedFilters(1, 2)},
 				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(4, 4)},
@@ -178,7 +193,7 @@ func TestFilterViewAllRejectsIncompleteExport(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			output, savedPath, _, err := runViewAll(t, tt.pages)
-			require.ErrorContains(t, err, "incomplete filter export")
+			require.ErrorContains(t, err, tt.wantMessage)
 			require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
 			require.NotContains(t, output, "filter-1")
 
@@ -188,48 +203,43 @@ func TestFilterViewAllRejectsIncompleteExport(t *testing.T) {
 	}
 }
 
-func TestFilterViewAllRejectsFiltersWithoutID(t *testing.T) {
-	withoutID := &models.MesheryFilter{Name: "filter-without-id"}
-	tests := []struct {
-		name  string
-		pages []models.MesheryFilterPage
-	}{
-		{
-			name: "ID-less row repeated across pages",
-			pages: []models.MesheryFilterPage{
-				{PageSize: 2, TotalCount: 4, Filters: append(numberedFilters(1, 1), withoutID)},
-				{PageSize: 2, TotalCount: 4, Filters: append(numberedFilters(2, 2), withoutID)},
-			},
-		},
-		{
-			name: "ID-less row on an otherwise complete page",
-			pages: []models.MesheryFilterPage{
-				{PageSize: 2, TotalCount: 2, Filters: append(numberedFilters(1, 1), withoutID)},
-			},
-		},
-		{
-			name: "all-zero ID",
-			pages: []models.MesheryFilterPage{
-				{PageSize: 2, TotalCount: 1, Filters: []*models.MesheryFilter{{ID: &core.Uuid{}, Name: "filter-zero-id"}}},
-			},
-		},
-		{
-			name: "null filter entry",
-			pages: []models.MesheryFilterPage{
-				{PageSize: 2, TotalCount: 1, Filters: []*models.MesheryFilter{nil}},
-			},
-		},
-	}
+func TestFilterViewAllPreservesNilAndZeroIDsAndSkipsNilEntries(t *testing.T) {
+	zero := core.Uuid{}
+	filters := []*models.MesheryFilter{{ID: nil, Name: "nil-id"}, {ID: &zero, Name: "zero-id"}, nil}
+	output, savedPath, _, err := runViewAll(t, []models.MesheryFilterPage{{PageSize: 4, TotalCount: 2, Filters: filters}})
+	require.NoError(t, err)
+	saved, readErr := os.ReadFile(savedPath)
+	require.NoError(t, readErr)
+	var got models.MesheryFilterPage
+	require.NoError(t, json.Unmarshal([]byte(output), &got))
+	require.Len(t, got.Filters, 2)
+	require.Nil(t, got.Filters[0].ID)
+	require.NotNil(t, got.Filters[1].ID)
+	require.True(t, got.Filters[1].ID.IsNil())
+	requireExportedFilters(t, saved, got.Filters)
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			output, savedPath, _, err := runViewAll(t, tt.pages)
-			require.ErrorContains(t, err, "filter without an ID")
-			require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
-			require.NotContains(t, output, "\"filters\"")
-
-			_, statErr := os.Stat(savedPath)
-			require.True(t, os.IsNotExist(statErr), "invalid response must not be saved")
-		})
-	}
+func TestFilterViewAllLaterPageFailureDoesNotOutputOrSavePartialResults(t *testing.T) {
+	mesheryctlflags.InitValidators(FilterCmd)
+	mesheryDir := utils.IsolateMesheryHome(t)
+	oldSilenceErrors, oldSilenceUsage := FilterCmd.SilenceErrors, FilterCmd.SilenceUsage
+	FilterCmd.SilenceErrors, FilterCmd.SilenceUsage = true, true
+	t.Cleanup(func() { FilterCmd.SilenceErrors, FilterCmd.SilenceUsage = oldSilenceErrors, oldSilenceUsage })
+	requests := 0
+	httpmock.RegisterResponder(http.MethodGet, utils.MesheryEndpoint+"/api/filter", func(req *http.Request) (*http.Response, error) {
+		requests++
+		if req.URL.Query().Get("page") == "1" {
+			return httpmock.NewStringResponse(http.StatusInternalServerError, "later page failed"), nil
+		}
+		return httpmock.NewJsonResponse(http.StatusOK, models.MesheryFilterPage{Page: 0, PageSize: 10000, TotalCount: 10001, Filters: numberedFilters(1, 2)})
+	})
+	output, err := utils.RunMesheryctlCommand(t, utils.MesheryCommandRun{Cmd: FilterCmd, Args: []string{"view", "--all", "--output-format", "json", "--save"}, CommandDir: utils.CallerDir(t)})
+	require.Error(t, err)
+	require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
+	require.NotContains(t, output, `"filters"`)
+	require.NotContains(t, output, "filter-1")
+	require.Empty(t, output)
+	require.Equal(t, 2, requests)
+	_, statErr := os.Stat(filepath.Join(mesheryDir, "filters_all.json"))
+	require.True(t, os.IsNotExist(statErr), "partial export must not be saved")
 }
