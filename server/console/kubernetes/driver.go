@@ -166,15 +166,17 @@ func (d *driver) attach(ctx context.Context, target console.TargetRef) (*corev1.
 			running = append(running, name)
 		}
 	}
-	caps.Terminal = len(running) > 0
-	if !caps.Terminal {
-		caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase and has no running containers; an interactive terminal requires a running container."
-	}
-
 	if len(running) > 0 {
 		caps.DefaultContainer = defaultContainer(pod, running)
 	} else {
 		caps.DefaultContainer = defaultContainer(pod, caps.Containers)
+	}
+	caps.Terminal = len(running) > 0
+	if !caps.Terminal {
+		caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase and has no running containers; an interactive terminal requires a running container."
+		if caps.DefaultContainer != "" {
+			caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase and has no running containers. " + nonRunningReason(pod, caps.DefaultContainer)
+		}
 	}
 
 	return pod, caps, nil

@@ -778,6 +778,9 @@ func TestContainerStateHandling(t *testing.T) {
 		if !strings.Contains(caps.Reason, string(corev1.PodRunning)) {
 			t.Errorf("Reason = %q, want pod phase %q", caps.Reason, corev1.PodRunning)
 		}
+		if !strings.Contains(caps.Reason, "terminated") {
+			t.Errorf("Reason = %q, want the selected container's terminated state", caps.Reason)
+		}
 	})
 
 	t.Run("running sidecar init and ephemeral containers remain eligible", func(t *testing.T) {
@@ -834,6 +837,15 @@ func TestContainerStateHandling(t *testing.T) {
 			{Name: "terminated", State: terminated},
 		}
 		d := &driver{clientset: fake.NewSimpleClientset(p)}
+		caps, err := d.Capabilities(context.Background(), console.TargetRef{
+			Resource: "pod", Namespace: "default", Name: "not-running",
+		})
+		if err != nil {
+			t.Fatalf("Capabilities: %v", err)
+		}
+		if !strings.Contains(caps.Reason, string(corev1.PodPending)) || !strings.Contains(caps.Reason, "CrashLoopBackOff") {
+			t.Errorf("Capabilities reason = %q, want pod phase and waiting reason", caps.Reason)
+		}
 
 		for name, wantSubstr := range map[string]string{
 			"waiting":    "CrashLoopBackOff",
