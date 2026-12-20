@@ -267,6 +267,38 @@ describe('compatibilityAnalysisUtils', () => {
       expect(result.nextSteps).not.toContain('Design is ready for deployment.');
     });
 
+    it('rejects ambiguous aliases even when the key is an exact resource label', () => {
+      const result = buildCompatibilityAnalysis({
+        design: {
+          components: [
+            { displayName: 'web' },
+            { displayName: 'api', id: 'web' },
+          ],
+        },
+        selectedK8sContexts: ['east'],
+        dryRunResponse: {
+          web: { phantom: { success: true } },
+          api: { east: { success: true } },
+        },
+      });
+
+      expect(result.resources.map((resource) => resource.resourceName)).toEqual(['web', 'api']);
+      expect(result.resources.map((resource) => resource.clusterResults.east?.status)).toEqual([
+        'incomplete',
+        'success',
+      ]);
+      expect(result.clusters.map((cluster) => cluster.id)).toEqual(['east']);
+      expect(result.metrics).toMatchObject({
+        totalClusters: 1,
+        totalResources: 2,
+        succeededCount: 1,
+        warningCount: 0,
+        failedCount: 0,
+        incompleteCount: 1,
+      });
+      expect(result.nextSteps).not.toContain('Design is ready for deployment.');
+    });
+
     it('keeps genuine gaps on the affected cluster in an annotated pattern file', () => {
       const result = buildCompatibilityAnalysis({
         design: { pattern_file: { components: [web, note] } },

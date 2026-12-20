@@ -227,7 +227,7 @@ export function buildCompatibilityAnalysis({
     Object.entries(dryRunResponse).forEach(([key, contextMap]) => {
       const exact = Object.hasOwn(resourcesMap, key);
       const owners = deployableAliases.get(key);
-      if (!exact && owners && owners.size !== 1) return;
+      if (owners && owners.size !== 1) return;
       if (!owners && annotationNames.has(key)) return;
       const [owner] = owners || [];
       responseEntries.push({ resourceKey: exact ? key : (owner ?? key), contextMap, exact });
