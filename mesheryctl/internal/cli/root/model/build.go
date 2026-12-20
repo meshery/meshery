@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
+	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitOci "github.com/meshery/meshkit/models/oci"
@@ -175,7 +178,7 @@ mesheryctl model build [model-name]/[model-version]
 		imageName := buildModelCompileImageName(name, version, "tar")
 
 		utils.Log.Infof("Saving OCI artifact as %s", imageName)
-		if err := meshkitOci.SaveOCIArtifact(img, imageName, ociRepositoryName(name)); err != nil {
+		if err := saveModelArchive(img, imageName, ociRepositoryName(name)); err != nil {
 			return ErrModelBuild(err)
 		}
 
@@ -378,6 +381,150 @@ func buildModelCompileFolderName(path string, name string, version string) strin
 		dirParts = append(dirParts, version)
 	}
 	return filepath.Join(dirParts...)
+}
+
+// saveOCIArtifact writes the model image as an OCI archive; tests replace it to simulate failures.
+var saveOCIArtifact = meshkitOci.SaveOCIArtifact
+
+// saveModelArchive saves img as an OCI archive at archivePath without ever leaving a partial
+// archive there. It saves to a hidden temporary file in the same directory and renames it to
+// archivePath only after the save succeeds. The same directory keeps the rename on one
+// filesystem, where it replaces archivePath atomically on Unix; on Windows os.Rename still
+// replaces the existing file, though not atomically. On any failure, including a failed rename,
+// the temporary file is removed and an existing archive at archivePath is left unchanged.
+// A symlink at archivePath is followed, so its target is updated and the symlink kept, an
+// existing archive that cannot be written is refused, and an existing archive's permission bits
+// are kept, as when the archive was written in place.
+func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err error) {
+	archivePath, err = resolveArchivePath(archivePath)
+	if err != nil {
+		return err
+	}
+
+	// renaming over a read-only archive would replace it, where writing in place was refused
+	f, err := os.OpenFile(archivePath, os.O_WRONLY, 0)
+	if err != nil && !os.IsNotExist(err) {
+		return meshkitOci.ErrSavingImage(err)
+	}
+	existing := err == nil
+	var perm os.FileMode
+	if existing {
+		// writing in place kept the existing archive's mode; the rename would replace it
+		info, statErr := f.Stat()
+		closeErr := f.Close()
+		if statErr != nil {
+			return statErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		perm = info.Mode().Perm()
+	}
+
+	// a new archive gets the mode os.Create gives it; the replacement for an existing archive is
+	// created no more readable than 0600, since a file opened while wider stays readable through
+	// that descriptor after a later chmod, and gets the existing mode just before the rename
+	createMode := os.FileMode(0o666)
+	if existing {
+		createMode = 0o600
+	}
+	tmpPath, err := createModelArchiveTempFile(archivePath, createMode)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err = saveOCIArtifact(img, tmpPath, repositoryName); err != nil {
+		return err
+	}
+	if existing {
+		if err = os.Chmod(tmpPath, perm); err != nil {
+			return err
+		}
+	}
+	return os.Rename(tmpPath, archivePath)
+}
+
+// maxArchiveSymlinks bounds how many symlinks resolveArchivePath follows, so a symlink loop fails
+const maxArchiveSymlinks = 255
+
+// resolveArchivePath returns the file an archive at archivePath is written to: archivePath
+// itself, or the file a symlink there points to. Writing the archive in place followed the
+// symlink, so renaming over the symlink itself would replace it with a regular file and leave
+// its target stale. For a dangling symlink it returns the missing target, which os.Create
+// creates when it follows the symlink.
+func resolveArchivePath(archivePath string) (string, error) {
+	info, err := os.Lstat(archivePath)
+	if os.IsNotExist(err) {
+		return archivePath, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return archivePath, nil
+	}
+
+	resolved, err := filepath.EvalSymlinks(archivePath)
+	if err == nil {
+		return resolved, nil
+	}
+	if !os.IsNotExist(err) {
+		return "", err
+	}
+
+	// dangling symlink: follow the links one at a time to the missing target
+	path := archivePath
+	for range maxArchiveSymlinks {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		info, err := os.Lstat(target)
+		if os.IsNotExist(err) || (err == nil && info.Mode()&os.ModeSymlink == 0) {
+			return target, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		path = target
+	}
+	return "", &os.PathError{Op: "resolve", Path: archivePath, Err: errors.New("too many levels of symbolic links")}
+}
+
+// createModelArchiveTempFile creates an empty hidden file next to archivePath, named
+// .<name>-<random><ext>, with mode before the umask, and returns its path. Unlike
+// os.CreateTemp, which always uses 0600, the caller chooses the mode: 0666 gives a new archive
+// the mode os.Create gives it.
+func createModelArchiveTempFile(archivePath string, mode os.FileMode) (string, error) {
+	dir, base := filepath.Split(archivePath)
+	ext := filepath.Ext(base)
+	prefix := "." + strings.TrimSuffix(base, ext) + "-"
+
+	// os.CreateTemp also gives up after 10000 name collisions
+	for range 10000 {
+		path := filepath.Join(dir, prefix+strconv.FormatUint(uint64(rand.Uint32()), 10)+ext)
+		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if err := f.Close(); err != nil {
+			_ = os.Remove(path)
+			return "", err
+		}
+		return path, nil
+	}
+	return "", &os.PathError{Op: "createtemp", Path: filepath.Join(dir, prefix+"*"+ext), Err: os.ErrExist}
 }
 
 func buildModelCompileImageName(name string, version string, extension string) string {
