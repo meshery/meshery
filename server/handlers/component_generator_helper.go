@@ -17,7 +17,6 @@ import (
 
 	meshkitFileUtils "github.com/meshery/meshkit/files"
 	"github.com/meshery/meshkit/models/events"
-	"github.com/meshery/meshkit/models/meshmodel/core/policies"
 	"github.com/meshery/meshkit/models/meshmodel/entity"
 	"github.com/meshery/meshkit/models/registration"
 	meshkitutils "github.com/meshery/meshkit/utils"
@@ -266,18 +265,6 @@ func (h *Handler) handleRegistrationAndError(registrationHelper registration.Reg
 			incrementCountersOnSuccess(mu, entity.RelationshipDefinition, &response.EntityCount.CompCount, &response.EntityCount.RelCount, &response.EntityCount.ModelCount)
 			relationshipBytes, _ := json.Marshal(rel)
 			addSuccessfulEntry(relationshipBytes, entity.RelationshipDefinition, response)
-			policies.SyncRelationship.Lock()
-			rego := policies.Rego{}
-
-			// reload the rego instance with latest relationships data
-			r, err := policies.NewRegoInstance(models.PoliciesPath, h.registryManager)
-			if err != nil {
-				h.log.Warn(ErrCreatingOPAInstance(err))
-			} else {
-				rego = *r
-			}
-			h.Rego = &rego
-			policies.SyncRelationship.Unlock()
 		}
 		modelBytes, _ := json.Marshal(registeredModel)
 		incrementCountersOnSuccess(mu, entity.Model, &response.EntityCount.CompCount, &response.EntityCount.RelCount, &response.EntityCount.ModelCount)
@@ -355,10 +342,7 @@ func (h *Handler) sendFileEvent(userID core.Uuid, provider models.Provider, resp
 	} else if response.EntityCount.TotalErrCount == 0 {
 		eventType = events.Success
 	}
-	description := getFirst42Chars(response.ErrMsg)
-	if len(description) == 42 {
-		description = description + "..."
-	}
+	description := truncateEventDescription(response.ErrMsg)
 
 	event := events.NewEvent().
 		ActedUpon(userID).
@@ -372,11 +356,22 @@ func (h *Handler) sendFileEvent(userID core.Uuid, provider models.Provider, resp
 
 	h.persistAndPublish(provider, token, userID, event)
 }
-func getFirst42Chars(s string) string {
-	if len(s) > 42 {
-		return s[:42]
+
+// maxEventDescriptionChars is how many characters of a registration message
+// the import event shows before shortening it.
+const maxEventDescriptionChars = 42
+
+// truncateEventDescription keeps the first maxEventDescriptionChars characters
+// of s and appends "..." only when something was actually cut. It counts runes,
+// not bytes, so a multibyte character is never split, and it rebuilds the
+// result from the decoded runes so malformed input bytes come out as U+FFFD
+// and the description is always valid UTF-8.
+func truncateEventDescription(s string) string {
+	runes := []rune(s)
+	if len(runes) <= maxEventDescriptionChars {
+		return string(runes)
 	}
-	return s
+	return string(runes[:maxEventDescriptionChars]) + "..."
 }
 func (h *Handler) sendEventForImport(userID core.Uuid, provider models.Provider, compsCount int, modelName string, isCsv bool, token string) {
 

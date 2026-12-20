@@ -13,7 +13,7 @@ The relationships are a powerful way to design your infrastructure and each of t
 [![Meshery Models Policy Evaluation](./images/meshery-models-policy-evaluation.svg
 )](./images/meshery-models-policy-evaluation.svg)
 
-Meshery Server has a built-in policy engine implemented natively in Go (ported from the Open Policy Agent (OPA) Rego engine). Currently, Meshery Server is the only place where the policy evaluations occur. Policy evaluation is invoked each time a design is updated, and each time a design is imported. By default, policies evaluate for all registered relationships.
+Meshery Server has a built-in policy engine implemented natively in Go. Currently, Meshery Server is the only place where the policy evaluations occur. Policy evaluation is invoked each time a design is updated, and each time a design is imported. By default, policies evaluate for all registered relationships.
 
 ### Engine Behavior
 
@@ -42,10 +42,16 @@ The same Go codebase is built for two targets: the native server binary that shi
 
 In any given Meshery deployment, you can reference and search the full set of registered policies (in Meshery's internal registry) using either of Meshery's client interfaces.
 
-{{% alert color="info" title="Viewing All Registered Relationships" %}}
-You can view all registered relationships in the Meshery UI.
+{{% alert color="info" title="Viewing Relationships and Policies" %}}
+Policies are evaluated for registered relationships rather than listed as
+standalone entries. You can view the relationships and their policy definitions
+in either client interface:
 
-- **Using Meshery UI**: Navigate to *Settings*, then to *Registry*
+- **Using Meshery UI**: Navigate to *Settings*, then to *Registry*, and select
+  the *Relationships* tab.
+- **Using Meshery CLI**: Run `mesheryctl relationship list` to list registered
+  relationships. To view a model's relationship definitions, run
+  `mesheryctl relationship view <model-name>`.
 {{% /alert %}}
 
 <!-- There are different points in time in which policy evaluations are invoked
@@ -57,7 +63,7 @@ You can view all registered relationships in the Meshery UI.
 
 ### How are conflicts resolved?
 
-In the event of a conflict or tie, Meshery relies on Open Policy Agent's [reconciliation behavior](https://www.openpolicyagent.org/docs/latest/faq/) for conflict resolution.
+The engine does not choose between relationships that write different values to the same configuration field of a component. Each evaluation pass can replace the value set by the previous one, so the final value is not guaranteed. Avoid definitions that patch the same field with different values.
 
 {{% alert color="warning" title="Conflict Resolution" %}}
 It may happen that certain eval decisions contain results such that two different components create a conflicting relationship with the same component. While this is semantically correct, the visual representation of the relationship in such cases may be undesirable, and you may see relationships and components being redrawn depending upon how the client / Meshery UI visualizes the relationships.

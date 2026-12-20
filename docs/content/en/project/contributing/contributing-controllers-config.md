@@ -171,7 +171,7 @@ operator, not to **observe** one - meshkit's `mesheryOperator` reads its
 `OperatorDeploymentConfig` in `Deploy` and `Undeploy` only, never in `GetStatus`
 or `GetVersion` - so all three handlers still attach and the operator card keeps
 reporting a healthy operator's status and image tag, which is exactly the value
-[the troubleshooting guide](/guides/troubleshooting/meshery-operator-meshsync)
+[the troubleshooting guide]({{< ref "guides/troubleshooting/meshery-operator-meshsync.md" >}})
 tells users to read. The failure is recorded on `operatorChartError`
 (`GetOperatorChartError`) as well as `setOperatorError`, and every install path
 refuses on it rather than handing Helm a version the repository does not
@@ -291,9 +291,12 @@ removing the operator from underneath every other connection to that cluster,
 and two connections connecting together raced into `helm install` for the same
 release. The cluster-scoped rules live in `server/models/operator_cluster_lifecycle.go`:
 
-- **Implicit transitions never uninstall.** Disconnect, delete and both
-  deployment-mode switch paths (`reconcileMeshsyncDeploymentMode` and the
-  connection update handler) run `DetachFromCluster`, which calls
+- **Implicit transitions never uninstall.** Disconnect and delete run
+  `DetachFromCluster`, and deployment-mode reconciliation
+  (`reconcileMeshsyncDeploymentMode`, shared by `setMeshsyncDeploymentModeAction`,
+  `UpdateConnectionControllersConfig`, and `reconcileInheritedDeploymentMode`)
+  runs `ReconcileDeploymentMode`, which executes the same teardown before
+  re-attaching under `lifecycleMu`: it calls
   `ReleaseOperator` - it drops the connection's claim and touches nothing in the
   cluster - then removes the controller and MeshSync data handlers.
   `UndeployDeployedOperators` no longer exists; do not reintroduce an implicit
@@ -310,7 +313,9 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   repeating it. Only a re-read showing the operator present (`Deployed` or
   `Deploying`) skips the install; an unreadable status (`Unknown`, as a
   transient API error yields) still attempts it. The lock is per cluster, never global, and is always the
-  innermost lock taken (the FSM holds `setupLock` around the connect chain):
+  innermost lock taken (the FSM holds `controllerLock` around connect/detach and
+  `MesheryControllersHelper` holds `lifecycleMu` around lifecycle transitions,
+  while `setupLock` is released before controller or cluster I/O):
   `withOperatorClusterLock` wraps only the Helm calls and releases the lock even
   if one panics, and consumer lookups, logging and event emission happen before
   or after it, never under it.
@@ -419,11 +424,13 @@ rules govern it:
   (`server/models/broker_supervisor.go`). Once the connection has been down for
   `brokerStaleAfter` it re-reads the endpoint and token, and when either changed
   it rebuilds the handler in place under `meshsyncMutex` with the inputs the
-  original was built from, and stops the old one only once the replacement is
-  attached; a rebuild that attaches nothing keeps the old handler and its
-  supervisor, which retries on the next tick. A merely-down Broker (same
-  endpoint and token), a token not provisioned yet, an endpoint that cannot be
-  resolved (even alongside a new token), and a live connection are left alone.
+  original was built from, and stops the old one only once the replacement
+  reports `IsConnected()` after re-acquiring `meshsyncMutex`; a rebuild that
+  attaches nothing or whose replacement is disconnected at that recheck rolls
+  back to the old handler and its supervisor, which retries on the next tick.
+  A merely-down Broker (same endpoint and token), a token not provisioned yet,
+  an endpoint that cannot be resolved (even alongside a new token), and a live
+  connection are left alone.
   A changed endpoint counts only if it answers a TCP dial (`brokerReachable`):
   `GetPublicEndpoint` returns the first published candidate that answers and
   falls back to the internal one when none does, so a down Broker reached
@@ -562,9 +569,37 @@ and return the stored document. The connection `PUT` additionally applies the
 resolved configuration to that connection's cluster; the system `PUT` fans the
 re-apply out to every tracked Kubernetes connection.
 
-Writes are asynchronous with respect to the cluster: the override persists even
-if the apply fails, and the failure surfaces as an event rather than an HTTP
-error, because the configuration re-applies on the next connect.
+Cluster application follows persistence. An ordinary controllers-config
+apply failure is reported as an event while the saved override remains in place
+for the next connect. A deployment-mode reconciliation failure is different:
+the mode is already persisted, and the connection `PUT` returns HTTP 500 and
+emits an error event describing the failed reconciliation (`setMeshsyncMode`
+reconciles asynchronously after returning HTTP 200 and reports failures via
+events).
+
+Live application and deployment-mode reconciliation
+(`applyControllersConfigToConnection` and `reconcileMeshsyncDeploymentMode`)
+use `MachineCtx.WithConnectedK8sContext` and attach `MachineCtx.LifecycleContext()`
+via `models.WithLifecycleContext` for lifecycle-sensitive handler attachment,
+embedded MeshSync restart, and mode reconciliation. When a connection is
+disconnected or disconnecting, `reconcileMeshsyncDeploymentMode` reports the
+reconciliation as skipped (`reconciled = false`, `err = nil`) rather than
+successful, and `applyControllersConfigToConnection` returns early without
+emitting an apply-completed event; in embedded mode, it also suppresses the
+apply-completed event when `RestartMeshSyncDataHandlers` returns `false`
+(cancelled lifecycle, restart deferred behind a slow-exiting prior run, or
+failed attachment). `reconcileMeshsyncDeploymentMode` callers
+(`setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
+`reconcileInheritedDeploymentMode`) suppress their mode-changed event when
+reconciliation is skipped (or fails) and defer reconciliation to the next
+connect. Operator-mode `ApplyControllersConfigToCluster` runs
+outside that lifecycle lock because it can take up to two minutes. The handler
+checks `IsDisconnected` before starting the apply, but a disconnect can race
+after that check, so an in-flight cluster apply may still complete after
+disconnect. Its success event is published only if a subsequent
+`WithConnectedK8sContext` guard confirms the connection is still connected. If
+disconnect wins that race, the success event is suppressed and the persisted
+configuration is reconciled on the next connect.
 
 ## Known gaps
 
@@ -605,8 +640,9 @@ Unit coverage that exists today:
   rebuild (merely down, live connection, token not provisioned, no endpoint),
   the outage clock resetting on reconnect, a removed handler ending its
   supervisor, the real ticker driving a rebuild, a failed rebuild keeping the
-  old handler and retrying, and a handler that fails to start closing its
-  broker connection.
+  old handler and retrying, the live `IsConnected()` check deciding whether to
+  accept or roll back a replacement after re-acquiring `meshsyncMutex`, and a
+  handler that fails to start closing its broker connection.
 - `server/models/operator_chart_version_test.go` - `operator.version` selecting
   the operator Helm chart version, the layering it resolves through, and the
   cases where a chart-version reconcile must not touch the cluster.
@@ -677,7 +713,16 @@ Unit coverage that exists today:
   restart-only-on-watch-list-change, and the `Skipped[]` reporting.
 - `server/handlers/controllers_config_handlers_test.go` - the four endpoints:
   validation rejection, the layered response shape, clearing an override, and
-  that an unreadable override is skipped rather than reconciled.
+  that an unreadable override is skipped rather than reconciled; plus tracked
+  handler lifecycle coverage verifying that disconnected or disconnecting
+  connections skip embedded MeshSync restarts and mode reconciliation,
+  `reapplyControllersConfigToTrackedConnections` does not reapply to
+  disconnected connections, and lifecycle-sensitive operations serialize with
+  `DisconnectAction`. Operator apply coverage verifies that an apply already
+  in progress can finish after disconnect without publishing its success event.
+  The tests also exercise context snapshots under concurrent refreshes.
+- `server/handlers/connection_action_handler_test.go` - `setMeshsyncMode`
+  event suppression when redeploy fails or the connection is disconnected.
 
 End-to-end coverage lives in `ui/tests/e2e/controllers-config.spec.ts`, keyed to
 the **Operator, MeshSync & Broker Settings** Test Plan Test Group via the Allure
