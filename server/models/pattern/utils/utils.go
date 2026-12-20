@@ -58,7 +58,7 @@ func ToMapStringInterface(mp interface{}) map[string]interface{} {
 // GetRandomAlphabetsOfDigit generates a random string of a given length
 // using lowercase alphabets.
 func GetRandomAlphabetsOfDigit(length int) (s string) {
-	charSet := "abcdedfghijklmnopqrstuvwxyz"
+	charSet := "abcdefghijklmnopqrstuvwxyz"
 	for i := 0; i < length; i++ {
 		random := mathrand.Intn(len(charSet))
 		randomChar := charSet[random]
