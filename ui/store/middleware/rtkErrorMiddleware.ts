@@ -86,7 +86,7 @@ export const rtkErrorMiddleware: Middleware = (storeApi) => (next) => (action) =
     const endpointName = action.meta?.arg?.endpointName || 'API call';
     const description = buildErrorDescription(endpointName, action.payload);
     // RTK Query refetches without a new subscription and retains the last error
-    // until success. Only coalesce repeated events for the opted-in dashboard list.
+    // until success. Coalesce repeats only while the notification still exists.
     const { arg } = action.meta;
     if (
       endpointName === 'getMeshSyncResources' &&
@@ -94,10 +94,15 @@ export const rtkErrorMiddleware: Middleware = (storeApi) => (next) => (action) =
       arg.subscribe === false &&
       status
     ) {
-      const previous = storeApi.getState()[api.reducerPath]?.queries[arg.queryCacheKey]?.error;
+      const state = storeApi.getState();
+      const previous = state[api.reducerPath]?.queries[arg.queryCacheKey]?.error;
       if (
-        previous?.status === status &&
-        buildErrorDescription(endpointName, previous) === description
+        (previous?.status || previous?.originalStatus) === status &&
+        buildErrorDescription(endpointName, previous) === description &&
+        Object.values(state.events?.entities ?? {}).some(
+          (event: { action?: string; description?: string } | undefined) =>
+            event?.action === 'api_error' && event.description === description,
+        )
       ) {
         return next(action);
       }

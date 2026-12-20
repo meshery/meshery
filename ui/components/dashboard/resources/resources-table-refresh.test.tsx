@@ -5,7 +5,7 @@ import { act, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api } from '@/rtk-query';
 import { rtkErrorMiddleware } from '@/store/middleware/rtkErrorMiddleware';
-import events from '@/store/slices/events';
+import events, { setEvents } from '@/store/slices/events';
 import ResourcesTable from './resources-table';
 import { buildDeploymentColumns } from './workloads/deployment-columns';
 
@@ -108,6 +108,7 @@ function mountTable() {
   const { rerender, unmount } = render(table(['cluster-1']));
   return {
     eventCount: () => store.getState().events.ids.length,
+    replaceEventsWithEmptyPage: () => store.dispatch(setEvents([])),
     select: (clusters: string[]) => rerender(table(clusters)),
     unmount,
   };
@@ -179,6 +180,28 @@ it('keeps the last good rows through failed refreshes, reports once and recovers
   list.mockImplementation(() => Response.json({ message: 'different failure' }, { status: 503 }));
   await advance(10_000);
   expect(eventCount()).toBe(3);
+});
+
+it('reports the same refresh failure again after the notification list is replaced', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { eventCount, replaceEventsWithEmptyPage } = mountTable();
+  await advance(100);
+
+  list.mockImplementation(() => Response.json({ message: 'unavailable' }, { status: 503 }));
+  await advance(10_000);
+  expect(eventCount()).toBe(1);
+
+  act(() => {
+    replaceEventsWithEmptyPage();
+  });
+  expect(eventCount()).toBe(0);
+
+  await advance(10_000);
+  expect(eventCount()).toBe(1);
+  expect(screen.getByText('2 / 2')).toBeVisible();
+
+  await advance(10_000);
+  expect(eventCount()).toBe(1);
 });
 
 it('ignores late results from another cluster and stops when selection is cleared', async () => {
