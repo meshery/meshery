@@ -1341,8 +1341,8 @@
         "severity": "Alert",
         "long_description": "Invalid concurrent-request value provided",
         "short_description": "Failed to convert concurrent-request",
-        "probable_cause": "The concurrent-request flag value is not an integer of 0 or more",
-        "suggested_remediation": "Provide an integer of 0 or more for concurrent-request"
+        "probable_cause": "The concurrent-request flag value is not a valid integer",
+        "suggested_remediation": "Provide a valid integer value for concurrent-request"
       },
       "1162": {
         "name": "ErrConvertQPSCode",
@@ -1350,8 +1350,8 @@
         "severity": "Alert",
         "long_description": "Invalid qps value provided",
         "short_description": "Failed to convert qps",
-        "probable_cause": "The qps flag value is not an integer of 0 or more",
-        "suggested_remediation": "Provide an integer of 0 or more for qps"
+        "probable_cause": "The qps flag value is not a valid integer",
+        "suggested_remediation": "Provide a valid integer value for qps"
       },
       "1163": {
         "name": "ErrParseDesignFileCode",

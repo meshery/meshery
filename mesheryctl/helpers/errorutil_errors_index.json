@@ -2515,10 +2515,10 @@
       "shortDescription": "Failed to convert concurrent-request",
       "longDescription": "Invalid concurrent-request value provided",
       "probableCause": [
-        "The concurrent-request flag value is not an integer of 0 or more"
+        "The concurrent-request flag value is not a valid integer"
       ],
       "suggestedRemediation": [
-        "Provide an integer of 0 or more for concurrent-request"
+        "Provide a valid integer value for concurrent-request"
       ]
     },
     {
@@ -2533,10 +2533,10 @@
       "shortDescription": "Failed to convert qps",
       "longDescription": "Invalid qps value provided",
       "probableCause": [
-        "The qps flag value is not an integer of 0 or more"
+        "The qps flag value is not a valid integer"
       ],
       "suggestedRemediation": [
-        "Provide an integer of 0 or more for qps"
+        "Provide a valid integer value for qps"
       ]
     },
     {
