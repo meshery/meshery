@@ -104,6 +104,82 @@ function sameArrayValue(value, previousValue) {
   return value.every((item, index) => Object.is(item, previousValue[index]));
 }
 
+function deepEqual(left, right) {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return (
+      left.length === right.length && left.every((item, index) => deepEqual(item, right[index]))
+    );
+  }
+  if (isPlainObject(left) && isPlainObject(right)) {
+    const leftKeys = Object.keys(left);
+    if (leftKeys.length !== Object.keys(right).length) return false;
+    return leftKeys.every(
+      (key) =>
+        Object.prototype.hasOwnProperty.call(right, key) && deepEqual(left[key], right[key]),
+    );
+  }
+  return false;
+}
+
+function similarityScore(value, candidate) {
+  if (Array.isArray(value) && Array.isArray(candidate)) {
+    let score = 0;
+    const length = Math.min(value.length, candidate.length);
+    for (let index = 0; index < length; index += 1) {
+      score += similarityScore(value[index], candidate[index]);
+    }
+    return score;
+  }
+  if (isPlainObject(value) && isPlainObject(candidate)) {
+    let score = 0;
+    for (const key of Object.keys(value)) {
+      if (Object.prototype.hasOwnProperty.call(candidate, key)) {
+        score += similarityScore(value[key], candidate[key]);
+      }
+    }
+    return score;
+  }
+  return Object.is(value, candidate) ? 1 : 0;
+}
+
+function alignPreviousItems(value, previousValue) {
+  const aligned = value.map(() => undefined);
+  if (!Array.isArray(previousValue)) return aligned;
+  const used = previousValue.map(() => false);
+  const matched = value.map(() => false);
+
+  value.forEach((item, index) => {
+    const matchIndex = previousValue.findIndex(
+      (candidate, candidateIndex) => !used[candidateIndex] && deepEqual(item, candidate),
+    );
+    if (matchIndex === -1) return;
+    used[matchIndex] = true;
+    matched[index] = true;
+    aligned[index] = previousValue[matchIndex];
+  });
+
+  value.forEach((item, index) => {
+    if (matched[index]) return;
+    let bestIndex = -1;
+    let bestScore = 0;
+    previousValue.forEach((candidate, candidateIndex) => {
+      if (used[candidateIndex]) return;
+      const score = similarityScore(item, candidate);
+      const isSameIndexTie = score === bestScore && score > 0 && candidateIndex === index;
+      if (score > bestScore || isSameIndexTie) {
+        bestScore = score;
+        bestIndex = candidateIndex;
+      }
+    });
+    if (bestIndex === -1) return;
+    used[bestIndex] = true;
+    aligned[index] = previousValue[bestIndex];
+  });
+
+  return aligned;
+}
+
 function propertyMatchesValue(propertySchema, value) {
   if (!isPlainObject(propertySchema)) return true;
   if (
@@ -194,9 +270,9 @@ function sanitizeValueWithSchema(value, schema, previousValue) {
 
     if (!Array.isArray(value) || !isPlainObject(items)) return value;
     let changed = false;
+    const previousItems = alignPreviousItems(value, previousValue);
     const cleaned = value.map((item, index) => {
-      const previousItem = Array.isArray(previousValue) ? previousValue[index] : undefined;
-      const nextItem = sanitizeValueWithSchema(item, items, previousItem);
+      const nextItem = sanitizeValueWithSchema(item, items, previousItems[index]);
       if (nextItem !== item) changed = true;
       return nextItem;
     });
