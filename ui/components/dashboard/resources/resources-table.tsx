@@ -278,8 +278,12 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
             if (sortInfo.length == 2) {
               if (sortInfo[1] === 'ascending') {
                 order = `${columnName} asc`;
-              } else {
+              } else if (sortInfo[1] === 'descending') {
                 order = `${columnName} desc`;
+              } else {
+                // Third click with sortThirdClickReset reports 'none':
+                // clear the sort instead of falling through to desc.
+                order = '';
               }
             }
             if (order !== sortOrder) {
@@ -289,7 +293,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
         }
       },
     }),
-    [page, pageSize, meshSyncResources],
+    [page, pageSize, meshSyncResources, sortOrder],
   );
 
   return (
