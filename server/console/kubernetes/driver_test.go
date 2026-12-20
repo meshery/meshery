@@ -234,21 +234,21 @@ func TestResolveContainer(t *testing.T) {
 	caps := console.Capabilities{Containers: []string{"app", "sidecar"}, DefaultContainer: "app"}
 
 	t.Run("defaults when unspecified", func(t *testing.T) {
-		got, err := resolveContainer(console.TargetRef{}, caps)
+		got, err := resolveContainer(console.TargetRef{}, caps, corev1.PodRunning)
 		if err != nil || got != "app" {
 			t.Errorf("resolveContainer = (%q, %v), want (\"app\", nil)", got, err)
 		}
 	})
 
 	t.Run("honours an explicit container", func(t *testing.T) {
-		got, err := resolveContainer(console.TargetRef{Container: "sidecar"}, caps)
+		got, err := resolveContainer(console.TargetRef{Container: "sidecar"}, caps, corev1.PodRunning)
 		if err != nil || got != "sidecar" {
 			t.Errorf("resolveContainer = (%q, %v), want (\"sidecar\", nil)", got, err)
 		}
 	})
 
 	t.Run("rejects an unknown container", func(t *testing.T) {
-		_, err := resolveContainer(console.TargetRef{Container: "nope"}, caps)
+		_, err := resolveContainer(console.TargetRef{Container: "nope"}, caps, corev1.PodRunning)
 		if err == nil {
 			t.Fatal("resolveContainer accepted a container the pod does not have")
 		}
@@ -258,7 +258,7 @@ func TestResolveContainer(t *testing.T) {
 	})
 
 	t.Run("rejects a pod with no containers", func(t *testing.T) {
-		_, err := resolveContainer(console.TargetRef{}, console.Capabilities{})
+		_, err := resolveContainer(console.TargetRef{}, console.Capabilities{}, corev1.PodRunning)
 		if err == nil {
 			t.Fatal("resolveContainer succeeded against a pod with no containers")
 		}
@@ -865,6 +865,8 @@ func TestContainerStateHandling(t *testing.T) {
 		})
 		if err == nil || errors.GetCode(err) != console.ErrInvalidTargetCode {
 			t.Errorf("Capabilities for unknown container = %v, want ErrInvalidTarget", err)
+		} else if !strings.Contains(err.Error(), "Pending phase") || !strings.Contains(err.Error(), "no container named 'missing'") {
+			t.Errorf("Capabilities error = %q, want pod phase and requested container name", err)
 		}
 
 		for name, wantSubstr := range map[string]string{

@@ -158,7 +158,7 @@ func (d *driver) attach(ctx context.Context, target console.TargetRef) (*corev1.
 		Containers: containerNames(pod),
 	}
 	if target.Container != "" {
-		if _, err := resolveContainer(target, caps); err != nil {
+		if _, err := resolveContainer(target, caps, pod.Status.Phase); err != nil {
 			return nil, console.Capabilities{}, err
 		}
 	}
@@ -382,7 +382,7 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 	if pod == nil && !console.Supports(caps, console.KindTerminal) {
 		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, caps.Reason)
 	}
-	container, err := resolveContainer(target, caps)
+	container, err := resolveContainer(target, caps, pod.Status.Phase)
 	if err != nil {
 		return err
 	}
@@ -486,7 +486,7 @@ func (d *driver) StreamLogs(ctx context.Context, target console.TargetRef, opts 
 	if !console.Supports(caps, console.KindLogs) {
 		return nil, console.ErrUnsupportedConsole(string(console.KindLogs), target.Resource, caps.Reason)
 	}
-	container, err := resolveContainer(target, caps)
+	container, err := resolveContainer(target, caps, pod.Status.Phase)
 	if err != nil {
 		return nil, err
 	}
@@ -558,7 +558,7 @@ func isConsoleResource(resource string) bool {
 // resolveContainer picks the container a console attaches to, and refuses a
 // name the pod does not have rather than letting the API server return an
 // opaque error mid-handshake.
-func resolveContainer(target console.TargetRef, caps console.Capabilities) (string, error) {
+func resolveContainer(target console.TargetRef, caps console.Capabilities, phase corev1.PodPhase) (string, error) {
 	if target.Container == "" {
 		if caps.DefaultContainer == "" {
 			return "", console.ErrInvalidTarget("the pod exposes no containers to attach to")
@@ -570,7 +570,7 @@ func resolveContainer(target console.TargetRef, caps console.Capabilities) (stri
 			return name, nil
 		}
 	}
-	return "", console.ErrInvalidTarget("the pod has no container named '" + target.Container + "'; it has: " + strings.Join(caps.Containers, ", "))
+	return "", console.ErrInvalidTarget("the pod is in the " + string(phase) + " phase and has no container named '" + target.Container + "'; it has: " + strings.Join(caps.Containers, ", "))
 }
 
 // containerNames lists every addressable container in the pod. Init and
