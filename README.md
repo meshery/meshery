@@ -81,8 +81,8 @@ Kubernetes and the cloud native ecosystem give you powerful building blocks, but
 
 Meshery spans the infrastructure lifecycle: discover or import what already runs, design what should run, validate and dry-run the change, deploy it, and keep operating it afterward.
 
-- **Designs** are the deployable unit: components plus their relationships. Import them from Kubernetes manifests, Helm charts, Docker Compose, or OCI images; version, merge, snapshot, share, publish, embed, and export them as JSON or OCI images.
-- **Visual and code-based GitOps.** Build infrastructure in the design configurator or keep it in Git. Meshery can render snapshots of your infrastructure on pull requests, so reviewers see a change before it merges.
+- **Designs** are the deployable unit: [components](https://docs.meshery.io/concepts/logical/components) plus their [relationships](https://docs.meshery.io/concepts/logical/relationships). [Import them](https://docs.meshery.io/guides/configuration-management/import-export-designs) from Kubernetes manifests, Helm charts, Docker Compose, or OCI images; [version, merge, snapshot, share, publish, embed, and export](https://docs.meshery.io/concepts/logical/designs) them as JSON or OCI images.
+- **Visual and code-based GitOps.** Build infrastructure in the design configurator or keep it in Git. Meshery can [render snapshots of your infrastructure on pull requests](https://docs.meshery.io/guides/infrastructure-management/gitops-with-meshery), so reviewers see a change before it merges.
 - **Multi-cluster, multi-cloud.** Connect any number of Kubernetes clusters and operate them from a single place, with dry runs that validate a design against each target cluster's API server before anything is applied.
 - **One consistent model** across hundreds of integrations. Meshery's [300+ integrations](https://meshery.io/integrations) cover cloud and cloud native technologies, and each is managed the same way.
 
@@ -96,7 +96,7 @@ Meshery maintains a [Registry](https://docs.meshery.io/concepts/logical/registry
 
 When you deploy a design, the [Deployment Engine](https://docs.meshery.io/concepts/architecture/deployment-engine) resolves each component to the registrant of its model and either applies it directly or delegates to an adapter. The policy engine evaluates the design's relationships each time the design changes.
 
-<img src=".github/assets/images/readme/edge_mount_relationship_pod_persistent_volume.svg" width="50%" alt="Diagram showing a Pod and PersistentVolume relationship with a mount edge connection" loading="lazy" align="center" />
+<p align="center"><img src=".github/assets/images/readme/edge_mount_relationship_pod_persistent_volume.svg" width="50%" alt="Diagram showing a Pod and PersistentVolume relationship with a mount edge connection" loading="lazy" /></p>
 
 ### Collaborate and govern
 
@@ -237,7 +237,7 @@ This keeps only the `meshery-core` and `kubernetes` models and the latest docs s
 
 ## License
 
-This repository and site are available as open source under the terms of the [Apache 2.0 License](https://opensource.org/licenses/Apache-2.0).
+This repository is available as open source under the terms of the [Apache 2.0 License](https://opensource.org/licenses/Apache-2.0).
 
 ### Software Bill of Materials (SBOM)
 
