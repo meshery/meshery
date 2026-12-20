@@ -13,9 +13,16 @@ import (
 // file so NewRequest can authenticate.
 func newValidNameTestServer(t *testing.T, body string) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return newValidNameHandlerServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(body))
-	}))
+	})
+}
+
+// newValidNameHandlerServer installs a token file so NewRequest can
+// authenticate and serves responses from handler.
+func newValidNameHandlerServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
 	tokenFile := filepath.Join(t.TempDir(), "token.json")
@@ -75,8 +82,8 @@ func TestValidNameAmbiguousDuplicateExactName(t *testing.T) {
 		if err == nil {
 			t.Fatalf("call %d: duplicate exact name resolved to id %q (ok=%v) without an error", i, id, ok)
 		}
-		if !strings.Contains(err.Error(), "matches 2") {
-			t.Fatalf("call %d: expected the ambiguity error, got %v", i, err)
+		if !strings.Contains(err.Error(), "is the name of 2 items") {
+			t.Fatalf("call %d: expected the duplicate-name error, got %v", i, err)
 		}
 	}
 }
@@ -98,13 +105,77 @@ func TestValidNameCountsDuplicateMatches(t *testing.T) {
 	}
 }
 
-// TestValidNameRejectsIncompleteList verifies that a response the server marks
-// as truncated (totalCount larger than the returned page) is not used to prove
-// that a name is unique.
+// TestValidNameRejectsIncompleteList verifies that a list the server marks as
+// larger than what mesheryctl could fetch is not used to prove that a name is
+// unique.
 func TestValidNameRejectsIncompleteList(t *testing.T) {
-	srv := newValidNameTestServer(t, `{"filters":[{"name":"only","id":"id-only"}],"totalCount":5}`)
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("page") {
+		case "":
+			_, _ = w.Write([]byte(`{"filters":[{"name":"only","id":"id-only"}],"totalCount":5}`))
+		case "1":
+			_, _ = w.Write([]byte(`{"filters":[{"name":"other","id":"id-other"}],"totalCount":5}`))
+		default:
+			_, _ = w.Write([]byte(`{"filters":[],"totalCount":5}`))
+		}
+	})
 
 	if _, id, _, err := ValidName(srv.URL, "only", "filter"); err == nil {
 		t.Fatalf("truncated list resolved to id %q without an error", id)
+	} else if !strings.Contains(err.Error(), "fetched 2 of 5") {
+		t.Fatalf("expected the incomplete-lookup error, got %v", err)
+	}
+}
+
+// TestValidNameRejectsUnstableList verifies that two reads which disagree are
+// rejected: a write between the reads could otherwise let the prefix resolve
+// to one resource although another still matches it.
+func TestValidNameRejectsUnstableList(t *testing.T) {
+	reads := 0
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		reads++
+		if reads == 1 {
+			_, _ = w.Write([]byte(`{"filters":[{"name":"only","id":"id-only"}],"totalCount":1}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"filters":[{"name":"only","id":"id-only"},{"name":"only","id":"id-only-2"}],"totalCount":2}`))
+	})
+
+	if _, id, _, err := ValidName(srv.URL, "only", "filter"); err == nil {
+		t.Fatalf("unstable list resolved to id %q without an error", id)
+	} else if !strings.Contains(err.Error(), "changed while it was read") {
+		t.Fatalf("expected the unstable-lookup error, got %v", err)
+	}
+}
+
+// TestValidNameRejectsChangedTotal verifies that a total which changes between
+// pages makes the lookup fail instead of trusting the final count.
+func TestValidNameRejectsChangedTotal(t *testing.T) {
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "" {
+			_, _ = w.Write([]byte(`{"filters":[{"name":"only","id":"id-only"}],"totalCount":2}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"filters":[{"name":"other","id":"id-other"}],"totalCount":1}`))
+	})
+
+	if _, id, _, err := ValidName(srv.URL, "only", "filter"); err == nil {
+		t.Fatalf("list with a changing total resolved to id %q without an error", id)
+	} else if !strings.Contains(err.Error(), "changed while it was read") {
+		t.Fatalf("expected the unstable-lookup error, got %v", err)
+	}
+}
+
+// TestValidNameRejectsRepeatedID verifies that an ID repeated on a later page
+// is treated as evidence that the list shifted between requests.
+func TestValidNameRejectsRepeatedID(t *testing.T) {
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"filters":[{"name":"only","id":"id-only"}],"totalCount":2}`))
+	})
+
+	if _, id, _, err := ValidName(srv.URL, "only", "filter"); err == nil {
+		t.Fatalf("repeated-ID list resolved to id %q without an error", id)
+	} else if !strings.Contains(err.Error(), "changed while it was read") {
+		t.Fatalf("expected the unstable-lookup error, got %v", err)
 	}
 }

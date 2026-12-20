@@ -86,7 +86,9 @@ var (
 	ErrDockerComposeStopCode          = "mesheryctl-1228"
 	ErrGitHubAPIResponseCode          = "mesheryctl-1255"
 	ErrAmbiguousIDCode                = "mesheryctl-1256"
-	ErrAmbiguousNameCode              = "mesheryctl-1285"
+	ErrAmbiguousNameCode              = "mesheryctl-1284"
+	ErrDuplicateNameCode              = "mesheryctl-1285"
+	ErrIDLookupUnstableCode           = "mesheryctl-1286"
 	ErrProviderNotFoundCode           = "mesheryctl-1259"
 	ErrProviderAmbiguousCode          = "mesheryctl-1260"
 	ErrIDLookupIncompleteCode         = "mesheryctl-1261"
@@ -502,14 +504,36 @@ func ErrAmbiguousID(prefix string, matches []string) error {
 		[]string{"Provide more characters of the ID, or the full ID."})
 }
 
-// ErrAmbiguousName reports a name or name prefix shared by more than one
-// resource. It mirrors ErrAmbiguousID for callers resolving names.
+// ErrAmbiguousName reports a name prefix shared by more than one resource.
+// It mirrors ErrAmbiguousID for callers resolving names.
 func ErrAmbiguousName(prefix string, matches []string) error {
 	return errors.New(ErrAmbiguousNameCode, errors.Alert,
 		[]string{"Ambiguous name prefix"},
 		[]string{fmt.Sprintf("%q matches %d items, including: %s", prefix, len(matches), strings.Join(matches[:min(10, len(matches))], ", "))},
 		[]string{"The provided name prefix is shared by more than one item."},
-		[]string{"Provide more characters of the name, or the full name."})
+		[]string{"Provide more characters of the name, or the full ID."})
+}
+
+// ErrDuplicateName reports that several resources share the exact name the
+// user provided. No longer name can identify one of them, so the full ID is
+// the only way to choose.
+func ErrDuplicateName(name string, ids []string) error {
+	return errors.New(ErrDuplicateNameCode, errors.Alert,
+		[]string{"Duplicate name"},
+		[]string{fmt.Sprintf("%q is the name of %d items, including: %s", name, len(ids), strings.Join(ids[:min(10, len(ids))], ", "))},
+		[]string{"Several items share this name, so the name alone cannot identify one."},
+		[]string{"Provide the full ID of the item to use, instead of its name."})
+}
+
+// ErrIDLookupUnstable reports that the item list changed while mesheryctl was
+// reading it, so the pages do not describe one consistent list and a name
+// cannot be proven unique from them.
+func ErrIDLookupUnstable(fetched int64) error {
+	return errors.New(ErrIDLookupUnstableCode, errors.Alert,
+		[]string{"Item list changed during lookup"},
+		[]string{fmt.Sprintf("the item list changed while it was read (%d items fetched); the lookup may be incomplete", fetched)},
+		[]string{"Another client modified the list between page requests."},
+		[]string{"Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."})
 }
 
 // ErrIDLookupIncomplete reports that a paginated ID lookup stopped before

@@ -2515,10 +2515,10 @@
       "shortDescription": "Failed to convert concurrent-request",
       "longDescription": "Invalid concurrent-request value provided",
       "probableCause": [
-        "The concurrent-request flag value is not a valid integer"
+        "The concurrent-request flag value is not an integer of 0 or more"
       ],
       "suggestedRemediation": [
-        "Provide a valid integer value for concurrent-request"
+        "Provide an integer of 0 or more for concurrent-request"
       ]
     },
     {
@@ -2533,10 +2533,10 @@
       "shortDescription": "Failed to convert qps",
       "longDescription": "Invalid qps value provided",
       "probableCause": [
-        "The qps flag value is not a valid integer"
+        "The qps flag value is not an integer of 0 or more"
       ],
       "suggestedRemediation": [
-        "Provide a valid integer value for qps"
+        "Provide an integer of 0 or more for qps"
       ]
     },
     {
@@ -4420,6 +4420,57 @@
         "Retry the operation",
         "Ensure the directory containing the token file is secure",
         "Run `mesheryctl system login` to re-authenticate"
+      ]
+    },
+    {
+      "code": "mesheryctl-1284",
+      "moniker": "ErrAmbiguousNameCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1284",
+      "severity": "alert",
+      "shortDescription": "Ambiguous name prefix",
+      "probableCause": [
+        "The provided name prefix is shared by more than one item."
+      ],
+      "suggestedRemediation": [
+        "Provide more characters of the name, or the full ID."
+      ]
+    },
+    {
+      "code": "mesheryctl-1285",
+      "moniker": "ErrDuplicateNameCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1285",
+      "severity": "alert",
+      "shortDescription": "Duplicate name",
+      "probableCause": [
+        "Several items share this name, so the name alone cannot identify one."
+      ],
+      "suggestedRemediation": [
+        "Provide the full ID of the item to use, instead of its name."
+      ]
+    },
+    {
+      "code": "mesheryctl-1286",
+      "moniker": "ErrIDLookupUnstableCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1286",
+      "severity": "alert",
+      "shortDescription": "Item list changed during lookup",
+      "probableCause": [
+        "Another client modified the list between page requests."
+      ],
+      "suggestedRemediation": [
+        "Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."
       ]
     }
   ],

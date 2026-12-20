@@ -832,8 +832,33 @@ func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
 	return 0, false
 }
 
-// GetName returns a of name:id from meshery server endpoint /api/{configurations}
+// GetName returns a map of name to IDs from the meshery server endpoint
+// /api/{configurations}.
+//
+// Name resolution feeds destructive commands, so the result must describe one
+// consistent list. Offset paging alone cannot prove a name unique: a write
+// between page requests can move an unread item behind an offset already
+// fetched while the reported total stays the same. The list is therefore read
+// twice and the two views must agree.
 func GetName(mesheryServerUrl, configuration string) (map[string][]string, error) {
+	first, err := getNameIDs(mesheryServerUrl, configuration)
+	if err != nil {
+		return nil, err
+	}
+	second, err := getNameIDs(mesheryServerUrl, configuration)
+	if err != nil {
+		return nil, err
+	}
+	if !sameNameIDs(first, second) {
+		return nil, ErrIDLookupUnstable(int64(countNameIDs(first)))
+	}
+	return first, nil
+}
+
+// getNameIDs reads every page of the list once. It rejects a list that changes
+// while it is read: a page that reports a different total, or repeats an ID
+// already seen, means the pages do not describe one list.
+func getNameIDs(mesheryServerUrl, configuration string) (map[string][]string, error) {
 	configType := configuration + "s"
 	nameIdMap := make(map[string][]string)
 	seen := map[string]bool{}
@@ -841,11 +866,18 @@ func GetName(mesheryServerUrl, configuration string) (map[string][]string, error
 	const pageSize = 10000
 	const maxPages = 50
 
-	var totalCount int64
-	var hasTotalCount bool
+	var (
+		totalCount    int64
+		hasTotalCount bool
+		firstTotal    int64
+		hasFirstTotal bool
+	)
 	// exhausted records that the server returned a page with no items, which
 	// is its own answer that the list ended, whatever totalCount said.
 	exhausted := false
+	// stable records that every page so far described the same list. A page
+	// that changes the reported total, or repeats an ID, breaks that.
+	stable := true
 
 	for page := 0; page < maxPages; page++ {
 		url := fmt.Sprintf("%s/api/%s?pagesize=%d", mesheryServerUrl, configuration, pageSize)
@@ -855,27 +887,27 @@ func GetName(mesheryServerUrl, configuration string) (map[string][]string, error
 
 		req, err := NewRequest("GET", url, nil)
 		if err != nil {
-			return nameIdMap, err
+			return nil, err
 		}
 
 		res, err := MakeRequest(req)
 		if err != nil {
-			return nameIdMap, err
+			return nil, err
 		}
 
 		body, err := io.ReadAll(res.Body)
 		_ = res.Body.Close()
 		if err != nil {
-			return nameIdMap, ErrReadResponseBody(err)
+			return nil, ErrReadResponseBody(err)
 		}
 
 		var dat map[string]interface{}
 		if err = encoding.Unmarshal(body, &dat); err != nil {
-			return nameIdMap, ErrUnmarshal(errors.Wrap(err, "failed to unmarshal response body"))
+			return nil, ErrUnmarshal(errors.Wrap(err, "failed to unmarshal response body"))
 		}
 		if dat == nil || dat[configType] == nil {
 			if page == 0 {
-				return nameIdMap, ErrNotFound(errors.New("no results found"))
+				return nil, ErrNotFound(errors.New("no results found"))
 			}
 			exhausted = true
 			break
@@ -883,7 +915,7 @@ func GetName(mesheryServerUrl, configuration string) (map[string][]string, error
 
 		configs, ok := dat[configType].([]interface{})
 		if !ok {
-			return nameIdMap, ErrInvalidAPIResponse(errors.New("expected an array of results"))
+			return nil, ErrInvalidAPIResponse(errors.New("expected an array of results"))
 		}
 
 		added := 0
@@ -897,7 +929,13 @@ func GetName(mesheryServerUrl, configuration string) (map[string][]string, error
 				continue
 			}
 			id, ok := m["id"].(string)
-			if !ok || id == "" || seen[id] {
+			if !ok || id == "" {
+				continue
+			}
+			if seen[id] {
+				// Offset paging cannot repeat an ID unless the list shifted
+				// between requests, so the pages are not one consistent view.
+				stable = false
 				continue
 			}
 			seen[id] = true
@@ -906,6 +944,13 @@ func GetName(mesheryServerUrl, configuration string) (map[string][]string, error
 		}
 
 		if count, ok := ParseTotalCount(dat); ok {
+			if !hasFirstTotal {
+				firstTotal, hasFirstTotal = count, true
+			} else if count != firstTotal {
+				// A changed total means items were added or removed while the
+				// pages were being read.
+				stable = false
+			}
 			totalCount, hasTotalCount = count, true
 		}
 		if hasTotalCount {
@@ -923,6 +968,9 @@ func GetName(mesheryServerUrl, configuration string) (map[string][]string, error
 		}
 	}
 
+	if !stable {
+		return nil, ErrIDLookupUnstable(int64(len(seen)))
+	}
 	// A truncated list cannot prove that a name is unique, so refuse to
 	// resolve from it rather than accepting a match that might have a
 	// same-named sibling on a later page.
@@ -933,6 +981,39 @@ func GetName(mesheryServerUrl, configuration string) (map[string][]string, error
 		return nil, ErrIDLookupPageLimit(int64(len(seen)))
 	}
 	return nameIdMap, nil
+}
+
+// sameNameIDs reports whether two name-to-IDs maps describe the same set of
+// IDs under each name, ignoring page order.
+func sameNameIDs(a, b map[string][]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for name, ids := range a {
+		other, ok := b[name]
+		if !ok || len(ids) != len(other) {
+			return false
+		}
+		set := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			set[id] = true
+		}
+		for _, id := range other {
+			if !set[id] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// countNameIDs returns the number of IDs across every name.
+func countNameIDs(m map[string][]string) int {
+	n := 0
+	for _, ids := range m {
+		n += len(ids)
+	}
+	return n
 }
 
 // DeleteConfiguration deletes configuration from meshery server endpoint /api/{configurations}/{id}
@@ -1000,7 +1081,7 @@ func ValidName(mesheryServerUrl, args string, configuration string) (string, str
 	if ids := nameIdMap[args]; len(ids) == 1 {
 		return args, ids[0], true, nil
 	} else if len(ids) > 1 {
-		return "", "", false, ErrAmbiguousName(args, ids)
+		return "", "", false, ErrDuplicateName(args, ids)
 	}
 
 	// A map iteration has no stable order, so collecting every prefix match
