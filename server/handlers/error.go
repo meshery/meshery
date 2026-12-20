@@ -251,6 +251,7 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
+	ErrInvalidPagingParamCode     = "meshery-server-1532"
 )
 
 var (
@@ -1366,6 +1367,24 @@ func ErrRequestTooLarge(maxSize int) error {
 		[]string{msg},
 		[]string{"Request payload exceeds maximum allowed size"},
 		[]string{"Reduce request payload size to within acceptable limits"},
+	)
+}
+
+// ErrInvalidPagingParam is returned when the page, pageSize, pagesize or
+// page_size query parameter is present but is not an integer. The parameter
+// name and the rejected value are reported so the caller can tell which query
+// parameter was malformed.
+func ErrInvalidPagingParam(param, value string) error {
+	if len(value) > 32 {
+		value = value[:32] + "..."
+	}
+	return errors.New(
+		ErrInvalidPagingParamCode,
+		errors.Alert,
+		[]string{"Invalid paging query parameter"},
+		[]string{fmt.Sprintf("query parameter %q must be an integer, got %q", param, value)},
+		[]string{"The value is not a base-10 integer"},
+		[]string{"Omit the parameter to use its default, or pass a non-negative whole number"},
 	)
 }
 

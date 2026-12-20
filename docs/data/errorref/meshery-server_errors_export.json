@@ -4660,6 +4660,15 @@
         "short_description": "Meshery Server could not index workspace design mappings",
         "probable_cause": "The database is read-only, locked by another process or not reachable",
         "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1532": {
+        "name": "ErrInvalidPagingParamCode",
+        "code": "1532",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid paging query parameter",
+        "probable_cause": "The value is not a base-10 integer",
+        "suggested_remediation": "Omit the parameter to use its default, or pass a non-negative whole number"
       }
     }
   }
