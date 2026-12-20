@@ -80,13 +80,20 @@ export const useGetUserAbilities = (org, skip) => {
 export const useGetCurrentAbilities = (org) => {
   const shouldSkip = !org || !org.id;
   const res = useGetUserAbilities(org, shouldSkip);
+  const appliedOrgIdRef = useRef(null);
 
-  useEffect(() => {
-    if (shouldSkip || res.isLoading || res.isFetching || res.isError || !res.hasLoadedKeys) {
-      return;
-    }
+  if (!shouldSkip && !res.isLoading && !res.isFetching && !res.isError && res.hasLoadedKeys) {
     ability.update(res.abilities);
-  }, [shouldSkip, res.isLoading, res.isFetching, res.isError, res.hasLoadedKeys, res.abilities]);
+    appliedOrgIdRef.current = org.id;
+  } else if (
+    appliedOrgIdRef.current !== null &&
+    (shouldSkip || org.id !== appliedOrgIdRef.current)
+  ) {
+    // Clear the previous org's permissions when switching orgs or losing the org context,
+    // while keeping them intact during refetches/transient errors for the same org.
+    ability.update([]);
+    appliedOrgIdRef.current = null;
+  }
 
   return res;
 };
