@@ -275,6 +275,14 @@ helm uninstall dapr --namespace dapr-system
 
 Only remove Dapr if you installed it for this tutorial and no other Playground user depends on it.
 
+If you used `dapr init -k --dev` to install the control plane plus Redis and Zipkin, remove those dev resources with Dapr's own uninstall command instead of the Helm commands above:
+
+```bash
+dapr uninstall -k --dev
+```
+
+`--dev` removes the `dapr-dev-redis` and `dapr-dev-zipkin` deployments along with the Dapr control plane. Add `--all` only if you also want to remove the Dapr CRDs and no other Dapr installation on the cluster needs them.
+
 </details>
 
 ## Optional: build the design yourself in Kanvas
