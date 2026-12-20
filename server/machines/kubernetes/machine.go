@@ -133,12 +133,15 @@ type MachineCtx struct {
 	// lifecycleEpoch increments when a new lifecycle context begins after
 	// disconnect/init so a queued detachFromClusterAsyncForEpoch skips teardown
 	// if a newer connected epoch has already started.
-	lifecycleEpoch      uint64
-	sessionEpoch        uint64
-	lifecycleCtx        context.Context
-	lifecycleCancel     context.CancelFunc
-	detachFromClusterFn func(context.Context, models.K8sContext)
-	detachWG            sync.WaitGroup
+	lifecycleEpoch        uint64
+	sessionEpoch          uint64
+	lifecycleCtx          context.Context
+	lifecycleCancel       context.CancelFunc
+	configReconcileMu     sync.Mutex
+	configReconcileGen    uint64
+	configReconcileCancel context.CancelFunc
+	detachFromClusterFn   func(context.Context, models.K8sContext)
+	detachWG              sync.WaitGroup
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
@@ -278,6 +281,25 @@ func (m *MachineCtx) SetDisconnected(disconnected bool) {
 	m.setupLock.Lock()
 	m.setDisconnectedLocked(disconnected)
 	m.setupLock.Unlock()
+	if disconnected {
+		m.CancelControllersConfigReconcile()
+	}
+}
+
+// CancelControllersConfigReconcile cancels any active background controllers
+// configuration convergence loop for this connection.
+func (m *MachineCtx) CancelControllersConfigReconcile() {
+	if m == nil {
+		return
+	}
+	m.configReconcileMu.Lock()
+	m.configReconcileGen++
+	cancel := m.configReconcileCancel
+	m.configReconcileCancel = nil
+	m.configReconcileMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // WithConnectedK8sContext runs fn with a consistent Kubernetes context snapshot

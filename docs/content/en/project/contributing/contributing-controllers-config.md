@@ -380,6 +380,14 @@ value is otherwise carried forward unchanged, so an apply that changes nothing
 in the pod template does not roll pods gratuitously. A watch-list change is the
 only thing that forces a restart when the template is otherwise identical.
 
+An owed restart survives an interrupted apply. The Deployment's own metadata
+carries `meshery.io/meshsync-watch-list-hash`, a digest of the MeshSync CR
+watch-list the current pods were rolled for. Whenever that annotation differs
+from the CR - including when it is absent and the CR has a watch-list - the next
+apply refreshes `meshery.io/restarted-at` and re-stamps the hash, so a
+watch-list change whose apply ended before the Deployment overlay landed still
+rolls MeshSync on a later apply.
+
 Version, replicas and watch-list are operator-mode only: they live on the
 MeshSync custom resource, which embedded-mode clusters never install.
 
@@ -496,7 +504,7 @@ always describes the *complete* set of fields Meshery Server owns, so:
   operator's or chart's own value.
 
 The operator applies the same objects under its own field manager and never sets
-these env names, args, or the restart annotation, so ownership stays disjoint.
+these env names, args, or the restart and watch-list-hash annotations, so ownership stays disjoint.
 
 Absent custom resources or Deployment (operator not deployed yet, embedded-mode
 cluster) are **skipped and reported** in `ControllersConfigApplyResult.Skipped`,
@@ -571,7 +579,7 @@ re-apply out to every tracked Kubernetes connection.
 
 Cluster application follows persistence. An ordinary controllers-config
 apply failure is reported as an event while the saved override remains in place
-for the next connect. A deployment-mode reconciliation failure is different:
+for the next connect or save. A deployment-mode reconciliation failure is different:
 the mode is already persisted, and the connection `PUT` returns HTTP 500 and
 emits an error event describing the failed reconciliation (`setMeshsyncMode`
 reconciles asynchronously after returning HTTP 200 and reports failures via
@@ -592,14 +600,44 @@ failed attachment). `reconcileMeshsyncDeploymentMode` callers
 (`setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
 `reconcileInheritedDeploymentMode`) suppress their mode-changed event when
 reconciliation is skipped (or fails) and defer reconciliation to the next
-connect. Operator-mode `ApplyControllersConfigToCluster` runs
+connect. The operator-mode cluster apply runs
 outside that lifecycle lock because it can take up to two minutes. The handler
 checks `IsDisconnected` before starting the apply, but a disconnect can race
 after that check, so an in-flight cluster apply may still complete after
-disconnect. Its success event is published only if a subsequent
+disconnect. Each event it produces is published only if a subsequent
 `WithConnectedK8sContext` guard confirms the connection is still connected. If
-disconnect wins that race, the success event is suppressed and the persisted
+disconnect wins that race, the event is suppressed and the persisted
 configuration is reconciled on the next connect.
+
+### Partial applies and background convergence
+
+The connection `PUT`, the system `PUT` fan-out and the connect-time
+apply go through `MachineCtx.ApplyAndConvergeControllersConfig`
+(`server/machines/kubernetes/controllers_reconcile.go`), governed by
+`DefaultControllersConfigReconcilePolicy`. The apply has three independent
+targets - the MeshSync CR, the Broker CR and the MeshSync Deployment overlay -
+and each pass reports a per-target status in `ControllersConfigApplyResult`.
+
+- **Initial pass.** A synchronous apply with in-pass retries for retryable
+  target failures. Targets that succeed are not re-applied.
+- **Background convergence.** If the initial pass leaves targets failed and
+  every failure is retryable, a background loop bound to the connection's
+  lifecycle context retries only the remaining targets with capped exponential
+  backoff (`models.ControllersConfigBackoff`) for a bounded number of attempts.
+- **Non-retryable failures** (for example RBAC forbidden or an invalid object)
+  and timeouts stop at once; no background loop is scheduled.
+- **One loop per connection.** A newer apply cancels any earlier loop for the
+  same connection, as do a disconnect and a switch to embedded mode. A
+  superseded initial pass emits no event.
+
+Events (`BuildControllersConfigEventCallbacks`): an initial success emits an
+informational *applied* event (save path only; the connect-time apply does not
+announce success). A failed initial pass emits an error event that names the
+failed and already-applied targets and either states that background
+reconciliation is retrying or gives the recovery for the cause - cluster
+unreachable, timeout, or non-retryable error. The loop then emits an
+informational *converged* event, or an error event naming the remaining
+targets and recommending a re-save or reconnect.
 
 ## Known gaps
 
@@ -710,7 +748,16 @@ Unit coverage that exists today:
 - `server/models/controllers_config_apply_test.go` - cluster propagation with
   fake clients: per-setting custom-resource and Deployment patch contents,
   withdrawal when a field is cleared at every layer,
-  restart-only-on-watch-list-change, and the `Skipped[]` reporting.
+  restart-only-on-watch-list-change, the `Skipped[]` reporting, partial-failure
+  retries that skip already-applied targets, immediate stop on non-retryable
+  errors, and an owed MeshSync restart carried out by a later apply.
+- `server/machines/kubernetes/controllers_reconcile_test.go` - background
+  convergence, cancellation by disconnect and by a superseding apply, retry
+  exhaustion, and that a superseded pass, a timeout or an unreached cluster is
+  not reported as an RBAC or invalid-configuration failure.
+- `server/handlers/controllers_config_reconcile_test.go` - the connection `PUT`
+  converging a partial failure in the background, and stopping without
+  background retries on a non-retryable failure.
 - `server/handlers/controllers_config_handlers_test.go` - the four endpoints:
   validation rejection, the layered response shape, clearing an override, and
   that an unreadable override is skipped rather than reconciled; plus tracked
