@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -269,7 +270,7 @@ current-context: test
 			t.Setenv("KUBECONFIG", kubeconfig)
 			t.Setenv("KUBERNETES_SERVICE_HOST", "")
 
-			err := (&HealthChecker{Options: &HealthCheckOptions{}}).runOperatorHealthChecks()
+			err := (&HealthChecker{Options: &HealthCheckOptions{}}).runOperatorHealthChecks(context.Background())
 			if tc.wantError == "" {
 				require.NoError(t, err)
 			} else {

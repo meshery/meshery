@@ -153,7 +153,7 @@ mesheryctl system doctor --output-format json`,
 			runCheck(hc.runDockerHealthChecks)
 		}
 		if hc.Options.RunKubernetesChecks {
-			runCheck(hc.runKubernetesHealthChecks)
+			runCheck(func() error { return hc.runKubernetesHealthChecks(cmd.Context()) })
 		}
 		if hc.Options.RunVersionChecks {
 			runCheck(hc.runMesheryVersionHealthChecks)
@@ -162,7 +162,7 @@ mesheryctl system doctor --output-format json`,
 			runCheck(hc.runComponentsHealthChecks)
 		}
 		if hc.Options.RunOperatorChecks {
-			runCheck(hc.runOperatorHealthChecks)
+			runCheck(func() error { return hc.runOperatorHealthChecks(cmd.Context()) })
 		}
 
 		if structured {

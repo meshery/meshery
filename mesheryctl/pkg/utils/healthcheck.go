@@ -271,7 +271,7 @@ func AreMesheryComponentsRunning(currPlatform string) (bool, error) {
 }
 
 // AreAllPodsRunning checks if all the deployment pods under kubernetes are running
-func AreAllPodsRunning() (bool, error) {
+func AreAllPodsRunning(ctx context.Context) (bool, error) {
 	// create an kubernetes client
 	client, err := meshkitkube.New([]byte(""))
 	if err != nil {
@@ -279,7 +279,7 @@ func AreAllPodsRunning() (bool, error) {
 	}
 
 	// List the pods in the MesheryNamespace
-	podList, err := GetPodList(client, MesheryNamespace)
+	podList, err := GetPodList(ctx, client, MesheryNamespace)
 	if err != nil {
 		return false, err
 	}
@@ -310,9 +310,9 @@ func CheckMesheryNsDelete() (bool, error) {
 
 // return a condition function that indicates whether the given pod is
 // currently running
-func isPodRunning(c *meshkitkube.Client, podName, namespace string) wait.ConditionFunc {
+func isPodRunning(ctx context.Context, c *meshkitkube.Client, podName, namespace string) wait.ConditionFunc {
 	return func() (bool, error) {
-		pod, err := c.KubeClient.CoreV1().Pods(namespace).Get(context.TODO(), podName, metav1.GetOptions{})
+		pod, err := c.KubeClient.CoreV1().Pods(namespace).Get(ctx, podName, metav1.GetOptions{})
 		if err != nil {
 			return false, err
 		}
@@ -329,18 +329,25 @@ func isPodRunning(c *meshkitkube.Client, podName, namespace string) wait.Conditi
 
 // Poll up to timeout seconds for pod to enter running state.
 // Returns an error if the pod never enters the running state.
-func pollForPodRunning(c *meshkitkube.Client, namespace, podName string, timeout time.Duration) error {
+func pollForPodRunning(ctx context.Context, c *meshkitkube.Client, namespace, podName string, timeout time.Duration) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// return wait.PollImmediate(time.Second, timeout, isPodRunning(c, podName, namespace))
-	return wait.PollUntilContextTimeout(context.Background(), time.Second, timeout, true, func(ctx context.Context) (done bool, err error) {
-		conditionFunc := isPodRunning(c, podName, namespace)
+	err := wait.PollUntilContextTimeout(ctx, time.Second, timeout, true, func(pollCtx context.Context) (done bool, err error) {
+		conditionFunc := isPodRunning(pollCtx, c, podName, namespace)
 		return conditionFunc()
 	})
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	return err
 }
 
 // WaitForPodRunning waits up to timeout seconds for the pod matching desiredPod in namespace to enter running state.
 // It returns an error if namespace has no pods, if desiredPod is not found among them, or if it does not reach running state in time.
-func WaitForPodRunning(c *meshkitkube.Client, desiredPod, namespace string, timeout int) error {
-	podList, err := GetPodList(c, namespace)
+func WaitForPodRunning(ctx context.Context, c *meshkitkube.Client, desiredPod, namespace string, timeout int) error {
+	podList, err := GetPodList(ctx, c, namespace)
 	if err != nil {
 		return err
 	}
@@ -359,7 +366,7 @@ func WaitForPodRunning(c *meshkitkube.Client, desiredPod, namespace string, time
 		return ErrMissingMesheryPod(desiredPod)
 	}
 
-	return pollForPodRunning(c, namespace, desiredPodName, time.Duration(timeout)*time.Second)
+	return pollForPodRunning(ctx, c, namespace, desiredPodName, time.Duration(timeout)*time.Second)
 }
 
 // Returns condition function to indicate that the `namespace` does not exist anymore.

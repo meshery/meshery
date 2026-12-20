@@ -15,6 +15,7 @@
 package system
 
 import (
+	"context"
 	"fmt"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -75,7 +76,7 @@ mesheryctl system restart --skip-update
 			return ErrHealthCheckFailed(err)
 		}
 		// execute healthchecks
-		err = hc.RunPreflightHealthChecks()
+		err = hc.RunPreflightHealthChecks(cmd.Context())
 		if err != nil {
 			cmd.SilenceUsage = true
 		}
@@ -85,11 +86,14 @@ mesheryctl system restart --skip-update
 	RunE: func(cmd *cobra.Command, args []string) error {
 		skipUpdateFlag = systemRestartFlags.SkipUpdate
 		providerFlag = systemRestartFlags.Provider
-		return restart()
+		return restart(cmd.Context())
 	},
 }
 
-func restart() error {
+func restart(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// Get viper instance used for context
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
@@ -116,7 +120,7 @@ func restart() error {
 		return ErrRestartMeshery(err)
 	}
 	if !running { // Meshery is not running
-		if err := start(); err != nil {
+		if err := start(ctx); err != nil {
 			return ErrRestartMeshery(err)
 		}
 	} else {
@@ -142,7 +146,7 @@ func restart() error {
 
 		utils.Log.Info("Restarting Meshery...")
 
-		if err := stop(); err != nil {
+		if err := stopContext(ctx); err != nil {
 			utils.SilentFlag = silentFlagSet
 			return ErrRestartMeshery(err)
 		}
@@ -150,7 +154,7 @@ func restart() error {
 		// reset the silent flag to avoid overriding the flag for start command
 		utils.SilentFlag = silentFlagSet
 
-		if err := start(); err != nil {
+		if err := start(ctx); err != nil {
 			return ErrRestartMeshery(err)
 		}
 	}
