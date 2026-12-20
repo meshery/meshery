@@ -65,6 +65,10 @@ mesheryctl model generate -f [path-to-csv-directory] -m [model-name]
 			return utils.ErrInvalidArgument(fmt.Errorf(errGenerateMissingArgsMsg, errGenerateUsageMsg))
 		}
 
+		if modelGenerateFlags.File != "" && len(args) > 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("conflicting arguments: cannot specify both --file and positional path\n\n%s", errGenerateUsageMsg))
+		}
+
 		if len(args) > 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments\n\n%s", errGenerateUsageMsg))
 		}
