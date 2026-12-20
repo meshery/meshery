@@ -493,9 +493,41 @@ func (h *Handler) DesignFileImportHandler(
 		return
 	}
 
+	if savedDesignID, ok := extractSavedDesignID(savedDesignByt, &designRecord); ok {
+		eventBuilder.ActedUpon(savedDesignID)
+	}
+
 	_, _ = rw.Write(savedDesignByt)
 
 	event := eventBuilder.WithSeverity(events.Success).WithDescription(fmt.Sprintf("Imported design '%s' of type '%s'", design.Name, sourceFileType)).Build()
 	h.persistAndPublish(provider, token, userID, event)
 
+}
+
+func extractSavedDesignID(savedDesignByt []byte, fallback *models.MesheryPattern) (uuid.UUID, bool) {
+	type idOnly struct {
+		ID *uuid.UUID `json:"id"`
+	}
+
+	var patternsSlice []idOnly
+	if err := json.Unmarshal(savedDesignByt, &patternsSlice); err == nil {
+		for _, p := range patternsSlice {
+			if p.ID != nil && *p.ID != uuid.Nil {
+				return *p.ID, true
+			}
+		}
+	}
+
+	var singlePattern idOnly
+	if err := json.Unmarshal(savedDesignByt, &singlePattern); err == nil {
+		if singlePattern.ID != nil && *singlePattern.ID != uuid.Nil {
+			return *singlePattern.ID, true
+		}
+	}
+
+	if fallback != nil && fallback.ID != nil && *fallback.ID != uuid.Nil {
+		return *fallback.ID, true
+	}
+
+	return uuid.Nil, false
 }
