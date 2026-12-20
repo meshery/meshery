@@ -99,6 +99,21 @@ Collectively, Meshery repositories will generally have CI workflow for commits a
 - Helm charts lint (helm)
 - Helm charts release, tag and push(stefanprodan/helm-gh-pages@master)
 
+### Supply-chain guard
+
+`.github/workflows/supply-chain-guard.yml` runs on every pull request into `master` and fails when the change carries the file patterns of repo-hijacking malware such as PolinRider / EtherHiding ([meshery/meshery#24312](https://github.com/meshery/meshery/issues/24312)). That malware infects a contributor's machine and then pushes a loader into every repository it can reach with the contributor's own credentials. The guard fails a pull request that:
+
+- adds or changes a `.vscode` entry or any file under a `.vscode/` directory, including a `.vscode` symlink (editor tasks can run code when a folder is opened, and `.vscode/` is gitignored here);
+- adds a root `init` file, any `conftest.py`, `utils/session.py`, or `temp_auto_push.bat`;
+- adds a `.ttf`, `.otf`, `.woff`, `.woff2` or `.eot` file that does not start with that font's signature, an `.lkf` file, or any file in a `fonts/` or `webfonts/` directory that is neither a font, a stylesheet, an SVG, nor a license or readme with no extension or a `.txt` or `.md` one;
+- adds a line with 60 or more leading tabs or spaces followed by any non-blank content, outside YAML, JSON, SVG, XML, HTML, Markdown, CSV, golden and binary asset files (the diff is read as text, so `.gitattributes` cannot hide lines);
+- adds or changes an npm lifecycle hook (`preinstall`, `install`, `postinstall`, `prepublish`, `preprepare`, `prepare`, `postprepare`, `prepublishOnly`, `prepack`, `postpack`, `dependencies`) in any `package.json`;
+- adds, changes or deletes one of the guard's own files: `.github/scripts/supply_chain_guard.py`, `.github/scripts/supply_chain_guard_test.py` or `.github/workflows/supply-chain-guard.yml`.
+
+Path checks ignore case, because on case-insensitive filesystems (the default on macOS and Windows) `.VSCODE/tasks.json` or `Conftest.py` land in the same place as their lowercase forms.
+
+The guard script, `.github/scripts/supply_chain_guard.py`, and its tests run from the base branch, so a pull request cannot weaken the script that checks it. The one exception is a run whose base branch has no guard yet, such as the pull request that first adds it: that run uses the pull request's copy of the script and tests. Apart from that, the guard reads git objects only and never runs or installs anything from the pull request. A pull request can still change `.github/workflows/supply-chain-guard.yml` itself, so reviewers must treat changes to that workflow as security-sensitive. On `merge_group` events the guard scans the combined tree the merge queue built against the queue's base, so pull requests that each pass alone cannot combine into a tree that would fail. A pull request that changes an install hook or the guard itself on purpose fails the check; a maintainer reviews the change and merges it over the failure. The only run that does not flag changes to the guard's own files is the bootstrap run, where the base branch has no guard yet. Do not check out or open a pull request that fails this check in an editor: review it in the GitHub web view.
+
 ### No-mistakes merge gate
 
 `.github/workflows/no-mistakes-required.yml` runs on every pull request into `master`. The job name, which is the status check context, is `PR must be raised via no-mistakes`.
