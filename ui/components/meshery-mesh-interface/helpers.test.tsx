@@ -555,6 +555,103 @@ describe('sanitizeNumericArrayItems', () => {
     });
   });
 
+  it('preserves unchanged nested numeric arrays after a sibling object-array item is removed', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        spec: {
+          type: 'object',
+          properties: {
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  ports: { type: 'array', items: { type: 'integer' } },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      spec: {
+        items: [
+          { name: 'first', ports: [null, 80] },
+          { name: 'second', ports: [null, 90] },
+        ],
+      },
+    };
+    const value = { spec: { items: [{ name: 'second', ports: [null, 90] }] } };
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toBe(value);
+  });
+
+  it('preserves unchanged nested numeric arrays when a surviving item is edited and a sibling removed', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'first', ports: [null, 80] },
+        { name: 'second', ports: [null, 90] },
+      ],
+    };
+    const value = { items: [{ name: 'renamed', ports: [null, 90] }] };
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toBe(value);
+  });
+
+  it('still sanitizes a changed nested numeric array after a sibling object-array item is removed', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        spec: {
+          type: 'object',
+          properties: {
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  ports: { type: 'array', items: { type: 'integer' } },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      spec: {
+        items: [
+          { name: 'first', ports: [null, 80] },
+          { name: 'second', ports: [null, 90] },
+        ],
+      },
+    };
+    const value = { spec: { items: [{ name: 'second', ports: [null, 95] }] } };
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      spec: { items: [{ name: 'second', ports: [95] }] },
+    });
+  });
+
   it('selects the matching oneOf branch for the current object', () => {
     const schema = {
       type: 'object',
