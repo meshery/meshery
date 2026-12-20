@@ -32,7 +32,7 @@ spec:
   {{- range .Values.ingress.tls }}
     - hosts:
       {{- range .hosts }}
-        - {{ tpl . $ | quote }}
+        - {{ tpl (toString .) $ | quote }}
       {{- end }}
       secretName: {{ .secretName }}
   {{- end }}
