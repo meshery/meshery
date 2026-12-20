@@ -203,8 +203,7 @@ export function buildCompatibilityAnalysis({
   });
 
   // A deployable resource takes precedence when an annotation shares its key.
-  const isAnnotationOnly = (key: string) =>
-    annotationNames.has(key) && !deployableNames.has(key);
+  const isAnnotationOnly = (key: string) => annotationNames.has(key) && !deployableNames.has(key);
 
   // 1. Resolve cluster list
   const clusterMap: Record<string, ClusterInfo> = {};
@@ -345,7 +344,11 @@ export function buildCompatibilityAnalysis({
             : undefined;
 
           const dependencyImpact = !isSuccess
-            ? generateDependencyImpact(resourceKey, resourcesMap[resourceKey].kind, allResourceNames)
+            ? generateDependencyImpact(
+                resourceKey,
+                resourcesMap[resourceKey].kind,
+                allResourceNames,
+              )
             : undefined;
 
           resourcesMap[resourceKey].clusterResults[clusterId] = {
