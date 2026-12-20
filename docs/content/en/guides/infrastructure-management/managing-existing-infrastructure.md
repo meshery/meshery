@@ -132,8 +132,9 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 - **A shell requires a running container.** Terminal availability follows
   per-container runtime state, even when the pod phase is not `Running`. A
   matching `kubectl.kubernetes.io/default-container` annotation takes
-  precedence, including when it names an eligible init or ephemeral container;
-  without a matching annotation, the terminal defaults to a running regular
+  precedence when it names an eligible container. When containers are running,
+  the annotated container must also be running; this includes running init or
+  ephemeral containers. Otherwise the terminal defaults to a running regular
   container when possible. If no container is running, Meshery keeps logs
   available and reports the pod phase and selected container state. Selecting a
   named container that is waiting, terminated, or not yet reported is rejected
