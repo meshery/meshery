@@ -157,7 +157,7 @@ func stopContext(ctx context.Context) error {
 	case platformDocker:
 		// if the platform is docker, then stop all the running containers
 		if _, err := os.Stat(utils.MesheryFolder); os.IsNotExist(err) {
-			if err := os.Mkdir(utils.MesheryFolder, 0777); err != nil {
+			if err := os.Mkdir(utils.MesheryFolder, 0700); err != nil {
 				return ErrCreateDir(err, utils.MesheryFolder)
 			}
 		}

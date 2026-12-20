@@ -177,7 +177,7 @@ func start() error {
 
 func ensureMesheryFolder() error {
 	if _, err := os.Stat(utils.MesheryFolder); os.IsNotExist(err) {
-		if err := os.Mkdir(utils.MesheryFolder, 0777); err != nil {
+		if err := os.Mkdir(utils.MesheryFolder, 0700); err != nil {
 			return ErrCreateDir(err, utils.MesheryFolder)
 		}
 	}
