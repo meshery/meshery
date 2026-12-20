@@ -421,7 +421,14 @@ func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err 
 		perm = info.Mode().Perm()
 	}
 
-	tmpPath, err := createModelArchiveTempFile(archivePath)
+	// a new archive gets the mode os.Create gives it; the replacement for an existing archive is
+	// created no more readable than 0600, since a file opened while wider stays readable through
+	// that descriptor after a later chmod, and gets the existing mode just before the rename
+	createMode := os.FileMode(0o666)
+	if existing {
+		createMode = 0o600
+	}
+	tmpPath, err := createModelArchiveTempFile(archivePath, createMode)
 	if err != nil {
 		return err
 	}
@@ -431,12 +438,6 @@ func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err 
 		}
 	}()
 
-	if existing {
-		// keep the contents no more readable than the archive being replaced while writing
-		if err = os.Chmod(tmpPath, 0o600); err != nil {
-			return err
-		}
-	}
 	if err = saveOCIArtifact(img, tmpPath, repositoryName); err != nil {
 		return err
 	}
@@ -499,10 +500,10 @@ func resolveArchivePath(archivePath string) (string, error) {
 }
 
 // createModelArchiveTempFile creates an empty hidden file next to archivePath, named
-// .<name>-<random><ext>, and returns its path. It is created with mode 0666 before the umask,
-// as os.Create creates the archive, so the archive keeps the permissions it gets without the
-// temporary file; os.CreateTemp would create it with 0600.
-func createModelArchiveTempFile(archivePath string) (string, error) {
+// .<name>-<random><ext>, with mode before the umask, and returns its path. Unlike
+// os.CreateTemp, which always uses 0600, the caller chooses the mode: 0666 gives a new archive
+// the mode os.Create gives it.
+func createModelArchiveTempFile(archivePath string, mode os.FileMode) (string, error) {
 	dir, base := filepath.Split(archivePath)
 	ext := filepath.Ext(base)
 	prefix := "." + strings.TrimSuffix(base, ext) + "-"
@@ -510,7 +511,7 @@ func createModelArchiveTempFile(archivePath string) (string, error) {
 	// os.CreateTemp also gives up after 10000 name collisions
 	for range 10000 {
 		path := filepath.Join(dir, prefix+strconv.FormatUint(uint64(rand.Uint32()), 10)+ext)
-		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
 		if os.IsExist(err) {
 			continue
 		}
