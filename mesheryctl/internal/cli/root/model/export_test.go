@@ -27,26 +27,39 @@ func TestExportModel(t *testing.T) {
 	currDir := filepath.Dir(filename)
 
 	const modelName = "model-test-0"
-	const exportUsage = "Usage: mesheryctl model export [model-name]\nRun 'mesheryctl model export --help' to see detailed help message"
+	const modelID = "9f8c8e0a-6b1f-4e2c-9a0d-3d0f3a0f6b21"
+	const exportUsage = "Usage: mesheryctl model export [model-name | --model-id <model-id>]\nRun 'mesheryctl model export --help' to see detailed help message"
 
 	tests := []utils.MesheryCommandTest{
 		{
 			Name:          "given no argument when model export then throw error",
 			Args:          []string{"export"},
 			ExpectError:   true,
-			ExpectedError: utils.ErrInvalidArgument(errors.New("Please provide a model name. " + exportUsage)),
+			ExpectedError: utils.ErrInvalidArgument(errors.New("Please provide a model name or --model-id. " + exportUsage)),
 		},
 		{
 			Name:          "given whitespace argument when model export then throw error",
 			Args:          []string{"export", "   "},
 			ExpectError:   true,
-			ExpectedError: utils.ErrInvalidArgument(errors.New("Please provide a model name. " + exportUsage)),
+			ExpectedError: utils.ErrInvalidArgument(errors.New("Please provide a model name or --model-id. " + exportUsage)),
 		},
 		{
 			Name:          "given too many arguments when model export then throw error",
 			Args:          []string{"export", modelName, "extra-arg"},
 			ExpectError:   true,
 			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", exportUsage)),
+		},
+		{
+			Name:          "given both a model name and a model id when model export then throw error",
+			Args:          []string{"export", modelName, "--model-id", modelID},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(errors.New("model name and --model-id are mutually exclusive, provide only one. " + exportUsage)),
+		},
+		{
+			Name:          "given an invalid model id when model export then throw error",
+			Args:          []string{"export", "--model-id", "not-a-uuid"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrFlagsInvalid(errors.New("Invalid value for --model-id 'not-a-uuid': must be a valid UUID")),
 		},
 		{
 			Name:          "given an invalid output format when model export then throw error",
@@ -91,6 +104,10 @@ func TestExportModelHelpShowsModelName(t *testing.T) {
 	output := buf.String()
 	assert.Contains(t, output, "Usage:\n  model export [model-name] [flags]\n")
 	assert.NotContains(t, output, "model export [flags]")
+	// The model can also be selected by ID; the flag is the alternative to
+	// the positional name.
+	assert.Contains(t, output, "--model-id string")
+	assert.Contains(t, output, "mutually exclusive with [model-name]")
 }
 
 func TestExportModelToFile(t *testing.T) {
@@ -141,6 +158,42 @@ func TestExportModelToFile(t *testing.T) {
 			assert.Contains(t, buf.String(), "Exported model to")
 		})
 	}
+}
+
+// TestExportModelByID checks that --model-id is sent as id= and that the
+// archive is named after the ID when no model name is given.
+func TestExportModelByID(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	oldToken := utils.TokenFlag
+	defer func() { utils.TokenFlag = oldToken }()
+	utils.TokenFlag = utils.GetToken(t)
+	mesheryctlflags.InitValidators(ModelCmd)
+	defer utils.ResetCommandFlags(ModelCmd, t)
+
+	const modelID = "9f8c8e0a-6b1f-4e2c-9a0d-3d0f3a0f6b21"
+	outputDir := t.TempDir()
+
+	queryParams := url.Values{}
+	queryParams.Set("id", modelID)
+	queryParams.Set("outputFormat", "yaml")
+	queryParams.Set("fileType", "oci")
+	queryParams.Set("components", "true")
+	queryParams.Set("relationships", "true")
+
+	exportURL := fmt.Sprintf("%s/api/registry/export?%s", testContext.BaseURL, queryParams.Encode())
+	exportedContent := []byte("exported-model-by-id")
+	httpmock.RegisterResponder("GET", exportURL, httpmock.NewBytesResponder(200, exportedContent))
+
+	buf := utils.SetupMeshkitLoggerTesting(t, false)
+	ModelCmd.SetArgs([]string{"export", "--model-id", modelID, "--output-location", outputDir})
+	ModelCmd.SetOut(buf)
+
+	require.NoError(t, ModelCmd.Execute())
+	got, err := os.ReadFile(filepath.Join(outputDir, modelID+".tar"))
+	require.NoError(t, err)
+	assert.Equal(t, exportedContent, got)
+	assert.Contains(t, buf.String(), "Exported model to")
 }
 
 func TestExportModelKeepsEachVersion(t *testing.T) {

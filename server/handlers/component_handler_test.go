@@ -88,6 +88,14 @@ func TestGetAllMeshmodelComponentsDistinguishesEmptyRegistryFromReadFailure(t *t
 
 func seedTestExportModel(t *testing.T, rm *registry.RegistryManager, modelName string) {
 	t.Helper()
+	seedTestExportModelWithDisplayName(t, rm, modelName, "Test Model")
+}
+
+// seedTestExportModelWithDisplayName seeds a model with an explicit display
+// name and returns its ID, so tests can assert which model a name resolves to
+// and name candidates in ambiguity errors.
+func seedTestExportModelWithDisplayName(t *testing.T, rm *registry.RegistryManager, modelName, displayName string) uuid.UUID {
+	t.Helper()
 	conn := connection.Connection{
 		Name:    "test-registrant",
 		Kind:    modelName,
@@ -97,7 +105,7 @@ func seedTestExportModel(t *testing.T, rm *registry.RegistryManager, modelName s
 	}
 	m := &model.ModelDefinition{
 		Name:          modelName,
-		DisplayName:   "Test Model",
+		DisplayName:   displayName,
 		SchemaVersion: "models.meshery.io/v1beta1",
 		Version:       "v1.0.0",
 		Model:         model.Model{Version: "v1.0.0"},
@@ -105,11 +113,12 @@ func seedTestExportModel(t *testing.T, rm *registry.RegistryManager, modelName s
 		Status:        model.Enabled,
 		Metadata:      &model.ModelDefinition_Metadata{},
 	}
-	id, err := m.GenerateID()
-	require.NoError(t, err)
-	m.ID = id
-	_, _, err = rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), m)
-	require.NoError(t, err, "seedTestExportModel: RegisterEntity failed")
+	_, _, err := rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), m)
+	require.NoError(t, err, "seedTestExportModelWithDisplayName: RegisterEntity failed")
+	// Create assigns the stored row ID to m.ID; it is not the identity ID
+	// GenerateID returns.
+	require.NotEqual(t, uuid.Nil, m.ID, "seedTestExportModelWithDisplayName: model was not stored with an ID")
+	return m.ID
 }
 
 // seedTestExportModelVersion seeds a model with explicit version strings,
@@ -268,6 +277,25 @@ func TestExportModel_NotFound(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
+func TestExportModel_RequiresNameOrID(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+
+	h := &Handler{registryManager: rm, log: log}
+	req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export", nil)
+	rw := httptest.NewRecorder()
+
+	h.ExportModel(rw, req)
+
+	resp := rw.Result()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, rw.Body.String(), "either model id or model name is required")
+}
+
 func TestExportModel_OCI(t *testing.T) {
 	rm, _ := newTestRegistryDB(t)
 	modelName := "oci-model"
@@ -293,6 +321,138 @@ func TestExportModel_OCI(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "application/x-tar", resp.Header.Get("Content-Type"))
 	assert.NotEmpty(t, rw.Body.Bytes())
+}
+
+// exportedModelName reads the model name from the model.json inside a
+// tar.gz export response.
+func exportedModelName(t *testing.T, rw *httptest.ResponseRecorder) string {
+	t.Helper()
+	gzReader, err := gzip.NewReader(bytes.NewReader(rw.Body.Bytes()))
+	require.NoError(t, err)
+	defer func() {
+		require.NoError(t, gzReader.Close())
+	}()
+	tr := tar.NewReader(gzReader)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		if filepath.Base(hdr.Name) != "model.json" {
+			continue
+		}
+		var def model.ModelDefinition
+		require.NoError(t, json.NewDecoder(tr).Decode(&def))
+		return def.Name
+	}
+	t.Fatal("model.json not found in export archive")
+	return ""
+}
+
+// TestExportModel_ExactNameMatchWins verifies that an exact model name wins
+// over partial matches. The registry orders matches by display name, so the
+// aerospike model comes first and used to be the one exported for
+// "kubernetes".
+func TestExportModel_ExactNameMatchWins(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestExportModelWithDisplayName(t, rm, "aerospike-kubernetes-operator", "Aerospike Kubernetes Operator")
+	seedTestExportModelWithDisplayName(t, rm, "kubernetes", "Kubernetes")
+
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?name=kubernetes&fileType=tar", nil)
+	rw := httptest.NewRecorder()
+
+	h.ExportModel(rw, req)
+
+	resp := rw.Result()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "kubernetes", exportedModelName(t, rw))
+	assert.Contains(t, resp.Header.Get("Content-Disposition"), `filename="kubernetes.tar.gz"`)
+}
+
+// TestExportModel_UniquePartialName verifies that a partial name still
+// exports when it matches exactly one model.
+func TestExportModel_UniquePartialName(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestExportModel(t, rm, "unique-partial-model")
+
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?name=unique-part&fileType=tar", nil)
+	rw := httptest.NewRecorder()
+
+	h.ExportModel(rw, req)
+
+	resp := rw.Result()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "unique-partial-model", exportedModelName(t, rw))
+}
+
+// TestExportModel_AmbiguousPartialName verifies that a partial name matching
+// several models is an error that lists every candidate, instead of silently
+// exporting the first one.
+func TestExportModel_AmbiguousPartialName(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	aerospikeID := seedTestExportModelWithDisplayName(t, rm, "aerospike-kubernetes-operator", "Aerospike Kubernetes Operator")
+	kubernetesID := seedTestExportModelWithDisplayName(t, rm, "kubernetes", "Kubernetes")
+
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?name=kube&fileType=tar", nil)
+	rw := httptest.NewRecorder()
+
+	h.ExportModel(rw, req)
+
+	resp := rw.Result()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+
+	var errResp struct {
+		Error string `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &errResp))
+	assert.Contains(t, errResp.Error, fmt.Sprintf("aerospike-kubernetes-operator (id: %s", aerospikeID))
+	assert.Contains(t, errResp.Error, fmt.Sprintf("kubernetes (id: %s", kubernetesID))
+}
+
+// TestExportModel_ByID verifies that a model can be exported by ID even when
+// its name partially matches other models.
+func TestExportModel_ByID(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestExportModelWithDisplayName(t, rm, "kubernetes", "Kubernetes")
+	wantedID := seedTestExportModelWithDisplayName(t, rm, "by-id-model", "By ID Model")
+
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/meshmodels/models/export?id=%s&fileType=tar", wantedID), nil)
+	rw := httptest.NewRecorder()
+
+	h.ExportModel(rw, req)
+
+	resp := rw.Result()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "by-id-model", exportedModelName(t, rw))
 }
 
 func TestOCIRepositoryName(t *testing.T) {
