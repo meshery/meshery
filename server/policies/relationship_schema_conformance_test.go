@@ -499,7 +499,7 @@ func TestAzureBatchStorageReferenceTargetsKubernetesName(t *testing.T) {
 	}
 	wantMutator := [][]string{
 		{"configuration", "group"},
-		{"configuration", "kind"},
+		{"component", "kind"},
 		{"configuration", "metadata", "name"},
 	}
 	wantVersions := []string{
@@ -511,12 +511,9 @@ func TestAzureBatchStorageReferenceTargetsKubernetesName(t *testing.T) {
 		return item.Kind != nil && *item.Kind == kind && item.Model != nil && item.Model.Name == model
 	}
 
-	versionDirs, err := modelVersionDirs(root, "azure-batch")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(versionDirs) == 0 {
-		t.Fatal("azure-batch ships no version directories")
+	versionDirs := make([]string, 0, len(wantVersions))
+	for _, version := range wantVersions {
+		versionDirs = append(versionDirs, filepath.Join(root, "models", "azure-batch", version, "v1.0.0"))
 	}
 
 	seen := map[string]bool{}
@@ -656,17 +653,27 @@ func assertPathsInOrder(t *testing.T, version, side string, got, want [][]string
 func TestAzureBatchStorageReferenceEvaluatesToKubernetesName(t *testing.T) {
 	root := repoRoot(t)
 
-	versionDirs, err := modelVersionDirs(root, "azure-batch")
-	if err != nil {
-		t.Fatal(err)
+	wantVersions := []string{
+		"azureserviceoperator_customresourcedefinitions_v2.13.0.yaml",
+		"azureserviceoperator_customresourcedefinitions_v2.14.0.yaml",
 	}
-	if len(versionDirs) == 0 {
-		t.Fatal("azure-batch ships no version directories")
+	versionDirs := make([]string, 0, len(wantVersions))
+	for _, version := range wantVersions {
+		versionDirs = append(versionDirs, filepath.Join(root, "models", "azure-batch", version, "v1.0.0"))
 	}
 
 	batchID := uuid.Must(uuid.FromString("00000000-0000-0000-0000-0000000000b1"))
 	storageID := uuid.Must(uuid.FromString("00000000-0000-0000-0000-0000000000b2"))
 	wantPath := "configuration.spec.autoStorage.storageAccountReference.name"
+	wantKindPath := "configuration.spec.autoStorage.storageAccountReference.kind"
+	// The reference also carries a group, and ASO rejects a reference that is
+	// missing it. Nothing in the stored component identity holds the API group
+	// on its own: component.version is "storage.azure.com/v1api20210401", and
+	// the engine copies values verbatim with no transform, so no mutatorRef can
+	// produce "storage.azure.com". The group write therefore stays unresolved
+	// until the engine can transform a mutator value or the generated component
+	// identity carries the API group as its own field. This test pins what does
+	// resolve today, and nothing more.
 
 	evaluate := func(t *testing.T, definition *relationship.RelationshipDefinition, withSpecName bool) []PolicyAction {
 		t.Helper()
@@ -724,6 +731,16 @@ func TestAzureBatchStorageReferenceEvaluatesToKubernetesName(t *testing.T) {
 			}
 			if len(named) != 1 || named[0].UpdateValue != "mystorage" || named[0].ID != batchID.String() {
 				t.Fatalf("%s: want exactly one update of %s on the BatchAccount to %q, got %+v", version, wantPath, "mystorage", named)
+			}
+
+			var kinded []PolicyAction
+			for _, action := range evaluate(t, definition, true) {
+				if strings.Join(action.UpdatePath, ".") == wantKindPath {
+					kinded = append(kinded, action)
+				}
+			}
+			if len(kinded) != 1 || kinded[0].UpdateValue != "StorageAccount" || kinded[0].ID != batchID.String() {
+				t.Fatalf("%s: want exactly one update of %s on the BatchAccount to %q, got %+v", version, wantKindPath, "StorageAccount", kinded)
 			}
 
 			// Same edge with the previous source path: nothing may be written.
