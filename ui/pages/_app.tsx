@@ -400,7 +400,12 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
       let parsedKeys = null;
       if (storedKeys && storedKeys.trim() !== '' && storedKeys !== 'undefined' && !reFetchKeys) {
         try {
-          parsedKeys = JSON.parse(storedKeys);
+          const candidateKeys = JSON.parse(storedKeys);
+          if (Array.isArray(candidateKeys)) {
+            parsedKeys = candidateKeys;
+          } else {
+            sessionStorage.removeItem('keys');
+          }
         } catch (err) {
           console.warn('Invalid keys in sessionStorage, refetching:', err);
           sessionStorage.removeItem('keys');
@@ -475,7 +480,7 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
       console.log('There was an error fetching available orgs:', err);
     }
   }, [loadAbility, setCurrentOrganization, fetchOrganizations]);
-  
+
   const loadConfigFromServer = useCallback(async () => {
     try {
       const result = await fetchSystemSync().unwrap();
