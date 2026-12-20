@@ -105,11 +105,12 @@ func TestValidNameAmbiguousDuplicateExactName(t *testing.T) {
 }
 
 // TestValidNameCountsDuplicateMatches verifies that the ambiguity report
-// counts resources, not distinct names: "du" matches dup, dup-a and dup-b, and
-// the message must say three even though each name is distinct.
+// counts resources, not distinct names: two resources named dup and one named
+// dup-a all match "du", and the message must say three even though there are
+// only two distinct names.
 func TestValidNameCountsDuplicateMatches(t *testing.T) {
-	srv := newValidNameTestServer(t, threeFilters)
-	expected := ErrAmbiguousName("du", []string{"dup", "dup-a", "dup-b"}, []string{"id-dup", "id-a", "id-b"})
+	srv := newValidNameTestServer(t, `{"filters":[{"name":"dup","id":"id-dup-1"},{"name":"dup","id":"id-dup-2"},{"name":"dup-a","id":"id-a"}],"totalCount":3}`)
+	expected := ErrAmbiguousName("du", []string{"dup", "dup", "dup-a"}, []string{"id-dup-1", "id-dup-2", "id-a"})
 
 	for i := 0; i < 50; i++ {
 		_, _, _, err := ValidName(srv.URL, "du", "filter")
@@ -118,6 +119,11 @@ func TestValidNameCountsDuplicateMatches(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "matches 3") {
 			t.Fatalf("call %d: expected all three matches in the error, got %v", i, err)
+		}
+		for _, want := range []string{"id-dup-1", "id-dup-2", "id-a"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("call %d: expected the error to name %q, got %v", i, want, err)
+			}
 		}
 		AssertMeshkitErrorsEqual(t, err, expected)
 	}
