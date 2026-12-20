@@ -609,30 +609,34 @@ func TestDeployAdapterDockerNetworks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var started atomic.Bool
 			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var writeErr error
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case r.URL.Path == "/_ping":
 					w.Header().Set("API-Version", "1.47")
 				case strings.HasSuffix(r.URL.Path, "/containers/json"):
-					fmt.Fprintf(w, `[{"Image":"meshery/meshery:stable","NetworkSettings":{"Networks":%s}}]`, tc.networks)
+					_, writeErr = fmt.Fprintf(w, `[{"Image":"meshery/meshery:stable","NetworkSettings":{"Networks":%s}}]`, tc.networks)
 				case strings.HasSuffix(r.URL.Path, "/images/create"):
-					fmt.Fprint(w, "{}")
+					_, writeErr = fmt.Fprint(w, "{}")
 				case strings.HasSuffix(r.URL.Path, "/networks"):
-					fmt.Fprint(w, `[{"Name":"mesh","Id":"network-id"}]`)
+					_, writeErr = fmt.Fprint(w, `[{"Name":"mesh","Id":"network-id"}]`)
 				case strings.HasSuffix(r.URL.Path, "/containers/create"):
 					if tc.startStatus == 0 {
 						t.Error("container created without a matching network")
 					}
 					w.WriteHeader(http.StatusCreated)
-					fmt.Fprint(w, `{"Id":"adapter-id"}`)
+					_, writeErr = fmt.Fprint(w, `{"Id":"adapter-id"}`)
 				case strings.HasSuffix(r.URL.Path, "/networks/network-id/connect"):
-					fmt.Fprint(w, "{}")
+					_, writeErr = fmt.Fprint(w, "{}")
 				case strings.HasSuffix(r.URL.Path, "/containers/adapter-id/start") && tc.startStatus != 0:
 					started.Store(true)
 					w.WriteHeader(tc.startStatus)
 				default:
 					t.Errorf("unexpected Docker request %s %s", r.Method, r.URL.Path)
 					http.NotFound(w, r)
+				}
+				if writeErr != nil {
+					t.Errorf("writing Docker response for %s: %v", r.URL.Path, writeErr)
 				}
 			}))
 			defer daemon.Close()
