@@ -236,6 +236,9 @@ func (h *Handler) ProviderMiddleware(next http.Handler) http.Handler {
 		if providerName != "" {
 			if providerKey, ok := models.ResolveProviderKey(providerName, h.config.Providers); ok {
 				provider = h.config.Providers[providerKey]
+				if isNilProvider(provider) {
+					provider = nil
+				}
 			}
 			if provider == nil && h.Provider != "" && providerName == models.NormalizeProviderName(h.Provider) {
 				h.log.Errorf("enforced provider %q is not registered in h.config.Providers; ProviderUIHandler will degrade to serving the provider-selection UI instead of auto-login. %s", h.Provider, models.UnregisteredEnforcedProviderRemedy)

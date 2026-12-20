@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -584,6 +585,70 @@ func TestAuthMiddlewareRejectsNilProviders(t *testing.T) {
 
 			if rec.Code != http.StatusFound {
 				t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
+			}
+			if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/provider?") {
+				t.Fatalf("Location = %q, want prefix %q", loc, "/provider?")
+			}
+		})
+	}
+
+	t.Run("direct typed nil in context", func(t *testing.T) {
+		h := newTestHandler(t, map[string]models.Provider{}, "")
+		req := httptest.NewRequest(http.MethodGet, "/user/login", nil)
+		req = req.WithContext(context.WithValue(req.Context(), models.ProviderCtxKey, models.Provider(typedNil)))
+
+		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			t.Fatal("next handler should not be called for a nil provider")
+		})
+		rec := httptest.NewRecorder()
+
+		h.AuthMiddleware(next, models.ProviderAuth).ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusFound {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
+		}
+		if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/provider?") {
+			t.Fatalf("Location = %q, want prefix %q", loc, "/provider?")
+		}
+	})
+}
+
+func TestProviderMiddlewareNormalizesTypedNilProvider(t *testing.T) {
+	typedNil := (*recordingEventsProvider)(nil)
+
+	tests := []struct {
+		name             string
+		providerOverride string
+		selectCookie     bool
+	}{
+		{
+			name:         "without enforced provider",
+			selectCookie: true,
+		},
+		{
+			name:             "with enforced provider",
+			providerOverride: "Meshery",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{"Meshery": typedNil}, tc.providerOverride)
+			req := httptest.NewRequest(http.MethodGet, "/user/login", nil)
+			if tc.selectCookie {
+				req.AddCookie(&http.Cookie{Name: "meshery-provider", Value: "Meshery"})
+			}
+
+			var got any = "unset"
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = r.Context().Value(models.ProviderCtxKey)
+			})
+			rec := httptest.NewRecorder()
+
+			h.ProviderMiddleware(next).ServeHTTP(rec, req)
+
+			if got != nil {
+				t.Fatalf("ProviderCtxKey = %#v (%T), want untyped nil", got, got)
 			}
 		})
 	}
