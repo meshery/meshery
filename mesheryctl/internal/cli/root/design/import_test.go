@@ -1,10 +1,12 @@
 package design
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -178,6 +180,45 @@ func Test_importPattern_PlatformFileName(t *testing.T) {
 	}
 	assert.Equal(t, "sampleDesign.golden", body["fileName"])
 	assert.Equal(t, "sampleDesign.golden", body["name"])
+}
+
+// Test_importPattern_DockerComposeForwardsFile pins issue #10478: a Docker
+// Compose file is not rejected client-side. The CLI is a thin client, so the
+// Compose source must reach POST /api/pattern/import with its file name and
+// content intact, where the server's existing design import converter turns it
+// into a design.
+func Test_importPattern_DockerComposeForwardsFile(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	defer resetVariables()
+	defer utils.ResetCommandFlags(DesignCmd, t)
+	utils.TokenFlag = utils.GetToken(t)
+
+	previousName := name
+	name = ""
+	t.Cleanup(func() { name = previousName })
+
+	fixturePath := filepath.Join("fixtures", "docker-compose.yaml")
+	fixture, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var capturedBody map[string]interface{}
+	httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern/import", func(req *http.Request) (*http.Response, error) {
+		if err := json.NewDecoder(req.Body).Decode(&capturedBody); err != nil {
+			return nil, err
+		}
+		return httpmock.NewStringResponse(200, `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"docker-compose"}]`), nil
+	})
+
+	DesignCmd.SetArgs([]string{"import", "-f", fixturePath})
+	assert.NoError(t, DesignCmd.Execute())
+
+	assert.Equal(t, "docker-compose.yaml", capturedBody["fileName"], "the server identifies the source type from the file name")
+	assert.Equal(t, "docker-compose.yaml", capturedBody["name"])
+	assert.Equal(t, base64.StdEncoding.EncodeToString(fixture), capturedBody["file"])
 }
 
 // Test_importPattern_SendsContractUrlPayload covers the URL oneOf arm, the one
