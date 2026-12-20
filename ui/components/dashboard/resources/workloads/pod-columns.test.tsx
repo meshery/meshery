@@ -63,6 +63,7 @@ describe('buildPodColumns', () => {
   });
 
   it('aligns column views with the columns and their visibility breakpoints', () => {
+    // Column names can repeat, so also check the breakpoint at each position.
     expect(cfg.colViews.map(([name]) => name)).toEqual(cfg.columns.map(({ name }) => name));
     expect(cfg.colViews.map(([, breakpoint]) => breakpoint)).toEqual([
       'na',
