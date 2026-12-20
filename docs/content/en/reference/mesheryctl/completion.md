@@ -111,7 +111,7 @@ To load mesheryctl completions in every new session, execute once:
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-$ echo 'source &lt;(mesheryctl completion zsh)' &gt;&gt; ~/.zshrc
+echo 'source &lt;(mesheryctl completion zsh)' &gt;&gt; ~/.zshrc
 
 </div>
 </div>

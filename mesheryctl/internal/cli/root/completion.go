@@ -44,7 +44,7 @@ mesheryctl completion bash > $(brew --prefix)/etc/bash_completion.d/mesheryctl
 $ echo "autoload -U compinit; compinit" >> ~/.zshrc
 source <(mesheryctl completion zsh)
 // To load mesheryctl completions in every new session, execute once:
-$ echo 'source <(mesheryctl completion zsh)' >> ~/.zshrc
+echo 'source <(mesheryctl completion zsh)' >> ~/.zshrc
 
 // zsh on osx / oh-my-zsh
 COMPLETION_DIR=$(echo $fpath | grep -o '[^ ]*completions' | grep -v cache) && mkdir -p $COMPLETION_DIR && mesheryctl completion zsh > "${COMPLETION_DIR}/_mesheryctl"
