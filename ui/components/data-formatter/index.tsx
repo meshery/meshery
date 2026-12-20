@@ -178,17 +178,21 @@ export const FormatId = ({ id }) => {
   );
 };
 
+const columnSpan = (count: unknown) => {
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 12) {
+    return null;
+  }
+  return Math.floor(12 / count);
+};
+
 export const createColumnUiSchema = ({ metadata, numCols } = {}) => {
   const metadataKeys = metadata && typeof metadata === 'object' ? Object.keys(metadata) : [];
   const columnKeys = numCols && typeof numCols === 'object' ? Object.keys(numCols) : [];
   return metadataKeys.reduce((schema, key) => {
-    schema[key] = columnKeys.reduce(
-      (colSpan, columnKey) => ({
-        ...colSpan,
-        [columnKey]: Math.floor(12 / numCols[columnKey]),
-      }),
-      {},
-    );
+    schema[key] = columnKeys.reduce((colSpan, columnKey) => {
+      const span = columnSpan(numCols[columnKey]);
+      return span === null ? colSpan : { ...colSpan, [columnKey]: span };
+    }, {});
     return schema;
   }, {});
 };
