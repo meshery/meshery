@@ -174,21 +174,27 @@ This checks for:
 <li><strong>GitHub CLI (<code>gh</code>):</strong> Required for opening pull requests and monitoring CI. Run <code>gh auth login</code>, then confirm with <code>gh auth status</code>. Doctor checks only that <code>gh</code> is installed.</li>
 </ul>
 
-<h4 id="no-mistakes-free-agents">Choosing an agent (including free options)</h4>
+<h5 id="no-mistakes-free-agents">Choosing an agent (including free options)</h5>
 <p>
-The gate needs one agent runner to drive its review, test, and document steps. You do not need a paid Claude Code, Codex, or Copilot plan: no-mistakes also supports agents you can run for free. Set the agent in <code>~/.no-mistakes/config.yaml</code>; with the default <code>agent: auto</code>, no-mistakes picks the first supported agent it finds installed.
+The gate needs one agent runner to drive its review, test, and document steps. You do not need a paid Claude Code, Codex, or Copilot plan: no-mistakes also supports agents you can run for free. Set the agent in <code>~/.no-mistakes/config.yaml</code> (on Windows, <code>~</code> is your user folder, so <code>%USERPROFILE%\.no-mistakes\config.yaml</code>); with the default <code>agent: auto</code>, no-mistakes picks the first supported agent it finds installed.
 </p>
 <ul>
-<li><strong>Antigravity CLI:</strong> Install the Antigravity CLI, sign in with <code>agy</code>, and select it:
+<li><strong>Antigravity CLI:</strong> Install it with the official installer (see <a href="https://antigravity.google/docs/cli/install">Antigravity CLI installation</a>):
+<pre><code># macOS and Linux
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+
+# Windows (PowerShell)
+irm https://antigravity.google/cli/install.ps1 | iex</code></pre>
+Run <code>agy</code> once: on first launch it opens your browser to sign in with your Google account. Then select it in the config:
 <pre><code>agent: antigravity</code></pre>
-If <code>agy</code> is not found after installing, add the directory the installer used (often <code>~/.local/bin</code>) to your <code>PATH</code>. Do not set <code>model</code> or <code>effort</code> for <code>antigravity</code> under <code>agent_config</code>: no-mistakes cannot pass them to <code>agy</code> and rejects that config.
+If <code>agy</code> is not found after installing, add the installer's directory to your <code>PATH</code> (<code>~/.local/bin</code> on macOS and Linux, <code>%LOCALAPPDATA%\agy\bin</code> on Windows). Do not set <code>model</code> or <code>effort</code> for <code>antigravity</code> under <code>agent_config</code>: no-mistakes cannot pass them to <code>agy</code> and rejects that config.
 </li>
 <li><strong>OpenCode with a local model or a free-tier API:</strong> Install <a href="https://opencode.ai">OpenCode</a> and configure a provider in OpenCode itself, either a local model served by Ollama or a provider with a free tier. Then select it and pin a model in <code>provider/model</code> form (a bare model name is refused):
 <pre><code>agent: opencode
 agent_config:
   opencode:
     model: ollama/qwen3:8b</code></pre>
-On free-tier APIs, choose a lightweight model and keep each change small; long reviews on large diffs are the usual cause of <code>429</code> rate-limit failures.
+For a local model, pull it and keep Ollama running before the gate starts (for example, <code>ollama pull qwen3:8b</code>), so the gate does not fail on its first call to the model. On free-tier APIs, choose a lightweight model and keep each change small; long reviews on large diffs are the usual cause of <code>429</code> rate-limit failures.
 </li>
 </ul>
 <p>
