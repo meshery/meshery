@@ -317,13 +317,21 @@ verify-dco:
 	@echo "verify: DCO (commits ahead of $(VERIFY_BASE))"
 	@set -e; \
 	git rev-parse --verify --quiet '$(VERIFY_BASE)^{commit}' >/dev/null || { echo "unknown VERIFY_BASE: $(VERIFY_BASE)"; exit 1; }; \
+	commits=$$(git rev-list --no-merges $(VERIFY_BASE)..HEAD); \
 	bad=""; \
-	for c in $$(git rev-list --no-merges $(VERIFY_BASE)..HEAD); do \
+	for c in $$commits; do \
 		signers=$$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' $$c); \
-		a=$$(git log -1 --format='%an <%ae>' $$c); m=$$(git log -1 --format='%cn <%ce>' $$c); \
+		a=$$(git log -1 --format='%an <%ae>' $$c); \
+		m=$$(git log -1 --format='%cn <%ce>' $$c); \
 		if printf '%s\n' "$$signers" | grep -qxF -e "$$a" -e "$$m"; then continue; fi; \
-		fixed=$$(git log -F --grep="$$c" --format=%H $(VERIFY_BASE)..HEAD | grep -vc "^$$c$$" || true); \
-		if [ "$$fixed" -gt 0 ]; then continue; fi; \
+		cands=$$(git log -F --grep="hereby add my Signed-off-by to this commit: $$c" --format=%H $(VERIFY_BASE)..HEAD); \
+		ok=0; \
+		for r in $$cands; do \
+			rsig=$$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' $$r); \
+			rbody=$$(git log -1 --format=%B $$r); \
+			if printf '%s\n' "$$rbody" | grep -qxF "I, $$a, hereby add my Signed-off-by to this commit: $$c" && printf '%s\n' "$$rsig" | grep -qxF "$$a"; then ok=1; break; fi; \
+		done; \
+		if [ "$$ok" -eq 1 ]; then continue; fi; \
 		bad="$$bad$$(git log -1 --format='%h %s' $$c)\n"; \
 	done; \
 	if [ -n "$$bad" ]; then echo "commits without a valid Signed-off-by:"; printf '%b' "$$bad"; exit 1; fi
