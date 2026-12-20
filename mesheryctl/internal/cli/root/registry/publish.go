@@ -17,7 +17,6 @@ package registry
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/pkg/errors"
@@ -240,13 +239,11 @@ func remoteProviderSystem() error {
 // in the selected output format. The js format also writes data.js, which lists
 // all published models.
 func websiteSystem() error {
-	var err error
-
 	relationshipMap := make(map[string][]meshkitRegistryUtils.RelationshipCSV)
 	for _, rel := range relationships {
 		relationshipMap[rel.Model] = append(relationshipMap[rel.Model], rel)
 	}
-	docsJSON := "const data = ["
+	entries := []websiteDataEntry{}
 	for _, group := range dedupeModelsForWebsite(models) {
 		model := group.ModelCSV
 		comps := group.mergedComponents(components)
@@ -272,17 +269,20 @@ func websiteSystem() error {
 				utils.Log.Fatalf("Error generating meshery docs for model %s: %v\n", model.Model, err.Error())
 			}
 		case "js":
-			docsJSON, err = utils.GenerateJSStyleDocs(model, docsJSON, comps, relnships, modelsOutputPath, imgsOutputPath) // json file
+			err := utils.GenerateJSStyleDocs(model, comps, relnships, modelsOutputPath, imgsOutputPath) // creates icons and md file
 			if err != nil {
 				utils.Log.Fatalf("Error generating mesheryio docs for model %s: %v\n", model.Model, err.Error())
 			}
+			entries = append(entries, newWebsiteDataEntry(model, imgsOutputPath))
 		}
 
 	}
 
 	if outputFormat == "js" {
-		docsJSON = strings.TrimSuffix(docsJSON, ",")
-		docsJSON += "]; export default data"
+		docsJSON, err := renderWebsiteData(entries)
+		if err != nil {
+			return err
+		}
 		mOut, _ := filepath.Abs(filepath.Join(modelsOutputPath, "data.js"))
 		if err := meshkitUtils.WriteToFile(mOut, docsJSON); err != nil {
 			utils.Log.Error(err)

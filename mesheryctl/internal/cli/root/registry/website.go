@@ -1,6 +1,9 @@
 package registry
 
 import (
+	"bytes"
+	"encoding/json"
+	"path/filepath"
 	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -132,4 +135,42 @@ func (m websiteModel) mergedRelationships(all map[string][]meshkitRegistryUtils.
 		}
 	}
 	return merged
+}
+
+// websiteDataEntry is a single integration in the data.js file read by meshery.io.
+type websiteDataEntry struct {
+	Name      string `json:"name"`
+	Color     string `json:"color,omitempty"`
+	White     string `json:"white,omitempty"`
+	Permalink string `json:"permalink"`
+}
+
+// newWebsiteDataEntry describes a model for data.js. Icon paths are set only for
+// the icons the model provides.
+func newWebsiteDataEntry(model meshkitRegistryUtils.ModelCSV, imgPath string) websiteDataEntry {
+	name := meshkitUtils.FormatName(model.Model)
+	// The first segment of imgPath is the website repository itself, e.g.
+	// meshery.io/assets/images/integration.
+	iconDir := filepath.Join(filepath.Join(strings.Split(imgPath, "/")[1:]...), name)
+
+	entry := websiteDataEntry{Name: model.Model, Permalink: model.DocsURL}
+	if model.SVGColor != "" {
+		entry.Color = iconDir + "/icons/color/" + name + "-color.svg"
+	}
+	if model.SVGWhite != "" {
+		entry.White = iconDir + "/icons/white/" + name + "-white.svg"
+	}
+	return entry
+}
+
+// renderWebsiteData returns the content of data.js. entries must not be nil, as
+// that would be encoded as null instead of an empty list.
+func renderWebsiteData(entries []websiteDataEntry) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(entries); err != nil {
+		return "", err
+	}
+	return "const data = " + strings.TrimSpace(buf.String()) + "; export default data", nil
 }
