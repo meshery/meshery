@@ -1,6 +1,6 @@
 ---
 title: "Extensibility: UI"
-description: Meshery offers support for more adapters than any other project or product in the world. Meshery UI has a number of extension points that allow users to customize their experience with third-party plugins.
+description: Meshery UI has a number of extension points that allow users to customize their experience with third-party plugins.
 categories: [extensibility]
 aliases:
 - /extensibility/ui
@@ -37,7 +37,7 @@ See this [RJSF Component](https://github.com/meshery/meshery/blob/0bc68d1cd0ba80
 
 ### Extensibility: User Accounts
 
-Meshery Server uses [Providers]({{< ref "reference/extensibility/providers/index.md" >}}) for identity management. Providers can implement the `user_account` extension to handle custom user management scenarios. The user avatar behavior, which changes based on the user's status, can be customized by extending the [User Component](https://github.com/meshery/meshery/blob/7de49ef4928f114080f923f2ad261f4433ca91d6/ui/components/User.js#L46).
+Meshery Server uses [Providers]({{< ref "reference/extensibility/providers/index.md" >}}) for identity management. Providers can implement the `account` extension to handle custom user management scenarios. The user avatar behavior, which changes based on the user's status, can be customized by extending the [User Component](https://github.com/meshery/meshery/blob/7de49ef4928f114080f923f2ad261f4433ca91d6/ui/components/User.js#L46).
 
 
 ###  Build-Time UI Extensibility
@@ -126,14 +126,14 @@ Submit an issue to request more documentation.
 
 ### Extension Points by File
 
-1. **/ui/components/NavigatorExtension.js** - add custom menu items in Meshery's main navigation menu.
-1. **/ui/pages/extension/[component].js** - optionally, define the state of a parent menu item: expanded or collapsed.
+1. **/ui/components/layout/Navigator/NavigatorExtension.tsx** - add custom menu items in Meshery's main navigation menu.
+1. **/ui/pages/extension/[...component].tsx** - resolves the active extension from the path, sets its title and type, and renders the matching remote or navigator component.
 1. **ui/remote-component.config.js** - list of Material UI components made available to Remote Providers and their plugins.
-1. **ui/components/MesheryMeshInterface/PatternServiceFormCore.js** - PatternServiceFormCore component which decouples the SettingsForm and TraitsForm from their UI representation while keeping the logic coupled. This design lets the Remote Provider amend the design of the components without interfering with Meshery UI's core logic.
+1. **ui/components/meshery-mesh-interface/PatternServiceFormCore.tsx** - PatternServiceFormCore component which decouples the SettingsForm from its UI representation while keeping the logic coupled. This design lets the Remote Provider amend the design of the components without interfering with Meshery UI's core logic.
 
 ### Using React JSON Schema Form
 
-Meshery exposes a custom RJSF Form component which is capable of generating "Pattern" YAMLs without being extremely opinionated about the UI. This custom component is available at `ui/components/MesheryMeshInterface/PatternServiceFormCore.js`. An example usage of the component which will render the logically coupled `SettingsForm` and `TraitsForm` in a Material UI `TabPanel`:
+Meshery exposes a custom RJSF Form component which is capable of generating "Pattern" YAMLs without being extremely opinionated about the UI. This custom component is available at `ui/components/meshery-mesh-interface/PatternServiceFormCore.tsx`. An example usage of the component which will render the `SettingsForm` in a Material UI `TabPanel`:
 
 {{< code code=`<PatternServiceFormCore
 formData={formData}
@@ -145,14 +145,11 @@ namespace={namespace}
 
 >
 
-    {(SettingsForm, TraitsForm) => {
+    {(SettingsForm) => {
     	return (
     		<div>
     			<TabPanel value={tab} index={0} style={ { marginTop: "1.1rem" } }>
     				<SettingsForm />
-    			</TabPanel>
-    			<TabPanel value={tab} index={1} style={ { marginTop: "1.1rem" } }>
-    				<TraitsForm />
     			</TabPanel>
     		</div>
     	);
@@ -162,10 +159,10 @@ namespace={namespace}
 
 Meshery UI's RJSF form accepts two props:
 
-- `RJSFWrapperComponent`: The wrapper component gets all of the props that are passed to the underlying form, allowing to inspect the props and changing the behaviour based on them.
+- `RJSFWrapperComponent`: The wrapper component gets all of the props that are passed to the underlying form, allowing you to inspect the props and change the behavior based on them.
 - `RJSFFormChildComponent`: This component will customize the internals of the RJSF form.
 
 With both of these props, Remote Providers can customize the wrapper and can also customize the body of the form. This allows full customization of the form.
 
-from _ui/components/MesheryMeshInterface/PatternService/index.js_
+from _ui/components/meshery-mesh-interface/PatternService/index.tsx_
 {{< code code="function PatternService({ formData, jsonSchema, onChange, type, onSubmit, onDelete, RJSFWrapperComponent, RJSFFormChildComponent })" >}}

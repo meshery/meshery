@@ -30,6 +30,9 @@ func (ep *EnvironmentPersister) fetchUserDetails() *User {
 
 // GetEnvironments returns all of the environments
 func (ep *EnvironmentPersister) GetEnvironments(orgID, search, order, page, pageSize, filter string) ([]byte, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
 	// Sanitize the order input
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 	if order == "" {
@@ -102,6 +105,12 @@ func (ep *EnvironmentPersister) GetEnvironments(orgID, search, order, page, page
 }
 
 func (ep *EnvironmentPersister) SaveEnvironment(environment *environment.Environment) ([]byte, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if environment == nil {
+		return nil, ErrInvalidEnvironment(errors.New("environment cannot be nil"))
+	}
 	if environment.ID == uuid.Nil {
 		id, err := uuid.NewV4()
 		if err != nil {
@@ -124,6 +133,12 @@ func (ep *EnvironmentPersister) SaveEnvironment(environment *environment.Environ
 
 // DeleteEnvironment deletes an environment and cleans up its connection and workspace mappings.
 func (ep *EnvironmentPersister) DeleteEnvironment(env *environment.Environment) ([]byte, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if env == nil {
+		return nil, ErrInvalidEnvironment(errors.New("environment cannot be nil"))
+	}
 	var existing environment.Environment
 	err := ep.DB.Where("id = ?", env.ID).First(&existing).Error
 	if err != nil {
@@ -162,6 +177,12 @@ func (ep *EnvironmentPersister) DeleteEnvironment(env *environment.Environment) 
 }
 
 func (ep *EnvironmentPersister) UpdateEnvironmentByID(env *environment.Environment) (*environment.Environment, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if env == nil {
+		return nil, ErrInvalidEnvironment(errors.New("environment cannot be nil"))
+	}
 	err := ep.DB.Save(env).Error
 	if err != nil {
 		return nil, ErrDBPut(err)
@@ -177,6 +198,9 @@ func (ep *EnvironmentPersister) UpdateEnvironmentByID(env *environment.Environme
 
 // GetEnvironment returns an environment by ID
 func (ep *EnvironmentPersister) GetEnvironment(id core.Uuid) (*environment.Environment, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
 	environment := environment.Environment{}
 	query := ep.DB.Where("id = ?", id)
 	err := query.First(&environment).Error
@@ -206,6 +230,12 @@ func (ep *EnvironmentPersister) GetEnvironmentByID(environmentID core.Uuid) ([]b
 
 // UpdateEnvironment updates an environment's fields from the given payload and persists the change
 func (ep *EnvironmentPersister) UpdateEnvironment(environmentID core.Uuid, payload *environment.EnvironmentPayload) (*environment.Environment, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
+	if payload == nil {
+		return nil, ErrInvalidEnvironment(errors.New("environment update payload cannot be nil"))
+	}
 	env, err := ep.GetEnvironment(environmentID)
 	if err != nil {
 		return nil, err
@@ -250,6 +280,9 @@ func parseBoolFilter(filterMap map[string]interface{}, keys ...string) (bool, bo
 // environment already has returns the existing mapping instead of a second row.
 // If a soft-deleted mapping exists, it is restored so the connection becomes active again.
 func (ep *EnvironmentPersister) AddConnectionToEnvironment(environmentID, connectionID core.Uuid) ([]byte, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
 	var existing environment.EnvironmentConnectionMapping
 	found := ep.DB.Where("environment_id = ? AND connection_id = ?", environmentID, connectionID).Limit(1).Find(&existing)
 	if found.Error != nil {
@@ -304,6 +337,9 @@ func (ep *EnvironmentPersister) AddConnectionToEnvironment(environmentID, connec
 
 // GetEnvironmentConnections returns connections for an environment
 func (ep *EnvironmentPersister) GetEnvironmentConnections(environmentID core.Uuid, search, order, page, pageSize, filter string) ([]byte, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
 	// Sanitize the order input
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 	if order == "" {
@@ -409,6 +445,9 @@ func (ep *EnvironmentPersister) GetEnvironmentConnections(environmentID core.Uui
 // Every mapping of the pair is deleted in a single transaction, including
 // duplicates stored before assignments were checked.
 func (ep *EnvironmentPersister) DeleteConnectionFromEnvironment(environmentID, connectionID core.Uuid) ([]byte, error) {
+	if ep == nil || ep.DB == nil {
+		return nil, ErrDBConnection
+	}
 	var envConMapping environment.EnvironmentConnectionMapping
 
 	err := ep.DB.Transaction(func(tx *gorm.DB) error {

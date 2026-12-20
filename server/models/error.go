@@ -5,6 +5,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/meshery/meshery/server/models/httputil"
@@ -176,9 +177,25 @@ const (
 	ErrNoMesheryReleasesFoundCode         = "meshery-server-1472"
 	ErrInvalidExtensionProxyPathCode      = "meshery-server-1490"
 	ErrMigrateEventIndexesCode            = "meshery-server-1491"
+	ErrHandlerPanicCode                   = "meshery-server-1495"
+	ErrInvalidDesignVersionCode           = "meshery-server-1496"
+	ErrKubeconfigUnreadableCode           = "meshery-server-1501"
+	ErrUnsafeKubeCredentialCode           = "meshery-server-1500"
+	ErrInvalidPerformanceProfileCode      = "meshery-server-1502"
+	ErrInvalidWorkspaceCode               = "meshery-server-1504"
+	ErrInvalidEnvironmentCode             = "meshery-server-1505"
+	ErrUnregisteredEnforcedProviderCode   = "meshery-server-1521"
+	ErrAmbiguousEnforcedProviderCode      = "meshery-server-1522"
+	ErrMigrateConnectionTypeCode          = "meshery-server-1526"
+	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1527"
 )
 
 var (
+	// ErrKubeconfigUnreadable is returned when discovery is given bytes that
+	// are not a kubeconfig. A valid kubeconfig that simply lists no contexts
+	// is not this error. It is a package-level value so callers match it with
+	// errors.Is.
+	ErrKubeconfigUnreadable    = errors.New(ErrKubeconfigUnreadableCode, errors.Alert, []string{"The kubeconfig could not be parsed"}, []string{"The uploaded file is empty, is not YAML, or does not look like a kubeconfig (it has no kind: Config, current-context, clusters, contexts, or users)."}, []string{"A different file was selected, or the kubeconfig was truncated or edited by hand."}, []string{"Upload the kubeconfig file itself (for example ~/.kube/config), and check it with kubectl config view --kubeconfig <file>."})
 	ErrResultID                = errors.New(ErrResultIDCode, errors.Alert, []string{"Given resultID is not valid"}, []string{"Given resultID is nil"}, []string{}, []string{})
 	ErrLocalProviderSupport    = errors.New(ErrLocalProviderSupportCode, errors.Alert, []string{"Method not supported by local provider"}, []string{}, []string{}, []string{})
 	ErrNilQuery                = errors.New(ErrNilQueryCode, errors.Alert, []string{"Query data passed is nil"}, []string{}, []string{}, []string{})
@@ -415,6 +432,58 @@ func ErrInvalidUUID(err error) error {
 	return errors.New(ErrInvalidUUIDValueCode, errors.Alert, []string{"Invalid UUID"}, []string{err.Error()}, []string{"The provided identifier is not a valid UUID"}, []string{"Provide a valid UUID"})
 }
 
+func ErrInvalidPerformanceProfile(err error) error {
+	return httputil.WithProviderStatus(
+		errors.New(
+			ErrInvalidPerformanceProfileCode,
+			errors.Alert,
+			[]string{"Invalid performance profile"},
+			[]string{err.Error()},
+			[]string{"The performance profile object is nil or invalid"},
+			[]string{"Ensure a valid, non-nil performance profile is provided"},
+		),
+		http.StatusBadRequest,
+	)
+}
+
+// ErrInvalidWorkspace constructs a MeshKit error for nil or invalid workspace inputs.
+func ErrInvalidWorkspace(err error) error {
+	detail := "workspace cannot be nil"
+	if err != nil {
+		detail = err.Error()
+	}
+	return httputil.WithProviderStatus(
+		errors.New(
+			ErrInvalidWorkspaceCode,
+			errors.Alert,
+			[]string{"Invalid workspace"},
+			[]string{detail},
+			[]string{"The workspace object or payload is nil or invalid"},
+			[]string{"Ensure a valid, non-nil workspace or payload is provided"},
+		),
+		http.StatusBadRequest,
+	)
+}
+
+// ErrInvalidEnvironment constructs a MeshKit error for nil or invalid environment inputs.
+func ErrInvalidEnvironment(err error) error {
+	detail := "environment cannot be nil"
+	if err != nil {
+		detail = err.Error()
+	}
+	return httputil.WithProviderStatus(
+		errors.New(
+			ErrInvalidEnvironmentCode,
+			errors.Alert,
+			[]string{"Invalid environment"},
+			[]string{detail},
+			[]string{"The environment object or payload is nil or invalid"},
+			[]string{"Ensure a valid, non-nil environment or payload is provided"},
+		),
+		http.StatusBadRequest,
+	)
+}
+
 func ErrGrafanaOrg(err error) error {
 	return errors.New(ErrGrafanaOrgCode, errors.Alert, []string{"Failed to get Org data from Grafana"}, []string{err.Error()}, []string{"Invalid URL", "Invalid API-Key"}, []string{})
 }
@@ -576,6 +645,34 @@ func ErrShareFilter(err error) error {
 func ErrUnreachableRemoteProvider(err error) error {
 	return errors.New(ErrUnreachableRemoteProviderCode, errors.Alert, []string{"Could not reach remote provider"}, []string{"", err.Error()}, []string{"Remote provider server may be down or not accepting requests."}, []string{"Make sure remote provider server is healthy and accepting requests."})
 }
+
+// ErrUnregisteredEnforcedProvider is the boot refusal for a PROVIDER that names
+// no registered provider. Falling back to the provider chooser would offer the
+// unauthenticated Local Provider, which PROVIDER exists to rule out.
+func ErrUnregisteredEnforcedProvider(provider string) error {
+	e := errors.New(ErrUnregisteredEnforcedProviderCode, errors.Fatal,
+		[]string{"Configured PROVIDER names no registered provider"},
+		[]string{"Meshery Server refuses to start rather than fall back to the provider chooser, which would include the unauthenticated Local Provider"},
+		[]string{"The value names no listed remote provider, or names a provider whose capabilities did not load at startup"},
+		[]string{"Remote providers are registered only from PROVIDER_BASE_URLS: list the provider's URL there and set PROVIDER to that URL, which resolves without contacting the provider, or unset PROVIDER to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if its capabilities load at startup, from the provider's capabilities probe or from PROVIDER_CAPABILITIES_FILEPATH when that is set."})
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf("PROVIDER is %q", provider))
+	return e
+}
+
+// ErrAmbiguousEnforcedProvider is the boot refusal for a PROVIDER naming a
+// providerName that more than one listed remote publishes. The name identifies
+// none of them, so pinning one would send every login to a host the operator
+// did not choose.
+func ErrAmbiguousEnforcedProvider(provider string, urls []string) error {
+	e := errors.New(ErrAmbiguousEnforcedProviderCode, errors.Fatal,
+		[]string{"Configured PROVIDER names more than one registered provider"},
+		[]string{"Meshery Server refuses to start rather than pin one of the remote providers that publish the configured name"},
+		[]string{"With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName"},
+		[]string{"Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"})
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf("PROVIDER %q is published by each of %s", provider, strings.Join(urls, ", ")))
+	return e
+}
+
 func ErrPersistEvent(err error) error {
 	return errors.New(ErrPersistEventCode, errors.Alert, []string{"Could not persist event"}, []string{err.Error()}, []string{"Database could be down or not reachable", "Meshery Database handler is not accessible to perform operations"}, []string{"Restart Meshery Server or Perform Hard Reset"})
 }
@@ -1012,6 +1109,28 @@ func ErrMigrateEventIndexes(err error) error {
 	)
 }
 
+func ErrMigrateConnectionType(err error) error {
+	return errors.New(
+		ErrMigrateConnectionTypeCode,
+		errors.Alert,
+		[]string{"Meshery Server could not carry saved connection types into the type column"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
+func ErrMigrateMeshSyncIndexes(err error) error {
+	return errors.New(
+		ErrMigrateMeshSyncIndexesCode,
+		errors.Alert,
+		[]string{"Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
 func ErrAttachEventError(err error) error {
 	return errors.New(
 		ErrAttachEventErrorCode,
@@ -1020,5 +1139,49 @@ func ErrAttachEventError(err error) error {
 		[]string{err.Error()},
 		[]string{"The error the event reports carries no MeshKit error code", "The MeshKit error's causes or matched causes break the schemas EventError contract"},
 		[]string{"Report the error the event reports as a MeshKit error with a code", "Fix the probable causes of the MeshKit error, or the matched cause ids its producer names, so they satisfy the EventError contract"},
+	)
+}
+
+// ErrHandlerPanic is returned to the client when an HTTP handler panics and the
+// recovery middleware contains it. The text is fixed on purpose: the panic value
+// can carry anything the handler was holding, so it and the stack stay in the
+// server log and never reach the response.
+func ErrHandlerPanic() error {
+	return errors.New(
+		ErrHandlerPanicCode,
+		errors.Alert,
+		[]string{"Meshery Server hit an unexpected internal error while handling the request"},
+		[]string{"The handler for this request panicked. The panic value and stack are recorded in the server log, not in this response"},
+		[]string{"A defect in Meshery Server caused the handler for this request to panic"},
+		[]string{"Retry the request", "If it keeps failing, report it at https://github.com/meshery/meshery/issues/new/choose together with the request that triggered it; the server log holds the full stack"},
+	)
+}
+
+// ErrInvalidDesignVersion reports a design file whose version is not semantic
+// versioning, so the save cannot assign or bump it.
+func ErrInvalidDesignVersion(version string, err error) error {
+	return errors.New(
+		ErrInvalidDesignVersionCode,
+		errors.Alert,
+		[]string{"Invalid design version"},
+		[]string{fmt.Sprintf("The design version %q is not a valid semantic version: %v", version, err)},
+		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files"},
+		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again"},
+	)
+}
+
+// ErrUnsafeKubeCredential reports a Kubernetes credential that would make
+// Meshery Server run a command or read a file on its own host to build a client
+// (an exec plugin, an auth-provider, or a certificate, key or token file path).
+// fields holds only field names, never their values, so the message cannot echo
+// a path or a command.
+func ErrUnsafeKubeCredential(fields []string) error {
+	return errors.New(
+		ErrUnsafeKubeCredentialCode,
+		errors.Alert,
+		[]string{"The Kubernetes credential is not allowed to run commands or read files on the Meshery Server host"},
+		[]string{fmt.Sprintf("The credential sets: %s", strings.Join(fields, ", "))},
+		[]string{"exec plugins, auth-providers and certificate, key or token file paths are executed or read on the machine running Meshery Server, so only the server's own kubeconfig may use them"},
+		[]string{"Replace the credential with embedded data (client-certificate-data, client-key-data, certificate-authority-data, token) and save it again"},
 	)
 }

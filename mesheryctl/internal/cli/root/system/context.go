@@ -18,9 +18,10 @@ import (
 )
 
 var (
-	configuration     *config.MesheryCtlConfig
-	tempCntxt         = "local"
-	tokenNameLocation = map[string]string{} //maps each token name to its specified location
+	configuration      *config.MesheryCtlConfig
+	tempCntxt          = "local"
+	tokenNameLocation  = map[string]string{} //maps each token name to its specified location
+	writeContextConfig = viper.WriteConfig
 )
 
 type contextWithLocation struct {
@@ -143,11 +144,20 @@ mesheryctl system context delete [context name]
 
 		contextName := strings.ToLower(args[0])
 
-		_, exists := configuration.Contexts[contextName]
+		deletedContext, exists := configuration.Contexts[contextName]
 		if !exists {
 			return ErrContextNotExists(fmt.Errorf("no context name found : %s", contextName))
 		}
 
+		snapshot := captureContextConfigSnapshot()
+		snapshot.deletedContextName = contextName
+		snapshot.deletedContext = deletedContext
+		snapshot.restoreDeletedEntry = true
+
+		var (
+			switchedCurrentContext bool
+			switchedToContext      string
+		)
 		if viper.GetString("current-context") == contextName {
 			var res bool
 			if utils.SilentFlag {
@@ -197,15 +207,19 @@ mesheryctl system context delete [context name]
 			}
 
 			viper.Set("current-context", newContext)
-			utils.Log.Infof("The current context is now %q", newContext)
+			snapshot.restoreCurrent = true
+			switchedCurrentContext = true
+			switchedToContext = newContext
 		}
 		delete(configuration.Contexts, contextName)
 		viper.Set("contexts", configuration.Contexts)
-		utils.Log.Infof("deleted context %s", contextName)
-		err = viper.WriteConfig()
-		if err != nil {
-			return config.ErrWriteMeshConfig(err)
+		if err := writeContextConfigOrRollback(snapshot); err != nil {
+			return err
 		}
+		if switchedCurrentContext {
+			utils.Log.Infof("The current context is now %q", switchedToContext)
+		}
+		utils.Log.Infof("deleted context %s", contextName)
 		return nil
 	},
 }
@@ -273,6 +287,8 @@ var linkDocContextView = map[string]string{
 	"caption": "Usage of mesheryctl context view",
 }
 
+var contextViewUsageMsg = "Usage: mesheryctl system context view [context-name | --context context-name | --all]\nRun 'mesheryctl system context view --help' to see detailed help message"
+
 type cmdContextViewFlags struct {
 	Context string `json:"context" validate:"omitempty"`
 	All     bool   `json:"all" validate:"boolean"`
@@ -305,6 +321,17 @@ mesheryctl system context view --all
 	SilenceUsage: true,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.ValidateCmdFlags(cmd, &contextViewFlags)
+	},
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", contextViewUsageMsg))
+		}
+		isContextSpecified := len(args) > 0 || (cmd != nil && cmd.Flags().Changed("context"))
+		isAllSpecified := contextViewFlags.All
+		if isAllSpecified && isContextSpecified {
+			return utils.ErrInvalidArgument(fmt.Errorf("--all flag cannot be used when context name is specified\n\n%s", contextViewUsageMsg))
+		}
+		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		err := viper.Unmarshal(&configuration)
@@ -340,8 +367,11 @@ mesheryctl system context view --all
 			return nil
 		}
 		if len(args) != 0 {
-			contextViewFlags.Context = strings.ToLower(args[0])
+			contextViewFlags.Context = args[0]
 		}
+		// Context names are stored in lowercase, so normalize the name given
+		// through --context the same way as the positional argument.
+		contextViewFlags.Context = strings.ToLower(contextViewFlags.Context)
 		if contextViewFlags.Context == "" {
 			contextViewFlags.Context = viper.GetString("current-context")
 		}
@@ -385,7 +415,7 @@ var linkDocContextSwitch = map[string]string{
 var switchContextCmd = &cobra.Command{
 	Use:   "switch context-name",
 	Short: "Switch context",
-	Long: `Configure mesheryctl to actively use one one context vs. another context.
+	Long: `Configure mesheryctl to actively use one context vs. another context.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/context/switch`,
 	Example: `
 // Switch to context named "sample"
@@ -393,8 +423,8 @@ mesheryctl system context switch sample
 	`,
 	Annotations: linkDocContextSwitch,
 	Args: func(_ *cobra.Command, args []string) error {
-		if len(args) != 1 {
-			return utils.ErrInvalidArgument(fmt.Errorf("%s", errArgMsg))
+		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errArgMsg, contextSwitchUsageMsg))
 		}
 		return nil
 	},
@@ -432,13 +462,14 @@ mesheryctl system context create `
 			utils.Log.Info("Meshery is running... switching context without stopping Meshery deployments.")
 		}
 
+		snapshot := captureContextConfigSnapshot()
+		snapshot.restoreCurrent = true
 		configuration.CurrentContext = contextName
 		viper.Set("current-context", configuration.CurrentContext)
-		utils.Log.Infof("switched to context '%s'", contextName)
-		err = viper.WriteConfig()
-		if err != nil {
-			return config.ErrWriteMeshConfig(err)
+		if err := writeContextConfigOrRollback(snapshot); err != nil {
+			return err
 		}
+		utils.Log.Infof("switched to context '%s'", contextName)
 
 		return nil
 	},
@@ -510,4 +541,48 @@ func getContextWithTokenLocation(c *config.Context) (*contextWithLocation, bool)
 		return &temp, false
 	}
 	return &temp, true
+}
+
+type contextConfigSnapshot struct {
+	configCurrentContext string
+	viperCurrentContext  string
+	restoreCurrent       bool
+	deletedContextName   string
+	deletedContext       config.Context
+	restoreDeletedEntry  bool
+}
+
+func captureContextConfigSnapshot() contextConfigSnapshot {
+	var configCurrent string
+	if configuration != nil {
+		configCurrent = configuration.CurrentContext
+	}
+	return contextConfigSnapshot{
+		configCurrentContext: configCurrent,
+		viperCurrentContext:  viper.GetString("current-context"),
+	}
+}
+
+func (s contextConfigSnapshot) restore() {
+	if s.restoreDeletedEntry && configuration != nil {
+		if configuration.Contexts == nil {
+			configuration.Contexts = make(map[string]config.Context)
+		}
+		configuration.Contexts[s.deletedContextName] = s.deletedContext
+		viper.Set("contexts", configuration.Contexts)
+	}
+	if s.restoreCurrent {
+		if configuration != nil {
+			configuration.CurrentContext = s.configCurrentContext
+		}
+		viper.Set("current-context", s.viperCurrentContext)
+	}
+}
+
+func writeContextConfigOrRollback(snapshot contextConfigSnapshot) error {
+	if err := writeContextConfig(); err != nil {
+		snapshot.restore()
+		return config.ErrWriteMeshConfig(err)
+	}
+	return nil
 }

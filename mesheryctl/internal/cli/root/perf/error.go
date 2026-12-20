@@ -29,6 +29,7 @@ const (
 	ErrConvertConcurrentRequestCode = "mesheryctl-1161"
 	ErrConvertQPSCode               = "mesheryctl-1162"
 	ErrPerfProfileServerCode        = "mesheryctl-1245"
+	ErrProfileTraversalCode         = "mesheryctl-1265"
 )
 
 func ErrReadFilepath(err error) error {
@@ -84,7 +85,7 @@ func ErrNoProfileFound() error {
 		[]string{"No profile found"},
 		[]string{"No profile found with given name"},
 		[]string{"Invalid profile name or no profile name provided"},
-		[]string{"Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf/apply for more details"})
+		[]string{"Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf for more details"})
 }
 
 func ErrInvalidOutputChoice() error {
@@ -171,16 +172,16 @@ func ErrConvertConcurrentRequest() error {
 	return errors.New(ErrConvertConcurrentRequestCode, errors.Alert,
 		[]string{"Failed to convert concurrent-request"},
 		[]string{"Invalid concurrent-request value provided"},
-		[]string{"The concurrent-request flag value is not a valid integer"},
-		[]string{"Provide a valid integer value for concurrent-request", formatErrorWithReference()})
+		[]string{"The concurrent-request flag value is not an integer of 0 or more"},
+		[]string{"Provide an integer of 0 or more for concurrent-request", formatErrorWithReference()})
 }
 
 func ErrConvertQPS() error {
 	return errors.New(ErrConvertQPSCode, errors.Alert,
 		[]string{"Failed to convert qps"},
 		[]string{"Invalid qps value provided"},
-		[]string{"The qps flag value is not a valid integer"},
-		[]string{"Provide a valid integer value for qps", formatErrorWithReference()})
+		[]string{"The qps flag value is not an integer of 0 or more"},
+		[]string{"Provide an integer of 0 or more for qps", formatErrorWithReference()})
 }
 
 func ErrPerfProfileServer(err error) error {
@@ -189,4 +190,12 @@ func ErrPerfProfileServer(err error) error {
 		[]string{err.Error()},
 		[]string{"Provider Database could be down or not reachable"},
 		[]string{"Make sure provider is up and reachable", formatErrorWithReference()})
+}
+
+func ErrProfileTraversal() error {
+	return errors.New(ErrProfileTraversalCode, errors.Alert,
+		[]string{"Unable to complete performance profile lookup"},
+		[]string{"The matching performance profile pages changed or were inconsistent during lookup"},
+		[]string{"Profiles were added, deleted, or reordered during lookup, or the provider returned inconsistent pagination data"},
+		[]string{"Rerun the command to refresh the matching profile list", formatErrorWithReference()})
 }

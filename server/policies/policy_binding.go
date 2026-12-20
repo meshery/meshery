@@ -1,13 +1,16 @@
 package policies
 
 import (
+	"regexp"
+	"regexp/syntax"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/gofrs/uuid"
-	"github.com/meshery/schemas/models/v1beta2/relationship"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 // EdgeBindingPolicy handles edge binding relationships (3-party: from, binding, to).
@@ -127,28 +130,36 @@ func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *co
 			count := min(len(*mSel.MutatorRef), len(*otherSel.MutatedRef))
 
 			for i := range count {
-				mutatorPath := (*mSel.MutatorRef)[i]
-				mutatedPath := (*otherSel.MutatedRef)[i]
+				origMutatorPath := (*mSel.MutatorRef)[i]
+				origMutatedPath := (*otherSel.MutatedRef)[i]
 
-				mutatorValue := configurationForComponentAtPath(mutatorPath, matchComp, design)
-				oldValue := configurationForComponentAtPath(mutatedPath, otherComp, design)
+				resolvedMutatorPaths := resolveComponentPaths(origMutatorPath, matchComp, design)
+				resolvedMutatedPaths := resolveComponentPaths(origMutatedPath, otherComp, design)
 
-				if mutatorValue == nil {
-					continue
-				}
-				if reverse {
-					if !deepEqual(mutatorValue, oldValue) {
+				for j, mutatedPath := range resolvedMutatedPaths {
+					oldValue := configurationForComponentAtPath(mutatedPath, otherComp, design)
+
+					if reverse {
+						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, matchComp, design) {
+							continue
+						}
+						actions = append(actions, cleanupActionForPath(otherComp.ID.String(), mutatedPath, otherComp))
 						continue
 					}
-					actions = append(actions, cleanupActionForPath(otherComp.ID.String(), mutatedPath, otherComp))
-					continue
+					mutatorValue := selectMutatorValue(resolvedMutatorPaths, j, len(resolvedMutatedPaths), matchComp, design)
+					if mutatorValue == nil {
+						continue
+					}
+					if deepEqual(mutatorValue, oldValue) {
+						continue
+					}
+					actions = append(actions, newComponentUpdateAction(getComponentUpdateOp(mutatedPath), otherComp.ID.String(), mutatedPath, mutatorValue))
 				}
-				if deepEqual(mutatorValue, oldValue) {
-					continue
-				}
-				actions = append(actions, newComponentUpdateAction(getComponentUpdateOp(mutatedPath), otherComp.ID.String(), mutatedPath, mutatorValue))
 			}
 		}
+	}
+	if reverse {
+		actions = orderCleanupActions(actions)
 	}
 	return actions
 }
@@ -162,23 +173,28 @@ func findMatchSelectorComponent(mSel relationship.MatchSelectorItem, design *pat
 }
 
 // identifyBindingRelationships identifies 3-party binding relationships.
+// A candidate only takes part when its kind and model both match the
+// selector, checked with bindingSelectorFeasible (anchored kind matching plus
+// isRelationshipFeasible for model scoping). Matching by kind alone bound a
+// foreign model component as if it belonged to the selector model.
 func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, design *pattern.PatternFile) []*relationship.RelationshipDefinition {
 	if relDef.Selectors == nil {
 		return nil
 	}
 	var identified []*relationship.RelationshipDefinition
+	// The same triple can be reached through more than one selector for a
+	// kind. Its generated ID is derived from the triple, so keep one copy.
+	seen := make(map[uuid.UUID]bool)
+
+	// Every component takes part in O(N) candidate pairs below. Share its
+	// generic-map form across all of them instead of re-encoding it per pair.
+	maps := componentMapCache{}
 
 	for _, ss := range *relDef.Selectors {
-		fromSelByKind := make(map[string]relationship.SelectorItem)
-		for _, fromSel := range ss.Allow.From {
-			fromSelByKind[selectorItemKind(fromSel)] = fromSel
-		}
+		bindingKinds := collectBindingKindsTyped(ss.Allow.From, ss.Allow.To)
 
-		bindingKinds := collectBindingKindsTyped(ss.Allow.From)
-		toSelByPair := indexToSelectorsByKindPairTyped(ss.Allow.To)
-
-		fromComps := filterComponentsByKindSetTyped(design.Components, fromSelByKind)
-		toComps := filterComponentsByToSelectorsTyped(design.Components, ss.Allow.To)
+		fromComps := filterComponentsBySelectorsTyped(design.Components, ss.Allow.From)
+		toComps := filterComponentsBySelectorsTyped(design.Components, ss.Allow.To)
 
 		// Iterate kinds in sorted order so identification output (and thus
 		// generated relationship IDs) does not depend on map iteration randomness.
@@ -208,67 +224,86 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 					if toDecl.ID == bindingDecl.ID {
 						continue
 					}
-					toKind := toDecl.Component.Kind
-					toSel, exists := toSelByPair[toKind+"#"+bindingKind]
-					if !exists {
-						continue
+					for _, toSel := range ss.Allow.To {
+						if !bindingSelectorFeasible(toSel, toDecl) {
+							continue
+						}
+						if !selectorMatchesBindingKind(toSel, ss.Allow.From, bindingDecl.Component.Kind) {
+							continue
+						}
+						if !isValidBinding(bindingDecl, toDecl, toSel, design, maps) {
+							continue
+						}
+						validToDecls[bindingDecl.ID] = append(validToDecls[bindingDecl.ID], toMatch{decl: toDecl, sel: toSel})
 					}
-					if !isValidBindingTyped(bindingDecl, toDecl, toSel, design) {
-						continue
-					}
-					validToDecls[bindingDecl.ID] = append(validToDecls[bindingDecl.ID], toMatch{decl: toDecl, sel: toSel})
 				}
 			}
 
 			for _, fromDecl := range fromComps {
-				fromKind := fromDecl.Component.Kind
-				fromSel, exists := fromSelByKind[fromKind]
-				if !exists {
-					continue
-				}
-
-				for _, bindingDecl := range bindingDecls {
-					if fromDecl.ID == bindingDecl.ID {
+				for _, fromSel := range ss.Allow.From {
+					if !bindingSelectorFeasible(fromSel, fromDecl) {
 						continue
 					}
-					if !isValidBindingTyped(fromDecl, bindingDecl, fromSel, design) {
-						continue
-					}
-
-					for _, tm := range validToDecls[bindingDecl.ID] {
-						toDecl, toSel := tm.decl, tm.sel
-
-						if ss.Deny != nil && isRelationshipDenied(fromDecl, toDecl, ss.Deny) {
+					for _, bindingDecl := range bindingDecls {
+						if fromDecl.ID == bindingDecl.ID {
+							continue
+						}
+						// When a from selector names a concrete binding kind in
+						// its match fields, pair it only with a matching
+						// binding kind; otherwise fall back to kinds named by
+						// the to selectors. Check the concrete binding kind,
+						// not the collected pattern, so mixed exact and pattern
+						// selectors pair with the same binding component.
+						if !selectorMatchesBindingKind(fromSel, ss.Allow.To, bindingDecl.Component.Kind) {
+							continue
+						}
+						if !isValidBinding(fromDecl, bindingDecl, fromSel, design, maps) {
 							continue
 						}
 
-						newFromSel := patchBindingSelectorIDsTyped(&fromSel, fromDecl.ID.String(), bindingDecl.ID.String())
-						newFromSel.ID = &fromDecl.ID
+						for _, tm := range validToDecls[bindingDecl.ID] {
+							toDecl, toSel := tm.decl, tm.sel
 
-						newToSel := patchBindingSelectorIDsTyped(&toSel, bindingDecl.ID.String(), toDecl.ID.String())
-						newToSel.ID = &toDecl.ID
+							if !bindingComponentModelFeasible(bindingDecl, fromSel, toSel) {
+								continue
+							}
 
-						selectorSetItem := relationship.SelectorSetItem{
-							Allow: relationship.Selector{
-								From: []relationship.SelectorItem{newFromSel},
-								To:   []relationship.SelectorItem{newToSel},
-							},
+							if ss.Deny != nil && isRelationshipDenied(fromDecl, toDecl, ss.Deny) {
+								continue
+							}
+
+							newFromSel := patchBindingSelectorIDsTyped(&fromSel, fromDecl.ID.String(), bindingDecl.ID.String())
+							newFromSel.ID = &fromDecl.ID
+
+							newToSel := patchBindingSelectorIDsTyped(&toSel, bindingDecl.ID.String(), toDecl.ID.String())
+							newToSel.ID = &toDecl.ID
+
+							selectorSetItem := relationship.SelectorSetItem{
+								Allow: relationship.Selector{
+									From: []relationship.SelectorItem{newFromSel},
+									To:   []relationship.SelectorItem{newToSel},
+								},
+							}
+
+							seed := map[string]any{
+								"from":    fromDecl.ID.String(),
+								"binding": bindingDecl.ID.String(),
+								"to":      toDecl.ID.String(),
+								"relId":   relDef.ID.String(),
+							}
+
+							decl := deepCopyRelDef(relDef)
+							decl.ID = staticUUID(seed)
+							if seen[decl.ID] {
+								continue
+							}
+							seen[decl.ID] = true
+							selectors := relationship.SelectorSet{selectorSetItem}
+							decl.Selectors = &selectors
+							setRelStatus(decl, StatusApproved)
+
+							identified = append(identified, decl)
 						}
-
-						seed := map[string]any{
-							"from":    fromDecl.ID.String(),
-							"binding": bindingDecl.ID.String(),
-							"to":      toDecl.ID.String(),
-							"relId":   relDef.ID.String(),
-						}
-
-						decl := deepCopyRelDef(relDef)
-						decl.ID = staticUUID(seed)
-						selectors := relationship.SelectorSet{selectorSetItem}
-						decl.Selectors = &selectors
-						setRelStatus(decl, StatusApproved)
-
-						identified = append(identified, decl)
 					}
 				}
 			}
@@ -277,20 +312,22 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 	return identified
 }
 
-// collectBindingKindsTyped extracts binding component kinds from from selectors' match fields.
-func collectBindingKindsTyped(fromSels []relationship.SelectorItem) map[string]bool {
+// collectBindingKindsTyped extracts binding component kinds from both sides of a selector.
+func collectBindingKindsTyped(selectorSides ...[]relationship.SelectorItem) map[string]bool {
 	kinds := make(map[string]bool)
-	for _, fromSel := range fromSels {
-		if fromSel.Match == nil {
-			continue
-		}
-		for _, matchSels := range []*[]relationship.MatchSelectorItem{fromSel.Match.From, fromSel.Match.To} {
-			if matchSels == nil {
+	for _, selectors := range selectorSides {
+		for _, sel := range selectors {
+			if sel.Match == nil {
 				continue
 			}
-			for _, mSel := range *matchSels {
-				if mSel.Kind != "" && !strings.EqualFold(mSel.Kind, "self") {
-					kinds[mSel.Kind] = true
+			for _, matchSels := range []*[]relationship.MatchSelectorItem{sel.Match.From, sel.Match.To} {
+				if matchSels == nil {
+					continue
+				}
+				for _, mSel := range *matchSels {
+					if isConcreteBindingKind(mSel.Kind) {
+						kinds[mSel.Kind] = true
+					}
 				}
 			}
 		}
@@ -298,26 +335,158 @@ func collectBindingKindsTyped(fromSels []relationship.SelectorItem) map[string]b
 	return kinds
 }
 
-// indexToSelectorsByKindPairTyped indexes to selectors by "toKind#matchKind".
-func indexToSelectorsByKindPairTyped(toSels []relationship.SelectorItem) map[string]relationship.SelectorItem {
-	result := make(map[string]relationship.SelectorItem)
-	for _, toSel := range toSels {
-		toKind := selectorItemKind(toSel)
-		if toSel.Match == nil {
-			continue
+func isConcreteBindingKind(kind string) bool {
+	if kind == "" || kind == "*" || strings.EqualFold(kind, "self") {
+		return false
+	}
+	parsed, err := syntax.Parse(kind, syntax.Perl)
+	if err != nil {
+		return false
+	}
+	parsed = parsed.Simplify()
+	return !matchesEmptyOnly(parsed) &&
+		!matchesEveryString(parsed) &&
+		!matchesEveryNonEmptyString(parsed)
+}
+
+func isEmptyOrAnchorOp(op syntax.Op) bool {
+	return op == syntax.OpEmptyMatch ||
+		op == syntax.OpBeginLine ||
+		op == syntax.OpEndLine ||
+		op == syntax.OpBeginText ||
+		op == syntax.OpEndText
+}
+
+func matchesEmptyOnly(re *syntax.Regexp) bool {
+	if isEmptyOrAnchorOp(re.Op) {
+		return true
+	}
+	switch re.Op {
+	case syntax.OpCapture, syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpRepeat:
+		return matchesEmptyOnly(re.Sub[0])
+	case syntax.OpConcat, syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if !matchesEmptyOnly(sub) {
+				return false
+			}
 		}
-		for _, matchSels := range []*[]relationship.MatchSelectorItem{toSel.Match.From, toSel.Match.To} {
-			if matchSels == nil {
+		return true
+	}
+	return false
+}
+
+func matchesEveryString(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpCapture:
+		return matchesEveryString(re.Sub[0])
+	case syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if matchesEveryString(sub) {
+				return true
+			}
+		}
+	case syntax.OpConcat:
+		hasUniversal := false
+		for _, sub := range re.Sub {
+			if matchesEveryString(sub) {
+				hasUniversal = true
 				continue
 			}
-			for _, mSel := range *matchSels {
-				if mSel.Kind != "" && !strings.EqualFold(mSel.Kind, "self") {
-					result[toKind+"#"+mSel.Kind] = toSel
-				}
+			if !isEmptyOrAnchorOp(sub.Op) {
+				return false
+			}
+		}
+		return hasUniversal
+	case syntax.OpStar:
+		return matchesUniversalRuneLanguage(re.Sub[0])
+	case syntax.OpPlus:
+		return matchesEveryString(re.Sub[0])
+	case syntax.OpQuest:
+		return matchesEveryString(re.Sub[0]) || matchesEveryNonEmptyString(re.Sub[0])
+	case syntax.OpRepeat:
+		return re.Min == 0 &&
+			re.Max == -1 &&
+			matchesUniversalRuneLanguage(re.Sub[0])
+	}
+	return false
+}
+
+func matchesEveryNonEmptyString(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpCapture:
+		return matchesEveryNonEmptyString(re.Sub[0])
+	case syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if matchesEveryString(sub) || matchesEveryNonEmptyString(sub) {
+				return true
+			}
+		}
+	case syntax.OpConcat:
+		everyCount := 0
+		nonEmptyCount := 0
+		for _, sub := range re.Sub {
+			if matchesEveryString(sub) {
+				everyCount++
+				continue
+			}
+			if matchesEveryNonEmptyString(sub) {
+				nonEmptyCount++
+				continue
+			}
+			if !isEmptyOrAnchorOp(sub.Op) {
+				return false
+			}
+		}
+		return nonEmptyCount == 1 || (nonEmptyCount == 0 && everyCount > 0)
+	case syntax.OpPlus:
+		return matchesUniversalRuneLanguage(re.Sub[0])
+	case syntax.OpStar:
+		return matchesUniversalRuneLanguage(re.Sub[0])
+	case syntax.OpQuest:
+		return matchesEveryNonEmptyString(re.Sub[0])
+	case syntax.OpRepeat:
+		return re.Min <= 1 &&
+			re.Max == -1 &&
+			matchesUniversalRuneLanguage(re.Sub[0])
+	}
+	return false
+}
+
+func matchesAnyRune(re *syntax.Regexp) bool {
+	if re.Op == syntax.OpAnyChar || re.Op == syntax.OpAnyCharNotNL {
+		return true
+	}
+	if re.Op == syntax.OpCapture {
+		return matchesAnyRune(re.Sub[0])
+	}
+	if re.Op == syntax.OpAlternate {
+		for _, sub := range re.Sub {
+			if matchesAnyRune(sub) || matchesEveryString(sub) || matchesEveryNonEmptyString(sub) {
+				return true
 			}
 		}
 	}
-	return result
+	if re.Op != syntax.OpCharClass || len(re.Rune)%2 != 0 {
+		return false
+	}
+
+	coveredThrough := rune(-1)
+	for i := 0; i < len(re.Rune); i += 2 {
+		lo, hi := re.Rune[i], re.Rune[i+1]
+		if lo > coveredThrough+1 {
+			return false
+		}
+		if hi > coveredThrough {
+			coveredThrough = hi
+		}
+	}
+	return coveredThrough == rune(0x10FFFF)
+}
+
+func matchesUniversalRuneLanguage(re *syntax.Regexp) bool {
+	return matchesAnyRune(re) ||
+		matchesEveryString(re) ||
+		matchesEveryNonEmptyString(re)
 }
 
 // copyMatchSelector creates a deep copy of a MatchSelector, isolating MatchSelectorItem
@@ -385,8 +554,63 @@ func patchBindingSelectorIDsTyped(sel *relationship.SelectorItem, matchFromID, m
 	return cp
 }
 
+// componentMapCache memoizes toGenericMap per component for the lifetime of
+// one identification pass. toGenericMap is a JSON round-trip, and the result
+// is only read (by resolvePath), so a component's map can be shared by every
+// candidate pair it appears in. A nil cache disables memoization.
+type componentMapCache map[*component.ComponentDefinition]map[string]interface{}
+
+func (c componentMapCache) get(comp *component.ComponentDefinition) map[string]interface{} {
+	if m, ok := c[comp]; ok {
+		return m
+	}
+	m, _ := toGenericMap(comp)
+	if c != nil {
+		c[comp] = m
+	}
+	return m
+}
+
+// resolveComponentPath resolves "_" wildcards in path against comp. The
+// generic map is only built when the path actually contains a wildcard;
+// otherwise resolvePath would return the path unchanged without reading it.
+func resolveComponentPath(path []string, comp *component.ComponentDefinition, maps componentMapCache) []string {
+	if !slices.Contains(path, "_") {
+		return path
+	}
+	return resolvePath(path, maps.get(comp))
+}
+
+// valueForComponentAtPath reads the value at path in comp. Lookups outside
+// "configuration" go through the pass cache: configurationForComponentAtPath
+// converts the component with toGenericMap on every call for such paths, so
+// routing them through maps keeps the one-conversion-per-pass guarantee for
+// non-configuration refs too (e.g. ["displayName"]). Configuration paths
+// are unchanged, except that an aliased component's parent is also read from
+// the cache: getComponentConfiguration converts the parent on every call,
+// so without this the parent would be converted once per candidate pair. A
+// failed conversion still yields nil, as before.
+func valueForComponentAtPath(path []string, comp *component.ComponentDefinition, design *pattern.PatternFile, maps componentMapCache) interface{} {
+	if len(path) == 0 {
+		return nil
+	}
+	if path[0] == "configuration" {
+		if parent, refPath := resolveComponentAlias(comp.ID.String(), design); parent != nil {
+			return objectGetNested(objectGetNested(maps.get(parent), refPath, nil), popFirst(path), nil)
+		}
+		return configurationForComponentAtPath(path, comp, design)
+	}
+	return objectGetNested(maps.get(comp), path, nil)
+}
+
 // isValidBindingTyped checks if two components match via a binding selector's match field.
 func isValidBindingTyped(comp1, comp2 *component.ComponentDefinition, sel relationship.SelectorItem, design *pattern.PatternFile) bool {
+	return isValidBinding(comp1, comp2, sel, design, nil)
+}
+
+// isValidBinding is isValidBindingTyped with a caller-owned componentMapCache,
+// so a caller checking many pairs converts each component at most once.
+func isValidBinding(comp1, comp2 *component.ComponentDefinition, sel relationship.SelectorItem, design *pattern.PatternFile, maps componentMapCache) bool {
 	if sel.Match == nil {
 		return false
 	}
@@ -397,16 +621,13 @@ func isValidBindingTyped(comp1, comp2 *component.ComponentDefinition, sel relati
 		return false
 	}
 
-	mutatorMap, _ := toGenericMap(mutatorComp)
-	mutatedMap, _ := toGenericMap(mutatedComp)
-
 	count := min(len(mutatorPaths), len(mutatedPaths))
 
 	for i := range count {
-		resolvedFrom := resolvePath(mutatorPaths[i], mutatorMap)
-		resolvedTo := resolvePath(mutatedPaths[i], mutatedMap)
-		val1 := configurationForComponentAtPath(resolvedFrom, mutatorComp, design)
-		val2 := configurationForComponentAtPath(resolvedTo, mutatedComp, design)
+		resolvedFrom := resolveComponentPath(mutatorPaths[i], mutatorComp, maps)
+		resolvedTo := resolveComponentPath(mutatedPaths[i], mutatedComp, maps)
+		val1 := valueForComponentAtPath(resolvedFrom, mutatorComp, design, maps)
+		val2 := valueForComponentAtPath(resolvedTo, mutatedComp, design, maps)
 		if val1 != nil && val2 != nil && !deepEqual(val1, val2) {
 			return false
 		}
@@ -452,39 +673,121 @@ func extractMutatedFromMatch(match *relationship.MatchSelector, comp1, comp2 *co
 	return nil, nil
 }
 
+// matchBindingKind matches a component kind against a binding selector pattern
+// using a full-string anchor so exact kinds (e.g. RoleBinding) do not
+// substring-match related kinds (e.g. ClusterRoleBinding), unlike matchName
+// which remains unanchored for legacy non-binding model selectors.
+func matchBindingKind(kind, pattern string) bool {
+	if pattern == "*" {
+		return true
+	}
+	if kind == pattern {
+		return true
+	}
+	matched, err := regexp.MatchString("^("+pattern+")$", kind)
+	return err == nil && matched
+}
+
 // filterComponentsByKindTyped returns components matching the given kind.
 func filterComponentsByKindTyped(comps []*component.ComponentDefinition, kind string) []*component.ComponentDefinition {
+	if !isConcreteBindingKind(kind) {
+		return nil
+	}
 	var result []*component.ComponentDefinition
 	for _, comp := range comps {
-		if matchName(comp.Component.Kind, kind) {
+		if matchBindingKind(comp.Component.Kind, kind) {
 			result = append(result, comp)
 		}
 	}
 	return result
 }
 
-// filterComponentsByKindSetTyped returns components whose kind is in the given set.
-func filterComponentsByKindSetTyped(comps []*component.ComponentDefinition, kindSet map[string]relationship.SelectorItem) []*component.ComponentDefinition {
+func bindingSelectorFeasible(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
+	return matchBindingKind(comp.Component.Kind, selectorItemKind(sel)) &&
+		isRelationshipFeasible(sel, comp)
+}
+
+// filterComponentsBySelectorsTyped returns components feasible for at least
+// one selector, including its kind and model pattern.
+func filterComponentsBySelectorsTyped(comps []*component.ComponentDefinition, selectors []relationship.SelectorItem) []*component.ComponentDefinition {
 	var result []*component.ComponentDefinition
 	for _, comp := range comps {
-		if _, exists := kindSet[comp.Component.Kind]; exists {
-			result = append(result, comp)
+		for _, sel := range selectors {
+			if bindingSelectorFeasible(sel, comp) {
+				result = append(result, comp)
+				break
+			}
 		}
 	}
 	return result
 }
 
-// filterComponentsByToSelectorsTyped returns components matching any to selector kind.
-func filterComponentsByToSelectorsTyped(comps []*component.ComponentDefinition, toSels []relationship.SelectorItem) []*component.ComponentDefinition {
-	toKinds := make(map[string]bool)
-	for _, toSel := range toSels {
-		toKinds[selectorItemKind(toSel)] = true
+func inspectSelectorBindingKind(sel relationship.SelectorItem, bindingKind string) (matched, hasConcrete bool) {
+	if sel.Match == nil {
+		return false, false
 	}
-	var result []*component.ComponentDefinition
-	for _, comp := range comps {
-		if toKinds[comp.Component.Kind] || toKinds["*"] {
-			result = append(result, comp)
+	for _, matchSels := range []*[]relationship.MatchSelectorItem{sel.Match.From, sel.Match.To} {
+		if matchSels == nil {
+			continue
+		}
+		for _, mSel := range *matchSels {
+			if isConcreteBindingKind(mSel.Kind) {
+				hasConcrete = true
+				if matchBindingKind(bindingKind, mSel.Kind) {
+					return true, true
+				}
+			}
 		}
 	}
-	return result
+	return false, hasConcrete
+}
+
+// selectorNamesBindingKind reports whether a selector match field names
+// the given binding kind.
+func selectorNamesBindingKind(sel relationship.SelectorItem, bindingKind string) bool {
+	matched, _ := inspectSelectorBindingKind(sel, bindingKind)
+	return matched
+}
+
+// selectorMatchesBindingKind checks whether sel permits pairing with bindingKind.
+// If sel specifies any concrete binding kind in its match fields, bindingKind
+// must match one of them; otherwise it falls back to otherSide.
+func selectorMatchesBindingKind(sel relationship.SelectorItem, otherSide []relationship.SelectorItem, bindingKind string) bool {
+	matched, hasConcrete := inspectSelectorBindingKind(sel, bindingKind)
+	if matched {
+		return true
+	}
+	if hasConcrete {
+		return false
+	}
+	return bindingKindNamedBySelectors(otherSide, bindingKind)
+}
+
+func bindingKindNamedBySelectors(selectors []relationship.SelectorItem, bindingKind string) bool {
+	for _, sel := range selectors {
+		if selectorNamesBindingKind(sel, bindingKind) {
+			return true
+		}
+	}
+	return false
+}
+
+// bindingComponentModelFeasible checks the binding component against the
+// models named by the from and to selectors. The binding kind comes from
+// the match fields, which carry no model of their own, so the selector
+// models are the only model the relationship declares. An absent, empty or
+// wildcard selector model places no restriction, matching
+// isRelationshipFeasible, so the binding model is only checked when both
+// selectors name a model. Then the binding must belong to at least one of
+// them, which keeps a cross model relationship working when the binding
+// sits on one side, and rejects a foreign model binding when both
+// selectors name the same model.
+func bindingComponentModelFeasible(bindingDecl *component.ComponentDefinition, fromSel, toSel relationship.SelectorItem) bool {
+	for _, sel := range []relationship.SelectorItem{fromSel, toSel} {
+		if sel.Model == nil || sel.Model.Name == "" || sel.Model.Name == "*" {
+			return true
+		}
+	}
+	return matchName(bindingDecl.ModelReference.Name, fromSel.Model.Name) ||
+		matchName(bindingDecl.ModelReference.Name, toSel.Model.Name)
 }

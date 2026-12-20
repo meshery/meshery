@@ -17,9 +17,17 @@ const HeaderLabel = ({ label, icon, tooltip }) => (
   </Grid2>
 );
 
+const responsiveCellPadding = { xs: '8px 10px', sm: '12px 14px', md: '16px' };
+
 const SortableTableCell_ = ({ index, columnData, columnMeta, onSort, icon, tooltip }) => {
   return (
-    <TableCell key={index} onClick={onSort}>
+    <TableCell
+      key={index}
+      onClick={onSort}
+      sx={{
+        padding: responsiveCellPadding,
+      }}
+    >
       <Grid2 style={{ display: 'flex' }}>
         <HeaderLabel label={columnData.label} icon={icon} tooltip={tooltip} />
         <TableSortLabel
@@ -35,7 +43,11 @@ export const SortableTableCell = memo(SortableTableCell_);
 
 const DefaultTableCell_ = ({ columnData, icon, tooltip }) => {
   return (
-    <TableCell>
+    <TableCell
+      sx={{
+        padding: responsiveCellPadding,
+      }}
+    >
       <Grid2 style={{ display: 'flex' }}>
         <HeaderLabel label={columnData.label} icon={icon} tooltip={tooltip} />
       </Grid2>

@@ -17,13 +17,51 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import { useSearchGrafanaBoardsQuery } from '@/rtk-query/telemetryGrafana';
+import TelemetryError from '../common/TelemetryError';
 import type { BoardSummary, PinnedBoard } from './types';
 
 interface BoardLibraryProps {
   connectionID: string;
   baseURL?: string;
   pinned: PinnedBoard[];
+  canEdit: boolean;
   onTogglePin: (board: PinnedBoard, shouldPin: boolean) => void;
+}
+
+function dashboardHref(
+  baseURL: string | undefined,
+  { uid, url }: BoardSummary,
+): string | undefined {
+  if (!baseURL || !uid || !url?.startsWith('/') || url.startsWith('//')) return undefined;
+  try {
+    const base = new URL(baseURL);
+    if (base.protocol !== 'http:' && base.protocol !== 'https:') return undefined;
+    const dashboard = new URL(base.origin + url);
+    if (dashboard.origin !== base.origin || dashboard.pathname.startsWith('//')) return undefined;
+
+    const prefix = base.pathname.replace(/\/+$/, '');
+    const path = dashboard.pathname.replace(/\/$/, '');
+    const segments = path.split('/');
+    let route = segments.slice(-2);
+    if (segments.at(-3) === 'd') {
+      const slugged = segments.slice(-3);
+      if (decodeURIComponent(slugged[1]) === uid) {
+        route = slugged;
+      } else if (!prefix.endsWith(segments.slice(0, -2).join('/'))) {
+        // Only the configured mount can disambiguate a slugless /d/d/<uid>.
+        return undefined;
+      }
+    }
+    if (route[0] !== 'd' || decodeURIComponent(route[1]) !== uid) return undefined;
+
+    if (prefix) {
+      const trailingSlash = dashboard.pathname.endsWith('/') ? '/' : '';
+      dashboard.pathname = prefix + '/' + route.join('/') + trailingSlash;
+    }
+    return dashboard.href;
+  } catch {
+    return undefined;
+  }
 }
 
 const Row = styled(Box)(({ theme }) => ({
@@ -52,6 +90,7 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
   connectionID,
   baseURL,
   pinned,
+  canEdit,
   onTogglePin,
 }) => {
   const theme = useTheme();
@@ -64,11 +103,11 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
     return () => clearTimeout(t);
   }, [input]);
 
-  const { data, isFetching, isError } = useSearchGrafanaBoardsQuery(
+  const { currentData, isFetching, isError, error } = useSearchGrafanaBoardsQuery(
     { connectionID, search },
     { skip: !connectionID },
   );
-  const boards = (data as BoardSummary[] | undefined) ?? [];
+  const boards = (currentData as BoardSummary[] | undefined) ?? [];
   const pinnedUIDs = useMemo(() => new Set(pinned.map((b) => b.uid)), [pinned]);
 
   return (
@@ -93,9 +132,10 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
       {isError ? (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 3 }}>
           <WarningIcon style={{ color: theme.palette.warning.main }} />
-          <Typography color="textSecondary">
-            Could not reach Grafana. Check the connection and its credential.
-          </Typography>
+          <TelemetryError
+            error={error}
+            fallback="Could not reach Grafana. Check the connection and its credential."
+          />
         </Box>
       ) : !isFetching && boards.length === 0 ? (
         <Typography color="textSecondary" sx={{ mt: 3 }}>
@@ -105,6 +145,7 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
         <List>
           {boards.map((board) => {
             const isPinned = pinnedUIDs.has(board.uid);
+            const href = dashboardHref(baseURL, board);
             return (
               <Row key={board.uid}>
                 <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -117,13 +158,13 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
                     ))}
                   </Box>
                 </Box>
-                {baseURL && board.url && (
+                {href && (
                   <Tooltip title="Open in Grafana">
                     <IconButton
                       size="small"
                       aria-label="Open dashboard in Grafana"
                       component="a"
-                      href={`${baseURL.replace(/\/$/, '')}${board.url}`}
+                      href={href}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -134,6 +175,7 @@ const BoardLibrary: React.FC<BoardLibraryProps> = ({
                 <Tooltip title={isPinned ? 'Remove from telemetry' : 'Add to telemetry'}>
                   <IconButton
                     size="small"
+                    disabled={!canEdit || isFetching}
                     color={isPinned ? 'primary' : 'default'}
                     onClick={() => onTogglePin({ uid: board.uid, title: board.title }, !isPinned)}
                   >

@@ -2,6 +2,8 @@ import eventsReducer from './slices/events';
 import globalEnvironmentContextReducer from './slices/globalEnvironmentContext';
 import { configureStore } from '@reduxjs/toolkit';
 import { api } from '../rtk-query/index';
+import { pinWrites } from '../rtk-query/telemetryGrafana';
+import { panelWrites } from '../rtk-query/telemetryPrometheus';
 import mesheryUiReducer from './slices/mesheryUi';
 import prefTestReducer from './slices/prefTest';
 import adapterReducer from './slices/adapter';
@@ -16,6 +18,8 @@ export const store = configureStore({
     ui: mesheryUiReducer,
     prefTest: prefTestReducer,
     adapter: adapterReducer,
+    panelWrites,
+    pinWrites,
     [api.reducerPath]: api.reducer,
   },
   middleware: (getDefaultMiddleware) =>

@@ -107,9 +107,29 @@ const StyledResponsiveImage = styled('img')({
   flexShrink: 0,
 });
 
-const ResponsiveImage = ({ src, alt, testId }: { src: string; alt?: string; testId?: string }) => (
-  <StyledResponsiveImage data-testid={testId} src={src} alt={alt || ''} />
-);
+// Shown when an extension supplies no icon, or its icon fails to load.
+export const DEFAULT_EXTENSION_ICON = '/static/img/meshery-logo/meshery-logo.svg';
+
+const ResponsiveImage = ({ src, alt, testId }: { src: string; alt?: string; testId?: string }) => {
+  // Remember which source failed rather than a boolean, so a new `src` gets a
+  // fresh attempt without an effect to reset the flag.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const resolvedSrc = failedSrc === src ? DEFAULT_EXTENSION_ICON : src;
+
+  return (
+    <StyledResponsiveImage
+      data-testid={testId}
+      src={resolvedSrc}
+      alt={alt || ''}
+      onError={() => {
+        // If the default icon itself fails, do nothing, so onError cannot loop.
+        if (resolvedSrc !== DEFAULT_EXTENSION_ICON) {
+          setFailedSrc(src);
+        }
+      }}
+    />
+  );
+};
 
 const resolveExtensionHref = (href?: ExtensionMetadata['href']) => {
   if (!href) {
@@ -147,7 +167,7 @@ const resolveExtensionHref = (href?: ExtensionMetadata['href']) => {
   return '/extension' + ensureLeadingSlash(href.uri);
 };
 
-const InstallableExtension: React.FC<InstallableExtensionProps> = ({ extension }) => {
+export const InstallableExtension: React.FC<InstallableExtensionProps> = ({ extension }) => {
   const { notify } = useNotification();
   const { data: providerCaps } = useGetProviderCapabilitiesQuery();
   const [installProviderExtension, { isLoading: isInstalling }] =
@@ -183,8 +203,7 @@ const InstallableExtension: React.FC<InstallableExtensionProps> = ({ extension }
   const isMutating = isInstalling || isRemoving || isRemovingFromProvider;
   const installReady = Boolean(extension.packagePath);
 
-  const iconSrc =
-    extension.icon || extension.metadata?.icon || '/static/img/extensions/default-extension.svg';
+  const iconSrc = extension.icon || extension.metadata?.icon || DEFAULT_EXTENSION_ICON;
   const description =
     extension.description || extension.metadata?.description || 'No description available.';
 

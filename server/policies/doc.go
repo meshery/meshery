@@ -1,7 +1,6 @@
 // Package policies implements Meshery's native Go relationship evaluation
-// engine. It replaces the legacy Open Policy Agent (OPA) Rego rules with
-// typed Go policies that operate directly on the v1beta1 pattern model and
-// the v1beta2 relationship model.
+// engine. Its policies are typed Go code that operates directly on the
+// v1beta1 pattern model and the v1beta2 relationship model.
 //
 // # Evaluation pipeline
 //
@@ -10,19 +9,18 @@
 // the pipeline in [GoEngine.evaluate]:
 //
 //  1. Validate. For every implicated existing relationship whose
-//     components no longer exist in the design
-//     (fromOrToComponentsDontExist), call
-//     [RelationshipPolicy.IsInvalid]. When both conditions hold, the
-//     relationship receives a status update to "deleted".
+//     components no longer exist in the design (fromOrToComponentsDontExist)
+//     or whose configuration is semantically invalid ([RelationshipPolicy.IsInvalid]),
+//     the relationship receives a status update to "deleted". Pending
+//     relationships are preserved until their components become available.
 //  2. Identify. For every relationship in scope, call
 //     [RelationshipPolicy.IdentifyRelationship]. Each returned relationship
 //     is deduplicated against the existing design via
 //     [RelationshipPolicy.AlreadyExists] and emitted as an add-relationship
 //     action.
-//  2a. Inventory additions. [identifyInventoryAdditions] auto-creates any
-//      parent declarations a child references but the design does not
-//      contain (Namespace for a namespaced resource, etc.). This mirrors
-//      the Rego engine's identify_additions step.
+//     2a. Inventory additions. [identifyInventoryAdditions] auto-creates any
+//     parent declarations a child references but the design does not
+//     contain (Namespace for a namespaced resource, etc.).
 //  3. Side effects. For every implicated relationship, approve identified
 //     ones, clean up deleted ones, and apply policy-specific side effects
 //     (configuration patches, alias node creation, ...).

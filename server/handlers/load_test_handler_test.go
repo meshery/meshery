@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,9 +18,11 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 type fakeLoadTestProvider struct {
@@ -30,6 +34,15 @@ func (f *fakeLoadTestProvider) GetPerformanceProfile(req *http.Request, profileI
 		Metadata: map[string]interface{}{},
 	}
 	return json.Marshal(profile)
+}
+
+type errorLoadTestProvider struct {
+	*models.DefaultLocalProvider
+	err error
+}
+
+func (e *errorLoadTestProvider) GetPerformanceProfile(req *http.Request, profileID string) ([]byte, error) {
+	return nil, e.err
 }
 
 // TestErrParseBoolNilError verifies that ErrParseBool handles a nil error gracefully
@@ -66,6 +79,59 @@ func TestLoadTestBlankName(t *testing.T) {
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 			assert.Equal(t, ErrBlankNameCode, body.Code)
 			assert.Contains(t, body.Error, "name field is blank")
+		})
+	}
+}
+
+// TestLoadTestMalformedInputIsBadRequest verifies that unparseable load test input returns 400.
+func TestLoadTestMalformedInputIsBadRequest(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	tests := []struct {
+		name        string
+		req         func() *http.Request
+		code        string
+		errContains string
+	}{
+		{
+			name: "truncated JSON config",
+			req: func() *http.Request {
+				r := httptest.NewRequest(http.MethodPost, "/api/perf/profile/run", bytes.NewBufferString(`{"test": {"name": "x", `))
+				r.Header.Set("Content-Type", "application/json")
+				return r
+			},
+			code: models.ErrUnmarshalCode,
+		},
+		{
+			name: "badly indented YAML config",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodPost, "/api/perf/profile/run", bytes.NewBufferString("test:\n  name: x\n   duration: 30s\n"))
+			},
+			code:        models.ErrUnmarshalCode,
+			errContains: "yaml:",
+		},
+		{
+			name: "query string with an invalid escape",
+			req: func() *http.Request {
+				return httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=t&url=http://example.com&headers=%zz", nil)
+			},
+			code: ErrParseBoolCode,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.LoadTestHandler(rec, tc.req(), nil, nil, provider)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			var body struct {
+				Code  string `json:"code"`
+				Error string `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
+			assert.Equal(t, tc.code, body.Code)
+			if tc.errContains != "" {
+				assert.Contains(t, rec.Body.String(), tc.errContains)
+			}
 		})
 	}
 }
@@ -138,19 +204,23 @@ func TestLoadTestHandlerInvalidURL(t *testing.T) {
 func TestLoadTestUsingSMPHandlerInvalidURL(t *testing.T) {
 	testCases := []struct {
 		name string
-		url  string
+		urls []string
 	}{
 		{
 			name: "Schemeless URL",
-			url:  "example.com",
+			urls: []string{"example.com"},
 		},
 		{
 			name: "Host and port without scheme",
-			url:  "example.com:8080",
+			urls: []string{"example.com:8080"},
 		},
 		{
 			name: "Malformed URL with parse error",
-			url:  "http://[::1]:namedport",
+			urls: []string{"http://[::1]:namedport"},
+		},
+		{
+			name: "Invalid URL after a valid endpoint",
+			urls: []string{"https://meshery.io", "/relative/endpoint"},
 		},
 	}
 
@@ -166,7 +236,7 @@ func TestLoadTestUsingSMPHandlerInvalidURL(t *testing.T) {
 					"duration": "1s",
 					"clients": []map[string]interface{}{
 						{
-							"endpointUrls": []string{tc.url},
+							"endpointUrls": tc.urls,
 						},
 					},
 				},
@@ -179,8 +249,9 @@ func TestLoadTestUsingSMPHandlerInvalidURL(t *testing.T) {
 
 			req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/run", bytes.NewReader(payloadBytes))
 			rec := httptest.NewRecorder()
+			provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
 
-			h.LoadTestUsingSMPHandler(rec, req, nil, nil, nil)
+			h.LoadTestUsingSMPHandler(rec, req, nil, nil, provider)
 
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("expected status 400 Bad Request, got %d. Body: %s", rec.Code, rec.Body.String())
@@ -199,6 +270,77 @@ func TestLoadTestUsingSMPHandlerInvalidURL(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuildLoadTestTargetsIncludesEveryClientAndEndpoint(t *testing.T) {
+	var perfTest models.PerformanceTestConfigFile
+	err := json.Unmarshal([]byte(`{
+		"test": {
+			"name": "multi-client",
+			"duration": "1s",
+			"clients": [
+				{"connections": 3, "rps": 7, "endpointUrls": ["https://one.example", "https://two.example"]},
+				{"connections": 5, "rps": 11, "endpointUrls": ["https://three.example"]}
+			]
+		}
+	}`), &perfTest)
+	require.NoError(t, err)
+
+	targets, err := buildLoadTestTargets(&perfTest, &models.LoadTestOptions{
+		Duration:      time.Second,
+		LoadGenerator: models.FortioLG,
+	})
+	require.NoError(t, err)
+	require.Len(t, targets, 3)
+
+	assert.Equal(t, 0, targets[0].clientIndex)
+	assert.Equal(t, "https://one.example", targets[0].options.URL)
+	assert.Equal(t, 3, targets[0].options.HTTPNumThreads)
+	assert.Equal(t, float64(7), targets[0].options.HTTPQPS)
+	assert.Equal(t, 0, targets[1].clientIndex)
+	assert.Equal(t, "https://two.example", targets[1].options.URL)
+	assert.Equal(t, 1, targets[2].clientIndex)
+	assert.Equal(t, "https://three.example", targets[2].options.URL)
+	assert.Equal(t, 5, targets[2].options.HTTPNumThreads)
+	assert.Equal(t, float64(11), targets[2].options.HTTPQPS)
+}
+
+func TestBuildLoadTestTargetsRejectsInvalidEndpointFromLaterClient(t *testing.T) {
+	var perfTest models.PerformanceTestConfigFile
+	err := json.Unmarshal([]byte(`{
+		"test": {
+			"name": "multi-client",
+			"clients": [
+				{"endpointUrls": ["https://one.example"]},
+				{"endpointUrls": ["/invalid"]}
+			]
+		}
+	}`), &perfTest)
+	require.NoError(t, err)
+
+	_, err = buildLoadTestTargets(&perfTest, &models.LoadTestOptions{})
+	require.Error(t, err)
+	invalidURL, ok := err.(invalidLoadTestEndpointError)
+	require.True(t, ok)
+	assert.Equal(t, "/invalid", invalidURL.endpoint)
+}
+
+func TestBuildLoadTestTargetsRejectsClientWithoutEndpoints(t *testing.T) {
+	var perfTest models.PerformanceTestConfigFile
+	err := json.Unmarshal([]byte(`{
+		"test": {
+			"name": "multi-client",
+			"clients": [
+				{"endpointUrls": ["https://one.example"]},
+				{"connections": 2}
+			]
+		}
+	}`), &perfTest)
+	require.NoError(t, err)
+
+	_, err = buildLoadTestTargets(&perfTest, &models.LoadTestOptions{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "client 2")
 }
 
 // mockLoadTestProvider provides configurable performance profile responses for unit tests.
@@ -238,13 +380,17 @@ func TestLoadTestHandler_CertificateTempFileCleanedUpOnExit(t *testing.T) {
 		log:    newTestLogger(t),
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/test-profile-id/run?cert=true&name=test-run&url=:", nil)
+	profileID := uuid.Must(uuid.NewV4()).String()
+	req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/"+profileID+"/run?cert=true&name=test-run&url=:", nil)
 	req = mux.SetURLVars(req, map[string]string{
-		"id": "test-profile-id",
+		"id": profileID,
 	})
 	rec := httptest.NewRecorder()
 
 	h.LoadTestHandler(rec, req, nil, nil, provider)
+
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), ErrInvalidLTURLCode)
 
 	// Verify that any temp certificate created with pattern "meshery-test-ca-*.crt" was deleted
 	tempDir := os.TempDir()
@@ -294,9 +440,10 @@ func TestLoadTestHandler_CertificateInvalidFile_NoPanic(t *testing.T) {
 				log:    newTestLogger(t),
 			}
 
-			req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/test-profile-id/run?cert=true&name=test-run&url=:", nil)
+			profileID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/"+profileID+"/run?cert=true&name=test-run&url=:", nil)
 			req = mux.SetURLVars(req, map[string]string{
-				"id": "test-profile-id",
+				"id": profileID,
 			})
 			rec := httptest.NewRecorder()
 
@@ -306,12 +453,84 @@ func TestLoadTestHandler_CertificateInvalidFile_NoPanic(t *testing.T) {
 			})
 
 			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), ErrCreateFileCode)
 
 			// Verify temp file is cleaned up
 			tempDir := os.TempDir()
 			matches, err := filepath.Glob(filepath.Join(tempDir, "meshery-panic-test-*.crt"))
 			require.NoError(t, err)
 			assert.Empty(t, matches, "expected temporary certificate file to be removed even on error")
+		})
+	}
+}
+
+// TestLoadTestHandler_CertificateNameEdgeCases_NoPanic ensures LoadTestHandler does not panic
+// when ca_certificate.name lacks an extension, is empty, or contains multi-byte UTF-8 characters.
+func TestLoadTestHandler_CertificateNameEdgeCases_NoPanic(t *testing.T) {
+	testCases := []struct {
+		name     string
+		certName string
+	}{
+		{
+			name:     "filename without extension",
+			certName: "meshery-noext-test-ca",
+		},
+		{
+			name:     "empty filename",
+			certName: "",
+		},
+		{
+			name:     "UTF-8 filename with dot",
+			certName: "meshery-café-test.crt",
+		},
+		{
+			name:     "path traversal filename stripped to base name",
+			certName: "../../evil.crt",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			t.Setenv("TMP", tmp)
+			t.Setenv("TEMP", tmp)
+
+			profile := models.PerformanceProfile{
+				Name: "test-profile",
+				Metadata: map[string]interface{}{
+					"ca_certificate": map[string]interface{}{
+						"name": tc.certName,
+						"file": "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----",
+					},
+				},
+			}
+			profileBytes, err := json.Marshal(profile)
+			require.NoError(t, err)
+
+			provider := &mockLoadTestProvider{profileData: profileBytes}
+			h := &Handler{
+				config: &models.HandlerConfig{},
+				log:    newTestLogger(t),
+			}
+
+			profileID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/"+profileID+"/run?cert=true&name=test-run&url=:", nil)
+			req = mux.SetURLVars(req, map[string]string{
+				"id": profileID,
+			})
+			rec := httptest.NewRecorder()
+
+			assert.NotPanics(t, func() {
+				h.LoadTestHandler(rec, req, nil, nil, provider)
+			})
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), ErrInvalidLTURLCode)
+
+			entries, err := os.ReadDir(tmp)
+			require.NoError(t, err)
+			assert.Empty(t, entries, "expected temporary certificate file to be removed upon handler exit")
 		})
 	}
 }
@@ -338,15 +557,19 @@ func TestLoadTestHandler_CertificateUnsetParam_DoesNotCreateTempFile(t *testing.
 	}
 
 	// Request without cert=true param
-	req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/test-profile-id/run?name=test-run&url=:", nil)
+	profileID := uuid.Must(uuid.NewV4()).String()
+	req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/"+profileID+"/run?name=test-run&url=:", nil)
 	req = mux.SetURLVars(req, map[string]string{
-		"id": "test-profile-id",
+		"id": profileID,
 	})
 	rec := httptest.NewRecorder()
 
 	assert.NotPanics(t, func() {
 		h.LoadTestHandler(rec, req, nil, nil, provider)
 	})
+
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), ErrInvalidLTURLCode)
 
 	tempDir := os.TempDir()
 	matches, err := filepath.Glob(filepath.Join(tempDir, "meshery-nocert-test-*.crt"))
@@ -521,4 +744,350 @@ func TestLoadTestHandler_ClientDisconnect_NoPanic(t *testing.T) {
 		// Wait for Fortio and background draining to finish cleanly
 		time.Sleep(1200 * time.Millisecond)
 	})
+}
+
+func TestLoadTestHandler_InvalidProfileID(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/not-a-valid-uuid/run?name=test&url=http://example.com", nil)
+	req = mux.SetURLVars(req, map[string]string{"id": "not-a-valid-uuid"})
+	rec := httptest.NewRecorder()
+
+	h.LoadTestHandler(rec, req, nil, nil, provider)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 for invalid profile id; body: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), models.ErrInvalidUUIDValueCode) {
+		t.Errorf("expected error body to contain %s, got: %s", models.ErrInvalidUUIDValueCode, rec.Body.String())
+	}
+}
+
+func TestLoadTestHandler_NilProfileID(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+
+	nilID := uuid.Nil.String()
+	req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/"+nilID+"/run?name=test&url=http://example.com", nil)
+	req = mux.SetURLVars(req, map[string]string{"id": nilID})
+	rec := httptest.NewRecorder()
+
+	h.LoadTestHandler(rec, req, nil, nil, provider)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 for nil profile id; body: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), models.ErrInvalidUUIDValueCode) {
+		t.Errorf("expected error body to contain %s, got: %s", models.ErrInvalidUUIDValueCode, rec.Body.String())
+	}
+}
+
+func TestLoadTestHandler_InvalidProfileIDRejectedBeforeSMPDispatch(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	smpBody := `{"test":{"name":"smp-test","duration":"1s","clients":[{"endpointUrls":["http://example.com"]}]}}`
+
+	for _, tc := range []struct {
+		name string
+		id   string
+	}{
+		{"malformed UUID with SMP body", "not-a-valid-uuid"},
+		{"zero UUID with SMP body", uuid.Nil.String()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/user/performance/profiles/"+tc.id+"/run", bytes.NewBufferString(smpBody))
+			req = mux.SetURLVars(req, map[string]string{"id": tc.id})
+			rec := httptest.NewRecorder()
+
+			h.LoadTestHandler(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 before SMP dispatch; body: %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), models.ErrInvalidUUIDValueCode) {
+				t.Errorf("expected error body to contain %s, got: %s", models.ErrInvalidUUIDValueCode, rec.Body.String())
+			}
+		})
+	}
+
+	// Preserve body-based SMP dispatch when profileID is empty.
+	t.Run("empty profile ID still dispatches to SMP handler", func(t *testing.T) {
+		invalidURLBody := `{"test":{"name":"smp-test","duration":"1s","clients":[{"endpointUrls":["example.com"]}]}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/run", bytes.NewBufferString(invalidURLBody))
+		rec := httptest.NewRecorder()
+
+		h.LoadTestHandler(rec, req, nil, nil, provider)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400 from SMP handler; body: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), ErrInvalidLTURLCode) {
+			t.Errorf("expected error body to contain %s (proving SMP dispatch ran), got: %s", ErrInvalidLTURLCode, rec.Body.String())
+		}
+	})
+}
+
+func TestLoadTestHandler_NotFoundProfileID(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	testUUID := uuid.Must(uuid.NewV4()).String()
+
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{"gorm record not found", gorm.ErrRecordNotFound},
+		{"meshkit result not found", models.ErrResultNotFound(fmt.Errorf("profile not found"))},
+		{"provider 404 status", httputil.WithProviderStatus(fmt.Errorf("remote profile not found"), http.StatusNotFound)},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &errorLoadTestProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{},
+				err:                  tc.err,
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/"+testUUID+"/run?name=test&url=http://example.com", nil)
+			req = mux.SetURLVars(req, map[string]string{"id": testUUID})
+			rec := httptest.NewRecorder()
+
+			h.LoadTestHandler(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404 for not found profile; body: %s", rec.Code, rec.Body.String())
+			}
+
+			var body struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("failed to decode response JSON: %v; body: %s", err, rec.Body.String())
+			}
+			if body.Code != models.ErrResultNotFoundCode {
+				t.Errorf("code = %q, want %q; body: %s", body.Code, models.ErrResultNotFoundCode, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestLoadTestHandler_NilProvider(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+
+	testUUID := uuid.Must(uuid.NewV4()).String()
+	req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/"+testUUID+"/run?name=test&url=http://example.com", nil)
+	req = mux.SetURLVars(req, map[string]string{"id": testUUID})
+	rec := httptest.NewRecorder()
+
+	h.LoadTestHandler(rec, req, nil, nil, nil)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 for nil provider; body: %s", rec.Code, rec.Body.String())
+	}
+	assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+}
+
+func TestLoadTestUsingSMPHandler_NilProvider(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/perf/profile/run", bytes.NewBufferString(`{"test":{"name":"smp-test","clients":[{"endpointUrls":["http://example.com"]}]}}`))
+	rec := httptest.NewRecorder()
+
+	h.LoadTestUsingSMPHandler(rec, req, nil, nil, nil)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 for nil provider; body: %s", rec.Code, rec.Body.String())
+	}
+	assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+}
+
+func TestLoadTestHandler_NilLogger_DoesNotPanic(t *testing.T) {
+	h := &Handler{log: nil}
+	provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+
+	// Test 1: Invalid URL error path with nil logger
+	req := httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=test&url=invalid-url", nil)
+	rec := httptest.NewRecorder()
+	require.NotPanics(t, func() {
+		h.LoadTestHandler(rec, req, nil, nil, provider)
+	})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// Test 2: Invalid profile ID path with nil logger
+	req = httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/invalid-id/run?name=test&url=http://example.com", nil)
+	req = mux.SetURLVars(req, map[string]string{"id": "invalid-id"})
+	rec = httptest.NewRecorder()
+	require.NotPanics(t, func() {
+		h.LoadTestHandler(rec, req, nil, nil, provider)
+	})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// Test 3: Blank name error path with nil logger
+	req = httptest.NewRequest(http.MethodGet, "/api/perf/profile/run?name=", nil)
+	rec = httptest.NewRecorder()
+	require.NotPanics(t, func() {
+		h.LoadTestHandler(rec, req, nil, nil, provider)
+	})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestGetSMPServiceMeshes_NilRegistryManager(t *testing.T) {
+	h := &Handler{
+		log:             newTestLogger(t),
+		registryManager: nil,
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/perf/service-mesh", nil)
+	rec := httptest.NewRecorder()
+
+	require.NotPanics(t, func() {
+		h.GetSMPServiceMeshes(rec, req, nil, nil, nil)
+	})
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, rec.Body.String(), ErrRetrieveDataCode)
+}
+
+func TestGetSMPServiceMeshes_NilReceiverAndLogger_DoesNotPanic(t *testing.T) {
+	var nilH *Handler
+	h := &Handler{
+		log:             nil,
+		registryManager: nil,
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/perf/service-mesh", nil)
+	for _, tc := range []*Handler{nilH, h} {
+		rec := httptest.NewRecorder()
+		require.NotPanics(t, func() {
+			tc.GetSMPServiceMeshes(rec, req, nil, nil, nil)
+		})
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.Contains(t, rec.Body.String(), ErrRetrieveDataCode)
+	}
+}
+
+func TestLoadTestHandlerInvalidQueryParams(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	provider := &fakeLoadTestProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	tests := []struct {
+		name string
+		url  string
+	}{
+		{
+			name: "non-numeric t",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=abc",
+		},
+		{
+			name: "non-numeric c",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&c=xyz",
+		},
+		{
+			name: "duration overflow",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=9223372037&dur=s",
+		},
+		{
+			name: "duration overflow minutes",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=153722868&dur=m",
+		},
+		{
+			name: "duration overflow hours",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&t=2562048&dur=h",
+		},
+		{
+			name: "non-numeric qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=abc",
+		},
+		{
+			name: "NaN qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=NaN",
+		},
+		{
+			name: "unsigned Inf qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=Inf",
+		},
+		{
+			name: "Infinity qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=Infinity",
+		},
+		{
+			name: "positive Inf qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=%2BInf",
+		},
+		{
+			name: "negative Inf qps",
+			url:  "/api/perf/profile/run?name=test&url=https://example.com&qps=-Inf",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.url, nil)
+			rec := httptest.NewRecorder()
+			h.LoadTestHandler(rec, req, nil, nil, provider)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			var body struct {
+				Code string `json:"code"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			assert.Equal(t, ErrParseBoolCode, body.Code)
+		})
+	}
+}
+
+func TestLoadTestHandlerPreservesDefaultQueryParams(t *testing.T) {
+	tests := []struct {
+		name  string
+		query url.Values
+	}{
+		{
+			name: "omitted t c dur qps use defaults",
+			query: url.Values{
+				"name": {"defaults-omitted"},
+			},
+		},
+		{
+			name: "non-positive t c qps clamp to defaults",
+			query: url.Values{
+				"name": {"defaults-clamped"},
+				"t":    {"0"},
+				"c":    {"-1"},
+				"qps":  {"-5"},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			target := &methodRecorder{methods: map[string]bool{}}
+			srv := httptest.NewServer(target)
+			defer srv.Close()
+
+			profile, err := json.Marshal(models.PerformanceProfile{
+				Name:     "defaults-profile",
+				Metadata: map[string]interface{}{},
+			})
+			require.NoError(t, err)
+
+			h := &Handler{
+				config: &models.HandlerConfig{},
+				log:    newTestLogger(t),
+			}
+			query := url.Values{}
+			for k, v := range tc.query {
+				query[k] = v
+			}
+			query.Set("url", srv.URL)
+
+			profileID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodGet, "/api/user/performance/profiles/"+profileID+"/run?"+query.Encode(), nil)
+			req = mux.SetURLVars(req, map[string]string{"id": profileID})
+			rec := httptest.NewRecorder()
+
+			h.LoadTestHandler(rec, req, &models.Preference{}, &models.User{}, &savedProfileProvider{profile: profile})
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Header().Get("Content-Type"), "text/event-stream")
+			assert.Contains(t, rec.Body.String(), `"status":"success"`)
+			assert.Equal(t, []string{http.MethodGet}, target.seen())
+		})
+	}
 }

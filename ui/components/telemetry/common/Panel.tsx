@@ -17,11 +17,10 @@ import type { ChartSeries, PanelMeta } from './types';
 
 interface PanelProps {
   panel: PanelMeta;
-  // Data + state are computed once at the board/grid level (one batched request)
-  // and passed down, so this component is purely presentational.
   series: ChartSeries[];
   loading: boolean;
   error: string | null;
+  showDataOnError?: boolean;
 }
 
 const STAT_TYPES = new Set(['stat', 'singlestat', 'gauge']);
@@ -71,13 +70,14 @@ const StatValue = styled(Typography)(() => ({
 /**
  * Panel renders a single panel from already-fetched series as either a
  * time-series chart or a single-stat value, with explicit loading / error /
- * empty states. Data fetching is owned by the parent grid (one batched request).
+ * empty states. The parent grid owns data fetching.
  */
-const Panel: React.FC<PanelProps> = ({ panel, series, loading, error }) => {
+const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOnError }) => {
   const theme = useTheme();
 
   const isStat = STAT_TYPES.has(panel.type);
-  const hasData = series.length > 0 && series.some((s) => s.points.length > 0);
+  const firstWithData = series.find((s) => s.points.length > 0);
+  const partialFailure = error && showDataOnError && !!firstWithData;
 
   let body: React.ReactNode;
   if (loading && series.length === 0) {
@@ -86,20 +86,22 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error }) => {
         <CircularProgress size={22} />
       </Center>
     );
-  } else if (error) {
+  } else if (error && !partialFailure) {
     body = (
-      <Center>
-        <Tooltip title={error}>
-          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
-            <WarningIcon style={{ color: theme.palette.warning.default }} />
-            <Typography variant="caption" color="textSecondary">
-              Query failed
-            </Typography>
-          </Box>
-        </Tooltip>
+      <Center sx={{ overflow: 'auto' }}>
+        <Box role="alert" sx={{ maxHeight: '100%', overflowY: 'auto', px: 1 }}>
+          <WarningIcon style={{ color: theme.palette.warning.default }} />
+          <Typography
+            variant="caption"
+            color="error"
+            sx={{ display: 'block', overflowWrap: 'anywhere' }}
+          >
+            {error}
+          </Typography>
+        </Box>
       </Center>
     );
-  } else if (!hasData) {
+  } else if (!firstWithData) {
     body = (
       <Center>
         <Typography variant="caption" color="textSecondary">
@@ -108,7 +110,8 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error }) => {
       </Center>
     );
   } else if (isStat) {
-    const last = series[0].points[series[0].points.length - 1];
+    const stat = partialFailure ? firstWithData : series[0];
+    const last = stat.points[stat.points.length - 1];
     const value = last ? last[1] : NaN;
     body = (
       <Center>
@@ -116,9 +119,9 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error }) => {
           <StatValue variant="h3" color="primary">
             {formatValue(value, panel.unit)}
           </StatValue>
-          {series[0].name && (
+          {stat.name && (
             <Typography variant="caption" color="textSecondary" noWrap display="block">
-              {series[0].name}
+              {stat.name}
             </Typography>
           )}
         </Box>
@@ -145,7 +148,14 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error }) => {
         action={loading && series.length > 0 ? <CircularProgress size={14} /> : null}
         sx={{ py: 1, px: 2 }}
       />
-      <Body>{body}</Body>
+      <Body>
+        {partialFailure && (
+          <Typography role="alert" variant="caption">
+            Some panel queries failed.
+          </Typography>
+        )}
+        {body}
+      </Body>
     </PanelCard>
   );
 };

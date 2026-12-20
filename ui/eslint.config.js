@@ -131,7 +131,6 @@ const legacyLiteralColorOffenders = [
   'components/meshery-mesh-interface/PatternService/RJSFCustomComponents/CustomBaseInput.tsx',
   'components/meshery-mesh-interface/PatternService/RJSFCustomComponents/ObjectFieldTemplate.tsx',
   'components/meshery-mesh-interface/PatternServiceForm.tsx',
-  'components/designs/patterns/MesheryPatternCard.tsx',
   'components/designs/patterns/MesheryPatternGridView.tsx',
   'components/designs/patterns/MesheryPatterns.columns.tsx',
   'components/designs/patterns/MesheryPatterns.tsx',
@@ -187,6 +186,7 @@ const legacyMaxLineOffenders = [
 // proactive warning threshold (§8.4) but stay under the hard 1000-line ceiling.
 // Allowlisted so CI stays green; entries leave the list as files get split up.
 const legacyMaxLineSoftOffenders = [
+  'components/environments/index.test.tsx',
   'components/environments/index.tsx',
   'components/layout/Navigator/Navigator.tsx',
   'components/performance/PerformanceResults.tsx',

@@ -57,7 +57,7 @@ mesheryctl filter import /path/to/filter.wasm --name [string]
 	Args: cobra.MinimumNArgs(0),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// for formatting errors
-		subCmdUsed := cmd.Use
+		subCmdUsed := cmd.Name()
 
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -116,11 +116,11 @@ mesheryctl filter import /path/to/filter.wasm --name [string]
 				}
 
 				content := string(cfgFile)
-				body.Config = content
+				body.Config = &content
 			} else {
 				utils.Log.Info("config: ")
 				utils.Log.Info(cfg)
-				body.Config = cfg
+				body.Config = &cfg
 			}
 		}
 

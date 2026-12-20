@@ -1,13 +1,16 @@
 package workspaces
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/gofrs/uuid"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/schemas/models/v1beta3/workspace"
 )
 
 func TestListWorkspaces(t *testing.T) {
@@ -60,4 +63,63 @@ func TestListWorkspaces(t *testing.T) {
 
 	mesheryctlflags.InitValidators(WorkSpaceCmd)
 	utils.InvokeMesheryctlTestListCommand(t, update, WorkSpaceCmd, tests, currentDirectory, "organization")
+}
+
+func TestProcessDataToDisplay_NilResponse(t *testing.T) {
+	rows, total := processDataToDisplay(nil)
+	if len(rows) != 0 {
+		t.Fatalf("expected 0 rows for nil response, got %d", len(rows))
+	}
+	if total != 0 {
+		t.Fatalf("expected total 0 for nil response, got %d", total)
+	}
+}
+
+func TestProcessDataToDisplay_NilOrganizationID(t *testing.T) {
+	wsID := uuid.Must(uuid.FromString("0dd47d1a-d1c9-47dc-897c-40bf4a71d96b"))
+	orgID := uuid.Must(uuid.FromString("2d2c0b60-076a-4f0a-8a63-de538570a553"))
+
+	page := &workspace.WorkspacePage{
+		TotalCount: 2,
+		Workspaces: []workspace.AvailableWorkspace{
+			{
+				ID:             wsID,
+				Name:           "workspace-without-org",
+				OrganizationID: nil,
+			},
+			{
+				ID:             wsID,
+				Name:           "workspace-with-org",
+				OrganizationID: &orgID,
+				Description:    "has org",
+			},
+		},
+	}
+
+	rows, total := processDataToDisplay(page)
+	if total != 2 {
+		t.Fatalf("expected total 2, got %d", total)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 rows, got %d", len(rows))
+	}
+	if rows[0][2] != "N/A" {
+		t.Fatalf("expected Organization ID 'N/A' for nil OrganizationID, got %q", rows[0][2])
+	}
+	if rows[1][2] != orgID.String() {
+		t.Fatalf("expected Organization ID %q, got %q", orgID.String(), rows[1][2])
+	}
+
+	const rawJSON = `{"totalCount":1,"workspaces":[{"id":"0dd47d1a-d1c9-47dc-897c-40bf4a71d96b","name":"remote-ws"}]}`
+	var decoded workspace.WorkspacePage
+	if err := json.Unmarshal([]byte(rawJSON), &decoded); err != nil {
+		t.Fatalf("unexpected error unmarshaling workspace page: %v", err)
+	}
+	decodedRows, decodedTotal := processDataToDisplay(&decoded)
+	if decodedTotal != 1 || len(decodedRows) != 1 {
+		t.Fatalf("expected 1 decoded row and total 1, got len=%d total=%d", len(decodedRows), decodedTotal)
+	}
+	if decodedRows[0][2] != "N/A" {
+		t.Fatalf("expected Organization ID 'N/A' when omitted in JSON, got %q", decodedRows[0][2])
+	}
 }

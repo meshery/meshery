@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"strings"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -49,18 +51,19 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json
 mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --save
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		workspaceViewFlagsProvided.OrgID = strings.TrimSpace(workspaceViewFlagsProvided.OrgID)
 		return mesheryctlflags.ValidateCmdFlags(cmd, &workspaceViewFlagsProvided)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {
 		const errMsg = "Usage: mesheryctl workspace view [workspace-name|workspace-id]\nRun 'mesheryctl workspace view --help' to see detailed help message"
-		if len(args) != 1 {
+		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 			return utils.ErrInvalidArgument(fmt.Errorf("please provide exactly one workspace name or ID\n\n%v", errMsg))
 		}
 
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		workspaceNameOrID := args[0]
+		workspaceNameOrID := strings.TrimSpace(args[0])
 		var selectedWorkspace workspace.AvailableWorkspace
 
 		var urlPath string
@@ -75,6 +78,11 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 			fetchedWorkspace, err := api.Fetch[workspace.AvailableWorkspace](urlPath)
 			if err != nil {
 				return err
+			}
+
+			if fetchedWorkspace == nil {
+				fmt.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
+				return nil
 			}
 
 			selectedWorkspace = *fetchedWorkspace
@@ -92,6 +100,9 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 				displayData,
 				formatWorkspaceLabel,
 				func(data *workspace.WorkspacePage) ([]workspace.AvailableWorkspace, int64) {
+					if data == nil {
+						return nil, 0
+					}
 					return data.Workspaces, int64(data.TotalCount)
 				},
 				selectedAvailableWorkspace,
@@ -100,12 +111,22 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 				return err
 			}
 
+			if selectedAvailableWorkspace.ID == uuid.Nil {
+				fmt.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
+				return nil
+			}
+
 			query := url.Values{}
 			query.Set("orgId", workspaceViewFlagsProvided.OrgID)
 			urlPath = fmt.Sprintf("%s/%s?%s", workspacesApiPath, url.PathEscape(selectedAvailableWorkspace.ID.String()), query.Encode())
 			fetchedWorkspace, err := api.Fetch[workspace.AvailableWorkspace](urlPath)
 			if err != nil {
 				return err
+			}
+
+			if fetchedWorkspace == nil {
+				fmt.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
+				return nil
 			}
 
 			selectedWorkspace = *fetchedWorkspace

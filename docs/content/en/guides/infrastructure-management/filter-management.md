@@ -25,6 +25,9 @@ Meshery stores Envoy WebAssembly (WASM) filters alongside your designs, so you c
    - **File Upload**: select the `.wasm` file on your machine.
    - **URL Upload**: paste the URL that serves the file.
 5. Click **Import**.
+
+URL import restrictions and limits are documented in
+[Remote URL imports]({{< ref "installation/production/security-hardening.md#remote-url-imports" >}}).
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
 Import from a local file or a URL:
@@ -54,7 +57,7 @@ The `--name` flag applies only to local file imports. Remote URL imports do not 
 The Filters page lists every filter you own, in grid or table view. Filter the list by **Visibility** (Public, Private, and, when the Catalog is enabled, Published). Each filter offers these actions:
 
 - **Config**: edit the filter's configuration.
-- **Download**: download the filter binary.
+- **Download**: download the filter binary. The progress indicator stays visible while Meshery retrieves the file, then clears on success or failure. A failed download shows an error notification.
 - **Filter Information**: view the filter's details.
 - **Clone**: copy a published filter into your own filters.
 {{% /tab %}}

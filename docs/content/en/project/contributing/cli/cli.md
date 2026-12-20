@@ -58,7 +58,7 @@ Annotations: linkScreenshot,
 Also, if the screenshot is present in the command, an `Annotation` macro variable (of `map[string]string` type) containing the `link` and the `caption` has to be added at the bottom of the `Examples` field in the command file. The image file has to be included in the `docs/content/en/reference/images` folder in **PNG** format. The screenshot field is given for reference below
 
 {{< code code=`var linkDocPatternApply = map[string]string{
- "link":    "![pattern-apply-usage](../../../images/patternApply.png)",
+ "link":    "![pattern-apply-usage](../../images/patternApply.png)",
  "caption": "Usage of mesheryctl design apply",
 }
 ...
@@ -202,8 +202,9 @@ every command package reaches it through `utils.InitTestEnvironment`. Because
 them at once, that one file is mutable state shared across concurrent
 processes.
 
-Any command that persists configuration - `system channel set`, `system context
-create`, `system token create` - calls `viper.WriteConfig`, which truncates the
+Any command that persists configuration - including `system channel set`,
+`system context create/delete/switch`, `system provider set/reset`, and
+`system token create/delete/set` - calls `viper.WriteConfig`, which truncates the
 active config file before rewriting it. Point viper at the shared fixture and a
 sibling package reading it inside that window parses an empty document and gets
 no error for it, leaving an empty `current-context`. The next request made with
@@ -225,4 +226,4 @@ content, and only the file's modification time recorded that it happened.
 
 #### End-to-end Tests
 
-End-to-end testing of mesheryctl uses the Bash Automated Testing System (BATS) framework to define and execute CLI tests. See [Contributing to Meshery CLI End-to-End Tests]({{< ref "project/contributing/cli/tests.md" >}})
+End-to-end testing of mesheryctl uses the Bash Automated Testing System (BATS) framework to define and execute CLI tests. See [Contributing to Meshery CLI End-to-End Tests]({{< ref "project/contributing/cli/tests/index.md" >}})

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,10 +18,12 @@ import (
 	"github.com/meshery/meshery/server/models"
 	gopolicies "github.com/meshery/meshery/server/policies"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	policyv1beta1 "github.com/meshery/meshkit/models/meshmodel/core/v1beta1"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/schemas/models/core"
+	relationshipv1alpha3 "github.com/meshery/schemas/models/v1alpha3/relationship"
 	"github.com/meshery/schemas/models/v1beta1/category"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/connection"
@@ -29,6 +32,7 @@ import (
 	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
 	v1beta3comp "github.com/meshery/schemas/models/v1beta3/component"
+	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -71,6 +75,7 @@ func TestRunRelationshipEvaluation_RecoversPanic(t *testing.T) {
 			newTestLogger(t),
 			tracker,
 			"design-1",
+			time.Second,
 			func() (pattern.EvaluationResponse, error) {
 				panic("synthetic engine explosion")
 			},
@@ -111,19 +116,17 @@ func TestRunRelationshipEvaluation_RecoversPanic(t *testing.T) {
 
 func TestRunRelationshipEvaluation_PanicDoesNotDeadlock(t *testing.T) {
 	// If the leader has already given up — typically via the surrounding
-	// handler's evalCtx.Done() case returning before this goroutine
-	// finishes — the request handler is no longer reading errCh. A
-	// blocking send from inside the recover path would then leak this
-	// goroutine forever. Use unbuffered channels with no reader and
-	// trigger a real panic so the recover-path's non-blocking send is
-	// what's actually under test (the early ctx-cancellation guard
-	// short-circuits before eval() is called and exercises a different
-	// path).
+	// handler's request-cancellation case returning before this goroutine
+	// finishes — the request handler is no longer reading errCh. Use
+	// buffered channels with no reader, as the handler does, and trigger a
+	// real panic so the recover path is what's actually under test (the
+	// early ctx-cancellation guard short-circuits before eval() is called
+	// and exercises a different path).
 	tracker := newEvaluationTracker()
 	tracker.acquire("design-2")
 
-	respCh := make(chan pattern.EvaluationResponse)
-	errCh := make(chan error)
+	respCh := make(chan pattern.EvaluationResponse, 1)
+	errCh := make(chan error, 1)
 
 	done := make(chan struct{})
 	go func() {
@@ -133,6 +136,7 @@ func TestRunRelationshipEvaluation_PanicDoesNotDeadlock(t *testing.T) {
 			newTestLogger(t),
 			tracker,
 			"design-2",
+			time.Second,
 			func() (pattern.EvaluationResponse, error) {
 				panic("synthetic engine explosion with no receiver")
 			},
@@ -164,6 +168,7 @@ func TestRunRelationshipEvaluation_PassesThroughEvalError(t *testing.T) {
 		newTestLogger(t),
 		tracker,
 		"design-3",
+		time.Second,
 		func() (pattern.EvaluationResponse, error) {
 			return pattern.EvaluationResponse{}, sentinel
 		},
@@ -185,6 +190,11 @@ func TestRunRelationshipEvaluation_PassesThroughEvalError(t *testing.T) {
 // that ComponentFilter.Get finds it and returns the canonical registry type.
 func seedTestComponent(t *testing.T, rm *registry.RegistryManager) {
 	t.Helper()
+	seedTestComponentOfKind(t, rm, "Job", "batch/v1")
+}
+
+func seedTestComponentOfKind(t *testing.T, rm *registry.RegistryManager, kind, apiVersion string) {
+	t.Helper()
 	conn := connection.Connection{
 		Name:    "test-registrant",
 		Kind:    "kubernetes",
@@ -196,22 +206,23 @@ func seedTestComponent(t *testing.T, rm *registry.RegistryManager) {
 	bgColor := "#123456"
 	shape := core.Shape("round-rectangle")
 	comp := v1beta3comp.ComponentDefinition{
-		DisplayName:   "Job",
+		DisplayName:   kind,
+		Metadata:      v1beta3comp.ComponentDefinition_Metadata{IsNamespaced: true},
 		SchemaVersion: "core.meshery.io/v1beta1",
 		Status:        &enabled,
 		Component: v1beta3comp.Component{
-			Kind:    "Job",
-			Version: "batch/v1",
+			Kind:    kind,
+			Version: apiVersion,
 			Schema:  `{"properties":{}}`, // non-empty required by Create
 		},
-		Model: &model.ModelDefinition{
+		Model: &modelv1beta2.ModelDefinition{
 			Name:          "kubernetes",
 			DisplayName:   "Kubernetes",
 			SchemaVersion: "models.meshery.io/v1beta1",
 			Version:       "v1.25.0",
-			Model:         model.Model{Version: "v1.25.0"},
+			Model:         modelv1beta2.Model{Version: "v1.25.0"},
 			Category:      category.CategoryDefinition{Name: "Orchestration"},
-			Status:        model.Enabled,
+			Status:        modelv1beta2.Enabled,
 		},
 		Styles: &core.ComponentStyles{
 			BackgroundColor: &bgColor,
@@ -223,7 +234,7 @@ func seedTestComponent(t *testing.T, rm *registry.RegistryManager) {
 	require.NoError(t, err)
 	comp.ID = id
 	_, _, err = rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), &comp)
-	require.NoError(t, err, "seedTestComponent: RegisterEntity failed")
+	require.NoError(t, err, "seedTestComponentOfKind: RegisterEntity failed")
 }
 
 // Regression test for #18915: nil pointer dereference in processEvaluationResponse.
@@ -265,7 +276,7 @@ func TestProcessEvaluationResponse_NilPointerGuard(t *testing.T) {
 		rm, _ := newTestRegistryManager(t)
 		var got []*component.ComponentDefinition
 		require.NotPanics(t, func() {
-			got = processEvaluationResponse(rm, pattern.EvaluationRequest{}, makeResp("test-job"))
+			got = processEvaluationResponse(rm, makeResp("test-job"))
 		}, "must not panic when registry returns no entities")
 		require.Len(t, got, 1)
 		assert.Equal(t, "Job", got[0].Component.Kind)
@@ -309,7 +320,7 @@ func TestProcessEvaluationResponse_NilPointerGuard(t *testing.T) {
 		}
 		var got []*component.ComponentDefinition
 		require.NotPanics(t, func() {
-			got = processEvaluationResponse(rm, pattern.EvaluationRequest{}, resp)
+			got = processEvaluationResponse(rm, resp)
 		}, "must not panic when registry returns canonical v1beta3 components")
 		require.Empty(t, got)
 		require.Len(t, resp.Design.Components, 1)
@@ -335,39 +346,11 @@ func TestProcessEvaluationResponse_NilPointerGuard(t *testing.T) {
 		rm, _ := newTestRegistryManager(t)
 		var got []*component.ComponentDefinition
 		require.NotPanics(t, func() {
-			got = processEvaluationResponse(rm, pattern.EvaluationRequest{}, makeResp("my-custom-job"))
+			got = processEvaluationResponse(rm, makeResp("my-custom-job"))
 		})
 		require.Len(t, got, 1)
 		assert.Equal(t, "my-custom-job", got[0].DisplayName)
 		assert.Equal(t, "Job", got[0].Component.Kind)
-	})
-
-	t.Run("ReturnDiffOnly option populates Design from Trace", func(t *testing.T) {
-		t.Parallel()
-		// When ReturnDiffOnly is true, the function replaces Design.Components and
-		// Design.Relationships from the Trace instead of the existing design state.
-		rm, _ := newTestRegistryManager(t)
-		returnDiff := true
-		req := pattern.EvaluationRequest{
-			Options: &pattern.Options{ReturnDiffOnly: &returnDiff},
-		}
-		resp := &pattern.EvaluationResponse{
-			Design: pattern.PatternFile{Version: "0.0.1"},
-			Trace: pattern.Trace{
-				ComponentsAdded: []component.ComponentDefinition{
-					{Component: component.Component{Kind: "Job", Version: "batch/v1"}, DisplayName: "diff-job"},
-				},
-				RelationshipsAdded: []relationship.RelationshipDefinition{
-					{SubType: "binding"},
-				},
-			},
-		}
-		require.NotPanics(t, func() {
-			processEvaluationResponse(rm, req, resp)
-		}, "must not panic with ReturnDiffOnly=true")
-		// Design.Relationships should be populated from Trace.RelationshipsAdded.
-		require.Len(t, resp.Design.Relationships, 1)
-		assert.Equal(t, "binding", resp.Design.Relationships[0].SubType)
 	})
 
 	t.Run("IsAnnotation metadata is copied to hydrated component", func(t *testing.T) {
@@ -391,7 +374,7 @@ func TestProcessEvaluationResponse_NilPointerGuard(t *testing.T) {
 		}
 		var got []*component.ComponentDefinition
 		require.NotPanics(t, func() {
-			got = processEvaluationResponse(rm, pattern.EvaluationRequest{}, resp)
+			got = processEvaluationResponse(rm, resp)
 		})
 		require.Len(t, got, 1)
 		assert.True(t, got[0].Metadata.IsAnnotation)
@@ -407,6 +390,12 @@ func TestProcessEvaluationResponse_NilPointerGuard(t *testing.T) {
 // generated model ID via separate registrations otherwise.
 func seedNamespaceComponent(t *testing.T, rm *registry.RegistryManager) {
 	t.Helper()
+	seedKubernetesComponent(t, rm, "Namespace")
+}
+
+// seedKubernetesComponent registers a component of the given kind under the kubernetes model.
+func seedKubernetesComponent(t *testing.T, rm *registry.RegistryManager, kind string) {
+	t.Helper()
 	conn := connection.Connection{
 		Name:    "test-registrant",
 		Kind:    "kubernetes",
@@ -419,22 +408,22 @@ func seedNamespaceComponent(t *testing.T, rm *registry.RegistryManager) {
 	primary := "#326CE5"
 	shape := core.Shape("rectangle")
 	comp := v1beta3comp.ComponentDefinition{
-		DisplayName:   "Namespace",
+		DisplayName:   kind,
 		SchemaVersion: "core.meshery.io/v1beta1",
 		Status:        &enabled,
 		Component: v1beta3comp.Component{
-			Kind:    "Namespace",
+			Kind:    kind,
 			Version: "v1",
 			Schema:  `{"properties":{}}`,
 		},
-		Model: &model.ModelDefinition{
+		Model: &modelv1beta2.ModelDefinition{
 			Name:          "kubernetes",
 			DisplayName:   "Kubernetes",
 			SchemaVersion: "models.meshery.io/v1beta1",
 			Version:       "v1.25.0",
-			Model:         model.Model{Version: "v1.25.0"},
+			Model:         modelv1beta2.Model{Version: "v1.25.0"},
 			Category:      category.CategoryDefinition{Name: "Orchestration"},
-			Status:        model.Enabled,
+			Status:        modelv1beta2.Enabled,
 		},
 		Styles: &core.ComponentStyles{
 			BackgroundColor: &bgColor,
@@ -446,7 +435,7 @@ func seedNamespaceComponent(t *testing.T, rm *registry.RegistryManager) {
 	require.NoError(t, err)
 	comp.ID = id
 	_, _, err = rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), &comp)
-	require.NoError(t, err, "seedNamespaceComponent: RegisterEntity failed")
+	require.NoError(t, err, "seedKubernetesComponent: RegisterEntity failed")
 }
 
 // Per-instance preservation invariant: when the evaluator adds a new
@@ -506,7 +495,7 @@ func TestProcessEvaluationResponse_PreservesUserCustomizationsOnExistingComponen
 		},
 	}
 
-	got := processEvaluationResponse(rm, pattern.EvaluationRequest{}, resp)
+	got := processEvaluationResponse(rm, resp)
 	require.Empty(t, got, "Namespace must hydrate from registry, not strand into unknownComponents")
 
 	require.Len(t, resp.Design.Components, 2)
@@ -581,7 +570,7 @@ func TestProcessEvaluationResponse_HydratesMultipleAddedComponents(t *testing.T)
 		},
 	}
 
-	got := processEvaluationResponse(rm, pattern.EvaluationRequest{}, resp)
+	got := processEvaluationResponse(rm, resp)
 	require.Empty(t, got, "all known kinds must hydrate; nothing should fall to unknownComponents")
 	require.Len(t, resp.Design.Components, 2)
 
@@ -934,14 +923,14 @@ func seedAnnotationComponent(t *testing.T, rm *registry.RegistryManager) {
 			Version: "v1.0.0",
 			Schema:  `{"properties":{}}`,
 		},
-		Model: &model.ModelDefinition{
+		Model: &modelv1beta2.ModelDefinition{
 			Name:          "meshery-core",
 			DisplayName:   "Meshery Core",
 			SchemaVersion: "models.meshery.io/v1beta1",
 			Version:       "v1.0.0",
-			Model:         model.Model{Version: "v1.0.0"},
+			Model:         modelv1beta2.Model{Version: "v1.0.0"},
 			Category:      category.CategoryDefinition{Name: "Core"},
-			Status:        model.Enabled,
+			Status:        modelv1beta2.Enabled,
 		},
 		Metadata: v1beta3comp.ComponentDefinition_Metadata{
 			IsAnnotation: true,
@@ -999,7 +988,7 @@ func TestProcessEvaluationResponse_PreservesRegistryAnnotationClassification(t *
 		},
 	}
 
-	got := processEvaluationResponse(rm, pattern.EvaluationRequest{}, resp)
+	got := processEvaluationResponse(rm, resp)
 	require.Empty(t, got)
 	require.Len(t, resp.Design.Components, 2)
 
@@ -1130,6 +1119,220 @@ func TestGetAllMeshmodelPoliciesPagination(t *testing.T) {
 	}
 }
 
+// TestDoesntNeedReeval covers the predicate that ends the re-evaluation loop.
+// Side effects for every relationship are generated against the pre-patch
+// design and applied afterwards, so any action a later pass could depend on has
+// to keep the loop running. update_component is included for the same reason as
+// update_component_configuration: the two differ only in whether the mutated
+// path addresses the component envelope or its configuration.
+func TestDoesntNeedReeval(t *testing.T) {
+	tests := []struct {
+		name     string
+		ops      []string
+		expected bool
+	}{
+		{"no actions", nil, true},
+		{"only relationship ops", []string{"add_relationship", "update_relationship", "delete_relationship"}, true},
+		{"envelope mutation", []string{"update_component"}, false},
+		{"configuration mutation", []string{"update_component_configuration"}, false},
+		{"component added", []string{"add_component"}, false},
+		{"component deleted", []string{"delete_component"}, false},
+		{"envelope mutation among relationship ops", []string{"add_relationship", "update_component"}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var resp pattern.EvaluationResponse
+			for _, op := range tt.ops {
+				resp.Actions = append(resp.Actions, pattern.Action{Op: op})
+			}
+			assert.Equal(t, tt.expected, doesntNeedReeval(resp))
+		})
+	}
+}
+
+// TestDeduplicateActionsKeepsPathAndLatestValue covers the two ways the old
+// (op, id) key misreported a multi-pass evaluation: it collapsed distinct paths
+// on one component into the first, and it reported the first pass's
+// intermediate value for a path a later pass mutated again.
+func TestDeduplicateActionsKeepsPathAndLatestValue(t *testing.T) {
+	const id = "00000000-0000-0000-0000-0000000000c1"
+	update := func(path []string, value string) pattern.Action {
+		return pattern.Action{
+			Op:    gopolicies.UpdateComponentOp,
+			Value: map[string]interface{}{"id": id, "path": path, "value": value},
+		}
+	}
+
+	t.Run("distinct paths on one component are kept", func(t *testing.T) {
+		got := deduplicateActions([]pattern.Action{
+			update([]string{"displayName"}, "bus-alpha"),
+			update([]string{"metadata", "labels"}, "team-a"),
+		})
+		require.Len(t, got, 2)
+		assert.Equal(t, "bus-alpha", got[0].Value["value"])
+		assert.Equal(t, "team-a", got[1].Value["value"])
+	})
+
+	t.Run("later pass wins and keeps the earlier position", func(t *testing.T) {
+		got := deduplicateActions([]pattern.Action{
+			update([]string{"displayName"}, "stale"),
+			{Op: gopolicies.AddRelationshipOp, Value: map[string]interface{}{}},
+			update([]string{"displayName"}, "settled"),
+		})
+		require.Len(t, got, 2)
+		assert.Equal(t, gopolicies.UpdateComponentOp, got[0].Op)
+		assert.Equal(t, "settled", got[0].Value["value"],
+			"the reported value must match the design the response ships with")
+	})
+
+	t.Run("segment boundaries do not collide", func(t *testing.T) {
+		// Rendering the path with %v makes both of these "[spec a b]", which
+		// would drop one of the two updates.
+		got := deduplicateActions([]pattern.Action{
+			update([]string{"spec", "a b"}, "first"),
+			update([]string{"spec a", "b"}, "second"),
+		})
+		require.Len(t, got, 2, "distinct segment arrays must not share a dedup key")
+		assert.Equal(t, "first", got[0].Value["value"])
+		assert.Equal(t, "second", got[1].Value["value"])
+	})
+
+	t.Run("pathless ops still dedup on op and id", func(t *testing.T) {
+		del := pattern.Action{Op: gopolicies.DeleteComponentOp, Value: map[string]interface{}{"id": id}}
+		got := deduplicateActions([]pattern.Action{del, del})
+		assert.Len(t, got, 1)
+	})
+}
+
+// TestMergeTraceUniqueKeepsLatestComponentSnapshot verifies that a component
+// mutated again by a later pass reports its newer state, so the trace does not
+// describe an older design than the one it ships with.
+func TestMergeTraceUniqueKeepsLatestComponentSnapshot(t *testing.T) {
+	compID, err := uuid.FromString("00000000-0000-0000-0000-0000000000c2")
+	require.NoError(t, err)
+
+	snapshot := func(displayName string) pattern.Trace {
+		c := component.ComponentDefinition{DisplayName: core.InputString(displayName)}
+		c.ID = compID
+		return pattern.Trace{ComponentsUpdated: []component.ComponentDefinition{c}}
+	}
+
+	var dst pattern.Trace
+	first := snapshot("stale")
+	second := snapshot("settled")
+	mergeTraceUnique(&dst, &first)
+	mergeTraceUnique(&dst, &second)
+
+	require.Len(t, dst.ComponentsUpdated, 1, "the component must not be reported twice")
+	assert.Equal(t, "settled", string(dst.ComponentsUpdated[0].DisplayName))
+}
+
+// TestEvaluateDesignConvergesEnvelopeChain drives a two-relationship envelope
+// chain through the handler's re-evaluation loop, which is what
+// doesntNeedReeval governs. Rule sets EventBus B's displayName from its
+// configuration, and B sets EventBus C's displayName from its own. Side effects
+// for both relationships are generated against the pre-patch design, so C can
+// only settle on a later pass - the loop has to keep going for the response to
+// carry the settled value.
+func TestEvaluateDesignConvergesEnvelopeChain(t *testing.T) {
+	ruleID, err := uuid.FromString("00000000-0000-0000-0000-0000000000e1")
+	require.NoError(t, err)
+	busBID, err := uuid.FromString("00000000-0000-0000-0000-0000000000e2")
+	require.NoError(t, err)
+	busCID, err := uuid.FromString("00000000-0000-0000-0000-0000000000e3")
+	require.NoError(t, err)
+
+	comp := func(id uuid.UUID, kind, displayName string, config map[string]interface{}) *component.ComponentDefinition {
+		c := &component.ComponentDefinition{
+			Component:      component.Component{Kind: kind},
+			ModelReference: model.ModelReference{Name: "kubernetes"},
+			DisplayName:    core.InputString(displayName),
+			Configuration:  config,
+		}
+		c.ID = id
+		return c
+	}
+
+	// envelopeRel copies mutator on from into displayName on to.
+	envelopeRel := func(relID, fromID, toID uuid.UUID, fromKind string, mutator []string) *relationship.RelationshipDefinition {
+		mRef := relationship.MutatorRef{mutator}
+		tRef := relationship.MutatedRef{[]string{"displayName"}}
+		status := relationship.RelationshipDefinitionStatus("approved")
+		from, to := fromID, toID
+		fromKindCopy, toKind := fromKind, "EventBus"
+		selectors := relationship.SelectorSet{
+			relationship.SelectorSetItem{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{
+						ID:   &from,
+						Kind: &fromKindCopy,
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatorRef: &mRef,
+						},
+					}},
+					To: []relationship.SelectorItem{{
+						ID:   &to,
+						Kind: &toKind,
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatedRef: &tRef,
+						},
+					}},
+				},
+			},
+		}
+		rel := &relationship.RelationshipDefinition{
+			Kind:             relationship.Edge,
+			RelationshipType: "non-binding",
+			SubType:          "network",
+			Status:           &status,
+			Model:            model.ModelReference{Name: "kubernetes"},
+			Selectors:        &selectors,
+		}
+		rel.ID = relID
+		return rel
+	}
+
+	rel1ID, err := uuid.FromString("00000000-0000-0000-0000-0000000000e8")
+	require.NoError(t, err)
+	rel2ID, err := uuid.FromString("00000000-0000-0000-0000-0000000000e9")
+	require.NoError(t, err)
+
+	design := pattern.PatternFile{
+		Version: "0.0.1",
+		Components: []*component.ComponentDefinition{
+			comp(ruleID, "Rule", "rule-1", map[string]interface{}{
+				"spec": map[string]interface{}{"eventBusName": "bus-alpha"},
+			}),
+			comp(busBID, "EventBus", "b-original", map[string]interface{}{}),
+			comp(busCID, "EventBus", "c-original", map[string]interface{}{}),
+		},
+		Relationships: []*relationship.RelationshipDefinition{
+			envelopeRel(rel1ID, ruleID, busBID, "Rule", []string{"configuration", "spec", "eventBusName"}),
+			envelopeRel(rel2ID, busBID, busCID, "EventBus", []string{"displayName"}),
+		},
+	}
+
+	rm, _ := newTestRegistryManager(t)
+	log := newTestLogger(t)
+	h := &Handler{
+		log:             log,
+		registryManager: rm,
+		GoEngine:        gopolicies.NewGoEngine(log),
+	}
+
+	resp, err := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH)
+	require.NoError(t, err)
+
+	byID := map[uuid.UUID]string{}
+	for _, c := range resp.Design.Components {
+		byID[c.ID] = string(c.DisplayName)
+	}
+	assert.Equal(t, "bus-alpha", byID[busBID], "B takes its displayName from the Rule's configuration")
+	assert.Equal(t, "bus-alpha", byID[busCID],
+		"C depends on B's mutated displayName, so the loop must run again for the response to carry the settled value")
+}
+
 func TestEvaluateRelationshipPolicy_NilUser_ReturnsUnauthorized(t *testing.T) {
 	h := &Handler{}
 	req := httptest.NewRequest(http.MethodPost, "/api/policy/relationship/evaluate", strings.NewReader(`{}`))
@@ -1139,7 +1342,10 @@ func TestEvaluateRelationshipPolicy_NilUser_ReturnsUnauthorized(t *testing.T) {
 	h.EvaluateRelationshipPolicy(rec, req, nil, nil, provider)
 
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
-	assert.Contains(t, rec.Body.String(), "user unauthorized")
+	var jsonErr map[string]string
+	err := json.Unmarshal(rec.Body.Bytes(), &jsonErr)
+	require.NoError(t, err, "unauthorized response body must decode as valid JSON")
+	assert.Equal(t, "user unauthorized", jsonErr["error"])
 }
 
 func TestEvaluateRelationshipPolicy_NilProvider_ReturnsInternalServerError(t *testing.T) {
@@ -1151,7 +1357,11 @@ func TestEvaluateRelationshipPolicy_NilProvider_ReturnsInternalServerError(t *te
 	h.EvaluateRelationshipPolicy(rec, req, nil, user, nil)
 
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
-	assert.Contains(t, rec.Body.String(), ErrNilProviderCode)
+	errBody := decodeErrorBody(t, rec.Body.Bytes())
+	assert.Equal(t, ErrNilProviderCode, errBody.Code)
+	assert.NotEmpty(t, errBody.Error)
+	assert.NotEmpty(t, errBody.ProbableCause)
+	assert.NotEmpty(t, errBody.SuggestedRemediation)
 }
 
 func TestEvaluateRelationshipPolicy_EmptyRequestBody_ReturnsBadRequest(t *testing.T) {
@@ -1166,6 +1376,11 @@ func TestEvaluateRelationshipPolicy_EmptyRequestBody_ReturnsBadRequest(t *testin
 	h.EvaluateRelationshipPolicy(rec, req, nil, user, provider)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+	errBody := decodeErrorBody(t, rec.Body.Bytes())
+	assert.Equal(t, ErrRequestBodyCode, errBody.Code)
+	assert.NotEmpty(t, errBody.Error)
+	assert.NotEmpty(t, errBody.ProbableCause)
+	assert.NotEmpty(t, errBody.SuggestedRemediation)
 }
 
 func TestEvaluateRelationshipPolicy_PayloadTooLarge_ReturnsRequestEntityTooLarge(t *testing.T) {
@@ -1182,6 +1397,9 @@ func TestEvaluateRelationshipPolicy_PayloadTooLarge_ReturnsRequestEntityTooLarge
 	h.EvaluateRelationshipPolicy(rec, req, nil, user, provider)
 
 	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	errBody := decodeErrorBody(t, rec.Body.Bytes())
+	assert.Equal(t, ErrRequestBodyCode, errBody.Code)
+	assert.NotEmpty(t, errBody.Error)
 }
 
 func TestEvaluateRelationshipPolicy_MalformedJSON_ReturnsBadRequest(t *testing.T) {
@@ -1196,6 +1414,11 @@ func TestEvaluateRelationshipPolicy_MalformedJSON_ReturnsBadRequest(t *testing.T
 	h.EvaluateRelationshipPolicy(rec, req, nil, user, provider)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+	errBody := decodeErrorBody(t, rec.Body.Bytes())
+	assert.Equal(t, ErrDecodingCode, errBody.Code)
+	assert.NotEmpty(t, errBody.Error)
+	assert.NotEmpty(t, errBody.ProbableCause)
+	assert.NotEmpty(t, errBody.SuggestedRemediation)
 }
 
 func TestEvaluateRelationshipPolicy_NilSystemID_DoesNotPanic(t *testing.T) {
@@ -1217,6 +1440,9 @@ func TestEvaluateRelationshipPolicy_NilSystemID_DoesNotPanic(t *testing.T) {
 	h.EvaluateRelationshipPolicy(rec, req, nil, user, provider)
 
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	errBody := decodeErrorBody(t, rec.Body.Bytes())
+	assert.Equal(t, ErrPolicyEvalCode, errBody.Code)
+	assert.NotEmpty(t, errBody.Error)
 }
 
 type panickingPersistEventProvider struct {
@@ -1235,12 +1461,32 @@ func (p *panickingPersistEventProvider) PersistEvent(event events.Event, token s
 	panic("synthetic panic in PersistEvent")
 }
 
-func TestEvaluateRelationshipPolicy_PersistEventPanicRecovered(t *testing.T) {
-	viper.Set("USE_GO_POLICY_ENGINE", true)
-	t.Cleanup(func() {
-		viper.Set("USE_GO_POLICY_ENGINE", false)
-	})
+// assertSuccessResponseKeys verifies the raw JSON envelope contains the
+// required success payload keys and that trace/actions decode with the
+// expected shape. A typed decode into pattern.EvaluationResponse alone
+// cannot prove key presence: absent keys decode to zero values without
+// error. Empty results are valid, so actions may be null.
+func assertSuccessResponseKeys(t *testing.T, body []byte) {
+	t.Helper()
 
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(body, &raw))
+	for _, key := range []string{"design", "trace", "actions"} {
+		_, ok := raw[key]
+		assert.True(t, ok, "response JSON must contain %q key", key)
+	}
+
+	var trace pattern.Trace
+	if payload, ok := raw["trace"]; ok {
+		require.NoError(t, json.Unmarshal(payload, &trace), "trace must decode as an object")
+	}
+	var actions []pattern.Action
+	if payload, ok := raw["actions"]; ok {
+		require.NoError(t, json.Unmarshal(payload, &actions), "actions must decode as an array")
+	}
+}
+
+func TestEvaluateRelationshipPolicy_PersistEventPanicRecovered(t *testing.T) {
 	logger := newTestLogger(t)
 	h := &Handler{
 		log:         logger,
@@ -1271,4 +1517,909 @@ func TestEvaluateRelationshipPolicy_PersistEventPanicRecovered(t *testing.T) {
 
 	// Verify that the handler returns HTTP 200 OK without crashing the process
 	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp pattern.EvaluationResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, "test", resp.Design.Name)
+	assert.Equal(t, "1.0.1", resp.Design.Version)
+	assert.NotNil(t, resp.Timestamp)
+	assertSuccessResponseKeys(t, rec.Body.Bytes())
+}
+
+func TestEvaluateRelationshipPolicy_Success_ResponsePayloadStructure(t *testing.T) {
+	logger := newTestLogger(t)
+	h := &Handler{
+		log:         logger,
+		evalTracker: newEvaluationTracker(),
+		GoEngine:    gopolicies.NewGoEngine(logger),
+	}
+
+	provider := &models.DefaultLocalProvider{}
+	provider.Initialize()
+
+	designID := uuid.Must(uuid.NewV4())
+	validJSON := fmt.Sprintf(`{"design":{"id":"%s","name":"eval-payload-test","version":"1.0.0"}}`, designID)
+	req := httptest.NewRequest(http.MethodPost, "/api/policy/relationship/evaluate", strings.NewReader(validJSON))
+	rec := httptest.NewRecorder()
+
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	h.EvaluateRelationshipPolicy(rec, req, nil, user, provider)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp pattern.EvaluationResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, designID, resp.Design.ID)
+	assert.Equal(t, "eval-payload-test", resp.Design.Name)
+	assert.Equal(t, "1.0.1", resp.Design.Version)
+	assert.NotNil(t, resp.Timestamp)
+	assertSuccessResponseKeys(t, rec.Body.Bytes())
+}
+
+// A relationship registered while the server is running must apply to the next
+// evaluation, without restarting the server or reloading the engine.
+func TestEvaluateDesign_UsesRelationshipsRegisteredAtRuntime(t *testing.T) {
+	logger := newTestLogger(t)
+	rm, db := newTestRegistryManager(t)
+	h := &Handler{log: logger, registryManager: rm, GoEngine: gopolicies.NewGoEngine(logger)}
+
+	namespaceNames := func() []string {
+		var req pattern.EvaluationRequest
+		require.NoError(t, json.Unmarshal([]byte(`{"design":{
+			"id":"11111111-1111-1111-1111-111111111111","name":"runtime","version":"0.0.1",
+			"components":[{
+				"id":"22222222-2222-2222-2222-222222222222","displayName":"web",
+				"component":{"kind":"Pod","version":"v1"},
+				"modelReference":{"name":"kubernetes","version":"v1.25.0","model":{"version":"v1.25.0"}},
+				"configuration":{"metadata":{"namespace":"prod"}}
+			}]}}`), &req))
+		res, err := h.EvaluateDesign(context.Background(), req, MAX_RE_EVALUATION_DEPTH)
+		require.NoError(t, err)
+		names := []string{}
+		for _, c := range res.Design.Components {
+			if c.Component.Kind == "Namespace" {
+				names = append(names, c.DisplayName)
+			}
+		}
+		return names
+	}
+
+	require.Empty(t, namespaceNames(), "no relationship is registered yet")
+
+	var rel relationshipv1alpha3.RelationshipDefinition
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"schemaVersion":"relationships.meshery.io/v1alpha3","version":"v1.0.0",
+		"kind":"hierarchical","type":"parent","subType":"inventory","status":"enabled",
+		"model":{"name":"kubernetes","version":"v1.0.0","model":{"version":"v1.0.0"}},
+		"selectors":[{"allow":{
+			"from":[{"kind":"Pod","model":{"name":"kubernetes","model":{"version":""}},
+				"patch":{"patchStrategy":"replace","mutatedRef":[["configuration","metadata","namespace"]]}}],
+			"to":[{"kind":"Namespace","model":{"name":"kubernetes","model":{"version":""}},
+				"patch":{"patchStrategy":"replace","mutatorRef":[["displayName"]]}}]
+		}}]}`), &rel))
+	seedTestExportModel(t, rm, "kubernetes")
+	var kubernetes model.ModelDefinition
+	require.NoError(t, db.Table("model_dbs").Select("id").Where("name = ?", "kubernetes").Take(&kubernetes).Error)
+	rel.ModelId = &kubernetes.ID
+	_, _, err := rm.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{
+		Name: "test-registrant", Kind: "kubernetes", Type: "platform", SubType: "orchestration",
+		Status: connection.ConnectionStatusConnected,
+	}), &rel)
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"prod"}, namespaceNames())
+}
+
+type gatedLogger struct {
+	logger.Handler
+	entered chan struct{}
+	release chan struct{}
+	open    func()
+}
+
+func (l *gatedLogger) Info(description ...interface{}) {
+	if len(description) > 0 && description[0] == "Evaluation completed in iteration " {
+		l.entered <- struct{}{}
+		<-l.release
+	}
+}
+
+func setViperForTest(t *testing.T, key string, value interface{}) {
+	t.Helper()
+	previous := viper.Get(key)
+	viper.Set(key, value)
+	t.Cleanup(func() {
+		viper.Set(key, previous)
+	})
+}
+
+func newGatedEvalHandler(t *testing.T) (*Handler, *gatedLogger) {
+	t.Helper()
+	base := newTestLogger(t)
+	gate := &gatedLogger{
+		Handler: base,
+		entered: make(chan struct{}, 2),
+		release: make(chan struct{}),
+	}
+	gate.open = sync.OnceFunc(func() { close(gate.release) })
+	t.Cleanup(gate.open)
+	return &Handler{
+		log:         gate,
+		evalTracker: newEvaluationTracker(),
+		GoEngine:    gopolicies.NewGoEngine(base),
+	}, gate
+}
+
+func serveEvaluation(ctx context.Context, h *Handler, body string) <-chan *httptest.ResponseRecorder {
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, "/api/policy/relationship/evaluate", strings.NewReader(body)).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		h.EvaluateRelationshipPolicy(rec, req, nil, &models.User{}, &models.DefaultLocalProvider{})
+		done <- rec
+	}()
+	return done
+}
+
+func awaitResponse(t *testing.T, done <-chan *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+	t.Helper()
+	select {
+	case rec := <-done:
+		return rec
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not return")
+		return nil
+	}
+}
+
+func awaitEvaluation(t *testing.T, gate *gatedLogger) {
+	t.Helper()
+	select {
+	case <-gate.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("evaluation did not start")
+	}
+}
+
+func trackerCounts(tr *evaluationTracker) (keys, followers int) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	for _, waiters := range tr.inFlight {
+		keys++
+		followers += len(waiters)
+	}
+	return keys, followers
+}
+
+type expirableContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func newExpirableContext() (ctx context.Context, expire func()) {
+	c := &expirableContext{Context: context.Background(), done: make(chan struct{})}
+	return c, func() { close(c.done) }
+}
+
+func (c *expirableContext) Done() <-chan struct{} { return c.done }
+
+func (c *expirableContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing received on channel")
+		var zero T
+		return zero
+	}
+}
+
+func TestEvaluateRelationshipPolicy_DifferentBodiesAreNotCoalesced(t *testing.T) {
+	h, gate := newGatedEvalHandler(t)
+	designID := uuid.Must(uuid.NewV4())
+	body := func(name string) string {
+		return fmt.Sprintf(`{"design":{"id":"%s","name":"%s","version":"1.0.0"}}`, designID, name)
+	}
+
+	first := serveEvaluation(context.Background(), h, body("first"))
+	awaitEvaluation(t, gate)
+	second := serveEvaluation(context.Background(), h, body("second"))
+	awaitEvaluation(t, gate)
+	gate.open()
+
+	for name, done := range map[string]<-chan *httptest.ResponseRecorder{"first": first, "second": second} {
+		rec := awaitResponse(t, done)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var resp pattern.EvaluationResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		assert.Equal(t, name, resp.Design.Name)
+	}
+}
+
+func TestAcquireSlot_RejectsEndedContextEvenWithFreeSlot(t *testing.T) {
+	tracker := newEvaluationTracker()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	for range 200 {
+		require.ErrorIs(t, tracker.acquireSlot(ctx), context.Canceled)
+		require.Empty(t, tracker.slots)
+	}
+}
+
+func TestEvaluateRelationshipPolicy_EvaluationWaitsForFreeSlot(t *testing.T) {
+	h, gate := newGatedEvalHandler(t)
+	h.evalTracker.slots = make(chan struct{}, 1)
+	designID := uuid.Must(uuid.NewV4())
+	body := func(name string) string {
+		return fmt.Sprintf(`{"design":{"id":"%s","name":"%s","version":"1.0.0"}}`, designID, name)
+	}
+
+	first := serveEvaluation(context.Background(), h, body("first"))
+	awaitEvaluation(t, gate)
+	second := serveEvaluation(context.Background(), h, body("second"))
+
+	select {
+	case <-gate.entered:
+		t.Fatal("second evaluation started while the only slot was taken")
+	case <-time.After(300 * time.Millisecond):
+	}
+	gate.open()
+
+	for _, done := range []<-chan *httptest.ResponseRecorder{first, second} {
+		assert.Equal(t, http.StatusOK, awaitResponse(t, done).Code)
+	}
+}
+
+func TestEvaluateRelationshipPolicy_WaitingForSlotTimesOutWithoutRunning(t *testing.T) {
+	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "300ms")
+	h, gate := newGatedEvalHandler(t)
+	h.evalTracker.slots = make(chan struct{}, 1)
+	h.evalTracker.slots <- struct{}{}
+	body := fmt.Sprintf(`{"design":{"id":"%s","name":"queued","version":"1.0.0"}}`, uuid.Must(uuid.NewV4()))
+
+	rec := awaitResponse(t, serveEvaluation(context.Background(), h, body))
+
+	assert.Equal(t, http.StatusGatewayTimeout, rec.Code)
+	assert.Empty(t, gate.entered)
+	assert.Len(t, h.evalTracker.slots, 1)
+}
+
+func TestEvaluateRelationshipPolicy_LeaderCancelDoesNotFailFollower(t *testing.T) {
+	h, gate := newGatedEvalHandler(t)
+	body := fmt.Sprintf(`{"design":{"id":"%s","name":"shared","version":"1.0.0"}}`, uuid.Must(uuid.NewV4()))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	leader := serveEvaluation(ctx, h, body)
+	awaitEvaluation(t, gate)
+	follower := serveEvaluation(context.Background(), h, body)
+	require.Eventually(t, func() bool {
+		_, followers := trackerCounts(h.evalTracker)
+		return followers == 1
+	}, 5*time.Second, time.Millisecond)
+
+	cancel()
+	awaitResponse(t, leader)
+	gate.open()
+
+	rec := awaitResponse(t, follower)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var resp pattern.EvaluationResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, "shared", resp.Design.Name)
+}
+
+func TestEvaluateRelationshipPolicy_FollowerReceivesSharedTimeoutAfterLeaderCancel(t *testing.T) {
+	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "3s")
+	h, gate := newGatedEvalHandler(t)
+	body := fmt.Sprintf(`{"design":{"id":"%s","name":"slow","version":"1.0.0"}}`, uuid.Must(uuid.NewV4()))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	leader := serveEvaluation(ctx, h, body)
+	awaitEvaluation(t, gate)
+	follower := serveEvaluation(context.Background(), h, body)
+	require.Eventually(t, func() bool {
+		_, followers := trackerCounts(h.evalTracker)
+		return followers == 1
+	}, 5*time.Second, time.Millisecond)
+	cancel()
+	awaitResponse(t, leader)
+
+	rec := awaitResponse(t, follower)
+	require.Equal(t, http.StatusGatewayTimeout, rec.Code)
+	assert.Equal(t, ErrPolicyEvalTimeoutCode, decodeErrorBody(t, rec.Body.Bytes()).Code)
+	keys, _ := trackerCounts(h.evalTracker)
+	assert.Equal(t, 0, keys)
+}
+
+func TestEvaluateRelationshipPolicy_IdenticalBodiesAreCoalesced(t *testing.T) {
+	h, gate := newGatedEvalHandler(t)
+	body := fmt.Sprintf(`{"design":{"id":"%s","name":"same","version":"1.0.0"}}`, uuid.Must(uuid.NewV4()))
+	const requests = 10
+
+	responses := []<-chan *httptest.ResponseRecorder{serveEvaluation(context.Background(), h, body)}
+	awaitEvaluation(t, gate)
+	for i := 1; i < requests; i++ {
+		responses = append(responses, serveEvaluation(context.Background(), h, body))
+	}
+	require.Eventually(t, func() bool {
+		_, followers := trackerCounts(h.evalTracker)
+		return followers == requests-1
+	}, 5*time.Second, time.Millisecond)
+	gate.open()
+
+	for _, done := range responses {
+		rec := awaitResponse(t, done)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var resp pattern.EvaluationResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		assert.Equal(t, "same", resp.Design.Name)
+	}
+	assert.Empty(t, gate.entered)
+}
+
+func TestEvaluateRelationshipPolicy_LeaderAndFollowerShareTimeout(t *testing.T) {
+	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "3s")
+	h, gate := newGatedEvalHandler(t)
+	body := fmt.Sprintf(`{"design":{"id":"%s","name":"slow","version":"1.0.0"}}`, uuid.Must(uuid.NewV4()))
+
+	leader := serveEvaluation(context.Background(), h, body)
+	awaitEvaluation(t, gate)
+	follower := serveEvaluation(context.Background(), h, body)
+	require.Eventually(t, func() bool {
+		_, followers := trackerCounts(h.evalTracker)
+		return followers == 1
+	}, 5*time.Second, time.Millisecond)
+
+	for _, done := range []<-chan *httptest.ResponseRecorder{leader, follower} {
+		rec := awaitResponse(t, done)
+		require.Equal(t, http.StatusGatewayTimeout, rec.Code)
+		assert.Equal(t, ErrPolicyEvalTimeoutCode, decodeErrorBody(t, rec.Body.Bytes()).Code)
+	}
+}
+
+func TestEvaluateRelationshipPolicy_FollowerWaitsBeyondItsOwnTimeout(t *testing.T) {
+	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "1m")
+	h, gate := newGatedEvalHandler(t)
+	body := fmt.Sprintf(`{"design":{"id":"%s","name":"shared","version":"1.0.0"}}`, uuid.Must(uuid.NewV4()))
+
+	leader := serveEvaluation(context.Background(), h, body)
+	awaitEvaluation(t, gate)
+
+	// The shared evaluation keeps its 1m budget; only the follower gets 1s.
+	viper.Set("POLICY_EVAL_TIMEOUT", "1s")
+	follower := serveEvaluation(context.Background(), h, body)
+	require.Eventually(t, func() bool {
+		_, followers := trackerCounts(h.evalTracker)
+		return followers == 1
+	}, 5*time.Second, time.Millisecond)
+
+	select {
+	case rec := <-follower:
+		t.Fatalf("follower returned %d before the shared evaluation finished", rec.Code)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	gate.open()
+
+	for _, done := range []<-chan *httptest.ResponseRecorder{leader, follower} {
+		assert.Equal(t, http.StatusOK, awaitResponse(t, done).Code)
+	}
+}
+
+func TestRunRelationshipEvaluation_ResultAfterDeadlineIsDiscarded(t *testing.T) {
+	tracker := newEvaluationTracker()
+	tracker.acquire("design-5")
+	_, waitCh := tracker.acquire("design-5")
+
+	ctx, expire := newExpirableContext()
+	respCh := make(chan pattern.EvaluationResponse, 1)
+	errCh := make(chan error, 1)
+
+	published := runRelationshipEvaluation(
+		ctx,
+		newTestLogger(t),
+		tracker,
+		"design-5",
+		2*time.Second,
+		func() (pattern.EvaluationResponse, error) {
+			expire()
+			return pattern.EvaluationResponse{}, nil
+		},
+		respCh,
+		errCh,
+	)
+
+	assert.ErrorIs(t, published.err, errEvalTimeout)
+	assert.Empty(t, respCh)
+	assert.ErrorIs(t, receive(t, errCh), errEvalTimeout)
+	followerRes := receive(t, waitCh)
+	assert.ErrorIs(t, followerRes.err, errEvalTimeout)
+	assert.Equal(t, 2*time.Second, followerRes.timeout)
+}
+
+func TestEvaluateDesign_StopsWhenContextEnded(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	h := &Handler{log: newTestLogger(t)}
+	_, err := h.EvaluateDesign(ctx, pattern.EvaluationRequest{}, MAX_RE_EVALUATION_DEPTH)
+
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestWriteEvaluationResult_ReportsTimeoutUsedByEvaluation(t *testing.T) {
+	setViperForTest(t, "POLICY_EVAL_TIMEOUT", "5s")
+	h := &Handler{log: newTestLogger(t)}
+	rec := httptest.NewRecorder()
+
+	h.writeEvaluationResult(rec, evalResult{err: errEvalTimeout, timeout: time.Second})
+
+	assert.Equal(t, http.StatusGatewayTimeout, rec.Code)
+	assert.Contains(t, rec.Body.String(), "1s")
+	assert.NotContains(t, rec.Body.String(), "5s")
+}
+
+func TestRunRelationshipEvaluation_LateResultDoesNotReachNewGroup(t *testing.T) {
+	tracker := newEvaluationTracker()
+	tracker.acquire("design-4")
+
+	release := make(chan struct{})
+	started := make(chan struct{})
+	evaluated := make(chan struct{})
+
+	ctx, expire := newExpirableContext()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runRelationshipEvaluation(
+			ctx,
+			newTestLogger(t),
+			tracker,
+			"design-4",
+			time.Second,
+			func() (pattern.EvaluationResponse, error) {
+				defer close(evaluated)
+				close(started)
+				<-release
+				return pattern.EvaluationResponse{}, nil
+			},
+			make(chan pattern.EvaluationResponse, 1),
+			make(chan error, 1),
+		)
+	}()
+
+	receive(t, started)
+	expire()
+	receive(t, done)
+
+	leader, _ := tracker.acquire("design-4")
+	assert.Equal(t, true, leader)
+	_, waitCh := tracker.acquire("design-4")
+	close(release)
+	receive(t, evaluated)
+
+	select {
+	case res := <-waitCh:
+		t.Fatalf("new group received the timed-out evaluation's result: %+v", res)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestRunRelationshipEvaluation_ContextTerminationMapping(t *testing.T) {
+	t.Run("pre-start deadline maps to errEvalTimeout", func(t *testing.T) {
+		tracker := newEvaluationTracker()
+		tracker.acquire("design-pre-deadline")
+		_, waitCh := tracker.acquire("design-pre-deadline")
+
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+
+		respCh := make(chan pattern.EvaluationResponse, 1)
+		errCh := make(chan error, 1)
+		evalCalled := false
+
+		runRelationshipEvaluation(
+			ctx,
+			newTestLogger(t),
+			tracker,
+			"design-pre-deadline",
+			time.Second,
+			func() (pattern.EvaluationResponse, error) {
+				evalCalled = true
+				return pattern.EvaluationResponse{}, nil
+			},
+			respCh,
+			errCh,
+		)
+
+		assert.False(t, evalCalled)
+		assert.ErrorIs(t, receive(t, errCh), errEvalTimeout)
+		assert.ErrorIs(t, receive(t, waitCh).err, errEvalTimeout)
+	})
+
+	t.Run("pre-start cancel maps to context.Canceled", func(t *testing.T) {
+		tracker := newEvaluationTracker()
+		tracker.acquire("design-pre-cancel")
+		_, waitCh := tracker.acquire("design-pre-cancel")
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		respCh := make(chan pattern.EvaluationResponse, 1)
+		errCh := make(chan error, 1)
+		evalCalled := false
+
+		runRelationshipEvaluation(
+			ctx,
+			newTestLogger(t),
+			tracker,
+			"design-pre-cancel",
+			time.Second,
+			func() (pattern.EvaluationResponse, error) {
+				evalCalled = true
+				return pattern.EvaluationResponse{}, nil
+			},
+			respCh,
+			errCh,
+		)
+
+		assert.False(t, evalCalled)
+		err := receive(t, errCh)
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.NotErrorIs(t, err, errEvalTimeout)
+		followerRes := receive(t, waitCh)
+		assert.ErrorIs(t, followerRes.err, context.Canceled)
+		assert.NotErrorIs(t, followerRes.err, errEvalTimeout)
+	})
+
+	t.Run("mid-evaluation deadline maps to errEvalTimeout", func(t *testing.T) {
+		tracker := newEvaluationTracker()
+		tracker.acquire("design-mid-deadline")
+		_, waitCh := tracker.acquire("design-mid-deadline")
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+		defer close(release)
+
+		ctx, expire := newExpirableContext()
+
+		respCh := make(chan pattern.EvaluationResponse, 1)
+		errCh := make(chan error, 1)
+
+		go runRelationshipEvaluation(
+			ctx,
+			newTestLogger(t),
+			tracker,
+			"design-mid-deadline",
+			time.Second,
+			func() (pattern.EvaluationResponse, error) {
+				close(started)
+				<-release
+				return pattern.EvaluationResponse{}, nil
+			},
+			respCh,
+			errCh,
+		)
+
+		receive(t, started)
+		expire()
+		assert.ErrorIs(t, receive(t, errCh), errEvalTimeout)
+		assert.ErrorIs(t, receive(t, waitCh).err, errEvalTimeout)
+	})
+
+	t.Run("mid-evaluation cancel maps to context.Canceled", func(t *testing.T) {
+		tracker := newEvaluationTracker()
+		tracker.acquire("design-mid-cancel")
+		_, waitCh := tracker.acquire("design-mid-cancel")
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+		defer close(release)
+
+		ctx, cancel := context.WithCancel(context.Background())
+
+		respCh := make(chan pattern.EvaluationResponse, 1)
+		errCh := make(chan error, 1)
+
+		go runRelationshipEvaluation(
+			ctx,
+			newTestLogger(t),
+			tracker,
+			"design-mid-cancel",
+			time.Second,
+			func() (pattern.EvaluationResponse, error) {
+				close(started)
+				<-release
+				return pattern.EvaluationResponse{}, nil
+			},
+			respCh,
+			errCh,
+		)
+
+		receive(t, started)
+		cancel()
+
+		err := receive(t, errCh)
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.NotErrorIs(t, err, errEvalTimeout)
+		followerRes := receive(t, waitCh)
+		assert.ErrorIs(t, followerRes.err, context.Canceled)
+		assert.NotErrorIs(t, followerRes.err, errEvalTimeout)
+	})
+}
+
+func TestParsePolicyEvalTimeout(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    time.Duration
+		wantErr bool
+	}{
+		{name: "go duration", raw: "5m", want: 5 * time.Minute},
+		{name: "surrounding spaces uses default", raw: " 90s ", want: defaultPolicyEvalTimeout, wantErr: true},
+		{name: "empty uses default", raw: "", want: defaultPolicyEvalTimeout},
+		{name: "bare number uses default", raw: "300", want: defaultPolicyEvalTimeout, wantErr: true},
+		{name: "not a duration", raw: "abc", want: defaultPolicyEvalTimeout, wantErr: true},
+		{name: "negative", raw: "-1s", want: defaultPolicyEvalTimeout, wantErr: true},
+		{name: "zero", raw: "0s", want: defaultPolicyEvalTimeout, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parsePolicyEvalTimeout(tt.raw)
+			assert.Equal(t, tt.want, got)
+			if tt.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+// TestPolicyEvalTimeout_BareNumberUsesDefault pins #24330: viper.GetDuration
+// read POLICY_EVAL_TIMEOUT=300 as 300ns, so every evaluation timed out at once.
+func TestPolicyEvalTimeout_BareNumberUsesDefault(t *testing.T) {
+	prev := viper.Get("POLICY_EVAL_TIMEOUT")
+	t.Cleanup(func() { viper.Set("POLICY_EVAL_TIMEOUT", prev) })
+
+	h := &Handler{}
+	viper.Set("POLICY_EVAL_TIMEOUT", "300")
+	assert.Equal(t, defaultPolicyEvalTimeout, h.policyEvalTimeout())
+
+	viper.Set("POLICY_EVAL_TIMEOUT", "5m")
+	assert.Equal(t, 5*time.Minute, h.policyEvalTimeout())
+}
+
+// TestPolicyEvalTimeout_WarnsOncePerHandler checks that an invalid value is
+// logged once per Handler, not once per evaluation, and that a new Handler
+// warns again.
+func TestPolicyEvalTimeout_WarnsOncePerHandler(t *testing.T) {
+	prev := viper.Get("POLICY_EVAL_TIMEOUT")
+	t.Cleanup(func() { viper.Set("POLICY_EVAL_TIMEOUT", prev) })
+	viper.Set("POLICY_EVAL_TIMEOUT", "300")
+
+	newHandler := func() (*Handler, *bytes.Buffer) {
+		var buf bytes.Buffer
+		log, err := logger.New("policy-eval-timeout-test", logger.Options{Output: &buf, LogLevel: int(logrus.WarnLevel)})
+		require.NoError(t, err)
+		return &Handler{log: log}, &buf
+	}
+
+	h, buf := newHandler()
+	for i := 0; i < 3; i++ {
+		assert.Equal(t, defaultPolicyEvalTimeout, h.policyEvalTimeout())
+	}
+	assert.Equal(t, 1, strings.Count(buf.String(), "ignoring POLICY_EVAL_TIMEOUT"))
+
+	other, otherBuf := newHandler()
+	assert.Equal(t, defaultPolicyEvalTimeout, other.policyEvalTimeout())
+	assert.Equal(t, 1, strings.Count(otherBuf.String(), "ignoring POLICY_EVAL_TIMEOUT"))
+}
+
+// TestEvaluateDesignStopsWhenPassLeavesDesignUnchanged drives the Go policy
+// engine with a mutatedRef of ["name"], a top-level key ComponentDefinition does
+// not model (shipped aws-secretsmanager-controller relationships use it).
+// Decoding the design drops that key, so an update to it could never take
+// effect: the engine must not report one, and the loop must stop after the
+// first pass instead of running to the depth limit.
+func TestEvaluateDesignStopsWhenPassLeavesDesignUnchanged(t *testing.T) {
+	ruleID, err := uuid.FromString("00000000-0000-0000-0000-0000000000f1")
+	require.NoError(t, err)
+	secretID, err := uuid.FromString("00000000-0000-0000-0000-0000000000f2")
+	require.NoError(t, err)
+	relID, err := uuid.FromString("00000000-0000-0000-0000-0000000000f3")
+	require.NoError(t, err)
+
+	rule := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Rule"},
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		DisplayName:    "rule-1",
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"eventBusName": "bus-alpha"},
+		},
+	}
+	rule.ID = ruleID
+	secret := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Secret"},
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		DisplayName:    "secret-1",
+		Configuration:  map[string]interface{}{},
+	}
+	secret.ID = secretID
+
+	mRef := relationship.MutatorRef{[]string{"configuration", "spec", "eventBusName"}}
+	tRef := relationship.MutatedRef{[]string{"name"}}
+	status := relationship.RelationshipDefinitionStatus("approved")
+	fromKind, toKind := "Rule", "Secret"
+	selectors := relationship.SelectorSet{
+		relationship.SelectorSetItem{
+			Allow: relationship.Selector{
+				From: []relationship.SelectorItem{{
+					ID:   &ruleID,
+					Kind: &fromKind,
+					RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+						MutatorRef: &mRef,
+					},
+				}},
+				To: []relationship.SelectorItem{{
+					ID:   &secretID,
+					Kind: &toKind,
+					RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+						MutatedRef: &tRef,
+					},
+				}},
+			},
+		},
+	}
+	rel := &relationship.RelationshipDefinition{
+		Kind:             relationship.Edge,
+		RelationshipType: "non-binding",
+		SubType:          "network",
+		Status:           &status,
+		Model:            model.ModelReference{Name: "kubernetes"},
+		Selectors:        &selectors,
+	}
+	rel.ID = relID
+
+	design := pattern.PatternFile{
+		Version:       "0.0.1",
+		Components:    []*component.ComponentDefinition{rule, secret},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	rm, _ := newTestRegistryManager(t)
+	var buf bytes.Buffer
+	log, err := logger.New("policy-eval-unchanged-test", logger.Options{Output: &buf, LogLevel: int(logrus.InfoLevel)})
+	require.NoError(t, err)
+	h := &Handler{log: log, registryManager: rm, GoEngine: gopolicies.NewGoEngine(log)}
+
+	resp, err := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH)
+	require.NoError(t, err)
+
+	for _, a := range resp.Actions {
+		assert.NotEqual(t, "update_component", a.Op,
+			"an update to a key the envelope cannot hold must not be reported")
+	}
+
+	assert.Contains(t, buf.String(), "Evaluation completed in iteration 1",
+		"a pass that changes nothing must end the loop rather than repeat until the iteration limit")
+
+	for _, c := range resp.Design.Components {
+		if c.ID == secretID {
+			assert.Equal(t, "secret-1", string(c.DisplayName))
+			assert.Empty(t, c.Configuration, "an envelope reference must not be written into configuration")
+		}
+	}
+}
+
+// TestEvaluateDesignStopsWhenPatchCannotApply drives the Go policy engine with a
+// mutatedRef of ["configuration"], which leaves an empty path inside the
+// configuration that meshkit's patching rejects. The patch cannot be applied, yet
+// the engine still reports the update_component_configuration action, so only
+// the unchanged-design check stops the loop before MAX_RE_EVALUATION_DEPTH.
+func TestEvaluateDesignStopsWhenPatchCannotApply(t *testing.T) {
+	ruleID, err := uuid.FromString("00000000-0000-0000-0000-0000000000e1")
+	require.NoError(t, err)
+	secretID, err := uuid.FromString("00000000-0000-0000-0000-0000000000e2")
+	require.NoError(t, err)
+	relID, err := uuid.FromString("00000000-0000-0000-0000-0000000000e3")
+	require.NoError(t, err)
+
+	rule := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Rule"},
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		DisplayName:    "rule-1",
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"eventBusName": "bus-alpha"},
+		},
+	}
+	rule.ID = ruleID
+	secret := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Secret"},
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		DisplayName:    "secret-1",
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"x": "scalar"},
+		},
+	}
+	secret.ID = secretID
+
+	mRef := relationship.MutatorRef{[]string{"configuration", "spec", "eventBusName"}}
+	tRef := relationship.MutatedRef{[]string{"configuration"}}
+	status := relationship.RelationshipDefinitionStatus("approved")
+	fromKind, toKind := "Rule", "Secret"
+	selectors := relationship.SelectorSet{
+		relationship.SelectorSetItem{
+			Allow: relationship.Selector{
+				From: []relationship.SelectorItem{{
+					ID:   &ruleID,
+					Kind: &fromKind,
+					RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+						MutatorRef: &mRef,
+					},
+				}},
+				To: []relationship.SelectorItem{{
+					ID:   &secretID,
+					Kind: &toKind,
+					RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+						MutatedRef: &tRef,
+					},
+				}},
+			},
+		},
+	}
+	rel := &relationship.RelationshipDefinition{
+		Kind:             relationship.Edge,
+		RelationshipType: "non-binding",
+		SubType:          "network",
+		Status:           &status,
+		Model:            model.ModelReference{Name: "kubernetes"},
+		Selectors:        &selectors,
+	}
+	rel.ID = relID
+
+	design := pattern.PatternFile{
+		Version:       "0.0.1",
+		Components:    []*component.ComponentDefinition{rule, secret},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	rm, _ := newTestRegistryManager(t)
+	var buf bytes.Buffer
+	log, err := logger.New("policy-eval-patch-fails-test", logger.Options{Output: &buf, LogLevel: int(logrus.InfoLevel)})
+	require.NoError(t, err)
+	h := &Handler{log: log, registryManager: rm, GoEngine: gopolicies.NewGoEngine(log)}
+
+	resp, err := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{Design: design}, MAX_RE_EVALUATION_DEPTH)
+	require.NoError(t, err)
+
+	reported := false
+	for _, a := range resp.Actions {
+		if a.Op == "update_component_configuration" {
+			reported = true
+		}
+	}
+	require.True(t, reported, "the engine reports the update even though its patch cannot apply")
+
+	assert.Contains(t, buf.String(), "Evaluation completed in iteration 1",
+		"a pass that changes nothing must end the loop rather than repeat until the iteration limit")
+
+	for _, c := range resp.Design.Components {
+		if c.ID == secretID {
+			assert.Equal(t, map[string]interface{}{"spec": map[string]interface{}{"x": "scalar"}}, c.Configuration)
+		}
+	}
 }
