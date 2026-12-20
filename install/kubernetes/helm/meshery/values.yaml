@@ -169,6 +169,7 @@ meshery-traefik-mesh:
 meshery-cilium:
   enabled: false
   fullnameOverride: meshery-cilium
+  serviceAccountNameOverride: meshery-server
 
 # If there need the test cases set it as true.
 #
