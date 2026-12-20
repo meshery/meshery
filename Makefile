@@ -327,6 +327,8 @@ verify-dco:
 		cands=$$(git log -F --grep="hereby add my Signed-off-by to this commit: $$c" --format=%H $(VERIFY_BASE)..HEAD); \
 		ok=0; \
 		for r in $$cands; do \
+			ra=$$(git log -1 --format='%an <%ae>' $$r); \
+			[ "$$ra" = "$$a" ] || continue; \
 			rsig=$$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' $$r); \
 			rbody=$$(git log -1 --format=%B $$r); \
 			if printf '%s\n' "$$rbody" | grep -qxF "I, $$a, hereby add my Signed-off-by to this commit: $$c" && printf '%s\n' "$$rsig" | grep -qxF "$$a"; then ok=1; break; fi; \
