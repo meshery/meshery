@@ -1,9 +1,9 @@
 package core
 
 import (
+	"github.com/stretchr/testify/assert"
 	"net/url"
 	"testing"
-	"github.com/stretchr/testify/assert"
 )
 
 func TestEncodeRefUrl(t *testing.T) {
@@ -68,7 +68,7 @@ func TestDecodeRefURL(t *testing.T) {
 		},
 		{
 			name:        "given invalid base64 string when DecodeRefURL then return error",
-			input:       "!!!not-base64!!!", 
+			input:       "!!!not-base64!!!",
 			expected:    "",
 			expectError: true,
 		},
@@ -78,7 +78,7 @@ func TestDecodeRefURL(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			actual, err := DecodeRefURL(tc.input)
 
-		if tc.expectError {
+			if tc.expectError {
 				assert.Error(t, err, tc.name)
 			} else {
 				assert.NoError(t, err, tc.name)
@@ -112,7 +112,7 @@ func TestEncodeDecodeRoundtrip(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			encoded := EncodeRefUrl(tc.input)
 			decoded, err := DecodeRefURL(encoded)
-			
+
 			assert.NoError(t, err, tc.name)
 			assert.Equal(t, tc.input.String(), decoded, tc.name)
 		})
