@@ -269,6 +269,55 @@ func TestMergeCredentialSecrets(t *testing.T) {
 			})
 		}
 	})
+	t.Run("explicit canonical Grafana key overrides legacy secret and wrapper fields", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			existing map[string]interface{}
+			incoming map[string]interface{}
+			want     map[string]interface{}
+		}{
+			{
+				name: "canonical replacement removes stored legacy secret",
+				existing: map[string]interface{}{
+					"grafanaURL": "https://grafana.example.com",
+					"secret":     "old-token",
+				},
+				incoming: map[string]interface{}{
+					"grafanaAPIKey": "new-key",
+				},
+				want: map[string]interface{}{
+					"grafanaURL":    "https://grafana.example.com",
+					"grafanaAPIKey": "new-key",
+				},
+			},
+			{
+				name: "canonical replacement ignores incoming legacy wrapper fields",
+				existing: map[string]interface{}{
+					"grafanaURL": "https://grafana.example.com",
+					"secret":     "old-token",
+				},
+				incoming: map[string]interface{}{
+					"grafanaAPIKey":  "new-key",
+					"secret":         "stale-token",
+					"credentialName": "legacy-grafana",
+					"name":           "legacy-grafana",
+				},
+				want: map[string]interface{}{
+					"grafanaURL":    "https://grafana.example.com",
+					"grafanaAPIKey": "new-key",
+				},
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				got, _ := mergeCredentialSecretsForType("grafana", tt.existing, tt.incoming)
+				if !reflect.DeepEqual(got, tt.want) {
+					t.Fatalf("mergeCredentialSecretsForType() = %#v, want %#v", got, tt.want)
+				}
+			})
+		}
+	})
 	t.Run("does not persist legacy wrapper metadata during mixed Grafana replacement", func(t *testing.T) {
 		existing := map[string]interface{}{
 			"credentialName": "legacy-grafana",
