@@ -558,7 +558,7 @@ Escalate to a human operator **ONLY** when:
 ```bash
 make server              # Run Meshery Server (port 9081)
 make ui                  # Run UI dev server (port 3000)
-cd mesheryctl && make    # Build CLI
+(cd mesheryctl && make)  # Build CLI
 make docker-build        # Build container
 ```
 
@@ -566,14 +566,14 @@ make docker-build        # Build container
 ```bash
 go test --short ./server/...        # Server tests
 go test --short ./mesheryctl/...    # CLI tests (root-relative, same module)
-cd ui && npm test                   # UI tests
+(cd ui && npm test)                 # UI tests
 ```
 
 ### Lint Commands
 ```bash
 make golangci                       # Go linting
-cd mesheryctl && make lint          # CLI linting
-cd ui && npm run lint               # UI linting
+(cd mesheryctl && make lint)        # CLI linting
+(cd ui && npm run lint)             # UI linting
 ```
 
 ### Important URLs
