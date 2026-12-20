@@ -174,6 +174,27 @@ This checks for:
 <li><strong>GitHub CLI (<code>gh</code>):</strong> Required for opening pull requests and monitoring CI. Run <code>gh auth login</code>, then confirm with <code>gh auth status</code>. Doctor checks only that <code>gh</code> is installed.</li>
 </ul>
 
+<h4 id="no-mistakes-free-agents">Choosing an agent (including free options)</h4>
+<p>
+The gate needs one agent runner to drive its review, test, and document steps. You do not need a paid Claude Code, Codex, or Copilot plan: no-mistakes also supports agents you can run for free. Set the agent in <code>~/.no-mistakes/config.yaml</code>; with the default <code>agent: auto</code>, no-mistakes picks the first supported agent it finds installed.
+</p>
+<ul>
+<li><strong>Antigravity CLI:</strong> Install the Antigravity CLI, sign in with <code>agy</code>, and select it:
+<pre><code>agent: antigravity</code></pre>
+If <code>agy</code> is not found after installing, add the directory the installer used (often <code>~/.local/bin</code>) to your <code>PATH</code>. Do not set <code>model</code> or <code>effort</code> for <code>antigravity</code> under <code>agent_config</code>: no-mistakes cannot pass them to <code>agy</code> and rejects that config.
+</li>
+<li><strong>OpenCode with a local model or a free-tier API:</strong> Install <a href="https://opencode.ai">OpenCode</a> and configure a provider in OpenCode itself, either a local model served by Ollama or a provider with a free tier. Then select it and pin a model in <code>provider/model</code> form (a bare model name is refused):
+<pre><code>agent: opencode
+agent_config:
+  opencode:
+    model: ollama/qwen3:8b</code></pre>
+On free-tier APIs, choose a lightweight model and keep each change small; long reviews on large diffs are the usual cause of <code>429</code> rate-limit failures.
+</li>
+</ul>
+<p>
+Run <code>no-mistakes doctor</code> again to confirm the agent is detected. Whichever agent you use, the order matters: sync your branch with <code>master</code> first, make sure every commit carries <code>Signed-off-by</code>, and run the gate last. Pushing anything after the run, including GitHub's <strong>Update branch</strong> button, moves the head past the attestation and the check fails until you re-run. For every option, see the no-mistakes <a href="https://kunchenguid.github.io/no-mistakes/reference/global-config/">global config reference</a>.
+</p>
+
 <h4>3. Initialize the Meshery Repository</h4>
 Navigate to your local Meshery repository and initialize the local quality gate with your GitHub fork. Point <code>origin</code> at the parent repository first: if you cloned your fork (the gitflow guide's layout), <code>no-mistakes init</code> refuses rather than opening pull requests against your own fork. Run <code>git remote set-url origin git@github.com:meshery/meshery.git</code>, then pass your fork with <code>--fork-url</code>:
 <pre><code>cd meshery
