@@ -503,11 +503,16 @@ func ErrAmbiguousID(prefix string, matches []string) error {
 }
 
 func ErrAmbiguousName(prefix string, matches []string) error {
+	shown := matches[:min(10, len(matches))]
+	quoted := make([]string, 0, len(shown))
+	for _, name := range shown {
+		quoted = append(quoted, strconv.Quote(name))
+	}
 	return errors.New(ErrAmbiguousNameCode, errors.Alert,
 		[]string{"Ambiguous name prefix"},
-		[]string{fmt.Sprintf("%q matches %d names, including: %s", prefix, len(matches), strings.Join(matches[:min(10, len(matches))], ", "))},
+		[]string{fmt.Sprintf("%q matches %d names, including: %s", prefix, len(matches), strings.Join(quoted, ", "))},
 		[]string{"The provided name prefix is shared by more than one item."},
-		[]string{"Provide more characters of the name, or the full name."})
+		[]string{"Provide more characters of the name, or the full name; if the full name matches more than one item, provide the full ID."})
 }
 
 // ErrIDLookupIncomplete reports that a paginated ID lookup stopped before

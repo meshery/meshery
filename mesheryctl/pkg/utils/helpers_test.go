@@ -870,7 +870,7 @@ func TestValidName(t *testing.T) {
 			}(),
 			input:       "dup",
 			wantErr:     ErrAmbiguousName("dup", manyNames),
-			wantErrText: `"dup" matches 12 names, including: ` + strings.Join(manyNames[:10], ", "),
+			wantErrText: `"dup" matches 12 names, including: ` + quotedNames(manyNames[:10]),
 		},
 		{
 			name:       "given input matching no name when ValidName then nothing is returned",
@@ -1787,4 +1787,12 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		}
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
+}
+
+func quotedNames(names []string) string {
+	quoted := make([]string, 0, len(names))
+	for _, name := range names {
+		quoted = append(quoted, strconv.Quote(name))
+	}
+	return strings.Join(quoted, ", ")
 }

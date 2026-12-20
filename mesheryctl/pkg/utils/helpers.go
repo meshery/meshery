@@ -855,6 +855,12 @@ func GetName(mesheryServerUrl, configuration string) ([]NameID, error) {
 	var totalCount int64
 	var hasTotalCount bool
 	completed := false
+	incompleteErr := func() error {
+		if hasTotalCount && int64(len(entries)) < totalCount {
+			return ErrIDLookupIncomplete(totalCount, int64(len(entries)))
+		}
+		return nil
+	}
 
 	for page := 0; page < maxPages; page++ {
 		var url string
@@ -888,12 +894,18 @@ func GetName(mesheryServerUrl, configuration string) ([]NameID, error) {
 			if page == 0 {
 				return entries, ErrNotFound(errors.New("no data found"))
 			}
+			if err := incompleteErr(); err != nil {
+				return entries, err
+			}
 			completed = true
 			break
 		}
 		if dat[configType] == nil {
 			if page == 0 {
 				return entries, ErrNotFound(errors.New("no results found"))
+			}
+			if err := incompleteErr(); err != nil {
+				return entries, err
 			}
 			completed = true
 			break
@@ -906,7 +918,13 @@ func GetName(mesheryServerUrl, configuration string) ([]NameID, error) {
 			}
 			return entries, ErrInvalidAPIResponse(errors.New("expected an array of results"))
 		}
+		if count, ok := ParseTotalCount(dat); ok {
+			totalCount, hasTotalCount = count, true
+		}
 		if len(configs) == 0 {
+			if err := incompleteErr(); err != nil {
+				return entries, err
+			}
 			completed = true
 			break
 		}
@@ -928,19 +946,25 @@ func GetName(mesheryServerUrl, configuration string) ([]NameID, error) {
 			entries = append(entries, NameID{Name: name, ID: id})
 		}
 
-		if count, ok := ParseTotalCount(dat); ok {
-			totalCount, hasTotalCount = count, true
-		}
 		if hasTotalCount && int64(len(entries)) >= totalCount {
+			if err := incompleteErr(); err != nil {
+				return entries, err
+			}
 			completed = true
 			break
 		}
 		if !hasTotalCount && len(configs) < pageSize {
+			if err := incompleteErr(); err != nil {
+				return entries, err
+			}
 			completed = true
 			break
 		}
 	}
 
+	if err := incompleteErr(); err != nil {
+		return entries, err
+	}
 	if !completed {
 		return entries, ErrIDLookupPageLimit(int64(len(entries)))
 	}
