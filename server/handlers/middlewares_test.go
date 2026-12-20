@@ -534,3 +534,57 @@ func TestProviderMiddlewareCallbackScheme(t *testing.T) {
 		})
 	}
 }
+
+// TestAuthMiddlewareRejectsNilProviders verifies that ProviderAuth safely
+// redirects when ProviderMiddleware places a nil provider in the request context.
+func TestAuthMiddlewareRejectsNilProviders(t *testing.T) {
+	typedNil := (*recordingEventsProvider)(nil)
+
+	tests := []struct {
+		name             string
+		providers        map[string]models.Provider
+		providerOverride string
+		selectCookie     bool
+	}{
+		{
+			name:      "untyped nil without enforced provider",
+			providers: map[string]models.Provider{},
+		},
+		{
+			name:             "untyped nil with enforced provider",
+			providers:        map[string]models.Provider{},
+			providerOverride: "Meshery",
+		},
+		{
+			name:         "typed nil without enforced provider",
+			providers:    map[string]models.Provider{"Meshery": typedNil},
+			selectCookie: true,
+		},
+		{
+			name:             "typed nil with enforced provider",
+			providers:        map[string]models.Provider{"Meshery": typedNil},
+			providerOverride: "Meshery",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, tc.providers, tc.providerOverride)
+			req := httptest.NewRequest(http.MethodGet, "/user/login", nil)
+			if tc.selectCookie {
+				req.AddCookie(&http.Cookie{Name: "meshery-provider", Value: "Meshery"})
+			}
+
+			next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				t.Fatal("next handler should not be called for a nil provider")
+			})
+			rec := httptest.NewRecorder()
+
+			h.ProviderMiddleware(h.AuthMiddleware(next, models.ProviderAuth)).ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusFound {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
+			}
+		})
+	}
+}

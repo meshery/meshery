@@ -307,7 +307,7 @@ func (h *Handler) AuthMiddleware(next http.Handler, auth models.AuthenticationMe
 			providerI := req.Context().Value(models.ProviderCtxKey)
 			// logrus.Debugf("models.ProviderCtxKey %s", models.ProviderCtxKey)
 			provider, ok := providerI.(models.Provider)
-			if !ok {
+			if !ok || isNilProvider(provider) {
 				http.Redirect(w, req, fmt.Sprintf("/provider?%s", queryParams.Encode()), http.StatusFound)
 				return
 			}
