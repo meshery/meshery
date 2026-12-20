@@ -41,10 +41,11 @@ mesheryctl completion bash > $(brew --prefix)/etc/bash_completion.d/mesheryctl
 // If shell completion is not already enabled in your environment you will need
 // to enable it.  You can execute the following once:
 // Might need to start a new shell for this setup to take effect.
-$ echo "autoload -U compinit; compinit" >> ~/.zshrc
+echo "autoload -U compinit; compinit" >> ~/.zshrc
 source <(mesheryctl completion zsh)
-// To load mesheryctl completions in every new session, execute once:
-echo 'source <(mesheryctl completion zsh)' >> ~/.zshrc
+// To load mesheryctl completions in every new session, execute once, after the
+// compinit line above so that compinit runs before the source line:
+printf '\n%s\n' 'source <(mesheryctl completion zsh)' >> ~/.zshrc
 
 // zsh on osx / oh-my-zsh
 COMPLETION_DIR=$(echo $fpath | grep -o '[^ ]*completions' | grep -v cache) && mkdir -p $COMPLETION_DIR && mesheryctl completion zsh > "${COMPLETION_DIR}/_mesheryctl"

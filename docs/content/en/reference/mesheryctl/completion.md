@@ -92,7 +92,7 @@ Might need to start a new shell for this setup to take effect.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-$ echo "autoload -U compinit; compinit" &gt;&gt; ~/.zshrc
+echo "autoload -U compinit; compinit" &gt;&gt; ~/.zshrc
 
 </div>
 </div>
@@ -107,11 +107,11 @@ source &lt;(mesheryctl completion zsh)
 </div>
 </pre> 
 
-To load mesheryctl completions in every new session, execute once:
+To load mesheryctl completions in every new session, execute once, after the compinit line above so that compinit runs before the source line:
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-echo 'source &lt;(mesheryctl completion zsh)' &gt;&gt; ~/.zshrc
+printf '\n%s\n' 'source &lt;(mesheryctl completion zsh)' &gt;&gt; ~/.zshrc
 
 </div>
 </div>
