@@ -139,8 +139,10 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
   running regular container, then one with any running container, across pod
   phases. If no container is running, Meshery keeps logs
   available and reports the pod phase and selected container state. Selecting a
-  named container that is waiting, terminated, or not yet reported is rejected
-  with its state (including a Kubernetes waiting reason when available).
+  known container that is waiting, terminated, or not yet reported is rejected
+  with its state (including a Kubernetes waiting reason when available), even
+  when another container is running. An unknown requested container is rejected
+  as an invalid target.
 - **Switching log targets clears the pane.** Changing the Connection, resource
   type, namespace, resource name, or resolved container clears the previous
   output. Switching between the default and its explicit name keeps the output
