@@ -1,8 +1,10 @@
 package models
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/v1beta2/organization"
+	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -570,6 +573,226 @@ func TestSeedContentSeedsDefaultOrganizationOnCatalogFailures(t *testing.T) {
 			}
 			if org.Name != "My Org" {
 				t.Fatalf("got organization name=%q, want %q", org.Name, "My Org")
+			}
+		})
+	}
+}
+
+func newK8sContextTestDB(t *testing.T, total int) *gorm.DB {
+	t.Helper()
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	// Each pooled connection to ":memory:" gets its own empty database.
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to access underlying sql.DB: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&K8sContext{}, &connections.Connection{}); err != nil {
+		t.Fatalf("failed to migrate schemas: %v", err)
+	}
+
+	for i := 0; i < total; i++ {
+		connID, err := uuid.NewV4()
+		if err != nil {
+			t.Fatalf("failed to generate connection uuid: %v", err)
+		}
+		conn := connections.Connection{
+			ID:     connID,
+			Name:   fmt.Sprintf("conn-%d", i),
+			Kind:   "kubernetes",
+			Status: connections.CONNECTED,
+		}
+		if err := db.Create(&conn).Error; err != nil {
+			t.Fatalf("failed to seed connection %d: %v", i, err)
+		}
+		ctx := K8sContext{
+			ID:           fmt.Sprintf("ctx-%d", i),
+			Name:         fmt.Sprintf("ctx-%d", i),
+			ConnectionID: connID.String(),
+		}
+		if err := db.Create(&ctx).Error; err != nil {
+			t.Fatalf("failed to seed k8s context %d: %v", i, err)
+		}
+	}
+	return db
+}
+
+func TestLoadAllK8sContext_Pagination(t *testing.T) {
+	tests := []struct {
+		name        string
+		total       int
+		wantQueries int
+	}{
+		{
+			name:        "zero contexts fetches one page",
+			total:       0,
+			wantQueries: 1,
+		},
+		{
+			name:        "single context fetches one page",
+			total:       1,
+			wantQueries: 1,
+		},
+		{
+			name:        "exact page size fetches one page",
+			total:       loadAllK8sContextPageSize,
+			wantQueries: 1,
+		},
+		{
+			name:        "one past page size fetches two pages",
+			total:       loadAllK8sContextPageSize + 1,
+			wantQueries: 2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newK8sContextTestDB(t, tc.total)
+
+			var findQueries int
+			if err := db.Callback().Query().After("gorm:query").Register("count_k8s_context_finds", func(tx *gorm.DB) {
+				if tx.Statement != nil && tx.Statement.Table == "k8s_contexts" {
+					// Count only the paginated Find queries, not the Count("*") query.
+					if _, isPtrSlice := tx.Statement.Dest.(*[]*K8sContext); isPtrSlice {
+						findQueries++
+					}
+				}
+			}); err != nil {
+				t.Fatalf("failed to register query callback: %v", err)
+			}
+
+			provider := &DefaultLocalProvider{
+				MesheryK8sContextPersister: &MesheryK8sContextPersister{
+					DB: &database.Handler{DB: db},
+				},
+			}
+
+			got, err := provider.LoadAllK8sContext("")
+			if err != nil {
+				t.Fatalf("LoadAllK8sContext failed: %v", err)
+			}
+			if len(got) != tc.total {
+				t.Fatalf("got %d contexts, want %d", len(got), tc.total)
+			}
+			seen := make(map[string]bool, len(got))
+			for _, ctx := range got {
+				if seen[ctx.ID] {
+					t.Fatalf("duplicate context %q in results", ctx.ID)
+				}
+				seen[ctx.ID] = true
+			}
+			if findQueries != tc.wantQueries {
+				t.Fatalf("executed %d paginated Find queries, want %d", findQueries, tc.wantQueries)
+			}
+		})
+	}
+}
+
+func TestLoadAllK8sContext_EmptyPageGuard(t *testing.T) {
+	tests := []struct {
+		name           string
+		initialTotal   int
+		triggerOnCount int
+		wantLoaded     int
+		wantQueries    int
+		wantWarnSubstr string
+	}{
+		{
+			name:           "warns and stops when concurrent disconnect empties page 0 with higher total",
+			initialTotal:   loadAllK8sContextPageSize + 5,
+			triggerOnCount: 1,
+			wantLoaded:     0,
+			wantQueries:    1,
+			wantWarnSubstr: fmt.Sprintf("LoadAllK8sContext stopped early on empty page 0 (loaded 0 of %d)", loadAllK8sContextPageSize+5),
+		},
+		{
+			name:           "warns and stops when concurrent disconnect empties page 1 with higher total",
+			initialTotal:   2*loadAllK8sContextPageSize + 5,
+			triggerOnCount: 2,
+			wantLoaded:     loadAllK8sContextPageSize,
+			wantQueries:    2,
+			wantWarnSubstr: fmt.Sprintf("LoadAllK8sContext stopped early on empty page 1 (loaded %d of %d)", loadAllK8sContextPageSize, 2*loadAllK8sContextPageSize+5),
+		},
+		{
+			name:           "stops silently when shrinkage happens before page 1 count",
+			initialTotal:   loadAllK8sContextPageSize + 1,
+			triggerOnCount: 2,
+			wantLoaded:     loadAllK8sContextPageSize,
+			wantQueries:    2,
+			wantWarnSubstr: "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newK8sContextTestDB(t, tc.initialTotal)
+
+			var countQueries int
+			var findQueries int
+			if err := db.Callback().Query().After("gorm:query").Register("simulate_concurrent_disconnect", func(tx *gorm.DB) {
+				if tx.Statement == nil || tx.Statement.Table != "k8s_contexts" {
+					return
+				}
+				if _, isPtrSlice := tx.Statement.Dest.(*[]*K8sContext); isPtrSlice {
+					findQueries++
+					return
+				}
+				if _, isCount := tx.Statement.Dest.(*int64); isCount {
+					countQueries++
+					if countQueries == tc.triggerOnCount {
+						// Disconnect all remaining rows after Count (or before Find) so the Find query sees 0 rows.
+						if err := db.Session(&gorm.Session{NewDB: true}).
+							Model(&connections.Connection{}).
+							Where("kind = ?", "kubernetes").
+							Update("status", connections.DISCONNECTED).Error; err != nil {
+							t.Errorf("failed to disconnect contexts: %v", err)
+						}
+					}
+				}
+			}); err != nil {
+				t.Fatalf("failed to register query callback: %v", err)
+			}
+
+			var logBuf bytes.Buffer
+			log, err := logger.New("test", logger.Options{
+				Output:      &logBuf,
+				ErrorOutput: &logBuf,
+				LogLevel:    int(logrus.WarnLevel),
+			})
+			if err != nil {
+				t.Fatalf("failed to initialize logger: %v", err)
+			}
+
+			provider := &DefaultLocalProvider{
+				Log: log,
+				MesheryK8sContextPersister: &MesheryK8sContextPersister{
+					DB: &database.Handler{DB: db},
+				},
+			}
+
+			got, err := provider.LoadAllK8sContext("")
+			if err != nil {
+				t.Fatalf("LoadAllK8sContext failed: %v", err)
+			}
+			if len(got) != tc.wantLoaded {
+				t.Fatalf("got %d contexts, want %d", len(got), tc.wantLoaded)
+			}
+			if findQueries != tc.wantQueries {
+				t.Fatalf("executed %d paginated Find queries, want %d", findQueries, tc.wantQueries)
+			}
+
+			logs := logBuf.String()
+			if tc.wantWarnSubstr == "" {
+				if strings.Contains(logs, "LoadAllK8sContext stopped early") {
+					t.Fatalf("expected no early-stop warning, got logs: %s", logs)
+				}
+			} else if !strings.Contains(logs, tc.wantWarnSubstr) {
+				t.Fatalf("expected warning %q in logs, got: %s", tc.wantWarnSubstr, logs)
 			}
 		})
 	}
