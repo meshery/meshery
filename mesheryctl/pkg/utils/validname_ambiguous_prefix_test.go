@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -185,6 +186,109 @@ func TestValidNameConfirmsFullPageAtTotalCount(t *testing.T) {
 	name, id, ok, err := ValidName(srv.URL, "only", "filter")
 	if err != nil || !ok || name != "only" || id != "id-only" {
 		t.Fatalf("got name=%q id=%q ok=%v err=%v, want only/id-only", name, id, ok, err)
+	}
+}
+
+// TestValidNameUnrelatedRenameDoesNotBlock verifies that a rename which cannot
+// affect the query does not abort a delete: the two reads must agree on the
+// names that can match, not on the whole list.
+func TestValidNameUnrelatedRenameDoesNotBlock(t *testing.T) {
+	reads := 0
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		reads++
+		if reads == 1 {
+			_, _ = w.Write([]byte(`{"filters":[{"name":"only","id":"id-only"},{"name":"other","id":"id-other"}],"totalCount":2}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"filters":[{"name":"only","id":"id-only"},{"name":"renamed","id":"id-other"}],"totalCount":2}`))
+	})
+
+	name, id, ok, err := ValidName(srv.URL, "only", "filter")
+	if err != nil || !ok || name != "only" || id != "id-only" {
+		t.Fatalf("unrelated rename blocked the lookup: name=%q id=%q ok=%v err=%v", name, id, ok, err)
+	}
+}
+
+// TestValidNameStopsAfterUnresolvedQuery verifies that a query which cannot
+// resolve does not trigger the confirmation read: nothing will be deleted, so
+// there is nothing to confirm.
+func TestValidNameStopsAfterUnresolvedQuery(t *testing.T) {
+	requests := 0
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		_, _ = w.Write([]byte(threeFilters))
+	})
+
+	if _, _, _, err := ValidName(srv.URL, "dup-", "filter"); err == nil {
+		t.Fatal("ambiguous prefix resolved without an error")
+	}
+	if requests != 1 {
+		t.Fatalf("ambiguous lookup made %d requests, want 1", requests)
+	}
+}
+
+// TestValidNameConfirmsWithSearch verifies that the confirmation read asks the
+// server for the names that can match, instead of transferring the whole list
+// again.
+func TestValidNameConfirmsWithSearch(t *testing.T) {
+	var searches []string
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		searches = append(searches, r.URL.Query().Get("search"))
+		_, _ = w.Write([]byte(`{"filters":[{"name":"only","id":"id-only"}],"totalCount":1}`))
+	})
+
+	if _, _, ok, err := ValidName(srv.URL, "only", "filter"); err != nil || !ok {
+		t.Fatalf("lookup failed: ok=%v err=%v", ok, err)
+	}
+	want := []string{"", "only"}
+	if !reflect.DeepEqual(searches, want) {
+		t.Fatalf("searches = %q, want %q", searches, want)
+	}
+}
+
+// TestScanNamePagesRejectsUnconfirmedPageAtScanLimit verifies that a full
+// final page which happens to reach totalCount is refused: it can hide a row
+// moved by a concurrent write, and no confirmation page was read.
+func TestScanNamePagesRejectsUnconfirmedPageAtScanLimit(t *testing.T) {
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("page") {
+		case "":
+			_, _ = w.Write([]byte(`{"filters":[{"name":"a","id":"id-a"}],"totalCount":4}`))
+		case "1":
+			_, _ = w.Write([]byte(`{"filters":[{"name":"b","id":"id-b"}],"totalCount":4}`))
+		default:
+			_, _ = w.Write([]byte(`{"filters":[{"name":"c","id":"id-c"},{"name":"d","id":"id-d"}],"totalCount":4}`))
+		}
+	})
+
+	if _, err := scanNamePages(srv.URL, "filter", "", 2, 2); err == nil {
+		t.Fatal("unconfirmed final page at the scan limit was accepted")
+	} else {
+		AssertMeshkitErrorsEqual(t, err, ErrIDLookupPageLimit(4))
+	}
+}
+
+// TestScanNamePagesAcceptsConfirmedListAtScanLimit verifies that a list which
+// exactly fills the scan limit is accepted when the confirmation page proves it
+// ended, so the boundary does not block a legitimate full list.
+func TestScanNamePagesAcceptsConfirmedListAtScanLimit(t *testing.T) {
+	srv := newValidNameHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("page") {
+		case "":
+			_, _ = w.Write([]byte(`{"filters":[{"name":"a","id":"id-a"},{"name":"b","id":"id-b"}],"totalCount":4}`))
+		case "1":
+			_, _ = w.Write([]byte(`{"filters":[{"name":"c","id":"id-c"},{"name":"d","id":"id-d"}],"totalCount":4}`))
+		default:
+			_, _ = w.Write([]byte(`{"filters":[],"totalCount":4}`))
+		}
+	})
+
+	m, err := scanNamePages(srv.URL, "filter", "", 2, 2)
+	if err != nil {
+		t.Fatalf("confirmed list at the scan limit was refused: %v", err)
+	}
+	if len(m) != 4 {
+		t.Fatalf("got %d names, want 4", len(m))
 	}
 }
 

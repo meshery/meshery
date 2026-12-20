@@ -832,39 +832,23 @@ func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
 	return 0, false
 }
 
-// GetName returns a map of name to IDs from the meshery server endpoint
-// /api/{configurations}.
-//
-// Name resolution feeds destructive commands, so the result must describe one
-// consistent list. Offset paging alone cannot prove a name unique: a write
-// between page requests can move an unread item behind an offset already
-// fetched while the reported total stays the same. The list is therefore read
-// twice and the two views must agree.
-func GetName(mesheryServerUrl, configuration string) (map[string][]string, error) {
-	first, err := getNameIDs(mesheryServerUrl, configuration)
-	if err != nil {
-		return nil, err
-	}
-	second, err := getNameIDs(mesheryServerUrl, configuration)
-	if err != nil {
-		return nil, err
-	}
-	if !sameNameIDs(first, second) {
-		return nil, ErrIDLookupUnstable(int64(countNameIDs(first)))
-	}
-	return first, nil
-}
-
 // getNameIDs reads every page of the list once. It rejects a list that changes
 // while it is read: a page that reports a different total, or repeats an ID
 // already seen, means the pages do not describe one list.
-func getNameIDs(mesheryServerUrl, configuration string) (map[string][]string, error) {
+//
+// search, when set, is passed to the server, which matches it against item
+// names. A name lookup uses it to re-read only the part of the list that can
+// match the name, instead of transferring every stored item a second time.
+func getNameIDs(mesheryServerUrl, configuration, search string) (map[string][]string, error) {
+	return scanNamePages(mesheryServerUrl, configuration, search, 10000, 50)
+}
+
+// scanNamePages is getNameIDs with explicit page bounds so tests can drive the
+// page-size and page-limit boundaries without a huge fixture.
+func scanNamePages(mesheryServerUrl, configuration, search string, pageSize, maxPages int) (map[string][]string, error) {
 	configType := configuration + "s"
 	nameIdMap := make(map[string][]string)
 	seen := map[string]bool{}
-
-	const pageSize = 10000
-	const maxPages = 50
 
 	var (
 		totalCount    int64
@@ -883,12 +867,15 @@ func getNameIDs(mesheryServerUrl, configuration string) (map[string][]string, er
 	// that reaches totalCount can still hide a row moved by a concurrent
 	// insert, so the next page must confirm the list ended.
 	for page := 0; page <= maxPages; page++ {
-		url := fmt.Sprintf("%s/api/%s?pagesize=%d", mesheryServerUrl, configuration, pageSize)
+		endpoint := fmt.Sprintf("%s/api/%s?pagesize=%d", mesheryServerUrl, configuration, pageSize)
+		if search != "" {
+			endpoint += "&search=" + url.QueryEscape(search)
+		}
 		if page > 0 {
-			url += fmt.Sprintf("&page=%d", page)
+			endpoint += fmt.Sprintf("&page=%d", page)
 		}
 
-		req, err := NewRequest("GET", url, nil)
+		req, err := NewRequest("GET", endpoint, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -988,7 +975,11 @@ func getNameIDs(mesheryServerUrl, configuration string) (map[string][]string, er
 	if hasTotalCount && int64(len(seen)) < totalCount {
 		return nil, ErrIDLookupIncomplete(totalCount, int64(len(seen)))
 	}
-	if !exhausted && len(seen) > maxPages*pageSize {
+	// An unconfirmed final page at the scan limit is refused even when its
+	// count matches the reported total: a full page reaching the total can
+	// hide a row moved by a concurrent write, so only the confirmation page
+	// proves the list ended.
+	if !exhausted && len(seen) >= maxPages*pageSize {
 		return nil, ErrIDLookupPageLimit(int64(len(seen)))
 	}
 	return nameIdMap, nil
@@ -1016,6 +1007,25 @@ func sameNameIDs(a, b map[string][]string) bool {
 		}
 	}
 	return true
+}
+
+// relevantNames keeps only the names a query for args can resolve: the exact
+// name and every longer name sharing it as a prefix.
+func relevantNames(m map[string][]string, args string) map[string][]string {
+	relevant := make(map[string][]string)
+	for name, ids := range m {
+		if name == args || strings.HasPrefix(name, args) {
+			relevant[name] = ids
+		}
+	}
+	return relevant
+}
+
+// sameNameIDsFor reports whether two reads agree on every name that can match
+// args. A rename of an unrelated resource is ignored: it cannot change the
+// outcome, and failing on it would block a delete the operator asked for.
+func sameNameIDsFor(a, b map[string][]string, args string) bool {
+	return sameNameIDs(relevantNames(a, args), relevantNames(b, args))
 }
 
 // countNameIDs returns the number of IDs across every name.
@@ -1078,13 +1088,9 @@ func ValidId(mesheryServerUrl, args string, configuration string) (string, bool,
 	return args, isID, nil
 }
 
-// ValidName - Check if args is a valid name or a valid name prefix and returns the full name and ID
-func ValidName(mesheryServerUrl, args string, configuration string) (string, string, bool, error) {
-	nameIdMap, err := GetName(mesheryServerUrl, configuration)
-	if err != nil {
-		return "", "", false, err
-	}
-
+// resolveName picks the one resource a name query identifies in one view of
+// the list.
+func resolveName(nameIdMap map[string][]string, args string) (string, string, bool, error) {
 	// An exact name is not ambiguous with the prefixes that extend it,
 	// mirroring ValidId's exact-match precedence - but only when exactly one
 	// resource carries it. Duplicate names are allowed, so several IDs for
@@ -1128,6 +1134,39 @@ func ValidName(mesheryServerUrl, args string, configuration string) (string, str
 		}
 		return "", "", false, ErrAmbiguousName(args, names, ids)
 	}
+}
+
+// ValidName - Check if args is a valid name or a valid name prefix and returns the full name and ID.
+//
+// Name resolution feeds a destructive command, so a successful answer must
+// describe one consistent list. Offset paging alone cannot prove a name
+// unique: a write between page requests can move an unread item behind an
+// offset already fetched while the reported total stays the same.
+func ValidName(mesheryServerUrl, args string, configuration string) (string, string, bool, error) {
+	first, err := getNameIDs(mesheryServerUrl, configuration, "")
+	if err != nil {
+		return "", "", false, err
+	}
+
+	name, id, ok, err := resolveName(first, args)
+	if err != nil || !ok {
+		// An unresolved query deletes nothing, so it does not pay for the
+		// second read that a resolution uses for confirmation.
+		return name, id, ok, err
+	}
+
+	// The resolved name is about to delete something, so confirm the answer
+	// against a second read. Asking the server to search for args keeps that
+	// confirmation to the names that can match instead of transferring the
+	// whole list again.
+	second, err := getNameIDs(mesheryServerUrl, configuration, args)
+	if err != nil {
+		return "", "", false, err
+	}
+	if !sameNameIDsFor(first, second, args) {
+		return "", "", false, ErrIDLookupUnstable(int64(countNameIDs(relevantNames(first, args))))
+	}
+	return name, id, true, nil
 }
 
 // AskForInput asks the user for an input and checks if it is in the available values.

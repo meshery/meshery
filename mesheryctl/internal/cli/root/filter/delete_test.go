@@ -57,6 +57,12 @@ func TestDeleteCmd(t *testing.T) {
 					Response:     "delete.filter.list.api.response.golden",
 					ResponseCode: 200,
 				},
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/filter?pagesize=10000&search=RolloutAndIstio",
+					Response:     "delete.filter.list.api.response.golden",
+					ResponseCode: 200,
+				},
 			},
 			ExpectedResponse: "delete.rollout.output.golden",
 			ExpectError:      false,
