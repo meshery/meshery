@@ -2,7 +2,11 @@
 // @ts-check
 import useStateCB from '../../utils/hooks/useStateCB';
 import PatternService from './PatternService';
-import { getPatternAttributeName, createPatternFromConfig } from './helpers';
+import {
+  getPatternAttributeName,
+  createPatternFromConfig,
+  sanitizeNumericArrayItems,
+} from './helpers';
 import React, { useEffect, useState } from 'react';
 import { scrollToTop } from '../../utils/utils';
 import { generateUUID } from '../performance/helper';
@@ -67,6 +71,10 @@ function PatternServiceFormCore_({
     );
   };
 
+  const handleSettingsChange = (nextSettings) => {
+    setSettings(sanitizeNumericArrayItems(nextSettings, schemaSet.workload));
+  };
+
   const propagatedChildren = () => [
     function (props = {}) {
       return (
@@ -74,7 +82,7 @@ function PatternServiceFormCore_({
           type="workload"
           formData={settings}
           jsonSchema={schemaSet.workload}
-          onChange={setSettings}
+          onChange={handleSettingsChange}
           onSubmit={() => submitHandler({ settings: getSettingsRefValue() })}
           onDelete={() => deleteHandler({ settings: getSettingsRefValue() })}
           {...props}
@@ -103,7 +111,7 @@ function PatternServiceFormCore_({
             formData={settings}
             type="workload"
             jsonSchema={schemaSet.workload}
-            onChange={setSettings}
+            onChange={handleSettingsChange}
             onSubmit={() => submitHandler({ settings: getSettingsRefValue() })}
             onDelete={() => deleteHandler({ settings: getSettingsRefValue() })}
             {...props}

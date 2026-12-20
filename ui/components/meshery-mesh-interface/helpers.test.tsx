@@ -14,6 +14,7 @@ import {
   getPatternAttributeName,
   recursiveCleanObject,
   recursiveCleanObjectExceptEmptyArray,
+  sanitizeNumericArrayItems,
 } from './helpers';
 
 describe('getPatternAttributeName', () => {
@@ -238,6 +239,44 @@ describe('buildUiSchema', () => {
     expect(uiSchema.pair.items).not.toHaveProperty('ui:emptyValue');
   });
 
+  it('sets ui:emptyValue on plain number and integer array items', () => {
+    // Numeric array items share the undefined -> null problem for empty slots.
+    const schema = {
+      type: 'object',
+      properties: {
+        ratios: { type: 'array', items: { type: 'number' } },
+        ports: { type: 'array', items: { type: 'integer', nullable: true } },
+        maybePorts: { type: 'array', items: { type: ['integer', 'null'] } },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.ratios.items['ui:emptyValue']).toBe('');
+    expect(uiSchema.ports.items['ui:emptyValue']).toBe('');
+    expect(uiSchema.maybePorts.items['ui:emptyValue']).toBe('');
+  });
+
+  it('leaves numeric enum array items alone so select widgets keep their own empty value', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        levels: { type: 'array', items: { type: 'integer', enum: [1, 2, 3] } },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.levels.items).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves numeric tuple array items alone', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        pair: { type: 'array', items: [{ type: 'integer' }, { type: 'integer' }] },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.pair.items).not.toHaveProperty('ui:emptyValue');
+  });
+
   it('returns sane uiSchema when given an empty schema', () => {
     const uiSchema = buildUiSchema({});
     expect(uiSchema['ui:order']).toBeDefined();
@@ -314,5 +353,122 @@ describe('buildUiSchema', () => {
     };
     const uiSchema = buildUiSchema(schema);
     expect(uiSchema.name['ui:placeholder']).toBe('<Name of the Component>');
+  });
+});
+
+describe('sanitizeNumericArrayItems', () => {
+  it('drops emptied numeric slots while keeping other values and numbers intact', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        ports: { type: 'array', items: { type: 'integer' } },
+        ratios: { type: 'array', items: { type: 'number' } },
+        tags: { type: 'array', items: { type: 'string' } },
+      },
+    };
+    const value = {
+      ports: ['', 8080, 0],
+      ratios: [undefined, 0.5],
+      tags: [''],
+    };
+
+    expect(sanitizeNumericArrayItems(value, schema)).toEqual({
+      ports: [8080, 0],
+      ratios: [0.5],
+      tags: [''],
+    });
+  });
+
+  it('drops null from non-nullable numeric arrays but keeps it when nullable', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        ports: { type: 'array', items: { type: 'integer' } },
+        maybePorts: { type: 'array', items: { type: 'integer', nullable: true } },
+      },
+    };
+    const value = {
+      ports: ['', null, 8080],
+      maybePorts: ['', null, 8080],
+    };
+
+    expect(sanitizeNumericArrayItems(value, schema)).toEqual({
+      ports: [8080],
+      maybePorts: [null, 8080],
+    });
+  });
+
+  it('sanitizes nested numeric arrays through combinators and object array items', () => {
+    const schema = {
+      allOf: [
+        {
+          type: 'object',
+          properties: {
+            spec: {
+              allOf: [
+                {
+                  type: 'object',
+                  properties: {
+                    ports: { type: 'array', items: { type: 'integer' } },
+                    containers: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          exitCodes: { type: 'array', items: { type: 'integer' } },
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    };
+    const value = {
+      spec: {
+        ports: ['', 80],
+        containers: [{ exitCodes: ['', 1] }],
+      },
+    };
+
+    expect(sanitizeNumericArrayItems(value, schema)).toEqual({
+      spec: {
+        ports: [80],
+        containers: [{ exitCodes: [1] }],
+      },
+    });
+    expect(value).toEqual({
+      spec: {
+        ports: ['', 80],
+        containers: [{ exitCodes: ['', 1] }],
+      },
+    });
+  });
+
+  it('leaves numeric enums, tuples, and object unions untouched', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        levels: { type: 'array', items: { type: 'integer', enum: [1, 2, 3] } },
+        pair: { type: 'array', items: [{ type: 'integer' }, { type: 'integer' }] },
+        rules: {
+          type: 'array',
+          items: {
+            oneOf: [{ required: ['value'] }, { required: ['valueFrom'] }],
+            properties: { value: { type: 'string' } },
+          },
+        },
+      },
+    };
+    const value = {
+      levels: ['', 1],
+      pair: ['', 2],
+      rules: [{ value: '' }],
+    };
+
+    expect(sanitizeNumericArrayItems(value, schema)).toBe(value);
   });
 });

@@ -78,6 +78,99 @@ export function createPatternFromConfig(config, namespace, partialClean = false)
   return pattern;
 }
 
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Numeric schemas may be plain (`type: 'integer'`) or nullable (`type:
+// ['integer', 'null']`). Enum-constrained items resolve their own empty value
+// via CustomSelectWidget, so they are deliberately excluded.
+function isNumericSchema(schema) {
+  if (!isPlainObject(schema) || Array.isArray(schema.enum)) return false;
+  const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+  const nonNullTypes = types.filter((type) => type !== 'null');
+  return (
+    nonNullTypes.length > 0 && nonNullTypes.every((type) => type === 'number' || type === 'integer')
+  );
+}
+
+function isNullableSchema(schema) {
+  return schema?.nullable === true || (Array.isArray(schema?.type) && schema.type.includes('null'));
+}
+
+function getPropertySchema(schema, key) {
+  if (!isPlainObject(schema)) return undefined;
+  if (
+    isPlainObject(schema.properties) &&
+    Object.prototype.hasOwnProperty.call(schema.properties, key)
+  ) {
+    return schema.properties[key];
+  }
+  for (const combinator of ['allOf', 'oneOf', 'anyOf']) {
+    const branches = schema[combinator];
+    if (!Array.isArray(branches)) continue;
+    for (const branch of branches) {
+      const propertySchema = getPropertySchema(branch, key);
+      if (propertySchema) return propertySchema;
+    }
+  }
+  return undefined;
+}
+
+function sanitizeValueWithSchema(value, schema) {
+  if (!isPlainObject(schema)) return value;
+
+  if (schema.type === 'array') {
+    // Tuple items are out of scope; leave their behaviour unchanged.
+    if (Array.isArray(schema.items)) return value;
+
+    const items = schema.items;
+    if (isNumericSchema(items)) {
+      if (!Array.isArray(value)) return value;
+      const nullable = isNullableSchema(items);
+      const cleaned = value.filter(
+        (item) => item !== '' && item !== undefined && (nullable || item !== null),
+      );
+      return cleaned.length === value.length ? value : cleaned;
+    }
+
+    if (!Array.isArray(value) || !isPlainObject(items)) return value;
+    let changed = false;
+    const cleaned = value.map((item) => {
+      const nextItem = sanitizeValueWithSchema(item, items);
+      if (nextItem !== item) changed = true;
+      return nextItem;
+    });
+    return changed ? cleaned : value;
+  }
+
+  if (!isPlainObject(value)) return value;
+
+  let changed = false;
+  const cleaned = {};
+  for (const [key, childValue] of Object.entries(value)) {
+    const childSchema = getPropertySchema(schema, key);
+    const nextChild = childSchema ? sanitizeValueWithSchema(childValue, childSchema) : childValue;
+    if (nextChild !== childValue) changed = true;
+    cleaned[key] = nextChild;
+  }
+  return changed ? cleaned : value;
+}
+
+/**
+ * Removes emptied slots from arrays whose items are plain number/integer
+ * schemas. Cleared numeric inputs keep `''` in form state so they stay
+ * editable, but serialising that sentinel would produce an invalid array item.
+ * Other array shapes (strings, enums, objects, tuples) are left untouched.
+ *
+ * @param {*} value Form data to sanitize
+ * @param {Record<string, any>} schema RJSF schema describing the form data
+ * @returns {*} Sanitized form data
+ */
+export function sanitizeNumericArrayItems(value, schema) {
+  return sanitizeValueWithSchema(value, schema);
+}
+
 /**
  * The rjsf json schema builder for the ui
  * inplace builds the obj recursively according
@@ -137,8 +230,7 @@ function jsonSchemaBuilder(schema, uiSchema) {
     // `enum: []`) resolve their own empty value (see CustomSelectWidget), object
     // items have no scalar empty value, and a tuple schema (`items` is an array)
     // has no single item type to describe here, so all three are deliberately
-    // left alone. Number and integer items share the empty-slot problem but are
-    // not covered yet (tracked in #26131).
+    // left alone.
     //
     // This matches the shapes the schema generator emits. Across the generated
     // component schemas, an array's `items` never uses a type array
@@ -156,6 +248,13 @@ function jsonSchemaBuilder(schema, uiSchema) {
       schema.items.const === undefined &&
       !Array.isArray(schema.items.enum)
     ) {
+      uiSchema['items']['ui:emptyValue'] = '';
+    }
+
+    // Numeric array items share the undefined -> null problem for empty slots.
+    // Emitting '' keeps the cleared input mounted and editable; PatternServiceFormCore
+    // omits emptied numeric slots from the emitted settings (see sanitizeNumericArrayItems).
+    if (isNumericSchema(schema.items)) {
       uiSchema['items']['ui:emptyValue'] = '';
     }
 
