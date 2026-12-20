@@ -76,6 +76,31 @@ func TestMergedComponents_ReadsOnlyPublishedRows(t *testing.T) {
 	}))
 }
 
+func TestMergedComponents_KeepsDistinctVersions(t *testing.T) {
+	model := websiteModel{
+		ModelCSV: meshkitRegistryUtils.ModelCSV{Registrant: "artifacthub", Model: "cert-manager"},
+		duplicates: []meshkitRegistryUtils.ModelCSV{
+			{Registrant: "artifacthub", Model: "cert-manager"},
+			{Registrant: "github", Model: "cert-manager"},
+		},
+	}
+
+	assert.Equal(t, []meshkitRegistryUtils.ComponentCSV{
+		{Component: "Issuer", Version: "v1", Description: "artifacthub"},
+		{Component: "Issuer", Version: "v2", Description: "artifacthub"},
+		{Component: "Issuer", Version: "v3", Description: "github"},
+	}, model.mergedComponents(map[string]map[string][]meshkitRegistryUtils.ComponentCSV{
+		"artifacthub": {"cert-manager": {
+			{Component: "Issuer", Version: "v1", Description: "artifacthub"},
+			{Component: "Issuer", Version: "v2", Description: "artifacthub"},
+		}},
+		"github": {"cert-manager": {
+			{Component: "Issuer", Version: "v2", Description: "github"},
+			{Component: "Issuer", Version: "v3", Description: "github"},
+		}},
+	}))
+}
+
 // A model name with a slash cannot be published, since icons are written to a
 // path derived from it, so its encoding is covered here.
 func TestRenderWebsiteData_EscapesNames(t *testing.T) {

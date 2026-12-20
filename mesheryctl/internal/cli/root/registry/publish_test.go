@@ -165,12 +165,12 @@ func TestWebsiteSystem_JSDeduplicatesModels(t *testing.T) {
 		{
 			name:      "exact duplicate",
 			duplicate: certManager,
-			wantLog:   "skipping duplicate row",
+			wantLog:   "skipping identical duplicate row",
 		},
 		{
 			name:      "normalized name collision",
 			duplicate: with(func(m *meshkitRegistryUtils.ModelCSV) { m.Model = "Cert Manager" }),
-			wantLog:   "skipping duplicate row",
+			wantLog:   "skipping identical duplicate row",
 		},
 		{
 			name: "different metadata",

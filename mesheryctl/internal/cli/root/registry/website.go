@@ -39,7 +39,7 @@ func dedupeModelsForWebsite(rows []meshkitRegistryUtils.ModelCSV) []websiteModel
 		if fields := differingModelFields(kept.ModelCSV, row); len(fields) > 0 {
 			utils.Log.Warnf("duplicate row %q of model %q differs in %s; publishing the first row", row.Model, kept.Model, strings.Join(fields, ", "))
 		} else {
-			utils.Log.Infof("skipping duplicate row %q of model %q", row.Model, kept.Model)
+			utils.Log.Warnf("skipping identical duplicate row %q of model %q", row.Model, kept.Model)
 		}
 	}
 
@@ -98,19 +98,21 @@ func (m websiteModel) modelNames() []string {
 }
 
 // mergedComponents returns the components of the kept row and its duplicates,
-// keeping the first occurrence of each component name. The components of a model
-// without duplicates are returned as they are.
+// keeping the first occurrence of each component name and version. The components
+// of a model without duplicates are returned as they are.
 func (m websiteModel) mergedComponents(all map[string]map[string][]meshkitRegistryUtils.ComponentCSV) []meshkitRegistryUtils.ComponentCSV {
 	if len(m.duplicates) == 0 {
 		return all[m.Registrant][m.Model]
 	}
 
+	type componentKey struct{ name, version string }
 	var merged []meshkitRegistryUtils.ComponentCSV
-	seen := map[string]bool{}
+	seen := map[componentKey]bool{}
 	for _, row := range m.rows() {
 		for _, comp := range all[row.Registrant][row.Model] {
-			if !seen[comp.Component] {
-				seen[comp.Component] = true
+			key := componentKey{name: comp.Component, version: comp.Version}
+			if !seen[key] {
+				seen[key] = true
 				merged = append(merged, comp)
 			}
 		}
