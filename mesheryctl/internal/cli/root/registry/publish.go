@@ -236,6 +236,9 @@ func remoteProviderSystem() error {
 	return nil
 }
 
+// websiteSystem writes the pages and icons of every model, once per model name,
+// in the selected output format. The js format also writes data.js, which lists
+// all published models.
 func websiteSystem() error {
 	var err error
 
@@ -244,15 +247,16 @@ func websiteSystem() error {
 		relationshipMap[rel.Model] = append(relationshipMap[rel.Model], rel)
 	}
 	docsJSON := "const data = ["
-	for _, model := range models {
-		comps, ok := components[model.Registrant][model.Model]
-		if !ok {
+	for _, group := range dedupeModelsForWebsite(models) {
+		model := group.ModelCSV
+		comps := group.mergedComponents(components)
+		if len(comps) == 0 {
 			utils.Log.Debug("no components found for ", model.Model)
 			comps = []meshkitRegistryUtils.ComponentCSV{}
 		}
 
-		relnships, ok := relationshipMap[model.Model]
-		if !ok || len(relnships) == 0 {
+		relnships := group.mergedRelationships(relationshipMap)
+		if len(relnships) == 0 {
 			utils.Log.Debug("no relationships found for ", model.Model)
 			relnships = []meshkitRegistryUtils.RelationshipCSV{}
 		}
