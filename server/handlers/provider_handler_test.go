@@ -780,6 +780,44 @@ func TestProvidersHandler_EnforcedRemoteOmitsLocal(t *testing.T) {
 	}
 }
 
+func TestProviderHandler_RekeyedURLProviderSelection(t *testing.T) {
+	teamA := &models.RemoteProvider{RemoteProviderURL: "https://cloud.example.com/team-a"}
+	teamA.Initialize()
+	teamB := &models.RemoteProvider{RemoteProviderURL: "https://cloud.example.com/team-b"}
+	teamB.Initialize()
+
+	providers := map[string]models.Provider{
+		"https://cloud.example.com/team-a": teamA,
+		"cloud.example.com":                teamB,
+	}
+	h := newTestHandler(t, providers, "")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/provider?provider=https%3A%2F%2Fcloud.example.com%2Fteam-a", nil)
+	rec := httptest.NewRecorder()
+	h.ProviderHandler(rec, req)
+
+	resp := rec.Result()
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("expected 302 Found, got %d", resp.StatusCode)
+	}
+	if loc := resp.Header.Get("Location"); loc != "/user/login?provider=https%3A%2F%2Fcloud.example.com%2Fteam-a" {
+		t.Fatalf("expected redirect to /user/login with encoded provider query, got %q", loc)
+	}
+
+	var cookieVal string
+	for _, c := range resp.Cookies() {
+		if c.Name == "meshery-provider" {
+			cookieVal = c.Value
+			break
+		}
+	}
+	if cookieVal != "https%3A%2F%2Fcloud.example.com%2Fteam-a" {
+		t.Fatalf("meshery-provider cookie = %q, want %q", cookieVal, "https%3A%2F%2Fcloud.example.com%2Fteam-a")
+	}
+}
+
 func keysOfProps(m map[string]models.ProviderProperties) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

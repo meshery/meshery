@@ -1,4 +1,6 @@
+import { createReducer, isAnyOf } from '@reduxjs/toolkit';
 import { api, mesheryApiPath } from './index';
+import type { PinnedBoard } from '@/components/telemetry/dashboards/types';
 
 /**
  * RTK Query slice for the clean, connection-driven Grafana telemetry API
@@ -24,6 +26,42 @@ interface BatchArgs {
   end: string;
   step: string;
   queries: { id: string; ds: string; query: string }[];
+}
+
+// Match Go unicode.IsSpace (used by the server's strings.TrimSpace) rather
+// than JavaScript trim(), which omits U+0085 and includes U+FEFF.
+export const isBlankPinUID = (uid: string) =>
+  /^[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]*$/u.test(
+    uid,
+  );
+
+const isPinnedBoard = (board: unknown): board is PinnedBoard =>
+  board !== null &&
+  typeof board === 'object' &&
+  'uid' in board &&
+  typeof board.uid === 'string' &&
+  'title' in board &&
+  typeof board.title === 'string';
+
+const isPinnedBoardList = (body: unknown): body is PinnedBoard[] =>
+  Array.isArray(body) && body.every((board) => isPinnedBoard(board) && !isBlankPinUID(board.uid));
+
+// A rejected legacy list is repairable only when blank UIDs are its sole defect.
+// Normal reads remain strict: never silently omit records before a replacement write.
+export function blankUidPinRepair(error: unknown) {
+  if (
+    !error ||
+    typeof error !== 'object' ||
+    !('status' in error) ||
+    error.status !== 200 ||
+    !('data' in error) ||
+    !Array.isArray(error.data) ||
+    !error.data.every(isPinnedBoard)
+  )
+    return null;
+  const boards = error.data.filter((board) => !isBlankPinUID(board.uid));
+  const removed = error.data.length - boards.length;
+  return removed ? { boards, removed, snapshot: JSON.stringify(error.data) } : null;
 }
 
 const telemetryGrafanaApi = api.injectEndpoints({
@@ -125,7 +163,16 @@ const telemetryGrafanaApi = api.injectEndpoints({
         url: mesheryApiPath(`${base(connectionID)}/pinned`),
         method: 'GET',
         credentials: 'include',
+        timeout: 60000,
+        validateStatus: (response, body) => response.ok && isPinnedBoardList(body),
       }),
+      transformErrorResponse: (error) =>
+        error.status === 200
+          ? {
+              ...error,
+              error: 'Saved dashboard list failed validation. Retry or repair invalid pins.',
+            }
+          : error,
       providesTags: (_result, _err, arg) => [{ type: TAGS.PINNED_BOARDS, id: arg.connectionID }],
     }),
 
@@ -138,9 +185,43 @@ const telemetryGrafanaApi = api.injectEndpoints({
         headers: { 'Content-Type': 'application/json' },
         body: boards,
       }),
-      invalidatesTags: (_result, _err, arg) => [{ type: TAGS.PINNED_BOARDS, id: arg.connectionID }],
+      async onQueryStarted({ connectionID }, { dispatch, queryFulfilled }): Promise<void> {
+        try {
+          await queryFulfilled;
+        } catch {
+          // A failed acknowledgement can still leave a saved change. Read it back.
+        }
+        // Delayed tag invalidation can wait for unrelated panel requests or be
+        // deduplicated against an older pin read. Wait only for that read, then
+        // explicitly start a new one after the save has settled.
+        await dispatch(
+          telemetryGrafanaApi.util.getRunningQueryThunk('getPinnedBoards', { connectionID }),
+        );
+        await dispatch(
+          telemetryGrafanaApi.endpoints.getPinnedBoards.initiate(
+            { connectionID },
+            { subscribe: false, forceRefetch: true },
+          ),
+        );
+      },
     }),
   }),
+});
+
+const { getPinnedBoards, updatePinnedBoards } = telemetryGrafanaApi.endpoints;
+const { matchPending, matchFulfilled, matchRejected } = updatePinnedBoards;
+type PinWrites = Record<string, 'pending' | 'awaitingRead'>;
+export const pinWrites = createReducer<PinWrites>({}, (builder) => {
+  builder
+    .addCase(api.util.resetApiState, () => ({}))
+    .addMatcher(isAnyOf(matchPending, matchFulfilled, matchRejected), (state, action) => {
+      const { connectionID } = action.meta.arg.originalArgs;
+      state[connectionID] = matchPending(action) ? 'pending' : 'awaitingRead';
+    })
+    .addMatcher(getPinnedBoards.matchPending, (state, action) => {
+      const { connectionID } = action.meta.arg.originalArgs;
+      if (state[connectionID] === 'awaitingRead') delete state[connectionID];
+    });
 });
 
 export const {

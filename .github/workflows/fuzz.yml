@@ -1,0 +1,56 @@
+name: Nightly Fuzz
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # daily at 03:00 UTC
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "Duration to run each fuzz target (Go duration, e.g. 5m, 30m)"
+        required: false
+        default: "10m"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: ${{ matrix.name }}
+    if: github.repository == 'meshery/meshery'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: FuzzNewPatternFile
+            package: ./server/models/pattern/core
+            cgo: "0"
+          - name: FuzzNewPatternFileFromCytoscapeJSJSON
+            package: ./server/models/pattern/core
+            cgo: "0"
+          - name: FuzzNewPatternFileFromK8sManifest
+            package: ./server/models/pattern/core
+            cgo: "1" # opens a SQLite-backed registry, which needs CGO
+          - name: FuzzSanitizeFileName
+            package: ./server/helpers/utils
+            cgo: "0"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Fuzz ${{ matrix.name }}
+        env:
+          CGO_ENABLED: ${{ matrix.cgo || '0' }}
+          TARGET: ${{ matrix.name }}
+          PACKAGE: ${{ matrix.package }}
+          FUZZTIME: ${{ github.event.inputs.fuzztime || '10m' }}
+        run: |
+          go test -run '^$' -fuzz "^${TARGET}$" -fuzztime "$FUZZTIME" "$PACKAGE"
+      - name: Upload crashers
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: fuzz-crashers-${{ matrix.name }}
+          path: ${{ matrix.package }}/testdata/fuzz/
+          if-no-files-found: ignore

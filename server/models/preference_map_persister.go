@@ -85,12 +85,13 @@ func (s *MapPreferencePersister) WriteToPersister(userID string, data *Preferenc
 	if data == nil {
 		return ErrNilConfigData
 	}
-	data.UpdatedAt = time.Now()
+
 	newSess := NewDefaultPreference()
 	if err := copier.Copy(newSess, data); err != nil {
 		return ErrSessionCopy(err)
 	}
 
+	newSess.UpdatedAt = time.Now()
 	s.db.Store(userID, newSess)
 
 	return nil

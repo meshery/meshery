@@ -1,3 +1,12 @@
+{{- $listenerPort := 8080 -}}
+{{- with .Values.env -}}
+  {{- if .PORT -}}
+    {{- $listenerPort = int .PORT -}}
+  {{- end -}}
+{{- end -}}
+{{- if ne $listenerPort (int .Values.service.target_port) -}}
+  {{- fail "env.PORT and service.target_port must be set to the same value: the Meshery listener, Service target, and health probes must agree on one port (env.PORT defaults to 8080)." -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,7 +42,7 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
-              containerPort: 8080
+              containerPort: {{ .Values.service.target_port }}
               protocol: TCP
           {{- if .Values.probe.startupProbe.enabled }}
           startupProbe:
