@@ -297,10 +297,10 @@ golangci: error dep-check
 # make verify VERIFY_BASE=upstream/master
 VERIFY_BASE ?= origin/master
 
-.PHONY: verify verify-fmt verify-dco
+.PHONY: verify verify-fmt verify-dco verify-lint verify-orderby verify-test
 
-## Run the required Go checks locally .
-verify: verify-fmt verify-dco
+## Run the required Go checks locally (RACE=1 adds -race).
+verify: verify-fmt verify-dco verify-lint verify-orderby verify-test
 	@echo "verify: all checks passed"
 
 verify-fmt:
@@ -312,6 +312,21 @@ verify-dco:
 	@echo "verify: DCO (commits ahead of $(VERIFY_BASE))"
 	@bad=$$(git log --format='%h %s' --invert-grep --grep='^Signed-off-by: ' $(VERIFY_BASE)..HEAD); \
 	if [ -n "$$bad" ]; then echo "commits missing Signed-off-by:"; echo "$$bad"; exit 1; fi
+
+verify-lint:
+	@echo "verify: golangci-lint (server, server/tools, mesheryctl)"
+	cd server && golangci-lint run --config=../.github/.golangci.yml --timeout=10m --new-from-merge-base=$(VERIFY_BASE)
+	cd server/tools && golangci-lint run --config=../../.github/.golangci.yml --timeout=10m --new-from-merge-base=$(VERIFY_BASE)
+	cd mesheryctl && golangci-lint run --config=../.github/.golangci.yml --timeout=10m --new-from-merge-base=$(VERIFY_BASE)
+
+verify-orderby:
+	@echo "verify: ORDER BY lint"
+	go run ./server/internal/lint/orderby/cmd/orderbylint ./...
+
+verify-test:
+	@echo "verify: go test --short"
+	go test --short $(if $(RACE),-race) ./server/... ./mesheryctl/...
+	cd server/tools && go test --short $(if $(RACE),-race) -count=1 ./...
 
 ## Build Meshery's protobufs.
 proto-build:
