@@ -98,7 +98,51 @@ function isNullableSchema(schema) {
   return schema?.nullable === true || (Array.isArray(schema?.type) && schema.type.includes('null'));
 }
 
-function getPropertySchema(schema, key) {
+function sameArrayValue(value, previousValue) {
+  if (!Array.isArray(value) || !Array.isArray(previousValue)) return false;
+  if (value.length !== previousValue.length) return false;
+  return value.every((item, index) => Object.is(item, previousValue[index]));
+}
+
+function propertyMatchesValue(propertySchema, value) {
+  if (!isPlainObject(propertySchema)) return true;
+  if (
+    Object.prototype.hasOwnProperty.call(propertySchema, 'const') &&
+    !Object.is(propertySchema.const, value)
+  ) {
+    return false;
+  }
+  if (
+    Array.isArray(propertySchema.enum) &&
+    !propertySchema.enum.some((enumValue) => Object.is(enumValue, value))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function branchMatchesValue(branch, value) {
+  if (!isPlainObject(branch) || !isPlainObject(value)) return false;
+  if (branch.type !== undefined) {
+    const types = Array.isArray(branch.type) ? branch.type : [branch.type];
+    if (!types.includes('object')) return false;
+  }
+  if (
+    Array.isArray(branch.required) &&
+    branch.required.some((key) => !Object.prototype.hasOwnProperty.call(value, key))
+  ) {
+    return false;
+  }
+  if (isPlainObject(branch.properties)) {
+    for (const [key, propertySchema] of Object.entries(branch.properties)) {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+      if (!propertyMatchesValue(propertySchema, value[key])) return false;
+    }
+  }
+  return true;
+}
+
+function getPropertySchema(schema, key, value) {
   if (!isPlainObject(schema)) return undefined;
   if (
     isPlainObject(schema.properties) &&
@@ -106,18 +150,29 @@ function getPropertySchema(schema, key) {
   ) {
     return schema.properties[key];
   }
-  for (const combinator of ['allOf', 'oneOf', 'anyOf']) {
-    const branches = schema[combinator];
-    if (!Array.isArray(branches)) continue;
-    for (const branch of branches) {
-      const propertySchema = getPropertySchema(branch, key);
+  // Schemas arrive dereferenced (the generated model catalog has no JSON
+  // Pointer `$ref`s and Kubernetes discovery resolves them before registration),
+  // so `$ref` is not resolved here. Map-valued `additionalProperties` schemas are
+  // not traversed either.
+  if (Array.isArray(schema.allOf)) {
+    for (const branch of schema.allOf) {
+      const propertySchema = getPropertySchema(branch, key, value);
       if (propertySchema) return propertySchema;
     }
+  }
+  for (const combinator of ['oneOf', 'anyOf']) {
+    const branches = schema[combinator];
+    if (!Array.isArray(branches)) continue;
+    const matchingBranches = branches.filter((branch) => branchMatchesValue(branch, value));
+    // Ambiguous or unmatched unions leave the value untouched rather than
+    // guessing a branch that may describe a different type.
+    if (matchingBranches.length !== 1) return undefined;
+    return getPropertySchema(matchingBranches[0], key, value);
   }
   return undefined;
 }
 
-function sanitizeValueWithSchema(value, schema) {
+function sanitizeValueWithSchema(value, schema, previousValue) {
   if (!isPlainObject(schema)) return value;
 
   if (schema.type === 'array') {
@@ -127,6 +182,9 @@ function sanitizeValueWithSchema(value, schema) {
     const items = schema.items;
     if (isNumericSchema(items)) {
       if (!Array.isArray(value)) return value;
+      // Only clean arrays whose value changed since the previous settings, so
+      // pre-existing items in untouched arrays are not silently dropped.
+      if (sameArrayValue(value, previousValue)) return value;
       const nullable = isNullableSchema(items);
       const cleaned = value.filter(
         (item) => item !== '' && item !== undefined && (nullable || item !== null),
@@ -136,8 +194,9 @@ function sanitizeValueWithSchema(value, schema) {
 
     if (!Array.isArray(value) || !isPlainObject(items)) return value;
     let changed = false;
-    const cleaned = value.map((item) => {
-      const nextItem = sanitizeValueWithSchema(item, items);
+    const cleaned = value.map((item, index) => {
+      const previousItem = Array.isArray(previousValue) ? previousValue[index] : undefined;
+      const nextItem = sanitizeValueWithSchema(item, items, previousItem);
       if (nextItem !== item) changed = true;
       return nextItem;
     });
@@ -149,8 +208,14 @@ function sanitizeValueWithSchema(value, schema) {
   let changed = false;
   const cleaned = {};
   for (const [key, childValue] of Object.entries(value)) {
-    const childSchema = getPropertySchema(schema, key);
-    const nextChild = childSchema ? sanitizeValueWithSchema(childValue, childSchema) : childValue;
+    const childSchema = getPropertySchema(schema, key, value);
+    const previousChildValue =
+      isPlainObject(previousValue) && Object.prototype.hasOwnProperty.call(previousValue, key)
+        ? previousValue[key]
+        : undefined;
+    const nextChild = childSchema
+      ? sanitizeValueWithSchema(childValue, childSchema, previousChildValue)
+      : childValue;
     if (nextChild !== childValue) changed = true;
     cleaned[key] = nextChild;
   }
@@ -165,10 +230,11 @@ function sanitizeValueWithSchema(value, schema) {
  *
  * @param {*} value Form data to sanitize
  * @param {Record<string, any>} schema RJSF schema describing the form data
+ * @param {*} [previousValue] Previous form data; arrays unchanged from it are kept
  * @returns {*} Sanitized form data
  */
-export function sanitizeNumericArrayItems(value, schema) {
-  return sanitizeValueWithSchema(value, schema);
+export function sanitizeNumericArrayItems(value, schema, previousValue) {
+  return sanitizeValueWithSchema(value, schema, previousValue);
 }
 
 /**
