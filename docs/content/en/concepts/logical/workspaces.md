@@ -21,6 +21,8 @@ Workspaces facilitate collaboration between you and your teams, allow you to con
 - **Simplified Management** Managing and deploying resources is made easy within Workspaces.
 - **Access Control** Workspaces allow you to control access to resources by granting permissions to users and teams.
 
+When listing workspaces through the Local Provider API, set the `order` query parameter to `owner asc` or `owner desc` to sort by owner ID. Workspaces without an owner appear last in either direction. Within each group, the most recently updated workspaces appear first, with ties sorted by workspace ID in ascending order.
+
 ### Workspace Relationships and Restrictions
 
 - Access to Workspaces may be granted to one or more teams.
