@@ -103,8 +103,9 @@ var clipboard = new Clipboard('.clipbtn', {
         var container = trigger.closest('pre') || trigger.closest('.highlight') || trigger.closest('.rest-api-try-item__url-wrap');
         var content = container ? container.querySelector('.clipboardjs') : null;
         var text = content ? content.textContent : '';
-        // Drop blank lines around a block without shifting its first line to the left.
-        var block = text.trimEnd().replace(/^(?:[ \t]*\r?\n)+/, '');
+        // Stop at the last leading newline to preserve the first content line's indentation.
+        var block = text.trimEnd().replace(/^\s*\n/, '');
+        // Keep the existing trim behavior for all single lines, including padded commands.
         if (!block.includes('\n')) block = block.trimStart();
         return block.replace(/^[ \t]*\$[ \t]+/gm, '');
     }

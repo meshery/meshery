@@ -49,3 +49,13 @@ test('removes surrounding blank lines without consuming the first tab', () => {
 test('still trims padding around a single command', () => {
     assert.equal(copyCode('\n  mesheryctl version  \n'), 'mesheryctl version');
 });
+
+test('trims a lone indented tree entry like any other single line', () => {
+    assert.equal(copyCode('    Group 1\n'), 'Group 1');
+});
+
+test('ignores Unicode whitespace on blank lines before a command or tree', () => {
+    assert.equal(copyCode('\u00a0\n  mesheryctl version  \n'), 'mesheryctl version');
+    const tree = '    Group 1\n      Thing 1';
+    assert.equal(copyCode('\u00a0\n\t\u2003\r\n' + tree), tree);
+});
