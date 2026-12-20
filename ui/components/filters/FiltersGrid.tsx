@@ -221,7 +221,6 @@ function FiltersGrid({
             </GridNoTextStyles>
             <div style={{ marginRight: '2rem' }}>
               <Button
-                aria-label="Import Filter"
                 variant="contained"
                 color="primary"
                 permissionKey={Keys.CatalogManagementImportFilter}
