@@ -181,12 +181,18 @@ func Test_Given_UnwritablePath_When_Save_Then_File_Error_Is_Reported_Once(t *tes
 		"yaml": NewYAMLOutputFormatterSaver(YAMLOutputFormatter[testStruct]{Data: data}),
 	}
 
+	wrapMessages := map[string]string{
+		"json": "failed to save output as JSON file",
+		"yaml": "failed to save output as yaml file",
+	}
+
 	for format, saver := range savers {
 		t.Run(format, func(t *testing.T) {
 			err := saver.WithFilePath(path).Save()
 
 			assert.Equal(t, utils.ErrCreateFileCode, meshkiterrors.GetCode(err))
 			assert.ErrorContains(t, err, "open "+path)
+			assert.ErrorContains(t, err, wrapMessages[format])
 			assert.Equal(t, 1, strings.Count(err.Error(), "Failed to create the file at path"), err.Error())
 		})
 	}
