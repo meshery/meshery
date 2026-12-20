@@ -1,0 +1,35 @@
+{
+    "page": 0,
+    "pageSize": 10,
+    "totalCount": 1,
+    "organizations": [
+        {
+            "id": "1a2B3c4D5e6F7g8H9i0J",
+            "name": "legacy-org",
+            "country": "country",
+            "region": "(UTC-04:00) Atlantic Time (Canada)",
+            "owner": "1a2B3c4D5e6F7g8H9i0J",
+            "metadata": {
+                "preferences": {
+                    "theme": {
+                        "logo": {
+                            "desktopView": {},
+                            "mobileView": {},
+                            "darkDesktopView": {},
+                            "darkMobileView":{}
+                        }
+                    },
+                    "dashboard": {
+                        "layout": null
+                    }
+                }
+            },
+            "createdAt": "2024-03-16T01:39:35.179176Z",
+            "updatedAt": "2024-05-01T14:25:36.491489Z",
+            "deletedAt": {
+                "Time": "0001-01-01T00:00:00Z",
+                "Valid": false
+            }
+        }
+    ]
+}
