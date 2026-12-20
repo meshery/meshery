@@ -124,6 +124,13 @@ class CiliumServiceAccountTest(unittest.TestCase):
             manifests = render(umbrella, f"platform.{CILIUM}.enabled=true")
             self.assert_accounts(manifests, CILIUM, "meshery-server", ("meshery-server",))
 
+    def test_independent_dependency_account(self):
+        with TemporaryDirectory(dir=CHART.parent) as directory:
+            parent = Path(directory)
+            (parent / "Chart.yaml").write_text("apiVersion: v2\nname: meshery\nversion: 0.1.0\n")
+            shutil.copytree(CHART / "charts" / CILIUM, parent / "charts" / CILIUM)
+            self.assert_accounts(render(parent), "demo-meshery-cilium", "default", ())
+
     def test_standalone_account(self):
         cases = (
             ((), "default", ()),

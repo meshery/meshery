@@ -24,6 +24,10 @@ fullnameOverride: ""
 # Use an existing ServiceAccount in place of the serviceAccount settings below.
 serviceAccountNameOverride: ""
 
+exports:
+  bundled:
+    _bundledWithMeshery: true
+
 serviceAccount:
   # Specifies whether a service account should be created
   create: false
