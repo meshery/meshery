@@ -77,6 +77,25 @@ func TestCapabilitiesRunningPodWithoutContainerStatuses(t *testing.T) {
 	}
 }
 
+func TestCapabilitiesPendingPodWithRunningInitContainer(t *testing.T) {
+	p := pod("web", "default", corev1.PodPending, "app")
+	p.Spec.InitContainers = []corev1.Container{{Name: "setup"}}
+	p.Status.InitContainerStatuses = []corev1.ContainerStatus{{
+		Name: "setup", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+	}}
+	d := &driver{clientset: fake.NewSimpleClientset(p)}
+
+	caps, err := d.Capabilities(context.Background(), console.TargetRef{
+		Resource: "pod", Namespace: "default", Name: "web",
+	})
+	if err != nil {
+		t.Fatalf("Capabilities: %v", err)
+	}
+	if !caps.Terminal || caps.DefaultContainer != "setup" {
+		t.Errorf("Terminal=%v DefaultContainer=%q, want true and running init container setup", caps.Terminal, caps.DefaultContainer)
+	}
+}
+
 // TestCapabilitiesNonRunningPod: logs remain available (a crashed pod's logs are
 // exactly what a user comes for) but there is no process to exec into.
 func TestCapabilitiesNonRunningPod(t *testing.T) {

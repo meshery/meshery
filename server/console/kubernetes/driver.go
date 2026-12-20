@@ -161,18 +161,14 @@ func (d *driver) attach(ctx context.Context, target console.TargetRef) (*corev1.
 	// Exec needs a live container process, so terminal eligibility and defaults
 	// come from per-container runtime state.
 	var running []string
-	if pod.Status.Phase == corev1.PodRunning {
-		for _, name := range caps.Containers {
-			if isContainerRunning(pod, name) {
-				running = append(running, name)
-			}
+	for _, name := range caps.Containers {
+		if isContainerRunning(pod, name) {
+			running = append(running, name)
 		}
-		caps.Terminal = len(running) > 0
-		if !caps.Terminal {
-			caps.Reason = "The pod has no running containers; an interactive terminal requires a running container."
-		}
-	} else {
-		caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase; an interactive terminal requires a running pod."
+	}
+	caps.Terminal = len(running) > 0
+	if !caps.Terminal {
+		caps.Reason = "The pod has no running containers; an interactive terminal requires a running container."
 	}
 
 	if len(running) > 0 {
