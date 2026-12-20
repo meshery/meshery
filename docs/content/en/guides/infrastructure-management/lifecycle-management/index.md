@@ -61,8 +61,8 @@ The set of kinds is registry-driven, not hard-coded: a registered connection def
 
 Two flows cut across kinds:
 
-- **Auto-registration.** MeshSync marks a discovered Kubernetes resource that a Connection can be made from - a Grafana or Prometheus `Service`, for example - with a `connection` capability. Meshery queues it, creates the Connection, drives it `Discovered → Registered → Connected`, and removes the upgraded resource from the Kubernetes inventory.
-- **Background discovery.** For connected Kubernetes contexts, Meshery re-runs discovery in the background, and it re-probes Connections in **Not Found**, so a cluster that goes away and comes back moves through the states without a manual reconnect.
+- **Auto-registration.** MeshSync marks a discovered Kubernetes resource that a Connection can be made from - a Grafana or Prometheus `Service`, for example - with a `connection` capability. Meshery queues it, creates the Connection, drives it `Discovered → Registered → Connected`, and removes its inventory record (`KubernetesResource`) from the Kubernetes inventory. The Service in the cluster is not deleted.
+- **Background discovery.** On each request to `/api/system/sync`, Meshery re-runs discovery for connected Kubernetes contexts and re-probes Connections in **Not Found**, subject to the probe interval. A cluster that goes away and comes back can therefore move through the states without a manual reconnect.
 
 The next three sections follow a Kubernetes Connection end to end. The sections after them apply to every kind.
 
@@ -78,8 +78,8 @@ A Kubernetes Connection is both a Connection and the source of the resources Mes
 4. **Drive the machine.** The server starts the Connection's machine and sends the event that matches the saved status - `discovery` for **Discovered**, `connect` for **Connected**, `ignore` for **Ignored**, and so on. From **Discovered**, one pass runs the whole chain:
    - **Discovered** resolves the server ID and version again, persists them, then sends `register`.
    - **Registered** pings the API server (`GET /livez`, one-second timeout), registers the cluster's Kubernetes components - its API groups and CRDs - into the [Registry]({{< ref "concepts/logical/registry.md" >}}), then sends `connect`.
-   - **Connected** attaches the cluster to the controllers helper, which starts the Operator, Broker, and MeshSync in operator mode, or the in-process MeshSync in embedded mode.
-5. **Unreachable contexts stop at Discovered.** Without a Kubernetes client the machine cannot be driven, so the Connection waits in **Discovered** until the cluster is reachable and you connect it.
+   - **Connected** starts attaching the controllers helper, which starts the Operator, Broker, and MeshSync in operator mode, or the in-process MeshSync in embedded mode. Attachment is asynchronous; the Connection can reach Connected while setup is still pending or has failed.
+5. **Unreachable contexts.** When Meshery can build a client but the API server does not answer, the discovery step fails its server-ID lookup and the Connection moves to **Not Found**, where request-triggered discovery retries it. If Meshery cannot build a client for the context, the machine is not driven and the Connection stays in **Discovered** until a client exists.
 
 ```
 You / mesheryctl           Meshery Server                  Kubernetes API server
@@ -109,8 +109,8 @@ You / mesheryctl           Meshery Server                  Kubernetes API server
 1. **MeshSync is attached to the Connection.** In operator mode MeshSync runs inside the cluster and publishes to the [Broker]({{< ref "concepts/architecture/broker/index.md" >}}); in embedded mode it runs inside Meshery Server and uses an in-memory channel. Meshery keeps a MeshSync data handler for each connected context to consume what MeshSync publishes.
 2. **List, then watch.** MeshSync lists every resource type in its watch list and then watches for changes. The initial listing is the snapshot of what already runs in the cluster; the watch keeps it current, including changes made outside Meshery.
 3. **Stream into the inventory.** Meshery Server persists the streamed resources into the Meshery Database. They appear in the dashboard and resource views, and are queryable at `GET /api/system/meshsync/resources`.
-4. **Upgrade integrable resources to Connections.** A discovered Service that carries a connection capability feeds the registration queue, which creates the Connection and drives it `Discovered → Registered → Connected`; the Kubernetes resource is deleted once it has been upgraded.
-5. **Keep checking.** On each request to `/api/system/sync`, Meshery resets each connected Connection's machine and sends `discovery` again. A cluster that no longer answers moves to **Not Found**; Connections in **Not Found** are re-probed on an interval and, once the cluster answers, run `discovery → register → connect` back to **Connected**.
+4. **Upgrade integrable resources to Connections.** A discovered Service that carries a connection capability feeds the registration queue, which creates the Connection and drives it `Discovered → Registered → Connected`; Meshery then removes its inventory record (`KubernetesResource`) for the upgraded resource. The Service in the cluster is left untouched.
+5. **Keep checking.** On each request to `/api/system/sync`, Meshery resets each connected Connection's machine and sends `discovery` again. A cluster that no longer answers moves to **Not Found**; Connections in **Not Found** are re-probed when `/api/system/sync` runs, subject to the probe interval. Once the cluster answers, they run `discovery → register → connect` back to **Connected**. The interval limits how often a probe runs; it does not schedule probes by itself.
 
 ```
 MeshSync                    Meshery Server                       Meshery Database
@@ -136,13 +136,13 @@ A Kubernetes Connection's state is stored as its **Status**. The [states diagram
 
 | State | Meaning | Entered when |
 |---|---|---|
-| **Discovered** | The Connection is on record; the cluster has not been verified. | An unreachable context is imported, or a **Not Found** Connection answers `discovery`. |
+| **Discovered** | The Connection is on record; the cluster has not been verified. | A context is saved on import, or a **Not Found** Connection answers `discovery`. |
 | **Registered** | The cluster is reachable and its components are registered; no controllers are attached yet. | The server ID and version resolve. |
-| **Connected** | Meshery is actively managing the Connection and streaming its resources. | The `/livez` ping succeeds and the components are registered. |
+| **Connected** | The connection checks completed and controller attachment has started. Attachment is asynchronous, so setup may still be pending or may have failed. | The `/livez` ping succeeds and the components are registered. |
 | **Ignored** | Kept on record, excluded from management. | You set the status to Ignored. |
 | **Maintenance** | A Connection status, but not part of the Kubernetes machine. | Nothing: no Kubernetes transition enters it. |
 | **Disconnected** | Previously connected; MeshSync data handlers and controllers are torn down, and the cluster's Operator stays installed. | You disconnect the Connection. |
-| **Not Found** | The cluster could not be reached. | The registration ping or a background discovery fails. |
+| **Not Found** | The cluster could not be reached. | The server-ID lookup, the registration `/livez` ping, or a `/api/system/sync` discovery fails. |
 | **Deleted** | Removed from Meshery, with its collected MeshSync data. | You delete the Connection. |
 
 The Kubernetes machine (`server/machines/kubernetes`) defines these transitions:
