@@ -151,6 +151,90 @@ func TestRunAdapterHealthChecksWithoutAdapters(t *testing.T) {
 	assert.Zero(t, httpmock.GetCallCountInfo()["GET http://localhost:9081/api/system/adapters"])
 }
 
+// TestRunAdapterHealthChecksPrintLogsReturnsError verifies that an explicit
+// adapter check still fails when logs are being printed: the failure is logged
+// and counted for display, and also returned so the command exits non-zero.
+func TestRunAdapterHealthChecksPrintLogsReturnsError(t *testing.T) {
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+	origToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	t.Cleanup(func() { utils.TokenFlag = origToken })
+	prevFailure := failure
+	t.Cleanup(func() { failure = prevFailure })
+
+	const (
+		syncURL       = "http://localhost:9081/api/system/sync"
+		adapterURL    = "http://localhost:9081/api/system/adapters"
+		oneAdapter    = `{"meshAdapters":[{"adapterLocation":"meshery-istio:10000"}]}`
+		twoAdapters   = `{"meshAdapters":[{"adapterLocation":"meshery-istio:10000"},{"adapterLocation":"meshery-linkerd:10001"}]}`
+		istioLocation = "meshery-istio:10000"
+	)
+
+	tests := []struct {
+		name             string
+		syncBody         string
+		adapterName      string
+		responder        httpmock.Responder
+		wantLogs         []string
+		wantFailureDelta int
+	}{
+		{
+			name:             "adapter returns non-200",
+			syncBody:         oneAdapter,
+			adapterName:      istioLocation,
+			responder:        httpmock.NewStringResponder(http.StatusServiceUnavailable, `{}`),
+			wantLogs:         []string{"!! Meshery Adapter for meshery-istio:10000 returned status 503"},
+			wantFailureDelta: 1,
+		},
+		{
+			name:             "adapter connection fails",
+			syncBody:         oneAdapter,
+			adapterName:      istioLocation,
+			responder:        httpmock.NewErrorResponder(fmt.Errorf("connection refused")),
+			wantLogs:         []string{"!! failed to connect to Meshery Adapter for meshery-istio:10000"},
+			wantFailureDelta: 1,
+		},
+		{
+			name:        "all adapters are checked and failures are joined",
+			syncBody:    twoAdapters,
+			adapterName: "",
+			responder: func(req *http.Request) (*http.Response, error) {
+				if req.URL.Query().Get("adapter") == istioLocation {
+					return httpmock.NewStringResponse(http.StatusServiceUnavailable, `{}`), nil
+				}
+				return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+			},
+			wantLogs: []string{
+				"!! Meshery Adapter for meshery-istio:10000 returned status 503",
+				"✓ meshery-linkerd:10001 adapter is running and reachable",
+			},
+			wantFailureDelta: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := utils.SetupMeshkitLoggerTesting(t, false)
+			httpmock.Activate()
+			t.Cleanup(httpmock.DeactivateAndReset)
+			httpmock.RegisterResponder(http.MethodGet, syncURL, httpmock.NewStringResponder(http.StatusOK, tt.syncBody))
+			httpmock.RegisterResponder(http.MethodGet, adapterURL, tt.responder)
+			failure = prevFailure
+
+			hc := &HealthChecker{Options: &HealthCheckOptions{PrintLogs: true}, mctlCfg: mctlCfg}
+			err := hc.runAdapterHealthChecks(tt.adapterName)
+
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), istioLocation)
+			for _, want := range tt.wantLogs {
+				assert.Contains(t, logs.String(), want)
+			}
+			assert.Equal(t, prevFailure+tt.wantFailureDelta, failure)
+		})
+	}
+}
+
 // TestRunAdapterHealthChecksUnknownAdapter verifies that checking an adapter
 // that is not configured fails instead of reporting that nothing is configured,
 // and that a configured adapter is still checked.
