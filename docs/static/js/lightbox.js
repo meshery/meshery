@@ -4,6 +4,7 @@ function initLightbox() {
     }
 
     var lightbox = document.createElement("dialog");
+    // Leave image links alone when the browser cannot keep focus inside a modal.
     if (!lightbox.showModal) return;
     lightbox.setAttribute("id", "lightbox");
     lightbox.setAttribute("aria-label", "Image preview");
@@ -28,7 +29,7 @@ function initLightbox() {
         img.setAttribute("alt", alt);
         caption.textContent = alt;
         caption.style.display = alt ? "block" : "none";
-        lightbox.showModal();
+        if (!lightbox.open) lightbox.showModal();
     }
 
     function isLightboxImage(element) {
@@ -64,7 +65,9 @@ function initLightbox() {
         // Keyboard activation targets the enclosing link rather than its image.
         var target = e.target;
         if (e.detail === 0 && target.tagName === "A" && target.childElementCount === 1 && !target.textContent.trim()) {
-            target = target.firstElementChild;
+            var images = target.querySelectorAll("img");
+            if (images.length !== 1) return;
+            target = images[0];
         }
         if (!isLightboxImage(target)) return;
         e.preventDefault();
