@@ -379,8 +379,8 @@ const (
 	helmReleaseNameLabel       = "name"
 )
 
-// applyHelmChart uninstalls a single Helm release. It is a variable so tests can
-// observe which releases are uninstalled, and with what, without a cluster.
+// applyHelmChart applies a single Helm release. It is a variable so tests can
+// observe which releases are applied, and with what, without a cluster.
 var applyHelmChart = func(client *meshkitkube.Client, cfg meshkitkube.ApplyHelmChartConfig) error {
 	return client.ApplyHelmChart(cfg)
 }
