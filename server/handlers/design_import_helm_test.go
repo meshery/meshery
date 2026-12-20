@@ -761,7 +761,7 @@ func TestCanceledLegacyHelmRead(t *testing.T) {
 	})}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _, err := convertFileToDesign(ctx, file, nil, nil, helmDefaultsOnly)
+	_, _, _, err := convertFileToDesign(ctx, file, nil, nil, helmDefaultsOnly)
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -777,7 +777,7 @@ func TestLegacyHelmChartWithoutDefaultResources(t *testing.T) {
 				"values.yaml":         "worker:\n  enabled: false\n",
 				"templates/shop.yaml": template,
 			})}
-			design, _, err := convertFileToDesign(t.Context(), file, rm, nil, helmDefaultsOnly)
+			design, _, _, err := convertFileToDesign(t.Context(), file, rm, nil, helmDefaultsOnly)
 			require.NoError(t, err)
 			assert.NotEmpty(t, design.SchemaVersion)
 			assert.Equal(t, "shop", design.Name)
@@ -812,7 +812,7 @@ metadata: {name: worker}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for _, mode := range []helmConversionMode{helmDefaultsOnly, helmDiscoverDisabled} {
-		design, _, err = convertFileToDesign(ctx, file, rm, nil, mode)
+		design, _, _, err = convertFileToDesign(ctx, file, rm, nil, mode)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Empty(t, design.Components)
 	}

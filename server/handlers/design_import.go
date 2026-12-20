@@ -198,10 +198,13 @@ const (
 
 // ConvertFileToDesign returns the design file, the type of file that was identified during conversion, and any error
 func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler) (pattern.PatternFile, core.IaCFileTypes, error) {
-	return convertFileToDesign(context.Background(), fileToImport, registry, logger, helmDiscoverDisabled)
+	design, fileType, _, err := convertFileToDesign(context.Background(), fileToImport, registry, logger, helmDiscoverDisabled)
+	return design, fileType, err
 }
 
-func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler, mode helmConversionMode) (pattern.PatternFile, core.IaCFileTypes, error) {
+// convertFileToDesign also returns why the search for a Helm chart's disabled
+// resources was incomplete. That does not fail the conversion.
+func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler, mode helmConversionMode) (_ pattern.PatternFile, _ core.IaCFileTypes, incomplete error, _ error) {
 
 	defer trackTime(logger, time.Now(), "ConvertFileToDesign")
 
@@ -219,7 +222,7 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 
 	tempDir, err := os.MkdirTemp("", "temp-import")
 	if err != nil {
-		return emptyDesign, "", fmt.Errorf("failed to create tmp directory %w", err)
+		return emptyDesign, "", nil, fmt.Errorf("failed to create tmp directory %w", err)
 	}
 	defer func() {
 		if err := os.RemoveAll(tempDir); err != nil && logger != nil {
@@ -233,7 +236,7 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 	trackTime(logger, now, "SanitizeFile")
 
 	if err != nil {
-		return emptyDesign, "", err
+		return emptyDesign, "", nil, err
 	}
 
 	now = time.Now()
@@ -241,12 +244,12 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 	trackTime(logger, now, "IdentifyFile")
 
 	if err != nil {
-		return emptyDesign, "", err
+		return emptyDesign, "", nil, err
 	}
 
 	if identifiedFile.Type == core.MesheryDesign {
 		design := identifiedFile.ParsedFile.(pattern.PatternFile)
-		return design, identifiedFile.Type, nil
+		return design, identifiedFile.Type, nil, nil
 	}
 
 	now = time.Now()
@@ -262,7 +265,7 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 	trackTime(logger, now, "ConvertFileToManifest")
 
 	if err != nil {
-		return emptyDesign, "", err
+		return emptyDesign, "", nil, err
 	}
 
 	now = time.Now()
@@ -271,29 +274,30 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 
 	ch, isChart := identifiedFile.ParsedFile.(*chart.Chart)
 	if isChart && ctx.Err() != nil {
-		return emptyDesign, "", context.Cause(ctx)
+		return emptyDesign, "", nil, context.Cause(ctx)
 	}
 	empty := errors.Is(err, pCore.ErrEmptyK8sManifest)
 	if isChart && mode == helmDefaultsOnly && empty {
-		return design, identifiedFile.Type, nil
+		return design, identifiedFile.Type, nil, nil
 	}
 	if isChart && mode == helmDiscoverDisabled && (err == nil || empty) {
 		now = time.Now()
 		disabled, discoveryErr := disabledHelmComponents(ctx, ch, manifest, registry, design.Components)
 		trackTime(logger, now, "FindDisabledHelmResources")
 		if err := context.Cause(ctx); err != nil {
-			return emptyDesign, "", err
+			return emptyDesign, "", nil, err
 		}
 		if discoveryErr != nil {
 			// Keep independent settings when Helm rejects an override. A
 			// conflict or an invalid manifest discards all optional resources.
 			if empty && len(disabled) == 0 {
-				return emptyDesign, "", discoveryErr
+				return emptyDesign, "", nil, discoveryErr
 			}
 			if design.Metadata == nil {
 				design.Metadata = &pattern.PatternFile_Metadata{}
 			}
 			design.Metadata.Set("helmDiscoveryIncomplete", true)
+			incomplete = discoveryErr
 			if logger != nil {
 				logger.Warn(fmt.Errorf("could not import all disabled resources of the Helm chart: %w", discoveryErr))
 			}
@@ -307,10 +311,10 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 	}
 
 	if err != nil {
-		return emptyDesign, "", err
+		return emptyDesign, "", nil, err
 	}
 
-	return design, identifiedFile.Type, err
+	return design, identifiedFile.Type, incomplete, err
 }
 
 func (h *Handler) logErrorGettingUserToken(rw http.ResponseWriter, provider models.Provider, err error, userID core.Uuid, eventBuilder *events.EventBuilder) {
@@ -429,7 +433,7 @@ func (h *Handler) DesignFileImportHandler(
 
 	fileToImport := variant.File
 
-	design, sourceFileType, err := convertFileToDesign(r.Context(), fileToImport, h.registryManager, h.log, helmDiscoverDisabled)
+	design, sourceFileType, helmIncomplete, err := convertFileToDesign(r.Context(), fileToImport, h.registryManager, h.log, helmDiscoverDisabled)
 
 	if err != nil {
 		// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
@@ -499,7 +503,17 @@ func (h *Handler) DesignFileImportHandler(
 
 	_, _ = rw.Write(savedDesignByt)
 
-	event := eventBuilder.WithSeverity(events.Success).WithDescription(fmt.Sprintf("Imported design '%s' of type '%s'", design.Name, sourceFileType)).Build()
+	description := fmt.Sprintf("Imported design '%s' of type '%s'", design.Name, sourceFileType)
+	severity := events.Success
+	if helmIncomplete != nil {
+		// The design is saved, but the user would not notice what it lacks.
+		// Only a chart is searched, so importing the saved design again does
+		// not repeat the warning.
+		description += ". Some of the chart's disabled resources may be missing from it."
+		severity = events.Warning
+		eventBuilder.WithMetadata(map[string]interface{}{"helmDiscoveryError": helmIncomplete.Error()})
+	}
+	event := eventBuilder.WithSeverity(severity).WithDescription(description).Build()
 	h.persistAndPublish(provider, token, userID, event)
 
 }
