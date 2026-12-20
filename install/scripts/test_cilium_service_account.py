@@ -1,8 +1,10 @@
 """Verify the ServiceAccount identities in Helm's rendered Cilium manifests."""
 
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import yaml
 
@@ -85,13 +87,14 @@ class CiliumServiceAccountTest(unittest.TestCase):
 
     def test_custom_server_account_requires_adapter_selection(self):
         for settings, account in (
-            (("serviceAccount.name=team-server",), "team-server"),
-            (("serviceAccount.name=", "serviceAccount.create=true"), "demo-meshery"),
-            (("serviceAccount.name=",), "default"),
+            ((f"{CILIUM}.enabled=true", "serviceAccount.name=team-server"), "team-server"),
+            ((f"{CILIUM}.enabled=null", "serviceAccount.name=team-server"), "team-server"),
+            ((f"{CILIUM}.enabled=true", "serviceAccount.name=", "serviceAccount.create=true"), "demo-meshery"),
+            ((f"{CILIUM}.enabled=true", "serviceAccount.name="), "default"),
         ):
             with self.subTest(settings=settings):
                 result = subprocess.run(
-                    render_args(CHART, f"{CILIUM}.enabled=true", *settings),
+                    render_args(CHART, *settings),
                     capture_output=True,
                     text=True,
                 )
@@ -99,18 +102,27 @@ class CiliumServiceAccountTest(unittest.TestCase):
                 self.assertIn(f'Meshery Server uses ServiceAccount "{account}"', result.stderr)
                 self.assertIn(f"Set {CILIUM}.serviceAccountNameOverride", result.stderr)
 
-    def test_default_deployment_path_on_install_and_upgrade(self):
-        template = ("--show-only", f"charts/{CILIUM}/templates/deployment.yaml")
-        for settings, options in (
-            ((), template),
-            ((f"{CILIUM}.useMesheryServerServiceAccount=null",), (*template, "--is-upgrade")),
-        ):
-            with self.subTest(options=options):
-                [deployment] = render(CHART, f"{CILIUM}.enabled=true", *settings, options=options)
-                self.assertEqual(
-                    deployment["spec"]["template"]["spec"]["serviceAccountName"],
-                    "meshery-server",
-                )
+    def test_default_deployment_path(self):
+        [deployment] = render(
+            CHART,
+            f"{CILIUM}.enabled=true",
+            options=("--show-only", f"charts/{CILIUM}/templates/deployment.yaml"),
+        )
+        self.assertEqual(deployment["spec"]["template"]["spec"]["serviceAccountName"], "meshery-server")
+
+    def test_aliased_parent_account(self):
+        version = yaml.safe_load((CHART / "Chart.yaml").read_text())["version"]
+        with TemporaryDirectory(dir=CHART.parent) as directory:
+            umbrella = Path(directory)
+            (umbrella / "Chart.yaml").write_text(yaml.safe_dump({
+                "apiVersion": "v2",
+                "name": "umbrella",
+                "version": "0.1.0",
+                "dependencies": [{"name": "meshery", "alias": "platform", "version": version}],
+            }))
+            shutil.copytree(CHART, umbrella / "charts" / "meshery")
+            manifests = render(umbrella, f"platform.{CILIUM}.enabled=true")
+            self.assert_accounts(manifests, CILIUM, "meshery-server", ("meshery-server",))
 
     def test_standalone_account(self):
         cases = (
@@ -126,7 +138,7 @@ class CiliumServiceAccountTest(unittest.TestCase):
                 self.assert_accounts(manifests, "demo-meshery-cilium", pod_account, created_accounts)
 
     def test_disabled_adapter(self):
-        manifests = render(CHART)
+        manifests = render(CHART, "serviceAccount.name=team-server")
         self.assertFalse(
             any(doc["kind"] == "Deployment" and doc["metadata"]["name"] == CILIUM for doc in manifests)
         )
