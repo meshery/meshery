@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
+import { dump as yamlDump } from 'js-yaml';
 import path from 'path';
 import { fileURLToPath } from 'node:url';
 
@@ -264,4 +265,50 @@ describe('clearing a component settings field', () => {
     await clearField(user, input);
     expect(input.value).toBe('');
   });
+});
+
+describe('clearing a string array item', () => {
+  const stringArraySchema = {
+    type: 'object',
+    properties: {
+      userGroups: { type: 'array', items: { type: 'string' } },
+    },
+  };
+
+  it('emits an empty string, not null, in the design payload and the YAML preview', async () => {
+    const user = userEvent.setup();
+    const onSettingsChange = vi.fn();
+    await mountForm(stringArraySchema, onSettingsChange);
+
+    const addButton = document.querySelector('.array-item-add') as HTMLButtonElement;
+    expect(addButton).toBeTruthy();
+    await user.click(addButton);
+    const input = document.querySelector('input[id$="_userGroups_0"]') as HTMLInputElement;
+    expect(input).toBeTruthy();
+
+    await user.type(input, 'admin');
+    await user.tab();
+    await waitFor(
+      () =>
+        expect(onSettingsChange.mock.calls.at(-1)?.[0]).toMatchObject({ userGroups: ['admin'] }),
+      { timeout: 5000 },
+    );
+
+    await clearField(user, input);
+    expect(input.value).toBe('');
+    await user.tab();
+
+    // Clearing the item must not put `null` in the payload: RJSF's ArrayField
+    // maps an `undefined` item to `null`, which is not a valid value for a
+    // `string` item. The YAML preview is dumped from this same payload, so both
+    // are checked here.
+    await waitFor(
+      () => {
+        const payload = onSettingsChange.mock.calls.at(-1)?.[0] as any;
+        expect(payload?.userGroups).toEqual(['']);
+        expect(yamlDump(payload)).not.toContain('null');
+      },
+      { timeout: 5000 },
+    );
+  }, 20000);
 });

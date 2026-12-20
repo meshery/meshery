@@ -129,6 +129,14 @@ function jsonSchemaBuilder(schema, uiSchema) {
       'ui:label': false,
     };
     jsonSchemaBuilder(schema.items, uiSchema['items']);
+
+    // Clearing an item in a scalar string array emits `undefined`, and RJSF's
+    // ArrayField turns `undefined` items into `null`, which is not a valid value
+    // for a `string` item and reaches the design payload and the YAML preview as
+    // `[null]`. An explicit empty value keeps a cleared item a string.
+    if (schema.items?.type === 'string' && !schema.items?.enum) {
+      uiSchema['items']['ui:emptyValue'] = '';
+    }
     return;
   }
 
