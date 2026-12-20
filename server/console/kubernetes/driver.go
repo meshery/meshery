@@ -168,7 +168,7 @@ func (d *driver) attach(ctx context.Context, target console.TargetRef) (*corev1.
 	}
 	caps.Terminal = len(running) > 0
 	if !caps.Terminal {
-		caps.Reason = "The pod has no running containers; an interactive terminal requires a running container."
+		caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase and has no running containers; an interactive terminal requires a running container."
 	}
 
 	if len(running) > 0 {
@@ -270,10 +270,16 @@ func (d *driver) workloadSelector(ctx context.Context, resource string, target c
 func selectPod(pods []corev1.Pod) *corev1.Pod {
 	best := &pods[0]
 	bestRunning := podHasRunningContainer(best)
+	bestRegularRunning := podHasRunningRegularContainer(best)
 	for i := 1; i < len(pods); i++ {
 		candidate := &pods[i]
 		running := podHasRunningContainer(candidate)
+		regularRunning := podHasRunningRegularContainer(candidate)
 		switch {
+		case regularRunning && !bestRegularRunning:
+			best, bestRunning, bestRegularRunning = candidate, running, true
+		case !regularRunning && bestRegularRunning:
+			continue
 		case running && !bestRunning:
 			best, bestRunning = candidate, true
 		case running == bestRunning && isNewerPod(candidate, best):
@@ -281,6 +287,15 @@ func selectPod(pods []corev1.Pod) *corev1.Pod {
 		}
 	}
 	return best
+}
+
+func podHasRunningRegularContainer(pod *corev1.Pod) bool {
+	for _, container := range pod.Spec.Containers {
+		if isContainerRunning(pod, container.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 func podHasRunningContainer(pod *corev1.Pod) bool {
@@ -347,7 +362,7 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 	if err != nil {
 		return err
 	}
-	if !console.Supports(caps, console.KindTerminal) {
+	if pod == nil && !console.Supports(caps, console.KindTerminal) {
 		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, caps.Reason)
 	}
 	container, err := resolveContainer(target, caps)
@@ -356,6 +371,9 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 	}
 	if !isContainerRunning(pod, container) {
 		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, nonRunningReason(pod, container))
+	}
+	if !console.Supports(caps, console.KindTerminal) {
+		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, caps.Reason)
 	}
 
 	command := opts.Command
@@ -587,6 +605,9 @@ func nonRunningReason(pod *corev1.Pod, name string) string {
 	case state.Terminated != nil:
 		return "Container '" + name + "' is terminated; an interactive terminal requires a running container."
 	case state.Waiting != nil:
+		if state.Waiting.Reason != "" {
+			return "Container '" + name + "' is waiting (" + state.Waiting.Reason + "); an interactive terminal requires a running container."
+		}
 		return "Container '" + name + "' is waiting; an interactive terminal requires a running container."
 	default:
 		return "Container '" + name + "' is not running; an interactive terminal requires a running container."
@@ -595,7 +616,7 @@ func nonRunningReason(pod *corev1.Pod, name string) string {
 
 // defaultContainer honours the kubectl default-container annotation when it
 // names an eligible container, and otherwise falls back to the first eligible
-// regular container — the same precedence kubectl applies.
+// regular container - the same precedence kubectl applies.
 func defaultContainer(pod *corev1.Pod, names []string) string {
 	if annotated := pod.Annotations[defaultContainerAnnotation]; annotated != "" {
 		for _, name := range names {

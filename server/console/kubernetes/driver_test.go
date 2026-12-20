@@ -531,6 +531,25 @@ func TestSelectPodPrefersRunningContainerAcrossPodPhases(t *testing.T) {
 	}
 }
 
+func TestSelectPodPrefersRunningRegularContainerOverInitOnly(t *testing.T) {
+	labels := map[string]string{"app": "app"}
+	serving := labelledPod("serving", "default", corev1.PodRunning, labels, "app")
+	serving.CreationTimestamp = metav1.NewTime(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+	serving.Status.ContainerStatuses = []corev1.ContainerStatus{{
+		Name: "app", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+	}}
+	initializing := labelledPod("initializing", "default", corev1.PodPending, labels, "app")
+	initializing.CreationTimestamp = metav1.NewTime(time.Date(2024, 1, 1, 1, 0, 0, 0, time.UTC))
+	initializing.Spec.InitContainers = []corev1.Container{{Name: "setup"}}
+	initializing.Status.InitContainerStatuses = []corev1.ContainerStatus{{
+		Name: "setup", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+	}}
+
+	if got := selectPod([]corev1.Pod{*serving, *initializing}); got.Name != "serving" {
+		t.Errorf("selectPod = %q, want the pod with a running regular container", got.Name)
+	}
+}
+
 func TestPodForResolvesWorkloadToPod(t *testing.T) {
 	selector := map[string]string{"app": "meshsync"}
 	d := &driver{clientset: fake.NewSimpleClientset(
@@ -756,6 +775,9 @@ func TestContainerStateHandling(t *testing.T) {
 		if !strings.Contains(caps.Reason, "no running containers") {
 			t.Errorf("Reason = %q, want explanation for missing running containers", caps.Reason)
 		}
+		if !strings.Contains(caps.Reason, string(corev1.PodRunning)) {
+			t.Errorf("Reason = %q, want pod phase %q", caps.Reason, corev1.PodRunning)
+		}
 	})
 
 	t.Run("running sidecar init and ephemeral containers remain eligible", func(t *testing.T) {
@@ -790,11 +812,36 @@ func TestContainerStateHandling(t *testing.T) {
 		d := &driver{clientset: fake.NewSimpleClientset(p)}
 
 		for name, wantSubstr := range map[string]string{
-			"starting":   "waiting",
+			"starting":   "CrashLoopBackOff",
 			"unreported": "not started",
 		} {
 			err := d.OpenTerminal(context.Background(), console.TargetRef{
 				Resource: "pod", Namespace: "default", Name: "partial", Container: name,
+			}, console.TerminalOptions{}, console.TerminalIO{})
+			if err == nil || errors.GetCode(err) != console.ErrUnsupportedConsoleCode {
+				t.Fatalf("OpenTerminal(%s) = %v, want ErrUnsupportedConsoleCode", name, err)
+			}
+			if !strings.Contains(err.Error(), wantSubstr) {
+				t.Errorf("OpenTerminal(%s) error = %q, want substring %q", name, err.Error(), wantSubstr)
+			}
+		}
+	})
+
+	t.Run("non-running reasons are returned when no container runs", func(t *testing.T) {
+		p := pod("not-running", "default", corev1.PodPending, "waiting", "terminated", "unreported")
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{
+			{Name: "waiting", State: waiting},
+			{Name: "terminated", State: terminated},
+		}
+		d := &driver{clientset: fake.NewSimpleClientset(p)}
+
+		for name, wantSubstr := range map[string]string{
+			"waiting":    "CrashLoopBackOff",
+			"terminated": "terminated",
+			"unreported": "not started",
+		} {
+			err := d.OpenTerminal(context.Background(), console.TargetRef{
+				Resource: "pod", Namespace: "default", Name: "not-running", Container: name,
 			}, console.TerminalOptions{}, console.TerminalIO{})
 			if err == nil || errors.GetCode(err) != console.ErrUnsupportedConsoleCode {
 				t.Fatalf("OpenTerminal(%s) = %v, want ErrUnsupportedConsoleCode", name, err)
