@@ -49,9 +49,14 @@ interface UseTableUrlStateOptions<F extends Record<string, string>> {
   };
 }
 
-function parseIntSafe(value: string | string[] | undefined, fallback: number): number {
-  const n = parseInt(value as string, 10);
-  return Number.isFinite(n) ? n : fallback;
+function parseIntSafe(
+  value: string | string[] | undefined,
+  fallback: number,
+  minimum: number,
+): number {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return fallback;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n >= minimum ? n : fallback;
 }
 
 /**
@@ -84,8 +89,8 @@ export function useTableUrlState<F extends Record<string, string> = Record<strin
   const tableState = useMemo<TableUrlState<F>>(() => {
     const { query } = router;
 
-    const page = parseIntSafe(query[`${prefix}page`], defaults.page ?? 0);
-    const pageSize = parseIntSafe(query[`${prefix}ps`], defaults.pageSize ?? 10);
+    const page = parseIntSafe(query[`${prefix}page`], defaults.page ?? 0, 0);
+    const pageSize = parseIntSafe(query[`${prefix}ps`], defaults.pageSize ?? 10, 1);
     const sortOrder = readStringParam(query[`${prefix}sort`]) || defaults.sortOrder || '';
     const search = readStringParam(query[`${prefix}q`]);
 
