@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -46,7 +47,23 @@ func GetIndexForRegisterCol(cols []string, shouldRegister string) int {
 	return shouldRegisterColIndex
 }
 
-func GenerateMDXStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshkitRegistryUtils.ComponentCSV, modelPath, imgPath string) error {
+// restorePublishedNames replaces icon names that were printed as component names in
+// the metadata MeshKit generates, leaving the icon paths alone. publishedNames leads
+// from an icon name to the name to publish.
+func restorePublishedNames(metadata string, publishedNames map[string]string) string {
+	var replacements []string
+	for iconName, name := range publishedNames {
+		for _, format := range []string{
+			"- name: %s\n  colorIcon:",          // md
+			"\"name\": \"%s\",\n\"colorIcon\":", // mdx
+		} {
+			replacements = append(replacements, fmt.Sprintf(format, iconName), fmt.Sprintf(format, name))
+		}
+	}
+	return strings.NewReplacer(replacements...).Replace(metadata)
+}
+
+func GenerateMDXStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshkitRegistryUtils.ComponentCSV, publishedNames map[string]string, modelPath, imgPath string) error {
 	// ../src/collections/integrations ../src/collections/integrations
 	modelName := utils.FormatName(model.Model)
 	// create dir for model
@@ -94,6 +111,7 @@ func GenerateMDXStyleDocs(model meshkitRegistryUtils.ModelCSV, components []mesh
 	if err != nil {
 		return err
 	}
+	componentMetadata = restorePublishedNames(componentMetadata, publishedNames)
 
 	// generate markdown file
 	md := model.CreateMarkDownForMDXStyle(componentMetadata)
@@ -107,7 +125,7 @@ func GenerateMDXStyleDocs(model meshkitRegistryUtils.ModelCSV, components []mesh
 
 // GenerateJSStyleDocs writes the icons and the collection page of a model for
 // meshery.io. The data.js file listing the models is written by the caller.
-func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshkitRegistryUtils.ComponentCSV, relationships []meshkitRegistryUtils.RelationshipCSV, modelPath, imgPath string) error {
+func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshkitRegistryUtils.ComponentCSV, publishedNames map[string]string, relationships []meshkitRegistryUtils.RelationshipCSV, modelPath, imgPath string) error {
 	// ../../meshery.io/integrations ../meshery.io/assets/images/integration
 	modelName := utils.FormatName(model.Model)
 	componentsCount := len(components)
@@ -157,6 +175,7 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	if err != nil {
 		return err
 	}
+	componentMetadata = restorePublishedNames(componentMetadata, publishedNames)
 	relationshipMetadata, err := meshkitRegistryUtils.CreateRelationshipsMetadata(model, relationships)
 	if err != nil {
 		return err
@@ -178,7 +197,7 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	return nil
 }
 
-func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshkitRegistryUtils.ComponentCSV, relationships []meshkitRegistryUtils.RelationshipCSV, modelPath, imgPath string) error {
+func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshkitRegistryUtils.ComponentCSV, publishedNames map[string]string, relationships []meshkitRegistryUtils.RelationshipCSV, modelPath, imgPath string) error {
 
 	modelName := utils.FormatName(model.Model)
 	componentsCount := len(components)
@@ -230,6 +249,7 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	if err != nil {
 		return err
 	}
+	componentMetadata = restorePublishedNames(componentMetadata, publishedNames)
 	relationshipMetadata, err := meshkitRegistryUtils.CreateRelationshipsMetadata(model, relationships)
 	if err != nil {
 		return err

@@ -123,20 +123,29 @@ func TestWithDistinctIcons(t *testing.T) {
 			want: []string{"issuer", "issuer-v2", "issuer-v2-2"},
 		},
 		{
-			name: "versioned name is taken by the same icons",
+			name: "versioned name is taken by a later component",
 			comps: []comp{
 				{Component: "issuer", Version: "v1", SVGColor: "a"},
-				{Component: "issuer-v2", Version: "v1", SVGColor: "b"},
 				{Component: "issuer", Version: "v2", SVGColor: "b"},
+				{Component: "issuer-v2", Version: "v1", SVGColor: "b"},
 			},
-			want: []string{"issuer", "issuer-v2", "issuer-v2"},
+			want: []string{"issuer", "issuer-v2-2", "issuer-v2"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			model := websiteModel{duplicates: []meshkitRegistryUtils.ModelCSV{{}}}
+			comps, publishedNames := model.withDistinctIcons(tt.comps)
+			require.Len(t, comps, len(tt.comps))
 			var got []string
-			for _, c := range (websiteModel{}).withDistinctIcons(tt.comps) {
-				got = append(got, componentSlug(c.Component))
+			for i, c := range comps {
+				iconName := componentSlug(c.Component)
+				got = append(got, iconName)
+				name, renamed := publishedNames[iconName]
+				if !renamed {
+					name = iconName
+				}
+				assert.Equal(t, componentSlug(tt.comps[i].Component), name)
 			}
 			assert.Equal(t, tt.want, got)
 		})

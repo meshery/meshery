@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -261,37 +262,53 @@ func TestWebsiteSystem_MergesDuplicateComponentsAndRelationships(t *testing.T) {
 	}
 }
 
-func TestWebsiteSystem_KeepsIconsOfComponentVersions(t *testing.T) {
-	root, _ := setupWebsitePublish(t, "js")
-	row := meshkitRegistryUtils.ModelCSV{Registrant: "artifacthub", Model: "cert-manager", SVGColor: "<svg>model</svg>"}
-	models = []meshkitRegistryUtils.ModelCSV{row, row}
-	components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{
-		"artifacthub": {"cert-manager": {
-			{Component: "Issuer", Version: "cert-manager.io/v1", SVGColor: "<svg>v1</svg>"},
-			{Component: "Issuer", Version: "cert-manager.io/v2", SVGColor: "<svg>v2</svg>"},
-			{Component: "Issuer"},
-			{Component: "Order", Version: "v1"},
-			{Component: "Order", Version: "v2"},
-		}},
+func TestWebsiteSystem_KeepsIconsAndNamesOfMergedComponents(t *testing.T) {
+	tests := []struct {
+		format, page, icons string
+		entry               string // name and color icon of a component
+	}{
+		{"js", "meshery.io/collections/_models/cert-manager/cert-manager.md", "meshery.io/assets/images/integration/cert-manager/components", `- name: (\S+)\n  colorIcon: \S+/(\S+)-color\.svg`},
+		{"md", "site/models/cert-manager/index.md", "site/models/cert-manager/components", `- name: (\S+)\n  colorIcon: \S+/(\S+)-color\.svg`},
+		{"mdx", "site/models/cert-manager/index.mdx", "site/models/cert-manager/icons/components", `"name": "(\S+)",\n"colorIcon": "\S+/(\S+)-color\.svg"`},
 	}
+	for _, tt := range tests {
+		t.Run(tt.format, func(t *testing.T) {
+			root, _ := setupWebsitePublish(t, tt.format)
+			models = []meshkitRegistryUtils.ModelCSV{
+				{Registrant: "artifacthub", Model: "cert-manager", SVGColor: "<svg>artifacthub</svg>"},
+				{Registrant: "github", Model: "cert-manager", SVGColor: "<svg>github</svg>"},
+			}
+			components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{
+				"artifacthub": {"cert-manager": {
+					{Component: "Issuer", Version: "cert-manager.io/v1", SVGColor: "<svg>v1</svg>"},
+					{Component: "Issuer", Version: "cert-manager.io/v2", SVGColor: "<svg>v2</svg>"},
+					{Component: "Issuer"},
+					{Component: "issuer-unversioned", SVGColor: "<svg>real</svg>"},
+					{Component: "Order", Version: "v1"},
+					{Component: "Order", Version: "v2"},
+				}},
+				"github": {"cert-manager": {{Component: "Challenge"}}},
+			}
 
-	require.NoError(t, websiteSystem())
+			require.NoError(t, websiteSystem())
 
-	page := readFile(t, root, "meshery.io", "collections", "_models", "cert-manager", "cert-manager.md")
-	icons := filepath.Join(root, "meshery.io", "assets", "images", "integration", "cert-manager", "components")
-	want := map[string]string{
-		"issuer":                    "<svg>v1</svg>",
-		"issuer-cert-manager.io-v2": "<svg>v2</svg>",
-		"issuer-unversioned":        "<svg>model</svg>",
-		"order":                     "<svg>model</svg>",
+			type component struct{ name, icon, svg string }
+			var got []component
+			for _, entry := range regexp.MustCompile(tt.entry).FindAllStringSubmatch(readFile(t, root, filepath.FromSlash(tt.page)), -1) {
+				svg := readFile(t, root, filepath.FromSlash(tt.icons), entry[2], "icons", "color", entry[2]+"-color.svg")
+				got = append(got, component{entry[1], entry[2], svg})
+			}
+			assert.Equal(t, []component{
+				{"issuer", "issuer", "<svg>v1</svg>"},
+				{"issuer", "issuer-cert-manager.io-v2", "<svg>v2</svg>"},
+				{"issuer", "issuer-unversioned-2", "<svg>artifacthub</svg>"},
+				{"issuer-unversioned", "issuer-unversioned", "<svg>real</svg>"},
+				{"order", "order", "<svg>artifacthub</svg>"},
+				{"order", "order", "<svg>artifacthub</svg>"},
+				{"challenge", "challenge", "<svg>github</svg>"},
+			}, got)
+		})
 	}
-	assert.Len(t, dirNames(t, icons), len(want))
-	for name, svg := range want {
-		assert.Equal(t, svg, readFile(t, icons, name, "icons", "color", name+"-color.svg"))
-		assert.Contains(t, page, "/"+name+"-color.svg")
-	}
-	// Versions sharing an icon keep their name.
-	assert.Equal(t, 2, strings.Count(page, "- name: order\n"))
 }
 
 func TestWebsiteSystem_JSEscapesSpecialCharacters(t *testing.T) {

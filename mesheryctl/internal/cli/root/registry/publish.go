@@ -246,7 +246,7 @@ func websiteSystem() error {
 	entries := []websiteDataEntry{}
 	for _, group := range dedupeModelsForWebsite(models) {
 		model := group.ModelCSV
-		comps := group.mergedComponents(components)
+		comps, publishedNames := group.withDistinctIcons(group.mergedComponents(components))
 		if len(comps) == 0 {
 			utils.Log.Debug("no components found for ", model.Model)
 			comps = []meshkitRegistryUtils.ComponentCSV{}
@@ -259,17 +259,17 @@ func websiteSystem() error {
 		}
 		switch outputFormat {
 		case "mdx":
-			err := utils.GenerateMDXStyleDocs(model, comps, modelsOutputPath, imgsOutputPath) // creates mdx file
+			err := utils.GenerateMDXStyleDocs(model, comps, publishedNames, modelsOutputPath, imgsOutputPath) // creates mdx file
 			if err != nil {
 				utils.Log.Fatalf("Error generating remote provider docs for model %s: %v", model.Model, err.Error())
 			}
 		case "md":
-			err := utils.GenerateMDStyleDocs(model, comps, relnships, modelsOutputPath, imgsOutputPath) // creates md file
+			err := utils.GenerateMDStyleDocs(model, comps, publishedNames, relnships, modelsOutputPath, imgsOutputPath) // creates md file
 			if err != nil {
 				utils.Log.Fatalf("Error generating meshery docs for model %s: %v\n", model.Model, err.Error())
 			}
 		case "js":
-			err := utils.GenerateJSStyleDocs(model, comps, relnships, modelsOutputPath, imgsOutputPath) // creates icons and md file
+			err := utils.GenerateJSStyleDocs(model, comps, publishedNames, relnships, modelsOutputPath, imgsOutputPath) // creates icons and md file
 			if err != nil {
 				utils.Log.Fatalf("Error generating mesheryio docs for model %s: %v\n", model.Model, err.Error())
 			}

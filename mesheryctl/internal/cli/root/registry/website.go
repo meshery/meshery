@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -101,8 +102,9 @@ func (m websiteModel) modelNames() []string {
 }
 
 // mergedComponents returns the components of the kept row and its duplicates,
-// keeping the first occurrence of each component name and version. The components
-// of a model without duplicates are returned as they are.
+// keeping the first occurrence of each component name and version. A component
+// without icons gets those of its own row, which may differ from the kept row's.
+// The components of a model without duplicates are returned as they are.
 func (m websiteModel) mergedComponents(all map[string]map[string][]meshkitRegistryUtils.ComponentCSV) []meshkitRegistryUtils.ComponentCSV {
 	if len(m.duplicates) == 0 {
 		return all[m.Registrant][m.Model]
@@ -116,40 +118,56 @@ func (m websiteModel) mergedComponents(all map[string]map[string][]meshkitRegist
 			key := componentKey{name: comp.Component, version: comp.Version}
 			if !seen[key] {
 				seen[key] = true
+				comp.SVGColor = cmp.Or(comp.SVGColor, row.SVGColor)
+				comp.SVGWhite = cmp.Or(comp.SVGWhite, row.SVGWhite)
 				merged = append(merged, comp)
 			}
 		}
 	}
-	return m.withDistinctIcons(merged)
+	return merged
 }
 
-// withDistinctIcons appends the version to the name of each component whose icons
-// would overwrite different icons of an earlier component, as published icon paths
-// are derived from the component name alone. A number follows the version if that
-// name is taken as well.
-func (m websiteModel) withDistinctIcons(comps []meshkitRegistryUtils.ComponentCSV) []meshkitRegistryUtils.ComponentCSV {
+// withDistinctIcons gives a component an icon name of its own when its icons would
+// overwrite different icons of another component: its name followed by the version,
+// and by a number if a component already has that name. MeshKit derives both the
+// icon paths and the published name from the component name, so the returned
+// components carry the icon name, and the map leads from it to the name to publish.
+func (m websiteModel) withDistinctIcons(comps []meshkitRegistryUtils.ComponentCSV) ([]meshkitRegistryUtils.ComponentCSV, map[string]string) {
+	if len(m.duplicates) == 0 {
+		return comps, nil
+	}
+
+	taken := map[string]bool{}
+	for _, comp := range comps {
+		taken[componentSlug(comp.Component)] = true
+	}
+
 	type icons struct{ color, white string }
 	written := map[string]icons{}
+	publishedNames := map[string]string{}
+	comps = slices.Clone(comps)
 	for i := range comps {
 		comp := &comps[i]
+		name := componentSlug(comp.Component)
 		// A component without icons is published with those of its model.
 		own := icons{color: cmp.Or(comp.SVGColor, m.SVGColor), white: cmp.Or(comp.SVGWhite, m.SVGWhite)}
-		overwrites := func(name string) bool {
-			existing, ok := written[componentSlug(name)]
-			return ok && existing != own
+		if existing, ok := written[name]; !ok || existing == own {
+			written[name] = own
+			continue
 		}
-		if overwrites(comp.Component) {
-			// Versions such as cert-manager.io/v1 must not add a path segment.
-			version := strings.ReplaceAll(cmp.Or(strings.TrimSpace(comp.Version), "unversioned"), "/", "-")
-			versioned := comp.Component + " " + version
-			comp.Component = versioned
-			for n := 2; overwrites(comp.Component); n++ {
-				comp.Component = fmt.Sprintf("%s %d", versioned, n)
-			}
+
+		// Versions such as cert-manager.io/v1 must not add a path segment.
+		version := strings.ReplaceAll(cmp.Or(strings.TrimSpace(comp.Version), "unversioned"), "/", "-")
+		versioned := comp.Component + " " + version
+		comp.Component = versioned
+		for n := 2; taken[componentSlug(comp.Component)]; n++ {
+			comp.Component = fmt.Sprintf("%s %d", versioned, n)
 		}
-		written[componentSlug(comp.Component)] = own
+		iconName := componentSlug(comp.Component)
+		taken[iconName] = true
+		publishedNames[iconName] = name
 	}
-	return comps
+	return comps, publishedNames
 }
 
 // componentSlug returns the name under which MeshKit publishes a component.
