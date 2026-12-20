@@ -1,0 +1,32 @@
+import { render, screen } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { ConnectionStatusSelect } from './ConnectionStatusSelect';
+
+vi.mock('@sistent/sistent', async () => {
+  const { FormControl, MenuItem } = await import('@mui/material');
+  return { FormControl, MenuItem };
+});
+
+vi.mock('./styles', async () => {
+  const { Select, MenuItem } = await import('@mui/material');
+  return { ConnectionStyledSelect: Select, ConnectionStyledMenuItem: MenuItem };
+});
+
+vi.mock('./ConnectionChip', () => ({
+  ConnectionStateChip: ({ status }: { status: string }) => <span>{status}</span>,
+}));
+
+it('gives each connection status control a unique id and an accessible name', () => {
+  render(
+    <>
+      <ConnectionStatusSelect status="connected" onChange={vi.fn()} />
+      <ConnectionStatusSelect status="disconnected" onChange={vi.fn()} disabled />
+    </>,
+  );
+
+  const controls = screen.getAllByRole('combobox', { name: 'Connection status' });
+  expect(controls).toHaveLength(2);
+  expect(controls[0].id).toBeTruthy();
+  expect(controls[1].id).toBeTruthy();
+  expect(controls[0].id).not.toBe(controls[1].id);
+});

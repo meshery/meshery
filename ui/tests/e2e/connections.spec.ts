@@ -17,7 +17,7 @@ import {
 // Cluster registration now runs through the Connection Wizard (deep link
 // `?create=true&kind=kubernetes` -> upload `#connection-wizard-kubeconfig-input`
 // -> "Review contexts" -> Import), and state transitions run through the
-// Connections table's status dropdown (`#connection-status-select`) plus the
+// Connections table's status dropdown plus the
 // shared `connection-transition-*` confirmation modal. The previous
 // single-modal `connection-addKubernetesModal` / `connection-uploadKubeConfig`
 // testids no longer exist.
@@ -280,7 +280,7 @@ test.describe.serial('Connection Management Tests', () => {
       }
 
       // Open the row's status dropdown and choose "disconnected".
-      await row.locator('#connection-status-select').click();
+      await row.getByRole('combobox', { name: 'Connection status' }).click();
       await page.getByRole('option', { name: 'disconnected' }).click();
 
       // Confirm the transition in the shared modal.
@@ -300,7 +300,7 @@ test.describe.serial('Connection Management Tests', () => {
         .filter({ hasText: clusterMetaData.name })
         .filter({ has: page.getByText('disconnected', { exact: true }) })
         .first();
-      await restored.locator('#connection-status-select').click();
+      await restored.getByRole('combobox', { name: 'Connection status' }).click();
       await page.getByRole('option', { name: 'connected' }).click();
       await expect(page.getByTestId('connection-transition-modal')).toBeVisible();
       // Verify the restore PUT like the disconnect leg, so a failed restore is
