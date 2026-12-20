@@ -150,8 +150,13 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
       />
       <Body>
         {partialFailure && (
-          <Typography role="alert" variant="caption">
-            Some panel queries failed.
+          <Typography
+            role="alert"
+            variant="caption"
+            color="error"
+            sx={{ display: 'block', overflowWrap: 'anywhere' }}
+          >
+            Some panel queries failed. {error}
           </Typography>
         )}
         {body}

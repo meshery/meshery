@@ -33,7 +33,7 @@ const escapePromqlRegexLiteral = (value: string): string =>
  * buildVarValues collects the saved selections used to resolve panel queries.
  * Custom All values are rendered per query because time macros depend on the
  * panel's time window and regex escaping depends on the surrounding quotes.
- * resolveDatasourceUid handles datasource variables separately.
+ * resolveDatasource handles datasource variables separately.
  */
 export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues {
   const variables = new Map(
@@ -102,8 +102,59 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
 
 const varName = (ref?: string): string | null => {
   if (!ref) return null;
-  const m = ref.match(/^\$\{?(\w+)\}?$/);
-  return m ? m[1]! : null;
+  const m = ref.match(/^(?:\$\{(\w+)(?::[^}]+)?\}|\[\[(\w+)(?::[^\]]+)?\]\]|\$(\w+))$/);
+  return m ? (m[1] ?? m[2] ?? m[3])! : null;
+};
+
+const isExtendedVarSyntax = (ref?: string): boolean =>
+  !!ref && (/^\[\[\w+(?::[^\]]+)?\]\]$/.test(ref) || /^\$\{\w+:[^}]+\}$/.test(ref));
+
+interface DatasourceQueryType {
+  type: string;
+  // The variable reference that could not be turned into a concrete type.
+  unresolved?: string;
+}
+
+// Resolves a datasource type value, following references to other template
+// variables (e.g. a `$dsType` variable whose current value is "prometheus").
+const resolveTypeValue = (
+  value: string | undefined,
+  templateVars: TemplateVar[],
+  seen: Set<string>,
+): string | null => {
+  const text = value?.trim() ?? '';
+  if (!text) return null;
+  const ref = varName(text);
+  if (!ref) return text;
+  if (seen.has(ref)) return null;
+  const next = templateVars.find((v) => v.name === ref);
+  const current = (next?.current ?? []).find((c) => c && c !== ALL_VALUE);
+  return resolveTypeValue(current, templateVars, new Set([...seen, ref]));
+};
+
+// A datasource variable stores the plugin type it is restricted to in its
+// `query` field (for example "prometheus" or "$dsType"). The board endpoint
+// already flattens Grafana's string and object query forms to a plain string.
+const datasourceQueryType = (
+  dsVar: TemplateVar | undefined,
+  templateVars: TemplateVar[],
+): DatasourceQueryType => {
+  const raw = dsVar?.query?.trim() ?? '';
+  if (!raw) return { type: '' };
+  const ref = varName(raw);
+  if (!ref) {
+    // A `$` prefix that is not a resolvable reference names no concrete type.
+    return raw.startsWith('$') ? { type: '', unresolved: raw } : { type: raw };
+  }
+  const refVar = templateVars.find((v) => v.name === ref);
+  const current = (refVar?.current ?? []).find((c) => c && c !== ALL_VALUE);
+  const type = resolveTypeValue(current, templateVars, new Set([ref]));
+  return type ? { type } : { type: '', unresolved: raw };
+};
+
+const ofType = (datasources: Datasource[], type: string): Datasource[] => {
+  const normalized = type.toLowerCase();
+  return datasources.filter((d) => (d.type ?? '').toLowerCase() === normalized);
 };
 
 const pickDefault = (datasources: Datasource[]): string => {
@@ -114,33 +165,100 @@ const pickDefault = (datasources: Datasource[]): string => {
   return (prom ?? datasources[0]!).uid;
 };
 
-const matchDatasource = (value: string, datasources: Datasource[]): string => {
-  if (!value || value === 'default') return pickDefault(datasources);
-  const byUid = datasources.find((d) => d.uid === value);
+// Picks a datasource of the required type, preferring that type's default.
+const pickForType = (type: string, datasources: Datasource[]): string | undefined => {
+  const matches = ofType(datasources, type);
+  if (matches.length === 0) return undefined;
+  const def = matches.find((d) => d.isDefault);
+  return (def ?? matches[0]!).uid;
+};
+
+const matchDatasource = (
+  value: string,
+  datasources: Datasource[],
+  type = '',
+): string | undefined => {
+  const candidates = type ? ofType(datasources, type) : datasources;
+  if (!value || value === 'default') {
+    return type ? pickForType(type, datasources) : pickDefault(datasources);
+  }
+  const byUid = candidates.find((d) => d.uid === value);
   if (byUid) return byUid.uid;
-  const byName = datasources.find((d) => d.name === value);
+  const byName = candidates.find((d) => d.name === value);
   if (byName) return byName.uid;
+  // A selection outside the required type cannot run this query; resolve
+  // within the type instead.
+  if (type) return pickForType(type, datasources);
   return value; // unknown but concrete — let the backend try
 };
 
+export interface DatasourceResolution {
+  uid: string;
+  error?: string;
+}
+
+export interface ResolveDatasourceOptions {
+  // When false, skip the type constraint and pass a saved value through when
+  // the catalog cannot confirm it (the behavior before type-aware resolution).
+  // Callers use this while the datasource catalog is not available.
+  typed?: boolean;
+}
+
 /**
- * resolveDatasourceUid turns a panel/target datasource reference (which may be a
+ * resolveDatasource turns a panel/target datasource reference (which may be a
  * concrete UID, a `$datasource` variable, a name, or empty) into a concrete
- * datasource UID, falling back to the default datasource.
+ * datasource UID. A datasource variable is resolved within the type its query
+ * requires; when no datasource of that type exists, it returns a resolution
+ * error instead of silently using an incompatible default.
+ */
+export function resolveDatasource(
+  ref: string | undefined,
+  templateVars: TemplateVar[] = [],
+  datasources: Datasource[] = [],
+  { typed = true }: ResolveDatasourceOptions = {},
+): DatasourceResolution {
+  const name = varName(ref);
+  if (name) {
+    const dsVar = templateVars.find((v) => v.name === name && v.type === 'datasource');
+    if (dsVar || !isExtendedVarSyntax(ref)) {
+      const queryType: DatasourceQueryType = typed
+        ? datasourceQueryType(dsVar, templateVars)
+        : { type: '' };
+      // An unresolved type reference must not silently fall back to the default
+      // datasource of another type.
+      if (typed && queryType.unresolved) {
+        return {
+          uid: '',
+          error: `Unable to resolve datasource type "${queryType.unresolved}" for the "${name}" variable.`,
+        };
+      }
+      const requiredType = queryType.type;
+      const current = (dsVar?.current ?? []).filter((c) => c && c !== ALL_VALUE);
+      const uid = matchDatasource(current[0] ?? '', datasources, requiredType);
+      if (uid) return { uid };
+      return {
+        uid: '',
+        error: requiredType
+          ? `No datasource of type "${requiredType}" is available for the "${name}" variable.`
+          : `Could not resolve a datasource for the "${name}" variable.`,
+      };
+    }
+  }
+  const uid = matchDatasource(ref ?? '', datasources) ?? '';
+  if (!uid) {
+    return { uid: '', error: 'Could not resolve a datasource for the target.' };
+  }
+  return { uid };
+}
+
+/**
+ * resolveDatasourceUid is the string form of resolveDatasource: the resolved
+ * UID, or an empty string when no compatible datasource exists.
  */
 export function resolveDatasourceUid(
   ref: string | undefined,
   templateVars: TemplateVar[] = [],
   datasources: Datasource[] = [],
 ): string {
-  const name = varName(ref);
-  if (name) {
-    const dsVar = templateVars.find((v) => v.name === name && v.type === 'datasource');
-    const current = (dsVar?.current ?? []).filter((c) => c && c !== ALL_VALUE);
-    if (current.length > 0) {
-      return matchDatasource(current[0]!, datasources);
-    }
-    return pickDefault(datasources);
-  }
-  return matchDatasource(ref ?? '', datasources);
+  return resolveDatasource(ref, templateVars, datasources).uid;
 }

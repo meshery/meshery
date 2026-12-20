@@ -65,8 +65,13 @@ The dashboard library remains available for browsing while pin edits are disable
 - A shared **time range** picker (last 5 minutes up to last 7 days) applies to
   every panel; use **Refresh** to reload on demand or set an auto-refresh
   interval.
-- Before sending a panel query, Meshery resolves the datasource and expands
-  Grafana time macros such as `$__rate_interval`.
+- Before sending a panel query, Meshery waits for the connection's datasource
+  catalog and expands Grafana time macros such as `$__rate_interval`. Datasource
+  variables, including those constrained through `$dsType`, resolve within the
+  datasource type the query requires. When that type cannot be determined or no
+  datasource of it exists, the panel reports the error instead of querying a
+  datasource of another type. If the catalog fails to load, Charts shows the
+  error and a **Retry** control instead of treating the catalog as empty.
 - For **template variables** such as `$job`, Meshery uses the saved selection.
   If the first selection is **All** and the variable has a **Custom all value**,
   Meshery uses that value. Otherwise it ignores **All**, passes a single
@@ -85,9 +90,10 @@ The dashboard library remains available for browsing while pin edits are disable
   `$region` inside the custom value expands to `{us,eu}`. Use `${region:regex}`
   to match either region as `(us|eu)`.
 - If a query fails or its result is missing, the panel shows any available
-  data points alongside “Some panel queries failed.” If the panel has no data
-  points, it shows the full query error when available, or “Failed to load
-  panel data” otherwise.
+  data points alongside “Some panel queries failed.” followed by the error
+  detail, including every distinct target datasource-resolution error. If the
+  panel has no data points, it shows the full query error when available, or
+  “Failed to load panel data” otherwise.
 
 Each response from Grafana is limited to 16 MiB, including datasource query
 responses. Larger responses return an explicit error instead of partial JSON. If
