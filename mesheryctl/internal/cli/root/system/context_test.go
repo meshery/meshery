@@ -846,3 +846,32 @@ func TestContextDeleteCmd_ConfigWriteBehavior(t *testing.T) {
 		})
 	}
 }
+
+func TestContextSwitchCmdArgs(t *testing.T) {
+	expectedError := utils.ErrInvalidArgument(fmt.Errorf("only one argument must be provided\nUsage: mesheryctl system context switch [context-name]\nRun 'mesheryctl system context switch --help' to see detailed help message"))
+
+	tests := []struct {
+		name        string
+		args        []string
+		expectError bool
+	}{
+		{name: "given no context name when system context switch then throw error with usage", args: []string{}, expectError: true},
+		{name: "given multiple context names when system context switch then throw error with usage", args: []string{"local1", "local2"}, expectError: true},
+		{name: "given an empty context name when system context switch then throw error with usage", args: []string{""}, expectError: true},
+		{name: "given a whitespace context name when system context switch then throw error with usage", args: []string{"   "}, expectError: true},
+		{name: "given one context name when system context switch then no error", args: []string{"local1"}, expectError: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := switchContextCmd.Args(switchContextCmd, tt.args)
+			if tt.expectError {
+				assert.Error(t, err)
+				assert.Equal(t, expectedError.Error(), err.Error())
+				assert.Contains(t, err.Error(), contextSwitchUsageMsg)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}

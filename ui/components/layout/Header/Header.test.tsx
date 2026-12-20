@@ -8,7 +8,8 @@ const dispatchMock = vi.fn();
 const notifyMock = vi.fn();
 const fetchSystemSyncMock = vi.fn(() => ({ unwrap: () => Promise.resolve({ k8sConfig: [] }) }));
 const updateConnectionStatusMock = vi.fn(() => ({ unwrap: () => Promise.resolve({}) }));
-const useGetConnectionsQueryMock = vi.fn(() => ({ data: { connections: [] } }));
+const useGetConnectionsQueryMock = vi.fn((..._args: unknown[]) => ({ data: { connections: [] } }));
+const useHasPermissionMock = vi.fn(() => true);
 const useGetProviderCapabilitiesQueryMock = vi.fn(() => ({
   data: { providerUrl: 'https://x', extensions: {} },
   isError: false,
@@ -62,12 +63,12 @@ vi.mock('../../../rtk-query/system', () => ({
 
 vi.mock('../../../rtk-query/connection', () => ({
   useUpdateConnectionStatusMutation: () => [updateConnectionStatusMock],
-  useGetConnectionsQuery: () => useGetConnectionsQueryMock(),
+  useGetConnectionsQuery: (...args: unknown[]) => useGetConnectionsQueryMock(...args),
 }));
 
 vi.mock('@/rtk-query/connection', () => ({
   useUpdateConnectionStatusMutation: () => [updateConnectionStatusMock],
-  useGetConnectionsQuery: () => useGetConnectionsQueryMock(),
+  useGetConnectionsQuery: (...args: unknown[]) => useGetConnectionsQueryMock(...args),
 }));
 
 vi.mock('../../../utils/Enum', () => ({
@@ -196,7 +197,7 @@ vi.mock('@sistent/sistent', () => ({
     shadows: [],
   }),
   useMediaQuery: () => useMediaQueryMock(),
-  useHasPermission: () => true,
+  useHasPermission: () => useHasPermissionMock(),
   SearchIcon: () => <svg data-testid="search-icon" />,
   SettingsIcon: () => <svg data-testid="settings-icon" />,
   FilterAllIcon: () => <svg data-testid="filter-all-icon" />,
@@ -410,6 +411,8 @@ describe('Header (default export)', () => {
   beforeEach(() => {
     dispatchMock.mockReset();
     notifyMock.mockReset();
+    useGetConnectionsQueryMock.mockClear();
+    useHasPermissionMock.mockReturnValue(true);
     useGetProviderCapabilitiesQueryMock.mockReturnValue({
       data: { providerUrl: 'https://x', extensions: {} },
       isError: false,
@@ -526,5 +529,39 @@ describe('Header (default export)', () => {
     fireEvent.click(screen.getByTestId('settings-icon').closest('button')!);
     expect(screen.queryByTestId('k8s-popover')).not.toBeInTheDocument();
     expect(screen.getByTestId('connection-modal')).toBeInTheDocument();
+  });
+
+  it('skips the kubernetes connections query when k8s cluster permission is denied', () => {
+    useHasPermissionMock.mockReturnValue(false);
+    render(
+      <Header
+        onDrawerToggle={vi.fn()}
+        contexts={{ totalCount: 0, contexts: [] }}
+        activeContexts={[]}
+        setActiveContexts={vi.fn()}
+        searchContexts={vi.fn()}
+      />,
+    );
+    expect(useGetConnectionsQueryMock).toHaveBeenCalledWith(
+      { kind: 'kubernetes', pageSize: 'all' },
+      { skip: true },
+    );
+  });
+
+  it('enables the kubernetes connections query when k8s cluster permission is granted', () => {
+    useHasPermissionMock.mockReturnValue(true);
+    render(
+      <Header
+        onDrawerToggle={vi.fn()}
+        contexts={{ totalCount: 0, contexts: [] }}
+        activeContexts={[]}
+        setActiveContexts={vi.fn()}
+        searchContexts={vi.fn()}
+      />,
+    );
+    expect(useGetConnectionsQueryMock).toHaveBeenCalledWith(
+      { kind: 'kubernetes', pageSize: 'all' },
+      { skip: false },
+    );
   });
 });

@@ -70,13 +70,15 @@ In `meshery/meshery`, the repository Actions policy **Allow pull_request_target 
 | `label-commenter.yml` | Comments when a label is added to a pull request |
 | `auto-merge-meeting-minutes.yml` | Merges pull requests that change only `docs/meetings/` |
 
-None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`. A manual `workflow_dispatch` run, which only people with write access can start, checks out and runs the validator from whichever branch it is dispatched on, so dispatch it from `master`.
+None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`. It has no `workflow_dispatch` trigger, so only the workflow definition from `master` can run the token-using steps.
 
 The policy is a repository setting, not a file, so a pull request cannot change it, and only a repository administrator can edit it. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. To add a workflow that uses `pull_request_target`, or another event to one listed above:
 
 1. Ask a repository administrator in the pull request that adds the workflow to add its path (or the event) to the policy. Use `pull_request` instead wherever the workflow needs neither a write token nor any secret on fork pull requests: a `pull_request` run from a fork gets a read-only token and no secrets, read-only ones included.
 2. The administrator updates the policy before the workflow merges, or right after it.
 3. After merge, the author opens or updates a test pull request and confirms the workflow's run starts and completes instead of ending in `startup_failure`.
+
+If a meeting-minutes auto-merge run fails transiently, a maintainer can retry it by reopening the PR or pushing an empty commit or a meeting-minutes change to re-trigger `pull_request_target` for `synchronize` or `reopened`.
 
 A `pull_request_target` workflow runs with the base repository's token and secrets, so it must never check out, build or run code from the pull request. Read [Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) before adding one.
 
@@ -96,6 +98,21 @@ Collectively, Meshery repositories will generally have CI workflow for commits a
 - Docker build, tag and push
 - Helm charts lint (helm)
 - Helm charts release, tag and push(stefanprodan/helm-gh-pages@master)
+
+### Supply-chain guard
+
+`.github/workflows/supply-chain-guard.yml` runs on every pull request into `master` and fails when the change carries the file patterns of repo-hijacking malware such as PolinRider / EtherHiding ([meshery/meshery#24312](https://github.com/meshery/meshery/issues/24312)). That malware infects a contributor's machine and then pushes a loader into every repository it can reach with the contributor's own credentials. The guard fails a pull request that:
+
+- adds or changes a `.vscode` entry or any file under a `.vscode/` directory, including a `.vscode` symlink (editor tasks can run code when a folder is opened, and `.vscode/` is gitignored here);
+- adds a root `init` file, any `conftest.py`, `utils/session.py`, or `temp_auto_push.bat`;
+- adds a `.ttf`, `.otf`, `.woff`, `.woff2` or `.eot` file that does not start with that font's signature, an `.lkf` file, or any file in a `fonts/` or `webfonts/` directory that is neither a font, a stylesheet, an SVG, nor a license or readme with no extension or a `.txt` or `.md` one;
+- adds a line with 60 or more leading tabs or spaces followed by any non-blank content, outside YAML, JSON, SVG, XML, HTML, Markdown, CSV, golden and binary asset files (the diff is read as text, so `.gitattributes` cannot hide lines);
+- adds or changes an npm lifecycle hook (`preinstall`, `install`, `postinstall`, `prepublish`, `preprepare`, `prepare`, `postprepare`, `prepublishOnly`, `prepack`, `postpack`, `dependencies`) in any `package.json`;
+- adds, changes or deletes one of the guard's own files: `.github/scripts/supply_chain_guard.py`, `.github/scripts/supply_chain_guard_test.py` or `.github/workflows/supply-chain-guard.yml`.
+
+Path checks ignore case, because on case-insensitive filesystems (the default on macOS and Windows) `.VSCODE/tasks.json` or `Conftest.py` land in the same place as their lowercase forms.
+
+The guard script, `.github/scripts/supply_chain_guard.py`, and its tests run from the base branch, so a pull request cannot weaken the script that checks it. The one exception is a run whose base branch has no guard yet, such as the pull request that first adds it: that run uses the pull request's copy of the script and tests. Apart from that, the guard reads git objects only and never runs or installs anything from the pull request. A pull request can still change `.github/workflows/supply-chain-guard.yml` itself, so reviewers must treat changes to that workflow as security-sensitive. On `merge_group` events the guard scans the combined tree the merge queue built against the queue's base, so pull requests that each pass alone cannot combine into a tree that would fail. A pull request that changes an install hook or the guard itself on purpose fails the check; a maintainer reviews the change and merges it over the failure. The only run that does not flag changes to the guard's own files is the bootstrap run, where the base branch has no guard yet. Do not check out or open a pull request that fails this check in an editor: review it in the GitHub web view.
 
 ### No-mistakes merge gate
 

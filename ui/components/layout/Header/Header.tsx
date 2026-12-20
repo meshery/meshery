@@ -166,10 +166,13 @@ function K8sContextMenu({
   // Same filter shape as KubernetesSubscription / the connections table:
   // plain kind=kubernetes (not JSON-encoded) and pageSize=all so status dots
   // resolve for every cluster in the switcher.
-  const { data: connectionData } = useGetConnectionsQuery({
-    kind: CoreConnectionKinds.kubernetes,
-    pageSize: 'all',
-  });
+  const { data: connectionData } = useGetConnectionsQuery(
+    {
+      kind: CoreConnectionKinds.kubernetes,
+      pageSize: 'all',
+    },
+    { skip: !hasK8sPermission },
+  );
 
   const connections = connectionData?.connections || [];
 
