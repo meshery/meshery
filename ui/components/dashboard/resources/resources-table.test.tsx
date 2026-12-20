@@ -42,7 +42,7 @@ vi.mock('../../../utils/multi-ctx', () => ({
 }));
 
 vi.mock('../../../utils/responsive-column', () => ({
-  updateVisibleColumns: vi.fn(),
+  updateVisibleColumns: vi.fn(() => ({})),
 }));
 
 vi.mock('../../../utils/dimension', () => ({
@@ -72,6 +72,20 @@ vi.mock('@sistent/sistent', () => ({
       >
         page 3
       </button>
+      {['ascending', 'descending', 'none'].map((direction) => (
+        <button
+          key={direction}
+          data-testid={`sort-${direction}`}
+          onClick={() =>
+            options.onTableChange('sort', {
+              activeColumn: 0,
+              announceText: `Name : ${direction}`,
+            })
+          }
+        >
+          sort {direction}
+        </button>
+      ))}
     </div>
   ),
   SearchBar: ({ onSearch }: any) => (
@@ -304,5 +318,45 @@ describe('resources-table fetch errors', () => {
 
     await waitFor(() => expect(notify).toHaveBeenCalled());
     expect(notify.mock.calls[0][0].message).toBe('**boom**');
+  });
+});
+
+describe('resources-table sorting', () => {
+  const lastFetchArgs = () => fetchResources.mock.calls.at(-1)?.[0];
+
+  beforeEach(() => {
+    routerState.isReady = true;
+    routerState.query = {};
+    clusterIds.current = ['cluster-1'];
+    fetchResources.mockClear();
+  });
+
+  afterEach(() => {
+    clusterIds.current = [];
+  });
+
+  it('clears the sort order on the third-click reset (asc -> desc -> none)', async () => {
+    const user = userEvent.setup();
+    render(
+      <ResourcesTable
+        updateProgress={vi.fn()}
+        k8sConfig={{}}
+        useResourceConfig={() => ({ name: 'Pod', columns: [{ name: 'name' }], options: {} })}
+        submenu={false}
+        workloadType="pods"
+        selectedK8sContexts={[]}
+      />,
+    );
+
+    await user.click(screen.getByTestId('sort-ascending'));
+    await waitFor(() => expect(lastFetchArgs()).toMatchObject({ order: 'name asc' }));
+
+    await user.click(screen.getByTestId('sort-descending'));
+    await waitFor(() => expect(lastFetchArgs()).toMatchObject({ order: 'name desc' }));
+
+    // sortThirdClickReset reports 'none'; the fetch order must clear,
+    // not stay on 'name desc'.
+    await user.click(screen.getByTestId('sort-none'));
+    await waitFor(() => expect(lastFetchArgs()).toMatchObject({ order: '' }));
   });
 });
