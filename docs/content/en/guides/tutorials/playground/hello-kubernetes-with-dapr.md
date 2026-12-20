@@ -70,9 +70,9 @@ If both are there, skip to Step 3. The Playground cluster may already provide on
 Meshery knows the [Dapr model]({{< ref "extensions/models/dapr/index.md" >}}) from Artifact Hub, but the control plane itself runs in the cluster. If your Playground does not already have it (and if you cannot install cluster-wide resources there, use a cluster where Dapr is already available):
 
 1. Download the Dapr Helm chart (the command is in the CLI section below). The chart is also what a cluster administrator would install.
-2. In Meshery, go to **Configuration** > **Designs** and click **Import Design**. Name it `dapr-control-plane`, choose **File Upload**, and upload the chart archive.
+2. In Meshery, go to **Configuration** > **Designs** and click **Import Design**. Name it `dapr-control-plane`, choose **File Upload**, and upload the chart archive. Meshery renders the chart with the `default` release namespace, so the imported control plane components use the `default` namespace; change their namespace to `dapr-system` before deploying if you want to match the CLI install.
 3. Deploy the imported design to the Playground cluster, following the same steps as [Step 5](#step-5-deploy-the-design).
-4. Return to Operator mode and confirm the `dapr-system` Pods are running.
+4. Return to Operator mode and confirm the `dapr-operator`, `dapr-sentry`, and `dapr-sidecar-injector` Pods are running in the namespace you deployed them to (`default` unless you changed it above).
 
 <details>
 <summary>CLI: install the Dapr control plane</summary>
@@ -129,7 +129,7 @@ The chart creates the `redis-master` Service on port 6379 and the `redis` Secret
 1. Open the [Hello Kubernetes Tutorial design](https://meshery.io/catalog/troubleshooting/hello-kubernetes-tutorial-107f4fc2-0655-4d00-be3d-164947159647.html) in the Catalog.
 2. Download it with the **Download** link ([direct design.yml](https://meshery.io/catalog/107f4fc2-0655-4d00-be3d-164947159647/0.0.1/design.yml)).
 3. In the Playground, go to **Configuration** > **Designs** and click **Import Design**.
-4. Enter a unique name such as `hello-kubernetes-<your-handle>`.
+4. Enter a unique name such as `hello-kubernetes-demo` (replace `demo` with your own handle).
 5. Choose **File Upload**, select the `design.yml` file you downloaded, and click **Import**.
 
 Importing only stores the design. Nothing is deployed yet. Alternatively, the Catalog page's **Open in Playground** button opens the design in Kanvas, where you can save a copy to your account.
@@ -142,7 +142,7 @@ First point `mesheryctl` at the Playground, then import:
 ```bash
 mesheryctl system context create playground --url https://playground.meshery.io --set
 mesheryctl system login
-mesheryctl design import -f design.yml -n hello-kubernetes-<your-handle>
+mesheryctl design import -f design.yml -n hello-kubernetes-demo
 mesheryctl design list
 ```
 
@@ -206,7 +206,7 @@ This is the shape stored in the design. The upstream quickstart's `deploy/redis.
 6. Read the deployment summary. It lists each component's result on each cluster. Meshery also posts the result to the Notification Center.
 
 {{% alert color="info" title="Playground clusters reset daily" %}}
-Deployments in the Playground clusters are wiped on a daily reset, but your design stays in your account. If the cluster is reset mid-lab, deploy the design again.
+Deployments in the Playground clusters are wiped on a daily reset, but your design stays in your account. If the cluster is reset mid-lab, check whether the Dapr control plane and Redis from Step 2 were removed and restore them first, then deploy the design again.
 {{% /alert %}}
 
 ## Step 6: Observe orders and API calls
@@ -263,7 +263,7 @@ If your Playground role allows exec, you can run the same curls from a terminal 
 
 1. In **Configuration** > **Designs**, open your design's actions and click **Undeploy**. Step through the wizard, select the same cluster, review the dry run, and confirm.
 2. Check the summary for failed or withheld components before you assume the cluster is clean.
-3. If you installed Redis or Dapr only for this tutorial and nobody else on the Playground uses them, uninstall them. On a shared cluster, leave shared components in place.
+3. If you installed Redis or Dapr only for this tutorial and nobody else on the Playground uses them, remove them too. For the UI path, undeploy the `redis-state-store` and `dapr-control-plane` designs the same way you undeployed the app design. For the CLI path, run the uninstall commands below. On a shared cluster, leave shared components in place.
 
 <details>
 <summary>CLI: uninstall</summary>
