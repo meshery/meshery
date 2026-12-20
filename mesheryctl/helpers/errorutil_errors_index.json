@@ -4348,6 +4348,79 @@
       "suggestedRemediation": [
         "Fix the checks marked `!!` in the output above, then run `mesheryctl system check --preflight` again. Verify the platform of your current context with `mesheryctl system context view`."
       ]
+    },
+    {
+      "code": "mesheryctl-1280",
+      "moniker": "ErrOperatorPodsMissingCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1280",
+      "severity": "alert",
+      "shortDescription": "Meshery Operator is not running",
+      "longDescription": "Meshery Operator is not running. No matching pods were found in the meshery namespace.",
+      "probableCause": [
+        "The Operator may be missing or its Deployment may not have created pods yet."
+      ],
+      "suggestedRemediation": [
+        "Check the Meshery Operator Deployment and pod events in the meshery namespace."
+      ]
+    },
+    {
+      "code": "mesheryctl-1281",
+      "moniker": "ErrOperatorPodsUnreadyCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1281",
+      "severity": "alert",
+      "shortDescription": "Meshery Operator has no ready pods",
+      "longDescription": "Meshery Operator has no ready pods. Matching pods exist, but none are ready and non-terminating.",
+      "probableCause": [
+        "The Operator pods may be starting, restarting, or terminating."
+      ],
+      "suggestedRemediation": [
+        "Check the Operator pod events and logs, then rerun mesheryctl system check --operator."
+      ]
+    },
+    {
+      "code": "mesheryctl-1282",
+      "moniker": "ErrDesignInvalidSelectionCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1282",
+      "severity": "alert",
+      "shortDescription": "Invalid design selection",
+      "probableCause": [
+        "The selection prompt returned a design that was not offered"
+      ],
+      "suggestedRemediation": [
+        "Please run the command again and select one of the listed designs"
+      ]
+    },
+    {
+      "code": "mesheryctl-1283",
+      "moniker": "ErrVerifyTokenFileACLCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1283",
+      "severity": "alert",
+      "shortDescription": "Failed to verify token file ACL restrictions",
+      "probableCause": [
+        "The token file access control list may have been modified by another process",
+        "The token file may inherit insecure permissions from its parent directory"
+      ],
+      "suggestedRemediation": [
+        "Retry the operation",
+        "Ensure the directory containing the token file is secure",
+        "Run `mesheryctl system login` to re-authenticate"
+      ]
     }
   ],
   "schemaVersion": 2

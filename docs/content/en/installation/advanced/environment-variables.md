@@ -22,7 +22,7 @@ It leaves out test-only variables, such as `RUN_INTEGRATION_TESTS` and `PATH_TO_
 | `PORT` | `8080` | HTTP listen port for Meshery Server. Local development targets commonly override this to `9081`. | `PORT=9081 make server` |
 | `LOG_LEVEL` | `4` | Numeric log level loaded from `server-config.env`. | `LOG_LEVEL=5 make server` |
 | `DEBUG` | `false` | Enables debug behavior and forces debug-level logging even when `LOG_LEVEL` is lower. | `DEBUG=true make server-local` |
-| `ADAPTER_URLS` | unset | Space- or comma-separated list of Meshery Adapter endpoints to pre-register at startup. | `ADAPTER_URLS='localhost:10000 localhost:10001' make server-local` |
+| `ADAPTER_URLS` | unset | Space- or comma-separated list of Meshery Adapter endpoints to pre-register at startup. Use `host:port` for running adapters. Meshery treats bare decimal ports such as `010000` and `10000` as the same entry. When Meshery successfully deploys a named Docker adapter on that port using its container alias, the alias and port replace the bare entry. | `ADAPTER_URLS='localhost:10000 localhost:10001' make server-local` |
 | `USER_DATA_FOLDER` | `$HOME/.meshery/config` | Directory used for Meshery Server state, including the SQLite database. | `USER_DATA_FOLDER=$HOME/.meshery-dev/config make server` |
 | `KUBECONFIG_FOLDER` | `$HOME/.kube` | Directory from which Meshery reads Kubernetes configuration files. | `KUBECONFIG_FOLDER=/home/appuser/.kube docker compose up meshery` |
 | `KEYS_PATH` | unset (the Meshery Server image sets `/app/server/permissions/keys.csv`) | Path to a CSV file of permission keys that Meshery seeds into its keys store at startup and after a database reset. | `KEYS_PATH=/home/appuser/.meshery/keys.csv make server` |
@@ -67,7 +67,6 @@ built-in `Local` provider (legacy alias `None`) needs no base URL.
 | `POLICY_EVAL_TIMEOUT` | `3m` | Maximum duration for a single relationship-policy evaluation. Uses Go duration syntax, such as `90s` or `5m`. A value that is not a valid Go duration (such as `300`, which has no unit), or one that is not positive, is ignored with a warning and the default is used. | `POLICY_EVAL_TIMEOUT=5m make server` |
 | `MESHERY_CSP` | unset (enforced) | Controls the `Content-Security-Policy` header Meshery Server sends with the UI. `report-only` sends `Content-Security-Policy-Report-Only` instead, so violations are reported in the browser console without blocking anything. `off` (also `false`, `0`, `disabled`) sends no header, for example when a reverse proxy sets its own. Any other value is logged once as unrecognized and the policy stays enforced. | `MESHERY_CSP=report-only make server` |
 | `MESHERY_CSP_POLICY` | unset (built-in policy) | Replaces the built-in `Content-Security-Policy` value verbatim. It must be a single line. The built-in policy allows same-origin scripts (plus `unsafe-eval` for provider extensions, Google Tag Manager and Analytics hosts, and path-scoped jsDelivr sources for the Getting Started embed), and adds the origin of the selected remote provider, or of every registered provider before one is chosen. Ignored when `MESHERY_CSP` is `off`; with `report-only` it is sent in the report-only header. | `MESHERY_CSP_POLICY="default-src 'self'; script-src 'self' 'unsafe-eval'"` |
-| `USE_GO_POLICY_ENGINE` | `false` | Uses the Go relationship-policy engine instead of the default Rego/OPA path. The local `make server` target sets this to `true`. | `USE_GO_POLICY_ENGINE=true make server` |
 
 ## Build and runtime metadata
 
@@ -98,7 +97,6 @@ Meshery Server reads these values from the hosting environment when they are pre
 ```bash
 PORT=9081 \
 DEBUG=true \
-USE_GO_POLICY_ENGINE=true \
 PROVIDER_BASE_URLS=http://localhost:9876 \
 ADAPTER_URLS='localhost:10000 localhost:10001' \
 make server-local
