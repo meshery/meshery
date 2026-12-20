@@ -367,3 +367,35 @@ func TestListAsyncPaginationErrorNamesTheRequestedPage(t *testing.T) {
 		})
 	}
 }
+
+func TestHandlePaginationAsyncErrorNamesTheLaterPage(t *testing.T) {
+	utils.SetupContextEnv(t)
+	utils.StartMockery(t)
+	testContext := utils.NewTestHelper(t)
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = "Not Set" }()
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	// Page 1 (API page 0) loads, the handler asks for the next page, and page 2
+	// (API page 1) fails, so the error must name the page reached by the loop.
+	httpmock.RegisterResponder("GET", testContext.BaseURL+"/test?page=0&pagesize=2",
+		httpmock.NewStringResponder(200, `[]`))
+	httpmock.RegisterResponder("GET", testContext.BaseURL+"/test?page=1&pagesize=2",
+		httpmock.NewStringResponder(500, `{"error":"boom"}`))
+
+	var handled []int
+	err := HandlePaginationAsync(DisplayDataAsync{
+		PageSize: 2,
+		Page:     1,
+		UrlPath:  "test",
+		DataType: "items",
+		IsPage:   true,
+	}, func(_ *[]struct{}, currentPage int, _ int) (bool, error) {
+		handled = append(handled, currentPage)
+		return true, nil
+	})
+
+	assert.Equal(t, []int{0}, handled, "only the first page should reach the handler")
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to fetch data for page 2:")
+}
