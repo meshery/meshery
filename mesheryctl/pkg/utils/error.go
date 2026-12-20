@@ -505,11 +505,21 @@ func ErrAmbiguousID(prefix string, matches []string) error {
 }
 
 // ErrAmbiguousName reports a name prefix shared by more than one resource.
-// It mirrors ErrAmbiguousID for callers resolving names.
-func ErrAmbiguousName(prefix string, matches []string) error {
+// It mirrors ErrAmbiguousID for callers resolving names. names and ids must
+// describe the same resources in the same order.
+func ErrAmbiguousName(prefix string, names, ids []string) error {
+	limit := min(10, len(ids))
+	matches := make([]string, 0, limit)
+	for i := 0; i < limit; i++ {
+		name := ""
+		if i < len(names) {
+			name = names[i]
+		}
+		matches = append(matches, fmt.Sprintf("%s (%s)", strconv.Quote(name), strconv.Quote(ids[i])))
+	}
 	return errors.New(ErrAmbiguousNameCode, errors.Alert,
 		[]string{"Ambiguous name prefix"},
-		[]string{"More than one item matches the provided name prefix", fmt.Sprintf("%q matches %d items, including: %s", prefix, len(matches), strings.Join(matches[:min(10, len(matches))], ", "))},
+		[]string{"More than one item matches the provided name prefix", fmt.Sprintf("%q matches %d items, including: %s", prefix, len(ids), strings.Join(matches, ", "))},
 		[]string{"The provided name prefix is shared by more than one item."},
 		[]string{"Provide more characters of the name, or the full ID."})
 }
@@ -518,9 +528,14 @@ func ErrAmbiguousName(prefix string, matches []string) error {
 // user provided. No longer name can identify one of them, so the full ID is
 // the only way to choose.
 func ErrDuplicateName(name string, ids []string) error {
+	limit := min(10, len(ids))
+	quoted := make([]string, 0, limit)
+	for _, id := range ids[:limit] {
+		quoted = append(quoted, strconv.Quote(id))
+	}
 	return errors.New(ErrDuplicateNameCode, errors.Alert,
 		[]string{"Duplicate name"},
-		[]string{"More than one item shares the provided name", fmt.Sprintf("%q is the name of %d items, including: %s", name, len(ids), strings.Join(ids[:min(10, len(ids))], ", "))},
+		[]string{"More than one item shares the provided name", fmt.Sprintf("%q is the name of %d items, including: %s", name, len(ids), strings.Join(quoted, ", "))},
 		[]string{"Several items share this name, so the name alone cannot identify one."},
 		[]string{"Provide the full ID of the item to use, instead of its name."})
 }

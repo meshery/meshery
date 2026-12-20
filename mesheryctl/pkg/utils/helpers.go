@@ -1094,24 +1094,35 @@ func ValidName(mesheryServerUrl, args string, configuration string) (string, str
 	// A map iteration has no stable order, so collecting every prefix match
 	// and only deciding once the set is known is what keeps a shared prefix
 	// from selecting a different resource on each run.
-	matches := make([]string, 0, len(nameIdMap))
-	matchedIDs := make([]string, 0, len(nameIdMap))
+	type matchedName struct{ name, id string }
+	var found []matchedName
 	for name, ids := range nameIdMap {
 		if strings.HasPrefix(name, args) {
-			matches = append(matches, name)
-			matchedIDs = append(matchedIDs, ids...)
+			for _, id := range ids {
+				found = append(found, matchedName{name: name, id: id})
+			}
 		}
 	}
-	sort.Strings(matches)
-	sort.Strings(matchedIDs)
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].name != found[j].name {
+			return found[i].name < found[j].name
+		}
+		return found[i].id < found[j].id
+	})
 
-	switch len(matchedIDs) {
+	switch len(found) {
 	case 0:
 		return "", "", false, nil
 	case 1:
-		return matches[0], matchedIDs[0], true, nil
+		return found[0].name, found[0].id, true, nil
 	default:
-		return "", "", false, ErrAmbiguousName(args, matchedIDs)
+		names := make([]string, len(found))
+		ids := make([]string, len(found))
+		for i, match := range found {
+			names[i] = match.name
+			ids[i] = match.id
+		}
+		return "", "", false, ErrAmbiguousName(args, names, ids)
 	}
 }
 

@@ -59,15 +59,22 @@ func TestValidNamePrefersExactMatch(t *testing.T) {
 // different resource each time.
 func TestValidNameAmbiguousPrefix(t *testing.T) {
 	srv := newValidNameTestServer(t, threeFilters)
+	expected := ErrAmbiguousName("dup-", []string{"dup-a", "dup-b"}, []string{"id-a", "id-b"})
 
 	for i := 0; i < 50; i++ {
-		_, id, ok, err := ValidName(srv.URL, "dup-", "filter")
+		name, id, ok, err := ValidName(srv.URL, "dup-", "filter")
 		if err == nil {
 			t.Fatalf("call %d: ambiguous prefix resolved to id %q (ok=%v) without an error", i, id, ok)
 		}
-		if !strings.Contains(err.Error(), "matches 2") {
-			t.Fatalf("call %d: expected the ambiguity error, got %v", i, err)
+		if name != "" || id != "" || ok {
+			t.Fatalf("call %d: ambiguity returned name=%q id=%q ok=%v, want empty values and false", i, name, id, ok)
 		}
+		for _, want := range []string{"dup-a", "dup-b"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("call %d: expected the ambiguity error to name %q, got %v", i, want, err)
+			}
+		}
+		AssertMeshkitErrorsEqual(t, err, expected)
 	}
 }
 
@@ -77,15 +84,22 @@ func TestValidNameAmbiguousPrefix(t *testing.T) {
 // collapse them into one.
 func TestValidNameAmbiguousDuplicateExactName(t *testing.T) {
 	srv := newValidNameTestServer(t, `{"filters":[{"name":"dup","id":"id-dup-1"},{"name":"dup","id":"id-dup-2"}],"totalCount":2}`)
+	expected := ErrDuplicateName("dup", []string{"id-dup-1", "id-dup-2"})
 
 	for i := 0; i < 50; i++ {
-		_, id, ok, err := ValidName(srv.URL, "dup", "filter")
+		name, id, ok, err := ValidName(srv.URL, "dup", "filter")
 		if err == nil {
 			t.Fatalf("call %d: duplicate exact name resolved to id %q (ok=%v) without an error", i, id, ok)
 		}
-		if !strings.Contains(err.Error(), "is the name of 2 items") {
-			t.Fatalf("call %d: expected the duplicate-name error, got %v", i, err)
+		if name != "" || id != "" || ok {
+			t.Fatalf("call %d: duplicate name returned name=%q id=%q ok=%v, want empty values and false", i, name, id, ok)
 		}
+		for _, want := range []string{"is the name of 2 items", "id-dup-1", "id-dup-2"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("call %d: expected the duplicate-name error to contain %q, got %v", i, want, err)
+			}
+		}
+		AssertMeshkitErrorsEqual(t, err, expected)
 	}
 }
 
@@ -94,6 +108,7 @@ func TestValidNameAmbiguousDuplicateExactName(t *testing.T) {
 // the message must say three even though each name is distinct.
 func TestValidNameCountsDuplicateMatches(t *testing.T) {
 	srv := newValidNameTestServer(t, threeFilters)
+	expected := ErrAmbiguousName("du", []string{"dup", "dup-a", "dup-b"}, []string{"id-dup", "id-a", "id-b"})
 
 	for i := 0; i < 50; i++ {
 		_, _, _, err := ValidName(srv.URL, "du", "filter")
@@ -103,6 +118,7 @@ func TestValidNameCountsDuplicateMatches(t *testing.T) {
 		if !strings.Contains(err.Error(), "matches 3") {
 			t.Fatalf("call %d: expected all three matches in the error, got %v", i, err)
 		}
+		AssertMeshkitErrorsEqual(t, err, expected)
 	}
 }
 
@@ -138,10 +154,11 @@ func TestValidNameReadsPastFullPageAtTotalCount(t *testing.T) {
 		_, _ = w.Write([]byte(`{"filters":[{"name":"dup-b","id":"id-b"}],"totalCount":10000}`))
 	})
 
+	expected := ErrAmbiguousName("dup", []string{"dup-a", "dup-b"}, []string{"id-a", "id-b"})
 	if _, id, _, err := ValidName(srv.URL, "dup", "filter"); err == nil {
 		t.Fatalf("full first page at totalCount resolved to id %q and hid dup-b", id)
-	} else if !strings.Contains(err.Error(), "matches 2") {
-		t.Fatalf("expected the ambiguity error, got %v", err)
+	} else {
+		AssertMeshkitErrorsEqual(t, err, expected)
 	}
 }
 
