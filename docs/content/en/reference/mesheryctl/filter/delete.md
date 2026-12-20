@@ -28,7 +28,7 @@ mesheryctl filter delete [filter-name | ID] [flags]
 ## Examples
 
 Delete the specified WASM filter file using name or ID
-A unique prefix of the name or ID can also be provided. An exact name wins over longer names that share the prefix.
+A unique prefix of the name or ID can also be provided. ID prefixes are resolved first; if none matches, names are resolved, where an exact name wins over longer names that share the prefix.
 If the name or prefix matches more than one filter, the command reports the ambiguity and deletes nothing.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
