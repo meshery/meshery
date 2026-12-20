@@ -24,6 +24,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/viewoutput"
@@ -97,14 +98,9 @@ mesheryctl filter view "filter name"
 		}
 
 		urlString := ""
-		if len(filter) == 0 {
-			urlString = "api/filter?pagesize=10000"
-		} else if isID {
+		if isID {
 			// if filter is a valid uuid, then directly fetch the filter
 			urlString = "api/filter/" + filter
-		} else {
-			// else search filter by name
-			urlString = "api/filter?pagesize=10000&search=" + url.QueryEscape(filter)
 		}
 
 		var selectedFilter *models.MesheryFilter
@@ -117,12 +113,11 @@ mesheryctl filter view "filter name"
 			}
 			selectedFilter = filter
 		} else {
-			var page *models.MesheryFilterPage
+			searchTerm := filter
 			if filterViewFlagsProvided.ViewAllFlag {
-				page, err = api.Fetch[models.MesheryFilterPage](urlString)
-			} else {
-				page, err = fetchFilterSearch(filter, api.Fetch[models.MesheryFilterPage])
+				searchTerm = ""
 			}
+			page, err := fetchFilterPages(searchTerm, api.Fetch[models.MesheryFilterPage])
 			if err != nil {
 				return err
 			}
@@ -183,54 +178,106 @@ mesheryctl filter view "filter name"
 	},
 }
 
-// fetchFilterSearch collects every page so that selection can consider exact
-// matches and duplicates even when the provider caps the requested page size.
-// Repeated non-zero filter IDs from overlapping pages are dropped; if a page
-// adds no new filter without reaching TotalCount, the search fails instead of
-// looping. Distinct filters that share a name are retained.
-func fetchFilterSearch(name string, fetch func(string) (*models.MesheryFilterPage, error)) (*models.MesheryFilterPage, error) {
+// fetchFilterPages collects every page of filters, optionally narrowed by
+// searchTerm. It preserves first-seen order and removes repeated filter IDs
+// from overlapping pages. Completion is judged against the highest total
+// reported by any page so a falling total cannot make a partial result look
+// complete.
+//
+// An empty search term is used by --all. In that mode every row must have a
+// valid ID so it can be deduplicated safely; malformed rows fail the export.
+func fetchFilterPages(searchTerm string, fetch func(string) (*models.MesheryFilterPage, error)) (*models.MesheryFilterPage, error) {
 	const requestedPageSize = 10000
+	strictFilterIDs := searchTerm == ""
 	result := &models.MesheryFilterPage{}
 	seenIDs := make(map[string]struct{})
 	var pageSize uint64
-	for pageNum := uint64(0); ; pageNum++ {
-		query := fmt.Sprintf("api/filter?pagesize=%d&search=%s&page=%d", requestedPageSize, url.QueryEscape(name), pageNum)
+
+	for pageNum := 0; ; pageNum++ {
+		query := fmt.Sprintf("api/filter?pagesize=%d", requestedPageSize)
+		if searchTerm != "" {
+			query += "&search=" + url.QueryEscape(searchTerm)
+		}
+		query += fmt.Sprintf("&page=%d", pageNum)
+
 		page, err := fetch(query)
 		if err != nil {
 			return nil, err
 		}
 		if page == nil {
-			return nil, fmt.Errorf("empty filter search response")
+			err := fmt.Errorf("empty filter response")
+			if strictFilterIDs {
+				return nil, display.ErrPagination(err, pageNum)
+			}
+			return nil, err
 		}
+
 		if pageNum == 0 {
 			pageSize = page.PageSize
+			result.Page = page.Page
+			result.PageSize = page.PageSize
+			result.Filters = make([]*models.MesheryFilter, 0, len(page.Filters))
 		} else if page.PageSize != pageSize {
-			return nil, fmt.Errorf("filter search page size changed")
+			err := fmt.Errorf("filter page size changed")
+			if strictFilterIDs {
+				return nil, display.ErrPagination(err, pageNum)
+			}
+			return nil, err
 		}
+
+		if page.TotalCount > result.TotalCount {
+			result.TotalCount = page.TotalCount
+		}
+
 		addedOnPage := 0
 		for _, filter := range page.Filters {
 			if filter == nil {
+				if strictFilterIDs {
+					return nil, display.ErrPagination(
+						fmt.Errorf("invalid filter response: received a filter without an ID"),
+						pageNum,
+					)
+				}
 				continue
 			}
-			if filter.ID != nil {
-				id := filter.ID.String()
-				if id != "" && id != "00000000-0000-0000-0000-000000000000" {
-					if _, exists := seenIDs[id]; exists {
-						continue
-					}
-					seenIDs[id] = struct{}{}
+
+			if filter.ID == nil || filter.ID.IsNil() {
+				if strictFilterIDs {
+					return nil, display.ErrPagination(
+						fmt.Errorf("invalid filter response: received a filter without an ID"),
+						pageNum,
+					)
 				}
+			} else {
+				id := filter.ID.String()
+				if _, exists := seenIDs[id]; exists {
+					continue
+				}
+				seenIDs[id] = struct{}{}
 			}
+
 			result.Filters = append(result.Filters, filter)
 			addedOnPage++
 		}
-		if len(result.Filters) >= page.TotalCount {
+
+		if len(result.Filters) >= result.TotalCount {
 			return result, nil
 		}
 		if pageSize == 0 || len(page.Filters) == 0 || addedOnPage == 0 {
+			if strictFilterIDs {
+				return nil, display.ErrPagination(
+					fmt.Errorf("incomplete filter export: received %d of %d filters", len(result.Filters), result.TotalCount),
+					pageNum,
+				)
+			}
 			return nil, fmt.Errorf("incomplete filter search results")
 		}
 	}
+}
+
+// fetchFilterSearch retains the search helper used by existing command tests.
+func fetchFilterSearch(name string, fetch func(string) (*models.MesheryFilterPage, error)) (*models.MesheryFilterPage, error) {
+	return fetchFilterPages(name, fetch)
 }
 
 var runFilterSelectPrompt = utils.RunSelectPrompt
