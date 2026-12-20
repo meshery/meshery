@@ -279,7 +279,6 @@ test.describe.serial('Connection Management Tests', () => {
         return;
       }
 
-      // Open the row's status dropdown and choose "disconnected".
       await row.getByRole('combobox', { name: 'Connection status' }).click();
       await page.getByRole('option', { name: 'Disconnect', exact: true }).click();
 
