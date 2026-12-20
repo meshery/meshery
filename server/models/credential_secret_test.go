@@ -175,6 +175,28 @@ func TestCredentialAuthSecret(t *testing.T) {
 }
 
 func TestMergeCredentialSecrets(t *testing.T) {
+	t.Run("does not persist legacy wrapper metadata during mixed Grafana replacement", func(t *testing.T) {
+		existing := map[string]interface{}{
+			"credentialName": "legacy-grafana",
+			"secret":         "old-token",
+		}
+		incoming := map[string]interface{}{
+			"credentialName": "legacy-grafana",
+			"name":           "legacy-grafana",
+			"secret":         "new-token",
+			"grafanaURL":     "https://grafana.example.com",
+		}
+
+		got, _ := mergeCredentialSecretsForType("grafana", existing, incoming)
+		for _, key := range []string{"credentialName", "name"} {
+			if _, exists := got[key]; exists {
+				t.Errorf("merged credential retained legacy wrapper metadata %q: %#v", key, got)
+			}
+		}
+		if auth := CredentialAuthSecret(got); auth != "new-token" {
+			t.Errorf("CredentialAuthSecret() = %q, want %q; result: %#v", auth, "new-token", got)
+		}
+	})
 	t.Run("clears migrated Grafana auth when incoming legacy secret is null", func(t *testing.T) {
 		existing := map[string]interface{}{
 			"credentialName": "legacy-grafana",

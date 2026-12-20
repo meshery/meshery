@@ -207,8 +207,10 @@ func mergeCredentialSecretsForType(credentialType string, existing, incoming map
 		}
 	}
 	for k, v := range resolvedIncoming {
-		if k == "secret" && legacySecretReplaced {
-			continue
+		if legacySecretReplaced {
+			if _, isLegacyWrapperKey := legacyWrapperKeys[k]; isLegacyWrapperKey {
+				continue
+			}
 		}
 		if inMap, ok := v.(map[string]interface{}); ok {
 			if exMap, ok := merged[k].(map[string]interface{}); ok {
