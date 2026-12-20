@@ -817,6 +817,105 @@ func TestValidId(t *testing.T) {
 	}
 }
 
+func TestValidName(t *testing.T) {
+	const (
+		idA = "dc76a1b2-0000-4000-8000-000000000001"
+		idB = "d4e5f6a7-0000-4000-8000-000000000002"
+		idC = "1a2b3c4d-0000-4000-8000-000000000003"
+	)
+	manyNames := make([]string, 12)
+	for i := range manyNames {
+		manyNames[i] = fmt.Sprintf("dup-%02d", i)
+	}
+	tests := []struct {
+		name        string
+		names       map[string]string
+		input       string
+		wantName    string
+		wantID      string
+		wantIsName  bool
+		wantErr     error
+		wantErrText string
+	}{
+		{
+			name:       "given an exact name when ValidName then the exact name wins over a longer prefix match",
+			names:      map[string]string{"dup": idA, "dup-a": idB},
+			input:      "dup",
+			wantName:   "dup",
+			wantID:     idA,
+			wantIsName: true,
+		},
+		{
+			name:       "given a prefix of one name when ValidName then the full name is returned",
+			names:      map[string]string{"alpha": idA, "beta": idB},
+			input:      "al",
+			wantName:   "alpha",
+			wantID:     idA,
+			wantIsName: true,
+		},
+		{
+			name:    "given a prefix of several names when ValidName then an ambiguity error lists them",
+			names:   map[string]string{"dup-a": idA, "dup-b": idB, "other": idC},
+			input:   "dup",
+			wantErr: ErrAmbiguousName("dup", []string{"dup-a", "dup-b"}),
+		},
+		{
+			name: "given a prefix of more than 10 names when ValidName then the error lists only the first 10",
+			names: func() map[string]string {
+				m := make(map[string]string, len(manyNames))
+				for i, name := range manyNames {
+					m[name] = fmt.Sprintf("dc76a1b2-0000-4000-8000-0000000000%02d", i)
+				}
+				return m
+			}(),
+			input:       "dup",
+			wantErr:     ErrAmbiguousName("dup", manyNames),
+			wantErrText: `"dup" matches 12 names, including: ` + strings.Join(manyNames[:10], ", "),
+		},
+		{
+			name:       "given input matching no name when ValidName then nothing is returned",
+			names:      map[string]string{"alpha": idA},
+			input:      "zzz",
+			wantIsName: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.URL.Query().Get("page_size"); got != "10000" {
+					t.Errorf("GetName sent page_size=%q, want %q", got, "10000")
+				}
+				entries := make([]string, 0, len(tt.names))
+				for name, id := range tt.names {
+					entries = append(entries, fmt.Sprintf(`{"name":%q,"id":%q}`, name, id))
+				}
+				_, _ = fmt.Fprintf(w, `{"filters":[%s]}`, strings.Join(entries, ","))
+			}))
+			defer server.Close()
+			setupAuthenticatedContext(t, server.URL)
+
+			gotName, gotID, gotIsName, err := ValidName(server.URL, tt.input, "filter")
+
+			if tt.wantErr != nil {
+				if err == nil {
+					t.Fatalf("expected error %v, got nil", tt.wantErr)
+				}
+				AssertMeshkitErrorsEqual(t, err, tt.wantErr)
+				if tt.wantErrText != "" && !strings.HasPrefix(err.Error(), tt.wantErrText+" | ") {
+					t.Errorf("ValidName error = %q, want it to start with %q", err.Error(), tt.wantErrText)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if gotName != tt.wantName || gotID != tt.wantID || gotIsName != tt.wantIsName {
+					t.Errorf("ValidName got = (%q, %q, %v), want (%q, %q, %v)", gotName, gotID, gotIsName, tt.wantName, tt.wantID, tt.wantIsName)
+				}
+			}
+		})
+	}
+}
+
 func TestValidId_MultiPage(t *testing.T) {
 	const (
 		idA = "dc76a1b2-0000-4000-8000-000000000001"

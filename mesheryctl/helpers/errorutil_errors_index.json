@@ -4421,6 +4421,23 @@
         "Ensure the directory containing the token file is secure",
         "Run `mesheryctl system login` to re-authenticate"
       ]
+    },
+    {
+      "code": "mesheryctl-1284",
+      "moniker": "ErrAmbiguousNameCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1284",
+      "severity": "alert",
+      "shortDescription": "Ambiguous name prefix",
+      "probableCause": [
+        "The provided name prefix is shared by more than one item."
+      ],
+      "suggestedRemediation": [
+        "Provide more characters of the name, or the full name."
+      ]
     }
   ],
   "schemaVersion": 2

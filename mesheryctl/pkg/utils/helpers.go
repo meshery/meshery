@@ -919,26 +919,33 @@ func ValidId(mesheryServerUrl, args string, configuration string) (string, bool,
 	return args, isID, nil
 }
 
-// ValidName - Check if args is a valid name or a valid name prefix and returns the full name and ID
+// ValidName - Check if args is a valid name or a valid name prefix and returns the full name and ID.
+// An exact name match wins; a prefix shared by more than one name is rejected as ambiguous.
 func ValidName(mesheryServerUrl, args string, configuration string) (string, string, bool, error) {
-	isName := false
 	nameIdMap, err := GetName(mesheryServerUrl, configuration)
 	if err != nil {
 		return "", "", false, err
 	}
 
-	fullName := ""
-	ID := ""
-
+	var matches []string
 	for name := range nameIdMap {
+		if name == args {
+			return name, nameIdMap[name], true, nil
+		}
 		if strings.HasPrefix(name, args) {
-			fullName = name
-			ID = nameIdMap[name]
-			isName = true
+			matches = append(matches, name)
 		}
 	}
 
-	return fullName, ID, isName, nil
+	if len(matches) > 1 {
+		sort.Strings(matches)
+		return "", "", false, ErrAmbiguousName(args, matches)
+	}
+	if len(matches) == 1 {
+		return matches[0], nameIdMap[matches[0]], true, nil
+	}
+
+	return "", "", false, nil
 }
 
 // AskForInput asks the user for an input and checks if it is in the available values.
