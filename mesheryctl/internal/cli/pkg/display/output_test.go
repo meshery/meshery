@@ -172,9 +172,8 @@ func TestYAMLOutputFormatterSaver_Save_WriteError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// ValidateOutputFormat ignores case, so both factories must accept every
-// spelling it lets through.
 func Test_Given_UnwritablePath_When_Save_Then_File_Error_Is_Reported_Once(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
 	path := filepath.Join(t.TempDir(), "missing", "out")
 
 	savers := map[string]OutputFormatterSaver[testStruct]{
@@ -193,6 +192,8 @@ func Test_Given_UnwritablePath_When_Save_Then_File_Error_Is_Reported_Once(t *tes
 	}
 }
 
+// ValidateOutputFormat ignores case, so both factories must accept every
+// spelling it lets through.
 func Test_Given_MixedCaseFormat_When_Factories_New_Then_Formatter_And_Saver_Are_Created(t *testing.T) {
 	for _, format := range []string{"json", "JSON", "Json", "yaml", "YAML", "Yaml"} {
 		t.Run(format, func(t *testing.T) {
