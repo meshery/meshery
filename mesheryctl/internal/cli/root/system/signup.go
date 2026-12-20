@@ -1066,7 +1066,7 @@ func validateSignupName(s string) error {
 type terminalSignupPrompter struct{}
 
 func (terminalSignupPrompter) Text(label string, validate func(string) error) (string, error) {
-	p := promptui.Prompt{Label: label}
+	p := signupPrompt(label, 0)
 	if validate != nil {
 		p.Validate = func(s string) error { return validate(s) }
 	}
@@ -1078,7 +1078,8 @@ func (terminalSignupPrompter) Text(label string, validate func(string) error) (s
 }
 
 func (terminalSignupPrompter) Password(label string) (string, error) {
-	v, err := (&promptui.Prompt{Label: label, Mask: '*'}).Run()
+	p := signupPrompt(label, '*')
+	v, err := p.Run()
 	if err != nil {
 		return "", signupPromptError(err)
 	}
@@ -1092,6 +1093,16 @@ func signupPromptError(err error) error {
 		return utils.ErrPromptCancelled()
 	}
 	return ErrSignupPrompt(err)
+}
+
+func signupPrompt(label string, mask rune) promptui.Prompt {
+	return promptui.Prompt{
+		Label: label,
+		Mask:  mask,
+		// Suppress promptui's live valid-label redraw, which Windows PowerShell
+		// cannot replace cleanly before the final successful prompt is printed.
+		Templates: &promptui.PromptTemplates{Valid: `{{ "" }}`},
+	}
 }
 
 func addSignupIdentityFlags(cmd *cobra.Command, flags *cmdSystemSignupFlags) {
