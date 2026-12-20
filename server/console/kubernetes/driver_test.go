@@ -847,6 +847,16 @@ func TestContainerStateHandling(t *testing.T) {
 			t.Errorf("Capabilities reason = %q, want pod phase and waiting reason", caps.Reason)
 		}
 
+		selectedCaps, err := d.Capabilities(context.Background(), console.TargetRef{
+			Resource: "pod", Namespace: "default", Name: "not-running", Container: "terminated",
+		})
+		if err != nil {
+			t.Fatalf("Capabilities for selected container: %v", err)
+		}
+		if !strings.Contains(selectedCaps.Reason, "terminated") || strings.Contains(selectedCaps.Reason, "CrashLoopBackOff") {
+			t.Errorf("Capabilities reason = %q, want the selected terminated container's state", selectedCaps.Reason)
+		}
+
 		for name, wantSubstr := range map[string]string{
 			"waiting":    "CrashLoopBackOff",
 			"terminated": "terminated",
@@ -860,6 +870,9 @@ func TestContainerStateHandling(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), wantSubstr) {
 				t.Errorf("OpenTerminal(%s) error = %q, want substring %q", name, err.Error(), wantSubstr)
+			}
+			if !strings.Contains(err.Error(), string(corev1.PodPending)) {
+				t.Errorf("OpenTerminal(%s) error = %q, want pod phase %q", name, err.Error(), corev1.PodPending)
 			}
 		}
 	})

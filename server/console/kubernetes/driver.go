@@ -174,8 +174,17 @@ func (d *driver) attach(ctx context.Context, target console.TargetRef) (*corev1.
 	caps.Terminal = len(running) > 0
 	if !caps.Terminal {
 		caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase and has no running containers; an interactive terminal requires a running container."
-		if caps.DefaultContainer != "" {
-			caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase and has no running containers. " + nonRunningReason(pod, caps.DefaultContainer)
+		reasonContainer := caps.DefaultContainer
+		if target.Container != "" {
+			for _, name := range caps.Containers {
+				if name == target.Container {
+					reasonContainer = target.Container
+					break
+				}
+			}
+		}
+		if reasonContainer != "" {
+			caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase and has no running containers. " + nonRunningReason(pod, reasonContainer)
 		}
 	}
 
@@ -372,7 +381,8 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 		return err
 	}
 	if !isContainerRunning(pod, container) {
-		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, nonRunningReason(pod, container))
+		reason := "The pod is in the " + string(pod.Status.Phase) + " phase. " + nonRunningReason(pod, container)
+		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, reason)
 	}
 	if !console.Supports(caps, console.KindTerminal) {
 		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, caps.Reason)
