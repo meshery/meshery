@@ -23,11 +23,11 @@ Use this guide to put a [Design]({{< ref "concepts/logical/designs.md" >}}) onto
 
     If you see "No environments found", create an Environment and assign your cluster to it first. If an Environment shows "No connections configured", click **Add a connection**.
 
-5. **Dry Run.** Meshery sends the design to each selected cluster's API server as a server-side dry run, without changing anything, and lists the errors it would hit, by component and cluster. Common errors are a missing namespace, a missing CRD, or a field the cluster's Kubernetes version rejects.
+5. **Dry Run.** Meshery runs a server-side dry run for each semantic component against every selected cluster's API server, without changing anything, and lists errors by component and cluster. Non-semantic annotations are excluded; see the [Deployment Engine]({{< ref "concepts/architecture/deployment-engine/index.md" >}}). Common errors are a missing namespace, a missing CRD, or a field the cluster's Kubernetes version rejects.
     - **Next** stays disabled while the dry run reports errors. Fix the design, or select **Bypass errors and initiate deployment** to deploy anyway.
     - For components from Artifact Hub-sourced models, Meshery tries to install the CRDs and operators they need before it applies them, on every deployment from Meshery UI. The **Include Dependencies** checkbox on this step does not currently change that. See [Auto-Deployment of CRDs and Operators]({{< ref "guides/infrastructure-management/overview.md#auto-deployment-of-crds-and-operators" >}}).
 6. **Finalize Deployment.** Review the design and the Environments you selected, then click **Deploy**.
-7. Read the deployment summary on the last step. It lists each component's result on each cluster, with error details for any component that failed.
+7. Read the deployment summary on the last step. It lists each deployable component's result on each cluster, with error details for any component that failed.
 
 Meshery also posts the result to the [Notification Center]({{< ref "guides/infrastructure-management/notification-management/index.md" >}}), so you can come back to it later.
 
