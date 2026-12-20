@@ -43,5 +43,14 @@ func TestConvertFileToDesign_DockerCompose(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, core.DockerCompose, sourceType)
-	assert.NotEmpty(t, design.Components)
+
+	// A partial conversion still returns a design as long as one component
+	// survives, so assert the full expected set instead of just non-empty:
+	// dropping any of the three resources must fail the test.
+	gotKinds := make([]string, 0, len(design.Components))
+	for _, component := range design.Components {
+		require.NotNil(t, component)
+		gotKinds = append(gotKinds, component.Component.Kind)
+	}
+	assert.ElementsMatch(t, []string{"Deployment", "Service", "NetworkPolicy"}, gotKinds)
 }
