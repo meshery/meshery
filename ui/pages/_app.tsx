@@ -394,7 +394,7 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
     setState((prevState) => ({ ...prevState, abilityUpdated: true }));
   }, [state.keys]);
 
-   const loadAbility = useCallback(
+  const loadAbility = useCallback(
     async (orgID, reFetchKeys) => {
       const storedKeys = sessionStorage.getItem('keys');
       let parsedKeys = null;
@@ -433,7 +433,12 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
 
     if (currentOrg && currentOrg.trim() !== '' && currentOrg !== 'undefined') {
       try {
-        sessionOrg = JSON.parse(currentOrg);
+        const parsedOrg = JSON.parse(currentOrg);
+        if (parsedOrg && typeof parsedOrg === 'object' && parsedOrg.id) {
+          sessionOrg = parsedOrg;
+        } else {
+          sessionStorage.removeItem('currentOrg');
+        }
       } catch (err) {
         console.warn('Invalid currentOrg in sessionStorage, ignoring:', err);
         sessionStorage.removeItem('currentOrg');
@@ -470,8 +475,7 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
       console.log('There was an error fetching available orgs:', err);
     }
   }, [loadAbility, setCurrentOrganization, fetchOrganizations]);
-
-
+  
   const loadConfigFromServer = useCallback(async () => {
     try {
       const result = await fetchSystemSync().unwrap();
