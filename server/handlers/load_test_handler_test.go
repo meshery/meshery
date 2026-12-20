@@ -1091,3 +1091,133 @@ func TestLoadTestHandlerPreservesDefaultQueryParams(t *testing.T) {
 		})
 	}
 }
+
+type publishSpyProvider struct {
+	*models.DefaultLocalProvider
+	mu    sync.Mutex
+	calls int
+}
+
+func (p *publishSpyProvider) PublishResults(_ *http.Request, _ *models.MesheryResult, _ string) (string, error) {
+	p.mu.Lock()
+	p.calls++
+	p.mu.Unlock()
+	return uuid.Must(uuid.NewV4()).String(), nil
+}
+
+func (p *publishSpyProvider) publishCalls() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls
+}
+
+func TestExecuteLoadTestStopsOnCancelledContext(t *testing.T) {
+	target := &methodRecorder{methods: map[string]bool{}}
+	srv := httptest.NewServer(target)
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	h := &Handler{log: newTestLogger(t)}
+	provider := &publishSpyProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	req := httptest.NewRequest(http.MethodGet, "/api/perf/profile/run", nil).WithContext(ctx)
+	respChan := make(chan *models.LoadTestResponse, 10)
+	targets := []loadTestTarget{
+		{
+			clientIndex: 0,
+			options: &models.LoadTestOptions{
+				Name:          "cancelled-test",
+				URL:           srv.URL,
+				Duration:      time.Second,
+				HTTPNumThreads: 1,
+				LoadGenerator: models.FortioLG,
+			},
+		},
+	}
+
+	h.executeLoadTest(ctx, req, uuid.Must(uuid.NewV4()).String(), "cancelled-test", "none", "test-uuid", &models.Preference{}, provider, targets, respChan)
+	close(respChan)
+
+	assert.Empty(t, target.seen())
+	assert.Equal(t, 0, provider.publishCalls())
+	assert.Empty(t, respChan)
+}
+
+func TestExecuteLoadTestStopsBeforeSecondTargetOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var firstHits, secondHits int
+	var mu sync.Mutex
+	firstSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		firstHits++
+		mu.Unlock()
+		cancel()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer firstSrv.Close()
+
+	secondSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		secondHits++
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer secondSrv.Close()
+
+	h := &Handler{log: newTestLogger(t)}
+	provider := &publishSpyProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	req := httptest.NewRequest(http.MethodGet, "/api/perf/profile/run", nil).WithContext(ctx)
+	respChan := make(chan *models.LoadTestResponse, 10)
+	targets := []loadTestTarget{
+		{
+			clientIndex: 0,
+			options: &models.LoadTestOptions{
+				Name:          "target-1",
+				URL:           firstSrv.URL,
+				Duration:      100 * time.Millisecond,
+				HTTPNumThreads: 1,
+				HTTPQPS:       1,
+				LoadGenerator: models.FortioLG,
+			},
+		},
+		{
+			clientIndex: 1,
+			options: &models.LoadTestOptions{
+				Name:          "target-2",
+				URL:           secondSrv.URL,
+				Duration:      100 * time.Millisecond,
+				HTTPNumThreads: 1,
+				HTTPQPS:       1,
+				LoadGenerator: models.FortioLG,
+			},
+		},
+	}
+
+	h.executeLoadTest(ctx, req, uuid.Must(uuid.NewV4()).String(), "two-targets", "none", "test-uuid", &models.Preference{}, provider, targets, respChan)
+	close(respChan)
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.GreaterOrEqual(t, firstHits, 1)
+	assert.Equal(t, 0, secondHits)
+	assert.Equal(t, 0, provider.publishCalls())
+}
+
+func TestPersistPerformanceTestResultSkipsOnCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	h := &Handler{log: newTestLogger(t)}
+	provider := &publishSpyProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	req := httptest.NewRequest(http.MethodGet, "/api/perf/profile/run", nil).WithContext(ctx)
+	respChan := make(chan *models.LoadTestResponse, 5)
+
+	h.persistPerformanceTestResult(ctx, req, &models.MesheryResult{Name: "cancelled"}, "test-uuid", "profile-id", nil, &models.Preference{}, provider, respChan)
+	close(respChan)
+
+	assert.Equal(t, 0, provider.publishCalls())
+	assert.Empty(t, respChan)
+}
