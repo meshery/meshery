@@ -270,10 +270,7 @@ describe('compatibilityAnalysisUtils', () => {
     it('rejects ambiguous aliases even when the key is an exact resource label', () => {
       const result = buildCompatibilityAnalysis({
         design: {
-          components: [
-            { displayName: 'web' },
-            { displayName: 'api', id: 'web' },
-          ],
+          components: [{ displayName: 'web' }, { displayName: 'api', id: 'web' }],
         },
         selectedK8sContexts: ['east'],
         dryRunResponse: {
