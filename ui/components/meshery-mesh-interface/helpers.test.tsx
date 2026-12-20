@@ -765,6 +765,150 @@ describe('sanitizeNumericArrayItems', () => {
     });
   });
 
+  it('sanitizes a new item appended after an existing one while preserving the existing item', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = { items: [{ name: 'first', ports: [null, 80] }] };
+    const value = {
+      items: [
+        { name: 'first', ports: [null, 80] },
+        { name: 'second', ports: [''] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'first', ports: [null, 80] },
+        { name: 'second', ports: [] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('sanitizes an item whose name and numeric array both changed', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = { items: [{ name: 'first', ports: [null, 80] }] };
+    const value = { items: [{ name: 'renamed', ports: [null, 95] }] };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ name: 'renamed', ports: [95] }],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('sanitizes a cleared item when duplicate previous items share the same array value', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'x', ports: [null, 80] },
+        { name: 'x', ports: [null, 80] },
+      ],
+    };
+    const value = { items: [{ name: 'x', ports: [''] }] };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ name: 'x', ports: [] }],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('isolates previous numeric arrays by schema path', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        ports: { type: 'array', items: { type: 'integer' } },
+        extra: { type: 'array', items: { type: 'integer' } },
+      },
+    };
+    const previous = { ports: [null, 80] };
+    const value = { ports: [null, 80], extra: [null, 80] };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      ports: [null, 80],
+      extra: [80],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('preserves a new item repeating an existing previous array value at the same path', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = { items: [{ name: 'first', ports: [null, 80] }] };
+    const value = {
+      items: [
+        { name: 'first', ports: [null, 80] },
+        { name: 'second', ports: [null, 80] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'first', ports: [null, 80] },
+        { name: 'second', ports: [null, 80] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
   it('selects the matching oneOf branch for the current object', () => {
     const schema = {
       type: 'object',
