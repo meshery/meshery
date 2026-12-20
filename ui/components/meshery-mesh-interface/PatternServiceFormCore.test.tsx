@@ -19,6 +19,7 @@ vi.mock('./PatternService', () => ({
 vi.mock('./helpers', () => ({
   getPatternAttributeName: () => 'attr-name',
   createPatternFromConfig: (config: any, namespace: string) => ({ config, namespace }),
+  sanitizeNumericArrayItems: (value: any) => value,
 }));
 
 vi.mock('../../utils/utils', () => ({
