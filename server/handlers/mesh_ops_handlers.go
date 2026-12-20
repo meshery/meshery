@@ -313,10 +313,16 @@ func (h *Handler) deleteAdapter(meshAdapters []*models.Adapter, w http.ResponseW
 		newMeshAdapters = append(newMeshAdapters, meshAdapters[0:aID]...)
 		newMeshAdapters = append(newMeshAdapters, meshAdapters[aID+1:]...)
 	}
-	b, _ := json.Marshal(meshAdapters)
-	h.log.Debug("Old adapters: ", b)
-	b, _ = json.Marshal(newMeshAdapters)
-	h.log.Debug("New adapters: ", b)
+	if b, err := json.Marshal(meshAdapters); err != nil {
+		h.log.Debugf("Old adapters: failed to marshal adapter list: %v", err)
+	} else {
+		h.log.Debug("Old adapters: ", string(b))
+	}
+	if b, err := json.Marshal(newMeshAdapters); err != nil {
+		h.log.Debugf("New adapters: failed to marshal adapter list: %v", err)
+	} else {
+		h.log.Debug("New adapters: ", string(b))
+	}
 	return newMeshAdapters, nil
 }
 
