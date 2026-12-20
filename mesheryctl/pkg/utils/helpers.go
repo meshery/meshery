@@ -856,8 +856,8 @@ func GetName(mesheryServerUrl, configuration string) ([]NameID, error) {
 	var hasTotalCount bool
 	completed := false
 	incompleteErr := func() error {
-		if hasTotalCount && int64(len(entries)) < totalCount {
-			return ErrIDLookupIncomplete(totalCount, int64(len(entries)))
+		if hasTotalCount && int64(len(seenIDs)) < totalCount {
+			return ErrIDLookupIncomplete(totalCount, int64(len(seenIDs)))
 		}
 		return nil
 	}
@@ -918,7 +918,7 @@ func GetName(mesheryServerUrl, configuration string) ([]NameID, error) {
 			}
 			return entries, ErrInvalidAPIResponse(errors.New("expected an array of results"))
 		}
-		if count, ok := ParseTotalCount(dat); ok {
+		if count, ok := ParseTotalCount(dat); ok && (!hasTotalCount || count > totalCount) {
 			totalCount, hasTotalCount = count, true
 		}
 		if len(configs) == 0 {
@@ -934,19 +934,19 @@ func GetName(mesheryServerUrl, configuration string) ([]NameID, error) {
 			if !ok {
 				continue
 			}
-			name, ok := m["name"].(string)
-			if !ok || name == "" {
-				continue
-			}
 			id, ok := m["id"].(string)
 			if !ok || id == "" || seenIDs[id] {
 				continue
 			}
 			seenIDs[id] = true
+			name, _ := m["name"].(string)
+			if name == "" {
+				continue
+			}
 			entries = append(entries, NameID{Name: name, ID: id})
 		}
 
-		if hasTotalCount && int64(len(entries)) >= totalCount {
+		if hasTotalCount && int64(len(seenIDs)) >= totalCount {
 			if err := incompleteErr(); err != nil {
 				return entries, err
 			}
@@ -966,7 +966,7 @@ func GetName(mesheryServerUrl, configuration string) ([]NameID, error) {
 		return entries, err
 	}
 	if !completed {
-		return entries, ErrIDLookupPageLimit(int64(len(entries)))
+		return entries, ErrIDLookupPageLimit(int64(len(seenIDs)))
 	}
 
 	return entries, nil

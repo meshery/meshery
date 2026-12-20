@@ -61,3 +61,40 @@ func TestValidNamePaginatesAllResults(t *testing.T) {
 		t.Fatalf("GetName requested %d pages, want 2", pagesStarted)
 	}
 }
+
+func TestValidNameKeepsLargestReportedTotal(t *testing.T) {
+	const idA = "dc76a1b2-0000-4000-8000-000000000041"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch page := r.URL.Query().Get("page"); page {
+		case "", "0":
+			_, _ = fmt.Fprintf(w, `{"page":0,"pageSize":1,"totalCount":2,"filters":[{"name":"only","id":%q}]}`, idA)
+		default:
+			_, _ = fmt.Fprint(w, `{"page":1,"pageSize":1,"totalCount":1,"filters":[]}`)
+		}
+	}))
+	defer server.Close()
+	setupAuthenticatedContext(t, server.URL)
+
+	_, _, _, err := ValidName(server.URL, "only", "filter")
+	if err == nil {
+		t.Fatal("expected an incomplete lookup error when a later page reports a smaller totalCount")
+	}
+	AssertMeshkitErrorsEqual(t, err, ErrIDLookupIncomplete(2, 1))
+}
+
+func TestValidNameCountsNamelessFilters(t *testing.T) {
+	const (
+		idA = "dc76a1b2-0000-4000-8000-000000000051"
+		idB = "dc76a1b2-0000-4000-8000-000000000052"
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"page":0,"pageSize":10000,"totalCount":2,"filters":[{"name":"only","id":%q},{"id":%q}]}`, idA, idB)
+	}))
+	defer server.Close()
+	setupAuthenticatedContext(t, server.URL)
+
+	name, id, ok, err := ValidName(server.URL, "only", "filter")
+	if err != nil || !ok || name != "only" || id != idA {
+		t.Fatalf("ValidName = (%q, %q, %v, %v), want (only, %s, true, nil)", name, id, ok, err, idA)
+	}
+}
