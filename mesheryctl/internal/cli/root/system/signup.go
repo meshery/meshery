@@ -34,8 +34,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/chzyer/readline"
 	"github.com/gofrs/uuid"
-	"github.com/manifoldco/promptui"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -1066,20 +1066,23 @@ func validateSignupName(s string) error {
 type terminalSignupPrompter struct{}
 
 func (terminalSignupPrompter) Text(label string, validate func(string) error) (string, error) {
-	p := signupPrompt(label, 0)
-	if validate != nil {
-		p.Validate = func(s string) error { return validate(s) }
+	for {
+		v, err := signupPrompt(label, 0)
+		if err != nil {
+			return "", signupPromptError(err)
+		}
+		if validate != nil {
+			if err := validate(v); err != nil {
+				_, _ = fmt.Fprintln(os.Stderr, err)
+				continue
+			}
+		}
+		return strings.TrimSpace(v), nil
 	}
-	v, err := p.Run()
-	if err != nil {
-		return "", signupPromptError(err)
-	}
-	return strings.TrimSpace(v), nil
 }
 
 func (terminalSignupPrompter) Password(label string) (string, error) {
-	p := signupPrompt(label, '*')
-	v, err := p.Run()
+	v, err := signupPrompt(label, '*')
 	if err != nil {
 		return "", signupPromptError(err)
 	}
@@ -1089,20 +1092,24 @@ func (terminalSignupPrompter) Password(label string) (string, error) {
 // signupPromptError reports Ctrl+C as a cancelled prompt and keeps the cause
 // of any other prompt failure, such as input that is not a terminal.
 func signupPromptError(err error) error {
-	if stderrors.Is(err, promptui.ErrInterrupt) {
+	if stderrors.Is(err, readline.ErrInterrupt) {
 		return utils.ErrPromptCancelled()
 	}
 	return ErrSignupPrompt(err)
 }
 
-func signupPrompt(label string, mask rune) promptui.Prompt {
-	return promptui.Prompt{
-		Label: label,
-		Mask:  mask,
-		// Suppress promptui's live valid-label redraw, which Windows PowerShell
-		// cannot replace cleanly before the final successful prompt is printed.
-		Templates: &promptui.PromptTemplates{Valid: `{{ "" }}`},
+func signupPrompt(label string, mask rune) (string, error) {
+	cfg := &readline.Config{Prompt: label + ": ", HistoryLimit: -1, UniqueEditLine: true}
+	if mask != 0 {
+		cfg.EnableMask = true
+		cfg.MaskRune = mask
 	}
+	prompt, err := readline.NewEx(cfg)
+	if err != nil {
+		return "", err
+	}
+	defer prompt.Close()
+	return prompt.Readline()
 }
 
 func addSignupIdentityFlags(cmd *cobra.Command, flags *cmdSystemSignupFlags) {
