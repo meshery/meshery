@@ -395,7 +395,10 @@ describe('KeyValue', () => {
     const { container } = render(<KeyValue Key={null as any} Value="nullish-key-value" />);
     expect(container.textContent).toContain('nullish-key-value');
 
-    expect(() => render(<KeyValue Key={42 as any} Value="numeric-key-value" />)).not.toThrow();
+    const { container: numericKeyContainer } = render(
+      <KeyValue Key={42 as any} Value="numeric-key-value" />,
+    );
+    expect(numericKeyContainer.textContent).toContain('42');
   });
 });
 
@@ -437,7 +440,8 @@ describe('ArrayFormatter', () => {
   });
 
   it('renders a non-array value instead of crashing', () => {
-    expect(() => render(<ArrayFormatter items={'solo' as any} />)).not.toThrow();
+    const { container } = render(<ArrayFormatter items={'solo' as any} />);
+    expect(container.textContent).toContain('solo');
   });
 });
 
