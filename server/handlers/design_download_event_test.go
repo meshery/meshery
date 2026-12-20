@@ -22,6 +22,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type trackingFailingResponseWriter struct {
+	failingResponseWriter
+	writeCalls int
+}
+
+func (w *trackingFailingResponseWriter) Write(p []byte) (int, error) {
+	w.writeCalls++
+	return w.failingResponseWriter.Write(p)
+}
+
 func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 	log, err := logger.New("test", logger.Options{})
 	require.NoError(t, err)
@@ -66,6 +76,7 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 		wantStatus         int
 		wantDownloadedCnt  int
 		wantAction         string
+		wantSeverity       events.EventSeverity
 		wantDesc           string
 		checkUserActedUpon bool
 		checkExportErrMeta bool
@@ -102,6 +113,7 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 			wantStatus:         http.StatusInternalServerError,
 			wantDownloadedCnt:  0,
 			wantAction:         "download",
+			wantSeverity:       events.Error,
 			wantDesc:           fmt.Sprintf("Failed to export design %q in %s format.", "bad-export", converter.K8sManifest),
 			checkExportErrMeta: true,
 		},
@@ -115,6 +127,7 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 			wantStatus:         http.StatusInternalServerError,
 			wantDownloadedCnt:  0,
 			wantAction:         "download",
+			wantSeverity:       events.Error,
 			wantDesc:           `Failed to export design "bad-oci" as OCI image.`,
 			checkUserActedUpon: true,
 		},
@@ -127,6 +140,7 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 			wantStatus:        http.StatusOK,
 			wantDownloadedCnt: 1,
 			wantAction:        "download",
+			wantSeverity:      events.Informational,
 			wantDesc:          `Downloaded "valid-demo" design`,
 		},
 		{
@@ -139,6 +153,7 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 			wantStatus:        http.StatusOK,
 			wantDownloadedCnt: 1,
 			wantAction:        "download",
+			wantSeverity:      events.Informational,
 			wantDesc:          `Downloaded "valid-pkg" design`,
 		},
 		{
@@ -151,6 +166,7 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 			wantStatus:        http.StatusOK,
 			wantDownloadedCnt: 1,
 			wantAction:        "download",
+			wantSeverity:      events.Informational,
 			wantDesc:          `Downloaded "valid-oci" design`,
 		},
 		{
@@ -163,6 +179,7 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 			wantStatus:        http.StatusOK,
 			wantDownloadedCnt: 1,
 			wantAction:        "download",
+			wantSeverity:      events.Informational,
 			wantDesc:          `Downloaded "valid-k8s" design`,
 		},
 	}
@@ -213,13 +230,13 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 				if ev.Description == downloadedDesc {
 					downloadedCnt++
 				}
-				if ev.Category == "pattern" && ev.Action == tt.wantAction && ev.Description == tt.wantDesc {
+				if ev.Category == "pattern" && ev.Action == tt.wantAction && ev.Description == tt.wantDesc && (tt.wantSeverity == "" || ev.Severity == tt.wantSeverity) {
 					matchedEvent = ev
 				}
 			}
 
 			assert.Equal(t, tt.wantDownloadedCnt, downloadedCnt, "events for %s: %+v", tt.name, persisted)
-			require.NotNil(t, matchedEvent, "expected category=pattern action=%s desc=%q in %+v", tt.wantAction, tt.wantDesc, persisted)
+			require.NotNil(t, matchedEvent, "expected category=pattern action=%s severity=%s desc=%q in %+v", tt.wantAction, tt.wantSeverity, tt.wantDesc, persisted)
 			if tt.checkExportErrMeta {
 				assert.Equal(t, patID.String(), matchedEvent.Metadata[models.EventMetadataDesignID])
 				assert.Equal(t, tt.patternName, matchedEvent.Metadata[models.EventMetadataDesignName])
@@ -233,13 +250,14 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 
 	t.Run("response write failure omits downloaded event", func(t *testing.T) {
 		for _, tc := range []struct {
-			name  string
-			query string
+			name            string
+			query           string
+			wantContentType string
 		}{
-			{name: "yaml", query: ""},
-			{name: "pkg", query: "?pkg=true"},
-			{name: "oci", query: "?oci=true"},
-			{name: "export", query: k8sExportQuery},
+			{name: "yaml", query: "", wantContentType: "application/yaml"},
+			{name: "pkg", query: "?pkg=true", wantContentType: "application/x-tar"},
+			{name: "oci", query: "?oci=true", wantContentType: "application/tar"},
+			{name: "export", query: k8sExportQuery, wantContentType: "application/yaml"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				patID := uuid.Must(uuid.NewV4())
@@ -266,9 +284,12 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 				req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
 				req = mux.SetURLVars(req, map[string]string{"id": patID.String()})
 				req.Header.Set("token", "test-token")
-				rw := &failingResponseWriter{}
+				rw := &trackingFailingResponseWriter{}
 
 				h.DownloadMesheryPatternHandler(rw, req, nil, user, provider)
+
+				assert.Positive(t, rw.writeCalls, "expected response write attempt for %s", tc.name)
+				assert.Equal(t, tc.wantContentType, rw.Header().Get("Content-Type"))
 
 				var persisted []events.Event
 				require.NoError(t, db.Where("acted_upon IN (?, ?)", patID, user.ID).Find(&persisted).Error)
@@ -279,12 +300,19 @@ func TestDownloadMesheryPatternHandler_EventEmission(t *testing.T) {
 				}
 				if tc.name == "oci" {
 					var foundWriteErr bool
+					var errorCnt int
 					for _, ev := range persisted {
-						if ev.Description == "Failed to save contents of OCI Artifact at requested path" {
+						if ev.Severity == events.Error {
+							errorCnt++
+						}
+						if ev.Category == "pattern" && ev.Action == "download" && ev.Severity == events.Error && ev.Description == "Failed to save contents of OCI Artifact at requested path" {
 							foundWriteErr = true
 						}
 					}
 					assert.True(t, foundWriteErr, "expected OCI write-failure event in %+v", persisted)
+					assert.Equal(t, 1, errorCnt, "unexpected error events in %+v", persisted)
+				} else {
+					assert.Empty(t, persisted, "unexpected events after write failure for %s: %+v", tc.name, persisted)
 				}
 			})
 		}
