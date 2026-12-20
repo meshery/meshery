@@ -296,7 +296,17 @@ describe('createColumnUiSchema', () => {
   it('skips invalid numCols values', () => {
     const schema = createColumnUiSchema({
       metadata: { a: {} },
-      numCols: { zero: 0, negative: -2, fractional: 2.5, text: 'x', tooBig: 13, valid: 3, one: 1 },
+      numCols: {
+        zero: 0,
+        negative: -2,
+        fractional: 2.5,
+        text: 'x',
+        tooBig: 13,
+        infinite: Infinity,
+        notANumber: NaN,
+        valid: 3,
+        one: 1,
+      },
     });
     expect(schema.a).toEqual({ valid: 4, one: 12 });
   });
@@ -307,6 +317,7 @@ describe('createColumnUiSchema', () => {
       a: {},
     });
     expect(createColumnUiSchema()).toEqual({});
+    expect(createColumnUiSchema(null as any)).toEqual({});
   });
 });
 
