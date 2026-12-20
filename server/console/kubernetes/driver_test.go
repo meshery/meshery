@@ -356,6 +356,31 @@ func TestCapabilitiesResolvesOwnerWorkloads(t *testing.T) {
 	})
 }
 
+func TestCapabilitiesSelectsWorkloadPodWithRunningContainer(t *testing.T) {
+	selector := map[string]string{"app": "web"}
+	newRunningPhase := labelledPod("new-running-phase", "default", corev1.PodRunning, selector, "app")
+	newRunningPhase.CreationTimestamp = metav1.NewTime(time.Date(2024, 1, 1, 1, 0, 0, 0, time.UTC))
+	pendingInit := labelledPod("pending-init", "default", corev1.PodPending, selector, "app")
+	pendingInit.Spec.InitContainers = []corev1.Container{{Name: "setup"}}
+	pendingInit.CreationTimestamp = metav1.NewTime(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+	pendingInit.Status.InitContainerStatuses = []corev1.ContainerStatus{{
+		Name: "setup", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+	}}
+	d := &driver{clientset: fake.NewSimpleClientset(
+		deployment("web", "default", selector), newRunningPhase, pendingInit,
+	)}
+
+	caps, err := d.Capabilities(context.Background(), console.TargetRef{
+		Resource: "deployment", Namespace: "default", Name: "web",
+	})
+	if err != nil {
+		t.Fatalf("Capabilities: %v", err)
+	}
+	if !caps.Terminal || caps.DefaultContainer != "setup" {
+		t.Errorf("Terminal=%v DefaultContainer=%q, want true and running init container setup", caps.Terminal, caps.DefaultContainer)
+	}
+}
+
 // A workload that exists but runs no pods is an unsupported console with a
 // reason, not a 404: the target the user clicked does exist.
 func TestCapabilitiesWorkloadWithNoPods(t *testing.T) {
@@ -467,6 +492,7 @@ func TestSelectPod(t *testing.T) {
 		*labelledPod("old-running", "default", corev1.PodRunning, labels, "app"),
 		*labelledPod("new-pending", "default", corev1.PodPending, labels, "app"),
 	}
+	pods[0].Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
 	pods[0].CreationTimestamp = at(0)
 	pods[1].CreationTimestamp = at(time.Hour)
 
@@ -475,6 +501,7 @@ func TestSelectPod(t *testing.T) {
 	}
 
 	pods[1].Status.Phase = corev1.PodRunning
+	pods[1].Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
 	if got := selectPod(pods); got.Name != "new-pending" {
 		t.Errorf("selectPod = %q, want the most recently created running pod", got.Name)
 	}
@@ -485,6 +512,22 @@ func TestSelectPod(t *testing.T) {
 	pods[1].Name = "aaa-running"
 	if got := selectPod(pods); got.Name != "aaa-running" {
 		t.Errorf("selectPod = %q, want the name tie-break to decide", got.Name)
+	}
+}
+
+func TestSelectPodPrefersRunningContainerAcrossPodPhases(t *testing.T) {
+	labels := map[string]string{"app": "app"}
+	newRunningPhase := labelledPod("new-running-phase", "default", corev1.PodRunning, labels, "app")
+	newRunningPhase.CreationTimestamp = metav1.NewTime(time.Date(2024, 1, 1, 1, 0, 0, 0, time.UTC))
+	pendingWithRunningInit := labelledPod("pending-init", "default", corev1.PodPending, labels, "app")
+	pendingWithRunningInit.Spec.InitContainers = []corev1.Container{{Name: "setup"}}
+	pendingWithRunningInit.CreationTimestamp = metav1.NewTime(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+	pendingWithRunningInit.Status.InitContainerStatuses = []corev1.ContainerStatus{{
+		Name: "setup", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+	}}
+
+	if got := selectPod([]corev1.Pod{*newRunningPhase, *pendingWithRunningInit}); got.Name != "pending-init" {
+		t.Errorf("selectPod = %q, want pod with the running init container", got.Name)
 	}
 }
 

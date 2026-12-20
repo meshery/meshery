@@ -262,17 +262,17 @@ func (d *driver) workloadSelector(ctx context.Context, resource string, target c
 }
 
 // selectPod picks the pod a console attaches to when an owner workload runs
-// several. Running pods win, so a terminal finds a process to attach to; among
-// them the most recently created wins, because after a rollout the pods created
+// several. Pods with a running container win, so a terminal finds a process to
+// attach to; among them the most recently created wins, because after a rollout the pods created
 // last carry the current spec while the older ones are draining. Ties are broken
 // by name, so two consoles opened against one workload land on the same pod
 // rather than on whichever the API server happened to return first.
 func selectPod(pods []corev1.Pod) *corev1.Pod {
 	best := &pods[0]
-	bestRunning := best.Status.Phase == corev1.PodRunning
+	bestRunning := podHasRunningContainer(best)
 	for i := 1; i < len(pods); i++ {
 		candidate := &pods[i]
-		running := candidate.Status.Phase == corev1.PodRunning
+		running := podHasRunningContainer(candidate)
 		switch {
 		case running && !bestRunning:
 			best, bestRunning = candidate, true
@@ -281,6 +281,15 @@ func selectPod(pods []corev1.Pod) *corev1.Pod {
 		}
 	}
 	return best
+}
+
+func podHasRunningContainer(pod *corev1.Pod) bool {
+	for _, name := range containerNames(pod) {
+		if isContainerRunning(pod, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func isNewerPod(candidate, existing *corev1.Pod) bool {
