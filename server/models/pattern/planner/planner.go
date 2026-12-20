@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/meshery/meshkit/logger"
@@ -29,7 +30,14 @@ func (p *Plan) IsFeasible() (bool, error) {
 //
 // A component that is never dispatched, because a component it declared a
 // dependency on did not succeed, is reported to withheld instead.
-func (p *Plan) Execute(cb VisitFn, withheld WithheldFn, log logger.Handler) error {
+func (p *Plan) Execute(ctx context.Context, cb VisitFn, withheld WithheldFn, log logger.Handler) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	feasible, err := p.IsFeasible()
 	if err != nil {
 		return err
@@ -43,9 +51,7 @@ func (p *Plan) Execute(cb VisitFn, withheld WithheldFn, log logger.Handler) erro
 		return err
 	}
 
-	parallelGraph.Traverse(cb, withheld, log)
-
-	return nil
+	return parallelGraph.Traverse(ctx, cb, withheld, log)
 }
 
 // DeclaredDependencies reads the names a component declares a dependency on.
@@ -89,9 +95,10 @@ func DeclaredDependencies(design string, c *component.ComponentDefinition) ([]st
 // their name, while the plan is keyed by component id, so each declared
 // dependency is resolved to the id of the component it names.
 //
-// annotations carries the non-semantic components that were set aside before
-// planning. They are never deployed, so a dependency naming one is always
-// satisfied and contributes no edge.
+// annotations carries the components that were set aside before planning: the
+// non-semantic ones and, on undeploy, the ignored ones. They are not acted on,
+// so a dependency naming one contributes no edge. An ignored component can
+// still require a component that this plan would otherwise remove.
 func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDefinition, invert bool) (*Plan, error) {
 	g := NewGraph()
 
@@ -104,6 +111,20 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 	annotationNames := map[string]struct{}{}
 	for _, annotation := range annotations {
 		annotationNames[annotation.DisplayName] = struct{}{}
+		// An ignored component may still be running. Even in the reverse
+		// plan its prerequisites must stay in place until it is removed.
+		if !invert || len(idsByName) == 0 || annotation.Metadata.IsAnnotation || annotation.Status == nil || *annotation.Status != component.Ignored {
+			continue
+		}
+		deps, err := DeclaredDependencies(design.Name, annotation)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range deps {
+			if len(idsByName[name]) != 0 {
+				return nil, ErrIgnoredDependency(design.Name, annotation.DisplayName, name)
+			}
+		}
 	}
 
 	for _, component := range design.Components {

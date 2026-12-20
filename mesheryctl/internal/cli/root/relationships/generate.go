@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -37,6 +38,17 @@ var fetchSheetValues = func(id, cred string) (*sheets.ValueRange, error) {
 }
 
 var relationshipsOutputPath = "../docs/data/RelationshipsData.json"
+
+// defaultRelationshipsOutputPath returns the path used when --output is not
+// given. It supports running from the repository root and from a directory next
+// to docs/, such as mesheryctl/.
+func defaultRelationshipsOutputPath() string {
+	rootPath := filepath.Join("docs", "data", "RelationshipsData.json")
+	if info, err := os.Stat(filepath.Dir(rootPath)); err == nil && info.IsDir() {
+		return rootPath
+	}
+	return relationshipsOutputPath
+}
 
 type CustomValueRange struct {
 	Model                string `json:"Model"`
@@ -77,7 +89,7 @@ mesheryctl relationship generate --spreadsheet-id [Spreadsheet ID] --spreadsheet
 	RunE: func(cmd *cobra.Command, args []string) error {
 		outputPath := relationshipGenerateFlag.Output
 		if outputPath == "" {
-			outputPath = relationshipsOutputPath
+			outputPath = defaultRelationshipsOutputPath()
 		}
 
 		if relationshipGenerateFlag.File != "" {
@@ -93,6 +105,14 @@ mesheryctl relationship generate --spreadsheet-id [Spreadsheet ID] --spreadsheet
 			return err
 		}
 
+		if resp == nil {
+			return ErrEmptySheetData(fmt.Errorf("request to Google Spreadsheet returned empty response"))
+		}
+
+		if resp.HTTPStatusCode != 200 {
+			return ErrEmptySheetData(fmt.Errorf("request to Google Spreadsheet returned HTTP status %d", resp.HTTPStatusCode))
+		}
+
 		if len(resp.Values) <= 2 {
 			return ErrEmptySheetData(fmt.Errorf("no relationship data found in sheet"))
 		}
@@ -105,7 +125,7 @@ func init() {
 	generateCmd.Flags().StringVarP(&relationshipGenerateFlag.File, "file", "f", "", "path to the relationships CSV file")
 	generateCmd.Flags().StringVar(&relationshipGenerateFlag.SpreadsheetID, "spreadsheet-id", "", "spreadsheet ID for the integration spreadsheet")
 	generateCmd.Flags().StringVar(&relationshipGenerateFlag.SpreadsheetCred, "spreadsheet-cred", "", "base64 encoded credential to download the spreadsheet")
-	generateCmd.Flags().StringVarP(&relationshipGenerateFlag.Output, "output", "o", "", "path to the output JSON file")
+	generateCmd.Flags().StringVarP(&relationshipGenerateFlag.Output, "output", "o", "", "path to the output JSON file (default: docs/data/RelationshipsData.json in the repository root)")
 
 	generateCmd.MarkFlagsOneRequired("spreadsheet-id", "file")
 	generateCmd.MarkFlagsMutuallyExclusive("spreadsheet-id", "file")
@@ -163,37 +183,58 @@ func generateRelationshipsFromCSV(filePath string) ([]CustomValueRange, error) {
 	return customResp, nil
 }
 
+func cellToString(val interface{}) string {
+	if val == nil {
+		return ""
+	}
+	switch v := val.(type) {
+	case string:
+		return v
+	case fmt.Stringer:
+		return v.String()
+	default:
+		return fmt.Sprintf("%v", v)
+	}
+}
+
 func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
 	var customResp []CustomValueRange
 
 	for _, row := range resp.Values[2:] {
-		if len(row) >= minRelationshipCSVColumns && row[0] != "" {
+		if len(row) >= minRelationshipCSVColumns && cellToString(row[0]) != "" {
 			customResp = append(customResp, CustomValueRange{
-				Model:                row[0].(string),
-				Version:              row[1].(string),
-				Kind:                 row[2].(string),
-				Type:                 row[3].(string),
-				SubType:              row[4].(string),
-				MetadataDescription:  row[5].(string),
-				Docs:                 row[6].(string),
-				MetadataStyles:       row[7].(string),
-				EvalPolicy:           row[8].(string),
-				SelectorsDenyFrom:    row[9].(string),
-				SelectorsDenyTo:      row[10].(string),
-				SelectorsAllowFrom:   row[11].(string),
-				SelectorsAllowTo:     row[12].(string),
-				CompleteDefinition:   row[13].(string),
-				VisualizationExample: row[14].(string),
+				Model:                cellToString(row[0]),
+				Version:              cellToString(row[1]),
+				Kind:                 cellToString(row[2]),
+				Type:                 cellToString(row[3]),
+				SubType:              cellToString(row[4]),
+				MetadataDescription:  cellToString(row[5]),
+				Docs:                 cellToString(row[6]),
+				MetadataStyles:       cellToString(row[7]),
+				EvalPolicy:           cellToString(row[8]),
+				SelectorsDenyFrom:    cellToString(row[9]),
+				SelectorsDenyTo:      cellToString(row[10]),
+				SelectorsAllowFrom:   cellToString(row[11]),
+				SelectorsAllowTo:     cellToString(row[12]),
+				CompleteDefinition:   cellToString(row[13]),
+				VisualizationExample: cellToString(row[14]),
 			})
 		}
+	}
+
+	if len(customResp) == 0 {
+		return ErrEmptySheetData(fmt.Errorf("no valid relationship rows found in sheet"))
 	}
 
 	return saveRelationshipsJSON(customResp, jsonFilePath)
 }
 
 func saveRelationshipsJSON(data []CustomValueRange, jsonFilePath string) error {
-	jsonFormatter := display.NewJSONOutputFormatter(data).(*display.JSONOutputFormatter[[]CustomValueRange])
-	saver := display.NewJSONOutputFormatterSaver(*jsonFormatter)
+	formatter, ok := display.NewJSONOutputFormatter(data).(*display.JSONOutputFormatter[[]CustomValueRange])
+	if !ok || formatter == nil {
+		return fmt.Errorf("failed to create JSON output formatter for relationships")
+	}
+	saver := display.NewJSONOutputFormatterSaver(*formatter)
 	return saver.
 		WithFilePath(jsonFilePath).
 		Save()

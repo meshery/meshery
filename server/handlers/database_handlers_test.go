@@ -229,3 +229,394 @@ func TestGetSystemDatabase_Ordering(t *testing.T) {
 		})
 	}
 }
+
+// resetAuthProvider is a remote provider for the reset authorization tests.
+// It records whether the handler reached the database persister, so a denied
+// reset can be shown never to have touched the database.
+type resetAuthProvider struct {
+	*models.DefaultLocalProvider
+	persisterCalled bool
+}
+
+func (p *resetAuthProvider) GetProviderType() models.ProviderType {
+	return models.RemoteProviderType
+}
+
+func (p *resetAuthProvider) GetGenericPersister() *database.Handler {
+	p.persisterCalled = true
+	return nil
+}
+
+// resetTestUser builds a user the way the remote provider returns one, from
+// its wire shape, so the organization/role nesting under test is the one
+// SessionInjectorMiddleware actually hands the handler.
+func resetTestUser(t *testing.T, wire string) *models.User {
+	t.Helper()
+	var user models.User
+	require.NoError(t, json.Unmarshal([]byte(wire), &user))
+	return &user
+}
+
+// TestResetSystemDatabase_NonAdminIsForbidden is the regression test for any
+// authenticated member being able to reset the system database: the route
+// only required authentication, and the handler never looked at the caller,
+// so a plain member could drop every system table. A non-admin must now get
+// 403 before the database is reached at all.
+func TestResetSystemDatabase_NonAdminIsForbidden(t *testing.T) {
+	tests := []struct {
+		name string
+		user *models.User
+	}{
+		{
+			name: "plain member",
+			user: resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["user"]}]}}`),
+		},
+		{
+			name: "team admin is not an org or provider admin",
+			user: resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["team admin"]}]}}`),
+		},
+		{
+			name: "workspace admin is not an org or provider admin",
+			user: resetTestUser(t, `{"roleNames":["workspace admin"],"organizations":{"organizationsWithRoles":[{"roleNames":["workspace admin"]}]}}`),
+		},
+		{
+			name: "no roles measured",
+			user: resetTestUser(t, `{}`),
+		},
+		{
+			name: "nil user",
+			user: nil,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{config: &models.HandlerConfig{}, log: newTestLogger(t)}
+			provider := &resetAuthProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+			req := httptest.NewRequest(http.MethodDelete, "/api/system/database/reset", nil)
+			rec := httptest.NewRecorder()
+
+			h.ResetSystemDatabase(rec, req, nil, tc.user, provider)
+
+			require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+			assert.Equal(t, ErrResetForbiddenCode, decodeErrorBody(t, rec.Body.Bytes()).Code)
+			assert.False(t, provider.persisterCalled, "a denied reset must not reach the database")
+		})
+	}
+}
+
+// TestResetSystemDatabase_NilProviderIsForbidden pins the fail-closed nil
+// case: without a provider there is no local-provider exemption to claim and
+// no role to trust, so the reset is refused rather than attempted.
+func TestResetSystemDatabase_NilProviderIsForbidden(t *testing.T) {
+	h := &Handler{config: &models.HandlerConfig{}, log: newTestLogger(t)}
+	user := resetTestUser(t, `{"roleNames":["admin"]}`)
+	req := httptest.NewRequest(http.MethodDelete, "/api/system/database/reset", nil)
+	rec := httptest.NewRecorder()
+
+	h.ResetSystemDatabase(rec, req, nil, user, nil)
+
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Equal(t, ErrResetForbiddenCode, decodeErrorBody(t, rec.Body.Bytes()).Code)
+}
+
+// TestCanResetSystemDatabase covers who may reset: Provider Admin and Org
+// Admin, globally or in any one organization, plus the single-user local
+// provider. The allowed cases are asserted on the authorization decision
+// itself rather than by driving the handler, so the test never performs a
+// reset.
+func TestCanResetSystemDatabase(t *testing.T) {
+	remote := &resetAuthProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	local := &models.DefaultLocalProvider{}
+	local.Initialize()
+
+	tests := []struct {
+		name     string
+		user     *models.User
+		provider models.Provider
+		want     bool
+	}{
+		{
+			name:     "global admin role is provider admin",
+			user:     resetTestUser(t, `{"roleNames":["admin"]}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "provider admin role",
+			user:     resetTestUser(t, `{"roleNames":["Provider Admin"]}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "org admin in one organization",
+			user:     resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["user"]},{"roleNames":["org admin"]}]}}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "organization admin role name is normalized",
+			user:     resetTestUser(t, `{"organizations":{"organizationsWithRoles":[{"roleNames":[" Organization-Admin "]}]}}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "plain member",
+			user:     resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["user"]}]}}`),
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "organization memberships not measured",
+			user:     resetTestUser(t, `{"roleNames":["user"],"organizations":{}}`),
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "no organization memberships",
+			user:     resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[]}}`),
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "nil user on a remote provider",
+			user:     nil,
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "nil provider",
+			user:     resetTestUser(t, `{"roleNames":["admin"]}`),
+			provider: nil,
+			want:     false,
+		},
+		{
+			name:     "local provider is exempt",
+			user:     resetTestUser(t, `{}`),
+			provider: local,
+			want:     true,
+		},
+		{
+			name:     "local provider is exempt without a user",
+			user:     nil,
+			provider: local,
+			want:     true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, CanResetSystemDatabase(tc.user, tc.provider))
+		})
+	}
+}
+
+// TestCanFlushMeshSyncData covers who may flush a cluster's MeshSync data:
+// Workspace Admin, Org Admin, and Provider Admin - the Flush Meshsync data
+// permission key's role set - plus the single-user local provider. The
+// workspace-admin case is the one that distinguishes flush from reset:
+// a workspace admin may flush but must not reset the system database.
+func TestCanFlushMeshSyncData(t *testing.T) {
+	remote := &resetAuthProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	local := &models.DefaultLocalProvider{}
+	local.Initialize()
+
+	tests := []struct {
+		name     string
+		user     *models.User
+		provider models.Provider
+		want     bool
+	}{
+		{
+			name:     "workspace admin in one organization",
+			user:     resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["workspace admin"]}]}}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "workspace admin role name is normalized",
+			user:     resetTestUser(t, `{"roleNames":[" Workspace-Admin "]}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "org admin",
+			user:     resetTestUser(t, `{"organizations":{"organizationsWithRoles":[{"roleNames":["organization admin"]}]}}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "global admin role is provider admin",
+			user:     resetTestUser(t, `{"roleNames":["admin"]}`),
+			provider: remote,
+			want:     true,
+		},
+		{
+			name:     "team admin is not a workspace, org, or provider admin",
+			user:     resetTestUser(t, `{"roleNames":["team admin"],"organizations":{"organizationsWithRoles":[{"roleNames":["team admin"]}]}}`),
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "academy admin is not a workspace, org, or provider admin",
+			user:     resetTestUser(t, `{"roleNames":["academy admin"]}`),
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "plain member",
+			user:     resetTestUser(t, `{"roleNames":["user"],"organizations":{"organizationsWithRoles":[{"roleNames":["user"]}]}}`),
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "organization memberships not measured",
+			user:     resetTestUser(t, `{"roleNames":["user"],"organizations":{}}`),
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "nil user on a remote provider",
+			user:     nil,
+			provider: remote,
+			want:     false,
+		},
+		{
+			name:     "nil provider",
+			user:     resetTestUser(t, `{"roleNames":["workspace admin"]}`),
+			provider: nil,
+			want:     false,
+		},
+		{
+			name:     "local provider is exempt",
+			user:     resetTestUser(t, `{}`),
+			provider: local,
+			want:     true,
+		},
+		{
+			name:     "local provider is exempt without a user",
+			user:     nil,
+			provider: local,
+			want:     true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, CanFlushMeshSyncData(tc.user, tc.provider))
+		})
+	}
+
+	workspaceAdmin := resetTestUser(t, `{"roleNames":["workspace admin"]}`)
+	assert.True(t, CanFlushMeshSyncData(workspaceAdmin, remote), "workspace admin may flush")
+	assert.False(t, CanResetSystemDatabase(workspaceAdmin, remote), "workspace admin must not reset the system database")
+}
+
+// embeddedNilProvider embeds a nil models.Provider interface, so any method
+// call on it panics - the shape resolver test stubs take. Authorization
+// must fail closed on it rather than crash.
+type embeddedNilProvider struct {
+	models.Provider
+}
+
+func TestAdminActionPredicates_PanickingProviderFailsClosed(t *testing.T) {
+	admin := resetTestUser(t, `{"roleNames":["admin"]}`)
+	provider := &embeddedNilProvider{}
+
+	assert.NotPanics(t, func() {
+		assert.False(t, CanResetSystemDatabase(admin, provider))
+		assert.False(t, CanFlushMeshSyncData(admin, provider))
+	})
+
+	var typedNilLocal *models.DefaultLocalProvider
+	assert.False(t, CanResetSystemDatabase(admin, typedNilLocal), "typed-nil local provider is not exempt")
+	assert.False(t, CanFlushMeshSyncData(admin, typedNilLocal), "typed-nil local provider is not exempt")
+}
+
+func TestGetSystemDatabase_NilGuards(t *testing.T) {
+	t.Run("nil handler receiver returns 500 without panicking", func(t *testing.T) {
+		var h *Handler
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil dbHandler returns 500 without panicking", func(t *testing.T) {
+		h := &Handler{}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil dbHandler.DB returns 500 without panicking", func(t *testing.T) {
+		h := &Handler{dbHandler: &database.Handler{}}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+		}
+	})
+
+	t.Run("nil request returns 400 without panicking", func(t *testing.T) {
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, nil, nil, nil, nil)
+
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
+		}
+	})
+
+	t.Run("request with nil URL returns 400 without panicking", func(t *testing.T) {
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
+		w := httptest.NewRecorder()
+
+		h.GetSystemDatabase(w, &http.Request{}, nil, nil, nil)
+
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
+		}
+	})
+
+	t.Run("nil logger with failing ResponseWriter does not panic", func(t *testing.T) {
+		h := &Handler{dbHandler: newSystemDatabaseTestDB(t)}
+		req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+		w := &failingDBResponseWriter{header: make(http.Header)}
+
+		h.GetSystemDatabase(w, req, nil, nil, nil)
+
+		if w.writes < 1 {
+			t.Fatalf("Expected handler to attempt writing the response body at least once, got %d writes", w.writes)
+		}
+	})
+}
+
+type failingDBResponseWriter struct {
+	header http.Header
+	writes int
+}
+
+func (f *failingDBResponseWriter) Header() http.Header {
+	return f.header
+}
+
+func (f *failingDBResponseWriter) WriteHeader(int) {}
+
+func (f *failingDBResponseWriter) Write(_ []byte) (int, error) {
+	f.writes++
+	return 0, http.ErrHandlerTimeout
+}

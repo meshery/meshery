@@ -251,7 +251,8 @@ func TestImplicitTransitionsLeaveASharedOperatorInstalled(t *testing.T) {
 		run  func(*MesheryControllersHelper, *OperatorTracker, K8sContext)
 	}{
 		{
-			// reconcileMeshsyncDeploymentMode and the connection update handler.
+			// reconcileMeshsyncDeploymentMode (shared by setMeshsyncDeploymentModeAction,
+			// UpdateConnectionControllersConfig, and reconcileInheritedDeploymentMode).
 			name: "switches to embedded",
 			run: func(mch *MesheryControllersHelper, ot *OperatorTracker, k8sctx K8sContext) {
 				mch.DetachFromCluster(context.Background(), ot, k8sctx)
@@ -593,7 +594,7 @@ func (o *panickingOperator) Undeploy() error { panic("helm uninstall faulted") }
 // TestPanickingHelmActionReleasesTheClusterLock: the cluster Helm lock is
 // scoped to the Helm call alone, so a call that panics must still release it.
 // Otherwise every later connection to that cluster blocks forever on connect,
-// holding its own setupLock.
+// holding its own controllerLock and lifecycleMu.
 func TestPanickingHelmActionReleasesTheClusterLock(t *testing.T) {
 	ot := NewOperatorTracker(false)
 	cluster := newFakeCluster()

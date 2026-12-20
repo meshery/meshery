@@ -37,24 +37,73 @@ func formatScalar(val interface{}) string {
 	}
 }
 
-// Filler - filler stage processes the pattern to subsitute Pattern
+// Filler resolves references for deployment.
 func Filler(skipPrintLogs bool) ChainStageFunction {
+	return FillerFor(nil, skipPrintLogs)
+}
+
+// Undeploy may need an ignored component's values and dependencies.
+// Only active components are validated and sent to the cluster.
+func FillerFor(prov ServiceInfoProvider, skipPrintLogs bool) ChainStageFunction {
 	return func(data *Data, err error, next ChainStageNextFunction) {
 		if err != nil {
 			next(data, err)
 			return
 		}
-		// Flatten the service map to perform queries
+		isDelete := prov != nil && prov.IsDelete()
+		lookup := referenceable(data, isDelete)
 		flattenedComponent := map[string]interface{}{}
-		utils.FlattenMap("", utils.ToMapStringInterface(data.Pattern), flattenedComponent)
-		if !skipPrintLogs {
+		utils.FlattenMap("", utils.ToMapStringInterface(lookup), flattenedComponent)
+		// Never print the contents of ignored declarations.
+		if !skipPrintLogs && lookup == data.Pattern {
 			fmt.Printf("%+#v\n", flattenedComponent)
+		}
+		// Only dependsOn can keep us from removing an ignored component's
+		// prerequisites. Leave its other references alone.
+		if isDelete && len(data.Pattern.Components) > 0 {
+			for _, c := range ignoredComponents(data.declared) {
+				if c.Metadata.IsAnnotation {
+					continue
+				}
+				if err := fillDependsOn(data.Pattern.Name, c, flattenedComponent); err != nil {
+					next(data, resolveReferenceError(err))
+					return
+				}
+			}
 		}
 		err = fill(data.Pattern, flattenedComponent)
 		if next != nil {
 			next(data, err)
 		}
 	}
+}
+
+// Keep the original indexes. Deployment leaves a gap at every ignored
+// component. Cleanup can still need its declared value, e.g. a namespace.
+func referenceable(data *Data, isDelete bool) *pattern.PatternFile {
+	if data.declared == nil || len(data.declared) == len(data.Pattern.Components) {
+		return data.Pattern
+	}
+
+	design := *data.Pattern
+	if isDelete {
+		design.Components = data.declared
+		return &design
+	}
+
+	active := make(map[*component.ComponentDefinition]bool, len(data.Pattern.Components))
+	for _, c := range data.Pattern.Components {
+		active[c] = true
+	}
+
+	design.Components = make([]*component.ComponentDefinition, len(data.declared))
+	for i, c := range data.declared {
+		if active[c] {
+			design.Components[i] = c
+		}
+	}
+
+	return &design
 }
 
 // fill resolves references across all components within the design pattern file.
@@ -101,17 +150,14 @@ func fillDependsOn(designName string, component *component.ComponentDefinition, 
 	}
 
 	for i, d := range dependsOn {
-		k, ok := matchPattern(d)
-		if !ok {
-			continue
+		val, ok, err := fillMapString(d, flattenedPattern)
+		if err != nil {
+			return fmt.Errorf("failed to resolve reference \"%s\": %w", "dependsOn", err)
 		}
 
-		val, found := flattenedPattern[k]
-		if !found || mutils.IsInterfaceNil(val) {
-			return fmt.Errorf("failed to resolve reference \"%s\": %s", "dependsOn", k)
+		if ok {
+			dependsOn[i] = val
 		}
-
-		dependsOn[i] = formatScalar(val)
 	}
 
 	component.Metadata.AdditionalProperties["dependsOn"] = dependsOn
@@ -121,22 +167,28 @@ func fillDependsOn(designName string, component *component.ComponentDefinition, 
 
 // fillVersion resolves references declared in a component's model or component version.
 func fillVersion(component *component.ComponentDefinition, flattenedPattern map[string]interface{}) error {
-	if versionKey, ok := matchPattern(component.Model.Model.Version); ok {
-		val, found := flattenedPattern[versionKey]
-		if !found || mutils.IsInterfaceNil(val) {
-			return fmt.Errorf("failed to resolve reference \"%s\": %s", "version", versionKey)
-		}
-
-		component.Model.Model.Version = formatScalar(val)
+	// Model is nil when the design omits it and the registry could not supply it.
+	// The Validator stage then looks the model up by its reference, so that is the
+	// version to resolve.
+	modelVersion := &component.ModelReference.Model.Version
+	if component.Model != nil {
+		modelVersion = &component.Model.Model.Version
 	}
 
-	if compVerKey, ok := matchPattern(component.Component.Version); ok {
-		val, found := flattenedPattern[compVerKey]
-		if !found || mutils.IsInterfaceNil(val) {
-			return fmt.Errorf("failed to resolve reference \"%s\": %s", "version", compVerKey)
-		}
+	val, ok, err := fillMapString(*modelVersion, flattenedPattern)
+	if err != nil {
+		return fmt.Errorf("failed to resolve reference \"%s\": %w", "model version", err)
+	}
+	if ok {
+		*modelVersion = val
+	}
 
-		component.Component.Version = formatScalar(val)
+	val, ok, err = fillMapString(component.Component.Version, flattenedPattern)
+	if err != nil {
+		return fmt.Errorf("failed to resolve reference \"%s\": %w", "component version", err)
+	}
+	if ok {
+		component.Component.Version = val
 	}
 
 	return nil
@@ -164,34 +216,28 @@ func fillNamespace(component *component.ComponentDefinition, flattenedPattern ma
 		return errors.Wrapf(err, "failed to resolve namespace reference for \"%s: %s\"", component.DisplayName, component.Component.Kind)
 	}
 
-	nsKey, ok := matchPattern(namespaceKey)
+	namespace, ok, err := fillMapString(namespaceKey, flattenedPattern)
+	if err != nil {
+		return errors.Wrapf(err, "failed to resolve namespace reference for \"%s: %s\"", component.DisplayName, component.Component.Kind)
+	}
 	if !ok {
 		return nil
 	}
 
-	val, found := flattenedPattern[nsKey]
-	if !found || mutils.IsInterfaceNil(val) {
-		return fmt.Errorf("invalid reference query: %s", nsKey)
-	}
-
-	configurationMetadata["namespace"] = formatScalar(val)
+	configurationMetadata["namespace"] = namespace
 	component.Configuration["metadata"] = configurationMetadata
 	return nil
 }
 
 // fillType resolves references declared in a component's kind definition.
 func fillType(component *component.ComponentDefinition, flattenedPattern map[string]interface{}) error {
-	kindKey, ok := matchPattern(component.Component.Kind)
-	if !ok {
-		return nil
+	val, ok, err := fillMapString(component.Component.Kind, flattenedPattern)
+	if err != nil {
+		return errors.Wrapf(err, "failed to resolve \"kind\" reference for \"%s: %s\"", component.DisplayName, component.Component.Kind)
 	}
-
-	val, found := flattenedPattern[kindKey]
-	if !found || mutils.IsInterfaceNil(val) {
-		return errors.Wrapf(fmt.Errorf("failed to resolve reference"), "failed to resolve \"kind\" reference for \"%s: %s\"", kindKey, component.Component.Kind)
+	if ok {
+		component.Component.Kind = val
 	}
-
-	component.Component.Kind = formatScalar(val)
 	return nil
 }
 
@@ -300,16 +346,4 @@ func fillMapString(str string, flattenedPattern map[string]interface{}) (string,
 	}
 
 	return result, true, nil
-}
-
-// matchPattern takes in a string and tests it against the pattern
-// if match is successful it returns the string after removing the pattern
-// specific details from it
-func matchPattern(str string) (string, bool) {
-	sub := FillerRegex.FindStringSubmatch(str)
-	if len(sub) < 2 {
-		return "", false
-	}
-
-	return sub[1], true
 }

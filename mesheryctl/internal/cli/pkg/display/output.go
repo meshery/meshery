@@ -1,17 +1,19 @@
 package display
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/ghodss/yaml"
 	"github.com/pkg/errors"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"gopkg.in/yaml.v3"
 )
 
 type OutputFormatter[T any] interface {
@@ -113,7 +115,6 @@ func NewJSONOutputFormatterSaver[T any](outputFormatter JSONOutputFormatter[T]) 
 }
 
 func (j *JSONOutputFormatter[T]) WithOutput(out io.Writer) OutputFormatter[T] {
-	utils.Log.Debug("Setting output writer for JSON output formatter")
 	j.Out = out
 	return j
 }
@@ -124,7 +125,6 @@ func (j *JSONOutputFormatter[T]) WithEncoderSettings(settings JsonEncoderSetting
 }
 
 func (j *JSONOutputFormatter[T]) Display() error {
-	utils.Log.Debug("\nDebug: Displaying data using JSON output formatter\n")
 	if j.Out == nil {
 		j.Out = os.Stdout
 	}
@@ -192,7 +192,7 @@ func (y *YAMLOutputFormatterSaver[T]) Save() error {
 	var err error
 
 	fmt.Println()
-	if output, err = yaml.Marshal(y.OutputFormatter.Data); err != nil {
+	if output, err = marshalYAML(y.OutputFormatter.Data); err != nil {
 		return utils.ErrMarshal(errors.Wrap(err, "failed to format output in yaml"))
 	}
 
@@ -220,18 +220,61 @@ func (y *YAMLOutputFormatter[T]) WithOutput(out io.Writer) OutputFormatter[T] {
 }
 
 func (y *YAMLOutputFormatter[T]) Display() error {
-	utils.Log.Debug("\nDebug: Displaying data using YAML output formatter\n")
 	if y.Out == nil {
 		y.Out = os.Stdout
 	}
 
-	encoder := yaml.NewEncoder(y.Out)
+	output, err := marshalYAML(y.Data)
+	if err != nil {
+		return ErrEncodingData(err, "yaml")
+	}
 
-	if err := encoder.Encode(y.Data); err != nil {
+	if _, err := y.Out.Write(output); err != nil {
 		return ErrEncodingData(err, "yaml")
 	}
 
 	return nil
+}
+
+// marshalYAML renders data as YAML from its JSON representation.
+//
+// Schema types such as component and model metadata keep unknown keys in an
+// AdditionalProperties map tagged `json:"-" yaml:"-"` and write them back
+// only from a custom MarshalJSON. Encoding such a value directly with a YAML
+// encoder drops those keys, so YAML output would differ from JSON output.
+// Going through JSON keeps both formats identical.
+//
+// Keys come out sorted, and fields follow their json tags and omission rules.
+func marshalYAML(data any) ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(data); err != nil {
+		return nil, err
+	}
+
+	return yaml.JSONToYAML(escapeYAMLUnsafeRunes(buf.Bytes()))
+}
+
+// escapeYAMLUnsafeRunes rewrites raw runes that a YAML reader would fold into
+// a line break or reject (U+007F to U+009F, U+FFFE and U+FFFF) as \uXXXX
+// escapes. These runes can only occur inside JSON strings, where the escape
+// is valid in both JSON and YAML double-quoted scalars.
+func escapeYAMLUnsafeRunes(in []byte) []byte {
+	var out bytes.Buffer
+	out.Grow(len(in))
+
+	for i := 0; i < len(in); {
+		r, size := utf8.DecodeRune(in[i:])
+		if (r >= 0x7f && r <= 0x9f) || r == 0xfffe || r == 0xffff {
+			fmt.Fprintf(&out, `\u%04x`, r)
+		} else {
+			out.Write(in[i : i+size])
+		}
+		i += size
+	}
+
+	return out.Bytes()
 }
 
 var validOutputFormat = []string{"json", "yaml"}
