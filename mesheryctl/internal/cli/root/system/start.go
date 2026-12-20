@@ -571,34 +571,40 @@ func applyHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Context, me
 		chartVersion = mesheryImageVersion
 	}
 	action := "install"
-	if act == meshkitkube.UNINSTALL {
+	switch act {
+	case meshkitkube.UPGRADE:
+		action = "upgrade"
+	case meshkitkube.UNINSTALL:
 		action = "uninstall"
 	}
-	errServer := kubeClient.ApplyHelmChart(meshkitkube.ApplyHelmChartConfig{
+	upgradeIfInstalled := act == meshkitkube.INSTALL
+	errServer := applyHelmChart(kubeClient, meshkitkube.ApplyHelmChartConfig{
 		Namespace:       utils.MesheryNamespace,
-		ReleaseName:     "meshery",
+		ReleaseName:     mesheryReleaseName,
 		CreateNamespace: true,
 		ChartLocation: meshkitkube.HelmChartLocation{
 			Repository: utils.HelmChartURL,
 			Chart:      utils.HelmChartName,
 			Version:    chartVersion,
 		},
-		OverrideValues: overrideValues,
-		Action:         act,
+		OverrideValues:     overrideValues,
+		Action:             act,
+		UpgradeIfInstalled: upgradeIfInstalled,
 		// the helm chart will be downloaded to ~/.meshery/manifests if it doesn't exist
 		DownloadLocation: path.Join(utils.MesheryFolder, utils.ManifestsFolder),
 		DryRun:           dryRun,
 	})
-	errOperator := kubeClient.ApplyHelmChart(meshkitkube.ApplyHelmChartConfig{
+	errOperator := applyHelmChart(kubeClient, meshkitkube.ApplyHelmChartConfig{
 		Namespace:       utils.MesheryNamespace,
-		ReleaseName:     "meshery-operator",
+		ReleaseName:     mesheryOperatorReleaseName,
 		CreateNamespace: true,
 		ChartLocation: meshkitkube.HelmChartLocation{
 			Repository: utils.HelmChartURL,
 			Chart:      utils.HelmChartOperatorName,
 			Version:    chartVersion,
 		},
-		Action: act,
+		Action:             act,
+		UpgradeIfInstalled: upgradeIfInstalled,
 		// the helm chart will be downloaded to ~/.meshery/manifests if it doesn't exist
 		DownloadLocation: path.Join(utils.MesheryFolder, utils.ManifestsFolder),
 		DryRun:           dryRun,
