@@ -156,12 +156,16 @@ func mergeCredentialSecretsForType(credentialType string, existing, incoming map
 	}
 	merged := cloneSecretMap(resolvedExisting)
 	migratedLegacyString := false
-	if authKey, ok := legacyAuthMigrationKey(credentialType); ok && existing != nil && isLegacyWrapper(existing) {
+	emptyStoredLegacyWrapper := false
+	migrationAuthKey, isGrafana := legacyAuthMigrationKey(credentialType)
+	if isGrafana && existing != nil && isLegacyWrapper(existing) {
 		if legacyToken, ok := existing["secret"].(string); ok {
 			merged = make(map[string]interface{})
 			if legacyToken != "" {
-				merged[authKey] = legacyToken
+				merged[migrationAuthKey] = legacyToken
 				migratedLegacyString = true
+			} else {
+				emptyStoredLegacyWrapper = true
 			}
 		}
 	}
@@ -177,21 +181,23 @@ func mergeCredentialSecretsForType(credentialType string, existing, incoming map
 			if rotated {
 				return merged, migratedLegacyString
 			}
+			if emptyStoredLegacyWrapper {
+				if secretStr != "" {
+					merged[migrationAuthKey] = secretStr
+				}
+				return merged, migratedLegacyString
+			}
 		}
 	}
 	legacySecretReplaced := false
-	if authKey, ok := legacyAuthMigrationKey(credentialType); ok {
-		_, hasExplicitCanonical := resolvedIncoming[authKey]
-		_, hasExistingCanonical := merged[authKey]
-		emptyStoredLegacyWrapper := false
-		if existing != nil && isLegacyWrapper(existing) {
-			if legacyToken, ok := existing["secret"].(string); ok && legacyToken == "" {
-				emptyStoredLegacyWrapper = true
-			}
-		}
+	if isGrafana {
+		_, hasExplicitCanonical := resolvedIncoming[migrationAuthKey]
+		_, hasExistingCanonical := merged[migrationAuthKey]
 		if (hasExistingCanonical || emptyStoredLegacyWrapper) && !hasExplicitCanonical {
 			if secretStr, ok := resolvedIncoming["secret"].(string); ok {
-				merged[authKey] = secretStr
+				if hasExistingCanonical || secretStr != "" {
+					merged[migrationAuthKey] = secretStr
+				}
 				legacySecretReplaced = true
 			}
 		}

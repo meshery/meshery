@@ -244,14 +244,26 @@ func TestLocalUpdateUserCredential(t *testing.T) {
 
 	t.Run("clears empty legacy wrapper in DB when updating with empty secret", func(t *testing.T) {
 		for _, tc := range []struct {
-			name   string
-			secret core.Map
+			name     string
+			secret   core.Map
+			incoming core.Map
 		}{
 			{
 				name: "empty legacy string wrapper",
 				secret: core.Map{
 					"credentialName": "legacy-grafana",
 					"secret":         "",
+				},
+				incoming: core.Map{},
+			},
+			{
+				name: "empty legacy string wrapper with empty incoming secret",
+				secret: core.Map{
+					"credentialName": "legacy-grafana",
+					"secret":         "",
+				},
+				incoming: core.Map{
+					"secret": "",
 				},
 			},
 			{
@@ -260,6 +272,7 @@ func TestLocalUpdateUserCredential(t *testing.T) {
 					"credentialName": "legacy-grafana",
 					"secret":         map[string]interface{}{},
 				},
+				incoming: core.Map{},
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -279,7 +292,7 @@ func TestLocalUpdateUserCredential(t *testing.T) {
 					UserId: userID,
 					Name:   "legacy-grafana-renamed",
 					Type:   "grafana",
-					Secret: core.Map{},
+					Secret: tc.incoming,
 				})
 				if err != nil {
 					t.Fatalf("update: %v", err)

@@ -462,19 +462,75 @@ func TestMergeCredentialSecrets(t *testing.T) {
 			"credentialName": "legacy-grafana",
 			"secret":         "",
 		}
-		incoming := map[string]interface{}{
-			"secret": "new-token",
+		tests := []struct {
+			name     string
+			incoming map[string]interface{}
+			want     map[string]interface{}
+			wantAuth string
+		}{
+			{
+				name:     "bare legacy string replacement",
+				incoming: map[string]interface{}{"secret": "new-token"},
+				want:     map[string]interface{}{"grafanaAPIKey": "new-token"},
+				wantAuth: "new-token",
+			},
+			{
+				name:     "wrapped credentialName replacement",
+				incoming: map[string]interface{}{"credentialName": "legacy-grafana", "secret": "new-token"},
+				want:     map[string]interface{}{"grafanaAPIKey": "new-token"},
+				wantAuth: "new-token",
+			},
+			{
+				name:     "wrapped name replacement",
+				incoming: map[string]interface{}{"name": "legacy-grafana", "secret": "new-token"},
+				want:     map[string]interface{}{"grafanaAPIKey": "new-token"},
+				wantAuth: "new-token",
+			},
+			{
+				name:     "mixed canonical and legacy string replacement",
+				incoming: map[string]interface{}{"grafanaURL": "https://g.example", "secret": "new-token"},
+				want:     map[string]interface{}{"grafanaURL": "https://g.example", "grafanaAPIKey": "new-token"},
+				wantAuth: "new-token",
+			},
+			{
+				name:     "bare empty secret clears wrapper",
+				incoming: map[string]interface{}{"secret": ""},
+				want:     map[string]interface{}{},
+				wantAuth: "",
+			},
+			{
+				name:     "wrapped credentialName empty secret clears wrapper",
+				incoming: map[string]interface{}{"credentialName": "legacy-grafana", "secret": ""},
+				want:     map[string]interface{}{},
+				wantAuth: "",
+			},
+			{
+				name:     "wrapped name empty secret clears wrapper",
+				incoming: map[string]interface{}{"name": "legacy-grafana", "secret": ""},
+				want:     map[string]interface{}{},
+				wantAuth: "",
+			},
+			{
+				name:     "mixed canonical and empty secret drops secret without blank key",
+				incoming: map[string]interface{}{"grafanaURL": "https://g.example", "secret": ""},
+				want:     map[string]interface{}{"grafanaURL": "https://g.example"},
+				wantAuth: "",
+			},
 		}
 
-		got, _ := mergeCredentialSecretsForType("grafana", existing, incoming)
-		want := map[string]interface{}{
-			"grafanaAPIKey": "new-token",
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("mergeCredentialSecretsForType() = %#v, want %#v", got, want)
-		}
-		if auth := CredentialAuthSecret(got); auth != "new-token" {
-			t.Fatalf("CredentialAuthSecret() = %q, want %q", auth, "new-token")
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				got, migrated := mergeCredentialSecretsForType("grafana", existing, tt.incoming)
+				if migrated {
+					t.Fatalf("migrated = true, want false")
+				}
+				if !reflect.DeepEqual(got, tt.want) {
+					t.Fatalf("mergeCredentialSecretsForType() = %#v, want %#v", got, tt.want)
+				}
+				if auth := CredentialAuthSecret(got); auth != tt.wantAuth {
+					t.Fatalf("CredentialAuthSecret() = %q, want %q", auth, tt.wantAuth)
+				}
+			})
 		}
 	})
 
