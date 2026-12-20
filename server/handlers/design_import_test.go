@@ -280,6 +280,7 @@ func TestDesignFileImportHandler_RejectedToken_NilError_ReturnsInternalServerErr
 		t.Fatalf("expected error code %s, got %s", ErrRetrieveUserTokenCode, decoded.Code)
 	}
 }
+
 func TestExtractSavedDesignID(t *testing.T) {
 	sliceID := uuid.Must(uuid.NewV4())
 	singleID := uuid.Must(uuid.NewV4())
@@ -308,6 +309,18 @@ func TestExtractSavedDesignID(t *testing.T) {
 	if got, ok := extractSavedDesignID([]byte("{}"), nil); ok || got != uuid.Nil {
 		t.Fatalf("expected no ID, got %s (ok=%v)", got, ok)
 	}
+
+	if got, ok := extractSavedDesignID([]byte("[]"), nil); ok || got != uuid.Nil {
+		t.Fatalf("expected no ID for empty slice, got %s (ok=%v)", got, ok)
+	}
+
+	nilFirstByt, err := json.Marshal([]models.MesheryPattern{{}, {ID: &sliceID}})
+	if err != nil {
+		t.Fatalf("marshal nil-first slice: %v", err)
+	}
+	if got, ok := extractSavedDesignID(nilFirstByt, nil); !ok || got != sliceID {
+		t.Fatalf("expected second element ID %s when first is nil, got %s (ok=%v)", sliceID, got, ok)
+	}
 }
 
 func TestDesignFileImportHandler_SuccessEventUsesSavedDesignIDAsActedUpon(t *testing.T) {
@@ -322,10 +335,12 @@ func TestDesignFileImportHandler_SuccessEventUsesSavedDesignIDAsActedUpon(t *tes
 		config:          &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
 	}
 
-	savedID := uuid.Must(uuid.NewV4())
+	responseID := uuid.Must(uuid.NewV4())
+	mutatedID := uuid.Must(uuid.NewV4())
 	var persistedEvents []*events.Event
 	provider := &recordingImportProvider{
-		savedID: savedID,
+		responseID: responseID,
+		mutatedID:  mutatedID,
 		onPersist: func(e *events.Event) {
 			persistedEvents = append(persistedEvents, e)
 		},
@@ -361,8 +376,8 @@ func TestDesignFileImportHandler_SuccessEventUsesSavedDesignIDAsActedUpon(t *tes
 		t.Fatalf("expected 1 persisted event, got %d", len(persistedEvents))
 	}
 	ev := persistedEvents[0]
-	if ev.ActedUpon != savedID {
-		t.Fatalf("expected ActedUpon %s, got %s", savedID, ev.ActedUpon)
+	if ev.ActedUpon != responseID {
+		t.Fatalf("expected ActedUpon %s (response ID), got %s", responseID, ev.ActedUpon)
 	}
 	if ev.Owner == nil || *ev.Owner != user.ID {
 		t.Fatalf("expected owner %s, got %v", user.ID, ev.Owner)
@@ -371,8 +386,9 @@ func TestDesignFileImportHandler_SuccessEventUsesSavedDesignIDAsActedUpon(t *tes
 
 type recordingImportProvider struct {
 	mockImportProvider
-	savedID   uuid.UUID
-	onPersist func(*events.Event)
+	responseID uuid.UUID
+	mutatedID  uuid.UUID
+	onPersist  func(*events.Event)
 }
 
 func (p *recordingImportProvider) GetProviderToken(_ *http.Request) (string, error) {
@@ -380,8 +396,10 @@ func (p *recordingImportProvider) GetProviderToken(_ *http.Request) (string, err
 }
 
 func (p *recordingImportProvider) SaveMesheryPattern(_ string, pat *models.MesheryPattern) ([]byte, error) {
-	pat.ID = &p.savedID
-	return json.Marshal([]models.MesheryPattern{*pat})
+	respPattern := *pat
+	respPattern.ID = &p.responseID
+	pat.ID = &p.mutatedID
+	return json.Marshal([]models.MesheryPattern{respPattern})
 }
 
 func (p *recordingImportProvider) PersistEvent(event events.Event, _ string) (models.PersistedEvent, error) {
