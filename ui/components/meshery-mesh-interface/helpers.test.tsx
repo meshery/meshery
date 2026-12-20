@@ -672,6 +672,63 @@ describe('sanitizeNumericArrayItems', () => {
     expect(value).toEqual(snapshot);
   });
 
+  it('preserves pre-existing numeric array entries when an unmatched item has conflicting candidates', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'a', ports: [null, 80] },
+        { name: 'b', ports: [null, 90] },
+      ],
+    };
+    const value = { items: [{ name: 'a', ports: [null, 90] }] };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ name: 'a', ports: [null, 90] }],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('sanitizes a newly added object item when the previous array was empty', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = { items: [] };
+    const value = { items: [{ name: 'new', ports: [''] }] };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ name: 'new', ports: [] }],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
   it('still sanitizes a changed nested numeric array after a sibling object-array item is removed', () => {
     const schema = {
       type: 'object',
