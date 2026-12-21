@@ -10,7 +10,8 @@
 # (the legacy git.io/meshery shortlink now redirects to a 404). The published
 # installer validates ADAPTERS before prompting for PLATFORM, downloading or
 # installing mesheryctl, or creating a context, so unsupported-only input fails
-# fast with a warning per adapter and an error.
+# fast with a warning per adapter and an error, while mixed input warns on
+# unsupported entries and proceeds to the platform prompt with supported ones.
 #
 # The published installer runs unmodified. Only its side effects outside the
 # test are replaced: the release download is served from a local archive, the
@@ -134,6 +135,16 @@ assert_rejected_before_install() {
     assert_file_not_exists "$INSTALLED_CONFIG"
 }
 
+# require_util_linux_script
+# Skips interactive PTY tests on BSD/macOS where `script` lacks util-linux
+# flags (-e, -f, -c). The CI runner (ubuntu-24.04 in mesheryctl-e2e.yaml)
+# provides util-linux `script`, so these tests execute in CI.
+require_util_linux_script() {
+    if ! script --version 2>/dev/null | grep -q util-linux; then
+        skip "script (util-linux) is required to run the installer with a pseudo-terminal"
+    fi
+}
+
 @test "[TC-6][cut=Installer / Bash Script][tg=Installation] given each supported adapter in ADAPTERS when running the installer then mesheryctl is installed and started with a new context holding only that adapter" {
     local mapping=(
         consul:meshery-consul
@@ -196,9 +207,7 @@ assert_rejected_before_install() {
 }
 
 @test "[TC-6][cut=Installer / Bash Script][tg=Installation] given ADAPTERS without PLATFORM when the platform prompt is answered then mesheryctl is installed and started with a new context holding only that adapter" {
-    if ! script --version 2>/dev/null | grep -q util-linux; then
-        skip "script (util-linux) is required to answer the prompt from a terminal"
-    fi
+    require_util_linux_script
 
     INSTALL_TTY_INPUT="$PLATFORM_UNDER_TEST" run_installer "$BATS_TEST_TMPDIR/answered" ADAPTERS="consul"
     assert_success
@@ -216,9 +225,7 @@ assert_rejected_before_install() {
 }
 
 @test "[TC-8][cut=Installer / Bash Script][tg=Installation] given an invalid adapter without PLATFORM on an interactive terminal when running the installer then it still fails before prompting or creating a context" {
-    if ! script --version 2>/dev/null | grep -q util-linux; then
-        skip "script (util-linux) is required to run the installer with a pseudo-terminal"
-    fi
+    require_util_linux_script
 
     INSTALL_TTY_INPUT="$PLATFORM_UNDER_TEST" run_installer "$BATS_TEST_TMPDIR/tc8-invalid-tty" ADAPTERS="bob"
     assert_rejected_before_install
@@ -232,4 +239,16 @@ assert_rejected_before_install() {
     assert_output --partial "WARNING: Adapter 'bob' is not supported by this installer and will be skipped."
     assert_output --partial "WARNING: Adapter 'notanadapter' is not supported by this installer and will be skipped."
     refute_output --partial "Enter a platform to deploy Meshery."
+}
+
+@test "[TC-8][cut=Installer / Bash Script][tg=Installation] given a supported and an invalid adapter without PLATFORM when the platform prompt is answered then it warns and proceeds with only the supported adapter" {
+    require_util_linux_script
+
+    INSTALL_TTY_INPUT="$PLATFORM_UNDER_TEST" run_installer "$BATS_TEST_TMPDIR/tc8-mixed-tty" ADAPTERS="consul bob"
+    assert_success
+    assert_output --partial "WARNING: Adapter 'bob' is not supported by this installer and will be skipped."
+    assert_output --partial "Enter a platform to deploy Meshery. Available platforms [docker, kubernetes]:"
+    refute_output --partial "Invalid platform"
+
+    assert_installed_with_components '["meshery-consul"]'
 }
