@@ -254,7 +254,7 @@ mesheryctl design export <design-name-or-ID> [--type <type>] [-o <directory>]
 
 - `--type` is one of:
     - `current` (default): the design as Meshery stores it now.
-    - `original`: the file you originally imported, such as a Helm chart, a manifest, or an OCI image archive. If you imported an OCI image archive, `mesheryctl` saves the original bytes as a `.tar` file that you can reimport directly.
+    - `original`: the file you originally imported, such as a Helm chart, a manifest, or an OCI image archive. When Meshery Server identifies an original OCI archive as `application/tar` or `application/x-tar`, `mesheryctl` saves its original bytes as a `.tar` file that you can reimport directly. Older servers that report the archive as YAML cause `mesheryctl` to save it with a `.yaml` extension.
     - `oci`: the design as an OCI image.
 - `-o` is the directory to save the file in. The default is the current directory.
 

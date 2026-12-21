@@ -9,13 +9,16 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/gofrs/uuid"
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/files"
 )
 
 // TestErrDoRequestNilError ensures ErrDoRequest does not panic when err is nil.
@@ -318,24 +321,29 @@ func TestExportDesignFileExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	longName := strings.Repeat("é", 119)
 	tests := []struct {
-		name, designType, sourceType, downloadPath, wantFile, contentType, repeatFormat string
+		name, designType, sourceType, downloadPath, wantFile, contentType, repeatFormat, displayName string
 	}{
-		{"current design is yaml", "current", "meshery-design", "", "my-design_ef1234567890.yaml", "", "my-design_ef1234567890(%d).yaml"},
-		{"oci image is a tar", "oci", string(models.Design), "?oci=true", "my-design_ef1234567890.tar", "", "my-design_ef1234567890(%d).tar"},
-		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "", "my-design_ef1234567890(%d).yaml"},
-		{"original kubernetes manifest with tar media type is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "application/x-tar", "my-design_ef1234567890(%d).yaml"},
-		{"original docker compose with tar media type is yaml", "original", string(models.DockerCompose), "/Docker%20Compose", "my-design_ef1234567890.yaml", "application/x-tar", "my-design_ef1234567890(%d).yaml"},
-		{"original helm chart is a gzipped tar", "original", string(models.HelmChart), "/Helm%20Chart", "my-design_ef1234567890.tar.gz", "application/x-tar", "my-design_ef1234567890(%d).tar.gz"},
-		{"original OCI archive is a tar", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.tar", "application/tar", "my-design_ef1234567890(%d).tar"},
-		{"original Design archive is a tar", "original", string(models.Design), "/Design", "my-design_ef1234567890.tar", "application/x-tar", "my-design_ef1234567890(%d).tar"},
-		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml", "my-design_ef1234567890(%d).yaml"},
-		{"original legacy text design is yaml", "original", string(models.Design), "/Design", "my-design_ef1234567890.yaml", "application/x-yaml", "my-design_ef1234567890(%d).yaml"},
+		{"current design is yaml", "current", "meshery-design", "", "my-design_ef1234567890.yaml", "", "(%d)my-design_ef1234567890", ""},
+		{"oci image is a tar", "oci", string(models.Design), "?oci=true", "my-design_ef1234567890.tar", "", "my-design_ef1234567890(%d).tar", ""},
+		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "", "(%d)my-design_ef1234567890", ""},
+		{"original kubernetes manifest with tar media type is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "application/x-tar", "(%d)my-design_ef1234567890", ""},
+		{"original docker compose with tar media type is yaml", "original", string(models.DockerCompose), "/Docker%20Compose", "my-design_ef1234567890.yaml", "application/x-tar", "(%d)my-design_ef1234567890", ""},
+		{"original helm chart is a gzipped tar", "original", string(models.HelmChart), "/Helm%20Chart", "my-design_ef1234567890.tar.gz", "application/x-tar", "(%d)my-design_ef1234567890.tar", ""},
+		{"original OCI archive is a tar", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.tar", "application/tar", "my-design_ef1234567890(%d).tar", ""},
+		{"original Design archive is a tar", "original", string(models.Design), "/Design", "my-design_ef1234567890.tar", "application/x-tar", "my-design_ef1234567890(%d).tar", ""},
+		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890", ""},
+		{"original legacy text design is yaml", "original", string(models.Design), "/Design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890", ""},
+		{"long original OCI archive can be reimported", "original", "meshery-design", "/meshery-design", "_ef1234567890.tar", "application/tar", "_ef1234567890(%d).tar", longName},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pattern := models.MesheryPattern{Name: "my-design"}
+			if tt.displayName != "" {
+				pattern.Name = tt.displayName
+			}
 			pattern.Type.String, pattern.Type.Valid = tt.sourceType, true
 
 			patternBytes, err := json.Marshal(pattern)
@@ -350,7 +358,8 @@ func TestExportDesignFileExtension(t *testing.T) {
 			)
 
 			content := []byte("content")
-			if tt.wantFile == "my-design_ef1234567890.tar" {
+			isTar := filepath.Ext(tt.wantFile) == ".tar"
+			if isTar {
 				content = archive.Bytes()
 			}
 			httpmock.RegisterResponder(
@@ -366,28 +375,48 @@ func TestExportDesignFileExtension(t *testing.T) {
 			)
 
 			prevOutputDir := outputDir
-			outputDir = t.TempDir()
+			outputDir = filepath.Join(t.TempDir(), "exports")
 			defer func() { outputDir = prevOutputDir }()
 
-			const exports = 8
+			if err := exportDesign(testContext.BaseURL, design, tt.designType); err != nil {
+				t.Fatalf("exportDesign: %v", err)
+			}
+			var prefix string
+			if tt.displayName != "" {
+				entries, err := os.ReadDir(outputDir)
+				if err != nil || len(entries) != 1 {
+					t.Fatalf("first export wrote %d files: %v", len(entries), err)
+				}
+				var ok bool
+				prefix, ok = strings.CutSuffix(entries[0].Name(), tt.wantFile)
+				if !ok || prefix == "" || !strings.HasPrefix(tt.displayName, prefix) || !utf8.ValidString(prefix) {
+					t.Fatalf("expected a valid shortened display name followed by %q, got %q", tt.wantFile, entries[0].Name())
+				}
+			}
+
+			const repeats = 11
 			start := make(chan struct{})
-			results := make(chan error, exports)
-			for range exports {
+			results := make(chan error, repeats)
+			for range repeats {
 				go func() {
 					<-start
 					results <- exportDesign(testContext.BaseURL, design, tt.designType)
 				}()
 			}
 			close(start)
-			for range exports {
+			for range repeats {
 				if err := <-results; err != nil {
 					t.Errorf("exportDesign: %v", err)
 				}
 			}
 
-			filenames := []string{tt.wantFile}
-			for i := 1; i < exports; i++ {
-				filenames = append(filenames, fmt.Sprintf(tt.repeatFormat, i))
+			filenames := []string{prefix + tt.wantFile}
+			for i := 1; i <= repeats; i++ {
+				filenames = append(filenames, prefix+fmt.Sprintf(tt.repeatFormat, i))
+			}
+			var importDir string
+			if isTar {
+				importDir = t.TempDir()
 			}
 			for _, filename := range filenames {
 				got, err := os.ReadFile(filepath.Join(outputDir, filename))
@@ -396,6 +425,15 @@ func TestExportDesignFileExtension(t *testing.T) {
 				}
 				if !bytes.Equal(got, content) {
 					t.Errorf("exported file %s differs from the downloaded source", filename)
+				}
+				if isTar {
+					if len(filename)+10 > 255 {
+						t.Errorf("archive name leaves insufficient room for the temporary extraction suffix: %q", filename)
+					}
+					_, err := files.SanitizeFile(got, filename, importDir, files.ValidIacExtensions)
+					if err != nil {
+						t.Errorf("prepare %q for import: %v", filename, err)
+					}
 				}
 			}
 		})

@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/manifoldco/promptui"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -225,27 +226,38 @@ func makeRequest(method, url string) (*http.Response, error) {
 // packaged chart for Helm, tar for OCI archives, or YAML for text designs),
 // and a Meshery design YAML for "current".
 func generateFilename(patternName, design, designType, sourceType, contentType string) string {
-	lastPartOfID := strings.Split(design, "-")[len(strings.Split(design, "-"))-1]
-	// The design name comes from the server and may contain path separators
-	// or "..", so sanitize it to keep the file inside the output directory.
-	filename := fmt.Sprintf("%s_%s", utils.SanitizeFileName(patternName), lastPartOfID)
-	mediaType, _, _ := mime.ParseMediaType(contentType)
+	ext := ".yaml"
 	switch designType {
 	case "oci":
-		filename += ".tar"
+		ext = ".tar"
 	case "original":
+		mediaType, _, _ := mime.ParseMediaType(contentType)
 		if models.DesignType(sourceType) == models.HelmChart {
-			filename += ".tar.gz"
+			ext = ".tar.gz"
 		} else if (sourceType == string(core.MesheryDesign) || sourceType == string(models.Design)) &&
 			(mediaType == "application/tar" || mediaType == "application/x-tar") {
-			filename += ".tar"
-		} else {
-			filename += ".yaml"
+			ext = ".tar"
 		}
-	default:
-		filename += ".yaml"
 	}
-	return filename
+
+	lastPartOfID := design[strings.LastIndexByte(design, '-')+1:]
+	suffix := "_" + lastPartOfID + ext
+	// The design name comes from the server and may contain path separators
+	// or "..", so sanitize it to keep the file inside the output directory.
+	name := utils.SanitizeFileName(patternName)
+	if ext == ".tar" {
+		const maxFilenameBytes = 255
+		const importTempSuffixBytes = 10
+		const maxCollisionSuffix = "(9223372036854775807)"
+		limit := maxFilenameBytes - importTempSuffixBytes - len(maxCollisionSuffix) - len(suffix)
+		if len(name) > limit {
+			for !utf8.RuneStart(name[limit]) {
+				limit--
+			}
+			name = name[:limit]
+		}
+	}
+	return name + suffix
 }
 
 func centerAlign(text string, width int) string {
@@ -346,14 +358,16 @@ func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (mode
 
 func writeExportFile(filename string, content []byte) error {
 	ext := filepath.Ext(filename)
-	if strings.HasSuffix(filename, ".tar.gz") {
-		ext = ".tar.gz"
-	}
 	base := strings.TrimSuffix(filename, ext)
+	dir, stem := filepath.Split(base)
 	for i := 1; ; i++ {
 		file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 		if errors.Is(err, os.ErrExist) {
-			filename = fmt.Sprintf("%s(%d)%s", base, i, ext)
+			if ext == ".tar" {
+				filename = fmt.Sprintf("%s(%d)%s", base, i, ext)
+			} else {
+				filename = fmt.Sprintf("%s(%d)%s", dir, i, stem)
+			}
 			continue
 		}
 		if err != nil {
