@@ -205,10 +205,11 @@ func (y *YAMLOutputFormatterSaver[T]) Save() error {
 	return nil
 }
 
+// writeFile returns the plain error; Save wraps it in ErrCreateFile.
 func writeFile(filePath string, data []byte) error {
 	err := os.WriteFile(filePath, data, 0644)
 	if err != nil {
-		return utils.ErrCreateFile(filePath, errors.Wrap(err, "failed to write data to file"))
+		return errors.Wrap(err, "failed to write data to file")
 	}
 
 	return nil

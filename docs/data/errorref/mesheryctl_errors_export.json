@@ -539,7 +539,7 @@
         "code": "1064",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Error applying manifest with update: \n and delete: ",
+        "short_description": "Error applying manifest",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -548,7 +548,7 @@
         "code": "1065",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Error applying operator manifests with update: \n and delete: ",
+        "short_description": "Error applying operator manifests",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -557,7 +557,7 @@
         "code": "1066",
         "severity": "Alert",
         "long_description": "",
-        "short_description": "Error creating directory ",
+        "short_description": "Error creating directory",
         "probable_cause": "",
         "suggested_remediation": ""
       },
@@ -567,8 +567,8 @@
         "severity": "Alert",
         "long_description": "The provided platform is not supported.",
         "short_description": "Unsupported platform",
-        "probable_cause": "The platform \n is not supported for the deployment of Meshery. ",
-        "suggested_remediation": "Supported platforms are:\n\n- docker\n- kubernetes\n\n Verify this setting in your meshconfig at \n or verify by executing `mesheryctl system context view`"
+        "probable_cause": "The platform is not supported for the deployment of Meshery",
+        "suggested_remediation": "Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`"
       },
       "1068": {
         "name": "ErrRetrievingCurrentContextCode",
@@ -1341,8 +1341,8 @@
         "severity": "Alert",
         "long_description": "Invalid concurrent-request value provided",
         "short_description": "Failed to convert concurrent-request",
-        "probable_cause": "The concurrent-request flag value is not a valid integer",
-        "suggested_remediation": "Provide a valid integer value for concurrent-request"
+        "probable_cause": "The concurrent-request flag value is not an integer of 0 or more",
+        "suggested_remediation": "Provide an integer of 0 or more for concurrent-request"
       },
       "1162": {
         "name": "ErrConvertQPSCode",
@@ -1350,8 +1350,8 @@
         "severity": "Alert",
         "long_description": "Invalid qps value provided",
         "short_description": "Failed to convert qps",
-        "probable_cause": "The qps flag value is not a valid integer",
-        "suggested_remediation": "Provide a valid integer value for qps"
+        "probable_cause": "The qps flag value is not an integer of 0 or more",
+        "suggested_remediation": "Provide an integer of 0 or more for qps"
       },
       "1163": {
         "name": "ErrParseDesignFileCode",
@@ -2351,6 +2351,60 @@
         "short_description": "Failed to verify token file ACL restrictions",
         "probable_cause": "The token file access control list may have been modified by another process\nThe token file may inherit insecure permissions from its parent directory",
         "suggested_remediation": "Retry the operation\nEnsure the directory containing the token file is secure\nRun `mesheryctl system login` to re-authenticate"
+      },
+      "1284": {
+        "name": "ErrAmbiguousNameCode",
+        "code": "1284",
+        "severity": "Alert",
+        "long_description": "More than one item matches the provided name prefix",
+        "short_description": "Ambiguous name prefix",
+        "probable_cause": "The provided name prefix is shared by more than one item.",
+        "suggested_remediation": "Provide more characters of the name, or the full ID."
+      },
+      "1285": {
+        "name": "ErrDuplicateNameCode",
+        "code": "1285",
+        "severity": "Alert",
+        "long_description": "More than one item shares the provided name",
+        "short_description": "Duplicate name",
+        "probable_cause": "Several items share this name, so the name alone cannot identify one.",
+        "suggested_remediation": "Provide the full ID of the item to use, instead of its name."
+      },
+      "1286": {
+        "name": "ErrIDLookupUnstableCode",
+        "code": "1286",
+        "severity": "Alert",
+        "long_description": "The item list changed while mesheryctl was reading it",
+        "short_description": "Item list changed during lookup",
+        "probable_cause": "Another client modified the list between page requests.",
+        "suggested_remediation": "Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."
+      },
+      "1287": {
+        "name": "ErrModelBuildImageCode",
+        "code": "1287",
+        "severity": "Fatal",
+        "long_description": "",
+        "short_description": "Unable to build the model image",
+        "probable_cause": "The model files could not be packaged into an image layer",
+        "suggested_remediation": "Check that the model files are readable and that the temporary directory (TMPDIR) is writable and has free disk space"
+      },
+      "1288": {
+        "name": "ErrModelArchiveSaveCode",
+        "code": "1288",
+        "severity": "Fatal",
+        "long_description": "",
+        "short_description": "Unable to save the model archive",
+        "probable_cause": "The output directory or an existing archive is not writable, there is not enough free disk space, or the file size limit was reached",
+        "suggested_remediation": "Check that the output directory and any existing archive are writable and that there is free disk space"
+      },
+      "1289": {
+        "name": "ErrModelSourceReadCode",
+        "code": "1289",
+        "severity": "Fatal",
+        "long_description": "",
+        "short_description": "Unable to read the model files",
+        "probable_cause": "The model folder or a file in it cannot be read, the model folder holds a file that is not a regular file, directory or symlink (such as a socket or named pipe), or the temporary directory is not writable",
+        "suggested_remediation": "Check that the model folder and everything in it is readable and holds only regular files, directories and symlinks, and that the temporary directory (TMPDIR) is writable and has free disk space"
       }
     }
   }
