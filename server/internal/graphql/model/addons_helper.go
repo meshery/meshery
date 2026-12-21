@@ -10,16 +10,17 @@ import (
 
 // GetAddonsState fetches addons across the specified clusters and mesh types.
 func GetAddonsState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*AddonList, error) {
-	addonlist := make([]*AddonList, 0)
 	cid = DedupClusterIDs(cid)
-	if len(cid) == 0 || provider == nil || provider.GetGenericPersister() == nil {
-		return addonlist, nil
+	selectors = dedupeMeshTypes(selectors)
+	if len(cid) == 0 {
+		return make([]*AddonList, 0), nil
 	}
 
 	batchMap, err := BatchGetAddonsState(ctx, selectors, provider, cid)
 	if err != nil {
 		return nil, err
 	}
+	addonlist := make([]*AddonList, 0)
 	for _, selector := range selectors {
 		selectorName := selector.String()
 		for _, c := range cid {
@@ -37,17 +38,7 @@ func GetAddonsState(ctx context.Context, selectors []MeshType, provider models.G
 // batched SQL query with cluster_id and namespace pushdown, grouping results by clusterID.
 func BatchGetAddonsState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string][]*AddonList, error) {
 	clusterIDs = DedupClusterIDs(clusterIDs)
-	if len(selectors) > 0 {
-		seenSel := make(map[MeshType]struct{}, len(selectors))
-		uniqSel := make([]MeshType, 0, len(selectors))
-		for _, s := range selectors {
-			if _, ok := seenSel[s]; !ok {
-				seenSel[s] = struct{}{}
-				uniqSel = append(uniqSel, s)
-			}
-		}
-		selectors = uniqSel
-	}
+	selectors = dedupeMeshTypes(selectors)
 
 	resultMap := make(map[string][]*AddonList, len(clusterIDs))
 	for _, cid := range clusterIDs {
@@ -58,18 +49,7 @@ func BatchGetAddonsState(ctx context.Context, selectors []MeshType, provider mod
 		return resultMap, nil
 	}
 
-	nsSeen := make(map[string]struct{})
-	allNamespaces := make([]string, 0)
-	nsToMeshTypes := make(map[string][]MeshType)
-	for _, selector := range selectors {
-		for _, ns := range controlPlaneNamespace[selector] {
-			nsToMeshTypes[ns] = append(nsToMeshTypes[ns], selector)
-			if _, ok := nsSeen[ns]; !ok {
-				nsSeen[ns] = struct{}{}
-				allNamespaces = append(allNamespaces, ns)
-			}
-		}
-	}
+	allNamespaces, nsToMeshTypes := collectMeshNamespaces(selectors)
 
 	if len(allNamespaces) == 0 {
 		return resultMap, nil

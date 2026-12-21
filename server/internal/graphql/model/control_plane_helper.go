@@ -15,26 +15,16 @@ import (
 // GetControlPlaneState fetches the control plane state across the specified clusters and mesh types.
 func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*ControlPlane, error) {
 	cid = DedupClusterIDs(cid)
-	controlplanelist := make([]*ControlPlane, 0)
+	selectors = dedupeMeshTypes(selectors)
 	if len(cid) == 0 {
-		// Preserve existing nil-provider contract expected by callers and unit tests.
-		if provider == nil || provider.GetGenericPersister() == nil {
-			return controlplanelist, nil
-		}
-		// Preserve response shape (one empty entry per selector) without executing any DB query.
-		for _, selector := range selectors {
-			controlplanelist = append(controlplanelist, &ControlPlane{
-				Name:    strings.ToLower(selector.String()),
-				Members: make([]*ControlPlaneMember, 0),
-			})
-		}
-		return controlplanelist, nil
+		return make([]*ControlPlane, 0), nil
 	}
 
 	batchMap, err := BatchGetControlPlaneState(ctx, selectors, provider, cid)
 	if err != nil {
 		return nil, err
 	}
+	controlplanelist := make([]*ControlPlane, 0, len(selectors))
 	for _, selector := range selectors {
 		selectorName := strings.ToLower(selector.String())
 		members := make([]*ControlPlaneMember, 0)
@@ -80,17 +70,7 @@ func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provid
 // in a single batched SQL query, scoping Pod spec decode errors to the cluster that produced them.
 func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string]*ControlPlaneClusterResult, error) {
 	clusterIDs = DedupClusterIDs(clusterIDs)
-	if len(selectors) > 0 {
-		seenSel := make(map[MeshType]struct{}, len(selectors))
-		uniqSel := make([]MeshType, 0, len(selectors))
-		for _, s := range selectors {
-			if _, ok := seenSel[s]; !ok {
-				seenSel[s] = struct{}{}
-				uniqSel = append(uniqSel, s)
-			}
-		}
-		selectors = uniqSel
-	}
+	selectors = dedupeMeshTypes(selectors)
 
 	resultMap := make(map[string]*ControlPlaneClusterResult, len(clusterIDs))
 	for _, cid := range clusterIDs {
@@ -103,18 +83,7 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 		return resultMap, nil
 	}
 
-	nsSeen := make(map[string]struct{})
-	allNamespaces := make([]string, 0)
-	nsToMeshTypes := make(map[string][]MeshType)
-	for _, selector := range selectors {
-		for _, ns := range controlPlaneNamespace[selector] {
-			nsToMeshTypes[ns] = append(nsToMeshTypes[ns], selector)
-			if _, ok := nsSeen[ns]; !ok {
-				nsSeen[ns] = struct{}{}
-				allNamespaces = append(allNamespaces, ns)
-			}
-		}
-	}
+	allNamespaces, nsToMeshTypes := collectMeshNamespaces(selectors)
 
 	membersByCluster := make(map[string]map[MeshType][]*ControlPlaneMember, len(clusterIDs))
 	for _, cid := range clusterIDs {
@@ -153,8 +122,8 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 			}
 			imageOrgs := make(map[string]bool)
 			for _, c := range objspec.Containers {
-				if parts := strings.Split(c.Image, "/"); len(parts) > 1 {
-					imageOrgs[parts[1]] = true
+				if org := imageOrg(c.Image); org != "" {
+					imageOrgs[org] = true
 				}
 			}
 			version := "unknown"
@@ -193,6 +162,23 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 	}
 
 	return resultMap, nil
+}
+
+// imageOrg returns the first repository component after an optional registry.
+// A nested repository still belongs to its top-level organisation.
+func imageOrg(image string) string {
+	first, rest, ok := strings.Cut(image, "/")
+	if !ok {
+		return ""
+	}
+	if first == "localhost" || strings.ContainsAny(first, ".:") {
+		org, _, hasImage := strings.Cut(rest, "/")
+		if !hasImage {
+			return ""
+		}
+		return org
+	}
+	return first
 }
 
 // haveCommonElements returns true if any element of slice a exists in map b.

@@ -167,6 +167,7 @@ func GetMesheryBrokerEventTypes(event MeshSyncEventType) broker.EventType {
 // SelectivelyFetchNamespaces fetches an array of distinct non-empty namespaces from DB based on ClusterIDs (or KubernetesServerIDs) passed as param
 func SelectivelyFetchNamespaces(cids []string, provider models.GenericPersisterGetter) (namespaces []string, err error) {
 	namespaces = make([]string, 0)
+	cids = dedupeNonEmptyStrings(cids)
 	if len(cids) == 0 || provider == nil {
 		return namespaces, nil
 	}
@@ -223,4 +224,43 @@ func DedupClusterIDs(clusterIDs []string) []string {
 		}
 	}
 	return uniq
+}
+
+// dedupeNonEmptyStrings preserves order while trimming whitespace and removing empty strings and duplicates.
+func dedupeNonEmptyStrings(values []string) []string {
+	return DedupClusterIDs(values)
+}
+
+// dedupeMeshTypes preserves order while removing duplicate MeshType selectors.
+func dedupeMeshTypes(selectors []MeshType) []MeshType {
+	if len(selectors) == 0 {
+		return nil
+	}
+	seen := make(map[MeshType]struct{}, len(selectors))
+	uniq := make([]MeshType, 0, len(selectors))
+	for _, s := range selectors {
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			uniq = append(uniq, s)
+		}
+	}
+	return uniq
+}
+
+// collectMeshNamespaces returns the deduplicated control-plane namespaces for selectors
+// along with a lookup map from namespace back to matching selectors.
+func collectMeshNamespaces(selectors []MeshType) ([]string, map[string][]MeshType) {
+	nsSeen := make(map[string]struct{})
+	allNamespaces := make([]string, 0)
+	nsToMeshTypes := make(map[string][]MeshType)
+	for _, selector := range selectors {
+		for _, ns := range controlPlaneNamespace[selector] {
+			nsToMeshTypes[ns] = append(nsToMeshTypes[ns], selector)
+			if _, ok := nsSeen[ns]; !ok {
+				nsSeen[ns] = struct{}{}
+				allNamespaces = append(allNamespaces, ns)
+			}
+		}
+	}
+	return allNamespaces, nsToMeshTypes
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -176,12 +175,8 @@ func TestGetControlPlanes_EmptyClusterIDs_NoDBQueries(t *testing.T) {
 					K8sClusterIDs: cids,
 				})
 				require.NoError(t, err)
-				require.Len(t, res, len(model.AllMeshType))
-				for i, selector := range model.AllMeshType {
-					assert.Equal(t, strings.ToLower(selector.String()), res[i].Name)
-					assert.NotNil(t, res[i].Members)
-					assert.Empty(t, res[i].Members)
-				}
+				assert.NotNil(t, res)
+				assert.Empty(t, res)
 				assert.Zero(t, atomic.LoadInt64(queryCount))
 			}
 

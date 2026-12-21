@@ -86,6 +86,9 @@ var (
 	ErrDockerComposeStopCode          = "mesheryctl-1228"
 	ErrGitHubAPIResponseCode          = "mesheryctl-1255"
 	ErrAmbiguousIDCode                = "mesheryctl-1256"
+	ErrAmbiguousNameCode              = "mesheryctl-1284"
+	ErrDuplicateNameCode              = "mesheryctl-1285"
+	ErrIDLookupUnstableCode           = "mesheryctl-1286"
 	ErrProviderNotFoundCode           = "mesheryctl-1259"
 	ErrProviderAmbiguousCode          = "mesheryctl-1260"
 	ErrIDLookupIncompleteCode         = "mesheryctl-1261"
@@ -93,6 +96,7 @@ var (
 	ErrRedirectChangesMethodCode      = "mesheryctl-1263"
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
+	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at
@@ -498,6 +502,53 @@ func ErrAmbiguousID(prefix string, matches []string) error {
 		[]string{fmt.Sprintf("%q matches %d IDs, including: %s", prefix, len(matches), strings.Join(matches[:min(10, len(matches))], ", "))},
 		[]string{"The provided ID prefix is shared by more than one item."},
 		[]string{"Provide more characters of the ID, or the full ID."})
+}
+
+// ErrAmbiguousName reports a name prefix shared by more than one resource.
+// It mirrors ErrAmbiguousID for callers resolving names. names and ids must
+// describe the same resources in the same order.
+func ErrAmbiguousName(prefix string, names, ids []string) error {
+	limit := min(10, len(ids))
+	matches := make([]string, 0, limit)
+	for i := 0; i < limit; i++ {
+		name := ""
+		if i < len(names) {
+			name = names[i]
+		}
+		matches = append(matches, fmt.Sprintf("%s (%s)", strconv.Quote(name), strconv.Quote(ids[i])))
+	}
+	return errors.New(ErrAmbiguousNameCode, errors.Alert,
+		[]string{"Ambiguous name prefix"},
+		[]string{"More than one item matches the provided name prefix", fmt.Sprintf("%q matches %d items, including: %s", prefix, len(ids), strings.Join(matches, ", "))},
+		[]string{"The provided name prefix is shared by more than one item."},
+		[]string{"Provide more characters of the name, or the full ID."})
+}
+
+// ErrDuplicateName reports that several resources share the exact name the
+// user provided. No longer name can identify one of them, so the full ID is
+// the only way to choose.
+func ErrDuplicateName(name string, ids []string) error {
+	limit := min(10, len(ids))
+	quoted := make([]string, 0, limit)
+	for _, id := range ids[:limit] {
+		quoted = append(quoted, strconv.Quote(id))
+	}
+	return errors.New(ErrDuplicateNameCode, errors.Alert,
+		[]string{"Duplicate name"},
+		[]string{"More than one item shares the provided name", fmt.Sprintf("%q is the name of %d items, including: %s", name, len(ids), strings.Join(quoted, ", "))},
+		[]string{"Several items share this name, so the name alone cannot identify one."},
+		[]string{"Provide the full ID of the item to use, instead of its name."})
+}
+
+// ErrIDLookupUnstable reports that the item list changed while mesheryctl was
+// reading it, so the pages do not describe one consistent list and a name
+// cannot be proven unique from them.
+func ErrIDLookupUnstable(fetched int64) error {
+	return errors.New(ErrIDLookupUnstableCode, errors.Alert,
+		[]string{"Item list changed during lookup"},
+		[]string{"The item list changed while mesheryctl was reading it", fmt.Sprintf("%d items fetched; the lookup may be incomplete", fetched)},
+		[]string{"Another client modified the list between page requests."},
+		[]string{"Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."})
 }
 
 // ErrIDLookupIncomplete reports that a paginated ID lookup stopped before
@@ -1119,5 +1170,25 @@ func ErrReplaceTokenFile(err error) error {
 		[]string{errMsg},
 		[]string{"The destination path may be locked by another process", "The filesystem may not support atomic rename"},
 		[]string{"Retry the operation", "Run `mesheryctl system login` to re-authenticate"})
+	return &meshkitWrappedError{meshErr: meshErr, cause: err}
+}
+
+// ErrVerifyTokenFileACL is returned when the Windows token file DACL verification fails.
+// It preserves the token file path, access masks, and underlying cause.
+func ErrVerifyTokenFileACL(path string, actualMask, expectedMask uint32, err error) error {
+	errMsg := "token file ACL verification failed"
+	if err != nil {
+		errMsg = err.Error()
+	}
+	details := fmt.Sprintf("Token file %q ACL verification failed: %s", path, errMsg)
+	if actualMask != 0 || expectedMask != 0 {
+		details = fmt.Sprintf("%s (actual access mask: %#x, expected access mask: %#x)", details, actualMask, expectedMask)
+	}
+
+	meshErr := errors.New(ErrVerifyTokenFileACLCode, errors.Alert,
+		[]string{"Failed to verify token file ACL restrictions"},
+		[]string{details},
+		[]string{"The token file access control list may have been modified by another process", "The token file may inherit insecure permissions from its parent directory"},
+		[]string{"Retry the operation", "Ensure the directory containing the token file is secure", "Run `mesheryctl system login` to re-authenticate"})
 	return &meshkitWrappedError{meshErr: meshErr, cause: err}
 }
