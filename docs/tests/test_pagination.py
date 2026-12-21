@@ -23,20 +23,24 @@ class PaginationTest(unittest.TestCase):
                 ("guide/_index", "Guide"), ("guide/a", "Alpha"), ("guide/b", "Beta"),
                 ("reference/_index", "Reference"), ("reference/api", "API"),
                 ("reference/nested/_index", "Nested"), ("reference/nested/item", "Item"),
+                ("standalone", "Standalone"),
             ]:
                 page = root / "content" / f"{path}.md"
                 page.parent.mkdir(parents=True, exist_ok=True)
                 page.write_text(f'+++\ntitle = "{title}"\n+++\n')
             hugo = shutil.which("hugo", path=str(docs / "node_modules/.bin")) or "hugo"
             subprocess.run([hugo, "--quiet"], cwd=root, check=True)
-            end = (root / "public/guide/b/index.html").read_text()
+            end = (root / "public/guide/b/index.html").read_text(encoding="utf-8")
             self.assertIn('href="/reference/" rel="next"', end)
             self.assertIn('class="toc-label">Next section<', end)
             self.assertIn('class="toc-label">Previous<', end)
-            nested = (root / "public/reference/api/index.html").read_text()
+            nested = (root / "public/reference/api/index.html").read_text(encoding="utf-8")
             self.assertIn('href="/reference/nested/" rel="next"', nested)
             self.assertIn('class="toc-label">Next section<', nested)
-            start = (root / "public/reference/index.html").read_text()
+            last = (root / "public/reference/nested/item/index.html").read_text(encoding="utf-8")
+            self.assertIn('href="/standalone/" rel="next"', last)
+            self.assertIn('class="toc-label">Next<', last)
+            start = (root / "public/reference/index.html").read_text(encoding="utf-8")
             self.assertIn('href="/guide/b/" rel="prev"', start)
             self.assertIn("Previous section · Guide", start)
             self.assertIn('class="toc-label">Next<', start)

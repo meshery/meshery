@@ -46,7 +46,7 @@
 {{ end }}
 
 {{- define "pagination-section-context" -}}
-  {{- if ne .current .target.section -}}
+  {{- if and (not .target.section.IsHome) (ne .current .target.section) -}}
     {{- " section" -}}
     {{- /* The card title already names the section when linking to its landing page. */ -}}
     {{- if ne .target.url .target.section.RelPermalink }} · {{ .target.section.LinkTitle }}{{ end -}}
