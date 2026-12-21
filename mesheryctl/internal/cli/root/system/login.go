@@ -17,6 +17,7 @@ package system
 import (
 	stderrors "errors"
 	"fmt"
+	"net/url"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -90,7 +91,11 @@ mesheryctl system login -p Meshery
 				utils.Log.Error(err)
 				return err
 			}
-			return ErrLoginEndpoint(err, currCtx.GetEndpoint())
+			var transportErr *url.Error
+			if stderrors.As(err, &transportErr) {
+				return ErrLoginEndpoint(err, currCtx.GetEndpoint())
+			}
+			return err
 		}
 
 		token, err := utils.EnsureContextToken(mctlCfg, mctlCfg.GetCurrentContextName())
