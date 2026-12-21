@@ -79,7 +79,7 @@ data:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ $fullname }}-crd-update
+  name: {{ include "meshery-operator.hookJobName" (dict "fullname" $fullname "hook" "crd-update") }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "meshery-operator.labels" . | nindent 4 }}

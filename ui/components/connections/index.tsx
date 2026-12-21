@@ -109,6 +109,24 @@ function Connections({ hasViewConnections }) {
         ? kindParam[0]
         : null;
 
+  // Next.js's pages-router `router.query`, `router.push`, and `router.replace`
+  // get fresh references on each render, which previously cascaded into a new
+  // `updateUrlWithConnectionId` every commit (triggering ConnectionTable's
+  // `options` memo and in-table useEffect into React error #185) and could
+  // re-trigger the deep-link `useEffect` before `replace` settles. Mirror the
+  // router state into a ref so the deep-link effect and callbacks below stay
+  // stable across router reference churn.
+  //
+  // Assigning ref.current during render (rather than in a useEffect) is the
+  // documented "latest value" pattern. Effects run child-first in the commit
+  // phase, so deferring the sync to a parent useEffect would leave child
+  // effects reading a stale `query`/`push`/`replace` on the same commit they
+  // fire - and ConnectionTable's expansion-sync effect calls `updateUrlParams`
+  // through this ref. Writing in render keeps the ref in lockstep with the
+  // values React just rendered with, before any child effect can read it.
+  const routerStateRef = useRef({ query, pathname, push, replace });
+  routerStateRef.current = { query, pathname, push, replace };
+
   useEffect(() => {
     if (!hasViewConnections || !isReady || !isCreateConnectionQuery(createFlag)) {
       return;
@@ -117,10 +135,15 @@ function Connections({ hasViewConnections }) {
       kind: kindFromQuery,
       skipKindSelection: Boolean(kindFromQuery),
     });
-    const nextQuery = { ...query };
+    const {
+      query: currentQuery,
+      pathname: currentPathname,
+      replace: currentReplace,
+    } = routerStateRef.current;
+    const nextQuery = { ...currentQuery };
     delete nextQuery[CREATE_CONNECTION_QUERY.create];
     delete nextQuery[CREATE_CONNECTION_QUERY.kind];
-    replace({ pathname, query: nextQuery }, undefined, { shallow: true });
+    currentReplace({ pathname: currentPathname, query: nextQuery }, undefined, { shallow: true });
   }, [hasViewConnections, isReady, createFlag, kindFromQuery, openCreateConnection]);
 
   useEffect(() => {
@@ -129,24 +152,6 @@ function Connections({ hasViewConnections }) {
     }
     prevHasViewConnectionsRef.current = hasViewConnections;
   }, [hasViewConnections, closeCreateConnection]);
-
-  // Next.js's pages-router `router.query` and `router.push` get fresh
-  // references on each render, which previously cascaded into a new
-  // `updateUrlWithConnectionId` every commit. That prop is a dep of
-  // ConnectionTable's `options` memo and of an in-table useEffect, so the
-  // unstable reference forced both to invalidate every render, contributing
-  // to the connections-page update-depth loop (React error #185). Mirror the
-  // router state into refs so the callbacks below stay referentially stable.
-  //
-  // Assigning ref.current during render (rather than in a useEffect) is the
-  // documented "latest value" pattern. Effects run child-first in the commit
-  // phase, so deferring the sync to a parent useEffect would leave child
-  // effects reading a stale `query`/`push` on the same commit they fire — and
-  // ConnectionTable's expansion-sync effect does call `updateUrlParams`
-  // through this ref. Writing in render keeps the ref in lockstep with the
-  // values React just rendered with, before any child effect can read it.
-  const routerStateRef = useRef({ query, pathname, push });
-  routerStateRef.current = { query, pathname, push };
 
   const updateUrlParams = useCallback((params) => {
     const {

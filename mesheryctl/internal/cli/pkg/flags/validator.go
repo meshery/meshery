@@ -121,9 +121,9 @@ func (fv *FlagValidator) ReadValidationErrorMessages(err validator.ValidationErr
 		case "registrysemver":
 			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': version must be in format X.X.X or vX.X.X", e.Field(), e.Value()))
 		case "oneof":
-			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': valid values are %s", strings.ToLower(e.Field()), e.Value(), e.Param()))
+			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': valid values are %s", e.Field(), e.Value(), e.Param()))
 		case "uuid":
-			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': must be a valid UUID", strings.ToLower(e.Field()), e.Value()))
+			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': must be a valid UUID", e.Field(), e.Value()))
 		case "notblank":
 			errorMessages = append(errorMessages, fmt.Sprintf("Invalid value for --%s '%v': must not be blank", e.Field(), e.Value()))
 		case "dir", "dirpath":
@@ -206,8 +206,16 @@ func GetFlagValidator() *FlagValidator {
 }
 
 func InitValidators(cmd *cobra.Command) {
+	if cmd == nil {
+		return
+	}
 	flagValidator := GetFlagValidator()
-	ctx := context.WithValue(context.Background(), FlagValidatorKey, flagValidator)
+	// Derive from the command context so a caller's cancellation and values still reach the command.
+	parent := cmd.Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx := context.WithValue(parent, FlagValidatorKey, flagValidator)
 	cmd.SetContext(ctx)
 }
 

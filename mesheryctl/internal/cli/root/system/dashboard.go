@@ -153,7 +153,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 				defer signal.Stop(signals)
 
 				portforward, err := utils.NewPortForward(
-					cmd.Context(),
+					commandContext(cmd),
 					client,
 					utils.MesheryNamespace,
 					"meshery",
@@ -174,7 +174,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 					utils.Log.Warnf("Default port %d is already in use. Falling back to an available port...", requestedPort)
 					utils.Log.Debugf("Port-forward listener error: %v", err)
 					portforward, err = utils.NewPortForward(
-						cmd.Context(), client, utils.MesheryNamespace, "meshery",
+						commandContext(cmd), client, utils.MesheryNamespace, "meshery",
 						options.host, 0, options.podPort, false,
 					)
 					if err != nil {
@@ -211,7 +211,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 			}
 
 			var mesheryEndpoint string
-			endpoint, err := utils.GetMesheryEndpoint(context.TODO(), client)
+			endpoint, err := utils.GetMesheryEndpoint(commandContext(cmd), client)
 			if err != nil {
 				utils.Log.Debugf("Error while GetMesheryEndpoint\n- Endpoint: %v\n- Error: %v", endpoint, err)
 				return err //the func return a meshkit error
@@ -253,6 +253,16 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 
 		return nil
 	},
+}
+
+// commandContext returns cmd.Context() when available, falling back to
+// context.Background() for internal callers such as `system start` that
+// invoke RunE without a Cobra command or initialized context.
+func commandContext(cmd *cobra.Command) context.Context {
+	if cmd != nil && cmd.Context() != nil {
+		return cmd.Context()
+	}
+	return context.Background()
 }
 
 // keepConnectionAlive sends a periodic HTTP GET request to prevent port-forwarding timeouts and ensures the response body is safely closed.

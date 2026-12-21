@@ -2,16 +2,19 @@ package models
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/url"
+	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
@@ -400,14 +403,56 @@ func NormalizeProviderName(name string) string {
 	return name
 }
 
+// NormalizeRemoteProviderURL canonicalizes a remote provider base URL by
+// trimming surrounding whitespace and literal trailing slashes (preserving
+// percent-encoded slashes such as %2F), lowercasing scheme and host, stripping
+// default ports (:80 for http, :443 for https), and dropping query strings
+// (including bare trailing '?') and fragments.
+func NormalizeRemoteProviderURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if u, err := url.Parse(trimmed); err == nil && u.Scheme != "" && u.Host != "" {
+		u.Scheme = strings.ToLower(u.Scheme)
+		host := strings.ToLower(u.Hostname())
+		port := u.Port()
+		if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+			port = ""
+		}
+		if port != "" {
+			u.Host = net.JoinHostPort(host, port)
+		} else if strings.Contains(host, ":") {
+			u.Host = "[" + host + "]"
+		} else {
+			u.Host = host
+		}
+		u.RawQuery = ""
+		u.ForceQuery = false
+		u.Fragment = ""
+		escapedPath := strings.TrimRight(u.EscapedPath(), "/")
+		if unescaped, err := url.PathUnescape(escapedPath); err == nil {
+			u.Path = unescaped
+			if escapedPath == unescaped {
+				u.RawPath = ""
+			} else {
+				u.RawPath = escapedPath
+			}
+		} else {
+			u.Path = strings.TrimRight(u.Path, "/")
+		}
+		return u.String()
+	}
+	return trimmed
+}
+
 func matchesProviderAddress(candidate string, addresses ...string) bool {
-	// Normalize away surrounding whitespace and a trailing slash so a
-	// configured "https://cloud.meshery.io/" still matches a stored
-	// ProviderURL of "https://cloud.meshery.io" (and vice versa).
+	// Normalize away surrounding whitespace, trailing slashes, default ports,
+	// and query/fragment suffixes so a configured "https://cloud.meshery.io/"
+	// or "https://cloud.meshery.io:443" still matches a stored ProviderURL of
+	// "https://cloud.meshery.io" (and vice versa).
 	candidate = strings.TrimRight(strings.TrimSpace(candidate), "/")
 	if candidate == "" {
 		return false
 	}
+	normCandidate := NormalizeRemoteProviderURL(candidate)
 	for _, address := range addresses {
 		address = strings.TrimRight(strings.TrimSpace(address), "/")
 		if address == "" {
@@ -416,28 +461,26 @@ func matchesProviderAddress(candidate string, addresses ...string) bool {
 		if strings.EqualFold(candidate, address) {
 			return true
 		}
-		parsed, err := url.Parse(address)
-		if err == nil && parsed.Host != "" && strings.EqualFold(candidate, parsed.Host) {
+		normAddress := NormalizeRemoteProviderURL(address)
+		if normCandidate != "" && strings.EqualFold(normCandidate, normAddress) {
+			return true
+		}
+		if parsed, err := url.Parse(normAddress); err == nil && parsed.Host != "" && strings.EqualFold(candidate, parsed.Host) {
+			return true
+		}
+		if parsed, err := url.Parse(address); err == nil && parsed.Host != "" && strings.EqualFold(candidate, parsed.Host) {
 			return true
 		}
 	}
 	return false
 }
 
-// UnregisteredEnforcedProviderRemedy is the operator fix appended to every log
-// line reporting that PROVIDER names no registered provider. Remote providers
-// are registered only from PROVIDER_BASE_URLS and Local is always registered.
-// A URL-valued PROVIDER resolves against the registered URLs, while a published
-// name such as "Meshery" resolves only once ResolveProviderKeyWithProbe has
-// loaded capabilities, from the remote or from PROVIDER_CAPABILITIES_FILEPATH,
-// so an already-listed remote that is down at startup also lands here when no
-// such file is set. The variable names come from the constants the server reads them by,
-// so the message cannot name a variable the server ignores.
-const UnregisteredEnforcedProviderRemedy = "Remote providers are registered only from " + constants.ProviderURLsENV +
-	": list the provider's URL there and set " + constants.ProviderENV +
-	" to that URL, which resolves without contacting the provider, or unset " + constants.ProviderENV +
-	" to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if its capabilities load at startup, " +
-	"from the provider's capabilities probe or from " + PROVIDER_CAPABILITIES_FILEPATH_ENV + " when that is set."
+// UnregisteredEnforcedProviderRemedy is ErrUnregisteredEnforcedProvider's
+// remedy, appended to the handler log lines that report a PROVIDER naming no
+// registered provider. errorutil exports only text written as a string literal
+// in the errors.New call, so the remedy lives there and is read back here; a
+// test keeps it naming the variables the server reads.
+var UnregisteredEnforcedProviderRemedy = errors.GetRemedy(ErrUnregisteredEnforcedProvider(""))
 
 // RestrictToEnforcedProvider drops every registration except the given map
 // key. Used at boot when PROVIDER is set so the Local Provider and any other
@@ -461,53 +504,159 @@ func RestrictToEnforcedProvider(provs map[string]Provider, enforcedKey string) {
 // registration-map key Meshery uses internally for routing. It accepts the
 // canonical local name/legacy alias, an existing map key, a remote
 // providerName published from /capabilities, or the remote URL/host.
+//
+// It reports no match for a providerName, or an advertised URL, that more than
+// one registration shares: the value identifies none of them, and routing to
+// whichever one map iteration reached first would send the user to a host
+// chosen at random.
 func ResolveProviderKey(provider string, supportedProviders map[string]Provider) (string, bool) {
-	provider = NormalizeProviderName(strings.TrimSpace(provider))
-	if provider == "" {
+	keys := matchProviderKeys(NormalizeProviderName(strings.TrimSpace(provider)), supportedProviders)
+	if len(keys) != 1 {
 		return "", false
 	}
-	if _, ok := supportedProviders[provider]; ok {
-		return provider, true
-	}
-	for key, p := range supportedProviders {
-		if strings.EqualFold(provider, key) {
-			return key, true
-		}
-		props := p.GetProviderProperties()
-		if strings.EqualFold(provider, props.ProviderName) ||
-			strings.EqualFold(provider, p.Name()) ||
-			matchesProviderAddress(provider, props.ProviderURL, p.GetProviderURL()) {
-			return key, true
-		}
-	}
-	return "", false
+	return keys[0], true
 }
 
-// ResolveProviderKeyWithProbe is the boot-time recovery path for canonical
-// remote names such as "Meshery". Remotes are registered under a stable
-// internal key (usually URL host) before their /capabilities probe lands, so
-// a configured PROVIDER may need one bounded probe round to discover which key
-// currently publishes the requested providerName.
-//
-// It first tries the probe-less ResolveProviderKey and only fans out when that
-// misses, so the common case (the tracker has already published properties)
-// returns immediately and never probes. When a probe is required, every
-// registered remote is probed in parallel with a per-remote 15s timeout, so
-// this adds at most ~15s of startup latency before the server starts serving
-// — e.g. when a configured remote is unreachable in an air-gapped deployment.
-// The boot caller (main) logs when this probe meaningfully delays startup.
-func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supportedProviders map[string]Provider) (string, bool) {
-	if key, ok := ResolveProviderKey(provider, supportedProviders); ok {
-		return key, true
+// isNilProviderValue reports whether a provider interface contains a nil pointer.
+func isNilProviderValue(provider Provider) bool {
+	if provider == nil {
+		return true
 	}
+	value := reflect.ValueOf(provider)
+	return value.Kind() == reflect.Pointer && value.IsNil()
+}
 
-	provider = NormalizeProviderName(strings.TrimSpace(provider))
+// matchProviderKeys returns, sorted, the registration keys provider names. After
+// an exact map-key lookup, it tries four tiers and the first with any match
+// decides: a case-sensitive path match against the normalized configured base
+// URL (scheme and host lowercased; default ports, queries, fragments, and
+// literal trailing slashes stripped), a case-insensitive map key or
+// normalized/host match against the configured base URL, the URL a remote's
+// capabilities advertise (or its host), then a published providerName. So a
+// normalized configured URL with exact path case wins over a case-insensitive
+// match, a configured address wins over another remote advertising it, and
+// either wins over a name. A tier can match several registrations: remotes can
+// advertise one URL or publish one name, and with
+// PROVIDER_CAPABILITIES_FILEPATH set every remote loads the same file and so
+// publishes its providerName. Callers treat more than one key as naming none of
+// them.
+func matchProviderKeys(provider string, supportedProviders map[string]Provider) []string {
 	if provider == "" {
-		return "", false
+		return nil
 	}
+	if p, ok := supportedProviders[provider]; ok && !isNilProviderValue(p) {
+		return []string{provider}
+	}
+	trimmedCandidate := NormalizeRemoteProviderURL(provider)
+	var configuredExact, configured, advertised, named []string
+	for key, p := range supportedProviders {
+		if isNilProviderValue(p) {
+			continue
+		}
+		props := p.GetProviderProperties()
+		configuredURL, advertisedURL := remoteAddresses(p)
+		trimmedConfigured := NormalizeRemoteProviderURL(configuredURL)
+		switch {
+		case trimmedCandidate != "" && trimmedConfigured == trimmedCandidate:
+			configuredExact = append(configuredExact, key)
+		case strings.EqualFold(provider, key) || matchesProviderAddress(provider, configuredURL):
+			configured = append(configured, key)
+		case matchesProviderAddress(provider, advertisedURL):
+			advertised = append(advertised, key)
+		case strings.EqualFold(provider, props.ProviderName) || strings.EqualFold(provider, p.Name()):
+			named = append(named, key)
+		}
+	}
+	return firstMatchTier(configuredExact, configured, advertised, named)
+}
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+// firstMatchTier returns, sorted, the first of tiers that holds any key. Both
+// the cached match and the boot probe rank their matches through it, so a
+// PROVIDER resolves to the same remote before and after the capabilities load.
+func firstMatchTier(tiers ...[]string) []string {
+	for _, keys := range tiers {
+		if len(keys) > 0 {
+			sort.Strings(keys)
+			return keys
+		}
+	}
+	return nil
+}
+
+// ResolveProviderKeyWithProbe is the boot-time resolver for PROVIDER. Remotes
+// are registered under a stable internal key (usually URL host) before their
+// /capabilities probe lands, so a canonical remote name such as "Meshery" may
+// need one bounded probe round to discover which key publishes it.
+//
+// It first tries the probe-less match and only fans out when nothing matches,
+// so a key or URL returns immediately and never probes. When a probe is
+// required, every registered remote is probed in parallel with a per-remote 15s
+// timeout, and the result waits for every probe: a name is pinned only when
+// exactly one remote that answers publishes it, which an early answer cannot
+// show. A remote whose probe fails is left out of the match, so a listed remote
+// that is down at startup neither stops the boot nor keeps another remote that
+// publishes the name from being pinned; a URL never probes, so it is what ties
+// sign-in to one remote. Nothing falls back to Local or to another provider:
+// when no remote that answers publishes the name, the boot refuses. This adds
+// at most ~15s of startup latency before the server starts serving - e.g. when
+// a configured remote is unreachable in an air-gapped deployment. The boot
+// caller (main) logs when this probe meaningfully delays startup.
+//
+// It returns ErrUnregisteredEnforcedProvider when no registration answers to
+// provider and ErrAmbiguousEnforcedProvider when more than one does.
+func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supportedProviders map[string]Provider) (string, error) {
+	provider = NormalizeProviderName(strings.TrimSpace(provider))
+	keys := matchProviderKeys(provider, supportedProviders)
+	if len(keys) == 0 {
+		keys = probeProviderKeys(ctx, provider, supportedProviders)
+	}
+	switch len(keys) {
+	case 0:
+		return "", ErrUnregisteredEnforcedProvider(provider)
+	case 1:
+		return keys[0], nil
+	default:
+		urls := make([]string, 0, len(keys))
+		for _, key := range keys {
+			urls = append(urls, configuredProviderURL(supportedProviders[key]))
+		}
+		return "", ErrAmbiguousEnforcedProvider(provider, urls)
+	}
+}
+
+// configuredProviderURL returns the base URL a remote was registered from. A
+// remote's GetProviderURL follows the providerUrl its capabilities advertise,
+// which several remotes can share, so it cannot tell them apart.
+func configuredProviderURL(p Provider) string {
+	if rp, ok := p.(*RemoteProvider); ok && rp != nil {
+		return rp.RemoteProviderURL
+	}
+	return p.GetProviderURL()
+}
+
+// remoteAddresses returns the base URL a remote was registered from and the
+// URL its capabilities advertise. Only a remote answers to an address. Local's
+// GetProviderURL is the primary remote's URL, kept to build package and result
+// paths, so matching it would make PROVIDER=https://cloud.meshery.io name both
+// Local and that remote and stop the boot as ambiguous. Local stays selectable
+// by its name.
+func remoteAddresses(p Provider) (configured, advertised string) {
+	rp, ok := p.(*RemoteProvider)
+	if !ok || rp == nil {
+		return "", ""
+	}
+	return rp.RemoteProviderURL, rp.GetProviderURL()
+}
+
+// probeProviderKeys probes every registered remote and returns, sorted, the
+// keys whose capabilities publish provider as their URL or, when none does, as
+// their name: the order matchProviderKeys applies once the capabilities are
+// cached. A remote whose probe fails publishes nothing and matches nothing. Its
+// caller probes only when no key or configured base URL matched.
+func probeProviderKeys(ctx context.Context, provider string, supportedProviders map[string]Provider) []string {
+	if provider == "" {
+		return nil
+	}
 
 	type result struct {
 		key   string
@@ -517,7 +666,6 @@ func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supported
 
 	results := make(chan result, len(supportedProviders))
 	var wg sync.WaitGroup
-	launched := 0
 
 	for key, p := range supportedProviders {
 		// A non-nil interface can still wrap a typed nil pointer; guard
@@ -526,41 +674,31 @@ func ResolveProviderKeyWithProbe(ctx context.Context, provider string, supported
 		if !ok || rp == nil {
 			continue
 		}
-		launched++
 		wg.Add(1)
 		go func(key string, rp *RemoteProvider) {
 			defer wg.Done()
 			probeCtx, probeCancel := context.WithTimeout(ctx, 15*time.Second)
 			defer probeCancel()
 			props, err := rp.VerifyAvailability(probeCtx)
-			select {
-			case results <- result{key: key, props: props, err: err}:
-			case <-ctx.Done():
-			}
+			results <- result{key: key, props: props, err: err}
 		}(key, rp)
 	}
+	wg.Wait()
+	close(results)
 
-	if launched == 0 {
-		return "", false
-	}
-
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
+	var advertised, named []string
 	for res := range results {
 		if res.err != nil {
 			continue
 		}
-		if strings.EqualFold(provider, res.props.ProviderName) ||
-			matchesProviderAddress(provider, res.props.ProviderURL) {
-			cancel()
-			return res.key, true
+		switch {
+		case matchesProviderAddress(provider, res.props.ProviderURL):
+			advertised = append(advertised, res.key)
+		case strings.EqualFold(provider, res.props.ProviderName):
+			named = append(named, res.key)
 		}
 	}
-
-	return "", false
+	return firstMatchTier(advertised, named)
 }
 
 func VerifyMesheryProvider(provider string, supportedProviders map[string]Provider) bool {
@@ -631,7 +769,7 @@ type Provider interface {
 	GetUsersKeys(token, page, pageSize, search, order, filter string, orgID string) ([]byte, error)
 	GetProviderToken(req *http.Request) (string, error)
 	UpdateToken(http.ResponseWriter, *http.Request) string
-	SetJWTCookie(w http.ResponseWriter, token string)
+	SetJWTCookie(w http.ResponseWriter, r *http.Request, token string)
 	UnSetJWTCookie(w http.ResponseWriter)
 	Logout(http.ResponseWriter, *http.Request) error
 	HandleUnAuthenticated(w http.ResponseWriter, req *http.Request)

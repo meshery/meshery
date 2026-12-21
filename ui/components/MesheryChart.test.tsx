@@ -113,6 +113,38 @@ describe('MesheryChart', () => {
     expect(screen.getByTestId('popper')).toBeInTheDocument();
   });
 
+  it('does not regenerate the chart when rerendered with the same charted results', () => {
+    const rawResult = { mesheryId: 'res-1' };
+    const runnerResult = { StartTime: 1, DurationHistogram: {} };
+    const { rerender } = render(
+      <MesheryChart rawdata={[rawResult]} hideTitle data={[runnerResult]} />,
+    );
+    const generateCountAfterMount = generateMock.mock.calls.length;
+    expect(generateCountAfterMount).toBeGreaterThan(0);
+
+    rerender(<MesheryChart rawdata={[rawResult]} hideTitle data={[runnerResult]} />);
+    expect(generateMock.mock.calls.length).toBe(generateCountAfterMount);
+
+    rerender(
+      <MesheryChart
+        rawdata={[rawResult]}
+        hideTitle
+        data={[{ StartTime: 2, DurationHistogram: {} }]}
+      />,
+    );
+    expect(generateMock.mock.calls.length).toBeGreaterThan(generateCountAfterMount);
+  });
+
+  it('does not regenerate the chart when the share popper is toggled', () => {
+    render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
+    const generateCountAfterMount = generateMock.mock.calls.length;
+    expect(generateCountAfterMount).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByLabelText('Share'));
+
+    expect(generateMock.mock.calls.length).toBe(generateCountAfterMount);
+  });
+
   it('renders without crashing when data is undefined', () => {
     expect(() => render(<MesheryChart rawdata={{}} data={[]} />)).not.toThrow();
   });
