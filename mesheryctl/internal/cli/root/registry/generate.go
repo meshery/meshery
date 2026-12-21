@@ -245,7 +245,6 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		fmt.Println()
 		if err != nil {
 			fmt.Printf("❌ Model generation completed with errors after %v\n", elapsed)
-			utils.Log.Error(err)
 			fmt.Printf("   Check error logs at: %s\n", filepath.Join(logDirPath, "registry-errors.log"))
 		} else {
 			fmt.Printf("✅ Model generation completed successfully in %v\n", elapsed)

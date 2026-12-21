@@ -45,9 +45,29 @@ export function resolveWindow(durationSec: number, nowMs = Date.now()): TimeWind
   return { start, end, step };
 }
 
+// escapeLabelValue escapes a label value the way PromQL string literals and the
+// Prometheus text format do (backslash, double quote, newline), so a generated
+// `key="value"` pair maps to exactly one label.
+function escapeLabelValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+}
+
+// formatLabelKey leaves legacy Prometheus label names ([a-zA-Z_][a-zA-Z0-9_]*)
+// as they are and quotes-and-escapes any other key (UTF-8 names are valid in
+// Prometheus 3), so a key such as `a="x", b` cannot read as two labels.
+const LEGACY_LABEL_NAME = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+// Characters that act as label-set syntax in the fallback legend. A metric name
+// containing any of them could read as a name plus labels, so it is quoted;
+// other names (including UTF-8 names and synthetic ids such as "42:A") stay bare.
+const AMBIGUOUS_METRIC_NAME = /[{}",=\s\\]/;
+function formatLabelKey(key: string): string {
+  return LEGACY_LABEL_NAME.test(key) ? key : `"${escapeLabelValue(key)}"`;
+}
+
 // renderLegend resolves a Grafana legendFormat template (e.g. "{{pod}}")
 // against a Prometheus series' metric labels, falling back to a compact
-// label-set representation.
+// label-set representation. Values substituted through a legendFormat template
+// stay raw (as in Grafana); only the fallback representation is escaped.
 export function renderLegend(
   legendFormat: string | undefined,
   metric: Record<string, string>,
@@ -57,29 +77,45 @@ export function renderLegend(
   if (legendFormat && legendFormat.trim() !== '' && legendFormat.trim() !== '__auto') {
     return legendFormat.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_m, key) => metric[key] ?? '');
   }
-  const name = metric.__name__ ?? '';
-  const labels = Object.entries(metric)
-    .filter(([k]) => k !== '__name__')
-    .map(([k, v]) => `${k}="${v}"`)
+  // A metric name stays a bare prefix unless it contains label-set syntax, in
+  // which case it is rendered as an escaped __name__="..." label so it cannot
+  // read as a name plus labels.
+  const rawName = metric.__name__ ?? '';
+  const bareName = AMBIGUOUS_METRIC_NAME.test(rawName) ? '' : rawName;
+  const entries = Object.entries(metric).filter(([k]) => k !== '__name__');
+  if (rawName && !bareName) entries.unshift(['__name__', rawName]);
+  const labels = entries
+    .map(([k, v]) => `${formatLabelKey(k)}="${escapeLabelValue(String(v))}"`)
     .join(', ');
-  if (name && labels) return `${name}{${labels}}`;
-  return name || (labels ? `{${labels}}` : 'value');
+  if (bareName && labels) return `${bareName}{${labels}}`;
+  // An empty label set renders as {} so it cannot collide with a series whose
+  // __name__ is the literal string "value".
+  return bareName || `{${labels}}`;
 }
 
 // parsePromMatrix converts a Prometheus query_range response into chart series.
 // It tolerates both matrix (range) and vector (instant) result types.
-export function parsePromMatrix(resp: any, legendFormat?: string): ChartSeries[] {
+export function parsePromMatrix(
+  resp: any,
+  legendFormat?: string,
+  preserveInfinity = false,
+): ChartSeries[] {
   const result = resp?.data?.result;
   if (!Array.isArray(result)) return [];
   const resultType = resp?.data?.resultType;
+  const parsePoint = ([timestamp, sample]: [number, string]): [number, number] => {
+    if (preserveInfinity && sample === '+Inf') return [Number(timestamp), Infinity];
+    if (preserveInfinity && sample === '-Inf') return [Number(timestamp), -Infinity];
+    return [Number(timestamp), Number(sample)];
+  };
 
   return result.map((s: any) => {
     const metric: Record<string, string> = s.metric ?? {};
     let points: Array<[number, number]> = [];
     if (resultType === 'vector' && Array.isArray(s.value)) {
-      points = [[Number(s.value[0]), Number(s.value[1])]];
+      points = [parsePoint(s.value)];
     } else if (Array.isArray(s.values)) {
-      points = s.values.map((v: [number, string]) => [Number(v[0]), Number(v[1])]);
+      points = s.values.map(parsePoint);
     }
     return { name: renderLegend(legendFormat, metric), points };
   });
@@ -87,7 +123,9 @@ export function parsePromMatrix(resp: any, legendFormat?: string): ChartSeries[]
 
 // formatValue renders a numeric metric value with light unit awareness for
 // stat panels.
-export function formatValue(value: number, unit?: string): string {
+export function formatValue(value: number, unit?: string, showInfinity = false): string {
+  if (showInfinity && value === Infinity) return '+∞';
+  if (showInfinity && value === -Infinity) return '−∞';
   if (!isFinite(value)) return '—';
   const abs = Math.abs(value);
   let formatted: string;

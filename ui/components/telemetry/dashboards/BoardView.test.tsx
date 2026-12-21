@@ -664,3 +664,88 @@ it('shows resolution details with surviving series on partial failure', async ()
     'No datasource of type "loki" is available for the "logs" variable.',
   );
 });
+
+it('renders saved stat calculations per series and reports unsupported settings', async () => {
+  const matrix = (...series: [string, string[]][]) => ({
+    resultType: 'matrix',
+    result: series.map(([name, samples]) => ({
+      metric: { __name__: name },
+      values: samples.map((sample, index) => [60 * (index + 1), sample]),
+    })),
+  });
+  const replicas = matrix(['primary', ['3', '0', '3']], ['secondary', ['6', '4', '5']]);
+  const trailingNaN = matrix(['primary', ['3', '0', '3', 'NaN']]);
+  const positiveInfinity = matrix(['primary', ['3', '+Inf']]);
+  const cases = [
+    { calc: 'min', data: replicas, expected: ['0.00', '4.00'] },
+    { calc: 'last', data: replicas, expected: ['3.00', '5.00'] },
+    { calc: 'last', data: trailingNaN, expected: ['—'] },
+    { calc: 'lastNotNull', data: trailingNaN, expected: ['3.00'] },
+    { calc: 'max', data: matrix(['primary', ['3', '+Inf', '4']]), expected: ['+∞'] },
+    {
+      calc: 'min',
+      data: matrix(['primary', ['3', '-Inf']]),
+      expected: ['−∞'],
+    },
+    {
+      calc: 'lastNotNull',
+      data: matrix(['primary', ['3', '+Inf', 'NaN']]),
+      expected: ['+∞'],
+    },
+    {
+      calc: 'last',
+      data: { resultType: 'vector', result: [{ metric: {}, value: [60, '-Inf'] }] },
+      expected: ['−∞'],
+    },
+    { calc: undefined, data: positiveInfinity, expected: ['—'] },
+    { calc: 'min', data: matrix(), expected: ['No data'] },
+    { calc: 'unsupported', data: replicas, expected: [] },
+    { calc: 'unsupported', data: matrix(), expected: [] },
+    { calc: 'unsupported', error: 'Datasource unavailable', expected: [] },
+  ];
+  renderBoardWith(async (request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname.endsWith('/datasources')) {
+      return Response.json([{ uid: 'metrics', type: 'prometheus', isDefault: true }]);
+    }
+    if (pathname.endsWith('/boards/demo')) {
+      return Response.json({
+        uid: 'demo',
+        panels: cases.map(({ calc }, id) => ({
+          id,
+          type: 'stat',
+          statCalculation: calc,
+          targets: [{ refId: 'A', expr: 'available_replicas', datasourceUid: 'metrics' }],
+        })),
+      });
+    }
+    const { queries } = await request.json();
+    return Response.json({
+      results: queries.map(({ id }: { id: string }) => {
+        const entry = cases[Number(id.split(':')[0])];
+        return entry.error ? { id, error: entry.error } : { id, response: { data: entry.data } };
+      }),
+    });
+  });
+  await screen.findByText('0.00');
+  const cards = screen.getAllByRole('article');
+  expect(cards).toHaveLength(cases.length);
+  for (const [i, { expected, error }] of cases.entries()) {
+    const card = within(cards[i]);
+    if (error) {
+      expect(card.getByRole('alert')).toHaveTextContent(error);
+      expect(card.queryByText('This Grafana stat calculation is unsupported.')).toBeNull();
+    } else if (expected.length === 0) {
+      expect(card.getByRole('status')).toHaveTextContent(
+        'This Grafana stat calculation is unsupported.',
+      );
+    } else if (expected.length === 2) {
+      expect(within(card.getByText('primary').parentElement!).getByText(expected[0])).toBeVisible();
+      expect(
+        within(card.getByText('secondary').parentElement!).getByText(expected[1]),
+      ).toBeVisible();
+    } else {
+      expect(card.getByText(expected[0])).toBeVisible();
+    }
+  }
+});
