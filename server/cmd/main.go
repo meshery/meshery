@@ -339,14 +339,14 @@ func run() int {
 	}.NewSigner()
 	if err != nil {
 		log.Error(ErrInvalidGuestModeConfig(err))
-		os.Exit(1)
+		return 1
 	}
 	var guestAllowlist *guest.Allowlist
 	if guestSigner != nil {
 		guestAllowlist, err = handlers.NewGuestAllowlist()
 		if err != nil {
 			log.Error(ErrInvalidGuestModeConfig(err))
-			os.Exit(1)
+			return 1
 		}
 		log.Info("Guest mode is on")
 		if guestKeyGenerated {
@@ -445,7 +445,7 @@ func run() int {
 	if guestSigner != nil {
 		if err := checkGuestModeProviders(provs); err != nil {
 			log.Error(err)
-			os.Exit(1)
+			return 1
 		}
 	}
 
