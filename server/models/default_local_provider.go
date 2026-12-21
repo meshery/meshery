@@ -2041,6 +2041,7 @@ func (l *DefaultLocalProvider) GetUserCredentials(_ *http.Request, userID string
 
 func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential *Credential) (*Credential, error) {
 	updatedCredential := &Credential{}
+	migratedLegacyStringSecret := false
 	err := l.GetGenericPersister().Transaction(func(tx *gorm.DB) error {
 		live := tx.Model(&Credential{}).Where("user_id = ? AND id = ? AND deleted_at is NULL", credential.UserId, credential.ID).Session(&gorm.Session{})
 		// Updates on a missing or deleted row matches nothing and is not an
@@ -2054,17 +2055,17 @@ func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential 
 		toUpdate := *credential
 		typeChanged := toUpdate.Type != "" && !strings.EqualFold(toUpdate.Type, updatedCredential.Type)
 		if !typeChanged {
-			toUpdate.Secret = MergeCredentialSecrets(updatedCredential.Secret, credential.Secret)
+			toUpdate.Secret, migratedLegacyStringSecret = mergeCredentialSecretsForType(updatedCredential.Type, updatedCredential.Secret, credential.Secret)
 		} else if toUpdate.Secret == nil {
 			toUpdate.Secret = core.Map{}
 		}
 		if err := live.Updates(&toUpdate).Error; err != nil {
 			return fmt.Errorf("error updating user credential: %v", err)
 		}
-		// GORM's struct Updates ignores an empty map, so clear stale secret keys explicitly on a type switch.
-		if typeChanged && len(toUpdate.Secret) == 0 {
+		// GORM's struct Updates ignores an empty map, so clear stale secret keys explicitly.
+		if len(toUpdate.Secret) == 0 && (typeChanged || len(updatedCredential.Secret) > 0) {
 			if err := live.Update("secret", core.Map{}).Error; err != nil {
-				return fmt.Errorf("error clearing credential secret on type change: %v", err)
+				return fmt.Errorf("error clearing credential secret: %v", err)
 			}
 		}
 		if err := live.First(updatedCredential).Error; err != nil {
@@ -2074,6 +2075,9 @@ func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if migratedLegacyStringSecret && l.Log != nil {
+		l.Log.Info("Migrated legacy string credential secret to canonical auth field")
 	}
 	return updatedCredential, nil
 }

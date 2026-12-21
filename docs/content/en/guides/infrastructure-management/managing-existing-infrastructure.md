@@ -66,7 +66,7 @@ MeshSync's code performs no writes against your cluster - it lists and watches. 
   namespace. So why can't it list the nodes in the very same cluster? Check your
   Helm values. If you use the server's own ServiceAccount to watch the nodes,
   you'll need `rbac.nodes: true` in the `meshery` chart. See
-  [Node access]({{< ref "security-hardening.md#node-access" >}}).
+  [Node access]({{< ref "installation/production/security-hardening.md#node-access" >}}).
 
 ### Network reachability
 
