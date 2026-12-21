@@ -344,7 +344,7 @@ func TestKubernetesAPIHealthCheckNilContext(t *testing.T) {
 	testKubeconfig(t, server.URL)
 
 	hc := &HealthChecker{Options: &HealthCheckOptions{}, context: &config.Context{Platform: platformKubernetes}}
-	err := hc.runKubernetesAPIHealthCheck(nil)
+	err := hc.runKubernetesAPIHealthCheck(nil) //nolint:staticcheck // intentional nil context to exercise the nil-context guard
 	require.NoError(t, err)
 }
 
