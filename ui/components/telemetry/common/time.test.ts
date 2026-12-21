@@ -57,7 +57,16 @@ describe('renderLegend label escaping', () => {
     expect(collision).toBe('{__name__="up{job=\\"api\\", pod=\\"one\\"}"}');
   });
 
-  it('leaves legacy metric names (including colons) as a bare prefix', () => {
+  it('leaves ordinary and synthetic metric names as a bare prefix', () => {
     expect(renderLegend(undefined, { __name__: 'job:up:rate5m' })).toBe('job:up:rate5m');
+    expect(renderLegend(undefined, { __name__: '42:A' })).toBe('42:A');
+    expect(renderLegend(undefined, { __name__: 'http.requests', code: '200' })).toBe(
+      'http.requests{code="200"}',
+    );
+  });
+
+  it('quotes a metric name that contains whitespace or label syntax', () => {
+    expect(renderLegend(undefined, { __name__: 'a b' })).toBe('{__name__="a b"}');
+    expect(renderLegend(undefined, { __name__: 'a,b=c' })).toBe('{__name__="a,b=c"}');
   });
 });
