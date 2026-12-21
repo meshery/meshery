@@ -1213,8 +1213,13 @@ func ParseURLGithub(URL string) (string, string, error) {
 	}
 	host := parsedURL.Host
 	path := parsedURL.Path
-	path = strings.ReplaceAll(path, "/blob/", "/")
 	paths := strings.Split(path, "/")
+	// Drop only the "blob" segment that follows /owner/repo, so a "blob"
+	// directory inside the repository is left intact.
+	if len(paths) > 3 && paths[3] == "blob" {
+		paths = append(paths[:3:3], paths[4:]...)
+		path = strings.Join(paths, "/")
+	}
 	switch host {
 	case "github.com":
 		if len(paths) < 5 {

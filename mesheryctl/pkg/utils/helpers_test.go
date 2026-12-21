@@ -1713,3 +1713,16 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
 }
+
+func TestParseURLGithubKeepsBlobDirectoryInPath(t *testing.T) {
+	repo, path, err := ParseURLGithub("https://github.com/meshery/meshery/blob/master/docs/blob/file.yaml")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if repo != "https://github.com/meshery/meshery/master" {
+		t.Errorf("unexpected repo URL %q", repo)
+	}
+	if path != "docs/blob/file.yaml" {
+		t.Errorf("expected docs/blob/file.yaml, got %q", path)
+	}
+}
