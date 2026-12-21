@@ -428,6 +428,9 @@ func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
 	t.Run("linked archive members", func(t *testing.T) {
 		checkOriginalOCIExportImportRoundtrip(t, linkedOCIArchive(t, archive))
 	})
+	t.Run("GNU sparse archive members", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, sparseOCIArchive(t, archive))
+	})
 }
 
 func checkOriginalOCIExportImportRoundtrip(t *testing.T, archive []byte) {
@@ -511,4 +514,49 @@ func linkedOCIArchive(t *testing.T, archive []byte) []byte {
 	}
 	require.NoError(t, writer.Close())
 	return linked.Bytes()
+}
+
+func sparseOCIArchive(t *testing.T, archive []byte) []byte {
+	t.Helper()
+	reader := tar.NewReader(bytes.NewReader(archive))
+	var sparse bytes.Buffer
+	writer := tar.NewWriter(&sparse)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		payload, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		require.NotEmpty(t, payload)
+		logicalSize := len(payload)
+		if strings.HasSuffix(header.Name, ".tar.gz") {
+			require.Zero(t, payload[logicalSize-1])
+			payload = payload[:logicalSize-1]
+		}
+		header.Format = tar.FormatGNU
+		header.Size = int64(len(payload))
+		require.NoError(t, writer.WriteHeader(header))
+
+		const tarBlockSize = 512
+		block := sparse.Bytes()[sparse.Len()-tarBlockSize:]
+		checksumField := block[148:156]
+		sparseOffset, sparseLength, realSize := block[386:398], block[398:410], block[483:495]
+		block[156] = tar.TypeGNUSparse
+		copy(sparseOffset, "00000000000\x00")
+		copy(sparseLength, fmt.Sprintf("%011o\x00", len(payload)))
+		copy(realSize, fmt.Sprintf("%011o\x00", logicalSize))
+		copy(checksumField, "        ")
+		var checksum int
+		for _, b := range block {
+			checksum += int(b)
+		}
+		copy(checksumField, fmt.Sprintf("%06o\x00 ", checksum))
+
+		_, err = writer.Write(payload)
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	return sparse.Bytes()
 }

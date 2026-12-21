@@ -2315,7 +2315,15 @@ func isDesignImageArchive(data []byte) bool {
 			return false
 		}
 		if _, ok := members[header.Name]; !ok {
-			members[header.Name] = header
+			var firstByte [1]byte
+			n, err := reader.Read(firstByte[:])
+			if err != nil && err != io.EOF {
+				return false
+			}
+			members[header.Name] = nil
+			if n > 0 || header.Typeflag == tar.TypeLink || header.Typeflag == tar.TypeSymlink {
+				members[header.Name] = header
+			}
 		}
 	}
 
@@ -2356,16 +2364,14 @@ func resolveImageArchiveMember(members map[string]*tar.Header, name string) stri
 			return ""
 		}
 		switch header.Typeflag {
-		case tar.TypeReg:
-			for link := range seen {
-				members[link] = header
-			}
-			return header.Name
 		case tar.TypeLink, tar.TypeSymlink:
 			seen[name] = struct{}{}
 			name = path.Join(filepath.Dir(name), path.Clean(header.Linkname))
 		default:
-			return ""
+			for link := range seen {
+				members[link] = header
+			}
+			return header.Name
 		}
 	}
 }
