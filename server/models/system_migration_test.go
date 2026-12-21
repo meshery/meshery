@@ -1,15 +1,147 @@
 package models
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 )
+
+func assertResultsProfileIndex(t *testing.T, db *database.Handler) {
+	t.Helper()
+	var indexes []struct {
+		Name   string
+		Unique int
+	}
+	if err := db.Raw("PRAGMA index_list('meshery_results')").Scan(&indexes).Error; err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, idx := range indexes {
+		if idx.Name == "idx_meshery_results_performance_profile" {
+			found++
+			if idx.Unique != 0 {
+				t.Fatal("performance profile index must not be unique")
+			}
+		}
+	}
+	if found != 1 {
+		t.Fatalf("expected one performance profile index, found %d: %+v", found, indexes)
+	}
+	var columns []struct{ Name string }
+	if err := db.Raw("PRAGMA index_info('idx_meshery_results_performance_profile')").Scan(&columns).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(columns) != 1 || columns[0].Name != "performance_profile" {
+		t.Fatalf("index columns = %+v, want performance_profile only", columns)
+	}
+}
+
+func TestMesheryResultsProfileIndexFreshUpgradeAndReset(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AutoMigrateSystemTables(&db); err != nil {
+		t.Fatal(err)
+	}
+	assertResultsProfileIndex(t, &db)
+
+	// Simulate an existing database created before this index was introduced.
+	if err := db.Exec("DROP INDEX idx_meshery_results_performance_profile").Error; err != nil {
+		t.Fatal(err)
+	}
+	profile := &PerformanceProfile{ID: mustUUID(t), Name: "indexed", Owner: mustUUID(t)}
+	if err := db.Create(profile).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := db.Exec("INSERT INTO meshery_results (id, name, performance_profile, test_start_time) VALUES (?, ?, ?, ?)",
+			mustUUID(t), "run", profile.ID, time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := AutoMigrateSystemTables(&db); err != nil {
+			t.Fatalf("upgrade run %d: %v", i+1, err)
+		}
+		assertResultsProfileIndex(t, &db)
+	}
+	var count int64
+	if err := db.Table("meshery_results").Where("performance_profile = ?", profile.ID).Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("existing results after upgrade: count=%d err=%v", count, err)
+	}
+	raw, err := (&PerformanceProfilePersister{DB: &db}).GetPerformanceProfiles("", "", "", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page PerformanceProfilePage
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Profiles) != 1 || page.Profiles[0].TotalResults != 2 {
+		t.Fatalf("profile aggregates after upgrade: %s", raw)
+	}
+
+	var plan []struct{ Detail string }
+	if err := db.Raw(`EXPLAIN QUERY PLAN SELECT id,
+		(SELECT DATETIME(MAX(meshery_results.test_start_time)) FROM meshery_results WHERE performance_profile = performance_profiles.id),
+		(SELECT COUNT(meshery_results.name) FROM meshery_results WHERE performance_profile = performance_profiles.id)
+		FROM performance_profiles ORDER BY updated_at DESC LIMIT ?`, 10).Scan(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	used := 0
+	for _, step := range plan {
+		if strings.Contains(step.Detail, "idx_meshery_results_performance_profile") {
+			used++
+		}
+	}
+	if used != 2 {
+		t.Fatalf("both profile aggregates must use the index: %+v", plan)
+	}
+	plan = nil
+	if err := db.Raw("EXPLAIN QUERY PLAN SELECT * FROM meshery_results WHERE performance_profile = ? LIMIT ? OFFSET ?",
+		profile.ID, 10, 0).Scan(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(plan) == 0 || !strings.Contains(plan[0].Detail, "idx_meshery_results_performance_profile") {
+		t.Fatalf("profile-scoped result page must use the index: %+v", plan)
+	}
+
+	// Same drop/re-migrate sequence used by the REST database reset handler.
+	tables, err := db.Migrator().GetTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		if table != "events" {
+			if err := db.Migrator().DropTable(table); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := AutoMigrateSystemTables(&db); err != nil {
+		t.Fatalf("re-migrate after reset: %v", err)
+	}
+	assertResultsProfileIndex(t, &db)
+}
+
+func TestMesheryResultsProfileIndexReportsFailure(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateMesheryResultsProfileIndex(&db); err == nil || mkerrors.GetCode(err) != ErrResultsProfileIndexCode {
+		t.Fatalf("index creation on a missing table must return ErrResultsProfileIndex, got %v", err)
+	}
+}
 
 // indirectType returns the struct type behind a model entry, whether it was
 // registered as a value or a pointer.

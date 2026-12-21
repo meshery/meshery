@@ -188,6 +188,7 @@ const (
 	ErrAmbiguousEnforcedProviderCode      = "meshery-server-1522"
 	ErrMigrateConnectionTypeCode          = "meshery-server-1526"
 	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1527"
+	ErrResultsProfileIndexCode            = "meshery-server-1529"
 )
 
 var (
@@ -1125,6 +1126,17 @@ func ErrMigrateMeshSyncIndexes(err error) error {
 		ErrMigrateMeshSyncIndexesCode,
 		errors.Alert,
 		[]string{"Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
+func ErrResultsProfileIndex(err error) error {
+	return errors.New(
+		ErrResultsProfileIndexCode,
+		errors.Alert,
+		[]string{"Meshery Server could not index saved performance results by profile"},
 		[]string{err.Error()},
 		[]string{"The database is read-only, locked by another process or not reachable"},
 		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},

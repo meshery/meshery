@@ -8196,6 +8196,23 @@
       "suggestedRemediation": [
         "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
       ]
+    },
+    {
+      "code": "meshery-server-1529",
+      "moniker": "ErrResultsProfileIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1529",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index saved performance results by profile",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
     }
   ],
   "schemaVersion": 2
