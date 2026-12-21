@@ -37,3 +37,5 @@ jobs:
       - uses: actions/checkout@v6
       - name: Check provider-URL artifacts are in sync
         run: make providers-check
+      - name: Test the provider-URL sync script
+        run: python3 install/scripts/test_sync_provider_urls.py

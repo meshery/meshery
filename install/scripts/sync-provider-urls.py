@@ -177,9 +177,7 @@ def desired_contents() -> "dict[str, str]":
          lambda t, p: replace_kv(t, "PROVIDER_BASE_URLS", full, p)),
         ("install/mesheryapp.dockerapp/docker-compose.yml",
          lambda t, p: replace_kv(t, "PROVIDER_BASE_URLS", full, p)),
-         ("install/deployment_yamls/k8s/meshery-deployment.yaml",
-         lambda t, p: replace_k8s(t, "PROVIDER_BASE_URLS", full, p)),
-         ("install/deployment_yamls/k8s/meshery-deployment.yaml",
+        ("install/deployment_yamls/k8s/meshery-deployment.yaml",
          lambda t, p: replace_k8s(t, "PROVIDER_BASE_URLS", full, p)),
         ("install/kubernetes/helm/meshery/values.yaml",
          lambda t, p: replace_helm(t, "PROVIDER_BASE_URLS", full, p)),
@@ -204,6 +202,8 @@ def desired_contents() -> "dict[str, str]":
 
     out: dict[str, str] = {}
     for rel, builder in plan:
+        if rel in out:
+            die(f"managed file listed more than once in the plan: {rel}")
         path = ROOT / rel
         if not path.is_file():
             die(f"managed file not found: {path}")
