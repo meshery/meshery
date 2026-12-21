@@ -100,6 +100,7 @@ func TestRunComponentsHealthChecksAdapterOptional(t *testing.T) {
 // server is asked about the same adapter name the check reports.
 func TestRunAdapterChecksEscapeAdapterLocation(t *testing.T) {
 	setupContextTestEnv(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
 	t.Cleanup(BreakupFunc)
 	origToken := utils.TokenFlag
 	utils.TokenFlag = utils.GetToken(t)
