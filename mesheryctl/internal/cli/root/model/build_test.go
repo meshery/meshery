@@ -2,6 +2,7 @@ package model
 
 import (
 	archiveTar "archive/tar"
+	"bytes"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitOci "github.com/meshery/meshkit/models/oci"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -1283,4 +1285,64 @@ func TestBuildModelCmd_ModelNameWithSpaces(t *testing.T) {
 			assert.Contains(t, string(extractedModelJSON), fmt.Sprintf(`"name":%q`, tc.modelName))
 		})
 	}
+}
+
+func TestModelBuildErrorsNotDoubleLogged(t *testing.T) {
+	utils.SetupContextEnv(t)
+
+	baseDir := t.TempDir()
+	modelDir := filepath.Join(baseDir, "broken-model", "v0.1.0")
+	if err := os.MkdirAll(filepath.Join(modelDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Make os.MkdirTemp inside prepareModelBuildSource fail deterministically
+	// across platforms after PreRunE's folder-existence check succeeds.
+	missingTmp := filepath.Join(baseDir, "nonexistent-tmp")
+	t.Setenv("TMPDIR", missingTmp)
+	t.Setenv("TMP", missingTmp)
+	t.Setenv("TEMP", missingTmp)
+
+	prevFlags := cmdModelBuildFlagsProvided
+	t.Cleanup(func() {
+		cmdModelBuildFlagsProvided = prevFlags
+		utils.ResetCommandFlags(buildModelCmd, t)
+	})
+
+	freshBuildCmd := &cobra.Command{
+		Use:     buildModelCmd.Use,
+		Short:   buildModelCmd.Short,
+		Long:    buildModelCmd.Long,
+		Example: buildModelCmd.Example,
+		Args:    buildModelCmd.Args,
+		PreRunE: buildModelCmd.PreRunE,
+		RunE:    buildModelCmd.RunE,
+	}
+	freshBuildCmd.Flags().StringVarP(&cmdModelBuildFlagsProvided.Path, "path", "p", ".", "(optional) target directory to get model from (default: current dir)")
+	mesheryctlflags.InitValidators(freshBuildCmd)
+
+	cmd := &cobra.Command{
+		Use:   ModelCmd.Use,
+		Short: ModelCmd.Short,
+		Long:  ModelCmd.Long,
+	}
+	cmd.AddCommand(freshBuildCmd)
+
+	previousLog := utils.Log
+	utils.SetupMeshkitLoggerTesting(t, false)
+	var logErr bytes.Buffer
+	utils.Log.UpdateErrorLogOutput(&logErr)
+	t.Cleanup(func() {
+		utils.Log.UpdateErrorLogOutput(os.Stderr)
+		utils.Log = previousLog
+	})
+
+	var cobraErr bytes.Buffer
+	cmd.SetErr(&cobraErr)
+	cmd.SetArgs([]string{"build", "broken-model/v0.1.0", "--path", baseDir})
+	err := cmd.Execute()
+	assert.Equal(t, ErrModelBuildCode, meshkiterrors.GetCode(err))
+	assert.Contains(t, err.Error(), "nonexistent-tmp", "expected failure from prepareModelBuildSource")
+	assert.Contains(t, cobraErr.String(), "Error: "+err.Error())
+	assert.Equal(t, 1, strings.Count(cobraErr.String(), err.Error()), "expected Cobra stderr to render error once")
+	assert.Empty(t, logErr.String(), "expected RunE not to log error before returning")
 }
