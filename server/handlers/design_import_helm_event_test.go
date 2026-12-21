@@ -128,6 +128,46 @@ func TestImportHelmChartEventTruncatesDiscoveryError(t *testing.T) {
 	assert.LessOrEqual(t, len(reason), 2*1024)
 }
 
+func TestImportHelmChartFailureTruncatesDiscoveryError(t *testing.T) {
+	f := newImportFixture(t)
+	var body design.MesheryPatternImportRequestBody
+	require.NoError(t, body.FromMesheryPatternImportFilePayload(design.MesheryPatternImportFilePayload{
+		FileName: "shop.tgz", File: packageHelmChart(t, map[string]string{
+			"Chart.yaml":  "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+			"values.yaml": "debugging:\n  enabled: false\n",
+			"templates/shop.yaml": `{{- if .Values.debugging.enabled }}{{ required "set logPath ` +
+				strings.Repeat("界", 8192) + `" .Values.logPath }}{{- end }}`,
+		}),
+	}))
+	payload, err := json.Marshal(body)
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	f.h.DesignFileImportHandler(rec, httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(payload)),
+		nil, &models.User{ID: uuid.Must(uuid.NewV4())}, &identityImportProvider{f.provider})
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+
+	var response struct {
+		Code            string   `json:"code"`
+		LongDescription []string `json:"longDescription"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+	assert.Equal(t, ErrConvertToDesignCode, response.Code)
+	require.Len(t, response.LongDescription, 1)
+	reason := response.LongDescription[0]
+	assert.Contains(t, reason, "set logPath")
+	assert.True(t, strings.HasSuffix(reason, "... (truncated)"))
+	assert.True(t, utf8.ValidString(reason))
+	assert.LessOrEqual(t, len(reason), 2*1024)
+
+	var event events.Event
+	require.NoError(t, f.db.First(&event).Error)
+	assert.Equal(t, events.Error, event.Severity)
+	stored, err := json.Marshal(event.Metadata["error"])
+	require.NoError(t, err)
+	assert.Contains(t, string(stored), "set logPath")
+	assert.Contains(t, string(stored), "... (truncated)")
+}
+
 func TestHelmDiscoveryEventReason(t *testing.T) {
 	const suffix = "... (truncated)"
 	const limit = 2 * 1024

@@ -442,7 +442,11 @@ func (h *Handler) DesignFileImportHandler(
 		// (sanitize / identify / convert manifest / build pattern).
 		// Wrap so the JSON envelope returned to the client always
 		// carries MeshKit metadata.
-		wrappedErr := ErrConvertToDesign(err)
+		reason := err
+		if errors.Is(err, errHelmSettingRejected) {
+			reason = errors.New(helmDiscoveryEventReason(err))
+		}
+		wrappedErr := ErrConvertToDesign(reason)
 		if h.log != nil {
 			h.log.Error(fmt.Errorf("conversion: failed to convert to design %w", err))
 		}
@@ -521,7 +525,7 @@ func (h *Handler) DesignFileImportHandler(
 
 // Keep the discovery reason in the event even when the full Helm error is
 // large enough to exceed the event metadata size limit. The full error is
-// already logged by convertFileToDesign.
+// logged separately.
 func helmDiscoveryEventReason(err error) string {
 	const maxBytes = 2 * 1024
 	const suffix = "... (truncated)"
