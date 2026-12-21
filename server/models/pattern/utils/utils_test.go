@@ -75,3 +75,17 @@ func TestIsDesignInAlpha2Format(t *testing.T) {
 		})
 	}
 }
+
+func TestGetRandomAlphabetsOfDigit(t *testing.T) {
+	for _, length := range []int{0, 1, 8, 32} {
+		got := GetRandomAlphabetsOfDigit(length)
+		if len(got) != length {
+			t.Fatalf("expected length %d, got %d (%q)", length, len(got), got)
+		}
+		for _, ch := range got {
+			if ch < 'a' || ch > 'z' {
+				t.Fatalf("unexpected character %q in %q", ch, got)
+			}
+		}
+	}
+}
