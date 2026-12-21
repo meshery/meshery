@@ -179,14 +179,14 @@ func exportDesign(baseUrl, design, designType string) error {
 		return utils.ErrReadFromBody(err)
 	}
 
-	filename := generateFilename(pattern.Name, design, designType, pattern.Type.String, resp.Header.Get("Content-Type"))
+	filename, originalOCI := generateFilename(pattern.Name, design, designType, pattern.Type.String, resp.Header.Get("Content-Type"))
 	outputFilePath := filepath.Join(outputDir, filename)
 
 	if err = os.MkdirAll(filepath.Dir(outputFilePath), 0o755); err != nil {
 		return models.ErrMakeDir(err, outputFilePath)
 	}
 
-	return writeExportFile(outputFilePath, buf.Bytes())
+	return writeExportFile(outputFilePath, originalOCI, buf.Bytes())
 }
 
 func fetchPatternData(dataURL string) (*models.MesheryPattern, error) {
@@ -225,8 +225,9 @@ func makeRequest(method, url string) (*http.Response, error) {
 // an OCI image tarball for "oci", the uploaded source for "original" (a
 // packaged chart for Helm, tar for OCI archives, or YAML for text designs),
 // and a Meshery design YAML for "current".
-func generateFilename(patternName, design, designType, sourceType, contentType string) string {
+func generateFilename(patternName, design, designType, sourceType, contentType string) (string, bool) {
 	ext := ".yaml"
+	originalOCI := false
 	switch designType {
 	case "oci":
 		ext = ".tar"
@@ -237,6 +238,7 @@ func generateFilename(patternName, design, designType, sourceType, contentType s
 		} else if (sourceType == string(core.MesheryDesign) || sourceType == string(models.Design)) &&
 			(mediaType == "application/tar" || mediaType == "application/x-tar") {
 			ext = ".tar"
+			originalOCI = true
 		}
 	}
 
@@ -245,7 +247,7 @@ func generateFilename(patternName, design, designType, sourceType, contentType s
 	// The design name comes from the server and may contain path separators
 	// or "..", so sanitize it to keep the file inside the output directory.
 	name := utils.SanitizeFileName(patternName)
-	if ext == ".tar" {
+	if originalOCI {
 		const maxFilenameBytes = 255
 		const importTempSuffixBytes = 10
 		const maxCollisionSuffix = "(9223372036854775807)"
@@ -257,7 +259,7 @@ func generateFilename(patternName, design, designType, sourceType, contentType s
 			name = name[:limit]
 		}
 	}
-	return name + suffix
+	return name + suffix, originalOCI
 }
 
 func centerAlign(text string, width int) string {
@@ -356,14 +358,17 @@ func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (mode
 	}
 }
 
-func writeExportFile(filename string, content []byte) error {
+func writeExportFile(filename string, originalOCI bool, content []byte) error {
 	ext := filepath.Ext(filename)
 	base := strings.TrimSuffix(filename, ext)
 	dir, stem := filepath.Split(base)
+	if ext == ".tar" {
+		stem += ext
+	}
 	for i := 1; ; i++ {
 		file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 		if errors.Is(err, os.ErrExist) {
-			if ext == ".tar" {
+			if originalOCI {
 				filename = fmt.Sprintf("%s(%d)%s", base, i, ext)
 			} else {
 				filename = fmt.Sprintf("%s(%d)%s", dir, i, stem)

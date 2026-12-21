@@ -290,7 +290,7 @@ func TestGenerateFilename(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.designType+"/"+tt.sourceType, func(t *testing.T) {
-			if got := generateFilename("my-design", id, tt.designType, tt.sourceType, ""); got != tt.want {
+			if got, _ := generateFilename("my-design", id, tt.designType, tt.sourceType, ""); got != tt.want {
 				t.Fatalf("generateFilename(%q, %q) = %q, want %q", tt.designType, tt.sourceType, got, tt.want)
 			}
 		})
@@ -322,11 +322,12 @@ func TestExportDesignFileExtension(t *testing.T) {
 	}
 
 	longName := strings.Repeat("é", 119)
+	generatedName := strings.Repeat("é", 116)
 	tests := []struct {
 		name, designType, sourceType, downloadPath, wantFile, contentType, repeatFormat, displayName string
 	}{
 		{"current design is yaml", "current", "meshery-design", "", "my-design_ef1234567890.yaml", "", "(%d)my-design_ef1234567890", ""},
-		{"oci image is a tar", "oci", string(models.Design), "?oci=true", "my-design_ef1234567890.tar", "", "my-design_ef1234567890(%d).tar", ""},
+		{"generated OCI archive keeps its full name", "oci", string(models.Design), "?oci=true", generatedName + "_ef1234567890.tar", "application/tar", "(%d)" + generatedName + "_ef1234567890.tar", generatedName},
 		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "", "(%d)my-design_ef1234567890", ""},
 		{"original kubernetes manifest with tar media type is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "application/x-tar", "(%d)my-design_ef1234567890", ""},
 		{"original docker compose with tar media type is yaml", "original", string(models.DockerCompose), "/Docker%20Compose", "my-design_ef1234567890.yaml", "application/x-tar", "(%d)my-design_ef1234567890", ""},
@@ -359,6 +360,7 @@ func TestExportDesignFileExtension(t *testing.T) {
 
 			content := []byte("content")
 			isTar := filepath.Ext(tt.wantFile) == ".tar"
+			originalOCI := tt.designType == "original" && isTar
 			if isTar {
 				content = archive.Bytes()
 			}
@@ -382,7 +384,7 @@ func TestExportDesignFileExtension(t *testing.T) {
 				t.Fatalf("exportDesign: %v", err)
 			}
 			var prefix string
-			if tt.displayName != "" {
+			if originalOCI && tt.displayName != "" {
 				entries, err := os.ReadDir(outputDir)
 				if err != nil || len(entries) != 1 {
 					t.Fatalf("first export wrote %d files: %v", len(entries), err)
@@ -415,7 +417,7 @@ func TestExportDesignFileExtension(t *testing.T) {
 				filenames = append(filenames, prefix+fmt.Sprintf(tt.repeatFormat, i))
 			}
 			var importDir string
-			if isTar {
+			if originalOCI {
 				importDir = t.TempDir()
 			}
 			for _, filename := range filenames {
@@ -426,7 +428,7 @@ func TestExportDesignFileExtension(t *testing.T) {
 				if !bytes.Equal(got, content) {
 					t.Errorf("exported file %s differs from the downloaded source", filename)
 				}
-				if isTar {
+				if originalOCI {
 					if len(filename)+10 > 255 {
 						t.Errorf("archive name leaves insufficient room for the temporary extraction suffix: %q", filename)
 					}

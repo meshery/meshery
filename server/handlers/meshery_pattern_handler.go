@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/gofrs/uuid"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/gorilla/mux"
 	helpers "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/meshes"
@@ -2301,6 +2302,40 @@ func (h *Handler) GetMesheryDesignTypesHandler(
 	}
 }
 
+func isDesignImageArchive(data []byte) bool {
+	reader := tar.NewReader(bytes.NewReader(data))
+	var manifest tarball.Manifest
+	members := make(map[string]bool)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return false
+		}
+		if header.Typeflag != tar.TypeReg {
+			continue
+		}
+		if header.Name == "manifest.json" {
+			if manifest != nil || json.NewDecoder(reader).Decode(&manifest) != nil {
+				return false
+			}
+			continue
+		}
+		members[header.Name] = true
+	}
+	if len(manifest) != 1 || !members[manifest[0].Config] || len(manifest[0].Layers) == 0 {
+		return false
+	}
+	for _, layer := range manifest[0].Layers {
+		if !members[layer] {
+			return false
+		}
+	}
+	return true
+}
+
 // GetMesheryPatternSourceHandler fetches the design using the given id and sourcetype
 func (h *Handler) GetMesheryPatternSourceHandler(
 	rw http.ResponseWriter,
@@ -2355,7 +2390,7 @@ func (h *Handler) GetMesheryPatternSourceHandler(
 	case models.HelmChart, "helmchart", "helm-chart":
 		mimeType = "application/x-tar"
 	case models.Design, models.DesignType(core.MesheryDesign):
-		if _, err := tar.NewReader(bytes.NewReader(resp)).Next(); err == nil {
+		if isDesignImageArchive(resp) {
 			mimeType = "application/tar"
 			rw.Header().Set("Content-Disposition", attachmentDisposition(designID+".tar"))
 		}
