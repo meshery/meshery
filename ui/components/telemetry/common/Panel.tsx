@@ -12,6 +12,7 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import TimeSeriesChart from './TimeSeriesChart';
+import { reduceStat } from './stat';
 import { formatValue } from './time';
 import type { ChartSeries, PanelMeta } from './types';
 
@@ -110,21 +111,42 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
       </Center>
     );
   } else if (isStat) {
-    const stat = partialFailure ? firstWithData : series[0];
-    const last = stat.points[stat.points.length - 1];
-    const value = last ? last[1] : NaN;
+    const options = panel.type === 'stat' ? panel.reduceOptions : undefined;
+    const calcs = options?.calcs;
+    const explicit = Array.isArray(calcs) && calcs.length > 0;
+    const calc = explicit ? calcs[0] : 'last';
+    const stats = explicit
+      ? series.filter((s) => s.points.length > 0)
+      : [partialFailure ? firstWithData : series[0]];
+    const unsupported =
+      options &&
+      (options.values ||
+        options.fields ||
+        (calcs != null && !Array.isArray(calcs)) ||
+        (calcs?.length ?? 0) > 1);
+    const values = unsupported ? [] : stats.map((s) => reduceStat(s.points, calc));
     body = (
       <Center>
-        <Box>
-          <StatValue variant="h3" color="primary">
-            {formatValue(value, panel.unit)}
-          </StatValue>
-          {stat.name && (
-            <Typography variant="caption" color="textSecondary" noWrap display="block">
-              {stat.name}
-            </Typography>
-          )}
-        </Box>
+        {unsupported || values.some((value) => value === undefined) ? (
+          <Typography variant="caption" role="status">
+            This Grafana stat calculation is unsupported.
+          </Typography>
+        ) : (
+          <Box sx={{ overflow: 'auto', maxHeight: '100%' }}>
+            {stats.map((stat, index) => (
+              <Box key={index}>
+                <StatValue variant="h3" color="primary">
+                  {formatValue(values[index]!, panel.unit)}
+                </StatValue>
+                {stat.name && (
+                  <Typography variant="caption" color="textSecondary" noWrap display="block">
+                    {stat.name}
+                  </Typography>
+                )}
+              </Box>
+            ))}
+          </Box>
+        )}
       </Center>
     );
   } else {

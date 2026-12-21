@@ -411,6 +411,16 @@ func normalizeBoard(d rawDashboard) *Board {
 			Unit:    rp.FieldConfig.Defaults.Unit,
 			Targets: make([]Target, 0, len(rp.Targets)),
 		}
+		// Panel options belong to the Grafana plugin. Only stat panels use
+		// these reduction settings; other plugins may use a different shape.
+		if rp.Type == "stat" && len(rp.Options) > 0 {
+			var options struct {
+				ReduceOptions json.RawMessage `json:"reduceOptions"`
+			}
+			if err := json.Unmarshal(rp.Options, &options); err == nil {
+				p.ReduceOptions = options.ReduceOptions
+			}
+		}
 		panelDS := datasourceUID(rp.Datasource)
 		for _, rt := range rp.Targets {
 			if rt.Hide || strings.TrimSpace(rt.Expr) == "" {

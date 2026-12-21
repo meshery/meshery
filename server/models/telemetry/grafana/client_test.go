@@ -1013,3 +1013,27 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 		t.Fatalf("json.Marshal(results) failed: %v", err)
 	}
 }
+
+func TestGetBoardStatReduceOptions(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"dashboard":{"panels":[
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"values":false},"colorMode":"value"}},
+			{"type":"stat"},
+			{"type":"timeseries","options":{"reduceOptions":{"calcs":["min"]}}},
+			{"type":"custom","options":["plugin-specific"]}
+		]}}`))
+	}))
+	defer srv.Close()
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "uptime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(board.Panels) != 4 {
+		t.Fatalf("got %d panels, want 4", len(board.Panels))
+	}
+	for i, want := range []string{`{"calcs":["min"],"values":false}`, "", "", ""} {
+		if got := string(board.Panels[i].ReduceOptions); got != want {
+			t.Errorf("panel %d reduceOptions = %q, want %q", i, got, want)
+		}
+	}
+}

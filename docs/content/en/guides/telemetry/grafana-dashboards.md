@@ -59,6 +59,12 @@ The dashboard library remains available for browsing while pin edits are disable
 
 - Panels are laid out following the dashboard's own grid, and rendered as native
   time-series charts (and single-stat values) inside Meshery.
+- In Grafana stat panels, Meshery applies a single saved Minimum, Maximum,
+  Last, or Last (not null) calculation per series. For example, samples of
+  `3 → 0 → 3` show `0` for Minimum and `3` for Last. Other calculations,
+  multiple calculations, field filters, and All values mode display an
+  unsupported message. Panels without a saved calculation keep the existing
+  latest-sample display.
 - Meshery skips hidden Prometheus queries and keeps visible queries in their
   saved order. Boards with more than 200 visible queries load in batches.
   A panel stays on the dashboard even when all its queries are hidden.

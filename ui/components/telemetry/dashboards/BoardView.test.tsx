@@ -664,3 +664,57 @@ it('shows resolution details with surviving series on partial failure', async ()
     'No datasource of type "loki" is available for the "logs" variable.',
   );
 });
+
+it('renders the saved stat calculation over the query window', async () => {
+  const calculations = ['min', 'max', 'last', 'lastNotNull', 'median'];
+  renderBoardWith(async (request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname.endsWith('/datasources')) {
+      return Response.json([{ uid: 'metrics', type: 'prometheus', isDefault: true }]);
+    }
+    if (pathname.endsWith('/boards/demo')) {
+      return Response.json({
+        uid: 'demo',
+        panels: calculations.map((calc, id) => ({
+          id,
+          type: 'stat',
+          reduceOptions: { calcs: [calc], values: false },
+          targets: [{ refId: 'A', expr: 'available_replicas', datasourceUid: 'metrics' }],
+        })),
+      });
+    }
+    const { queries } = await request.json();
+    return Response.json({
+      results: queries.map(({ id }: { id: string }) => ({
+        id,
+        response: {
+          data: {
+            resultType: 'matrix',
+            result: [
+              {
+                metric: {},
+                values: [
+                  [60, '3'],
+                  [120, '0'],
+                  [180, '3'],
+                  [240, 'NaN'],
+                ],
+              },
+            ],
+          },
+        },
+      })),
+    });
+  });
+  await screen.findByText('0.00');
+  const cards = screen.getAllByRole('article');
+  for (const [i, expected] of [
+    '0.00',
+    '3.00',
+    '—',
+    '3.00',
+    'This Grafana stat calculation is unsupported.',
+  ].entries()) {
+    expect(within(cards[i]).getByText(expected)).toBeVisible();
+  }
+});
