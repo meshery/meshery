@@ -1017,10 +1017,16 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 func TestGetBoardStatReduceOptions(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"dashboard":{"panels":[
-			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"values":false},"colorMode":"value"}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"values":false,"limit":10},"colorMode":"value"}},
 			{"type":"stat"},
 			{"type":"timeseries","options":{"reduceOptions":{"calcs":["min"]}}},
-			{"type":"custom","options":["plugin-specific"]}
+			{"type":"custom","options":["plugin-specific"]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["median"]}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min","last"]}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"fields":"/filtered/"}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"values":true}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":"min"}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":[],"limit":10}}}
 		]}}`))
 	}))
 	defer srv.Close()
@@ -1028,12 +1034,28 @@ func TestGetBoardStatReduceOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(board.Panels) != 4 {
-		t.Fatalf("got %d panels, want 4", len(board.Panels))
+	wire, err := json.Marshal(board)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i, want := range []string{`{"calcs":["min"],"values":false}`, "", "", ""} {
-		if got := string(board.Panels[i].ReduceOptions); got != want {
-			t.Errorf("panel %d reduceOptions = %q, want %q", i, got, want)
+	var response struct {
+		Panels []map[string]any `json:"panels"`
+	}
+	if err := json.Unmarshal(wire, &response); err != nil {
+		t.Fatal(err)
+	}
+	unsupported := map[string]any{"unsupported": true}
+	want := []map[string]any{
+		{"calcs": []any{"min"}}, nil, nil, nil, {"calcs": []any{"median"}},
+		unsupported, unsupported, unsupported, unsupported, nil,
+	}
+	if len(response.Panels) != len(want) {
+		t.Fatalf("got %d panels, want %d", len(response.Panels), len(want))
+	}
+	for i, options := range want {
+		got, present := response.Panels[i]["reduceOptions"]
+		if present != (options != nil) || (present && !reflect.DeepEqual(got, options)) {
+			t.Errorf("panel %d reduceOptions = %v (present: %t), want %v", i, got, present, options)
 		}
 	}
 }

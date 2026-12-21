@@ -665,8 +665,43 @@ it('shows resolution details with surviving series on partial failure', async ()
   );
 });
 
-it('renders the saved stat calculation over the query window', async () => {
-  const calculations = ['min', 'max', 'last', 'lastNotNull', 'median'];
+it('renders saved stat calculations per series and reports unsupported settings', async () => {
+  const matrix = (...series: [string, string[]][]) => ({
+    resultType: 'matrix',
+    result: series.map(([name, samples]) => ({
+      metric: { __name__: name },
+      values: samples.map((sample, index) => [60 * (index + 1), sample]),
+    })),
+  });
+  const replicas = matrix(['primary', ['3', '0', '3']], ['secondary', ['6', '4', '5']]);
+  const trailingNaN = matrix(['primary', ['3', '0', '3', 'NaN']]);
+  const positiveInfinity = matrix(['primary', ['3', '+Inf']]);
+  const cases = [
+    { options: { calcs: ['min'] }, data: replicas, expected: ['0.00', '4.00'] },
+    { options: { calcs: ['last'] }, data: replicas, expected: ['3.00', '5.00'] },
+    { options: { calcs: ['last'] }, data: trailingNaN, expected: ['—'] },
+    { options: { calcs: ['lastNotNull'] }, data: trailingNaN, expected: ['3.00'] },
+    { options: { calcs: ['max'] }, data: positiveInfinity, expected: ['+∞'] },
+    {
+      options: { calcs: ['min'] },
+      data: matrix(['primary', ['3', '-Inf']]),
+      expected: ['−∞'],
+    },
+    {
+      options: { calcs: ['lastNotNull'] },
+      data: matrix(['primary', ['3', '+Inf', 'NaN']]),
+      expected: ['+∞'],
+    },
+    {
+      options: { calcs: ['last'] },
+      data: { resultType: 'vector', result: [{ metric: {}, value: [60, '-Inf'] }] },
+      expected: ['−∞'],
+    },
+    { options: undefined, data: positiveInfinity, expected: ['—'] },
+    { options: { calcs: ['min'] }, data: matrix(), expected: ['No data'] },
+    { options: { calcs: ['median'] }, data: matrix(), expected: [] },
+    { options: { unsupported: true }, data: matrix(), expected: [] },
+  ];
   renderBoardWith(async (request) => {
     const { pathname } = new URL(request.url);
     if (pathname.endsWith('/datasources')) {
@@ -675,10 +710,10 @@ it('renders the saved stat calculation over the query window', async () => {
     if (pathname.endsWith('/boards/demo')) {
       return Response.json({
         uid: 'demo',
-        panels: calculations.map((calc, id) => ({
+        panels: cases.map(({ options }, id) => ({
           id,
           type: 'stat',
-          reduceOptions: { calcs: [calc], values: false },
+          reduceOptions: options,
           targets: [{ refId: 'A', expr: 'available_replicas', datasourceUid: 'metrics' }],
         })),
       });
@@ -687,34 +722,26 @@ it('renders the saved stat calculation over the query window', async () => {
     return Response.json({
       results: queries.map(({ id }: { id: string }) => ({
         id,
-        response: {
-          data: {
-            resultType: 'matrix',
-            result: [
-              {
-                metric: {},
-                values: [
-                  [60, '3'],
-                  [120, '0'],
-                  [180, '3'],
-                  [240, 'NaN'],
-                ],
-              },
-            ],
-          },
-        },
+        response: { data: cases[Number(id.split(':')[0])].data },
       })),
     });
   });
   await screen.findByText('0.00');
   const cards = screen.getAllByRole('article');
-  for (const [i, expected] of [
-    '0.00',
-    '3.00',
-    '—',
-    '3.00',
-    'This Grafana stat calculation is unsupported.',
-  ].entries()) {
-    expect(within(cards[i]).getByText(expected)).toBeVisible();
+  expect(cards).toHaveLength(cases.length);
+  for (const [i, { expected }] of cases.entries()) {
+    const card = within(cards[i]);
+    if (expected.length === 0) {
+      expect(card.getByRole('status')).toHaveTextContent(
+        'This Grafana stat calculation is unsupported.',
+      );
+    } else if (expected.length === 2) {
+      expect(within(card.getByText('primary').parentElement!).getByText(expected[0])).toBeVisible();
+      expect(
+        within(card.getByText('secondary').parentElement!).getByText(expected[1]),
+      ).toBeVisible();
+    } else {
+      expect(card.getByText(expected[0])).toBeVisible();
+    }
   }
 });

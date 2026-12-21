@@ -21,6 +21,7 @@ import {
   useQueryGrafanaRangeBatchQuery,
 } from '@/rtk-query/telemetryGrafana';
 import Panel from '../common/Panel';
+import { getStatCalculation } from '../common/stat';
 import TelemetryError from '../common/TelemetryError';
 import { parsePromMatrix } from '../common/time';
 import { buildVarValues, resolveDatasource, resolveExpr } from './resolve';
@@ -195,6 +196,8 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         continue;
       }
       const series: ChartSeries[] = [];
+      const calc = getStatCalculation(panel);
+      const preserveInfinity = calc !== undefined && calc !== 'unsupported';
       // Every target can carry a distinct resolver error; report all of them
       // (in target order, without duplicates) instead of only the first.
       const resolverErrors: string[] = [];
@@ -212,7 +215,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
           else if (!resultErrors.includes(r.error)) resultErrors.push(r.error);
           continue;
         }
-        series.push(...parsePromMatrix(r.response, t.legendFormat));
+        series.push(...parsePromMatrix(r.response, t.legendFormat, preserveInfinity));
       }
       const errors = [...resolverErrors, ...resultErrors];
       if (missingResult && resultErrors.length === 0) errors.push(PANEL_LOAD_ERROR);

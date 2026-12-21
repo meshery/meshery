@@ -415,10 +415,18 @@ func normalizeBoard(d rawDashboard) *Board {
 		// these reduction settings; other plugins may use a different shape.
 		if rp.Type == "stat" && len(rp.Options) > 0 {
 			var options struct {
-				ReduceOptions json.RawMessage `json:"reduceOptions"`
+				ReduceOptions struct {
+					Calcs  []string `json:"calcs"`
+					Fields string   `json:"fields"`
+					Values bool     `json:"values"`
+				} `json:"reduceOptions"`
 			}
-			if err := json.Unmarshal(rp.Options, &options); err == nil {
-				p.ReduceOptions = options.ReduceOptions
+			err := json.Unmarshal(rp.Options, &options)
+			reduction := options.ReduceOptions
+			if err != nil || reduction.Fields != "" || reduction.Values || len(reduction.Calcs) > 1 {
+				p.ReduceOptions = &StatReduceOptions{Unsupported: true}
+			} else if len(reduction.Calcs) == 1 {
+				p.ReduceOptions = &StatReduceOptions{Calcs: reduction.Calcs}
 			}
 		}
 		panelDS := datasourceUID(rp.Datasource)

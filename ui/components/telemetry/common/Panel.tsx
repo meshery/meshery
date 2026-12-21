@@ -12,7 +12,7 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import TimeSeriesChart from './TimeSeriesChart';
-import { reduceStat } from './stat';
+import { getStatCalculation, reduceStat } from './stat';
 import { formatValue } from './time';
 import type { ChartSeries, PanelMeta } from './types';
 
@@ -77,6 +77,7 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
   const theme = useTheme();
 
   const isStat = STAT_TYPES.has(panel.type);
+  const calc = getStatCalculation(panel);
   const firstWithData = series.find((s) => s.points.length > 0);
   const partialFailure = error && showDataOnError && !!firstWithData;
 
@@ -102,6 +103,14 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
         </Box>
       </Center>
     );
+  } else if (calc === 'unsupported') {
+    body = (
+      <Center>
+        <Typography variant="caption" role="status">
+          This Grafana stat calculation is unsupported.
+        </Typography>
+      </Center>
+    );
   } else if (!firstWithData) {
     body = (
       <Center>
@@ -111,42 +120,25 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
       </Center>
     );
   } else if (isStat) {
-    const options = panel.type === 'stat' ? panel.reduceOptions : undefined;
-    const calcs = options?.calcs;
-    const explicit = Array.isArray(calcs) && calcs.length > 0;
-    const calc = explicit ? calcs[0] : 'last';
-    const stats = explicit
+    const stats = calc
       ? series.filter((s) => s.points.length > 0)
       : [partialFailure ? firstWithData : series[0]];
-    const unsupported =
-      options &&
-      (options.values ||
-        options.fields ||
-        (calcs != null && !Array.isArray(calcs)) ||
-        (calcs?.length ?? 0) > 1);
-    const values = unsupported ? [] : stats.map((s) => reduceStat(s.points, calc));
     body = (
       <Center>
-        {unsupported || values.some((value) => value === undefined) ? (
-          <Typography variant="caption" role="status">
-            This Grafana stat calculation is unsupported.
-          </Typography>
-        ) : (
-          <Box sx={{ overflow: 'auto', maxHeight: '100%' }}>
-            {stats.map((stat, index) => (
-              <Box key={index}>
-                <StatValue variant="h3" color="primary">
-                  {formatValue(values[index]!, panel.unit)}
-                </StatValue>
-                {stat.name && (
-                  <Typography variant="caption" color="textSecondary" noWrap display="block">
-                    {stat.name}
-                  </Typography>
-                )}
-              </Box>
-            ))}
-          </Box>
-        )}
+        <Box sx={{ overflow: 'auto', maxHeight: '100%' }}>
+          {stats.map((stat, index) => (
+            <Box key={index}>
+              <StatValue variant="h3" color="primary">
+                {formatValue(reduceStat(stat.points, calc ?? 'last'), panel.unit, !!calc)}
+              </StatValue>
+              {stat.name && (
+                <Typography variant="caption" color="textSecondary" noWrap display="block">
+                  {stat.name}
+                </Typography>
+              )}
+            </Box>
+          ))}
+        </Box>
       </Center>
     );
   } else {

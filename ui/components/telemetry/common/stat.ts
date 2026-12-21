@@ -1,7 +1,26 @@
-import type { ChartSeries } from './types';
+import type { ChartSeries, PanelMeta } from './types';
 
-// undefined denotes an unsupported calculation. NaN denotes no numeric sample.
-export function reduceStat(points: ChartSeries['points'], calc: string): number | undefined {
+type StatCalculation = 'min' | 'max' | 'last' | 'lastNotNull';
+
+export function getStatCalculation(panel: PanelMeta): StatCalculation | 'unsupported' | undefined {
+  if (panel.type !== 'stat') return;
+  const options = panel.reduceOptions;
+  if (options?.unsupported) return 'unsupported';
+  if (!options?.calcs?.length) return;
+
+  const [calc] = options.calcs;
+  switch (calc) {
+    case 'min':
+    case 'max':
+    case 'last':
+    case 'lastNotNull':
+      return calc;
+    default:
+      return 'unsupported';
+  }
+}
+
+export function reduceStat(points: ChartSeries['points'], calc: StatCalculation): number {
   switch (calc) {
     case 'last':
       return points.at(-1)?.[1] ?? NaN;
@@ -19,7 +38,5 @@ export function reduceStat(points: ChartSeries['points'], calc: string): number 
       }
       return result;
     }
-    default:
-      return undefined;
   }
 }

@@ -38,13 +38,18 @@ type GridPos struct {
 
 // Panel is a single visualization within a board.
 type Panel struct {
-	ReduceOptions json.RawMessage `json:"reduceOptions,omitempty"`
-	ID            int             `json:"id"`
-	Title         string          `json:"title"`
-	Type          string          `json:"type"`
-	GridPos       GridPos         `json:"gridPos"`
-	Unit          string          `json:"unit,omitempty"`
-	Targets       []Target        `json:"targets"`
+	ReduceOptions *StatReduceOptions `json:"reduceOptions,omitempty"`
+	ID            int                `json:"id"`
+	Title         string             `json:"title"`
+	Type          string             `json:"type"`
+	GridPos       GridPos            `json:"gridPos"`
+	Unit          string             `json:"unit,omitempty"`
+	Targets       []Target           `json:"targets"`
+}
+
+type StatReduceOptions struct {
+	Calcs       []string `json:"calcs,omitempty"`
+	Unsupported bool     `json:"unsupported,omitempty"`
 }
 
 // Target is a single query backing a panel.
