@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -491,10 +490,9 @@ func TestResolveMesheryEndpoint(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var attempted []string
-			tcpCheck = func(hp *meshkitutils.HostPort, _ *meshkitutils.MockOptions) bool {
-				key := net.JoinHostPort(strings.Trim(hp.Address, "[]"), strconv.Itoa(int(hp.Port)))
-				attempted = append(attempted, key)
-				return tt.reachable[key]
+			tcpCheck = func(addr string) bool {
+				attempted = append(attempted, addr)
+				return tt.reachable[addr]
 			}
 
 			got, err := resolveMesheryEndpoint(tt.endpoint, tt.restConfigHost)

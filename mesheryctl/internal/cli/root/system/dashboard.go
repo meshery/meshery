@@ -265,8 +265,16 @@ func keepConnectionAlive(url string) {
 	}
 }
 
-// tcpCheck checks TCP connectivity to a host/port. Tests replace it.
-var tcpCheck = meshkitutils.TcpCheck
+// tcpCheck checks TCP connectivity to a formatted host:port address (with IPv6
+// hosts bracketed via net.JoinHostPort). Tests replace it.
+var tcpCheck = func(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
 
 // formatHostPort formats a host and port using net.JoinHostPort so IPv6 hosts
 // are properly bracketed (e.g. "[::1]:9081") without double-bracketing.
@@ -287,10 +295,7 @@ func resolveMesheryEndpoint(endpoint *meshkitutils.Endpoint, restConfigHost stri
 
 	if endpoint.Internal != nil && endpoint.Internal.Address != "" && endpoint.Internal.Port != 0 {
 		addr := formatHostPort(endpoint.Internal.Address, endpoint.Internal.Port)
-		if tcpCheck(&meshkitutils.HostPort{
-			Address: endpoint.Internal.Address,
-			Port:    endpoint.Internal.Port,
-		}, nil) {
+		if tcpCheck(addr) {
 			return fmt.Sprintf("%s://%s", utils.EndpointProtocol, addr), nil
 		}
 		tried = append(tried, fmt.Sprintf("internal %s", addr))
@@ -299,10 +304,7 @@ func resolveMesheryEndpoint(endpoint *meshkitutils.Endpoint, restConfigHost stri
 	if endpoint.External != nil && endpoint.External.Port != 0 {
 		if endpoint.External.Address != "" {
 			addr := formatHostPort(endpoint.External.Address, endpoint.External.Port)
-			if tcpCheck(&meshkitutils.HostPort{
-				Address: endpoint.External.Address,
-				Port:    endpoint.External.Port,
-			}, nil) {
+			if tcpCheck(addr) {
 				return fmt.Sprintf("%s://%s", utils.EndpointProtocol, addr), nil
 			}
 			tried = append(tried, fmt.Sprintf("external %s", addr))
@@ -310,10 +312,7 @@ func resolveMesheryEndpoint(endpoint *meshkitutils.Endpoint, restConfigHost stri
 
 		if u, err := url.Parse(restConfigHost); err == nil && u.Hostname() != "" {
 			addr := formatHostPort(u.Hostname(), endpoint.External.Port)
-			if tcpCheck(&meshkitutils.HostPort{
-				Address: u.Hostname(),
-				Port:    endpoint.External.Port,
-			}, nil) {
+			if tcpCheck(addr) {
 				return fmt.Sprintf("%s://%s", utils.EndpointProtocol, addr), nil
 			}
 			tried = append(tried, fmt.Sprintf("API host %s", addr))
