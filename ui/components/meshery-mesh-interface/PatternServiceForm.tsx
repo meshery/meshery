@@ -120,7 +120,7 @@ function PatternServiceForm({
                   Settings
                 </p>
                 {schemaSet?.workload?.description && (
-                  <Tooltip title={schemaSet?.workload?.description} interactive>
+                  <Tooltip title={schemaSet?.workload?.description} interactive describeChild>
                     <IconButton type="button" aria-label="Help">
                       <HelpOutline width="22px" style={{ color: '#fff' }} height="22px" />
                     </IconButton>

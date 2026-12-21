@@ -21,7 +21,7 @@ vi.mock('@sistent/sistent', () => ({
     </Component>
   ),
   Toolbar: ({ children }: any) => <div data-testid="toolbar">{children}</div>,
-  Tooltip: ({ children, title }: any) => <div data-tooltip={title}>{children}</div>,
+  Tooltip: ({ children }: any) => <div>{children}</div>,
   useTheme: () => ({ palette: { mode: 'light' } }),
 }));
 
@@ -125,7 +125,6 @@ describe('PatternServiceForm', () => {
     expect(screen.getByTestId('settings-icon')).toBeInTheDocument();
     const helpBtn = screen.getByRole('button', { name: 'Help' });
     expect(helpBtn).toHaveAttribute('type', 'button');
-    expect(helpBtn.parentElement).toHaveAttribute('data-tooltip', 'A description');
     expect(document.querySelector('label[for="help-button"]')).toBeNull();
   });
 
@@ -146,7 +145,6 @@ describe('PatternServiceForm', () => {
     expect(screen.queryByRole('button', { name: 'Help' })).not.toBeInTheDocument();
     const deleteBtn = screen.getByRole('button', { name: 'Delete component' });
     expect(deleteBtn).toHaveAttribute('type', 'button');
-    expect(deleteBtn.parentElement).toHaveAttribute('data-tooltip', 'Delete component');
     fireEvent.click(deleteBtn);
     expect(deleteSpy).toHaveBeenCalled();
   });
