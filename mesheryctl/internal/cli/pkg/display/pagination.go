@@ -16,6 +16,7 @@ const pageSize = 10
 var serverAndNetworkErrors = []string{
 	utils.ErrUnauthenticatedCode,
 	utils.ErrInvalidTokenCode,
+	utils.ErrInactiveTokenCode,
 	utils.ErrAttachAuthTokenCode,
 	utils.ErrFailRequestCode,
 }

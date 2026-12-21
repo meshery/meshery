@@ -154,6 +154,29 @@ func TestListAsyncPagination(t *testing.T) {
 			expectedError:    utils.ErrInvalidToken(),
 			hasToken:         true,
 		},
+		{
+			name: "Given_Inactive_Token_When_ListAsyncPagination_Then_Inactive_Token_Error_Returned",
+			displayData: DisplayDataAsync{
+				PageSize:         2,
+				Page:             1,
+				UrlPath:          "test",
+				DataType:         "items",
+				DisplayCountOnly: true,
+				IsPage:           false,
+				Header:           []string{"ID", "Name"},
+			},
+			processDataFunc: func(data *[]items) ([][]string, int64) {
+				return [][]string{}, 0
+			},
+			urlPath: "/test?page=0&pagesize=2",
+			apiResponse: apiResponse{
+				Code:  401,
+				Items: []items{},
+			},
+			exceptedResponse: "",
+			expectedError:    utils.ErrInactiveToken("local", ""),
+			hasToken:         true,
+		},
 	}
 
 	utils.SetupContextEnv(t)

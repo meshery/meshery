@@ -97,6 +97,7 @@ var (
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
 	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
+	ErrInactiveTokenCode              = "mesheryctl-1290"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at
@@ -422,6 +423,28 @@ func ErrInvalidToken() error {
 		[]string{"The authentication token has expired or is invalid."},
 		[]string{"The token in auth.json has expired or is invalid."},
 		[]string{"Provide a valid user token by logging in with `mesheryctl system login`."})
+}
+
+// ErrInactiveToken reports that the Meshery Server (or the provider in front
+// of it) rejected the stored token with 401 Unauthorized. contextName is the
+// active mesheryctl context, so the user knows which token to replace; it may
+// be empty when the meshconfig could not be read. serverDetail is the server's
+// own explanation when the response carried one, and may be empty.
+func ErrInactiveToken(contextName, serverDetail string) error {
+	contextDetail := "the current context"
+	if contextName != "" {
+		contextDetail = fmt.Sprintf("context %q", contextName)
+	}
+	detail := fmt.Sprintf("The server rejected the authentication token for %s with 401 Unauthorized.", contextDetail)
+	if serverDetail != "" {
+		detail = fmt.Sprintf("%s Server response: %s", detail, serverDetail)
+	}
+	return errors.New(ErrInactiveTokenCode, errors.Alert,
+		[]string{"Authentication token rejected"},
+		[]string{detail},
+		[]string{"The token may be inactive, expired or revoked, or the provider may no longer accept it."},
+		[]string{"Re-authenticate with `mesheryctl system login`.",
+			"To use a different environment instead, list or switch contexts with `mesheryctl system context`."})
 }
 
 func ErrUnmarshal(err error) error {

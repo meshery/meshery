@@ -844,6 +844,7 @@ func TestCreatePerformanceProfile_ServerErrors(t *testing.T) {
 		statusCode    int
 		responseBody  string
 		expectedInErr string
+		expectedCode  string
 	}{
 		{
 			name:          "server returns 500 internal server error",
@@ -862,6 +863,7 @@ func TestCreatePerformanceProfile_ServerErrors(t *testing.T) {
 			statusCode:    http.StatusUnauthorized,
 			responseBody:  `{"error":"unauthorized access"}`,
 			expectedInErr: "unauthorized access",
+			expectedCode:  utils.ErrInactiveTokenCode,
 		},
 		{
 			name:          "server returns 204 no content",
@@ -886,6 +888,11 @@ func TestCreatePerformanceProfile_ServerErrors(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tt.expectedInErr) {
 				t.Errorf("expected error to contain %q, got %q", tt.expectedInErr, err.Error())
+			}
+			if tt.expectedCode != "" {
+				if got := meshkiterrors.GetCode(err); got != tt.expectedCode {
+					t.Errorf("expected error code %q, got %q (err: %v)", tt.expectedCode, got, err)
+				}
 			}
 			if id != "" || name != "" {
 				t.Errorf("expected empty profile ID and name on error, got id=%q, name=%q", id, name)
