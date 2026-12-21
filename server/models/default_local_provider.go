@@ -784,8 +784,18 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 		// connected-looking cluster in the UI that silently does nothing.
 		// ErrContextAlreadyPersisted is idempotent-safe (the row already exists
 		// for this ID), same handling as machines/kubernetes/discover.go.
+		//
+		// The connections row has already been committed by SaveConnection
+		// above. Return it alongside the error (wrapped via %w so callers can
+		// errors.Is / errors.As against the underlying DB failure) so the
+		// caller sees the exact row that needs reconciliation. Retrying the
+		// same import heals it: the connection ID is derived from
+		// k8sContext.ID, and ConnectionPersister.SaveConnection reuses the
+		// existing row for a duplicate deterministic ID (returning it in
+		// place), so a healthy-persister retry writes the k8s_contexts row
+		// against that same Connection rather than orphaning a second one.
 		if _, err := l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext); err != nil && !stderrors.Is(err, ErrContextAlreadyPersisted) {
-			return connections.Connection{}, fmt.Errorf("error persisting k8s context metadata for connection %s: %w", connID, err)
+			return *connectionCreated, fmt.Errorf("error persisting k8s context metadata for connection %s: %w", connID, err)
 		}
 	}
 	return *connectionCreated, nil

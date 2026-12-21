@@ -552,12 +552,37 @@ func TestDefaultLocalProviderSaveK8sContextFailsWhenContextPersistFails(t *testi
 		Auth:    map[string]interface{}{"token": "tok"},
 	}
 
+	expectedID, derr := K8sContextGenerateID(k8sCtx)
+	if derr != nil {
+		t.Fatalf("failed to derive expected connection id: %v", derr)
+	}
+	expectedUUID := uuid.FromStringOrNil(expectedID)
+
 	conn, err := provider.SaveK8sContext("", k8sCtx, nil)
 	if err == nil {
 		t.Fatalf("expected SaveK8sContext to fail when k8s_contexts persist fails, got nil error (conn=%+v)", conn)
 	}
-	if conn.ID != uuid.Nil {
-		t.Fatalf("expected zero-value connection on persist failure, got id=%s", conn.ID)
+	// The connections row is already committed by SaveConnection before this
+	// path fails, so SaveK8sContext returns the orphaned connection alongside
+	// the error. Callers rely on that row being surfaced so they can log or
+	// reconcile it; a zero-value Connection would leave them no handle.
+	if conn.ID != expectedUUID {
+		t.Fatalf("expected orphaned connection id %s on persist failure, got %s", expectedUUID, conn.ID)
+	}
+	// The returned error must identify the connection and wrap the underlying
+	// persist failure so callers can errors.Is / errors.As it, rather than
+	// surfacing an opaque string.
+	if !strings.Contains(err.Error(), expectedUUID.String()) {
+		t.Fatalf("expected error to mention connection id %s, got %q", expectedUUID, err.Error())
+	}
+	if errors.Unwrap(err) == nil {
+		t.Fatalf("expected error to wrap the underlying persist failure, got %q", err.Error())
+	}
+	// Confirm the orphaned row is actually in the main DB: this is the state
+	// the retry-heals contract rebuilds from.
+	var stored connections.Connection
+	if ferr := mainDB.First(&stored, "id = ?", expectedUUID).Error; ferr != nil {
+		t.Fatalf("expected orphaned connection row in main DB, got %v", ferr)
 	}
 }
 
@@ -602,6 +627,110 @@ func TestDefaultLocalProviderSaveK8sContextIdempotentOnAlreadyPersisted(t *testi
 	}
 	if conn.ID == uuid.Nil {
 		t.Fatal("expected non-nil connection on idempotent save")
+	}
+}
+
+func TestDefaultLocalProviderSaveK8sContextRetryHealsAfterPersistRecovers(t *testing.T) {
+	// A broken persister leaves an orphaned connections row but no k8s_contexts
+	// row. A retry with a healthy persister (pointed at the same main DB) must
+	// reuse the existing connection (ConnectionPersister.SaveConnection returns
+	// the existing row for a duplicate deterministic ID) and finally write the
+	// context row, rather than creating a second connection or leaving the
+	// orphan unresolved. This is the contract SaveK8sContext documents when it
+	// returns the connection alongside the error on persist failure.
+	mainDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open main in-memory database: %v", err)
+	}
+	mainSQL, err := mainDB.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect main sqlite handle: %v", err)
+	}
+	mainSQL.SetMaxOpenConns(1)
+	if err := mainDB.AutoMigrate(&connections.Connection{}, &Credential{}, &K8sContext{}); err != nil {
+		t.Fatalf("failed to migrate tables on main DB: %v", err)
+	}
+	mainHandler := &database.Handler{DB: mainDB}
+
+	brokenDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open broken in-memory database: %v", err)
+	}
+	if err := brokenDB.AutoMigrate(&K8sContext{}); err != nil {
+		t.Fatalf("failed to migrate K8sContext on broken DB: %v", err)
+	}
+	brokenSQL, err := brokenDB.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect broken sqlite handle: %v", err)
+	}
+	if err := brokenSQL.Close(); err != nil {
+		t.Fatalf("failed to close broken sqlite handle: %v", err)
+	}
+	brokenHandler := &database.Handler{DB: brokenDB}
+
+	provider := &DefaultLocalProvider{
+		GenericPersister:           mainHandler,
+		ConnectionPersister:        &ConnectionPersister{DB: mainHandler},
+		MesheryK8sContextPersister: &MesheryK8sContextPersister{DB: brokenHandler},
+	}
+
+	k8sCtx := K8sContext{
+		ID:      "ctx-retry-heals",
+		Name:    "retry-heals",
+		Server:  "https://127.0.0.1:6443",
+		Cluster: map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		Auth:    map[string]interface{}{"token": "tok"},
+	}
+
+	expectedID, derr := K8sContextGenerateID(k8sCtx)
+	if derr != nil {
+		t.Fatalf("failed to derive expected connection id: %v", derr)
+	}
+	expectedUUID := uuid.FromStringOrNil(expectedID)
+
+	// First import: persister broken, must fail and leave an orphaned connection.
+	orphan, err := provider.SaveK8sContext("", k8sCtx, nil)
+	if err == nil {
+		t.Fatalf("expected first SaveK8sContext to fail, got nil error (conn=%+v)", orphan)
+	}
+	if orphan.ID != expectedUUID {
+		t.Fatalf("expected orphaned connection id %s, got %s", expectedUUID, orphan.ID)
+	}
+	// No k8s_contexts row yet.
+	var ctxCountBefore int64
+	if cerr := mainDB.Model(&K8sContext{}).Where("id = ?", k8sCtx.ID).Count(&ctxCountBefore).Error; cerr != nil {
+		t.Fatalf("failed to count k8s_contexts rows before retry: %v", cerr)
+	}
+	if ctxCountBefore != 0 {
+		t.Fatalf("expected 0 k8s_contexts rows after broken-persister save, got %d", ctxCountBefore)
+	}
+
+	// Swap in a healthy persister pointed at the main DB and retry.
+	provider.MesheryK8sContextPersister = &MesheryK8sContextPersister{DB: mainHandler}
+
+	healed, err := provider.SaveK8sContext("", k8sCtx, nil)
+	if err != nil {
+		t.Fatalf("expected second SaveK8sContext to heal, got error: %v", err)
+	}
+	if healed.ID != expectedUUID {
+		t.Fatalf("expected healed connection to reuse id %s, got %s", expectedUUID, healed.ID)
+	}
+
+	// Exactly one connection row (the same orphan, reused) and exactly one
+	// matching k8s_contexts row now exist in the main DB.
+	var connCount int64
+	if cerr := mainDB.Model(&connections.Connection{}).Where("id = ?", expectedUUID).Count(&connCount).Error; cerr != nil {
+		t.Fatalf("failed to count connections rows after retry: %v", cerr)
+	}
+	if connCount != 1 {
+		t.Fatalf("expected exactly 1 connection row after heal, got %d", connCount)
+	}
+	var ctxCountAfter int64
+	if cerr := mainDB.Model(&K8sContext{}).Where("id = ?", k8sCtx.ID).Count(&ctxCountAfter).Error; cerr != nil {
+		t.Fatalf("failed to count k8s_contexts rows after retry: %v", cerr)
+	}
+	if ctxCountAfter != 1 {
+		t.Fatalf("expected exactly 1 k8s_contexts row after heal, got %d", ctxCountAfter)
 	}
 }
 
