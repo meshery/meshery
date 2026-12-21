@@ -219,6 +219,13 @@ describe('FormatId', () => {
     expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy');
   });
 
+  it('handles object/array as id gracefully', () => {
+    const { rerender } = render(<FormatId id={{ a: 1 }} />);
+    expect(screen.getByText(/\[object Object\]/)).toBeInTheDocument();
+    rerender(<FormatId id={[1, 2]} />);
+    expect(screen.getByText(/1,2/)).toBeInTheDocument();
+  });
+
   it('does not write when the id is empty, nullish, or clipboard is unavailable, and handles sync throw', async () => {
     const { rerender } = render(<FormatId id="" />);
     fireEvent.click(screen.getByTestId('icon-button'));
