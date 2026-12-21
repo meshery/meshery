@@ -178,6 +178,71 @@ users:
 	}
 }
 
+// TestLoginEndpointErrorHidesCredentials checks that a password embedded in
+// the context endpoint is not printed when Meshery Server cannot be reached.
+func TestLoginEndpointErrorHidesCredentials(t *testing.T) {
+	setupContextTestEnv(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	meshery := httptest.NewServer(http.NotFoundHandler())
+	meshery.Close()
+	endpoint := strings.Replace(meshery.URL, "http://", "http://admin:s3cret@", 1)
+	viper.Set("contexts.local.endpoint", endpoint)
+
+	err := runLogin(t)
+	if code := meshkiterrors.GetCode(err); code != ErrLoginEndpointCode {
+		t.Fatalf("error code = %q, want %q (error: %v)", code, ErrLoginEndpointCode, err)
+	}
+	if strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("error %q contains the endpoint password", err)
+	}
+	if !strings.Contains(err.Error(), strings.TrimPrefix(meshery.URL, "http://")) {
+		t.Errorf("error %q does not identify the Meshery endpoint", err)
+	}
+}
+
+// TestLoginKeepsErrorsThatAreNotConnectionFailures checks that only a failed
+// connection to Meshery Server is reported as an unreachable endpoint: a
+// structured MeshKit error from the login flow keeps its own code, and an
+// unreadable provider list is not reported as an unreachable server.
+func TestLoginKeepsErrorsThatAreNotConnectionFailures(t *testing.T) {
+	t.Run("invalid token response", func(t *testing.T) {
+		authPath, logs, redirectHits := setupLoginEnv(t, redirectTo(http.StatusFound), existingAuth, 0o600)
+
+		err := runLogin(t)
+		assertLoginRejected(t, err, authPath, logs, redirectHits)
+		if got := meshkiterrors.GetCode(err); got != utils.ErrInvalidTokenCode {
+			t.Errorf("error code = %q, want %q (%v)", got, utils.ErrInvalidTokenCode, err)
+		}
+	})
+
+	t.Run("unknown provider", func(t *testing.T) {
+		setupLoginEnv(t, respond(http.StatusOK, "application/json", existingAuth), "", 0o600)
+
+		SystemCmd.SetArgs([]string{"login", "-p", "NoSuchProvider"})
+		err := SystemCmd.Execute()
+		if got := meshkiterrors.GetCode(err); got != utils.ErrProviderNotFoundCode {
+			t.Errorf("error code = %q, want %q (%v)", got, utils.ErrProviderNotFoundCode, err)
+		}
+	})
+
+	t.Run("malformed provider list", func(t *testing.T) {
+		setupContextTestEnv(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		srv := httptest.NewServer(respond(http.StatusOK, "application/json", "not json"))
+		t.Cleanup(srv.Close)
+		viper.Set("contexts.local.endpoint", srv.URL)
+
+		err := runLogin(t)
+		if err == nil {
+			t.Fatal("expected login to fail, got nil")
+		}
+		if got := meshkiterrors.GetCode(err); got == ErrLoginEndpointCode {
+			t.Errorf("a malformed provider list was reported as an unreachable endpoint: %v", err)
+		}
+	})
+}
+
 // TestLoginPersistsValidTokenResponse checks that a valid token response,
 // including the Local provider's empty token, is written and reported.
 func TestLoginPersistsValidTokenResponse(t *testing.T) {

@@ -16,6 +16,7 @@ package system
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -568,7 +569,7 @@ func ErrLoginEndpoint(err error, endpoint string) error {
 		ErrLoginEndpointCode,
 		errors.Alert,
 		[]string{"Unable to reach Meshery Server"},
-		[]string{fmt.Sprintf("Unable to reach Meshery Server at %s: %v", endpoint, err)},
+		[]string{fmt.Sprintf("Unable to reach Meshery Server at %s: %v", redactEndpoint(endpoint), err)},
 		[]string{"Meshery Server is not running or the endpoint in the selected context is incorrect"},
 		[]string{"If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"},
 	), err)
@@ -779,4 +780,14 @@ func ErrOperatorPodsUnready() error {
 		[]string{"Meshery Operator has no ready pods. Matching pods exist, but none are ready and non-terminating."},
 		[]string{"The Operator pods may be starting, restarting, or terminating."},
 		[]string{"Check the Operator pod events and logs, then rerun mesheryctl system check --operator."})
+}
+
+// redactEndpoint hides a password embedded in the endpoint URL, so it does not
+// appear in terminal output or logs.
+func redactEndpoint(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return endpoint
+	}
+	return u.Redacted()
 }
