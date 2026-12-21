@@ -16,6 +16,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -238,5 +239,42 @@ func TestVersionRejectsUnsupportedFormat(t *testing.T) {
 	defer utils.ResetCommandFlags(versionCmd, t)
 	require.NoError(t, versionCmd.ParseFlags([]string{"-o", "xml"}))
 	require.ErrorContains(t, versionCmd.PreRunE(versionCmd, nil), "choose table, json, or yaml")
+	require.Zero(t, httpmock.GetTotalCallCount())
+}
+
+// TestVersionStructuredOutputRejectsInvalidConfigWithoutPrompt pins the
+// structured-output contract scripts rely on: an unreadable config must fail
+// with the processing-config error instead of falling back to the interactive
+// "generate a new config" prompt, which would hang a non-interactive run.
+func TestVersionStructuredOutputRejectsInvalidConfigWithoutPrompt(t *testing.T) {
+	setupVersionTest(t)
+	defer utils.ResetCommandFlags(versionCmd, t)
+
+	// Corrupt the loaded config so config.GetMesheryCtl fails to unmarshal.
+	viper.Set("contexts", "not-a-map")
+
+	// If the command regresses to prompting, it reads os.Stdin. Give it an
+	// already-closed pipe so the regression fails fast instead of hanging,
+	// and capture stdout to detect the prompt itself.
+	origStdin := os.Stdin
+	stdinReader, stdinWriter, err := os.Pipe()
+	require.NoError(t, err)
+	require.NoError(t, stdinWriter.Close())
+	os.Stdin = stdinReader
+	defer func() {
+		os.Stdin = origStdin
+		_ = stdinReader.Close()
+	}()
+
+	require.NoError(t, versionCmd.ParseFlags([]string{"-o", "json"}))
+
+	var preRunErr error
+	stdout := captureVersionStdout(t, func() {
+		preRunErr = versionCmd.PreRunE(versionCmd, nil)
+	})
+
+	require.Error(t, preRunErr)
+	require.Equal(t, ErrProcessingConfigCode, meshkiterrors.GetCode(preRunErr))
+	require.NotContains(t, stdout, "[y/n]", "structured output must not prompt for input")
 	require.Zero(t, httpmock.GetTotalCallCount())
 }
