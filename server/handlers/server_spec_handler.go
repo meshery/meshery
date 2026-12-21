@@ -1,9 +1,12 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/meshery/meshery/mesheryctl/pkg/constants"
@@ -14,7 +17,7 @@ import (
 )
 
 // ServerVersionHandler handles the version api request for the server
-func (h *Handler) ServerVersionHandler(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) ServerVersionHandler(w http.ResponseWriter, r *http.Request) {
 	build := viper.GetString("BUILD")
 	commitSHA := viper.GetString("COMMITSHA")
 	releaseChannel := viper.GetString("RELEASE_CHANNEL")
@@ -30,16 +33,16 @@ func (h *Handler) ServerVersionHandler(w http.ResponseWriter, _ *http.Request) {
 		version.ReleaseChannel = &releaseChannel
 	}
 
-	// compare the server build with the target build
-	isOutdated, latestVersion, err := CheckLatestVersion(build)
+	// compare the server build with the latest release, without waiting on
+	// GitHub for longer than latestReleaseWait
+	latestVersion, err := serverLatestRelease.get(r.Context())
 	if err != nil {
 		h.log.Error(err)
-	} else {
-		// Add "Latest" and "Outdated" fields to the response
-		if latestVersion != "" {
-			version.Latest = &latestVersion
-		}
-		version.Outdated = isOutdated
+	}
+	if latestVersion != "" {
+		isOutdated := isCoreVersionOutdated(build, latestVersion)
+		version.Latest = &latestVersion
+		version.Outdated = &isOutdated
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -49,6 +52,94 @@ func (h *Handler) ServerVersionHandler(w http.ResponseWriter, _ *http.Request) {
 		h.log.Error(models.ErrEncoding(err, "server-version"))
 		writeMeshkitError(w, models.ErrEncoding(err, "server-version"), http.StatusNotFound)
 	}
+}
+
+const (
+	// latestReleaseTTL is how long a successful latest-release lookup is reused.
+	latestReleaseTTL = time.Hour
+	// latestReleaseRetry is how long to wait before retrying a failed lookup.
+	latestReleaseRetry = 5 * time.Minute
+	// latestReleaseWait bounds how long a version request waits for a lookup
+	// in flight. It stays below the shortest client budget (the UI's 8 s ping).
+	latestReleaseWait = 3 * time.Second
+)
+
+var serverLatestRelease = &latestReleaseCache{lookup: utils.GetLatestReleaseTagsSorted}
+
+// latestReleaseCache keeps the latest Meshery release tag so that
+// /api/system/version, which clients use as a reachability check, does not
+// fetch GitHub on every request. At most one lookup runs at a time; callers
+// wait for it for at most latestReleaseWait and otherwise get the last known
+// value, which is empty until a lookup has succeeded.
+type latestReleaseCache struct {
+	lookup func(org, repo string) ([]string, error)
+
+	mu        sync.Mutex
+	latest    string
+	err       error
+	nextCheck time.Time
+	inFlight  chan struct{}
+}
+
+func (c *latestReleaseCache) get(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	if time.Now().Before(c.nextCheck) {
+		defer c.mu.Unlock()
+		return c.latest, c.err
+	}
+	done := c.inFlight
+	if done == nil {
+		done = make(chan struct{})
+		c.inFlight = done
+		go c.refresh(done)
+	}
+	c.mu.Unlock()
+
+	timer := time.NewTimer(latestReleaseWait)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.latest, c.err
+}
+
+func (c *latestReleaseCache) refresh(done chan struct{}) {
+	tags, err := c.lookupLatest()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err != nil {
+		// keep the last known release, retry sooner
+		c.err = ErrGetLatestVersion(err)
+		c.nextCheck = time.Now().Add(latestReleaseRetry)
+	} else {
+		c.latest = tags[len(tags)-1]
+		c.err = nil
+		c.nextCheck = time.Now().Add(latestReleaseTTL)
+	}
+	c.inFlight = nil
+	close(done)
+}
+
+// lookupLatest runs the lookup outside the request goroutine, so a panic
+// while parsing the releases page is turned into an error instead of
+// terminating the server.
+func (c *latestReleaseCache) lookupLatest() (tags []string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			tags, err = nil, fmt.Errorf("release lookup panicked: %v", r)
+		}
+	}()
+	tags, err = c.lookup(constants.GetMesheryGitHubOrg(), constants.GetMesheryGitHubRepo())
+	if err == nil && len(tags) == 0 {
+		err = fmt.Errorf("no versions found")
+	}
+	return tags, err
 }
 
 // CheckLatestVersion takes in the current server version compares it with the target
