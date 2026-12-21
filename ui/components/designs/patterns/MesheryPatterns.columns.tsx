@@ -211,6 +211,7 @@ export function buildPatternColumns({
   handlers,
   permissions,
   arePatternsReadOnly = false,
+  isLocalProvider = false,
 }) {
   return [
     {
@@ -218,7 +219,7 @@ export function buildPatternColumns({
       label: 'Name',
       options: {
         filter: false,
-        sort: true,
+        sort: !isLocalProvider,
         searchable: true,
         customHeadRender: function CustomHead({ index, ...column }, sortColumn, columnMeta) {
           return (
@@ -237,7 +238,7 @@ export function buildPatternColumns({
       label: 'Created At',
       options: {
         filter: false,
-        sort: true,
+        sort: !isLocalProvider,
         searchable: true,
         customHeadRender: function CustomHead({ index, ...column }, sortColumn, columnMeta) {
           return (
@@ -259,7 +260,7 @@ export function buildPatternColumns({
       label: 'Updated At',
       options: {
         filter: false,
-        sort: true,
+        sort: !isLocalProvider,
         searchable: true,
         customHeadRender: function CustomHead({ index, ...column }, sortColumn, columnMeta) {
           return (
@@ -283,8 +284,15 @@ export function buildPatternColumns({
         filter: false,
         sort: true,
         searchable: true,
-        customHeadRender: function CustomHead({ ...column }) {
-          return <DefaultTableCell columnData={column} />;
+        customHeadRender: function CustomHead({ index, ...column }, sortColumn, columnMeta) {
+          return (
+            <SortableTableCell
+              index={index}
+              columnData={column}
+              columnMeta={columnMeta}
+              onSort={() => sortColumn(index)}
+            />
+          );
         },
       },
     },

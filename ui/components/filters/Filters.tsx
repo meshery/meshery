@@ -40,6 +40,7 @@ import {
 } from '@/rtk-query/filter';
 import LoadingScreen from '../shared/LoadingState/LoadingComponent';
 import { useGetProviderCapabilitiesQuery } from '@/rtk-query/user';
+import { isLocalProvider } from '@/utils/provider';
 import { ToolWrapper } from '@/assets/styles/general/tool.styles';
 import { useSelector } from 'react-redux';
 import { CreateButton, ViewSwitchButton, BtnText } from './Filters.styled';
@@ -356,6 +357,7 @@ function MesheryFilters() {
     handleUnpublishModal,
     setSelectedRowData,
     sortOrder,
+    isLocalProvider: isLocalProvider(capabilitiesData),
   });
 
   const options = buildFiltersTableOptions({
