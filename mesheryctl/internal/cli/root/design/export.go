@@ -16,6 +16,7 @@ package design
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -179,13 +180,12 @@ func exportDesign(baseUrl, design, designType string) error {
 
 	filename := generateFilename(pattern.Name, design, designType, pattern.Type.String, resp.Header.Get("Content-Type"))
 	outputFilePath := filepath.Join(outputDir, filename)
-	outputFilePath = getUniqueFilename(outputFilePath)
 
 	if err = os.MkdirAll(filepath.Dir(outputFilePath), 0o755); err != nil {
 		return models.ErrMakeDir(err, outputFilePath)
 	}
 
-	return writeToFile(outputFilePath, buf)
+	return writeExportFile(outputFilePath, buf.Bytes())
 }
 
 func fetchPatternData(dataURL string) (*models.MesheryPattern, error) {
@@ -246,15 +246,6 @@ func generateFilename(patternName, design, designType, sourceType, contentType s
 		filename += ".yaml"
 	}
 	return filename
-}
-
-func writeToFile(outputFilePath string, buf *bytes.Buffer) error {
-	err := meshkitutils.WriteToFile(outputFilePath, buf.String())
-	if err != nil {
-		return err
-	}
-	utils.Log.Info("Design exported to ", outputFilePath)
-	return nil
 }
 
 func centerAlign(text string, width int) string {
@@ -353,19 +344,29 @@ func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (mode
 	}
 }
 
-func getUniqueFilename(filename string) string {
+func writeExportFile(filename string, content []byte) error {
 	ext := filepath.Ext(filename)
 	if strings.HasSuffix(filename, ".tar.gz") {
 		ext = ".tar.gz"
 	}
 	base := strings.TrimSuffix(filename, ext)
 	for i := 1; ; i++ {
-		if _, err := os.Lstat(filename); err != nil {
-			break
+		file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+		if errors.Is(err, os.ErrExist) {
+			filename = fmt.Sprintf("%s(%d)%s", base, i, ext)
+			continue
 		}
-		filename = fmt.Sprintf("%s(%d)%s", base, i, ext)
+		if err != nil {
+			return meshkitutils.ErrCreateFile(err, filename)
+		}
+
+		_, writeErr := file.Write(content)
+		if err := errors.Join(writeErr, file.Close()); err != nil {
+			return meshkitutils.ErrWriteFile(errors.Join(err, os.Remove(filename)), filename)
+		}
+		utils.Log.Info("Design exported to ", filename)
+		return nil
 	}
-	return filename
 }
 
 func init() {

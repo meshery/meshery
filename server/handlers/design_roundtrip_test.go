@@ -416,127 +416,60 @@ func TestPackagedDesignYAMLCollectionAliases(t *testing.T) {
 	}
 }
 
-// originalSourceRoundtripProvider reads the source bytes stored by the import
-// handler through the existing roundtrip provider's in-memory pattern store.
-type originalSourceRoundtripProvider struct {
-	*roundtripProvider
-}
-
-func (p *originalSourceRoundtripProvider) GetDesignSourceContent(_, designID string) ([]byte, error) {
-	pat, ok := p.patterns[designID]
-	if !ok {
-		return nil, models.ErrResultNotFound(fmt.Errorf("pattern %s not found", designID))
-	}
-	return pat.SourceContent, nil
-}
-
 // TestOriginalOCIExportImportRoundtrip covers importing an OCI image tarball,
 // downloading its original source, and reimporting the unchanged archive.
 // The CLI's file extension and byte preservation are tested separately in
 // TestExportDesignFileExtension.
 func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
 	archive := legacyOCIExport(t)
-	log, err := logger.New("test", logger.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := database.New(database.Options{
-		Engine:   database.SQLITE,
-		Filename: filepath.Join(t.TempDir(), "original-oci.db"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(events.Event{}, models.MesheryPattern{}); err != nil {
-		t.Fatal(err)
-	}
-	rm, err := registry.NewRegistryManager(&db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	systemID := uuid.Must(uuid.NewV4())
-	user := &models.User{ID: uuid.Must(uuid.NewV4()), FirstName: "Test", LastName: "User"}
-	h := &Handler{
-		config:          &models.HandlerConfig{EventBroadcaster: models.NewBroadcaster("Events")},
-		log:             log,
-		SystemID:        &systemID,
-		registryManager: rm,
-	}
-	prov := &originalSourceRoundtripProvider{roundtripProvider: &roundtripProvider{
-		DefaultLocalProvider: &models.DefaultLocalProvider{
-			EventsPersister:  &models.EventsPersister{DB: &db},
-			GenericPersister: &db,
-		},
-		patterns: make(map[string]*models.MesheryPattern),
-	}}
+	fixture := newPatternPOSTFixture(t)
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	provider := &identityImportProvider{fixture.provider}
 
-	importArchive := func(name, filename string, content []byte) *models.MesheryPattern {
+	importArchive := func(name, filename string, content []byte) uuid.UUID {
 		t.Helper()
 		var body pattern.MesheryPatternImportRequestBody
-		if err := body.FromMesheryPatternImportFilePayload(pattern.MesheryPatternImportFilePayload{
+		require.NoError(t, body.FromMesheryPatternImportFilePayload(pattern.MesheryPatternImportFilePayload{
 			Name: &name, FileName: filename, File: content,
-		}); err != nil {
-			t.Fatal(err)
-		}
+		}))
 		data, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(data))
-		req.Header.Set("token", "test-token")
-		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
 		rec := httptest.NewRecorder()
-		h.DesignFileImportHandler(rec, req, nil, user, prov)
-		if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
-			t.Fatalf("import %s: status=%d, body=%s", filename, rec.Code, rec.Body.String())
-		}
-		var imported models.MesheryPattern
-		if err := json.Unmarshal(rec.Body.Bytes(), &imported); err != nil {
-			t.Fatalf("decode imported design: %v", err)
-		}
-		if imported.ID == nil {
-			t.Fatal("imported design has no ID")
-		}
-		saved := prov.patterns[imported.ID.String()]
-		if saved == nil {
-			t.Fatalf("imported design %s was not saved", imported.ID)
-		}
-		return saved
+		fixture.h.DesignFileImportHandler(rec, req, nil, user, provider)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var imported []models.MesheryPattern
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &imported))
+		require.Len(t, imported, 1)
+		require.NotNil(t, imported[0].ID)
+		return *imported[0].ID
 	}
 
-	saved := importArchive("original-oci", "source.tar", archive)
-	id := saved.ID.String()
-	if !bytes.Equal(saved.SourceContent, archive) {
-		t.Fatal("initial import did not preserve the original archive")
-	}
-	if !saved.Type.Valid || saved.Type.String == "" {
-		t.Fatal("imported design has no source type")
-	}
+	originalID := importArchive("original-oci", "source.tar", archive)
+	saved := fixture.load(t, originalID)
+	require.Equal(t, archive, saved.SourceContent)
+	require.True(t, saved.Type.Valid)
+	id := originalID.String()
 
 	req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+id+"/"+saved.Type.String, nil)
 	req = mux.SetURLVars(req, map[string]string{"id": id, "sourcetype": saved.Type.String})
 	rec := httptest.NewRecorder()
-	h.GetMesheryPatternSourceHandler(rec, req, nil, user, prov)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("original source download: status=%d, body=%s", rec.Code, rec.Body.String())
-	}
-	if got := rec.Header().Get("Content-Type"); got != "application/tar" {
-		t.Fatalf("original source Content-Type = %q, want application/tar", got)
-	}
-	if !bytes.Equal(rec.Body.Bytes(), archive) {
-		t.Fatal("original export changed the archive bytes")
-	}
+	fixture.h.GetMesheryPatternSourceHandler(rec, req, nil, user, provider)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "application/tar", rec.Header().Get("Content-Type"))
+	require.Equal(t, archive, rec.Body.Bytes())
 
-	disposition := rec.Header().Get("Content-Disposition")
-	kind, params, err := mime.ParseMediaType(disposition)
-	if err != nil || kind != "attachment" || params["filename"] != id+".tar" {
-		t.Fatalf("expected a .tar attachment for %s, got %q", id, disposition)
-	}
-	reimported := importArchive("reimported-oci", params["filename"], rec.Body.Bytes())
-	if reimported.ID.String() == id || len(prov.patterns) != 2 {
-		t.Fatal("reimport did not save a distinct design")
-	}
-	if !bytes.Equal(reimported.SourceContent, archive) {
-		t.Fatal("reimport did not preserve the original archive in storage")
-	}
+	kind, params, err := mime.ParseMediaType(rec.Header().Get("Content-Disposition"))
+	require.NoError(t, err)
+	require.Equal(t, "attachment", kind)
+	require.Equal(t, id+".tar", params["filename"])
+
+	reimportedID := importArchive("reimported-oci", params["filename"], rec.Body.Bytes())
+	require.NotEqual(t, originalID, reimportedID)
+	original := fixture.load(t, originalID)
+	reimported := fixture.load(t, reimportedID)
+	require.Equal(t, "original-oci", original.Name)
+	require.Equal(t, "reimported-oci", reimported.Name)
+	require.Equal(t, archive, original.SourceContent)
+	require.Equal(t, archive, reimported.SourceContent)
 }

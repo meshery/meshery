@@ -319,17 +319,18 @@ func TestExportDesignFileExtension(t *testing.T) {
 	}
 
 	tests := []struct {
-		name, designType, sourceType, downloadPath, wantFile, contentType, wantRepeat string
+		name, designType, sourceType, downloadPath, wantFile, contentType, repeatFormat string
 	}{
-		{"oci image is a tar", "oci", string(models.Design), "?oci=true", "my-design_ef1234567890.tar", "", "my-design_ef1234567890(1).tar"},
-		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "", "my-design_ef1234567890(1).yaml"},
-		{"original kubernetes manifest with tar media type is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "application/x-tar", "my-design_ef1234567890(1).yaml"},
-		{"original docker compose with tar media type is yaml", "original", string(models.DockerCompose), "/Docker%20Compose", "my-design_ef1234567890.yaml", "application/x-tar", "my-design_ef1234567890(1).yaml"},
-		{"original helm chart is a gzipped tar", "original", string(models.HelmChart), "/Helm%20Chart", "my-design_ef1234567890.tar.gz", "application/x-tar", "my-design_ef1234567890(1).tar.gz"},
-		{"original OCI archive is a tar", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.tar", "application/tar", "my-design_ef1234567890(1).tar"},
-		{"original Design archive is a tar", "original", string(models.Design), "/Design", "my-design_ef1234567890.tar", "application/x-tar", "my-design_ef1234567890(1).tar"},
-		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml", "my-design_ef1234567890(1).yaml"},
-		{"original legacy text design is yaml", "original", string(models.Design), "/Design", "my-design_ef1234567890.yaml", "application/x-yaml", "my-design_ef1234567890(1).yaml"},
+		{"current design is yaml", "current", "meshery-design", "", "my-design_ef1234567890.yaml", "", "my-design_ef1234567890(%d).yaml"},
+		{"oci image is a tar", "oci", string(models.Design), "?oci=true", "my-design_ef1234567890.tar", "", "my-design_ef1234567890(%d).tar"},
+		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "", "my-design_ef1234567890(%d).yaml"},
+		{"original kubernetes manifest with tar media type is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "application/x-tar", "my-design_ef1234567890(%d).yaml"},
+		{"original docker compose with tar media type is yaml", "original", string(models.DockerCompose), "/Docker%20Compose", "my-design_ef1234567890.yaml", "application/x-tar", "my-design_ef1234567890(%d).yaml"},
+		{"original helm chart is a gzipped tar", "original", string(models.HelmChart), "/Helm%20Chart", "my-design_ef1234567890.tar.gz", "application/x-tar", "my-design_ef1234567890(%d).tar.gz"},
+		{"original OCI archive is a tar", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.tar", "application/tar", "my-design_ef1234567890(%d).tar"},
+		{"original Design archive is a tar", "original", string(models.Design), "/Design", "my-design_ef1234567890.tar", "application/x-tar", "my-design_ef1234567890(%d).tar"},
+		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml", "my-design_ef1234567890(%d).yaml"},
+		{"original legacy text design is yaml", "original", string(models.Design), "/Design", "my-design_ef1234567890.yaml", "application/x-yaml", "my-design_ef1234567890(%d).yaml"},
 	}
 
 	for _, tt := range tests {
@@ -352,26 +353,43 @@ func TestExportDesignFileExtension(t *testing.T) {
 			if tt.wantFile == "my-design_ef1234567890.tar" {
 				content = archive.Bytes()
 			}
-			response := httpmock.NewBytesResponse(http.StatusOK, content)
-
-			if tt.contentType != "" {
-				response.Header.Set("Content-Type", tt.contentType)
-			}
-
 			httpmock.RegisterResponder(
 				"GET",
 				fmt.Sprintf("%s/api/pattern/download/%s%s", testContext.BaseURL, design, tt.downloadPath),
-				httpmock.ResponderFromResponse(response),
+				func(*http.Request) (*http.Response, error) {
+					response := httpmock.NewBytesResponse(http.StatusOK, content)
+					if tt.contentType != "" {
+						response.Header.Set("Content-Type", tt.contentType)
+					}
+					return response, nil
+				},
 			)
 
 			prevOutputDir := outputDir
 			outputDir = t.TempDir()
 			defer func() { outputDir = prevOutputDir }()
 
-			for _, filename := range []string{tt.wantFile, tt.wantRepeat} {
-				if err := exportDesign(testContext.BaseURL, design, tt.designType); err != nil {
-					t.Fatalf("exportDesign: %v", err)
+			const exports = 8
+			start := make(chan struct{})
+			results := make(chan error, exports)
+			for range exports {
+				go func() {
+					<-start
+					results <- exportDesign(testContext.BaseURL, design, tt.designType)
+				}()
+			}
+			close(start)
+			for range exports {
+				if err := <-results; err != nil {
+					t.Errorf("exportDesign: %v", err)
 				}
+			}
+
+			filenames := []string{tt.wantFile}
+			for i := 1; i < exports; i++ {
+				filenames = append(filenames, fmt.Sprintf(tt.repeatFormat, i))
+			}
+			for _, filename := range filenames {
 				got, err := os.ReadFile(filepath.Join(outputDir, filename))
 				if err != nil {
 					t.Fatal(err)
