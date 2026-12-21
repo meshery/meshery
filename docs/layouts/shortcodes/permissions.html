@@ -76,21 +76,21 @@
         const processedData = jsonData.map(row => [row[categoryIdx], row[functionIdx], row[featureIdx], row[keyIdIdx]]);
 
         // Group rows by category
-        const categories = {};
+        const categories = new Map();
         processedData.forEach(row => {
-          if (!row[0]) return; // skip blank/spacer rows
-          const category = row[0].replace(/\s+/g, '');
-          if (!categories[category]) {
-            categories[category] = [];
+          const category = String(row[0] ?? '').trim().replace(/\s+/g, ' ');
+          if (!category) return; // skip blank/spacer rows
+          if (!categories.has(category)) {
+            categories.set(category, []);
           }
-          categories[category].push(row);
+          categories.get(category).push(row);
         });
 
         const headers = ["Category", "Key Name", "Description", "Key ID"];
 
         // Generate tables
         const container = document.getElementById('tablesContainer');
-        Object.keys(categories).forEach(category => {
+        categories.forEach((rows, category) => {
           const table = document.createElement('table');
           table.style.marginBottom = '2rem';
 
@@ -107,7 +107,7 @@
           table.appendChild(thead);
 
           const tbody = document.createElement('tbody');
-          categories[category].forEach((row) => {
+          rows.forEach((row) => {
             const tr = document.createElement('tr');
 
             // Render Category, Key Name, Description, Key ID
