@@ -214,12 +214,18 @@ function sanitizeValueWithSchema(value, schema, previousNumericArrays = new Map(
     const items = schema.items;
     if (isNumericSchema(items)) {
       if (!Array.isArray(value)) return value;
-      // A numeric array whose current value equals any previous numeric array at
-      // the same schema path is treated as unchanged and preserved, so
-      // pre-existing sentinel entries are never dropped; otherwise the array is
-      // new or changed and is sanitized.
+      // A numeric array matching an unconsumed previous numeric array at the same
+      // schema path is treated as unchanged and preserved, so pre-existing
+      // sentinel entries are never dropped; otherwise the array is new or changed
+      // and is sanitized.
       const previousArrays = previousNumericArrays.get(JSON.stringify(path));
-      if (previousArrays?.some((previous) => sameArrayValue(value, previous))) return value;
+      const previousIndex = previousArrays?.findIndex((previous) =>
+        sameArrayValue(value, previous),
+      );
+      if (previousArrays && previousIndex !== undefined && previousIndex !== -1) {
+        previousArrays.splice(previousIndex, 1);
+        return value;
+      }
       const nullable = isNullableSchema(items);
       const cleaned = value.filter(
         (item) => item !== '' && item !== undefined && (nullable || item !== null),
