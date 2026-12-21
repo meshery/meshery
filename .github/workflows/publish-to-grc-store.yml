@@ -43,9 +43,8 @@ jobs:
     permissions:
       contents: read         
       id-token: write        
-      security-events: write 
-    # Pinned to the immutable tag @v1 as mandated by grc.store
-    uses: revanite-io/pvtr-publish-results/.github/workflows/publish.yml@v1
+    # Pinned to the immutable tag @v2 as mandated by grc.store
+    uses: revanite-io/pvtr-publish-results/.github/workflows/publish.yml@v2
     with:
       target: meshery/meshery@${{ needs.version.outputs.version }}
       license: CC0-1.0
