@@ -407,3 +407,90 @@ func TestRetainGeneratedModel_KeepsComponentsWithSameKind(t *testing.T) {
 		}
 	}
 }
+
+// PkgUnit extracts archive entries with filepath.Join without checking that
+// they stay inside the extraction directory, so a generation-only upload of a
+// zip containing "../../evil.txt" could write outside the temporary directory
+// before any retention check ran. The handler must reject the archive and
+// leave the filesystem untouched.
+func TestRegisterMeshmodels_SkipRegistration_RejectsUnsafeArchive(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// The handler and PkgUnit create their temporary directories under
+	// TMPDIR, so the escaped path of a parent-relative entry is predictable.
+	tmpRoot := t.TempDir()
+	t.Setenv("TMPDIR", tmpRoot)
+
+	h, provider := newDeleteConnectionFixture(t)
+
+	modelDefinition := []byte(`{
+  "schemaVersion": "models.meshery.io/v1beta1",
+  "name": "unsafe-archive-model",
+  "displayName": "Unsafe Archive Model",
+  "version": "1.0.0",
+  "category": {"name": "Uncategorized"},
+  "subCategory": "Uncategorized",
+  "registrant": {"kind": "github", "hostname": "github.com"},
+  "status": "enabled",
+  "metadata": {}
+}`)
+	archive := zipFiles(t, map[string][]byte{
+		"model.json":     modelDefinition,
+		"../../evil.txt": []byte("escaped"),
+	})
+
+	rec := registerMeshmodelsUpload(t, h, provider, "model.zip", archive, false)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "Unsafe archive") {
+		t.Errorf("expected the response to report the unsafe archive, got: %s", body)
+	}
+	escaped := filepath.Join(filepath.Dir(tmpRoot), "evil.txt")
+	if _, err := os.Stat(escaped); !os.IsNotExist(err) {
+		t.Fatalf("archive entry was written outside the temporary directory: %s", escaped)
+	}
+}
+
+// Validating the upload must not reject ordinary archives: both formats
+// PkgUnit extracts still generate and retain their model with registration
+// skipped.
+func TestRegisterMeshmodels_SkipRegistration_AcceptsSafeArchive(t *testing.T) {
+	modelDefinition := []byte(`{
+  "schemaVersion": "models.meshery.io/v1beta1",
+  "name": "safe-archive-model",
+  "displayName": "Safe Archive Model",
+  "version": "2.0.0",
+  "category": {"name": "Uncategorized"},
+  "subCategory": "Uncategorized",
+  "registrant": {"kind": "github", "hostname": "github.com"},
+  "status": "enabled",
+  "metadata": {}
+}`)
+
+	for _, format := range []string{"zip", "tar.gz"} {
+		t.Run(format, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+
+			h, provider := newDeleteConnectionFixture(t)
+
+			archive := buildTestArchive(t, format, []archiveTestEntry{
+				{name: "model.json", body: modelDefinition},
+			})
+			rec := registerMeshmodelsUpload(t, h, provider, "model."+format, archive, false)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+			}
+			if body := rec.Body.String(); !strings.Contains(body, "safe-archive-model") {
+				t.Errorf("expected the response to report the retained model, got: %s", body)
+			}
+			modelPath := filepath.Join(home, utils.RegistryLocation, "safe-archive-model", "unknown", "2.0.0", "model.json")
+			if _, err := os.Stat(modelPath); err != nil {
+				t.Errorf("expected the generated model at %s, got: %v", modelPath, err)
+			}
+		})
+	}
+}

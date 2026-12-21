@@ -251,6 +251,7 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
+	ErrUnsafeArchiveCode          = "meshery-server-1530"
 )
 
 var (
@@ -886,6 +887,13 @@ func ErrInvalidFileRequest(err error) error {
 func ErrUnsafeFilePath(err error) error {
 	return errors.New(ErrUnsafeFilePathCode, errors.Alert, []string{"Unsafe file path requested"}, []string{err.Error()}, []string{"The requested file path resolves outside the directories these endpoints are permitted to serve (the Meshery log directory under ~/.meshery/logs)"}, []string{"Request only files that live under ~/.meshery/logs; paths outside it, or symlinks that escape it, are rejected"})
 }
+
+// ErrUnsafeArchive reports an uploaded archive that cannot be extracted
+// safely: an entry is absolute, climbs out of the archive root, or is a link.
+func ErrUnsafeArchive(err error) error {
+	return errors.New(ErrUnsafeArchiveCode, errors.Alert, []string{"Unsafe archive"}, []string{err.Error()}, []string{"The archive contains an entry that would be extracted outside the archive root", "An entry name is absolute or climbs out with .., or the entry is a symbolic or hard link"}, []string{"Repackage the archive so every entry is a relative path inside it and contains no links, then upload it again"})
+}
+
 func ErrReadFileContent(err error, file string) error {
 	return errors.New(ErrReadFileContentCode, errors.Alert, []string{"Failed to read file content", file}, []string{err.Error()}, []string{"The file could not be opened or streamed to the response"}, []string{"Verify the file exists and the server has permission to read it"})
 }
