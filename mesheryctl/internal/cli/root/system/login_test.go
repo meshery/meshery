@@ -241,6 +241,23 @@ func TestLoginKeepsErrorsThatAreNotConnectionFailures(t *testing.T) {
 			t.Errorf("a malformed provider list was reported as an unreachable endpoint: %v", err)
 		}
 	})
+
+	t.Run("malformed endpoint with credentials", func(t *testing.T) {
+		setupContextTestEnv(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		viper.Set("contexts.local.endpoint", "http://admin:s3cret@localhost:90x1")
+
+		err := runLogin(t)
+		if err == nil {
+			t.Fatal("expected login to fail, got nil")
+		}
+		if got := meshkiterrors.GetCode(err); got == ErrLoginEndpointCode {
+			t.Errorf("a malformed endpoint was reported as an unreachable endpoint: %v", err)
+		}
+		if strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("error %q contains the endpoint password", err)
+		}
+	})
 }
 
 // TestLoginPersistsValidTokenResponse checks that a valid token response,

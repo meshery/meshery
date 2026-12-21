@@ -93,6 +93,9 @@ mesheryctl system login -p Meshery
 			}
 			var transportErr *url.Error
 			if stderrors.As(err, &transportErr) {
+				if transportErr.Op == "parse" {
+					return transportErr.Err
+				}
 				return ErrLoginEndpoint(err, currCtx.GetEndpoint())
 			}
 			return err

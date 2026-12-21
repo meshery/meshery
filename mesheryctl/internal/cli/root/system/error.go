@@ -787,7 +787,7 @@ func ErrOperatorPodsUnready() error {
 func redactEndpoint(endpoint string) string {
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return endpoint
+		return "<invalid endpoint>"
 	}
 	return u.Redacted()
 }
