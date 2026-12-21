@@ -110,3 +110,45 @@ func TestTelemetryHandlers_NilAndTypedNilProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestTelemetryHandlers_TypedNilProviderPrecedence(t *testing.T) {
+	h := &Handler{}
+	var localNil *models.DefaultLocalProvider
+
+	newReq := func(target, connID string) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		return mux.SetURLVars(req, map[string]string{"connectionID": connID})
+	}
+
+	t.Run("GrafanaTelemetryPingHandler nil user before provider", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		h.GrafanaTelemetryPingHandler(rr, newReq("/api/telemetry/grafana/"+uuid.Must(uuid.NewV4()).String()+"/ping", uuid.Must(uuid.NewV4()).String()), nil, nil, localNil)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("expected status %d, got %d (body: %s)", http.StatusUnauthorized, rr.Code, rr.Body.String())
+		}
+	})
+
+	t.Run("PrometheusTelemetryPingHandler nil user before provider", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		h.PrometheusTelemetryPingHandler(rr, newReq("/api/telemetry/prometheus/"+uuid.Must(uuid.NewV4()).String()+"/ping", uuid.Must(uuid.NewV4()).String()), nil, nil, localNil)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("expected status %d, got %d (body: %s)", http.StatusUnauthorized, rr.Code, rr.Body.String())
+		}
+	})
+
+	t.Run("GrafanaTelemetryPinnedBoardsHandler invalid connectionID before provider", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		h.GrafanaTelemetryPinnedBoardsHandler(rr, newReq("/api/telemetry/grafana/not-a-uuid/pinned", "not-a-uuid"), nil, &models.User{}, localNil)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected status %d, got %d (body: %s)", http.StatusBadRequest, rr.Code, rr.Body.String())
+		}
+	})
+
+	t.Run("PrometheusTelemetryPanelsHandler invalid connectionID before provider", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		h.PrometheusTelemetryPanelsHandler(rr, newReq("/api/telemetry/prometheus/not-a-uuid/panels", "not-a-uuid"), nil, &models.User{}, localNil)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected status %d, got %d (body: %s)", http.StatusBadRequest, rr.Code, rr.Body.String())
+		}
+	})
+}
