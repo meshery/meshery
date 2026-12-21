@@ -154,6 +154,14 @@ func TestModelBuildSaveArchive(t *testing.T) {
 
 			require.Equal(t, tc.ExpectedFiles, dirNames(t, workDir), "no partial archive or temporary file must be left in the working directory")
 
+			if tc.Existing == "file" && runtime.GOOS != "linux" {
+				require.ErrorContains(t, err, "cannot guarantee archive access controls")
+				content, readErr := os.ReadFile(archivePath)
+				require.NoError(t, readErr)
+				require.Equal(t, saveTestExistingArchive, string(content))
+				return
+			}
+
 			if tc.ExpectedError != nil {
 				require.Error(t, err)
 				if tc.RenameFails {
@@ -223,14 +231,24 @@ func TestModelBuildSaveArchiveSymlink(t *testing.T) {
 				}
 			}
 
-			require.NoError(t, runModelBuildSave(t, modelsDir))
+			err := runModelBuildSave(t, modelsDir)
+			if tc.ExistingTarget && runtime.GOOS != "linux" {
+				require.ErrorContains(t, err, "cannot guarantee archive access controls")
+				content, readErr := os.ReadFile(targetPath)
+				require.NoError(t, readErr)
+				require.Equal(t, saveTestExistingArchive, string(content))
+			} else {
+				require.NoError(t, err)
+			}
 
 			for link := range tc.Links {
 				info, err := os.Lstat(filepath.Join(workDir, link))
 				require.NoError(t, err)
 				require.NotZero(t, info.Mode()&os.ModeSymlink, "%s must still be a symlink", link)
 			}
-			requireValidArchive(t, targetPath)
+			if !tc.ExistingTarget || runtime.GOOS == "linux" {
+				requireValidArchive(t, targetPath)
+			}
 
 			expectedTargetFiles := []string{saveTestArchiveName}
 			if len(tc.Links) > 1 {
@@ -422,9 +440,6 @@ func TestModelBuildSaveArchiveMode(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.Name, func(t *testing.T) {
-			if tc.ExistingMode != 0 && runtime.GOOS == "windows" {
-				t.Skip("Windows file modes only carry the read-only flag")
-			}
 			modelsDir, workDir := setupModelBuildSaveTest(t)
 			archivePath := filepath.Join(workDir, saveTestArchiveName)
 			if tc.ExistingMode != 0 {
@@ -448,7 +463,17 @@ func TestModelBuildSaveArchiveMode(t *testing.T) {
 			}
 			t.Cleanup(func() { saveOCIArtifact = meshkitOci.SaveOCIArtifact })
 
-			require.NoError(t, runModelBuildSave(t, modelsDir))
+			err := runModelBuildSave(t, modelsDir)
+			if tc.ExistingMode != 0 && runtime.GOOS != "linux" {
+				require.ErrorContains(t, err, "cannot guarantee archive access controls")
+				require.Empty(t, saveModes)
+				content, readErr := os.ReadFile(archivePath)
+				require.NoError(t, readErr)
+				require.Equal(t, saveTestExistingArchive, string(content))
+				require.Equal(t, []string{saveTestArchiveName}, dirNames(t, workDir))
+				return
+			}
+			require.NoError(t, err)
 			require.Equal(t, []os.FileMode{tc.ExpectedSaveMode, tc.ExpectedSaveMode}, saveModes, "temporary file mode while the archive is written")
 
 			info, err := os.Stat(archivePath)

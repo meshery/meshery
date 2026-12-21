@@ -136,7 +136,16 @@ func TestExportModelToFile(t *testing.T) {
 			buf := utils.SetupMeshkitLoggerTesting(t, false)
 			ModelCmd.SetArgs(args)
 			ModelCmd.SetOut(buf)
-			require.NoError(t, ModelCmd.Execute())
+			err := ModelCmd.Execute()
+			if runtime.GOOS != "linux" {
+				require.ErrorContains(t, err, "cannot guarantee archive access controls")
+				got, readErr := os.ReadFile(filepath.Join(outputDir, tc.file))
+				require.NoError(t, readErr)
+				require.Equal(t, "old archive", string(got))
+				require.Equal(t, []string{tc.file}, dirNames(t, outputDir))
+				return
+			}
+			require.NoError(t, err)
 			got, err := os.ReadFile(filepath.Join(outputDir, tc.file))
 			require.NoError(t, err)
 			assert.Equal(t, exportedContent, got)
