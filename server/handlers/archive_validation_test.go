@@ -112,7 +112,13 @@ func TestValidateArchiveEntries(t *testing.T) {
 		{name: "model.json", body: []byte(`{}`)},
 		{name: "components/deployment.json", body: []byte(`{}`)},
 	}
+	rootDirEntries := []archiveTestEntry{{name: "./", mode: os.ModeDir | 0755, typeflag: tar.TypeDir}}
 	for _, format := range []string{"zip", "tar", "tar.gz"} {
+		t.Run(format+"/archive-root directory", func(t *testing.T) {
+			if err := validateArchiveEntries(writeTestArchiveFile(t, format, rootDirEntries)); err != nil {
+				t.Fatalf("validate archive with a root directory entry: %v", err)
+			}
+		})
 		t.Run(format+"/safe", func(t *testing.T) {
 			if err := validateArchiveEntries(writeTestArchiveFile(t, format, safeEntries)); err != nil {
 				t.Fatalf("validate safe archive: %v", err)
@@ -128,12 +134,12 @@ func TestValidateArchiveEntries(t *testing.T) {
 		{name: "parent relative", format: "zip", entries: []archiveTestEntry{{name: "../../evil.txt"}}},
 		{name: "absolute", format: "zip", entries: []archiveTestEntry{{name: "/tmp/evil.txt"}}},
 		{name: "nested escape", format: "zip", entries: []archiveTestEntry{{name: "a/../../evil.txt"}}},
-		{name: "root", format: "zip", entries: []archiveTestEntry{{name: "."}}},
+		{name: "root file", format: "zip", entries: []archiveTestEntry{{name: "."}}},
 		{name: "symlink", format: "zip", entries: []archiveTestEntry{{name: "link", mode: os.ModeSymlink | 0777}}},
 		{name: "parent relative", format: "tar", entries: []archiveTestEntry{{name: "../../evil.txt"}}},
 		{name: "absolute", format: "tar", entries: []archiveTestEntry{{name: "/tmp/evil.txt"}}},
 		{name: "nested escape", format: "tar", entries: []archiveTestEntry{{name: "a/../../evil.txt"}}},
-		{name: "root", format: "tar", entries: []archiveTestEntry{{name: "."}}},
+		{name: "root file", format: "tar", entries: []archiveTestEntry{{name: "."}}},
 		{name: "symlink", format: "tar", entries: []archiveTestEntry{{name: "link", typeflag: tar.TypeSymlink, linkname: "/etc/passwd"}}},
 		{name: "hardlink", format: "tar", entries: []archiveTestEntry{{name: "link", typeflag: tar.TypeLink, linkname: "../../etc/passwd"}}},
 		{name: "parent relative", format: "tar.gz", entries: []archiveTestEntry{{name: "../../evil.txt"}}},
