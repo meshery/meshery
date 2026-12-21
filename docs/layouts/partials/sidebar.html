@@ -28,7 +28,10 @@
       var $nav = $("#td-section-nav");
       var $link = $nav.find("#" + activeId);
       $nav.find("a").removeClass("active").removeAttr("aria-current");
-      $link.addClass("active").attr("aria-current", "page");
+      $link.addClass("active");
+      if ($link.attr("href") === {{ .RelPermalink }}) {
+        $link.attr("aria-current", "page");
+      }
       $link.children("span").addClass("td-sidebar-nav-active-item");
       $link.parents("li").addClass("active-path show");
       $link.parents("li").siblings("li").addClass("show");

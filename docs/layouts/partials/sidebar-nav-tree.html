@@ -68,6 +68,7 @@
       {{ $manualLink = .RelPermalink -}}
     {{ end -}}
   {{ end -}}
+  {{ $isCurrentPage := and $active (eq $manualLink $p.RelPermalink) -}}
   <li class="td-sidebar-nav__section-title td-sidebar-nav__section
         {{- if $withChild }} with-child{{ else }} without-child{{ end -}}
         {{ if $activePath }} active-path{{ end -}}
@@ -91,7 +92,7 @@
           {{- else }} td-sidebar-link__section
           {{- end }}
           {{- if $treeRoot }} tree-root{{ end }}" {{/**/ -}}
-        {{ if $active }}aria-current="page"{{ end }}
+        {{ if $isCurrentPage }}aria-current="page"{{ end }}
         id="{{ $mid }}" {{- /**/ -}}
       >
         {{- with $s.Params.Icon -}}
@@ -114,7 +115,7 @@
           td-sidebar-link
           {{- if $s.IsPage }} td-sidebar-link__page{{ else }} td-sidebar-link__section{{ end }}
           {{- if $treeRoot }} tree-root{{ end }}" {{/**/ -}}
-        {{ if $active }}aria-current="page"{{ end }}
+        {{ if $isCurrentPage }}aria-current="page"{{ end }}
         id="{{ $mid }}" {{- /**/ -}}
       >
       {{- with $s.Params.Icon -}}
