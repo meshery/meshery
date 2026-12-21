@@ -163,13 +163,4 @@
       };
       anchors.add("h1, h2, h3, h4, h5");
     });
-    // Function to handle anchor links
-    document.addEventListener("click", function (event) {
-      if (
-        event.target.tagName === "A" &&
-        event.target.getAttribute("href").startsWith("#")
-      ) {
-        window.location.hash = event.target.getAttribute("href");
-      }
-    });
   </script>
