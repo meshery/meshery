@@ -1332,6 +1332,18 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			// package, so skipping registration used to discard the upload
 			// with the temporary file. Parse it and keep the generated
 			// definitions under the models directory instead.
+			//
+			// PkgUnit extracts archives without checking that entries stay
+			// inside the extraction directory, and the retention checks run
+			// only after it has written them. Validate the entries first so a
+			// crafted upload cannot create or truncate files outside it.
+			if err := validateArchiveEntries(tempFilePath); err != nil {
+				err = ErrUnsafeArchive(err)
+				h.log.Error(err)
+				writeMeshkitError(rw, err, http.StatusBadRequest)
+				h.sendErrorEvent(userID, provider, "Error validating uploaded archive", err, token)
+				return
+			}
 			pkg, parseErr := dir.PkgUnit(regErrorStore)
 			// PkgUnit rejects a package without a model entity, but a standalone
 			// component definition is valid generation input and is still
