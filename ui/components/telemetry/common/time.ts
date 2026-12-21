@@ -52,6 +52,14 @@ function escapeLabelValue(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 }
 
+// formatLabelKey leaves legacy Prometheus label names ([a-zA-Z_][a-zA-Z0-9_]*)
+// as they are and quotes-and-escapes any other key (UTF-8 names are valid in
+// Prometheus 3), so a key such as `a="x", b` cannot read as two labels.
+const LEGACY_LABEL_NAME = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+function formatLabelKey(key: string): string {
+  return LEGACY_LABEL_NAME.test(key) ? key : `"${escapeLabelValue(key)}"`;
+}
+
 // renderLegend resolves a Grafana legendFormat template (e.g. "{{pod}}")
 // against a Prometheus series' metric labels, falling back to a compact
 // label-set representation. Values substituted through a legendFormat template
@@ -68,7 +76,7 @@ export function renderLegend(
   const name = metric.__name__ ?? '';
   const labels = Object.entries(metric)
     .filter(([k]) => k !== '__name__')
-    .map(([k, v]) => `${k}="${escapeLabelValue(String(v))}"`)
+    .map(([k, v]) => `${formatLabelKey(k)}="${escapeLabelValue(String(v))}"`)
     .join(', ');
   if (name && labels) return `${name}{${labels}}`;
   return name || (labels ? `{${labels}}` : 'value');

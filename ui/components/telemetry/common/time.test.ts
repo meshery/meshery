@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { renderLegend } from './time';
+import { parsePromMatrix, renderLegend } from './time';
 
 // Oracle: the Prometheus text exposition / PromQL string-literal escaping rules,
 // which escape backslash, double quote and newline inside a quoted label value.
@@ -24,5 +24,28 @@ describe('renderLegend label escaping', () => {
 
   it('does not alter values substituted through a legendFormat template', () => {
     expect(renderLegend('{{pod}}', { pod: 'a"b' })).toBe('a"b');
+  });
+
+  it('keeps legacy identifier keys bare and quotes any other key', () => {
+    expect(renderLegend(undefined, { job: 'api', _x1: 'v' })).toBe('{job="api", _x1="v"}');
+    expect(renderLegend(undefined, { 'a="x", b': 'v' })).toBe('{"a=\\"x\\", b"="v"}');
+    expect(renderLegend(undefined, { 'http.status': '200' })).toBe('{"http.status"="200"}');
+  });
+
+  it('keeps two distinct series distinguishable (value and key ambiguity)', () => {
+    const resp = {
+      data: {
+        resultType: 'vector',
+        result: [
+          { metric: { __name__: 'up', job: 'api", pod="one' }, value: [1, '0'] },
+          { metric: { __name__: 'up', job: 'api', pod: 'one' }, value: [1, '1'] },
+          { metric: { __name__: 'up', 'job="api", pod': 'one' }, value: [1, '2'] },
+        ],
+      },
+    };
+    const names = parsePromMatrix(resp).map((s) => s.name);
+    // Independent property: no two different label sets share a legend.
+    expect(new Set(names).size).toBe(3);
+    expect(names[1]).toBe('up{job="api", pod="one"}');
   });
 });
