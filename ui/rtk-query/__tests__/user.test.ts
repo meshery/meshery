@@ -533,24 +533,36 @@ describe('user endpoints', () => {
     expect(JSON.parse(await req.text())).toEqual(body);
   });
 
-  it('getProviderCapabilities refetches after installing an extension', async () => {
-    fetchMock.mockResolvedValue(okResponse({ extensions: {} }));
-    const { api, store } = await setupStore();
-    const subscription = store.dispatch(api.endpoints.getProviderCapabilities.initiate({}));
-    await subscription;
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    await store.dispatch(
-      api.endpoints.installProviderExtension.initiate({
-        extType: 'navigator',
-        packageUrl: 'https://example.com/provider-meshery.tar.gz',
-        extensionMetadata: { title: 'Kanvas' },
-      }),
-    );
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
-    const urls = fetchMock.mock.calls.map((call) => (call[0] as Request).url);
-    expect(urls[2]).toContain('/api/provider/capabilities');
-    subscription.unsubscribe();
-  });
+  it.each(['installing', 'removing'] as const)(
+    'getProviderCapabilities refetches after %s an extension',
+    async (action) => {
+      fetchMock.mockResolvedValue(okResponse({ extensions: {} }));
+      const { api, store } = await setupStore();
+      const subscription = store.dispatch(api.endpoints.getProviderCapabilities.initiate({}));
+      await subscription;
+      if (action === 'installing') {
+        await store.dispatch(
+          api.endpoints.installProviderExtension.initiate({
+            extType: 'navigator',
+            packageUrl: 'https://example.com/provider-meshery.tar.gz',
+            extensionMetadata: { title: 'Kanvas' },
+          }),
+        );
+      } else {
+        await store.dispatch(
+          api.endpoints.removeProviderExtension.initiate({
+            extType: 'navigator',
+            title: 'Kanvas',
+          }),
+        );
+      }
+      await vi.waitFor(() => {
+        const urls = fetchMock.mock.calls.map((call) => (call[0] as Request).url);
+        expect(urls.filter((url) => url.includes('/api/provider/capabilities'))).toHaveLength(2);
+      });
+      subscription.unsubscribe();
+    },
+  );
 
   it('removeProviderExtension POSTs /api/provider/extension/remove with the extension identity', async () => {
     fetchMock.mockResolvedValue(okResponse({}));
