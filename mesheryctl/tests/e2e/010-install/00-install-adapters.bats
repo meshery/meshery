@@ -99,7 +99,11 @@ run_installer() {
     if [ -n "${INSTALL_TTY_INPUT:-}" ]; then
         run script -qefc "$(printf '%q ' "${cmd[@]}")" /dev/null <<< "$INSTALL_TTY_INPUT"
     else
-        run ${INSTALL_LAUNCHER:-} "${cmd[@]}" < /dev/null
+        local launcher="${INSTALL_LAUNCHER:-}"
+        if [ -z "${INSTALL_LAUNCHER+x}" ] && command -v setsid > /dev/null; then
+            launcher="setsid -w"
+        fi
+        run $launcher "${cmd[@]}" < /dev/null
     fi
 }
 
