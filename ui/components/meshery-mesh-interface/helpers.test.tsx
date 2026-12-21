@@ -914,6 +914,84 @@ describe('sanitizeNumericArrayItems', () => {
     expect(value).toEqual(snapshot);
   });
 
+  it('sanitizes the changed first item and preserves the untouched second item', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'a', ports: [null, 80] },
+        { name: 'b', ports: [null, 90] },
+      ],
+    };
+    const value = {
+      items: [
+        { name: 'a', ports: [null, 90] },
+        { name: 'b', ports: [null, 90] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'a', ports: [90] },
+        { name: 'b', ports: [null, 90] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('sanitizes the changed second item and preserves the untouched first item', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'a', ports: [null, 80] },
+        { name: 'b', ports: [null, 90] },
+      ],
+    };
+    const value = {
+      items: [
+        { name: 'a', ports: [null, 80] },
+        { name: 'b', ports: [null, 80] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'a', ports: [null, 80] },
+        { name: 'b', ports: [80] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
   it('sanitizes a new item repeating an existing previous array value at the same path', () => {
     const schema = {
       type: 'object',
