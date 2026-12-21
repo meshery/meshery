@@ -188,17 +188,11 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 
 		page, err := fetch(query)
 		if err != nil {
-			if viewAll {
-				return nil, display.ErrPagination(err, pageNum)
-			}
-			return nil, err
+			return nil, display.ErrPagination(err, pageNum)
 		}
 		if page == nil {
 			err := fmt.Errorf("empty filter response")
-			if viewAll {
-				return nil, display.ErrPagination(err, pageNum)
-			}
-			return nil, err
+			return nil, display.ErrPagination(err, pageNum)
 		}
 
 		if pageNum == 0 {
@@ -208,10 +202,7 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 		} else {
 			if page.PageSize != pageSize {
 				err := fmt.Errorf("filter page size changed")
-				if viewAll {
-					return nil, display.ErrPagination(err, pageNum)
-				}
-				return nil, err
+				return nil, display.ErrPagination(err, pageNum)
 			}
 			// A changed total can indicate that offset pages shifted between requests.
 			// Fail rather than return a potentially incomplete filter set.
@@ -249,11 +240,8 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 			return result, nil
 		}
 		if pageSize == 0 || len(page.Filters) == 0 || addedOnPage == 0 {
-			if viewAll {
-				err := fmt.Errorf("incomplete filter export: received %d of %d filters", len(result.Filters), expectedTotalCount)
-				return nil, display.ErrPagination(err, pageNum)
-			}
-			return nil, fmt.Errorf("incomplete filter search results")
+			err := fmt.Errorf("incomplete filter results: received %d of %d filters", len(result.Filters), expectedTotalCount)
+			return nil, display.ErrPagination(err, pageNum)
 		}
 	}
 }
