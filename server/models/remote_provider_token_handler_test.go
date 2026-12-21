@@ -2,7 +2,10 @@ package models
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/base64"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -260,6 +263,43 @@ func TestVerifyToken_RejectsNonNumericExpiry(t *testing.T) {
 	}
 	if _, err := provider.VerifyToken(signed); err == nil {
 		t.Error("VerifyToken accepted a token with a non-numeric exp claim")
+	}
+}
+
+func TestVerifyToken_Base64URLClaims(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate rsa key: %v", err)
+	}
+
+	provider := newTestRemoteProvider(t, "http://localhost:9876")
+	provider.Keys = []map[string]string{{
+		"kid": "test-key",
+		"n":   base64.RawURLEncoding.EncodeToString(priv.N.Bytes()),
+		"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(priv.E)).Bytes()),
+	}}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"sub": "~~~???",
+		"exp": float64(time.Now().Add(time.Hour).Unix()),
+	})
+	token.Header["kid"] = "test-key"
+	signed, err := token.SignedString(priv)
+	if err != nil {
+		t.Fatalf("sign test token: %v", err)
+	}
+
+	parts := strings.Split(signed, ".")
+	if len(parts) != 3 || !strings.Contains(parts[1], "-") || !strings.Contains(parts[1], "_") {
+		t.Fatalf("expected base64url payload with '-' and '_', got %q", signed)
+	}
+
+	claims, err := provider.VerifyToken(signed)
+	if err != nil {
+		t.Fatalf("VerifyToken rejected valid base64url JWT: %v", err)
+	}
+	if got, _ := (*claims)["sub"].(string); got != "~~~???" {
+		t.Fatalf("sub claim = %q, want %q", got, "~~~???")
 	}
 }
 
