@@ -19,6 +19,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
+	"github.com/spf13/viper"
 )
 
 func TestFetchFiltersPreservesUnauthenticatedError(t *testing.T) {
@@ -39,6 +40,29 @@ func TestFetchFiltersPreservesUnauthenticatedError(t *testing.T) {
 	}
 	if got := meshkiterrors.GetCode(err); got != utils.ErrUnauthenticatedCode {
 		t.Fatalf("fetchFilters error code = %q, want %q (error: %v)", got, utils.ErrUnauthenticatedCode, err)
+	}
+}
+
+func TestListCmdMissingContextToken(t *testing.T) {
+	utils.SetupContextEnv(t)
+	defer viper.Reset()
+	viper.Set("contexts."+viper.GetString("current-context")+".token", "")
+	mesheryctlflags.InitValidators(FilterCmd)
+	utils.ResetCommandFlags(FilterCmd, t)
+	defer FilterCmd.SetArgs(nil)
+
+	for _, args := range [][]string{{"list"}, {"list", "--count"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			defer utils.ResetCommandFlags(FilterCmd, t)
+			FilterCmd.SetArgs(args)
+			err := FilterCmd.Execute()
+			if err == nil || meshkiterrors.GetCode(err) != utils.ErrAttachAuthTokenCode {
+				t.Fatalf("expected %s for missing context token, got %v", utils.ErrAttachAuthTokenCode, err)
+			}
+			if remedy := meshkiterrors.GetRemedy(err); !strings.Contains(remedy, "mesheryctl system login") {
+				t.Errorf("missing login guidance in %q", remedy)
+			}
+		})
 	}
 }
 

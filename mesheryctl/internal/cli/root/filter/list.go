@@ -75,7 +75,7 @@ mesheryctl filter list 'Test Filter'
 		if utils.TokenFlag == "" {
 			tokenPath, err := utils.GetCurrentAuthToken()
 			if err != nil {
-				return err
+				return utils.ErrAttachAuthToken(err)
 			}
 			utils.TokenFlag = tokenPath
 		}
