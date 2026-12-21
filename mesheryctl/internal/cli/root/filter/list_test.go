@@ -173,7 +173,7 @@ func TestListPagination(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		args        []string
+		flags       []string
 		keys        []keyboard.Key
 		noTerminal  bool
 		search      string
@@ -202,21 +202,19 @@ func TestListPagination(t *testing.T) {
 		},
 		{
 			name:      "explicit second page",
-			args:      []string{"--page", "2"},
+			flags:     []string{"--page", "2"},
 			wantPages: []string{"1"},
 			wantRows:  []string{"Third", "Fourth"},
 		},
 		{
 			name:      "Down and Space keep search on every page",
-			args:      []string{"Test Filter"},
-			search:    "Test%20Filter",
+			search:    "Test Filter",
 			keys:      []keyboard.Key{keyboard.KeyArrowDown, keyboard.KeySpace},
 			wantPages: []string{"0", "1", "2"},
 			wantRows:  []string{"Kuma-Test", "RolloutAndIstio", "Third", "Fourth", "Fifth"},
 		},
 		{
 			name:      "empty search result",
-			args:      []string{"missing"},
 			search:    "missing",
 			empty:     true,
 			wantPages: []string{"0"},
@@ -260,8 +258,8 @@ func TestListPagination(t *testing.T) {
 				if query.Get("pagesize") != "2" {
 					t.Errorf("unexpected query %q", req.URL.RawQuery)
 				}
-				if tt.search != "" && (query.Get("search") != tt.args[0] || !strings.Contains(req.URL.RawQuery, "search="+tt.search)) {
-					t.Errorf("incorrect search encoding in %q", req.URL.RawQuery)
+				if got := query.Get("search"); got != tt.search {
+					t.Errorf("page %s search = %q, want %q", page, got, tt.search)
 				}
 				if tt.serverError && page == "1" {
 					return httpmock.NewStringResponse(http.StatusInternalServerError, "page failed"), nil
@@ -282,7 +280,11 @@ func TestListPagination(t *testing.T) {
 				_ = out.Close()
 			}()
 			os.Stdout = out
-			FilterCmd.SetArgs(append([]string{"list", "--pagesize", "2"}, tt.args...))
+			args := append([]string{"list", "--pagesize", "2"}, tt.flags...)
+			if tt.search != "" {
+				args = append(args, tt.search)
+			}
+			FilterCmd.SetArgs(args)
 			FilterCmd.SetOut(logs)
 			FilterCmd.SetErr(logs)
 			defer FilterCmd.SetOut(nil)

@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -89,20 +88,18 @@ mesheryctl filter list 'Test Filter'
 			return utils.ErrReadToken(err)
 		}
 		isLocal := utils.IsLocalProvider(tokenObj["meshery-provider"])
-		path := "api/filter"
-		if len(args) > 0 && args[0] != "" {
-			path += "?search=" + strings.ReplaceAll(url.QueryEscape(args[0]), "+", "%20")
-		}
 
 		flags := filterListFlagsProvided
 		opts := display.DisplayDataAsync{
-			UrlPath:          path,
-			DataType:         "filter",
-			Header:           filterHeader(isLocal),
-			Page:             flags.Page,
-			PageSize:         flags.PageSize,
-			IsPage:           cmd.Flags().Changed("page"),
-			DisplayCountOnly: flags.Count,
+			UrlPath:  "api/filter",
+			DataType: "filter",
+			Header:   filterHeader(isLocal),
+			Page:     flags.Page,
+			PageSize: flags.PageSize,
+			IsPage:   cmd.Flags().Changed("page"),
+		}
+		if len(args) > 0 {
+			opts.SearchTerm = args[0]
 		}
 		err = display.ListAsyncPagination(opts, func(response *models.FiltersAPIResponse) ([][]string, int64) {
 			if flags.Count {
