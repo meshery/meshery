@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	neturl "net/url"
 	"runtime"
 	"slices"
 	"strings"
@@ -887,7 +888,7 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 	}
 	for _, adapter := range adapters {
 		name := adapter.Location
-		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", url, name), nil)
+		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", url, neturl.QueryEscape(name)), nil)
 		if err != nil {
 			return err
 		}
