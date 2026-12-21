@@ -136,6 +136,37 @@ class GraphQLDocsSyncTests(unittest.TestCase):
                 )
                 self.assertEqual(check_sync(self.schema_text, doc), [])
 
+    def test_fences_in_lists_and_nested_quotes_keep_the_next_query(self) -> None:
+        heading = "### `Query.fetchResults`"
+        for example in (
+            "- Example:\n\n    ~~~html\n    <!--\n    ~~~",
+            "1. ```html\n   <!--\n   ```",
+            "> > ~~~html\n>> <!--\n>> ~~~",
+            ">> ```html\n> > <!--\n> > ```",
+        ):
+            with self.subTest(example=example):
+                text = f"{example}\n\n{heading}\n\n"
+                self.assertEqual(_strip_html_comments(text + "<!-- note -->"), text)
+                doc = self.doc_text.replace(heading, text + "<!-- note -->", 1)
+                self.assertEqual(check_sync(self.schema_text, doc), [])
+
+    def test_inline_comment_cannot_swallow_a_new_block(self) -> None:
+        for end in ("", "<!-- note -->"):
+            text = "Use <!-- to start\n\n### `Query.fetchResults`\n\n"
+            self.assertEqual(_strip_html_comments(text + end), text)
+        self.assertEqual(_strip_html_comments("a <!-- one\ntwo --> b"), "a  b")
+
+    def test_html_block_suffix_does_not_create_a_heading(self) -> None:
+        heading = "### `Query.retired`"
+        for comment in ("<!-- retired -->", "<!--\nretired\n-->"):
+            with self.subTest(comment=comment):
+                text = f"{comment}{heading}\n"
+                self.assertEqual(_strip_html_comments(text), "\n")
+                visible = "### `Query.fetchResults`"
+                doc = self.doc_text.replace(visible, text + visible, 1)
+                self.assertEqual(check_sync(self.schema_text, doc), [])
+        self.assertEqual(_strip_html_comments(f"a <!-- note -->{heading}"), f"a {heading}")
+
     def test_preserves_literal_comments_until_the_matching_fence(self) -> None:
         example = "  ````html\n```\n<!-- literal -->\n  `````\n"
         self.assertEqual(_strip_html_comments(example + "<!-- hidden -->"), example)
