@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -44,6 +45,9 @@ var (
 	version                        = "Not Set"
 	commitsha                      = "Not Set"
 	releasechannel                 = "Not Set"
+	createRegistryLogFile          = func(name string) (io.WriteCloser, error) {
+		return os.Create(name)
+	}
 )
 
 const (
@@ -195,7 +199,7 @@ func run() int {
 
 	// Create or open the log file
 	logFilePath := path.Join(logDir, "registry-logs.log")
-	logFile, err := os.Create(logFilePath)
+	logFile, err := createRegistryLogFile(logFilePath)
 	if err != nil {
 		log.Error(fmt.Errorf("could not create log file: %w", err))
 		return 1

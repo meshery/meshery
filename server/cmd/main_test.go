@@ -1,17 +1,55 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/database"
 	"github.com/spf13/viper"
 )
 
+type trackedLogFile struct {
+	*os.File
+	closed bool
+}
+
+func (f *trackedLogFile) Close() error {
+	if err := f.File.Close(); err != nil {
+		return err
+	}
+	f.closed = true
+	return nil
+}
+
+func trackRegistryLogFile(t *testing.T) *trackedLogFile {
+	t.Helper()
+
+	originalCreate := createRegistryLogFile
+	tracked := &trackedLogFile{}
+	createRegistryLogFile = func(name string) (io.WriteCloser, error) {
+		file, err := os.Create(name)
+		if err != nil {
+			return nil, err
+		}
+		tracked.File = file
+		return tracked, nil
+	}
+	t.Cleanup(func() {
+		createRegistryLogFile = originalCreate
+		if tracked.File != nil && !tracked.closed {
+			_ = tracked.Close()
+		}
+	})
+	return tracked
+}
+
 func TestRun_InvalidEnforcedProviderReturnsErrorAndCleansUp(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
+	logFile := trackRegistryLogFile(t)
 
 	tmpDir := t.TempDir()
 	dataDir := filepath.Join(tmpDir, "data")
@@ -34,6 +72,20 @@ func TestRun_InvalidEnforcedProviderReturnsErrorAndCleansUp(t *testing.T) {
 	logPath := filepath.Join(tmpDir, ".meshery", "logs", "registry", "registry-logs.log")
 	if _, err := os.Stat(logPath); err != nil {
 		t.Fatalf("expected registry log at %s: %v", logPath, err)
+	}
+	if !logFile.closed {
+		t.Fatal("registry log file was not closed when run returned")
+	}
+
+	sqlDB, err := models.GetDBInstance().DB.DB()
+	if err != nil {
+		t.Fatalf("get database connection pool after run: %v", err)
+	}
+	if openConnections := sqlDB.Stats().OpenConnections; openConnections != 0 {
+		t.Fatalf("database has %d open connections after run, want 0", openConnections)
+	}
+	if err := sqlDB.Ping(); err == nil {
+		t.Fatal("database connection pool remained usable after run")
 	}
 
 	dbPath := filepath.Join(dataDir, "mesherydb.sql")
@@ -62,6 +114,7 @@ func TestRun_InvalidEnforcedProviderReturnsErrorAndCleansUp(t *testing.T) {
 func TestRun_MissingHomeForKubeconfigReturnsErrorAndClosesLog(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
+	logFile := trackRegistryLogFile(t)
 
 	tmpDir := t.TempDir()
 	dataDir := filepath.Join(tmpDir, "data")
@@ -73,5 +126,13 @@ func TestRun_MissingHomeForKubeconfigReturnsErrorAndClosesLog(t *testing.T) {
 
 	if code := run(); code != 1 {
 		t.Fatalf("run() with missing home dir for KUBECONFIG_FOLDER returned %d, want 1", code)
+	}
+
+	logPath := filepath.Join(dataDir, ".meshery", "logs", "registry", "registry-logs.log")
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatalf("expected registry log at fallback path %s: %v", logPath, err)
+	}
+	if !logFile.closed {
+		t.Fatal("registry log file was not closed when run returned")
 	}
 }
