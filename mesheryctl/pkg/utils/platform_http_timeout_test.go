@@ -3,6 +3,7 @@ package utils
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -14,6 +15,8 @@ func TestPlatformHTTPClientHasBoundedTimeout(t *testing.T) {
 	assert.Equal(t, 30*time.Second, platformHTTPClient.Timeout)
 }
 
+// Note: this test mutates package-level platformHTTPClient and githubBaseURL,
+// so it must not be run with t.Parallel().
 func TestListManifestsAndGetManifestTreeURLFailOnTimeout(t *testing.T) {
 	unblock := make(chan struct{})
 	t.Cleanup(func() { close(unblock) })
@@ -35,8 +38,12 @@ func TestListManifestsAndGetManifestTreeURLFailOnTimeout(t *testing.T) {
 	t.Cleanup(func() { githubBaseURL = prevGitHubBaseURL })
 
 	_, err := ListManifests(srv.URL)
-	require.Error(t, err)
+	var listURLErr *url.Error
+	require.ErrorAs(t, err, &listURLErr)
+	assert.True(t, listURLErr.Timeout())
 
 	_, err = GetManifestTreeURL("v0.0.0")
-	require.Error(t, err)
+	var treeURLErr *url.Error
+	require.ErrorAs(t, err, &treeURLErr)
+	assert.True(t, treeURLErr.Timeout())
 }
