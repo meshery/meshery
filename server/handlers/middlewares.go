@@ -406,7 +406,7 @@ func (h *Handler) SessionInjectorMiddleware(next func(http.ResponseWriter, *http
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		providerI := req.Context().Value(models.ProviderCtxKey)
 		provider, ok := providerI.(models.Provider)
-		if !ok {
+		if !ok || isNilProvider(provider) {
 			http.Redirect(w, req, "/provider", http.StatusFound)
 			return
 		}

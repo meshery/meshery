@@ -653,3 +653,39 @@ func TestProviderMiddlewareNormalizesTypedNilProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionInjectorMiddlewareRejectsNilProviders(t *testing.T) {
+	typedNil := (*recordingEventsProvider)(nil)
+
+	tests := []struct {
+		name  string
+		value any
+	}{
+		{name: "missing provider"},
+		{name: "typed nil provider", value: models.Provider(typedNil)},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			req := httptest.NewRequest(http.MethodGet, "/api/user/prefs", nil)
+			if tc.value != nil {
+				req = req.WithContext(context.WithValue(req.Context(), models.ProviderCtxKey, tc.value))
+			}
+
+			next := func(http.ResponseWriter, *http.Request, *models.Preference, *models.User, models.Provider) {
+				t.Fatal("next handler should not be called for a nil provider")
+			}
+			rec := httptest.NewRecorder()
+
+			h.SessionInjectorMiddleware(next).ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusFound {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
+			}
+			if loc := rec.Header().Get("Location"); loc != "/provider" {
+				t.Fatalf("Location = %q, want %q", loc, "/provider")
+			}
+		})
+	}
+}
