@@ -432,7 +432,7 @@ Integration pages ([example]({{< ref "extensions/models/aws/index.md" >}})) are 
 The [modelscustominfo](https://github.com/meshery/meshery/tree/master/docs/data/modelscustominfo) directory holds this custom content as Hugo data files. Follow these steps:
 
 1. Create a YAML file in `docs/data/modelscustominfo/`.
-2. Name the file after the `title` of the model page, in lowercase, with spaces replaced by hyphens. The model page layouts look up the file using this key.
+2. Name the file after the `title` of the model page, in lowercase, with spaces replaced by hyphens. The model page layouts look up the file using this key, and they keep every other character in the title, including punctuation, so match the title exactly apart from case and spaces.
 3. Put the content under a single `content` key. The value is HTML, and it is rendered on the model page below the list of components.
 
 {{% alert color="warning" title="Use YAML, not Markdown" %}}
