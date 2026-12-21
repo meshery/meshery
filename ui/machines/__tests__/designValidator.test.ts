@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createActor } from 'xstate';
+import { createActor, waitFor } from 'xstate';
+import { selectValidationResults } from '@sistent/sistent';
+import { initiateQuery } from '@/rtk-query/utils';
 
 // designValidator pulls in `@/rtk-query/meshModel`, `@/rtk-query/design`, and
 // `@/rtk-query/utils` which transitively boot the redux store + RTK query API
@@ -84,6 +86,51 @@ describe('designValidatorCommands', () => {
     });
     expect(cmd.data.dryRunType).toBe('Undeploy');
     expect(cmd.data.includeDependencies).toBe(false);
+  });
+});
+
+describe('annotation-only dry runs', () => {
+  const note = { metadata: { isAnnotation: true } };
+  const emptyMatrix = [{ type: 'CompatibilityMatrix', rawDryRunResponse: {} }];
+
+  it.each([
+    ['successful null map', [note], { data: { dryRunResponse: null } }, emptyMatrix],
+    ['absent response', [note], { data: {} }, []],
+    [
+      'deployable component',
+      [note, { displayName: 'web' }],
+      { data: { dryRunResponse: null } },
+      [],
+    ],
+    ['empty design', [], { data: { dryRunResponse: null } }, []],
+    [
+      'failed request',
+      [note],
+      { error: { status: 500 } },
+      [{ type: 'RequestError', errors: [{ status: 500 }] }],
+    ],
+  ] as const)('handles %s', async (_, components, result, expected) => {
+    vi.mocked(initiateQuery).mockResolvedValueOnce(result);
+    const actor = createActor(designValidationMachine).start();
+    try {
+      const validator = selectValidator(actor.getSnapshot(), 'dryRunValidator');
+      actor.send(
+        designValidatorCommands.dryRunDesignDeployment({
+          design: { components },
+          k8sContexts: ['east'],
+          includeDependencies: false,
+          returnAddress: actor,
+        }),
+      );
+      const state = await waitFor(
+        validator,
+        (snapshot) => Array.isArray(selectValidationResults(snapshot)),
+        { timeout: 3000 },
+      );
+      expect(selectValidationResults(state)).toEqual(expected);
+    } finally {
+      actor.stop();
+    }
   });
 });
 

@@ -100,7 +100,7 @@ jobs:
             exit 0
           fi
           if [ "$EVENT_NAME" = "push" ]; then
-            echo "::error::REMOTE_PROVIDER_TEST_USER_TOKEN is empty. The chromium-meshery-provider project cannot authenticate against ${REMOTE_PROVIDER_URL}, and every test in it would then fail on a missing storage state. Three things can leave it empty: the org secret does not exist, the org secret is not exposed to this repository, or the calling workflow does not pass it in its 'secrets:' block (.github/workflows/build-and-test.yml) - the last is what broke this before."
+            echo "::error::REMOTE_PROVIDER_TEST_USER_TOKEN is empty. The chromium-meshery-provider project cannot authenticate against ${REMOTE_PROVIDER_URL}, and every test in it would then fail on a missing storage state. Three things can leave it empty: the org secret does not exist, the org secret is not exposed to this repository, or the calling workflow does not pass it in its 'secrets:' block (.github/workflows/build-and-test-master.yml) - the last is what broke this before."
             exit 1
           fi
           if [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$BASE_REPO" ]; then
@@ -182,7 +182,6 @@ jobs:
       - name: Upload Test Artifacts
         uses: ./.github/actions/upload-test-artifacts
         with:
-          include-pr-metadata: ${{ github.event_name == 'pull_request' }}
           artifact-suffix: -${{ matrix.shard }}
 
       # The gate. Without it this job reported success no matter what Playwright

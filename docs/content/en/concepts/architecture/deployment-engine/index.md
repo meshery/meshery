@@ -85,7 +85,7 @@ The deploy endpoint's `dryRun`, `skipCRD`, `verify`, and `upgrade` query paramet
 
 **Undeploy uses exactly the same routing, in reverse.** Each component is resolved to its registrant the same way and returned to the same fulfiller, with the dependency order inverted so that dependents are removed before what they depend on. Withholding inverts along with it: if a component cannot be removed, whatever it depends on is left in place rather than pulled out from under it. This is the same conservative choice as on deploy, and it has a consequence worth knowing before you rely on it - a removal that fails partway leaves part of the design still running. The summary names what was held back and which failure held it back.
 
-**A dry run does not exercise the adapter path.** Dry runs are performed against the Kubernetes API server of each selected cluster, for every component. This makes a dry run a check of your Kubernetes objects, not a rehearsal of an adapter's behavior.
+**A dry run does not exercise the adapter path.** Dry runs are performed against the Kubernetes API server of each selected cluster for every semantic component; non-semantic components such as text, shapes, and arrows are excluded. This makes a dry run a check of your Kubernetes objects, not a rehearsal of an adapter's behavior.
 
 ## Related reading
 

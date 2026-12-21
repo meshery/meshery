@@ -475,9 +475,16 @@ export const CrossClusterCompatibilityAnalysis: React.FC<
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
             {data.clusterSummaries.map((summary) => {
               const incomplete = summary.incomplete ?? 0;
+              const isEmpty = summary.total === 0;
               const isAllPass = summary.failed === 0 && summary.warnings === 0 && incomplete === 0;
               const hasErrors = summary.failed > 0;
-              const hasIncomplete = !hasErrors && summary.warnings === 0 && incomplete > 0;
+              const summaryColor = hasErrors
+                ? theme.palette.error.main
+                : summary.warnings > 0
+                  ? theme.palette.warning.main
+                  : isEmpty || incomplete > 0
+                    ? theme.palette.text.secondary
+                    : theme.palette.success.main;
               return (
                 <Box
                   key={summary.clusterId}
@@ -496,13 +503,7 @@ export const CrossClusterCompatibilityAnalysis: React.FC<
                         width: 10,
                         height: 10,
                         borderRadius: '50%',
-                        backgroundColor: hasErrors
-                          ? theme.palette.error.main
-                          : summary.warnings > 0
-                            ? theme.palette.warning.main
-                            : hasIncomplete
-                              ? theme.palette.text.secondary
-                              : theme.palette.success.main,
+                        backgroundColor: summaryColor,
                       }}
                     />
                     <Typography variant="body2" sx={{ fontWeight: 600 }}>
@@ -517,20 +518,16 @@ export const CrossClusterCompatibilityAnalysis: React.FC<
                     variant="body2"
                     sx={{
                       fontWeight: 600,
-                      color: hasErrors
-                        ? theme.palette.error.main
-                        : summary.warnings > 0
-                          ? theme.palette.warning.main
-                          : hasIncomplete
-                            ? theme.palette.text.secondary
-                            : theme.palette.success.main,
+                      color: summaryColor,
                     }}
                   >
-                    {isAllPass
-                      ? `${summary.passed} / ${summary.total} Passed`
-                      : `${summary.passed} Passed${summary.warnings > 0 ? `, ${summary.warnings} Warning` : ''}${
-                          summary.failed > 0 ? `, ${summary.failed} Failed` : ''
-                        }${incomplete > 0 ? `, ${incomplete} Incomplete` : ''}`}
+                    {isEmpty
+                      ? 'No resources to validate'
+                      : isAllPass
+                        ? `${summary.passed} / ${summary.total} Passed`
+                        : `${summary.passed} Passed${summary.warnings > 0 ? `, ${summary.warnings} Warning` : ''}${
+                            summary.failed > 0 ? `, ${summary.failed} Failed` : ''
+                          }${incomplete > 0 ? `, ${incomplete} Incomplete` : ''}`}
                   </Typography>
                 </Box>
               );

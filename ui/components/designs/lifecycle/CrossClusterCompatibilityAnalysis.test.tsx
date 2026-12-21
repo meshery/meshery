@@ -179,6 +179,22 @@ describe('CrossClusterCompatibilityAnalysis', () => {
     expect(screen.getByText('postgres — Validation Details')).toBeInTheDocument();
   });
 
+  it('does not present an annotation-only design as passed or incomplete', () => {
+    render(
+      <CrossClusterCompatibilityAnalysis
+        design={{ components: [{ displayName: 'note', metadata: { isAnnotation: true } }] }}
+        dryRunResponse={{}}
+        selectedK8sConnections={sampleConnections.slice(0, 2)}
+      />,
+    );
+
+    expect(screen.getByText('No resources found to validate.')).toBeInTheDocument();
+    expect(screen.queryByTestId('status-badge-incomplete')).not.toBeInTheDocument();
+    expect(screen.getAllByText('No resources to validate')).toHaveLength(2);
+    expect(screen.queryAllByText('0 / 0 Passed')).toHaveLength(0);
+    expect(screen.queryByText('Design is ready for deployment.')).not.toBeInTheDocument();
+  });
+
   it('renders incomplete status badge for omitted cluster results', () => {
     const incompleteResponse = {
       frontend: {

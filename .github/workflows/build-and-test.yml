@@ -1,4 +1,5 @@
 name: Meshery Build And Test 
+# comment-e2e-test.yml listens for this workflow name. Master pushes use build-and-test-master.yml.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -25,23 +26,6 @@ on:
       - ".github/*.yml"
       - ".github/*.yaml"
       - "Makefile"
-  push:
-    branches:
-      - "master"
-    paths-ignore:
-      - "docs/**"
-      - "mesheryctl/**"
-      - "*.md"
-      # Same narrowing as the pull_request trigger above.
-      - ".github/ISSUE_TEMPLATE/**"
-      - ".github/meetings/**"
-      - ".github/assets/**"
-      - ".github/agents/**"
-      - ".github/samples/**"
-      - ".github/aw/**"
-      - ".github/*.md"
-      - ".github/*.yml"
-      - ".github/*.yaml"
 
 permissions:
   contents: read
@@ -96,38 +80,3 @@ jobs:
             out/ui/test-report.md
             out/pr/
           if-no-files-found: ignore
-  merge-allure-results:
-    # Shards upload allure-results-1..N; recombine them into the single
-    # allure-results artifact that publish-allure-report consumes. Push to
-    # master only, matching the publisher's trigger below.
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.tests-e2e.result != 'cancelled' && needs.tests-e2e.result != 'skipped' }}
-    needs: [tests-e2e]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - name: Download shard allure results
-        uses: actions/download-artifact@v6
-        with:
-          pattern: allure-results-*
-          path: allure-results
-          merge-multiple: true
-      - name: Upload merged allure-results
-        uses: actions/upload-artifact@v6
-        with:
-          name: allure-results
-          path: allure-results/
-          if-no-files-found: ignore
-  publish-allure-report:
-    # The E2E workflow uploads its report before enforcing the Playwright
-    # verdict. Run this publisher after a failed suite so the failure remains
-    # visible in Allure; never publish after cancellation or when E2E did not run.
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.build-meshery.result == 'success' && needs.tests-e2e.result != 'cancelled' && needs.tests-e2e.result != 'skipped' && needs.merge-allure-results.result == 'success' }}
-    needs: [build-meshery, tests-e2e, merge-allure-results]
-    uses: ./.github/workflows/publish-allure-report.yml
-    with:
-      project: "meshery"
-      allure-path: "allure-results"
-      allure-results-artifact: ${{ needs.tests-e2e.outputs.allure-results-artifact }}
-    secrets:
-      GH_ACCESS_TOKEN: ${{ secrets.GH_ACCESS_TOKEN }}
