@@ -52,6 +52,7 @@ class VerifyDcoTest(unittest.TestCase):
         self.assertNotEqual(unsigned.returncode, 0, unsigned.stdout)
         self.assertIn("Unsigned PR change", unsigned.stdout)
         self.assertNotIn("Upstream only", unsigned.stdout)
+        self.assertNotIn("Signed PR change", unsigned.stdout)
 
 
 if __name__ == "__main__":
