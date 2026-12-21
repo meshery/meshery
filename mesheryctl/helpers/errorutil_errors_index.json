@@ -4781,6 +4781,45 @@
       "suggestedRemediation": [
         "If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"
       ]
+    },
+    {
+      "code": "mesheryctl-1304",
+      "moniker": "ErrGenerateInvalidModelVersionsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1304",
+      "severity": "alert",
+      "shortDescription": "Invalid model version generated",
+      "longDescription": "registry generate wrote model version directories that are not semantic versions",
+      "probableCause": [
+        "The model's source URL does not point at a released version",
+        "The registrant derived the version from a URL path segment or file name that is not a version"
+      ],
+      "suggestedRemediation": [
+        "Point the model's source URL at a released version; for GitHub sources use git://github.com/\u003cowner\u003e/\u003crepo\u003e/\u003cbranch\u003e/\u003cpath\u003e",
+        "Remove the generated model version directories before regenerating"
+      ]
+    },
+    {
+      "code": "mesheryctl-1305",
+      "moniker": "ErrGenerateModelVersionSnapshotCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1305",
+      "severity": "alert",
+      "shortDescription": "Unable to inspect generated model versions",
+      "probableCause": [
+        "The models output directory is not readable",
+        "Insufficient filesystem permissions"
+      ],
+      "suggestedRemediation": [
+        "Ensure the models output directory exists and is readable",
+        "Run mesheryctl registry generate from a writable checkout of your Meshery fork"
+      ]
     }
   ],
   "schemaVersion": 2
