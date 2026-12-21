@@ -475,6 +475,13 @@ func describeArchiveSaveError(err error) string {
 // existing archive that cannot be written is refused, and an existing archive's permission bits
 // are kept, as when the archive was written in place.
 func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err error) {
+	return saveArchiveFile(archivePath, 0o666, func(path string) error {
+		return saveOCIArtifact(img, path, repositoryName)
+	})
+}
+
+// saveArchiveFile writes a replacement alongside the destination before publishing it.
+func saveArchiveFile(archivePath string, mode os.FileMode, write func(string) error) (err error) {
 	archivePath, err = resolveArchivePath(archivePath)
 	if err != nil {
 		return archiveSaveStep("resolving the archive path", err)
@@ -505,7 +512,7 @@ func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err 
 	// a new archive gets the mode os.Create gives it; the replacement for an existing archive is
 	// created no more readable than 0600, since a file opened while wider stays readable through
 	// that descriptor after a later chmod, and gets the existing mode just before the rename
-	createMode := os.FileMode(0o666)
+	createMode := mode
 	if existing {
 		createMode = 0o600
 	}
@@ -519,7 +526,7 @@ func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err 
 		}
 	}()
 
-	if err = saveOCIArtifact(img, tmpPath, repositoryName); err != nil {
+	if err = write(tmpPath); err != nil {
 		return archiveSaveStep("writing the archive", err)
 	}
 	if existing {
