@@ -21,7 +21,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	neturl "net/url"
 	"runtime"
 	"slices"
 	"strings"
@@ -855,7 +854,7 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 // runAdapterHealthChecks executes health-checks for Adapters
 // If no adapter is specified all the adapters are checked
 func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
-	url := hc.mctlCfg.GetBaseMesheryURL()
+	baseURL := hc.mctlCfg.GetBaseMesheryURL()
 	client := &http.Client{Timeout: 10 * time.Second}
 	var adapters []*models.Adapter
 	// Bound session discovery so a server that accepts the connection but never
@@ -888,7 +887,7 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 	}
 	for _, adapter := range adapters {
 		name := adapter.Location
-		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", url, neturl.QueryEscape(name)), nil)
+		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", baseURL, url.QueryEscape(name)), nil)
 		if err != nil {
 			return err
 		}
