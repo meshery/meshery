@@ -4,7 +4,8 @@ kind: Pod
 metadata:
   name: "{{ include "meshery.fullname" . }}-test-connection"
   labels:
-{{ include "meshery.labels" . | nindent 4 }}
+{{- /* Keep the test client outside the server Service selector. */ -}}
+{{- omit (include "meshery.labels" . | fromYaml) "app.kubernetes.io/name" | toYaml | nindent 4 }}
   annotations:
     "helm.sh/hook": test-success
 spec:
