@@ -64,6 +64,8 @@ The dashboard library remains available for browsing while pin edits are disable
   in Calculate mode. Samples of `3 → 0 → 3` show `0` for Minimum and `3` for Last.
   Minimum, Maximum, and Last (not null) skip `NaN` samples. If the result is
   `NaN`, Meshery displays a dash. Signed infinities display as `+∞` or `−∞`.
+  Meshery treats a legacy target saved with `range: false` and no `instant`
+  flag as a Range query.
   An active transformation or any visible, nonblank query saved in Instant or
   Both mode makes the panel's saved calculation unsupported, even if that
   query's datasource cannot be resolved. Other calculations, multiple
