@@ -1,0 +1,490 @@
+// Copyright Meshery Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package utils
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/eks"
+	"github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+)
+
+const (
+	testEKSRegion     = "us-west-2"
+	testEKSCluster    = "meshery-test"
+	testEKSClusterARN = "arn:aws:eks:us-west-2:123456789012:cluster/meshery-test"
+	testEKSEndpoint   = "https://ABCD123456.gr7.us-west-2.eks.amazonaws.com"
+)
+
+type mockEKSDescribeClient struct {
+	output *eks.DescribeClusterOutput
+	err    error
+	input  *eks.DescribeClusterInput
+}
+
+func (m *mockEKSDescribeClient) DescribeCluster(_ context.Context, input *eks.DescribeClusterInput, _ ...func(*eks.Options)) (*eks.DescribeClusterOutput, error) {
+	m.input = input
+	return m.output, m.err
+}
+
+func TestProvisionEKSCluster(t *testing.T) {
+	caData := createTestCAData(t)
+	tests := []struct {
+		name        string
+		output      *eks.DescribeClusterOutput
+		apiErr      error
+		profile     string
+		wantErr     string
+		checkConfig func(*testing.T, string, *mockEKSDescribeClient)
+	}{
+		{
+			name:    "writes a valid kubeconfig using the selected profile",
+			output:  &eks.DescribeClusterOutput{Cluster: validEKSCluster(caData)},
+			profile: "meshery-profile",
+			checkConfig: func(t *testing.T, path string, client *mockEKSDescribeClient) {
+				t.Helper()
+				got, err := clientcmd.LoadFromFile(path)
+				if err != nil {
+					t.Fatalf("load generated kubeconfig: %v", err)
+				}
+				if client.input == nil || aws.ToString(client.input.Name) != testEKSCluster {
+					t.Fatalf("DescribeCluster called with unexpected cluster name")
+				}
+				cluster, ok := got.Clusters[testEKSClusterARN]
+				if !ok {
+					t.Fatalf("cluster entry %q was not generated", testEKSClusterARN)
+				}
+				wantCAData, err := base64.StdEncoding.DecodeString(caData)
+				if err != nil {
+					t.Fatalf("decode test CA data: %v", err)
+				}
+				if cluster.Server != testEKSEndpoint || !bytes.Equal(cluster.CertificateAuthorityData, wantCAData) {
+					t.Fatalf("generated cluster endpoint or CA did not match the DescribeCluster response")
+				}
+				authInfo, ok := got.AuthInfos[testEKSClusterARN]
+				if !ok || authInfo.Exec == nil {
+					t.Fatalf("exec auth entry %q was not generated", testEKSClusterARN)
+				}
+				execConfig := authInfo.Exec
+				if execConfig.APIVersion != "client.authentication.k8s.io/v1" ||
+					execConfig.Command != "aws" ||
+					execConfig.InteractiveMode != clientcmdapi.NeverExecInteractiveMode {
+					t.Fatalf("generated exec configuration does not satisfy the expected AWS ExecCredential contract")
+				}
+				wantArgs := []string{"--region", testEKSRegion, "eks", "get-token", "--cluster-name", testEKSCluster, "--output", "json", "--profile", "meshery-profile"}
+				if !equalStrings(execConfig.Args, wantArgs) {
+					t.Fatalf("generated exec arguments did not preserve the region, cluster, and profile")
+				}
+				if len(execConfig.Env) != 0 || authInfo.Token != "" {
+					t.Fatalf("generated kubeconfig unexpectedly contains credentials")
+				}
+				contextEntry, ok := got.Contexts[testEKSClusterARN]
+				if !ok || contextEntry.Cluster != testEKSClusterARN || contextEntry.AuthInfo != testEKSClusterARN {
+					t.Fatalf("generated context does not reference the ARN-named cluster and user")
+				}
+				if got.CurrentContext != testEKSClusterARN {
+					t.Fatalf("current context is %q, want %q", got.CurrentContext, testEKSClusterARN)
+				}
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatalf("stat generated kubeconfig: %v", err)
+				}
+				if gotMode := info.Mode().Perm(); gotMode != 0o600 {
+					t.Fatalf("kubeconfig permissions are %04o, want 0600", gotMode)
+				}
+			},
+		},
+		{
+			name:   "uses the cluster ID for an Outposts cluster",
+			output: &eks.DescribeClusterOutput{Cluster: validOutpostsEKSCluster(caData)},
+			checkConfig: func(t *testing.T, path string, _ *mockEKSDescribeClient) {
+				t.Helper()
+				got, err := clientcmd.LoadFromFile(path)
+				if err != nil {
+					t.Fatalf("load generated kubeconfig: %v", err)
+				}
+				args := got.AuthInfos[testEKSClusterARN].Exec.Args
+				want := []string{"--region", testEKSRegion, "eks", "get-token", "--cluster-id", "local-cluster-id", "--output", "json"}
+				if !equalStrings(args, want) {
+					t.Fatalf("Outposts exec arguments do not use the cluster ID")
+				}
+			},
+		},
+		{
+			name: "updating cluster is supported",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validEKSCluster(caData)
+				cluster.Status = types.ClusterStatusUpdating
+				return cluster
+			}()},
+			checkConfig: func(t *testing.T, path string, _ *mockEKSDescribeClient) {
+				t.Helper()
+				got, err := clientcmd.LoadFromFile(path)
+				if err != nil {
+					t.Fatalf("load generated kubeconfig: %v", err)
+				}
+				assertEKSConfigEntries(t, got, testEKSEndpoint)
+			},
+		},
+		{
+			name:    "cluster not found",
+			output:  &eks.DescribeClusterOutput{},
+			wantErr: "not found",
+		},
+		{
+			name:    "nil DescribeCluster response",
+			output:  nil,
+			wantErr: "not found",
+		},
+		{
+			name:    "access denied",
+			apiErr:  errors.New("AccessDeniedException"),
+			wantErr: "AccessDeniedException",
+		},
+		{
+			name:    "credential retrieval error",
+			apiErr:  errors.New("failed to retrieve AWS credentials"),
+			wantErr: "failed to retrieve AWS credentials",
+		},
+		{
+			name: "inactive cluster",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validEKSCluster(caData)
+				cluster.Status = types.ClusterStatusCreating
+				return cluster
+			}()},
+			wantErr: "is not ACTIVE or UPDATING",
+		},
+		{
+			name: "missing endpoint",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validEKSCluster(caData)
+				cluster.Endpoint = nil
+				return cluster
+			}()},
+			wantErr: "has no endpoint",
+		},
+		{
+			name: "invalid endpoint",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validEKSCluster(caData)
+				cluster.Endpoint = aws.String("http://not-an-eks-endpoint")
+				return cluster
+			}()},
+			wantErr: "has invalid endpoint",
+		},
+		{
+			name: "missing certificate authority data",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validEKSCluster(caData)
+				cluster.CertificateAuthority = nil
+				return cluster
+			}()},
+			wantErr: "has no certificate authority data",
+		},
+		{
+			name: "invalid base64 certificate authority data",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validEKSCluster(caData)
+				cluster.CertificateAuthority.Data = aws.String("not-base64")
+				return cluster
+			}()},
+			wantErr: "decode certificate authority data",
+		},
+		{
+			name: "invalid PEM certificate authority data",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validEKSCluster(caData)
+				cluster.CertificateAuthority.Data = aws.String(base64.StdEncoding.EncodeToString([]byte("not a certificate")))
+				return cluster
+			}()},
+			wantErr: "invalid certificate authority data",
+		},
+		{
+			name: "missing cluster ARN",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validEKSCluster(caData)
+				cluster.Arn = nil
+				return cluster
+			}()},
+			wantErr: "has invalid cluster ARN",
+		},
+		{
+			name: "invalid cluster ARN",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validEKSCluster(caData)
+				cluster.Arn = aws.String("not-an-arn")
+				return cluster
+			}()},
+			wantErr: "has invalid cluster ARN",
+		},
+		{
+			name: "invalid local cluster ID",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validOutpostsEKSCluster(caData)
+				cluster.Id = nil
+				return cluster
+			}()},
+			wantErr: "has no cluster ID",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config", "kubeconfig")
+			client := &mockEKSDescribeClient{output: tt.output, err: tt.apiErr}
+
+			err := provisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, path, tt.profile, client)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+				}
+				if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+					t.Fatalf("kubeconfig was written despite provisioning failure")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("provisionEKSCluster() error = %v", err)
+			}
+			if tt.checkConfig != nil {
+				tt.checkConfig(t, path, client)
+			}
+		})
+	}
+}
+
+func TestMergeEKSKubeConfig(t *testing.T) {
+	eksConfig := kubeConfigForTest(testEKSClusterARN, testEKSClusterARN, testEKSClusterARN, testEKSEndpoint)
+
+	t.Run("creates a kubeconfig and restricts permissions", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "nested", "config")
+		if err := mergeEKSKubeConfig(path, eksConfig); err != nil {
+			t.Fatalf("mergeEKSKubeConfig() error = %v", err)
+		}
+		got, err := clientcmd.LoadFromFile(path)
+		if err != nil {
+			t.Fatalf("load merged kubeconfig: %v", err)
+		}
+		assertEKSConfigEntries(t, got, testEKSEndpoint)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat kubeconfig: %v", err)
+		}
+		if gotMode := info.Mode().Perm(); gotMode != 0o600 {
+			t.Fatalf("kubeconfig permissions are %04o, want 0600", gotMode)
+		}
+	})
+
+	t.Run("preserves unrelated entries and selects the EKS context", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config")
+		existing := clientcmdapi.NewConfig()
+		existing.Clusters["unrelated-cluster"] = &clientcmdapi.Cluster{Server: "https://unrelated.example"}
+		existing.AuthInfos["unrelated-user"] = &clientcmdapi.AuthInfo{Token: "unrelated-test-token"}
+		existing.Contexts["unrelated-context"] = &clientcmdapi.Context{
+			Cluster:  "unrelated-cluster",
+			AuthInfo: "unrelated-user",
+		}
+		existing.Clusters[testEKSCluster] = &clientcmdapi.Cluster{Server: "https://same-short-name.example"}
+		existing.AuthInfos[testEKSCluster] = &clientcmdapi.AuthInfo{Token: "short-name-test-token"}
+		existing.Contexts[testEKSCluster] = &clientcmdapi.Context{
+			Cluster:  testEKSCluster,
+			AuthInfo: testEKSCluster,
+		}
+		existing.CurrentContext = "unrelated-context"
+		if err := clientcmd.WriteToFile(*existing, path); err != nil {
+			t.Fatalf("write existing kubeconfig: %v", err)
+		}
+
+		if err := mergeEKSKubeConfig(path, eksConfig); err != nil {
+			t.Fatalf("mergeEKSKubeConfig() error = %v", err)
+		}
+		got, err := clientcmd.LoadFromFile(path)
+		if err != nil {
+			t.Fatalf("load merged kubeconfig: %v", err)
+		}
+		assertEKSConfigEntries(t, got, testEKSEndpoint)
+		if got.Clusters["unrelated-cluster"] == nil ||
+			got.Clusters["unrelated-cluster"].Server != "https://unrelated.example" {
+			t.Fatalf("unrelated cluster was not preserved")
+		}
+		if got.AuthInfos["unrelated-user"] == nil ||
+			got.AuthInfos["unrelated-user"].Token != "unrelated-test-token" {
+			t.Fatalf("unrelated user was not preserved")
+		}
+		if got.Contexts["unrelated-context"] == nil ||
+			got.Contexts["unrelated-context"].Cluster != "unrelated-cluster" {
+			t.Fatalf("unrelated context was not preserved")
+		}
+		if got.Clusters[testEKSCluster] == nil ||
+			got.Clusters[testEKSCluster].Server != "https://same-short-name.example" {
+			t.Fatalf("short-name cluster was unexpectedly replaced")
+		}
+		if got.AuthInfos[testEKSCluster] == nil ||
+			got.AuthInfos[testEKSCluster].Token != "short-name-test-token" {
+			t.Fatalf("short-name user was unexpectedly replaced")
+		}
+		if got.Contexts[testEKSCluster] == nil ||
+			got.Contexts[testEKSCluster].Cluster != testEKSCluster {
+			t.Fatalf("short-name context was unexpectedly replaced")
+		}
+		if got.CurrentContext != testEKSClusterARN {
+			t.Fatalf("current context is %q, want %q", got.CurrentContext, testEKSClusterARN)
+		}
+	})
+
+	t.Run("updates matching EKS entries without duplicates", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config")
+		existing := kubeConfigForTest(testEKSClusterARN, testEKSClusterARN, testEKSClusterARN, "https://old.example")
+		if err := clientcmd.WriteToFile(*existing, path); err != nil {
+			t.Fatalf("write existing kubeconfig: %v", err)
+		}
+
+		if err := mergeEKSKubeConfig(path, eksConfig); err != nil {
+			t.Fatalf("mergeEKSKubeConfig() error = %v", err)
+		}
+		got, err := clientcmd.LoadFromFile(path)
+		if err != nil {
+			t.Fatalf("load merged kubeconfig: %v", err)
+		}
+		if len(got.Clusters) != 1 || len(got.AuthInfos) != 1 || len(got.Contexts) != 1 {
+			t.Fatalf("matching EKS entries were duplicated")
+		}
+		assertEKSConfigEntries(t, got, testEKSEndpoint)
+	})
+
+	t.Run("rejects malformed existing kubeconfig without changing it", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config")
+		before := []byte("clusters: [")
+		if err := os.WriteFile(path, before, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := mergeEKSKubeConfig(path, eksConfig); err == nil {
+			t.Fatal("mergeEKSKubeConfig() accepted malformed kubeconfig")
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read original kubeconfig: %v", err)
+		}
+		if string(after) != string(before) {
+			t.Fatal("malformed kubeconfig was modified")
+		}
+	})
+}
+
+func validEKSCluster(caData string) *types.Cluster {
+	return &types.Cluster{
+		Arn:                  aws.String(testEKSClusterARN),
+		CertificateAuthority: &types.Certificate{Data: aws.String(caData)},
+		Endpoint:             aws.String(testEKSEndpoint),
+		Name:                 aws.String(testEKSCluster),
+		Status:               types.ClusterStatusActive,
+	}
+}
+
+func validOutpostsEKSCluster(caData string) *types.Cluster {
+	cluster := validEKSCluster(caData)
+	cluster.Id = aws.String("local-cluster-id")
+	cluster.OutpostConfig = &types.OutpostConfigResponse{}
+	return cluster
+}
+
+func createTestCAData(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate test CA key: %v", err)
+	}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "Meshery test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("create test CA certificate: %v", err)
+	}
+	pemData := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	return base64.StdEncoding.EncodeToString(pemData)
+}
+
+func kubeConfigForTest(clusterName, userName, contextName, endpoint string) *clientcmdapi.Config {
+	config := clientcmdapi.NewConfig()
+	config.Clusters[clusterName] = &clientcmdapi.Cluster{Server: endpoint}
+	config.AuthInfos[userName] = &clientcmdapi.AuthInfo{
+		Exec: &clientcmdapi.ExecConfig{
+			APIVersion:      "client.authentication.k8s.io/v1",
+			Command:         "aws",
+			Args:            []string{"eks", "get-token"},
+			InteractiveMode: clientcmdapi.NeverExecInteractiveMode,
+		},
+	}
+	config.Contexts[contextName] = &clientcmdapi.Context{Cluster: clusterName, AuthInfo: userName}
+	config.CurrentContext = contextName
+	return config
+}
+
+func assertEKSConfigEntries(t *testing.T, config *clientcmdapi.Config, endpoint string) {
+	t.Helper()
+	cluster := config.Clusters[testEKSClusterARN]
+	if cluster == nil || cluster.Server != endpoint {
+		t.Fatalf("EKS cluster entry was not present with expected endpoint")
+	}
+	if config.AuthInfos[testEKSClusterARN] == nil {
+		t.Fatalf("EKS user entry %q was not present", testEKSClusterARN)
+	}
+	if config.Contexts[testEKSClusterARN] == nil ||
+		config.Contexts[testEKSClusterARN].Cluster != testEKSClusterARN ||
+		config.Contexts[testEKSClusterARN].AuthInfo != testEKSClusterARN {
+		t.Fatalf("EKS context %q was not present with expected references", testEKSClusterARN)
+	}
+	if config.CurrentContext != testEKSClusterARN {
+		t.Fatalf("current context is %q, want %q", config.CurrentContext, testEKSClusterARN)
+	}
+}
+
+func equalStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
+}

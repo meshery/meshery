@@ -1,0 +1,267 @@
+package utils
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/base64"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/eks"
+	"github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"github.com/pkg/errors"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+)
+
+type eksDescribeClusterAPI interface {
+	DescribeCluster(
+		context.Context,
+		*eks.DescribeClusterInput,
+		...func(*eks.Options),
+	) (*eks.DescribeClusterOutput, error)
+}
+
+// ProvisionEKSCluster loads AWS configuration using the SDK's default
+// credential chain, describes the requested EKS cluster, and merges its
+// connection details into the specified kubeconfig.
+func ProvisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string) error {
+	profile := os.Getenv("AWS_PROFILE")
+	if profile == "" {
+		profile = os.Getenv("AWS_DEFAULT_PROFILE")
+	}
+
+	loadOptions := []func(*config.LoadOptions) error{
+		config.WithRegion(region),
+	}
+	if profile != "" {
+		loadOptions = append(
+			loadOptions,
+			config.WithSharedConfigProfile(profile),
+		)
+	}
+
+	cfg, err := config.LoadDefaultConfig(ctx, loadOptions...)
+	if err != nil {
+		return errors.Wrap(err, "failed to load AWS SDK configuration")
+	}
+
+	return provisionEKSCluster(
+		ctx,
+		region,
+		clusterName,
+		kubeconfigPath,
+		profile,
+		eks.NewFromConfig(cfg),
+	)
+}
+
+// provisionEKSCluster describes and validates the cluster, builds its
+// kubeconfig entries, and merges them into the existing kubeconfig.
+func provisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string, profile string, eksClient eksDescribeClusterAPI) error {
+	describeOutput, err := eksClient.DescribeCluster(
+		ctx,
+		&eks.DescribeClusterInput{
+			Name: aws.String(clusterName),
+		},
+	)
+	if err != nil {
+		return errors.Wrap(
+			err,
+			fmt.Sprintf("failed to describe EKS cluster %q", clusterName),
+		)
+	}
+
+	if describeOutput == nil || describeOutput.Cluster == nil {
+		return fmt.Errorf("EKS cluster %q not found", clusterName)
+	}
+
+	cluster := describeOutput.Cluster
+	if cluster.Status != types.ClusterStatusActive &&
+		cluster.Status != types.ClusterStatusUpdating {
+		return fmt.Errorf(
+			"EKS cluster %q is not ACTIVE or UPDATING (current status: %s)",
+			clusterName,
+			cluster.Status,
+		)
+	}
+
+	endpoint := aws.ToString(cluster.Endpoint)
+	if endpoint == "" {
+		return fmt.Errorf("EKS cluster %q has no endpoint", clusterName)
+	}
+
+	endpointURL, err := url.ParseRequestURI(endpoint)
+	if err != nil ||
+		endpointURL.Scheme != "https" ||
+		endpointURL.Hostname() == "" ||
+		endpointURL.User != nil ||
+		endpointURL.RawQuery != "" ||
+		endpointURL.Fragment != "" {
+		return fmt.Errorf(
+			"EKS cluster %q has invalid endpoint %q",
+			clusterName,
+			endpoint,
+		)
+	}
+
+	if cluster.CertificateAuthority == nil ||
+		cluster.CertificateAuthority.Data == nil {
+		return fmt.Errorf(
+			"EKS cluster %q has no certificate authority data",
+			clusterName,
+		)
+	}
+
+	caData, err := base64.StdEncoding.DecodeString(
+		aws.ToString(cluster.CertificateAuthority.Data),
+	)
+	if err != nil {
+		return errors.Wrap(err, "failed to decode certificate authority data")
+	}
+
+	if len(caData) == 0 ||
+		!x509.NewCertPool().AppendCertsFromPEM(caData) {
+		return fmt.Errorf(
+			"EKS cluster %q has invalid certificate authority data",
+			clusterName,
+		)
+	}
+
+	clusterARN := aws.ToString(cluster.Arn)
+	parsedARN, err := arn.Parse(clusterARN)
+	if err != nil ||
+		parsedARN.Service != "eks" ||
+		parsedARN.Region != region ||
+		parsedARN.AccountID == "" ||
+		!strings.HasPrefix(parsedARN.Resource, "cluster/") ||
+		strings.TrimPrefix(parsedARN.Resource, "cluster/") == "" {
+		return fmt.Errorf(
+			"EKS cluster %q has invalid cluster ARN %q",
+			clusterName,
+			clusterARN,
+		)
+	}
+
+	// Use the cluster ARN consistently for cluster, user, and context names.
+	eksConfig := clientcmdapi.NewConfig()
+
+	eksCluster := clientcmdapi.NewCluster()
+	eksCluster.Server = endpoint
+	eksCluster.CertificateAuthorityData = caData
+	eksConfig.Clusters[clusterARN] = eksCluster
+
+	clusterFlag := "--cluster-name"
+	clusterIdentifier := clusterName
+
+	// EKS local clusters on Outposts require --cluster-id.
+	if cluster.OutpostConfig != nil {
+		clusterIdentifier = aws.ToString(cluster.Id)
+		if clusterIdentifier == "" {
+			return fmt.Errorf(
+				"local EKS cluster %q has no cluster ID",
+				clusterName,
+			)
+		}
+		clusterFlag = "--cluster-id"
+	}
+
+	execArgs := []string{
+		"--region", region,
+		"eks", "get-token",
+		clusterFlag, clusterIdentifier,
+		"--output", "json",
+	}
+	if profile != "" {
+		execArgs = append(execArgs, "--profile", profile)
+	}
+
+	authInfo := clientcmdapi.NewAuthInfo()
+	authInfo.Exec = &clientcmdapi.ExecConfig{
+		APIVersion:      "client.authentication.k8s.io/v1",
+		Command:         "aws",
+		Args:            execArgs,
+		InteractiveMode: clientcmdapi.NeverExecInteractiveMode,
+	}
+	eksConfig.AuthInfos[clusterARN] = authInfo
+
+	eksContext := clientcmdapi.NewContext()
+	eksContext.Cluster = clusterARN
+	eksContext.AuthInfo = clusterARN
+	eksConfig.Contexts[clusterARN] = eksContext
+	eksConfig.CurrentContext = clusterARN
+
+	return mergeEKSKubeConfig(kubeconfigPath, eksConfig)
+}
+
+// mergeEKSKubeConfig preserves unrelated kubeconfig entries, replaces
+// matching EKS entries, and makes the new EKS context current. It writes
+// through a temporary file and atomically renames it into place.
+func mergeEKSKubeConfig(path string, eksConfig *clientcmdapi.Config) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return errors.Wrap(err, "failed to create kubeconfig directory")
+	}
+
+	existing := clientcmdapi.NewConfig()
+
+	if _, err := os.Stat(path); err == nil {
+		loaded, err := clientcmd.LoadFromFile(path)
+		if err != nil {
+			return errors.Wrap(err, "failed to load existing kubeconfig")
+		}
+		existing = loaded
+	} else if !os.IsNotExist(err) {
+		return errors.Wrap(err, "failed to stat kubeconfig path")
+	}
+
+	for name, cluster := range eksConfig.Clusters {
+		existing.Clusters[name] = cluster
+	}
+	for name, authInfo := range eksConfig.AuthInfos {
+		existing.AuthInfos[name] = authInfo
+	}
+	for name, context := range eksConfig.Contexts {
+		existing.Contexts[name] = context
+	}
+
+	if eksConfig.CurrentContext != "" {
+		existing.CurrentContext = eksConfig.CurrentContext
+	}
+
+	tmpFile, err := os.CreateTemp(
+		filepath.Dir(path),
+		".kubeconfig-*.tmp",
+	)
+	if err != nil {
+		return errors.Wrap(err, "failed to create temporary kubeconfig")
+	}
+
+	tmpPath := tmpFile.Name()
+	defer func() {
+		_ = os.Remove(tmpPath)
+	}()
+
+	if err := tmpFile.Close(); err != nil {
+		return errors.Wrap(err, "failed to close temporary kubeconfig")
+	}
+
+	if err := clientcmd.WriteToFile(*existing, tmpPath); err != nil {
+		return errors.Wrap(err, "failed to write kubeconfig")
+	}
+
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
+		return errors.Wrap(err, "failed to set kubeconfig file permissions")
+	}
+
+	if err := os.Rename(tmpPath, path); err != nil {
+		return errors.Wrap(err, "failed to install kubeconfig")
+	}
+
+	return nil
+}

@@ -22,7 +22,6 @@ import (
 )
 
 var (
-	ErrAwsCliNotFoundCode         = "mesheryctl-1174"
 	ErrAwsEksGetCredentialsCode   = "mesheryctl-1186"
 	ErrAzureAksGetCredentialsCode = "mesheryctl-1189"
 	ErrAzureCliNotFoundCode       = "mesheryctl-1190"
@@ -57,10 +56,6 @@ func errAzureCliNotFound(err error) error {
 
 func errAzureAksGetCredentials(err error) error {
 	return errors.New(ErrAzureAksGetCredentialsCode, errors.Alert, []string{"Unable to get AKS cluster credentials"}, []string{"There was an error while fetching the AKS cluster credentials"}, []string{err.Error()}, []string{"Ensure that the AKS cluster name and resource group are correct, and that you have the necessary permissions to access the cluster"})
-}
-
-func errAwsCliNotFound(err error) error {
-	return errors.New(ErrAwsCliNotFoundCode, errors.Alert, []string{"AWS CLI not found"}, []string{"The AWS CLI is required to create an EKS connection but was not found on your system"}, []string{err.Error()}, []string{"Please install the AWS CLI from https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html and ensure it is accessible in your system's PATH"})
 }
 
 func errAwsEksGetCredentials(err error) error {
