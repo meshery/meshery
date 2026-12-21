@@ -95,6 +95,36 @@ class GraphQLDocsSyncTests(unittest.TestCase):
                 )
                 self.assertEqual(check_sync(self.schema_text, doc), [])
 
+    def test_escaped_backtick_can_precede_a_code_span(self) -> None:
+        for count in (1, 3):
+            with self.subTest(count=count):
+                span = "\\" * count + "``<!--`"
+                example = f"Example: {span}\n\n### `Query.fetchResults`\n\n"
+                self.assertEqual(_strip_html_comments(example + "<!-- note -->"), example)
+
+    def test_unmatched_backtick_run_cannot_open_a_shorter_span(self) -> None:
+        for count in (0, 2):
+            with self.subTest(count=count):
+                prefix = "Example: " + "\\" * count + "``"
+                text = prefix + "<!-- hidden -->`"
+                self.assertEqual(_strip_html_comments(text), prefix + "`")
+
+    def test_quoted_fences_keep_literal_comment_markers(self) -> None:
+        for fence in ("```", "~~~"):
+            for quote in ("> ", ">> ", "> > "):
+                with self.subTest(fence=fence, quote=quote):
+                    example = f"{quote}{fence}html\n{quote}<!--\n{quote}{fence}\n"
+                    text = example + "<!-- hidden -->"
+                    self.assertEqual(_strip_html_comments(text), example)
+
+    def test_quoted_fence_allows_different_marker_indentation(self) -> None:
+        example = "  > ```html\n> <!--\n > ```\n> "
+        self.assertEqual(_strip_html_comments(example + "<!-- hidden -->"), example)
+
+    def test_unclosed_quoted_fence_ends_with_the_quote(self) -> None:
+        example = "> ```html\n> <!--\n"
+        self.assertEqual(_strip_html_comments(example + "<!-- hidden -->"), example)
+
     def test_comment_markers_in_fenced_code_do_not_hide_queries(self) -> None:
         heading = "### `Query.fetchResults`"
         self.assertIn(heading, self.doc_text)

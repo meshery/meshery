@@ -191,18 +191,21 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
 
 _CODE_OR_COMMENT = re.compile(
     r"""
-    # Fences can close with a longer run of the same character, or at EOF.
-    ^[ ]{0,3}(?P<backticks>`{3,})[^`\n]*\n
-    .*?(?:^[ ]{0,3}(?P=backticks)`*[ \t]*$|\Z)
-    |
-    ^[ ]{0,3}(?P<tildes>~{3,})(?!~)[^\n]*\n
-    .*?(?:^[ ]{0,3}(?P=tildes)~*[ \t]*$|\Z)
+    # A quoted fence also ends when its enclosing blockquote ends.
+    ^(?:[ ]{0,3}(?P<quote>>(?:[ ]{0,3}>)*)[ \t]?)?[ ]{0,3}
+    (?:(?P<backticks>`{3,})[^`\n]*|(?P<tildes>~{3,})(?!~)[^\n]*)\n
+    .*?(?:
+        ^(?(quote)[ ]{0,3}(?P=quote)[ \t]?)[ ]{0,3}
+        (?(backticks)(?P=backticks)`*|(?P=tildes)~*)[ \t]*$
+        | ^(?![ ]{0,3}(?(quote)(?P=quote)))
+        | \Z
+    )
     |
     # Consume escape pairs first. Only an odd backslash run escapes '<'.
     \\[\\<`]
     |
     # Inline spans can cross soft breaks, but not a new Markdown block.
-    (?<!`)(?P<ticks>`+)(?!`)
+    (?P<ticks>`+)(?!`)
     (?:
         [^\n]
         | \n (?!
@@ -211,6 +214,9 @@ _CODE_OR_COMMENT = re.compile(
         )
     )*?
     (?<!`)(?P=ticks)(?!`)
+    |
+    # Consume an unmatched run whole so no suffix can open a shorter span.
+    `+
     |
     (?P<comment><!--.*?(?:-->|\Z))
     """,
