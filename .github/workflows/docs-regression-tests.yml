@@ -8,6 +8,10 @@ on:
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
+      - "docs/tests/test_section_pages.py"
+      - "docs/layouts/partials/section-children.html"
+      - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/shortcodes/section-pages.html"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/static/js/main.js"
       - "docs/layouts/partials/pagination.html"
@@ -26,6 +30,10 @@ on:
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
+      - "docs/tests/test_section_pages.py"
+      - "docs/layouts/partials/section-children.html"
+      - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/shortcodes/section-pages.html"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/static/js/main.js"
       - "docs/layouts/partials/pagination.html"
@@ -88,3 +96,6 @@ jobs:
 
       - name: Run pagination tests
         run: python3 docs/tests/test_pagination.py
+
+      - name: Test docs section listings
+        run: python3 docs/tests/test_section_pages.py
