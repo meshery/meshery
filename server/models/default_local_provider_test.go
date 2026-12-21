@@ -503,6 +503,108 @@ func TestDefaultLocalProviderSaveK8sContextNilMesheryInstanceID(t *testing.T) {
 	}
 }
 
+func TestDefaultLocalProviderSaveK8sContextFailsWhenContextPersistFails(t *testing.T) {
+	// Main DB for connections table stays healthy; the k8s_contexts persister
+	// is pointed at a pre-closed DB so SaveMesheryK8sContext fails. The fix
+	// must surface that error rather than returning the saved connection as if
+	// the context row had been written.
+	mainDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open main in-memory database: %v", err)
+	}
+	mainSQL, err := mainDB.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect main sqlite handle: %v", err)
+	}
+	mainSQL.SetMaxOpenConns(1)
+	if err := mainDB.AutoMigrate(&connections.Connection{}, &Credential{}, &K8sContext{}); err != nil {
+		t.Fatalf("failed to migrate tables on main DB: %v", err)
+	}
+
+	brokenDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open broken in-memory database: %v", err)
+	}
+	if err := brokenDB.AutoMigrate(&K8sContext{}); err != nil {
+		t.Fatalf("failed to migrate K8sContext on broken DB: %v", err)
+	}
+	brokenSQL, err := brokenDB.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect broken sqlite handle: %v", err)
+	}
+	if err := brokenSQL.Close(); err != nil {
+		t.Fatalf("failed to close broken sqlite handle: %v", err)
+	}
+
+	mainHandler := &database.Handler{DB: mainDB}
+	brokenHandler := &database.Handler{DB: brokenDB}
+	provider := &DefaultLocalProvider{
+		GenericPersister:           mainHandler,
+		ConnectionPersister:        &ConnectionPersister{DB: mainHandler},
+		MesheryK8sContextPersister: &MesheryK8sContextPersister{DB: brokenHandler},
+	}
+
+	k8sCtx := K8sContext{
+		ID:      "ctx-persist-fail",
+		Name:    "persist-fail",
+		Server:  "https://127.0.0.1:6443",
+		Cluster: map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		Auth:    map[string]interface{}{"token": "tok"},
+	}
+
+	conn, err := provider.SaveK8sContext("", k8sCtx, nil)
+	if err == nil {
+		t.Fatalf("expected SaveK8sContext to fail when k8s_contexts persist fails, got nil error (conn=%+v)", conn)
+	}
+	if conn.ID != uuid.Nil {
+		t.Fatalf("expected zero-value connection on persist failure, got id=%s", conn.ID)
+	}
+}
+
+func TestDefaultLocalProviderSaveK8sContextIdempotentOnAlreadyPersisted(t *testing.T) {
+	// A second SaveK8sContext for the same context ID returns ErrContextAlreadyPersisted
+	// from the persister, which must stay idempotent-safe: SaveK8sContext should
+	// still return the connection without surfacing an error.
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect sqlite handle: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&connections.Connection{}, &Credential{}, &K8sContext{}); err != nil {
+		t.Fatalf("failed to migrate k8s context tables: %v", err)
+	}
+
+	dbHandler := &database.Handler{DB: db}
+	provider := &DefaultLocalProvider{
+		GenericPersister:           dbHandler,
+		ConnectionPersister:        &ConnectionPersister{DB: dbHandler},
+		MesheryK8sContextPersister: &MesheryK8sContextPersister{DB: dbHandler},
+	}
+
+	k8sCtx := K8sContext{
+		ID:      "ctx-idempotent",
+		Name:    "idempotent",
+		Server:  "https://127.0.0.1:6443",
+		Cluster: map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		Auth:    map[string]interface{}{"token": "tok"},
+	}
+
+	if _, err := provider.SaveK8sContext("", k8sCtx, nil); err != nil {
+		t.Fatalf("first SaveK8sContext failed: %v", err)
+	}
+	conn, err := provider.SaveK8sContext("", k8sCtx, nil)
+	if err != nil {
+		t.Fatalf("second SaveK8sContext must be idempotent on ErrContextAlreadyPersisted, got %v", err)
+	}
+	if conn.ID == uuid.Nil {
+		t.Fatal("expected non-nil connection on idempotent save")
+	}
+}
+
 func TestSeedContentSeedsDefaultOrganizationOnCatalogFailures(t *testing.T) {
 	tests := []struct {
 		name           string

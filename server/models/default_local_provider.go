@@ -777,7 +777,16 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 	k8sContext.ConnectionID = connID.String()
 
 	if l.MesheryK8sContextPersister != nil {
-		_, _ = l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext)
+		// Surface a failure to persist the k8s_contexts row. Without it, every
+		// downstream Kubernetes lookup (DiscoverAction, KubernetesPingHandler,
+		// K8sCompRegHelper, MeshSync handler) resolves the context by connection
+		// ID through GetMesheryK8sContext and gets record-not-found, leaving a
+		// connected-looking cluster in the UI that silently does nothing.
+		// ErrContextAlreadyPersisted is idempotent-safe (the row already exists
+		// for this ID), same handling as machines/kubernetes/discover.go.
+		if _, err := l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext); err != nil && !stderrors.Is(err, ErrContextAlreadyPersisted) {
+			return connections.Connection{}, fmt.Errorf("error persisting k8s context metadata for connection %s: %w", connID, err)
+		}
 	}
 	return *connectionCreated, nil
 }
