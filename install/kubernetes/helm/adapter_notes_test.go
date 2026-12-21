@@ -28,45 +28,52 @@ import (
 )
 
 func TestAdapterClusterIPPortForwardNotes(t *testing.T) {
-	for _, adapter := range []string{"meshery-cilium", "meshery-traefik-mesh"} {
-		for _, tc := range []struct {
-			name   string
-			values map[string]any
-		}{
-			{"default", nil},
-			{"overrides", map[string]any{"fullnameOverride": "custom-adapter", "service": map[string]any{"port": 19081}}},
-		} {
-			t.Run(adapter+"/"+tc.name, func(t *testing.T) {
-				chart, err := loader.LoadDir(filepath.Join("meshery", "charts", adapter))
-				if err != nil {
-					t.Fatal(err)
+	const namespace = "adapters"
+	overrides := map[string]any{"fullnameOverride": "custom-adapter", "service": map[string]any{"port": 19081}}
+	for _, tc := range []struct {
+		adapter, scenario string
+		values            map[string]any
+		wantName          string
+		wantPort          int32
+	}{
+		{"meshery-cilium", "default", nil, "demo-meshery-cilium", 10012},
+		{"meshery-cilium", "overrides", overrides, "custom-adapter", 19081},
+		{"meshery-traefik-mesh", "default", nil, "demo-meshery-traefik-mesh", 10006},
+		{"meshery-traefik-mesh", "overrides", overrides, "custom-adapter", 19081},
+	} {
+		t.Run(tc.adapter+"/"+tc.scenario, func(t *testing.T) {
+			chart, err := loader.LoadDir(filepath.Join("meshery", "charts", tc.adapter))
+			if err != nil {
+				t.Fatal(err)
+			}
+			release := chartutil.ReleaseOptions{Name: "demo", Namespace: namespace}
+			values, err := chartutil.ToRenderValues(chart, tc.values, release, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rendered, err := engine.Render(chart, values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var svc corev1.Service
+			base := tc.adapter + "/templates/"
+			if err := yaml.Unmarshal([]byte(rendered[base+"service.yaml"]), &svc); err != nil {
+				t.Fatal(err)
+			}
+			if len(svc.Spec.Ports) != 1 {
+				t.Fatalf("expected one Service port, got %v", svc.Spec.Ports)
+			}
+			if svc.Namespace != namespace || svc.Name != tc.wantName || svc.Spec.Ports[0].Port != tc.wantPort {
+				t.Errorf("rendered Service is %s/%s:%d, want %s/%s:%d", svc.Namespace, svc.Name, svc.Spec.Ports[0].Port, namespace, tc.wantName, tc.wantPort)
+			}
+			want := fmt.Sprintf("kubectl --namespace %s port-forward svc/%s 9081:%d", namespace, tc.wantName, tc.wantPort)
+			notes := rendered[base+"NOTES.txt"]
+			for line := range strings.SplitSeq(notes, "\n") {
+				if strings.TrimSpace(line) == want {
+					return
 				}
-				release := chartutil.ReleaseOptions{Name: "demo", Namespace: "adapters"}
-				values, err := chartutil.ToRenderValues(chart, tc.values, release, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				rendered, err := engine.Render(chart, values)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var svc corev1.Service
-				base := adapter + "/templates/"
-				if err := yaml.Unmarshal([]byte(rendered[base+"service.yaml"]), &svc); err != nil {
-					t.Fatal(err)
-				}
-				if len(svc.Spec.Ports) != 1 {
-					t.Fatalf("expected one Service port, got %v", svc.Spec.Ports)
-				}
-				want := fmt.Sprintf("kubectl --namespace %s port-forward svc/%s 9081:%d", svc.Namespace, svc.Name, svc.Spec.Ports[0].Port)
-				notes := rendered[base+"NOTES.txt"]
-				for line := range strings.SplitSeq(notes, "\n") {
-					if strings.TrimSpace(line) == want {
-						return
-					}
-				}
-				t.Errorf("expected command %q in notes:\n%s", want, notes)
-			})
-		}
+			}
+			t.Errorf("expected command %q in notes:\n%s", want, notes)
+		})
 	}
 }
