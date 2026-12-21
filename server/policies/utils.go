@@ -115,22 +115,6 @@ func matchName(name, pattern string) bool {
 	return err == nil && matched
 }
 
-// getMapString safely retrieves a string value from a map.
-func getMapString(m map[string]interface{}, key string) string {
-	if m == nil {
-		return ""
-	}
-	v, ok := m[key]
-	if !ok {
-		return ""
-	}
-	s, ok := v.(string)
-	if !ok {
-		return ""
-	}
-	return s
-}
-
 // resolvePath resolves wildcards ("_") in a path against an object.
 // Wildcards represent array indices and are resolved to the last available index.
 func resolvePath(path []string, obj map[string]interface{}) []string {
@@ -279,9 +263,8 @@ func newestRegisteredVersions(allRels []*relationship.RelationshipDefinition, mo
 	return newest
 }
 
-// versionLess is the order core_utils.version_less defines in Rego: semver
-// precedence first, versions that are not semver below all that are, and string
-// order to break the remaining ties.
+// versionLess orders model versions by semver precedence. Versions that are not
+// semver rank below all that are, and string order breaks the remaining ties.
 func versionLess(a, b string) bool {
 	if a == b {
 		return false
@@ -302,9 +285,9 @@ func versionLess(a, b string) bool {
 	}
 }
 
-// semverPattern is core_utils.semver_pattern in Rego. Capping numeric identifiers
-// at 18 digits keeps both engines out of integer overflow, so they rank the same
-// versions as semver.
+// semverPattern is strict semver with an optional leading "v". Capping numeric
+// identifiers at 18 digits keeps each one within 64 bits, so the semver package
+// compares prerelease numbers as numbers instead of falling back to string order.
 var semverPattern = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})` +
 	`(-(0|[1-9][0-9]{0,17}|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]{0,17}|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?` +
 	`(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$`)

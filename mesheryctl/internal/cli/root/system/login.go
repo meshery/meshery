@@ -16,6 +16,7 @@ package system
 
 import (
 	stderrors "errors"
+	"fmt"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -32,6 +33,8 @@ type cmdSystemLoginFlags struct {
 
 var systemLoginFlags cmdSystemLoginFlags
 
+var loginUsageMsg = "Usage: mesheryctl system login [flags]\nRun 'mesheryctl system login --help' to see detailed help message"
+
 var loginCmd = &cobra.Command{
 	Use:   "login",
 	Short: "Authenticate to a Meshery Server",
@@ -39,7 +42,12 @@ var loginCmd = &cobra.Command{
 Authenticate to the Local or a Remote Provider of a Meshery Server
 
 The authentication mode is web-based browser flow`,
-	Args: cobra.NoArgs,
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", args, loginUsageMsg))
+		}
+		return nil
+	},
 	Example: `
 // Login with the Meshery Provider of your choice: the Local Provider or a Remote Provider.
 mesheryctl system login
@@ -84,9 +92,9 @@ mesheryctl system login -p Meshery
 		}
 
 		if err != nil {
-			// A structured MeshKit error (for example an unknown --provider)
-			// already names its cause and remediation; wrapping it as a
-			// connectivity failure would mislabel it.
+			// A structured MeshKit error (for example an unknown --provider or
+			// an invalid /api/token response) already names its cause and
+			// remediation; wrapping it as a connectivity failure would mislabel it.
 			var structured *meshkitErrors.Error
 			if stderrors.As(err, &structured) {
 				utils.Log.Error(err)
@@ -94,8 +102,6 @@ mesheryctl system login -p Meshery
 			}
 			return errors.Wrap(err, "authentication failed: Unable to reach Meshery Server. Verify system readiness with `mesheryctl system check`.")
 		}
-
-		utils.Log.Info("authenticated")
 
 		token, err := utils.EnsureContextToken(mctlCfg, mctlCfg.GetCurrentContextName())
 		if err != nil {
@@ -106,6 +112,7 @@ mesheryctl system login -p Meshery
 			return utils.ErrCreateFile(token.GetLocation(), err)
 		}
 
+		utils.Log.Info("authenticated")
 		return nil
 	},
 }

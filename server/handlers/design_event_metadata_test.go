@@ -235,3 +235,18 @@ func TestPatternErrorEventMetadata_CarriesOnlyIdentityAndError(t *testing.T) {
 	assert.Equal(t, "/extension/meshmap?mode=design&design="+designID.String(), metadata["designLink"])
 	assert.Equal(t, err, metadata["error"])
 }
+
+func TestIgnoredUndeployNotice(t *testing.T) {
+	ignored := component.Ignored
+	active := &component.ComponentDefinition{ID: uuid.Must(uuid.NewV4())}
+	worker := &component.ComponentDefinition{ID: uuid.Must(uuid.NewV4()), Status: &ignored, Configuration: map[string]interface{}{"key": "must-not-leak"}}
+	metadata := map[string]interface{}{}
+	assert.Empty(t, ignoredUndeployNotice([]*component.ComponentDefinition{active}, metadata))
+	assert.Empty(t, metadata)
+	notice := ignoredUndeployNotice([]*component.ComponentDefinition{active, worker}, metadata)
+	assert.Contains(t, notice, "enable them before undeploying")
+	assert.Equal(t, []string{worker.ID.String()}, metadata["ignoredComponentIds"])
+	assert.Equal(t, 1, metadata["ignoredComponentCount"])
+	assertNoBannedDesignEventMetadataKeys(t, metadata)
+	assertMetadataExcludes(t, metadata, "must-not-leak")
+}

@@ -59,37 +59,7 @@ mesheryctl system provider view
 		return mesheryctlflags.ValidateCmdFlags(cmd, &providerViewFlags)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
-		if err != nil {
-			return err
-		}
-		focusedContext := focusedSystemContext(cmd, mctlCfg.CurrentContext)
-
-		if providerViewFlags.All {
-			keys := make([]string, 0, len(mctlCfg.Contexts))
-			for contextName := range mctlCfg.Contexts {
-				keys = append(keys, contextName)
-			}
-			sort.Strings(keys)
-
-			for _, contextName := range keys {
-				utils.Log.Infof("%s\n", PrintProviderToStdout(mctlCfg.Contexts[contextName], contextName))
-			}
-			utils.Log.Infof("Current Context: %v", focusedContext)
-			return nil
-		}
-
-		err = mctlCfg.SetCurrentContext(focusedContext)
-		if err != nil {
-			return ErrSetCurrentContext(err)
-		}
-
-		currCtx, err := mctlCfg.GetCurrentContext()
-		if err != nil {
-			return ErrGetCurrentContext(err)
-		}
-		utils.Log.Infof("%s\n", PrintProviderToStdout(*currCtx, focusedContext))
-		return nil
+		return viewContextDetails(cmd, providerViewFlags.All, PrintProviderToStdout)
 	},
 }
 
@@ -239,11 +209,11 @@ mesheryctl system provider set [provider]
 			}
 		}
 
-		currCtx.Provider = provider
-
-		mctlCfg.Contexts[focusedContext] = *currCtx
-		viper.Set("contexts", mctlCfg.Contexts)
-		err = viper.WriteConfig()
+		err = config.WriteConfigWithContextRollback(mctlCfg, func() {
+			currCtx.Provider = provider
+			mctlCfg.Contexts[focusedContext] = *currCtx
+			viper.Set("contexts", mctlCfg.Contexts)
+		})
 		if err != nil {
 			return ErrWriteConfig(err)
 		}
@@ -350,6 +320,8 @@ func validateProvider(mctlCfg *config.MesheryCtlConfig, provider string) error {
 	return nil
 }
 
+var resetProviderUsageMsg = "Usage: mesheryctl system provider reset\nRun 'mesheryctl system provider reset --help' to see detailed help message"
+
 // resetProviderCmd represents the reset command
 var resetProviderCmd = &cobra.Command{
 	Use:   "reset",
@@ -360,11 +332,13 @@ var resetProviderCmd = &cobra.Command{
 mesheryctl system provider reset
 	`,
 	SilenceUsage: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 0 {
-			return errors.New(utils.SystemProviderSubError("this command takes no arguments.\n", "reset"))
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", resetProviderUsageMsg))
 		}
-
+		return nil
+	},
+	RunE: func(cmd *cobra.Command, args []string) error {
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
 			return err
@@ -385,11 +359,11 @@ mesheryctl system provider reset
 			return ErrGetCurrentContext(err)
 		}
 
-		currCtx.Provider = ""
-
-		mctlCfg.Contexts[focusedContext] = *currCtx
-		viper.Set("contexts", mctlCfg.Contexts)
-		err = viper.WriteConfig()
+		err = config.WriteConfigWithContextRollback(mctlCfg, func() {
+			currCtx.Provider = ""
+			mctlCfg.Contexts[focusedContext] = *currCtx
+			viper.Set("contexts", mctlCfg.Contexts)
+		})
 		if err != nil {
 			return ErrWriteConfig(err)
 		}
