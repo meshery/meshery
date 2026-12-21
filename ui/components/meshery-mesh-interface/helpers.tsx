@@ -104,36 +104,142 @@ function sameArrayValue(value, previousValue) {
   return value.every((item, index) => Object.is(item, previousValue[index]));
 }
 
-function previousNumericArraysByPath(value, schema, path = [], buckets = new Map()) {
-  if (!isPlainObject(schema)) return buckets;
-  if (schema.type === 'array') {
-    if (Array.isArray(schema.items)) return buckets;
-    const items = schema.items;
-    if (isNumericSchema(items)) {
-      if (Array.isArray(value)) {
-        const key = JSON.stringify(path);
-        const arrays = buckets.get(key);
-        if (arrays) arrays.push(value);
-        else buckets.set(key, [value]);
-      }
-      return buckets;
-    }
-    if (Array.isArray(value) && isPlainObject(items)) {
-      for (const item of value) {
-        previousNumericArraysByPath(item, items, [...path, '[]'], buckets);
-      }
-    }
-    return buckets;
+function deepEqual(left, right) {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return (
+      left.length === right.length && left.every((item, index) => deepEqual(item, right[index]))
+    );
+  }
+  if (isPlainObject(left) && isPlainObject(right)) {
+    const leftKeys = Object.keys(left);
+    if (leftKeys.length !== Object.keys(right).length) return false;
+    return leftKeys.every(
+      (key) => Object.prototype.hasOwnProperty.call(right, key) && deepEqual(left[key], right[key]),
+    );
+  }
+  return false;
+}
+
+const UNKNOWN_PREVIOUS = Symbol('unknownPrevious');
+const IGNORED_VALUE = Symbol('ignoredValue');
+
+function isNumericArraySchema(schema) {
+  return (
+    isPlainObject(schema) &&
+    schema.type === 'array' &&
+    !Array.isArray(schema.items) &&
+    isNumericSchema(schema.items)
+  );
+}
+
+function stripNumericArrays(value, schema) {
+  if (isNumericArraySchema(schema)) return IGNORED_VALUE;
+  if (Array.isArray(value)) {
+    const itemSchema =
+      isPlainObject(schema) && schema.type === 'array' && !Array.isArray(schema.items)
+        ? schema.items
+        : undefined;
+    return value.map((item) => stripNumericArrays(item, itemSchema));
   }
   if (isPlainObject(value)) {
+    const stripped = {};
+    for (const [key, childValue] of Object.entries(value)) {
+      const childSchema = isPlainObject(schema) ? getPropertySchema(schema, key, value) : undefined;
+      const child = stripNumericArrays(childValue, childSchema);
+      if (child !== IGNORED_VALUE) stripped[key] = child;
+    }
+    return stripped;
+  }
+  return value;
+}
+
+function projectNumericArrays(value, schema) {
+  if (isNumericArraySchema(schema)) return { numericArray: value };
+  if (!isPlainObject(schema)) return value;
+  if (schema.type === 'array') {
+    if (Array.isArray(schema.items)) return IGNORED_VALUE;
+    if (!Array.isArray(value)) return value;
+    const projectedItems = value.map((item) => projectNumericArrays(item, schema.items));
+    if (projectedItems.every((item) => item === IGNORED_VALUE)) return IGNORED_VALUE;
+    return { array: projectedItems };
+  }
+  if (isPlainObject(value)) {
+    const projected = {};
     for (const [key, childValue] of Object.entries(value)) {
       const childSchema = getPropertySchema(schema, key, value);
-      if (childSchema) {
-        previousNumericArraysByPath(childValue, childSchema, [...path, key], buckets);
-      }
+      const child = projectNumericArrays(childValue, childSchema);
+      if (child !== IGNORED_VALUE) projected[key] = child;
     }
+    if (Object.keys(projected).length === 0) return IGNORED_VALUE;
+    return projected;
   }
-  return buckets;
+  return IGNORED_VALUE;
+}
+
+function uniqueCandidates(previousValue, used) {
+  const candidates = [];
+  previousValue.forEach((candidate, index) => {
+    if (used[index]) return;
+    if (candidates.some((candidateIndex) => deepEqual(previousValue[candidateIndex], candidate))) {
+      return;
+    }
+    candidates.push(index);
+  });
+  return candidates;
+}
+
+function alignPreviousItems(value, previousValue, itemSchema) {
+  const aligned = value.map(() => undefined);
+  if (!Array.isArray(previousValue) || previousValue.length === 0) return aligned;
+  const used = previousValue.map(() => false);
+  const matched = value.map(() => false);
+
+  value.forEach((item, index) => {
+    const matchIndex = previousValue.findIndex(
+      (candidate, candidateIndex) => !used[candidateIndex] && deepEqual(item, candidate),
+    );
+    if (matchIndex === -1) return;
+    used[matchIndex] = true;
+    matched[index] = true;
+    aligned[index] = previousValue[matchIndex];
+  });
+
+  value.forEach((item, index) => {
+    if (matched[index]) return;
+    const changedCandidates = [];
+    const unchangedCandidates = [];
+    uniqueCandidates(previousValue, used).forEach((candidateIndex) => {
+      const candidate = previousValue[candidateIndex];
+      if (
+        deepEqual(stripNumericArrays(item, itemSchema), stripNumericArrays(candidate, itemSchema))
+      ) {
+        changedCandidates.push(candidateIndex);
+      }
+      if (
+        deepEqual(
+          projectNumericArrays(item, itemSchema),
+          projectNumericArrays(candidate, itemSchema),
+        )
+      ) {
+        unchangedCandidates.push(candidateIndex);
+      }
+    });
+    if (changedCandidates.length === 0 && unchangedCandidates.length === 0) return;
+    if (changedCandidates.length === 1 && unchangedCandidates.length === 0) {
+      used[changedCandidates[0]] = true;
+      aligned[index] = previousValue[changedCandidates[0]];
+      return;
+    }
+    if (unchangedCandidates.length === 1 && changedCandidates.length === 0) {
+      used[unchangedCandidates[0]] = true;
+      aligned[index] = previousValue[unchangedCandidates[0]];
+      return;
+    }
+    aligned[index] = UNKNOWN_PREVIOUS;
+  });
+
+  return aligned;
 }
 
 function propertyMatchesValue(propertySchema, value) {
@@ -204,7 +310,8 @@ function getPropertySchema(schema, key, value) {
   return undefined;
 }
 
-function sanitizeValueWithSchema(value, schema, previousNumericArrays = new Map(), path = []) {
+function sanitizeValueWithSchema(value, schema, previousValue) {
+  if (previousValue === UNKNOWN_PREVIOUS) return value;
   if (!isPlainObject(schema)) return value;
 
   if (schema.type === 'array') {
@@ -214,18 +321,9 @@ function sanitizeValueWithSchema(value, schema, previousNumericArrays = new Map(
     const items = schema.items;
     if (isNumericSchema(items)) {
       if (!Array.isArray(value)) return value;
-      // A numeric array matching an unconsumed previous numeric array at the same
-      // schema path is treated as unchanged and preserved, so pre-existing
-      // sentinel entries are never dropped; otherwise the array is new or changed
-      // and is sanitized.
-      const previousArrays = previousNumericArrays.get(JSON.stringify(path));
-      const previousIndex = previousArrays?.findIndex((previous) =>
-        sameArrayValue(value, previous),
-      );
-      if (previousArrays && previousIndex !== undefined && previousIndex !== -1) {
-        previousArrays.splice(previousIndex, 1);
-        return value;
-      }
+      // Only clean arrays whose value changed since the previous settings, so
+      // pre-existing items in untouched arrays are not silently dropped.
+      if (sameArrayValue(value, previousValue)) return value;
       const nullable = isNullableSchema(items);
       const cleaned = value.filter(
         (item) => item !== '' && item !== undefined && (nullable || item !== null),
@@ -235,9 +333,9 @@ function sanitizeValueWithSchema(value, schema, previousNumericArrays = new Map(
 
     if (!Array.isArray(value) || !isPlainObject(items)) return value;
     let changed = false;
-    const itemPath = [...path, '[]'];
-    const cleaned = value.map((item) => {
-      const nextItem = sanitizeValueWithSchema(item, items, previousNumericArrays, itemPath);
+    const previousItems = alignPreviousItems(value, previousValue, items);
+    const cleaned = value.map((item, index) => {
+      const nextItem = sanitizeValueWithSchema(item, items, previousItems[index]);
       if (nextItem !== item) changed = true;
       return nextItem;
     });
@@ -250,8 +348,12 @@ function sanitizeValueWithSchema(value, schema, previousNumericArrays = new Map(
   const cleaned = {};
   for (const [key, childValue] of Object.entries(value)) {
     const childSchema = getPropertySchema(schema, key, value);
+    const previousChildValue =
+      isPlainObject(previousValue) && Object.prototype.hasOwnProperty.call(previousValue, key)
+        ? previousValue[key]
+        : undefined;
     const nextChild = childSchema
-      ? sanitizeValueWithSchema(childValue, childSchema, previousNumericArrays, [...path, key])
+      ? sanitizeValueWithSchema(childValue, childSchema, previousChildValue)
       : childValue;
     if (nextChild !== childValue) changed = true;
     cleaned[key] = nextChild;
@@ -271,11 +373,7 @@ function sanitizeValueWithSchema(value, schema, previousNumericArrays = new Map(
  * @returns {*} Sanitized form data
  */
 export function sanitizeNumericArrayItems(value, schema, previousValue) {
-  const previousNumericArrays = new Map();
-  if (previousValue !== undefined) {
-    previousNumericArraysByPath(previousValue, schema, [], previousNumericArrays);
-  }
-  return sanitizeValueWithSchema(value, schema, previousNumericArrays, []);
+  return sanitizeValueWithSchema(value, schema, previousValue);
 }
 
 /**
