@@ -406,6 +406,31 @@ func TestKubernetesMiddleware_NilGuards(t *testing.T) {
 // the handler (adapters register with no provider selector and local mode has
 // no session to validate), while a remote selector or an enforced provider
 // must go through ProviderAuth instead of reaching the handler.
+// TestAuthMiddlewareTypedNilProvider verifies that a typed nil pointer stored
+// in the provider context is treated like a missing provider: the request is
+// redirected to provider selection instead of panicking in provider.Name().
+func TestAuthMiddlewareTypedNilProvider(t *testing.T) {
+	var typedNil *models.DefaultLocalProvider
+
+	req := httptest.NewRequest(http.MethodGet, "/api/system/database", nil)
+	req = req.WithContext(context.WithValue(req.Context(), models.ProviderCtxKey, typedNil))
+	rec := httptest.NewRecorder()
+
+	h := &Handler{}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("next handler must not run for a nil provider")
+	})
+
+	h.AuthMiddleware(next, models.ProviderAuth).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("expected status %d, got %d", http.StatusFound, rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/provider" && !strings.HasPrefix(loc, "/provider?") {
+		t.Fatalf("expected redirect to provider selection, got %q", loc)
+	}
+}
+
 func TestRegistrationAuthMiddleware(t *testing.T) {
 	local := &models.DefaultLocalProvider{}
 	local.Initialize()
