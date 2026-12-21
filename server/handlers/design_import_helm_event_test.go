@@ -3,9 +3,12 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
@@ -34,8 +37,8 @@ func TestImportHelmChartEvent(t *testing.T) {
 	}{
 		{"all disabled resources imported", api + worker, events.Success, imported, "", 2},
 		{"disabled kind not registered", api + unknownKind, events.Warning, missing, "ShopWorker", 1},
-		{"Helm rejects one setting", api + worker + rejected, events.Warning, missing, errHelmSettingRejected.Error(), 2},
-		{"every default disabled and one setting rejected", worker + rejected, events.Warning, missing, errHelmSettingRejected.Error(), 1},
+		{"Helm rejects one setting", api + worker + rejected, events.Warning, missing, "set logPath", 2},
+		{"every default disabled and one setting rejected", worker + rejected, events.Warning, missing, "set logPath", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newImportFixture(t)
@@ -80,6 +83,10 @@ func TestReimportIncompleteHelmDesignEvent(t *testing.T) {
 		}),
 	}))
 	first := postImport(t, f, chartBody)
+	var firstEvent events.Event
+	require.NoError(t, f.db.First(&firstEvent).Error)
+	require.Equal(t, events.Warning, firstEvent.Severity)
+	assert.Contains(t, firstEvent.Metadata["helmDiscoveryError"], "set logPath")
 
 	var fileBody design.MesheryPatternImportRequestBody
 	require.NoError(t, fileBody.FromMesheryPatternImportFilePayload(design.MesheryPatternImportFilePayload{
@@ -90,8 +97,52 @@ func TestReimportIncompleteHelmDesignEvent(t *testing.T) {
 	var stored []events.Event
 	require.NoError(t, f.db.Find(&stored).Error)
 	require.Len(t, stored, 2)
-	severities := []events.EventSeverity{stored[0].Severity, stored[1].Severity}
-	assert.ElementsMatch(t, []events.EventSeverity{events.Warning, events.Success}, severities)
+	var secondEvent events.Event
+	require.NoError(t, f.db.First(&secondEvent, "id <> ?", firstEvent.ID).Error)
+	assert.Equal(t, events.Success, secondEvent.Severity)
+	assert.NotContains(t, secondEvent.Metadata, "helmDiscoveryError")
+}
+
+func TestImportHelmChartEventTruncatesDiscoveryError(t *testing.T) {
+	f := newImportFixture(t)
+	var body design.MesheryPatternImportRequestBody
+	require.NoError(t, body.FromMesheryPatternImportFilePayload(design.MesheryPatternImportFilePayload{
+		FileName: "shop.tgz", File: packageHelmChart(t, map[string]string{
+			"Chart.yaml":  "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+			"values.yaml": "debugging:\n  enabled: false\n",
+			"templates/shop.yaml": deploymentTemplate("api", "api:1") +
+				`{{- if .Values.debugging.enabled }}{{ required "set logPath ` + strings.Repeat("界", 8192) + `" .Values.logPath }}{{- end }}`,
+		}),
+	}))
+	postImport(t, f, body)
+
+	var event events.Event
+	require.NoError(t, f.db.First(&event).Error)
+	require.Equal(t, events.Warning, event.Severity)
+	reason, ok := event.Metadata["helmDiscoveryError"].(string)
+	require.True(t, ok)
+	assert.Contains(t, reason, errHelmSettingRejected.Error())
+	assert.Contains(t, reason, "set logPath")
+	assert.True(t, strings.HasSuffix(reason, "... (truncated)"))
+	assert.True(t, utf8.ValidString(reason))
+	assert.LessOrEqual(t, len(reason), 2*1024)
+}
+
+func TestHelmDiscoveryEventReason(t *testing.T) {
+	const suffix = "... (truncated)"
+	const limit = 2 * 1024
+	short := "set logPath"
+	atLimit := strings.Repeat("x", limit)
+	prefix := strings.Repeat("x", limit-len(suffix)-1)
+	for _, tc := range []struct{ name, reason, want string }{
+		{"short reason", short, short},
+		{"at the limit", atLimit, atLimit},
+		{"multibyte character crosses the limit", prefix + "界" + strings.Repeat("x", limit), prefix + suffix},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, helmDiscoveryEventReason(errors.New(tc.reason)))
+		})
+	}
 }
 
 // newImportFixture is a POST fixture whose registry knows only Deployments.

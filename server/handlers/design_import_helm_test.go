@@ -842,9 +842,44 @@ func TestHelmIncompleteComparison(t *testing.T) {
 			}
 			disabled, err := searchHelmResources(t.Context(), api("random"), nil, settings, render)
 			assert.ErrorIs(t, err, tc.want)
+			if tc.err != nil {
+				assert.ErrorIs(t, err, tc.err)
+			}
 			assert.Empty(t, disabled)
 		})
 	}
+}
+
+func TestHelmRejectedSettingsPreserveCauses(t *testing.T) {
+	firstErr := fmt.Errorf("missing log path")
+	secondErr := fmt.Errorf("missing credentials")
+	api := deploymentTemplate("api", "api:1")
+	worker := deploymentTemplate("worker", "worker:1")
+	settings := func(yield func(map[string]any) bool) {
+		for _, name := range []string{"logging", "auth", "worker"} {
+			if !yield(map[string]any{"setting": name}) {
+				return
+			}
+		}
+	}
+	render := func(override map[string]any, _ string) (string, error) {
+		switch override["setting"] {
+		case "logging":
+			return "", firstErr
+		case "auth":
+			return "", secondErr
+		case "worker":
+			return api + worker, nil
+		default:
+			return api, nil
+		}
+	}
+	disabled, err := searchHelmResources(t.Context(), api, nil, settings, render)
+	require.ErrorIs(t, err, errHelmSettingRejected)
+	assert.ErrorIs(t, err, firstErr)
+	assert.ErrorIs(t, err, secondErr)
+	assert.Contains(t, disabled, "name: worker")
+	assert.NotContains(t, disabled, "name: api")
 }
 
 func TestHelmDefaultChangesDuringSearch(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofrs/uuid"
 	serverutils "github.com/meshery/meshery/server/helpers/utils"
@@ -511,11 +512,28 @@ func (h *Handler) DesignFileImportHandler(
 		// not repeat the warning.
 		description += ". Some of the chart's disabled resources may be missing from it."
 		severity = events.Warning
-		eventBuilder.WithMetadata(map[string]interface{}{"helmDiscoveryError": helmIncomplete.Error()})
+		eventBuilder.WithMetadata(map[string]interface{}{"helmDiscoveryError": helmDiscoveryEventReason(helmIncomplete)})
 	}
 	event := eventBuilder.WithSeverity(severity).WithDescription(description).Build()
 	h.persistAndPublish(provider, token, userID, event)
 
+}
+
+// Keep the discovery reason in the event even when the full Helm error is
+// large enough to exceed the event metadata size limit. The full error is
+// already logged by convertFileToDesign.
+func helmDiscoveryEventReason(err error) string {
+	const maxBytes = 2 * 1024
+	const suffix = "... (truncated)"
+	reason := err.Error()
+	if len(reason) <= maxBytes {
+		return reason
+	}
+	end := maxBytes - len(suffix)
+	for end > 0 && !utf8.RuneStart(reason[end]) {
+		end--
+	}
+	return reason[:end] + suffix
 }
 
 func extractSavedDesignID(savedDesignByt []byte, fallback *models.MesheryPattern) (uuid.UUID, bool) {
