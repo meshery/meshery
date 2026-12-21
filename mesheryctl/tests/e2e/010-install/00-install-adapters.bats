@@ -5,6 +5,13 @@
 # installs mesheryctl, asks for a platform and starts Meshery with a new
 # context that holds only the requested adapter.
 #
+# Test Plan #8 (Installation / Installer / Bash Script, issue #21083):
+#   curl -L https://meshery.io/install | ADAPTERS=bob bash -
+# (the legacy git.io/meshery shortlink now redirects to a 404). The published
+# installer validates ADAPTERS before prompting for PLATFORM, downloading or
+# installing mesheryctl, or creating a context, so unsupported-only input fails
+# fast with a warning per adapter and an error.
+#
 # The published installer runs unmodified. Only its side effects outside the
 # test are replaced: the release download is served from a local archive, the
 # binary goes to a temporary install directory, and `mesheryctl system start`
@@ -195,4 +202,30 @@ assert_rejected_before_install() {
     refute_output --partial "Invalid platform"
 
     assert_installed_with_components '["meshery-consul"]'
+}
+
+@test "[TC-8][cut=Installer / Bash Script][tg=Installation] given an invalid adapter without PLATFORM when running the installer then it fails with a warning and error before prompting or installing mesheryctl" {
+    run_installer "$BATS_TEST_TMPDIR/tc8-invalid" ADAPTERS="bob"
+    assert_rejected_before_install
+    assert_output --partial "WARNING: Adapter 'bob' is not supported by this installer and will be skipped."
+    refute_output --partial "Enter a platform to deploy Meshery."
+}
+
+@test "[TC-8][cut=Installer / Bash Script][tg=Installation] given an invalid adapter without PLATFORM on an interactive terminal when running the installer then it still fails before prompting or creating a context" {
+    if ! script --version 2>/dev/null | grep -q util-linux; then
+        skip "script (util-linux) is required to run the installer with a pseudo-terminal"
+    fi
+
+    INSTALL_TTY_INPUT="$PLATFORM_UNDER_TEST" run_installer "$BATS_TEST_TMPDIR/tc8-invalid-tty" ADAPTERS="bob"
+    assert_rejected_before_install
+    assert_output --partial "WARNING: Adapter 'bob' is not supported by this installer and will be skipped."
+    refute_output --partial "Enter a platform to deploy Meshery."
+}
+
+@test "[TC-8][cut=Installer / Bash Script][tg=Installation] given multiple invalid adapters without PLATFORM when running the installer then it warns for each and exits before installing mesheryctl" {
+    run_installer "$BATS_TEST_TMPDIR/tc8-multi-invalid" ADAPTERS="bob notanadapter"
+    assert_rejected_before_install
+    assert_output --partial "WARNING: Adapter 'bob' is not supported by this installer and will be skipped."
+    assert_output --partial "WARNING: Adapter 'notanadapter' is not supported by this installer and will be skipped."
+    refute_output --partial "Enter a platform to deploy Meshery."
 }
