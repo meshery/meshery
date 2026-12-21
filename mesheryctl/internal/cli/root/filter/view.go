@@ -213,6 +213,8 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 				}
 				return nil, err
 			}
+			// A changed total can indicate that offset pages shifted between requests.
+			// Fail rather than return a potentially incomplete filter set.
 			if page.TotalCount != expectedTotalCount {
 				err := fmt.Errorf(
 					"filter total count changed from %d to %d",
