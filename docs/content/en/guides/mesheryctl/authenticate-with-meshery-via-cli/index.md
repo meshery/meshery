@@ -4,7 +4,7 @@ categories: [mesheryctl]
 description: Log in to Meshery Server from mesheryctl and get an authentication token.
 ---
 
-`mesheryctl` needs a token to call Meshery Server on your behalf. Run `mesheryctl system login` to get one. Meshery Server must be running first, so start it with `mesheryctl system start` if it is not. Login talks only to Meshery Server at the endpoint of the current context; it does not need access to Docker or Kubernetes. If that endpoint cannot be reached, `mesheryctl` reports the endpoint it tried. Start the server or correct the context's endpoint, then run `mesheryctl system check`.
+`mesheryctl` needs a token to call Meshery Server on your behalf. Run `mesheryctl system login` to get one. Meshery Server must be running first, so start it with `mesheryctl system start` if it is not. Login uses the endpoint of the current context and does not need access to Docker or Kubernetes. If that endpoint cannot be reached, `mesheryctl` reports the endpoint it tried. Start the server or correct the context's endpoint, then run `mesheryctl system check`.
 
 ## Log in from a machine with a browser
 

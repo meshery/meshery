@@ -93,8 +93,10 @@ mesheryctl system login -p Meshery
 			}
 			var transportErr *url.Error
 			if stderrors.As(err, &transportErr) {
+				// A malformed endpoint or provider URL never reached the network.
+				// Report only the cause, because the URL can hold a password.
 				if transportErr.Op == "parse" {
-					return transportErr.Err
+					return utils.ErrParsingUrl(transportErr.Err)
 				}
 				return ErrLoginEndpoint(err, currCtx.GetEndpoint())
 			}

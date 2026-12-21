@@ -242,6 +242,21 @@ func TestLoginKeepsErrorsThatAreNotConnectionFailures(t *testing.T) {
 		}
 	})
 
+	t.Run("malformed provider URL", func(t *testing.T) {
+		setupContextTestEnv(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		srv := httptest.NewServer(respond(http.StatusOK, "application/json",
+			`{"Remote":{"providerName":"Remote","providerUrl":"http://localhost:90x1"}}`))
+		t.Cleanup(srv.Close)
+		viper.Set("contexts.local.endpoint", srv.URL)
+
+		SystemCmd.SetArgs([]string{"login", "-p", "Remote"})
+		err := SystemCmd.Execute()
+		if got := meshkiterrors.GetCode(err); got != utils.ErrParsingUrlCode {
+			t.Errorf("error code = %q, want %q (%v)", got, utils.ErrParsingUrlCode, err)
+		}
+	})
+
 	t.Run("malformed endpoint with credentials", func(t *testing.T) {
 		setupContextTestEnv(t)
 		utils.SetupMeshkitLoggerTesting(t, false)
@@ -251,8 +266,8 @@ func TestLoginKeepsErrorsThatAreNotConnectionFailures(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected login to fail, got nil")
 		}
-		if got := meshkiterrors.GetCode(err); got == ErrLoginEndpointCode {
-			t.Errorf("a malformed endpoint was reported as an unreachable endpoint: %v", err)
+		if got := meshkiterrors.GetCode(err); got != utils.ErrParsingUrlCode {
+			t.Errorf("error code = %q, want %q (%v)", got, utils.ErrParsingUrlCode, err)
 		}
 		if strings.Contains(err.Error(), "s3cret") {
 			t.Errorf("error %q contains the endpoint password", err)
