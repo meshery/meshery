@@ -147,3 +147,31 @@ func TestArchiveReplacementPreservesLinksAndAttributes(t *testing.T) {
 		require.Equal(t, "replacement", string(got))
 	})
 }
+
+func TestArchiveReplacementDropsInheritedACL(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "archive.tar")
+	require.NoError(t, os.WriteFile(path, []byte("original"), 0o640))
+	// Linux POSIX ACL xattr: owner rwx, named user r--, group r-x, mask r-x, other ---.
+	acl := []byte{2, 0, 0, 0, 1, 0, 7, 0, 255, 255, 255, 255, 2, 0, 4, 0, 57, 48, 0, 0, 4, 0, 5, 0, 255, 255, 255, 255, 16, 0, 5, 0, 255, 255, 255, 255, 32, 0, 0, 0, 255, 255, 255, 255}
+	err := syscall.Setxattr(dir, "system.posix_acl_default", acl, 0)
+	if err == syscall.ENOTSUP || err == syscall.EOPNOTSUPP {
+		t.Skip("filesystem does not support POSIX ACLs")
+	}
+	require.NoError(t, err)
+	require.NoError(t, saveArchiveFile(path, 0o644, func(f *os.File) error {
+		size, err := syscall.Getxattr(f.Name(), "system.posix_acl_access", nil)
+		require.NoError(t, err)
+		require.Positive(t, size)
+		_, err = f.WriteString("replacement")
+		return err
+	}))
+	_, err = syscall.Getxattr(path, "system.posix_acl_access", nil)
+	require.ErrorIs(t, err, syscall.ENODATA)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o640), info.Mode().Perm())
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "replacement", string(got))
+}

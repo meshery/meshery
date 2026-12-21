@@ -73,9 +73,6 @@ func preserveArchiveAccess(src, dst *os.File) error {
 	if err := dst.Chown(int(st.Uid), int(st.Gid)); err != nil {
 		return err
 	}
-	if err := dst.Chmod(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)); err != nil {
-		return err
-	}
 	for name := range inherited {
 		if _, ok := attrs[name]; !ok {
 			if err := unix.Fremovexattr(int(dst.Fd()), name); err != nil && !errors.Is(err, unix.ENODATA) {
@@ -87,6 +84,9 @@ func preserveArchiveAccess(src, dst *os.File) error {
 		if err := unix.Fsetxattr(int(dst.Fd()), name, value, 0); err != nil {
 			return fmt.Errorf("preserve attribute %s: %w", name, err)
 		}
+	}
+	if err := dst.Chmod(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)); err != nil {
+		return err
 	}
 	return nil
 }
