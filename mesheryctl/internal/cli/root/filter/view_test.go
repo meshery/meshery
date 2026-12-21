@@ -269,24 +269,44 @@ func TestFetchFilterPagesNameSearchCompletesWhenTotalFallsOnEmptyTerminalPage(t 
 	}
 }
 
-func TestFetchFilterPagesPreservesNilAndZeroIDsAndSkipsNilFilters(t *testing.T) {
+func TestFetchFilterPagesAllPreservesNilIDsDeduplicatesZeroIDAndSkipsNilFilters(t *testing.T) {
 	zero := core.Uuid{}
+	repeatedZero := core.Uuid{}
 	got, err := fetchFilterPages("should-be-ignored", true, func(raw string) (*models.MesheryFilterPage, error) {
 		if strings.Contains(raw, "search=") {
 			t.Fatalf("--all query included search: %s", raw)
 		}
 		return &models.MesheryFilterPage{PageSize: 10, TotalCount: 3, Filters: []*models.MesheryFilter{
-			{ID: nil, Name: "nil-id"},
-			{ID: &zero, Name: "zero-id-one"},
-			{ID: &zero, Name: "zero-id-two"},
+			{ID: nil, Name: "nil-id-one"},
+			{ID: nil, Name: "nil-id-two"},
+			{ID: &zero, Name: "zero-id"},
+			{ID: &repeatedZero, Name: "zero-id"},
 			nil,
 		}}, nil
 	})
 	if err != nil || len(got.Filters) != 3 {
 		t.Fatalf("result=%v error=%v", got, err)
 	}
-	if got.Filters[0].ID != nil || !got.Filters[1].ID.IsNil() || !got.Filters[2].ID.IsNil() {
-		t.Fatalf("nil/zero IDs were not preserved: %#v", got.Filters)
+	if got.Filters[0].ID != nil || got.Filters[1].ID != nil {
+		t.Fatalf("nil IDs were not preserved: %#v", got.Filters)
+	}
+	if got.Filters[2].ID == nil || !got.Filters[2].ID.IsNil() {
+		t.Fatalf("zero ID was not kept exactly once: %#v", got.Filters)
+	}
+}
+
+// Name search keeps its existing zero-UUID handling; only --all deduplicates
+// the zero UUID.
+func TestFetchFilterSearchKeepsRepeatedZeroIDs(t *testing.T) {
+	zero := core.Uuid{}
+	got, err := fetchFilterPages("zero", false, func(string) (*models.MesheryFilterPage, error) {
+		return &models.MesheryFilterPage{PageSize: 10, TotalCount: 2, Filters: []*models.MesheryFilter{
+			{ID: &zero, Name: "zero-id-one"},
+			{ID: &zero, Name: "zero-id-two"},
+		}}, nil
+	})
+	if err != nil || len(got.Filters) != 2 {
+		t.Fatalf("result=%v error=%v", got, err)
 	}
 }
 

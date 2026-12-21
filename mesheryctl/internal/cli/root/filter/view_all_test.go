@@ -221,6 +221,53 @@ func TestFilterViewAllPreservesNilAndZeroIDsAndSkipsNilEntries(t *testing.T) {
 	requireExportedFilters(t, saved, got.Filters)
 }
 
+// A filter stored under the zero UUID that repeats across offset pages must be
+// exported once. When the repeat displaces another filter, --all must report an
+// incomplete export instead of counting the repeat toward the total.
+func TestFilterViewAllDeduplicatesZeroIDRepeatedAcrossPages(t *testing.T) {
+	zeroFilter := func() *models.MesheryFilter {
+		zero := core.Uuid{}
+		return &models.MesheryFilter{ID: &zero, Name: "zero-id"}
+	}
+
+	t.Run("repeat overlapping the next page is exported once", func(t *testing.T) {
+		pages := []models.MesheryFilterPage{
+			{PageSize: 2, TotalCount: 3, Filters: []*models.MesheryFilter{zeroFilter(), numberedFilters(1, 1)[0]}},
+			{PageSize: 2, TotalCount: 3, Filters: []*models.MesheryFilter{zeroFilter(), numberedFilters(2, 2)[0]}},
+		}
+		output, savedPath, requests, err := runViewAll(t, pages)
+		require.NoError(t, err)
+		require.Equal(t, 2, requests)
+
+		var got models.MesheryFilterPage
+		require.NoError(t, json.Unmarshal([]byte(output), &got))
+		require.Len(t, got.Filters, 3)
+		require.NotNil(t, got.Filters[0].ID)
+		require.True(t, got.Filters[0].ID.IsNil())
+		require.Equal(t, numberedFilters(1, 1)[0].ID, got.Filters[1].ID)
+		require.Equal(t, numberedFilters(2, 2)[0].ID, got.Filters[2].ID)
+
+		saved, readErr := os.ReadFile(savedPath)
+		require.NoError(t, readErr)
+		requireExportedFilters(t, saved, got.Filters)
+	})
+
+	t.Run("repeat displacing a filter reports an incomplete export", func(t *testing.T) {
+		pages := []models.MesheryFilterPage{
+			{PageSize: 2, TotalCount: 3, Filters: []*models.MesheryFilter{zeroFilter(), numberedFilters(1, 1)[0]}},
+			{PageSize: 2, TotalCount: 3, Filters: []*models.MesheryFilter{zeroFilter()}},
+		}
+		output, savedPath, _, err := runViewAll(t, pages)
+		require.ErrorContains(t, err, "incomplete filter results: received 2 of 3 filters")
+		require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
+		require.NotContains(t, output, "zero-id", "incomplete export must not print partial filters")
+		require.NotContains(t, output, "filter-1", "incomplete export must not print partial filters")
+
+		_, statErr := os.Stat(savedPath)
+		require.True(t, os.IsNotExist(statErr), "partial export must not be saved")
+	})
+}
+
 func TestFilterViewAllLaterPageFailureDoesNotOutputOrSavePartialResults(t *testing.T) {
 	mesheryctlflags.InitValidators(FilterCmd)
 	mesheryDir := utils.IsolateMesheryHome(t)
