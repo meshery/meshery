@@ -15,6 +15,7 @@
 package connections
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	//"github.com/meshery/meshery/mesheryctl/internal/cli/root/eksworkflow"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -146,42 +148,37 @@ func createAKSConnection() error {
 }
 
 func createEKSConnection() error {
-	eksCheck := exec.Command("aws", "--version")
-	eksCheck.Stdout = os.Stdout
-	eksCheck.Stderr = os.Stderr
-	err := eksCheck.Run()
-	if err != nil {
-		return errAwsCliNotFound(err)
-
-	}
-
 	utils.Log.Info("Configuring Meshery to access EKS...")
-	var regionName, clusterName string
 
-	regionName, err = getUserPrompt(userPrompt{request: "Please enter the AWS region name:", errorReadingResourceMsg: "AWS region name"})
+	regionName, err := getUserPrompt(userPrompt{
+		request:                 "Please enter the AWS region name:",
+		errorReadingResourceMsg: "AWS region name",
+	})
 	if err != nil {
 		return err
 	}
 
-	clusterName, err = getUserPrompt(userPrompt{request: "Please enter the EKS cluster name:", errorReadingResourceMsg: "EKS cluster name"})
+	clusterName, err := getUserPrompt(userPrompt{
+		request:                 "Please enter the EKS cluster name:",
+		errorReadingResourceMsg: "EKS cluster name",
+	})
 	if err != nil {
 		return err
 	}
 
-	// Build the aws CLI syntax to fetch cluster config in kubeconfig.yaml file
-	eksCmd := exec.Command("aws", "eks", "--region", regionName, "update-kubeconfig", "--name", clusterName, "--kubeconfig", utils.ConfigPath)
-	eksCmd.Stdout = os.Stdout
-	eksCmd.Stderr = os.Stderr
-	// Write EKS compatible config to the filesystem
-	err = eksCmd.Run()
+	err = utils.ProvisionEKSCluster(
+		context.Background(),
+		regionName,
+		clusterName,
+		utils.ConfigPath,
+	)
 	if err != nil {
 		return errAwsEksGetCredentials(err)
 	}
+
 	utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
 
-	// set the token in the chosen context
-	err = setToken()
-	if err != nil {
+	if err := setToken(); err != nil {
 		return err
 	}
 
