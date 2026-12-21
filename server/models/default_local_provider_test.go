@@ -504,6 +504,46 @@ func TestDefaultLocalProviderSaveK8sContextNilMesheryInstanceID(t *testing.T) {
 	}
 }
 
+func TestDefaultLocalProviderSaveK8sContextFailsWhenPersisterIsNil(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect sqlite handle: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&connections.Connection{}, &Credential{}, &K8sContext{}); err != nil {
+		t.Fatalf("failed to migrate k8s context tables: %v", err)
+	}
+
+	dbHandler := &database.Handler{DB: db}
+	provider := &DefaultLocalProvider{
+		GenericPersister:    dbHandler,
+		ConnectionPersister: &ConnectionPersister{DB: dbHandler},
+	}
+	k8sCtx := K8sContext{
+		ID:      "ctx-nil-persister",
+		Name:    "nil-persister",
+		Server:  "https://127.0.0.1:6443",
+		Cluster: map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		Auth:    map[string]interface{}{"token": "tok"},
+	}
+
+	expectedID, err := K8sContextGenerateID(k8sCtx)
+	if err != nil {
+		t.Fatalf("failed to derive expected connection id: %v", err)
+	}
+	conn, err := provider.SaveK8sContext("", k8sCtx, nil)
+	if !errors.Is(err, ErrDBConnection) {
+		t.Fatalf("expected ErrDBConnection for nil context persister, got %v", err)
+	}
+	if conn.ID != uuid.FromStringOrNil(expectedID) {
+		t.Fatalf("expected saved connection id %s alongside the error, got %s", expectedID, conn.ID)
+	}
+}
+
 func TestDefaultLocalProviderSaveK8sContextFailsWhenContextPersistFails(t *testing.T) {
 	// Main DB for connections table stays healthy; the k8s_contexts persister
 	// is pointed at a pre-closed DB so SaveMesheryK8sContext fails. The fix
