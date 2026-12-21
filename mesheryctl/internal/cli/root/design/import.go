@@ -209,7 +209,7 @@ func parseDesignImportURL(file string) (*url.URL, error) {
 	if scheme != "http" && scheme != "https" {
 		return nil, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", parsed.Scheme))
 	}
-	if parsed.Host == "" {
+	if parsed.Hostname() == "" {
 		return nil, ErrInvalidDesignFile(fmt.Errorf("URL %q must include a host", file))
 	}
 	return parsed, nil

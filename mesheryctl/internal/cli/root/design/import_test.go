@@ -426,3 +426,14 @@ func TestParseDesignImportURLRejectsSingleLetterSchemes(t *testing.T) {
 	_, err := parseDesignImportURL(file)
 	assert.EqualError(t, err, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", "x")).Error())
 }
+
+func TestParseDesignImportURLRequiresHostname(t *testing.T) {
+	_, err := parseDesignImportURL("http://:80/design.yaml")
+	assert.EqualError(t, err, ErrInvalidDesignFile(fmt.Errorf("URL %q must include a host", "http://:80/design.yaml")).Error())
+
+	parsed, err := parseDesignImportURL("http://a:80/design.yaml")
+	assert.NoError(t, err)
+	if assert.NotNil(t, parsed) {
+		assert.Equal(t, "a", parsed.Hostname())
+	}
+}
