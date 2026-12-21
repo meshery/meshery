@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"testing"
 
@@ -298,57 +297,53 @@ func TestImportPatternURLWithoutPathNameRequiresNameFlag(t *testing.T) {
 	assert.Contains(t, err.Error(), "--name")
 }
 
-func TestDesignImportRejectsWhitespaceOnlyNameAndSourceType(t *testing.T) {
-	tests := []struct {
-		name string
-		flag string
-		want error
-	}{
-		{
-			name: "name",
-			flag: "--name",
-			want: utils.ErrInvalidArgument(fmt.Errorf("flag --name must not be blank")),
-		},
-		{
-			name: "source type",
-			flag: "--source-type",
-			want: utils.ErrInvalidArgument(fmt.Errorf("flag --source-type must not be blank")),
-		},
-	}
+func TestDesignImportRejectsWhitespaceOnlyName(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	oldName, oldFile := name, file
+	t.Cleanup(func() {
+		name, file = oldName, oldFile
+	})
+	defer utils.ResetCommandFlags(DesignCmd, t)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	if err := importCmd.Flags().Parse([]string{"-f", "fixtures/sampleDesign.golden", "--name", " \t "}); err != nil {
+		t.Fatal(err)
+	}
+	err := importCmd.Args(importCmd, nil)
+	if err == nil {
+		t.Fatal("expected whitespace-only flag value to be rejected")
+	}
+	assert.EqualError(t, err, utils.ErrInvalidArgument(fmt.Errorf("flag --name must not be blank")).Error())
+}
+
+func TestDesignImportAllowsBlankDeprecatedSourceType(t *testing.T) {
+	for _, value := range []string{"", " \t "} {
+		t.Run(fmt.Sprintf("%q", value), func(t *testing.T) {
 			_ = utils.SetupMeshkitLoggerTesting(t, false)
-			oldName, oldSourceType, oldFile := name, sourceType, file
+			oldSourceType, oldFile := sourceType, file
 			t.Cleanup(func() {
-				name, sourceType, file = oldName, oldSourceType, oldFile
+				sourceType, file = oldSourceType, oldFile
 			})
 			defer utils.ResetCommandFlags(DesignCmd, t)
 
-			if err := importCmd.Flags().Parse([]string{"-f", "fixtures/sampleDesign.golden", tt.flag, " \t "}); err != nil {
+			if err := importCmd.Flags().Parse([]string{"-f", "fixtures/sampleDesign.golden", "--source-type", value}); err != nil {
 				t.Fatal(err)
 			}
-			err := importCmd.Args(importCmd, nil)
-			if err == nil {
-				t.Fatal("expected whitespace-only flag value to be rejected")
-			}
-			assert.EqualError(t, err, tt.want.Error())
+			assert.NoError(t, importCmd.Args(importCmd, nil))
 		})
 	}
 }
 
-func TestDesignImportArgsTrimNameAndSourceType(t *testing.T) {
+func TestDesignImportArgsTrimName(t *testing.T) {
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
-	oldName, oldSourceType, oldFile := name, sourceType, file
+	oldName, oldFile := name, file
 	t.Cleanup(func() {
-		name, sourceType, file = oldName, oldSourceType, oldFile
+		name, file = oldName, oldFile
 	})
 	defer utils.ResetCommandFlags(DesignCmd, t)
 
 	if err := importCmd.Flags().Parse([]string{
 		"-f", "fixtures/sampleDesign.golden",
 		"--name", "  Sample Design  ",
-		"--source-type", "  Kubernetes Manifest  ",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +352,6 @@ func TestDesignImportArgsTrimNameAndSourceType(t *testing.T) {
 		t.Fatalf("expected nonblank values to be accepted, got %v", err)
 	}
 	assert.Equal(t, "Sample Design", name)
-	assert.Equal(t, "Kubernetes Manifest", sourceType)
 }
 
 func TestImportPatternRejectsUnsupportedURLSchemes(t *testing.T) {
@@ -379,21 +373,53 @@ func TestImportPatternRejectsUnsupportedURLSchemes(t *testing.T) {
 		return httpmock.NewStringResponse(200, `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"Sample Design"}]`), nil
 	})
 
-	for _, file := range []string{"ftp://example.com/design.yaml", "file:///tmp/design.yaml", "FTP://example.com/design.yaml"} {
-		t.Run(file, func(t *testing.T) {
-			u, err := url.Parse(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = importPattern("", file, patternURL)
+	tests := []struct {
+		file       string
+		wantScheme string
+	}{
+		{file: "ftp://example.com/design.yaml", wantScheme: "ftp"},
+		{file: "file:///tmp/design.yaml", wantScheme: "file"},
+		{file: "FTP://example.com/design.yaml", wantScheme: "ftp"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			_, err := importPattern(tt.file, patternURL)
 			if err == nil {
-				t.Fatalf("expected unsupported URL scheme %q to be rejected", u.Scheme)
+				t.Fatalf("expected unsupported URL scheme %q to be rejected", tt.wantScheme)
 			}
-			assert.EqualError(t, err, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", u.Scheme)).Error())
+			assert.EqualError(t, err, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", tt.wantScheme)).Error())
 		})
 	}
 
 	assert.Zero(t, postCalls, "unsupported schemes must be rejected before sending the import request")
+}
+
+func TestImportPatternAcceptsCaseInsensitiveHTTPSchemes(t *testing.T) {
+	for _, rawURL := range []string{"HTTP://example.com/design.yaml", "HTTPS://example.com/design.yaml"} {
+		t.Run(rawURL, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			defer utils.StopMockery(t)
+			defer resetVariables()
+			defer utils.ResetCommandFlags(DesignCmd, t)
+			utils.TokenFlag = utils.GetToken(t)
+
+			var captured map[string]interface{}
+			patternURL := testContext.BaseURL + "/api/pattern/import"
+			httpmock.RegisterResponder("POST", patternURL, func(req *http.Request) (*http.Response, error) {
+				if err := json.NewDecoder(req.Body).Decode(&captured); err != nil {
+					return nil, err
+				}
+				return httpmock.NewStringResponse(200, `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"design.yaml"}]`), nil
+			})
+
+			_, err := importPattern(rawURL, patternURL)
+			assert.NoError(t, err)
+			assert.Equal(t, rawURL, captured["url"])
+			assert.Equal(t, "design.yaml", captured["name"])
+		})
+	}
 }
 
 func TestParseDesignImportURLTreatsWindowsDrivePathsAsLocal(t *testing.T) {
@@ -415,7 +441,7 @@ func TestParseDesignImportURLTreatsColonFileNamesAsLocal(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Nil(t, parsed)
 
-			_, err = importPattern("", file, "http://127.0.0.1:1/api/pattern/import")
+			_, err = importPattern(file, "http://127.0.0.1:1/api/pattern/import")
 			assert.Equal(t, utils.ErrFileReadCode, meshkiterrors.GetCode(err))
 		})
 	}

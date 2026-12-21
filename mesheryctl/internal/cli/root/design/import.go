@@ -68,12 +68,8 @@ mesheryctl design import -f design.yml -n design-name
 			return utils.ErrInvalidArgument(fmt.Errorf("design import does not accept positional arguments\n\n%s", errMsg))
 		}
 		name = strings.TrimSpace(name)
-		sourceType = strings.TrimSpace(sourceType)
 		if cmd.Flags().Changed("name") && name == "" {
 			return utils.ErrInvalidArgument(fmt.Errorf("flag --name must not be blank"))
-		}
-		if cmd.Flags().Changed("source-type") && sourceType == "" {
-			return utils.ErrInvalidArgument(fmt.Errorf("flag --source-type must not be blank"))
 		}
 		file = strings.TrimSpace(file)
 		if file == "" {
