@@ -197,6 +197,17 @@ describe('downloadContent', () => {
     );
   });
 
+  it('rejects empty blobs for PATTERN download', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers(),
+      blob: async () => new Blob([], { type: 'application/octet-stream' }),
+    });
+    await expect(downloadContent({ id: 'f1', type: PATTERN, name: 'f' })).rejects.toThrow(
+      'Download failed: Response is empty',
+    );
+  });
+
   it('rejects inherited properties on DOWNLOAD_PATH such as toString', async () => {
     await expect(downloadContent({ id: 'x', type: 'toString', name: 'x' })).rejects.toThrow(
       'Invalid type of content to download: toString',
@@ -271,6 +282,12 @@ describe('downloadFileFromContent', () => {
     expect(blob.type).toBe('application/json');
     expect(setAttributeSpy).toHaveBeenCalledWith('href', 'blob:fake-url');
     expect(setAttributeSpy).toHaveBeenCalledWith('download', 'data.json');
+  });
+
+  it('throws an error if content is empty', () => {
+    expect(() => downloadFileFromContent('', 'file.json', 'application/json')).toThrow(
+      'Cannot download empty content',
+    );
   });
 
   it('revokes the created object URL after initiating download to prevent memory leaks', () => {

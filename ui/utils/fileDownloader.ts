@@ -60,6 +60,9 @@ export default async function downloadContent({ id, type, name, source_type, par
     }
   })();
   const blob = await response.blob();
+  if (blob.size === 0) {
+    throw new Error('Download failed: Response is empty');
+  }
   const url = window.URL.createObjectURL(blob);
   try {
     downloadFileFromUrl(url, downloadName);
@@ -69,6 +72,9 @@ export default async function downloadContent({ id, type, name, source_type, par
 }
 
 export const downloadFileFromContent = (content, fileName, type) => {
+  if (!content) {
+    throw new Error('Cannot download empty content');
+  }
   const blob = new Blob([content], { type: type });
   const url = window.URL.createObjectURL(blob);
   downloadFileFromUrl(url, fileName);
