@@ -3961,7 +3961,7 @@
         "The token or the target context may not exist in meshconfig, or meshconfig could not be read or written."
       ],
       "suggestedRemediation": [
-        "Verify the token exists with `mesheryctl system token list` (create it with `mesheryctl system token create \u003ctoken-name\u003e`), verify the target context exists with `mesheryctl system context view`, and ensure your meshconfig file is accessible."
+        "Verify the token exists with `mesheryctl system token list` (create it with `mesheryctl system token create <token-name>`), verify the target context exists with `mesheryctl system context view`, and ensure your meshconfig file is accessible."
       ]
     },
     {
@@ -3978,7 +3978,7 @@
         "Assigning the token to the target context failed, and deleting the newly created token during rollback also failed."
       ],
       "suggestedRemediation": [
-        "Remove the orphaned token from meshconfig or run `mesheryctl system token delete \u003ctoken-name\u003e`, and verify the target context exists with `mesheryctl system context view`."
+        "Remove the orphaned token from meshconfig or run `mesheryctl system token delete <token-name>`, and verify the target context exists with `mesheryctl system context view`."
       ]
     },
     {
@@ -4523,6 +4523,45 @@
       ],
       "suggestedRemediation": [
         "Check that the model folder and everything in it is readable and holds only regular files, directories and symlinks, and that the temporary directory (TMPDIR) is writable and has free disk space"
+      ]
+    },
+    {
+      "code": "mesheryctl-1290",
+      "moniker": "ErrGenerateInvalidModelVersionsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1290",
+      "severity": "alert",
+      "shortDescription": "Invalid model version generated",
+      "longDescription": "registry generate wrote model version directories that are not semantic versions",
+      "probableCause": [
+        "The model's source URL does not point at a released version",
+        "The registrant derived the version from a URL path segment or file name that is not a version"
+      ],
+      "suggestedRemediation": [
+        "Point the model's source URL at a released version; for GitHub sources use git://github.com/<owner>/<repo>/<branch>/<path>",
+        "Remove the generated model version directories before regenerating"
+      ]
+    },
+    {
+      "code": "mesheryctl-1291",
+      "moniker": "ErrGenerateModelVersionSnapshotCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1291",
+      "severity": "alert",
+      "shortDescription": "Unable to inspect generated model versions",
+      "probableCause": [
+        "The models output directory is not readable",
+        "Insufficient filesystem permissions"
+      ],
+      "suggestedRemediation": [
+        "Ensure the models output directory exists and is readable",
+        "Run mesheryctl registry generate from a writable checkout of your Meshery fork"
       ]
     }
   ],

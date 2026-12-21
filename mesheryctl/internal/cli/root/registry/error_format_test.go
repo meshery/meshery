@@ -53,6 +53,7 @@ func TestRegistryErrors_NilErrorPanicGuards(t *testing.T) {
 		{"ErrParsingRelationship with nil error", func() error { return ErrParsingRelationship(nil, "my-model") }},
 		{"ErrPublish with nil error", func() error { return ErrPublish(nil, "website") }},
 		{"ErrModelGenerationFailed with nil error", func() error { return ErrModelGenerationFailed("my-model", nil) }},
+		{"ErrGenerateModelVersionSnapshot with nil error", func() error { return ErrGenerateModelVersionSnapshot(nil) }},
 		{"ErrPurgeReadModelsDir with nil error", func() error { return ErrPurgeReadModelsDir(nil, "./models") }},
 		{"ErrPurgeRemove with nil error", func() error { return ErrPurgeRemove(nil, "./models/v1.0.0") }},
 	}
