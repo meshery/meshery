@@ -394,6 +394,8 @@ func TestHardResetClearsInMemoryLocalProviderExtensions(t *testing.T) {
 	resetRec := httptest.NewRecorder()
 	h.ResetSystemDatabase(resetRec, resetReq, nil, user, lp)
 	require.Equal(t, http.StatusOK, resetRec.Code, "hard reset failed: %s", resetRec.Body.String())
+	require.True(t, dbHandler.Migrator().HasIndex("meshery_results", "idx_meshery_results_performance_profile"),
+		"REST hard reset must recreate the saved-results profile index")
 
 	archiveInfo, err := os.Stat(archiveDir)
 	require.NoError(t, err)

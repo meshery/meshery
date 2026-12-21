@@ -1013,3 +1013,59 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 		t.Fatalf("json.Marshal(results) failed: %v", err)
 	}
 }
+
+func TestGetBoardStatCalculation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"dashboard":{"panels":[
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"values":false,"limit":10},"colorMode":"value"}},
+			{"type":"stat"},
+			{"type":"timeseries","options":{"reduceOptions":{"calcs":["min"]}}},
+			{"type":"custom","options":["plugin-specific"]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["median"]}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min","last"]}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"fields":"/filtered/"}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"values":true}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":"min"}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":[],"limit":10}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"]}},"targets":[{"expr":"up","instant":true}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["max"]}},"targets":[{"expr":"up","range":true},{"expr":"up","range":true,"instant":true}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["last"]}},"transformations":[{"id":"reduce","disabled":true},{"id":"reduce"}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["lastNotNull"]}},"transformations":[{"id":"reduce","disabled":true}],"targets":[{"expr":"up","instant":true,"hide":true},{"expr":" ","instant":true},{"expr":"up","range":true,"instant":false}]},
+			{"type":"stat","targets":[{"expr":"up","instant":true}],"transformations":[{"id":"reduce"}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["max"]}},"targets":[{"expr":"up","range":false}]}
+		]}}`))
+	}))
+	defer srv.Close()
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "uptime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(board)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		Panels []map[string]any `json:"panels"`
+	}
+	if err := json.Unmarshal(wire, &response); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"min", "", "", "", "unsupported",
+		"unsupported", "unsupported", "unsupported", "unsupported", "",
+		"unsupported", "unsupported", "unsupported", "lastNotNull", "",
+		"max", // Legacy Grafana falls back to Range when neither query mode is enabled.
+	}
+	if len(response.Panels) != len(want) {
+		t.Fatalf("got %d panels, want %d", len(response.Panels), len(want))
+	}
+	for i, calc := range want {
+		got, present := response.Panels[i]["statCalculation"]
+		if present != (calc != "") || (present && got != calc) {
+			t.Errorf("panel %d statCalculation = %v (present: %t), want %q", i, got, present, calc)
+		}
+		if _, present := response.Panels[i]["reduceOptions"]; present {
+			t.Errorf("panel %d exposes reduceOptions", i)
+		}
+	}
+}

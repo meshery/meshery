@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildVarValues, resolveDatasourceUid, resolveExpr } from './resolve';
+import { buildVarValues, resolveDatasource, resolveDatasourceUid, resolveExpr } from './resolve';
 import { variableReferences } from '../common/promql';
 import type { Datasource, TemplateVar, TimeWindow } from './types';
 
@@ -487,6 +487,9 @@ describe('resolveDatasourceUid', () => {
     ];
     expect(resolveDatasourceUid('$datasource', vars, datasources)).toBe('prom-uid');
     expect(resolveDatasourceUid('${datasource}', vars, datasources)).toBe('prom-uid');
+    expect(resolveDatasourceUid('${datasource:raw}', vars, datasources)).toBe('prom-uid');
+    expect(resolveDatasourceUid('[[datasource]]', vars, datasources)).toBe('prom-uid');
+    expect(resolveDatasourceUid('[[datasource:raw]]', vars, datasources)).toBe('prom-uid');
   });
 
   it('falls back to the default datasource for unset var, empty, or "default"', () => {
@@ -495,7 +498,149 @@ describe('resolveDatasourceUid', () => {
     expect(resolveDatasourceUid('default', [], datasources)).toBe('prom-uid');
   });
 
-  it('passes through a concrete uid', () => {
+  it('passes through a concrete uid, known or unknown', () => {
     expect(resolveDatasourceUid('loki-uid', [], datasources)).toBe('loki-uid');
+    expect(resolveDatasourceUid('not-listed', [], datasources)).toBe('not-listed');
   });
+
+  it('matches literal extended-syntax datasource names without template variables', () => {
+    const catalog: Datasource[] = [
+      { uid: 'prom-default', name: 'Prometheus', type: 'prometheus', isDefault: true },
+      { uid: 'literal-bracket', name: '[[metrics]]', type: 'prometheus' },
+      { uid: 'literal-braced-format', name: '${metrics:raw}', type: 'prometheus' },
+      { uid: 'literal-bracket-format', name: '[[metrics:raw]]', type: 'prometheus' },
+    ];
+    expect(resolveDatasource('[[metrics]]', [], catalog)).toEqual({ uid: 'literal-bracket' });
+    expect(resolveDatasource('${metrics:raw}', [], catalog)).toEqual({
+      uid: 'literal-braced-format',
+    });
+    expect(resolveDatasource('[[metrics:raw]]', [], catalog)).toEqual({
+      uid: 'literal-bracket-format',
+    });
+  });
+
+  it('prefers a declared datasource variable over a literal extended-syntax name', () => {
+    const catalog: Datasource[] = [
+      { uid: 'prom-default', name: 'Prometheus', type: 'prometheus', isDefault: true },
+      { uid: 'literal-bracket', name: '[[metrics]]', type: 'prometheus' },
+    ];
+    const vars: TemplateVar[] = [
+      { name: 'metrics', type: 'datasource', query: 'prometheus', current: ['Prometheus'] },
+    ];
+    expect(resolveDatasource('[[metrics]]', vars, catalog)).toEqual({ uid: 'prom-default' });
+  });
+
+  const mixed: Datasource[] = [
+    { uid: 'logs-main', name: 'Loki', type: 'loki', isDefault: true },
+    { uid: 'metrics-prod', name: 'Prometheus', type: 'prometheus' },
+  ];
+
+  it('resolves an unset variable within the type its query requires, not the default', () => {
+    const vars: TemplateVar[] = [{ name: 'source', type: 'datasource', query: 'prometheus' }];
+    expect(resolveDatasource('$source', vars, mixed)).toEqual({ uid: 'metrics-prod' });
+    expect(resolveDatasourceUid('$source', vars, mixed)).toBe('metrics-prod');
+  });
+
+  it('keeps the required type when the saved selection is another type', () => {
+    const vars: TemplateVar[] = [
+      { name: 'source', type: 'datasource', query: 'prometheus', current: ['Loki'] },
+    ];
+    expect(resolveDatasource('$source', vars, mixed).uid).toBe('metrics-prod');
+  });
+
+  it('matches the datasource type case-insensitively', () => {
+    const vars: TemplateVar[] = [{ name: 'source', type: 'datasource', query: 'Prometheus' }];
+    expect(resolveDatasource('$source', vars, mixed).uid).toBe('metrics-prod');
+  });
+
+  it('resolves a saved selection of the required type to that datasource, not the type default', () => {
+    const datasources: Datasource[] = [
+      { uid: 'metrics-default', name: 'Prometheus default', type: 'prometheus', isDefault: true },
+      { uid: 'metrics-saved', name: 'Prometheus saved', type: 'prometheus' },
+    ];
+    const vars: TemplateVar[] = [
+      { name: 'source', type: 'datasource', query: 'prometheus', current: ['Prometheus saved'] },
+    ];
+    expect(resolveDatasource('$source', vars, datasources).uid).toBe('metrics-saved');
+  });
+
+  it('resolves two datasource variables of different types on the same board', () => {
+    const vars: TemplateVar[] = [
+      { name: 'metrics', type: 'datasource', query: 'prometheus' },
+      { name: 'logs', type: 'datasource', query: 'loki' },
+    ];
+    expect(resolveDatasource('$metrics', vars, mixed).uid).toBe('metrics-prod');
+    expect(resolveDatasource('$logs', vars, mixed).uid).toBe('logs-main');
+  });
+
+  it('reports a resolution error when no datasource of the required type exists', () => {
+    const vars: TemplateVar[] = [{ name: 'source', type: 'datasource', query: 'prometheus' }];
+    const onlyLoki: Datasource[] = [
+      { uid: 'logs-main', name: 'Loki', type: 'loki', isDefault: true },
+    ];
+    const result = resolveDatasource('$source', vars, onlyLoki);
+    expect(result.uid).toBe('');
+    expect(result.error).toMatch(/prometheus/);
+    expect(resolveDatasourceUid('$source', vars, onlyLoki)).toBe('');
+  });
+
+  it('reports a resolution error when there are no datasources at all', () => {
+    const vars: TemplateVar[] = [{ name: 'source', type: 'datasource', query: 'prometheus' }];
+    expect(resolveDatasource('$source', vars, [])).toEqual({
+      uid: '',
+      error: 'No datasource of type "prometheus" is available for the "source" variable.',
+    });
+    expect(resolveDatasourceUid('$source', vars, [])).toBe('');
+  });
+
+  it.each(['$dsType', '${dsType}', '${dsType:raw}', '[[dsType]]', '[[dsType:raw]]'])(
+    'resolves a %s query type from the referenced variable, not the default',
+    (query) => {
+      const vars: TemplateVar[] = [
+        { name: 'dsType', type: 'custom', current: ['prometheus'] },
+        { name: 'source', type: 'datasource', query },
+      ];
+      expect(resolveDatasource('$source', vars, mixed)).toEqual({ uid: 'metrics-prod' });
+      expect(resolveDatasourceUid('$source', vars, mixed)).toBe('metrics-prod');
+    },
+  );
+
+  it.each(['$dsType', '${dsType}', '${dsType:raw}', '[[dsType]]', '[[dsType:raw]]'])(
+    'reports an error instead of using the default for an unresolved %s query type',
+    (query) => {
+      const vars: TemplateVar[] = [
+        { name: 'dsType', type: 'custom', current: [] },
+        { name: 'source', type: 'datasource', query },
+      ];
+      const result = resolveDatasource('$source', vars, mixed);
+      expect(result.uid).toBe('');
+      expect(result.error).toMatch(/Unable to resolve datasource type/);
+      expect(result.error).toMatch(/dsType/);
+      expect(result.error).not.toMatch(/No datasource of type/);
+      expect(resolveDatasourceUid('$source', vars, mixed)).toBe('');
+    },
+  );
+
+  it('reports a resolution error when the catalog failed and a datasource variable is unset', () => {
+    const vars: TemplateVar[] = [{ name: 'source', type: 'datasource', query: 'prometheus' }];
+    const result = resolveDatasource('$source', vars, [], { typed: false });
+    expect(result.uid).toBe('');
+    expect(result.error).toMatch(/Could not resolve a datasource for the "source" variable/);
+  });
+
+  it('keeps a saved concrete datasource uid when the catalog failed', () => {
+    const vars: TemplateVar[] = [
+      { name: 'source', type: 'datasource', query: 'prometheus', current: ['saved-uid'] },
+    ];
+    expect(resolveDatasource('$source', vars, [], { typed: false })).toEqual({ uid: 'saved-uid' });
+  });
+
+  it.each(['', 'default'])(
+    'reports a resolution error for an unresolvable direct datasource reference %j',
+    (ref) => {
+      const result = resolveDatasource(ref, [], [], { typed: false });
+      expect(result.uid).toBe('');
+      expect(result.error).toMatch(/Could not resolve a datasource for the target/);
+    },
+  );
 });

@@ -366,9 +366,8 @@ func printPurgePlan(plan *purgePlan) {
 
 // applyPurgePlan deletes the version directories marked for removal. It
 // re-verifies each target path resolves within modelsDir before deleting it,
-// as defense in depth against ever deleting above ./models. Each failure is
-// both logged (utils.Log.Error is what renders the MeshKit code, cause and
-// remediation) and returned, so the caller can propagate it.
+// as defense in depth against ever deleting above ./models. Failures are
+// returned, not logged: the root command prints the returned error.
 func applyPurgePlan(modelsDir string, plan *purgePlan) (removed int, failed []error) {
 	names := make([]string, 0, len(plan.models))
 	for name := range plan.models {
@@ -380,15 +379,11 @@ func applyPurgePlan(modelsDir string, plan *purgePlan) (removed int, failed []er
 		for _, version := range plan.models[name].remove {
 			path := filepath.Join(modelsDir, name, version)
 			if !isWithinDir(modelsDir, path) {
-				unsafe := ErrPurgeUnsafePath(path, modelsDir)
-				utils.Log.Error(unsafe)
-				failed = append(failed, unsafe)
+				failed = append(failed, ErrPurgeUnsafePath(path, modelsDir))
 				continue
 			}
 			if err := os.RemoveAll(path); err != nil {
-				wrapped := ErrPurgeRemove(err, path)
-				utils.Log.Error(wrapped)
-				failed = append(failed, wrapped)
+				failed = append(failed, ErrPurgeRemove(err, path))
 				continue
 			}
 			utils.Log.Info("Removed ", filepath.Join(name, version))

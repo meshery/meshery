@@ -68,6 +68,6 @@ func (m *Map) UnmarshalJSON(b []byte) error {
 
 // UnmarshalText will unmarshall text value into
 // the map representation of this value.
-func (m Map) UnmarshalText(text []byte) error {
-	return json.Unmarshal(text, &m)
+func (m *Map) UnmarshalText(text []byte) error {
+	return m.UnmarshalJSON(text)
 }
