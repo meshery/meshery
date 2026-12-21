@@ -119,12 +119,15 @@ describe('Design Configurator code editor input', () => {
 
   // A `services` entry is null while its key is typed (`web:` before its body),
   // and for `web: ~`, an empty list item or `{web}`. The service avatars must
-  // skip it rather than read `.traits` of null.
+  // skip it rather than read `.traits` of null. Scalar entries have no traits
+  // either and must be skipped the same way.
   it.each([
     ['an entry key typed one character at a time', 'name: demo\nservices:\n  web:', true],
     ['an entry set to ~', 'name: demo\nservices:\n  web: ~\n', false],
     ['an empty list item', 'name: demo\nservices:\n  -\n', false],
     ['a flow entry with no value', 'name: demo\nservices: {web}\n', false],
+    ['a string entry typed one character at a time', 'name: demo\nservices:\n  web: hello\n', true],
+    ['a number entry', 'name: demo\nservices:\n  web: 123\n', false],
   ])('keeps the page when a services map holds %s', (_label, text, typed) => {
     render(<DesignConfigurator />);
     const editor = screen.getByLabelText('design yaml');
