@@ -8,6 +8,8 @@ on:
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
+      - "docs/tests/sidebar-toggle.test.js"
+      - "docs/static/js/main.js"
       - "docs/layouts/partials/pagination.html"
       - "docs/data/errorref/**"
       - "docs/data/versions.yml"
@@ -24,6 +26,8 @@ on:
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
+      - "docs/tests/sidebar-toggle.test.js"
+      - "docs/static/js/main.js"
       - "docs/layouts/partials/pagination.html"
       - "docs/data/errorref/**"
       - "docs/data/versions.yml"
@@ -72,6 +76,9 @@ jobs:
 
       - name: Run version navigation and layout tests
         run: python3 docs/tests/test_version_navigation.py
+
+      - name: Test the docs sidebar toggle
+        run: node --test docs/tests/sidebar-toggle.test.js
 
       - name: Install Hugo Extended
         uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3

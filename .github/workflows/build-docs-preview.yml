@@ -101,6 +101,14 @@ jobs:
           Disallow: /
           ROBOTS
 
+      - name: Test the built search page
+        if: github.event.action != 'closed'
+        run: node --test docs/tests/search-page.test.js
+
+      - name: Test keyboard navigation in the built docs
+        if: github.event.action != 'closed'
+        run: node --test docs/tests/skip-link.test.js
+
       - name: Stage preview artifact
         # upload-artifact v4 flattens a path list of one directory, so a closed
         # run that uploaded only pr/ put number and action at the artifact root.

@@ -250,8 +250,8 @@ SHEET_CRED="$(base64 &lt; "$SHEET_KEY_FILE" | tr -d '\n')"</code></pre>
 
 <p>Treat both the JSON key and its base64 encoding as secrets. Keep them out of shell startup files and version control.</p>
 
-{{% alert color="warning" title="Invalid JWT Token" %}}
-An empty or malformed <code>SHEET_CRED</code> can cause an <code>Invalid JWT Token</code> error. In the same shell where you will run <code>mesheryctl</code>, check the variable with <code>test -n "${SHEET_CRED:-}"</code>. The check succeeds when the variable is nonempty and prints nothing. If the check fails or the error persists, verify the JSON key path and load the credential again.
+{{% alert color="warning" title="Invalid Google Sheets credential" %}}
+A malformed <code>SHEET_CRED</code> causes an <code>Invalid Google Sheets credential</code> error, which includes the reason the credential was rejected. An empty one causes a <code>Spreadsheet Credentials is required</code> error. In the same shell where you will run <code>mesheryctl</code>, check the variable with <code>test -n "${SHEET_CRED:-}"</code>. The check succeeds when the variable is nonempty and prints nothing. If the check fails or the error persists, verify the JSON key path and load the credential again.
 {{% /alert %}}
 
 <h4>4. Make the CSV Tabs Available to mesheryctl</h4>
