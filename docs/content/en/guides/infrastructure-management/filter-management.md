@@ -54,7 +54,7 @@ The `--name` flag applies only to local file imports. Remote URL imports do not 
 
 {{< tabpane text=true >}}
 {{% tab header="Meshery UI" %}}
-The Filters page lists every filter you own, in grid or table view. Filter the list by **Visibility** (Public, Private, and, when the Catalog is enabled, Published), and sort it by visibility or by name and date columns. Each filter offers these actions:
+The Filters page lists every filter you own, in grid or table view. Filter the list by **Visibility** (Public, Private, and, when the Catalog is enabled, Published), and sort table rows by **Visibility**. Each filter offers these actions:
 
 - **Config**: edit the filter's configuration.
 - **Download**: download the filter binary. The progress indicator stays visible while Meshery retrieves the file, then clears on success or failure. A failed download shows an error notification.
