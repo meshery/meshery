@@ -303,6 +303,15 @@ func TestVerifyToken_Base64URLClaims(t *testing.T) {
 	}
 }
 
+func TestVerifyToken_RejectsInvalidBase64URLClaims(t *testing.T) {
+	provider := newTestRemoteProvider(t, "http://localhost:9876")
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"test-key","typ":"JWT"}`))
+	invalidToken := header + ".not+valid+base64url.sig"
+	if _, err := provider.VerifyToken(invalidToken); err == nil {
+		t.Error("VerifyToken accepted a token with invalid base64url claims")
+	}
+}
+
 // A stale HttpOnly login-state cookie from a cancelled regular login cannot
 // be replaced by the anonymous Sign In link's document.cookie write, so the
 // anonymous exit must clear it server-side.
