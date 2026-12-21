@@ -93,13 +93,13 @@ mesheryctl --verbose
 }
 
 // Execute adds all child commands to the root command and sets flags appropriately.
-// This is called by main.main(). It only needs to happen once to the RootCmd.
+// It only needs to happen once to the RootCmd.
 func Execute() error {
 	return ExecuteContext(context.Background())
 }
 
 // ExecuteContext executes the root command with the caller's context so
-// commands observe its cancellation.
+// commands observe its cancellation. This is called by main.main().
 func ExecuteContext(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
