@@ -163,9 +163,7 @@ mesheryctl model build [model-name]/[model-version]
 
 		buildSource, cleanup, err := prepareModelBuildSource(folder)
 		if err != nil {
-			err = ErrModelBuild(err)
-			utils.Log.Error(err)
-			return err
+			return ErrModelBuild(err)
 		}
 		defer cleanup()
 
