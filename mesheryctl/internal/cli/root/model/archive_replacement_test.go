@@ -11,6 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func refusesArchiveReplacement() bool {
+	switch runtime.GOOS {
+	case "darwin", "freebsd", "openbsd", "netbsd", "dragonfly", "aix", "solaris":
+		return true
+	}
+	return false
+}
+
 func TestArchiveReplacementCloseFailure(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "archive.tar")
@@ -28,13 +36,39 @@ func TestArchiveReplacementCloseFailure(t *testing.T) {
 		_, err := f.WriteString("replacement")
 		return err
 	})
-	require.ErrorIs(t, err, closeErr)
+	if refusesArchiveReplacement() {
+		require.ErrorContains(t, err, "cannot guarantee native ACL preservation")
+	} else {
+		require.ErrorIs(t, err, closeErr)
+	}
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "original", string(got))
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
+}
+
+func TestNewArchiveCloseFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "archive.tar")
+	closeErr := errors.New("delayed close failure")
+	oldClose := closeArchiveTempFile
+	closeArchiveTempFile = func(f *os.File) error {
+		if err := f.Close(); err != nil {
+			return err
+		}
+		return closeErr
+	}
+	t.Cleanup(func() { closeArchiveTempFile = oldClose })
+	err := saveArchiveFile(path, 0o600, func(f *os.File) error {
+		_, err := f.WriteString("archive")
+		return err
+	})
+	require.ErrorIs(t, err, closeErr)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
 }
 
 func TestArchiveReplacementLongName(t *testing.T) {
@@ -69,7 +103,11 @@ func TestArchiveReplacementDetectsChangedDestination(t *testing.T) {
 		}
 		return os.WriteFile(path, []byte("concurrent"), 0o600)
 	})
-	require.ErrorContains(t, err, "archive changed")
+	if refusesArchiveReplacement() {
+		require.ErrorContains(t, err, "cannot guarantee native ACL preservation")
+	} else {
+		require.ErrorContains(t, err, "archive changed")
+	}
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "concurrent", string(got))
@@ -93,7 +131,11 @@ func TestArchiveReplacementDetectsChangedSymlink(t *testing.T) {
 		}
 		return os.Symlink(second, link)
 	})
-	require.ErrorContains(t, err, "archive path changed")
+	if refusesArchiveReplacement() {
+		require.ErrorContains(t, err, "cannot guarantee native ACL preservation")
+	} else {
+		require.ErrorContains(t, err, "archive path changed")
+	}
 	for _, tc := range []struct{ path, expected string }{{first, "first"}, {second, "second"}} {
 		got, err := os.ReadFile(tc.path)
 		require.NoError(t, err)
