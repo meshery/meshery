@@ -54,7 +54,8 @@ function escapeLabelValue(value: string): string {
 
 // renderLegend resolves a Grafana legendFormat template (e.g. "{{pod}}")
 // against a Prometheus series' metric labels, falling back to a compact
-// label-set representation.
+// label-set representation. Values substituted through a legendFormat template
+// stay raw (as in Grafana); only the fallback representation is escaped.
 export function renderLegend(
   legendFormat: string | undefined,
   metric: Record<string, string>,
