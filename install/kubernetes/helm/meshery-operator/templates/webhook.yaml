@@ -207,7 +207,7 @@ subjects:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ $fullname }}-webhook-teardown
+  name: {{ include "meshery-operator.hookJobName" (dict "fullname" $fullname "hook" "webhook-teardown") }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "meshery-operator.labels" . | nindent 4 }}

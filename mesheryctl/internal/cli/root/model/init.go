@@ -70,11 +70,8 @@ mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// validation done above that args contains exactly one argument
 		modelName := args[0]
-		path := modelInitFlags.Path
-		// immediately remove trailing folder separator
-		path = strings.TrimRight(path, string(os.PathSeparator))
-		// this will make it in one format
-		path = filepath.Join(path)
+		// Clean drops a trailing separator but keeps a root such as "/".
+		path := filepath.Clean(modelInitFlags.Path)
 
 		utils.Log.Infof("Creating new Meshery model: %s", modelName)
 
