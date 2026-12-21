@@ -58,6 +58,9 @@ func TestMesheryServiceExcludesConnectionTestPod(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
+	if got := hook.Labels["app.kubernetes.io/instance"]; got != "meshery" {
+		t.Fatalf("hook release label = %q, want meshery", got)
+	}
 	selector := labels.SelectorFromSet(svc.Spec.Selector)
 	if selector.Empty() || !selector.Matches(labels.Set(deploy.Spec.Template.Labels)) {
 		t.Fatalf("Service selector %q does not select the server Pod template", selector)
