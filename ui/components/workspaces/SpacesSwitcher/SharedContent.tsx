@@ -43,6 +43,10 @@ const SharedContent = () => {
     setFilters((prev) => ({
       ...prev,
       type: event.target.value,
+      sortBy:
+        event.target.value === RESOURCE_TYPE.VIEW && prev.sortBy.startsWith('visibility ')
+          ? 'updated_at desc'
+          : prev.sortBy,
       designsPage: 0,
       viewsPage: 0,
     }));

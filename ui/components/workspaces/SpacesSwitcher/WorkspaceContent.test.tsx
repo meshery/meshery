@@ -45,7 +45,12 @@ vi.mock('./components', () => ({
       <option value="updated_at desc">Last Modified</option>
       <option value="name asc">A to Z</option>
       <option value="created_at asc">Oldest</option>
-      {includeVisibility && <option value="visibility asc">Visibility A to Z</option>}
+      {includeVisibility && (
+        <>
+          <option value="visibility asc">Visibility A to Z</option>
+          <option value="visibility desc">Visibility Z to A</option>
+        </>
+      )}
     </select>
   ),
   TableListHeader: () => null,
@@ -141,6 +146,20 @@ describe('WorkspaceContent sort order', () => {
       workspaceId: 'ws-1',
       order: 'visibility desc',
       page: 0,
+    });
+  });
+
+  it('resets visibility sort when switching from Designs to Views', () => {
+    render(<WorkspaceContent workspace={{ id: 'ws-1', name: 'Test Workspace' }} />);
+
+    fireEvent.change(screen.getByTestId('sort-by-select'), {
+      target: { value: 'visibility desc' },
+    });
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'view' } });
+
+    expect(getViewsQuerySpy.mock.calls.at(-1)?.[0]).toMatchObject({
+      workspaceId: 'ws-1',
+      order: 'updated_at desc',
     });
   });
 });
