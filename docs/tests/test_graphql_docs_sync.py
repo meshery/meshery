@@ -187,12 +187,27 @@ class GraphQLDocsSyncTests(unittest.TestCase):
                 '@deprecated(reason: "Use fetchResults() instead")',
             ),
             ("metadata: Map", r'@deprecated(reason: "See \"details\" #1 }")'),
+            ("metadata: Map", '@deprecated(reason: """See \\"""\nand } in #42""")'),
             ("scalar Time", '@specifiedBy(url: "https://example.org/Time(v2)")'),
         ):
             with self.subTest(field=field):
                 schema = self.schema_text.replace(field, f"{field} {directive}", 1)
                 self.assertNotEqual(schema, self.schema_text)
                 self.assertEqual(check_sync(schema, self.doc_text), [])
+
+    def test_multiline_field_description_does_not_hide_type_drift(self) -> None:
+        description = '  """Example from #42:\n  { key: "value" }\n  """\n'
+        schema = self.schema_text.replace(
+            "  metadata: Map\n", description + "  metadata: Map\n", 1
+        )
+        self.assertNotEqual(schema, self.schema_text)
+        self.assertEqual(check_sync(schema, self.doc_text), [])
+
+        changed = schema.replace("  metadata: Map\n", "  metadata: Map!\n", 1)
+        self.assertIn(
+            "PerfProfile.metadata: documented type `Map` != schema `Map!`",
+            check_sync(changed, self.doc_text),
+        )
 
     def test_directive_string_does_not_hide_type_drift(self) -> None:
         schema = self.schema_text.replace(
