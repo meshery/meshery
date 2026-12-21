@@ -283,12 +283,15 @@ func TestListPagination(t *testing.T) {
 			})
 			utils.IsInteractiveTerminal = func() bool { return !tt.noTerminal }
 			reads := 0
-			display.ReadNavigationKey = func() (keyboard.Key, error) {
+			display.ReadNavigationKey = func() (<-chan keyboard.KeyEvent, func(), error) {
 				if reads >= len(tt.keys) {
 					t.Fatal("unexpected key read")
 				}
+				events := make(chan keyboard.KeyEvent, 1)
+				events <- keyboard.KeyEvent{Key: tt.keys[reads]}
+				close(events)
 				reads++
-				return tt.keys[reads-1], nil
+				return events, func() {}, nil
 			}
 
 			var requested []string

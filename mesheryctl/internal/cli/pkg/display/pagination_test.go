@@ -252,16 +252,20 @@ func TestListAsyncPaginationNavigation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			originalReadKey := ReadNavigationKey
 			t.Cleanup(func() { ReadNavigationKey = originalReadKey })
-			reads := 0
-			ReadNavigationKey = func() (keyboard.Key, error) {
-				reads++
-				if reads == 1 {
-					return keyboard.KeyTab, nil
+			opens, closes := 0, 0
+			ReadNavigationKey = func() (<-chan keyboard.KeyEvent, func(), error) {
+				opens++
+				if opens > 1 {
+					t.Fatal("reopened keyboard with a queued event")
 				}
-				if reads > 2 {
-					t.Fatal("unexpected key read")
-				}
-				return tt.afterTab, tt.readErr
+				events := make(chan keyboard.KeyEvent, 2)
+				events <- keyboard.KeyEvent{Key: keyboard.KeyTab}
+				events <- keyboard.KeyEvent{Key: tt.afterTab, Err: tt.readErr}
+				close(events)
+				return events, func() {
+					assert.Empty(t, events, "keyboard closed before consuming the queued event")
+					closes++
+				}, nil
 			}
 
 			var requested []string
@@ -282,7 +286,8 @@ func TestListAsyncPaginationNavigation(t *testing.T) {
 
 			assert.ErrorIs(t, err, tt.readErr)
 			assert.Equal(t, tt.wantPages, requested)
-			assert.Equal(t, 2, reads)
+			assert.Equal(t, 1, opens)
+			assert.Equal(t, 1, closes)
 		})
 	}
 }
