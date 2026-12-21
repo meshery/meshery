@@ -88,7 +88,9 @@ export function renderLegend(
     .map(([k, v]) => `${formatLabelKey(k)}="${escapeLabelValue(String(v))}"`)
     .join(', ');
   if (bareName && labels) return `${bareName}{${labels}}`;
-  return bareName || (labels ? `{${labels}}` : 'value');
+  // An empty label set renders as {} so it cannot collide with a series whose
+  // __name__ is the literal string "value".
+  return bareName || `{${labels}}`;
 }
 
 // parsePromMatrix converts a Prometheus query_range response into chart series.

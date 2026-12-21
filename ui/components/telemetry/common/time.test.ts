@@ -69,4 +69,26 @@ describe('renderLegend label escaping', () => {
     expect(renderLegend(undefined, { __name__: 'a b' })).toBe('{__name__="a b"}');
     expect(renderLegend(undefined, { __name__: 'a,b=c' })).toBe('{__name__="a,b=c"}');
   });
+
+  it('renders an empty label set as {} so it differs from a series named "value"', () => {
+    const empty = renderLegend(undefined, {});
+    const named = renderLegend(undefined, { __name__: 'value' });
+    expect(empty).toBe('{}');
+    expect(named).toBe('value');
+    expect(empty).not.toBe(named);
+  });
+
+  it('keeps an empty metric and a series named "value" distinct through parsePromMatrix', () => {
+    const resp = {
+      data: {
+        resultType: 'vector',
+        result: [
+          { metric: {}, value: [1, '1'] },
+          { metric: { __name__: 'value' }, value: [1, '2'] },
+        ],
+      },
+    };
+    const names = parsePromMatrix(resp).map((s) => s.name);
+    expect(new Set(names).size).toBe(2);
+  });
 });
