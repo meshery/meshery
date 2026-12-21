@@ -26,6 +26,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestApplyHelmCharts verifies applyHelmCharts across install, upgrade, and
+// uninstall actions. Its subtests mutate the package-level applyHelmChart seam,
+// so they must not run in parallel with each other or with other tests in this
+// package that use the same seam.
 func TestApplyHelmCharts(t *testing.T) {
 	previousApply := applyHelmChart
 	t.Cleanup(func() { applyHelmChart = previousApply })
@@ -66,7 +70,11 @@ func TestApplyHelmCharts(t *testing.T) {
 		assert.True(t, serverCfg.UpgradeIfInstalled)
 		assert.True(t, serverCfg.DryRun)
 		assert.Equal(t, wantDownloadLocation, serverCfg.DownloadLocation)
-		assert.NotEmpty(t, serverCfg.OverrideValues)
+		assert.Equal(t, utils.SetOverrideValues(currCtx, "latest", "https://meshery.example.com/callback", "https://provider.example.com"), serverCfg.OverrideValues)
+		envOverrides, ok := serverCfg.OverrideValues["env"].(map[string]any)
+		require.True(t, ok, "server override values must contain env map")
+		assert.Equal(t, "https://meshery.example.com/callback", envOverrides["MESHERY_SERVER_CALLBACK_URL"])
+		assert.Equal(t, "https://provider.example.com", envOverrides["PROVIDER_BASE_URLS"])
 
 		assert.Equal(t, utils.MesheryNamespace, operatorCfg.Namespace)
 		assert.Equal(t, mesheryOperatorReleaseName, operatorCfg.ReleaseName)
