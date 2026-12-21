@@ -4421,6 +4421,60 @@
         "Ensure the directory containing the token file is secure",
         "Run `mesheryctl system login` to re-authenticate"
       ]
+    },
+    {
+      "code": "mesheryctl-1284",
+      "moniker": "ErrAmbiguousNameCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1284",
+      "severity": "alert",
+      "shortDescription": "Ambiguous name prefix",
+      "longDescription": "More than one item matches the provided name prefix",
+      "probableCause": [
+        "The provided name prefix is shared by more than one item."
+      ],
+      "suggestedRemediation": [
+        "Provide more characters of the name, or the full ID."
+      ]
+    },
+    {
+      "code": "mesheryctl-1285",
+      "moniker": "ErrDuplicateNameCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1285",
+      "severity": "alert",
+      "shortDescription": "Duplicate name",
+      "longDescription": "More than one item shares the provided name",
+      "probableCause": [
+        "Several items share this name, so the name alone cannot identify one."
+      ],
+      "suggestedRemediation": [
+        "Provide the full ID of the item to use, instead of its name."
+      ]
+    },
+    {
+      "code": "mesheryctl-1286",
+      "moniker": "ErrIDLookupUnstableCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1286",
+      "severity": "alert",
+      "shortDescription": "Item list changed during lookup",
+      "longDescription": "The item list changed while mesheryctl was reading it",
+      "probableCause": [
+        "Another client modified the list between page requests."
+      ],
+      "suggestedRemediation": [
+        "Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."
+      ]
     }
   ],
   "schemaVersion": 2

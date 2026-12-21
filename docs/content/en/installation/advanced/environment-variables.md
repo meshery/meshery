@@ -22,7 +22,7 @@ It leaves out test-only variables, such as `RUN_INTEGRATION_TESTS` and `PATH_TO_
 | `PORT` | `8080` | HTTP listen port for Meshery Server. Local development targets commonly override this to `9081`. | `PORT=9081 make server` |
 | `LOG_LEVEL` | `4` | Numeric log level loaded from `server-config.env`. | `LOG_LEVEL=5 make server` |
 | `DEBUG` | `false` | Enables debug behavior and forces debug-level logging even when `LOG_LEVEL` is lower. | `DEBUG=true make server-local` |
-| `ADAPTER_URLS` | unset | Space- or comma-separated list of Meshery Adapter endpoints to pre-register at startup. | `ADAPTER_URLS='localhost:10000 localhost:10001' make server-local` |
+| `ADAPTER_URLS` | unset | Space- or comma-separated list of Meshery Adapter endpoints to pre-register at startup. Use `host:port` for running adapters. Meshery treats bare decimal ports such as `010000` and `10000` as the same entry. When Meshery successfully deploys a named Docker adapter on that port using its container alias, the alias and port replace the bare entry. | `ADAPTER_URLS='localhost:10000 localhost:10001' make server-local` |
 | `USER_DATA_FOLDER` | `$HOME/.meshery/config` | Directory used for Meshery Server state, including the SQLite database. | `USER_DATA_FOLDER=$HOME/.meshery-dev/config make server` |
 | `KUBECONFIG_FOLDER` | `$HOME/.kube` | Directory from which Meshery reads Kubernetes configuration files. | `KUBECONFIG_FOLDER=/home/appuser/.kube docker compose up meshery` |
 | `KEYS_PATH` | unset (the Meshery Server image sets `/app/server/permissions/keys.csv`) | Path to a CSV file of permission keys that Meshery seeds into its keys store at startup and after a database reset. | `KEYS_PATH=/home/appuser/.meshery/keys.csv make server` |

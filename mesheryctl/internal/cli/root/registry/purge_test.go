@@ -382,10 +382,16 @@ func TestPurgeCmdRunE_PropagatesRemovalFailures(t *testing.T) {
 	purgeRetain = 1
 	utils.SilentFlag = true
 
+	logOutput := utils.SetupMeshkitLoggerTesting(t, false)
+	utils.Log.UpdateErrorLogOutput(logOutput)
+	t.Cleanup(func() { utils.Log.UpdateErrorLogOutput(os.Stderr) })
+
 	err = purgeCmd.RunE(purgeCmd, nil)
 	require.Error(t, err)
 	assert.Equal(t, ErrPurgeRemoveCode, meshkiterrors.GetCode(err), "the structured error code must reach the caller")
 	assert.ErrorContains(t, err, filepath.Join(modelPath, "v1.0.0"), "the failing path must reach the caller")
+	assert.Contains(t, logOutput.String(), "1 failure")
+	assert.NotContains(t, logOutput.String(), "permission denied", "Cobra prints the returned error")
 }
 
 func TestPurgeCmdRunE_InvalidRetain(t *testing.T) {
