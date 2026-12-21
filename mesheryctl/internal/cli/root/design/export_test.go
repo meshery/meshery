@@ -144,8 +144,8 @@ func TestGetOwnerNameNonOKStatus(t *testing.T) {
 		if owner != "" {
 			t.Fatalf("expected empty owner name on error, got %s", owner)
 		}
-		if meshkiterrors.GetCode(err) != utils.ErrFailReqStatusCode {
-			t.Fatalf("expected ErrFailReqStatusCode (%s), got %s", utils.ErrFailReqStatusCode, meshkiterrors.GetCode(err))
+		if meshkiterrors.GetCode(err) != utils.ErrInactiveTokenCode {
+			t.Fatalf("expected ErrInactiveTokenCode (%s), got %s", utils.ErrInactiveTokenCode, meshkiterrors.GetCode(err))
 		}
 	})
 

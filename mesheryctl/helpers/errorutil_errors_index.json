@@ -4524,6 +4524,24 @@
       "suggestedRemediation": [
         "Check that the model folder and everything in it is readable and holds only regular files, directories and symlinks, and that the temporary directory (TMPDIR) is writable and has free disk space"
       ]
+    },
+    {
+      "code": "mesheryctl-1290",
+      "moniker": "ErrInactiveTokenCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1290",
+      "severity": "alert",
+      "shortDescription": "Authentication token rejected",
+      "probableCause": [
+        "The token may be inactive, expired or revoked, or the provider may no longer accept it."
+      ],
+      "suggestedRemediation": [
+        "Re-authenticate with `mesheryctl system login`.",
+        "To use a different environment instead, list or switch contexts with `mesheryctl system context`."
+      ]
     }
   ],
   "schemaVersion": 2

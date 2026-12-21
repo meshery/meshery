@@ -34,6 +34,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	servermodels "github.com/meshery/meshery/server/models"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 
 	"github.com/pkg/errors"
@@ -710,6 +711,11 @@ func savePerformanceProfile(mctlCfg *config.MesheryCtlConfig, payload []byte) (*
 
 	resp, err := utils.MakeRequest(req)
 	if err != nil {
+		// An authentication failure is about the token, not the performance
+		// profile API, so keep its actionable message and code intact.
+		if meshkiterrors.GetCode(err) == utils.ErrInactiveTokenCode {
+			return nil, err
+		}
 		return nil, ErrPerfProfileServer(err)
 	}
 
