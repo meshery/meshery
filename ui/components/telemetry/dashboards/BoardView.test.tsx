@@ -701,6 +701,7 @@ it('renders saved stat calculations per series and reports unsupported settings'
     { calc: 'min', data: matrix(), expected: ['No data'] },
     { calc: 'unsupported', data: replicas, expected: [] },
     { calc: 'unsupported', data: matrix(), expected: [] },
+    { calc: 'unsupported', error: 'Datasource unavailable', expected: [] },
   ];
   renderBoardWith(async (request) => {
     const { pathname } = new URL(request.url);
@@ -720,18 +721,21 @@ it('renders saved stat calculations per series and reports unsupported settings'
     }
     const { queries } = await request.json();
     return Response.json({
-      results: queries.map(({ id }: { id: string }) => ({
-        id,
-        response: { data: cases[Number(id.split(':')[0])].data },
-      })),
+      results: queries.map(({ id }: { id: string }) => {
+        const entry = cases[Number(id.split(':')[0])];
+        return entry.error ? { id, error: entry.error } : { id, response: { data: entry.data } };
+      }),
     });
   });
   await screen.findByText('0.00');
   const cards = screen.getAllByRole('article');
   expect(cards).toHaveLength(cases.length);
-  for (const [i, { expected }] of cases.entries()) {
+  for (const [i, { expected, error }] of cases.entries()) {
     const card = within(cards[i]);
-    if (expected.length === 0) {
+    if (error) {
+      expect(card.getByRole('alert')).toHaveTextContent(error);
+      expect(card.queryByText('This Grafana stat calculation is unsupported.')).toBeNull();
+    } else if (expected.length === 0) {
       expect(card.getByRole('status')).toHaveTextContent(
         'This Grafana stat calculation is unsupported.',
       );

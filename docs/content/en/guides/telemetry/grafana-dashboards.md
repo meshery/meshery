@@ -104,9 +104,11 @@ The dashboard library remains available for browsing while pin edits are disable
 - If a query fails or its result is missing, the panel shows any available
   data points alongside “Some panel queries failed.” followed by the error
   detail, including every distinct target datasource-resolution error. An
-  unsupported stat panel shows its calculation message alongside that warning.
+  unsupported stat panel with available points shows its calculation message
+  alongside that warning.
   If a query fails and the panel has no data points, it shows the full query
-  error when available, or “Failed to load panel data” otherwise.
+  error when available, or “Failed to load panel data” otherwise. This error takes
+  precedence over the calculation message in that state.
 
 Each response from Grafana is limited to 16 MiB, including datasource query
 responses. Larger responses return an explicit error instead of partial JSON. If

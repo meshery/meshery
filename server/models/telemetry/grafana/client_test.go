@@ -1031,7 +1031,8 @@ func TestGetBoardStatCalculation(t *testing.T) {
 			{"type":"stat","options":{"reduceOptions":{"calcs":["max"]}},"targets":[{"expr":"up","range":true},{"expr":"up","range":true,"instant":true}]},
 			{"type":"stat","options":{"reduceOptions":{"calcs":["last"]}},"transformations":[{"id":"reduce","disabled":true},{"id":"reduce"}]},
 			{"type":"stat","options":{"reduceOptions":{"calcs":["lastNotNull"]}},"transformations":[{"id":"reduce","disabled":true}],"targets":[{"expr":"up","instant":true,"hide":true},{"expr":" ","instant":true},{"expr":"up","range":true,"instant":false}]},
-			{"type":"stat","targets":[{"expr":"up","instant":true}],"transformations":[{"id":"reduce"}]}
+			{"type":"stat","targets":[{"expr":"up","instant":true}],"transformations":[{"id":"reduce"}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["max"]}},"targets":[{"expr":"up","range":false}]}
 		]}}`))
 	}))
 	defer srv.Close()
@@ -1053,6 +1054,7 @@ func TestGetBoardStatCalculation(t *testing.T) {
 		"min", "", "", "", "unsupported",
 		"unsupported", "unsupported", "unsupported", "unsupported", "",
 		"unsupported", "unsupported", "unsupported", "lastNotNull", "",
+		"max", // Legacy Grafana falls back to Range when neither query mode is enabled.
 	}
 	if len(response.Panels) != len(want) {
 		t.Fatalf("got %d panels, want %d", len(response.Panels), len(want))
