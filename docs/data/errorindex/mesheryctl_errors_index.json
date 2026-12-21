@@ -995,7 +995,7 @@
       },
       "numericCode": "1064",
       "severity": "alert",
-      "shortDescription": "Error applying manifest with update:. and delete:"
+      "shortDescription": "Error applying manifest"
     },
     {
       "code": "mesheryctl-1065",
@@ -1006,7 +1006,7 @@
       },
       "numericCode": "1065",
       "severity": "alert",
-      "shortDescription": "Error applying operator manifests with update:. and delete:"
+      "shortDescription": "Error applying operator manifests"
     },
     {
       "code": "mesheryctl-1066",
@@ -1031,12 +1031,10 @@
       "shortDescription": "Unsupported platform",
       "longDescription": "The provided platform is not supported.",
       "probableCause": [
-        "The platform",
-        "is not supported for the deployment of Meshery."
+        "The platform is not supported for the deployment of Meshery"
       ],
       "suggestedRemediation": [
-        "Supported platforms are:\n\n- docker\n- kubernetes\n\n Verify this setting in your meshconfig at",
-        "or verify by executing `mesheryctl system context view`"
+        "Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`"
       ]
     },
     {
@@ -2515,10 +2513,10 @@
       "shortDescription": "Failed to convert concurrent-request",
       "longDescription": "Invalid concurrent-request value provided",
       "probableCause": [
-        "The concurrent-request flag value is not a valid integer"
+        "The concurrent-request flag value is not an integer of 0 or more"
       ],
       "suggestedRemediation": [
-        "Provide a valid integer value for concurrent-request"
+        "Provide an integer of 0 or more for concurrent-request"
       ]
     },
     {
@@ -2533,10 +2531,10 @@
       "shortDescription": "Failed to convert qps",
       "longDescription": "Invalid qps value provided",
       "probableCause": [
-        "The qps flag value is not a valid integer"
+        "The qps flag value is not an integer of 0 or more"
       ],
       "suggestedRemediation": [
-        "Provide a valid integer value for qps"
+        "Provide an integer of 0 or more for qps"
       ]
     },
     {
@@ -4474,6 +4472,57 @@
       ],
       "suggestedRemediation": [
         "Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."
+      ]
+    },
+    {
+      "code": "mesheryctl-1287",
+      "moniker": "ErrModelBuildImageCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1287",
+      "severity": "fatal",
+      "shortDescription": "Unable to build the model image",
+      "probableCause": [
+        "The model files could not be packaged into an image layer"
+      ],
+      "suggestedRemediation": [
+        "Check that the model files are readable and that the temporary directory (TMPDIR) is writable and has free disk space"
+      ]
+    },
+    {
+      "code": "mesheryctl-1288",
+      "moniker": "ErrModelArchiveSaveCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1288",
+      "severity": "fatal",
+      "shortDescription": "Unable to save the model archive",
+      "probableCause": [
+        "The output directory or an existing archive is not writable, there is not enough free disk space, or the file size limit was reached"
+      ],
+      "suggestedRemediation": [
+        "Check that the output directory and any existing archive are writable and that there is free disk space"
+      ]
+    },
+    {
+      "code": "mesheryctl-1289",
+      "moniker": "ErrModelSourceReadCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1289",
+      "severity": "fatal",
+      "shortDescription": "Unable to read the model files",
+      "probableCause": [
+        "The model folder or a file in it cannot be read, the model folder holds a file that is not a regular file, directory or symlink (such as a socket or named pipe), or the temporary directory is not writable"
+      ],
+      "suggestedRemediation": [
+        "Check that the model folder and everything in it is readable and holds only regular files, directories and symlinks, and that the temporary directory (TMPDIR) is writable and has free disk space"
       ]
     }
   ],
