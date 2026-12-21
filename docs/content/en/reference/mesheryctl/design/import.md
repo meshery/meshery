@@ -23,10 +23,10 @@ Import a Meshery design
 		its value is ignored and the source type is detected automatically. It will be removed in
 		a future release.
 
-		YAML and JSON files are accepted. Helm charts and Meshery Design OCI
-		images are accepted as TAR or TGZ archives; rename a gzip-compressed
-		design archive ending in .tar.gz to .tgz. ZIP archives are supported for
-		Kustomize packages.
+		YAML files and Meshery Design JSON files are accepted. Helm charts are
+		accepted as TGZ archives, and Meshery Design OCI images as TAR or TGZ
+		archives (rename a gzip-compressed design archive ending in .tar.gz to
+		.tgz). ZIP archives are supported for Kustomize packages.
 
 		The legacy 'mesheryctl app import' command is no longer available. Use this command to
 		import a Docker Compose application as a design.
