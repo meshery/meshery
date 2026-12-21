@@ -33,14 +33,20 @@ mesheryctl connection view <connection-name|connection-id> --output-format json
 
 ## Change a Connection's state
 
-The **Status** column holds a selector for each Connection. Choose the state you want, then confirm the transition. The selector only offers transitions that the Connection's kind allows, and you need permission to change Connection state. Common transitions:
+In **Lifecycle → Connections**, find the Connection by name. The **Status** column shows its current state. Open the menu in that column to see which actions are available for the Connection's kind and state. You need permission to change the state.
 
-| Goal | Choose | Result |
+For Kubernetes Connections, use the table below to choose an action. Before you confirm, check the Connection name and read what the action will do.
+
+| Action | Available from | Effect |
 |---|---|---|
-| Start managing a discovered or registered Connection | **Connected** | Meshery connects and, for a Kubernetes cluster, starts MeshSync. |
-| Stop managing it but keep it | **Disconnected** | Meshery disconnects. Reconnect it later from the same selector. |
-| Stop Meshery from rediscovering it | **Ignored** | Meshery keeps the Connection on record and leaves it alone. |
-| Remove it | **Deleted** | Meshery deletes the Connection. You cannot transition it again. |
+| **Register** | Discovered, Ignored | Register the cluster with Meshery or resume registration after ignoring it. |
+| **Connect** | Registered, Disconnected | Start or resume managing the cluster. |
+| **Disconnect** | Connected | Stop managing the cluster and keep its registration and collected MeshSync data. You can **Connect** again later. |
+| **Ignore** | Registered, Connected | Keep the Connection on record but exclude it from management. Choose **Register** to bring it back. |
+| **Discover** | Not Found | Retry discovery against the Kubernetes API server. |
+| **Delete** | Discovered, Connected, Disconnected, Ignored, Not Found | [Remove the Connection](#remove-a-connection) from Meshery. The Kubernetes cluster remains in place. |
+
+For example, if a cluster is **Discovered**, choose **Register** first. If it stays **Registered**, choose **Connect**. Meshery can also move a Connection through these [states automatically](#states-and-transitions).
 
 The **Status** filter also lists **Maintenance**, but no current Connection kind offers a transition into it.
 
@@ -145,7 +151,7 @@ A Kubernetes Connection's state is stored as its **Status**. The [states diagram
 | **Not Found** | A required Kubernetes API check failed (unreachable server, permission error, or failed ping or discovery). | The server-ID lookup, the registration `/livez` ping, or a `/api/system/sync` discovery fails. |
 | **Deleted** | Removed from Meshery, with its collected MeshSync data. | You delete the Connection. |
 
-The Kubernetes machine (`server/machines/kubernetes`) defines these transitions:
+The Kubernetes state machine (`server/machines/kubernetes`) also handles internal events. For example, a failed check can move a Connection to **Not Found**. For the actions you can choose in the UI, see [Change a Connection's state](#change-a-connections-state).
 
 | From | Event | To |
 |---|---|---|
@@ -187,7 +193,7 @@ Use the **Environments** column to assign a Connection to one or more [Environme
 
 {{< tabpane text=true >}}
 {{% tab header="Meshery UI" %}}
-Set the Connection's **Status** to **Deleted** and confirm.
+Open the Connection's **Status** menu, choose **Delete**, and review the details before confirming. For Kubernetes, check the [available actions](#change-a-connections-state) if **Delete** is missing.
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
 ```bash
