@@ -80,6 +80,66 @@ describe('useTableUrlState', () => {
     expect(result.current.tableState.sortOrder).toBe('createdAt desc');
   });
 
+  it.each([
+    { label: 'negative page and zero page size', page: '-1', pageSize: '0', expected: [0, 10] },
+    { label: 'valid page and negative page size', page: '2', pageSize: '-5', expected: [2, 10] },
+    { label: 'numeric prefixes', page: '3abc', pageSize: '25rows', expected: [0, 10] },
+    { label: 'decimals', page: '2.9', pageSize: '12.5', expected: [0, 10] },
+    {
+      label: 'repeated params',
+      page: ['2', '4'],
+      pageSize: ['25', '10'],
+      expected: [0, 10],
+    },
+    {
+      label: 'unsafe integers',
+      page: '9007199254740993',
+      pageSize: '9007199254740993',
+      expected: [0, 10],
+    },
+    { label: 'valid page and zero page size', page: '1', pageSize: '0', expected: [1, 10] },
+    { label: 'negative page and valid page size', page: '-1', pageSize: '25', expected: [0, 25] },
+    { label: 'valid page and page size', page: '1', pageSize: '25', expected: [1, 25] },
+  ])(
+    'validates page and page size independently: $label',
+    ({ page, pageSize, expected: [expectedPage, expectedPageSize] }) => {
+      router.query = { con_page: page, con_ps: pageSize };
+
+      const { result } = renderTableState();
+
+      expect(result.current.tableState.page).toBe(expectedPage);
+      expect(result.current.tableState.pageSize).toBe(expectedPageSize);
+    },
+  );
+
+  it('falls back to configured defaults for invalid pagination params', () => {
+    router.query = { des_page: '-1', des_ps: '0' };
+
+    const { result } = renderHook(() =>
+      useTableUrlState({
+        tableKey: 'des',
+        defaults: { page: 2, pageSize: 25 },
+      }),
+    );
+
+    expect(result.current.tableState.page).toBe(2);
+    expect(result.current.tableState.pageSize).toBe(25);
+  });
+
+  it('keeps a valid pagination field alongside an invalid one with custom defaults', () => {
+    router.query = { fil_page: '4', fil_ps: '0' };
+
+    const { result } = renderHook(() =>
+      useTableUrlState({
+        tableKey: 'fil',
+        defaults: { page: 2, pageSize: 25 },
+      }),
+    );
+
+    expect(result.current.tableState.page).toBe(4);
+    expect(result.current.tableState.pageSize).toBe(25);
+  });
+
   it.each(PERCENT_VALUES)('round-trips search %j through the router unchanged', (value) => {
     const { result, rerender } = renderTableState();
 
