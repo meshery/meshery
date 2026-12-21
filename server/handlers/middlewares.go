@@ -236,6 +236,9 @@ func (h *Handler) ProviderMiddleware(next http.Handler) http.Handler {
 		if providerName != "" {
 			if providerKey, ok := models.ResolveProviderKey(providerName, h.config.Providers); ok {
 				provider = h.config.Providers[providerKey]
+				if isNilProvider(provider) {
+					provider = nil
+				}
 			}
 			if provider == nil && h.Provider != "" && providerName == models.NormalizeProviderName(h.Provider) {
 				h.log.Errorf("enforced provider %q is not registered in h.config.Providers; ProviderUIHandler will degrade to serving the provider-selection UI instead of auto-login. %s", h.Provider, models.UnregisteredEnforcedProviderRemedy)
@@ -307,7 +310,9 @@ func (h *Handler) AuthMiddleware(next http.Handler, auth models.AuthenticationMe
 			providerI := req.Context().Value(models.ProviderCtxKey)
 			// logrus.Debugf("models.ProviderCtxKey %s", models.ProviderCtxKey)
 			provider, ok := providerI.(models.Provider)
-			if !ok {
+			// A typed-nil provider still satisfies the type assertion (ok is
+			// true), so check for nil as well before calling any method on it.
+			if !ok || isNilProvider(provider) {
 				http.Redirect(w, req, fmt.Sprintf("/provider?%s", queryParams.Encode()), http.StatusFound)
 				return
 			}
@@ -401,7 +406,7 @@ func (h *Handler) SessionInjectorMiddleware(next func(http.ResponseWriter, *http
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		providerI := req.Context().Value(models.ProviderCtxKey)
 		provider, ok := providerI.(models.Provider)
-		if !ok {
+		if !ok || isNilProvider(provider) {
 			http.Redirect(w, req, "/provider", http.StatusFound)
 			return
 		}

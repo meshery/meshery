@@ -109,20 +109,20 @@ func TestModelBuildSaveArchive(t *testing.T) {
 			Name:          "given failing save and existing archive when model build then existing archive is unchanged and no temporary file is left",
 			Existing:      "file",
 			Save:          failAfterWriting,
-			ExpectedError: ErrModelBuild(errSave),
+			ExpectedError: ErrModelArchiveSave(archiveSaveStep("writing the archive", errSave), saveTestArchiveName),
 			ExpectedFiles: []string{saveTestArchiveName},
 		},
 		{
 			Name:          "given failing save and no existing archive when model build then no archive or temporary file is left",
 			Save:          failAfterWriting,
-			ExpectedError: ErrModelBuild(errSave),
+			ExpectedError: ErrModelArchiveSave(archiveSaveStep("writing the archive", errSave), saveTestArchiveName),
 			ExpectedFiles: []string{},
 		},
 		{
 			Name:          "given rename that fails when model build then no temporary file is left",
 			Save:          blockRename,
 			RenameFails:   true,
-			ExpectedError: ErrModelBuild(errors.New("rename fails")),
+			ExpectedError: ErrModelArchiveSave(archiveSaveStep("replacing the archive", errors.New("rename fails")), saveTestArchiveName),
 			ExpectedFiles: []string{saveTestArchiveName},
 		},
 		{
@@ -158,7 +158,7 @@ func TestModelBuildSaveArchive(t *testing.T) {
 				require.Error(t, err)
 				if tc.RenameFails {
 					require.True(t, tempFileWritten, "the temporary file must be written before the rename")
-					require.Equal(t, ErrModelBuildCode, meshkiterrors.GetCode(err))
+					require.Equal(t, ErrModelArchiveSaveCode, meshkiterrors.GetCode(err))
 					require.DirExists(t, filepath.Join(archivePath, "keep"))
 				} else {
 					utils.AssertMeshkitErrorsEqual(t, err, tc.ExpectedError)
@@ -243,11 +243,11 @@ func TestModelBuildSaveArchiveSymlink(t *testing.T) {
 }
 
 // TestModelBuildSaveArchiveReadOnly checks an existing archive that cannot be written is
-// refused, as when the archive was written in place, instead of being replaced by the rename.
+// refused, as when the archive was written in place, instead of being replaced by the rename,
+// and that the error names the archive, keeps "permission denied" (which MeshKit's
+// ErrSavingImage drops) and shows each section once.
 func TestModelBuildSaveArchiveReadOnly(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("permission checks do not apply when running as root")
-	}
+	skipUnlessPermissionsEnforced(t)
 
 	modelsDir, workDir := setupModelBuildSaveTest(t)
 	archivePath := filepath.Join(workDir, saveTestArchiveName)
@@ -262,11 +262,33 @@ func TestModelBuildSaveArchiveReadOnly(t *testing.T) {
 	err := runModelBuildSave(t, modelsDir)
 
 	require.Error(t, err)
-	utils.AssertMeshkitErrorsEqual(t, err, ErrModelBuild(meshkitOci.ErrSavingImage(openErr)))
+	utils.AssertMeshkitErrorsEqual(t, err, ErrModelArchiveSave(openErr, saveTestArchiveName))
+	require.Equal(t, "Unable to save the model archive demo.tar: permission denied", meshkiterrors.GetLDescription(err))
+	requireSectionsOnce(t, err)
 	content, readErr := os.ReadFile(archivePath)
 	require.NoError(t, readErr)
 	require.Equal(t, saveTestExistingArchive, string(content), "read-only archive must be unchanged")
 	require.Equal(t, []string{saveTestArchiveName}, dirNames(t, workDir), "no temporary file must be left")
+}
+
+// TestModelBuildSaveArchiveOutputFolderNotWritable checks that when the temporary file cannot be
+// created, the error names the archive rather than the temporary file, says which step failed,
+// and leaves no file behind.
+func TestModelBuildSaveArchiveOutputFolderNotWritable(t *testing.T) {
+	skipUnlessPermissionsEnforced(t)
+
+	modelsDir, workDir := setupModelBuildSaveTest(t)
+	require.NoError(t, os.Chmod(workDir, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(workDir, 0o755) })
+
+	err := runModelBuildSave(t, modelsDir)
+
+	require.Error(t, err)
+	require.Equal(t, ErrModelArchiveSaveCode, meshkiterrors.GetCode(err))
+	require.Equal(t, "Unable to save the model archive demo.tar: permission denied (creating a temporary file in the output folder)", meshkiterrors.GetLDescription(err))
+	require.NotContains(t, err.Error(), ".demo-", "the hidden temporary file must not be named")
+	requireSectionsOnce(t, err)
+	require.Empty(t, dirNames(t, workDir), "no archive or temporary file must be left")
 }
 
 // TestSaveModelArchiveFolderPart checks the temporary file is created in the archive's own
