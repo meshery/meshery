@@ -102,7 +102,11 @@ func TestRegisterAction_ConcurrentRefreshDoesNotRace(t *testing.T) {
 	refreshWg.Add(1)
 	go func() {
 		defer refreshWg.Done()
-		<-inPing
+		select {
+		case <-inPing:
+		case <-stopRefresh:
+			return
+		}
 		for i := 0; ; i++ {
 			select {
 			case <-stopRefresh:
