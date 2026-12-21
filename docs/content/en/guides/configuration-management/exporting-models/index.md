@@ -40,6 +40,14 @@ mesheryctl model export istio-base -o tar --version 1.16.0 -l ./exports
 mesheryctl model export istio-base --discard-components --discard-relationships
 ```
 
+### Replacing an archive
+
+`model export` and `model build` write a temporary file beside the destination before replacing it, so the destination directory must allow file creation and renaming. If the destination is a symbolic link, the commands follow it and write beside its target. An existing archive must also be writable.
+
+On Linux, replacement requires a regular file with only one hard link and fails if its ownership, permissions, or extended attributes cannot be preserved. On other platforms, replacing an existing archive is refused because those access controls and hard links cannot be guaranteed. Choose a new destination or move the existing archive aside before retrying.
+
+If writing or replacing the archive fails, the existing destination is left unchanged, and the temporary file is removed where possible.
+
 ## Export a model with Meshery UI
 
 1. Open the Registry. Click your avatar in the top right and choose **Registry**, or go to **Settings** > **Registry**.
