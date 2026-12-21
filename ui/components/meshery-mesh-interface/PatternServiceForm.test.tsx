@@ -110,7 +110,7 @@ describe('PatternServiceForm', () => {
     },
   );
 
-    it('renders the settings toolbar with a Settings label and accessible Help button', () => {
+  it('renders the settings toolbar with a Settings label and accessible Help button', () => {
     const workload: any = { properties: {}, description: 'A description' };
     render(
       <PatternServiceForm
