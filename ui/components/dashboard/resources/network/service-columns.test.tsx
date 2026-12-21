@@ -277,9 +277,12 @@ describe('buildServiceColumns', () => {
       [resource],
     );
 
-    // Reachable by Tab as a real button, not only by mouse.
+    // Reachable by Tab as a real button named after its service, so each
+    // multi-port row is distinguishable in a screen reader's button list.
     await user.tab();
-    expect(screen.getByRole('button', { name: 'View all' })).toHaveFocus();
+    expect(
+      screen.getByRole('button', { name: /^View all ports for multi-port-svc$/ }),
+    ).toHaveFocus();
     await user.keyboard(key);
     expect(switchView).toHaveBeenCalledWith('single', resource);
   });

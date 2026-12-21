@@ -155,6 +155,9 @@ export const buildServiceColumns = ({
                   // previous link-like look.
                   <button
                     type="button"
+                    aria-label={`View all ports for ${
+                      meshSyncResources[tableMeta.rowIndex]?.metadata?.name ?? 'this service'
+                    }`}
                     style={{
                       background: 'none',
                       border: 0,
