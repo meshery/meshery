@@ -208,6 +208,7 @@
   <script>
     function toggle_visibility(row) {
       var e = row.nextElementSibling;
+      if (!e || !e.classList.contains("hidden-details")) return;
       if (e.style.visibility == "visible") {
         e.style.display = "none";
         e.style.visibility = "hidden";
