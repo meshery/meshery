@@ -56,6 +56,7 @@ function escapeLabelValue(value: string): string {
 // as they are and quotes-and-escapes any other key (UTF-8 names are valid in
 // Prometheus 3), so a key such as `a="x", b` cannot read as two labels.
 const LEGACY_LABEL_NAME = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+const LEGACY_METRIC_NAME = /^[a-zA-Z_:][a-zA-Z0-9_:]*$/;
 function formatLabelKey(key: string): string {
   return LEGACY_LABEL_NAME.test(key) ? key : `"${escapeLabelValue(key)}"`;
 }
@@ -73,13 +74,18 @@ export function renderLegend(
   if (legendFormat && legendFormat.trim() !== '' && legendFormat.trim() !== '__auto') {
     return legendFormat.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_m, key) => metric[key] ?? '');
   }
-  const name = metric.__name__ ?? '';
-  const labels = Object.entries(metric)
-    .filter(([k]) => k !== '__name__')
+  // A legacy metric name stays a bare prefix. Any other __name__ is rendered as
+  // an escaped, quoted __name__="..." label, so it cannot read as a name plus
+  // labels (UTF-8 metric names are valid in Prometheus 3).
+  const rawName = metric.__name__ ?? '';
+  const bareName = LEGACY_METRIC_NAME.test(rawName) ? rawName : '';
+  const entries = Object.entries(metric).filter(([k]) => k !== '__name__');
+  if (rawName && !bareName) entries.unshift(['__name__', rawName]);
+  const labels = entries
     .map(([k, v]) => `${formatLabelKey(k)}="${escapeLabelValue(String(v))}"`)
     .join(', ');
-  if (name && labels) return `${name}{${labels}}`;
-  return name || (labels ? `{${labels}}` : 'value');
+  if (bareName && labels) return `${bareName}{${labels}}`;
+  return bareName || (labels ? `{${labels}}` : 'value');
 }
 
 // parsePromMatrix converts a Prometheus query_range response into chart series.

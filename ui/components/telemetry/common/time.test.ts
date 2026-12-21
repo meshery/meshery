@@ -48,4 +48,16 @@ describe('renderLegend label escaping', () => {
     expect(new Set(names).size).toBe(3);
     expect(names[1]).toBe('up{job="api", pod="one"}');
   });
+
+  it('keeps a non-legacy metric name distinguishable from a name plus labels', () => {
+    const collision = renderLegend(undefined, { __name__: 'up{job="api", pod="one"}' });
+    const real = renderLegend(undefined, { __name__: 'up', job: 'api', pod: 'one' });
+    expect(real).toBe('up{job="api", pod="one"}');
+    expect(collision).not.toBe(real);
+    expect(collision).toBe('{__name__="up{job=\\"api\\", pod=\\"one\\"}"}');
+  });
+
+  it('leaves legacy metric names (including colons) as a bare prefix', () => {
+    expect(renderLegend(undefined, { __name__: 'job:up:rate5m' })).toBe('job:up:rate5m');
+  });
 });
