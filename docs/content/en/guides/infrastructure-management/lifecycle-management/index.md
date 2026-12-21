@@ -44,7 +44,7 @@ For Kubernetes Connections, use the table below to choose an action. Before you 
 | **Disconnect** | Connected | Stop managing the cluster and keep its registration and collected MeshSync data. You can **Connect** again later. |
 | **Ignore** | Registered, Connected | Keep the Connection on record but exclude it from management. Choose **Register** to bring it back. |
 | **Discover** | Not Found | Retry discovery against the Kubernetes API server. |
-| **Delete** | Discovered, Connected, Disconnected, Ignored, Not Found | [Remove the Connection](#remove-a-connection) from Meshery. The Kubernetes cluster remains in place. |
+| **Delete** | Discovered, Connected, Disconnected, Ignored, Not Found | [Remove the Connection](#remove-a-connection) from Meshery, along with its collected MeshSync data. The Kubernetes cluster itself remains in place. |
 
 For example, if a cluster is **Discovered**, choose **Register** first. If it stays **Registered**, choose **Connect**. Meshery can also move a Connection through these [states automatically](#states-and-transitions).
 
