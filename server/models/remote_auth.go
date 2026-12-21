@@ -70,8 +70,9 @@ const remoteAuthTimeout = 30 * time.Second
 // timeout, so an unresponsive provider would otherwise block the caller indefinitely.
 // Its transport is wrapped for tracing, as in doRequestHelper, so these calls are traced
 // and send trace headers. Token refresh, revocation and introspection build their
-// requests from the caller context so they continue an incoming trace; only key
-// retrieval runs without a request context, so UpdateJWKs starts its own trace.
+// requests from the caller context so they continue an incoming trace when one is
+// present; callers without a request context (such as UpdateJWKs and
+// LogoutMesheryServer) start their own trace.
 var remoteAuthClient = &http.Client{
 	Timeout:   remoteAuthTimeout,
 	Transport: tracing.NewTransport(http.DefaultTransport),
