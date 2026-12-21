@@ -96,4 +96,46 @@ func TestEventInvolvedObjectKindMustMatchTarget(t *testing.T) {
 			t.Fatalf("expected 0 Event->Pod matches for Service event, got %d", len(got))
 		}
 	})
+
+	t.Run("event with mismatched kind creates no same-name relationship", func(t *testing.T) {
+		ev := newEvent("ConfigMap", "web")
+		design := &pattern.PatternFile{
+			Components: []*component.ComponentDefinition{ev, deployment, service, pod},
+		}
+
+		rules := map[string]*relationship.RelationshipDefinition{
+			"Pod":        podRule,
+			"Deployment": deploymentRule,
+			"Service":    serviceRule,
+		}
+		for name, rule := range rules {
+			if got := identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(rule, design); len(got) != 0 {
+				t.Errorf("expected 0 Event->%s matches for mismatched kind, got %d", name, len(got))
+			}
+		}
+	})
+
+	t.Run("event with missing kind creates no same-name relationship", func(t *testing.T) {
+		ev := newTestComponent("ev-web", "Event")
+		ev.Configuration = map[string]interface{}{
+			"involvedObject": map[string]interface{}{
+				"name":      "web",
+				"namespace": "blue",
+			},
+		}
+		design := &pattern.PatternFile{
+			Components: []*component.ComponentDefinition{ev, deployment, service, pod},
+		}
+
+		rules := map[string]*relationship.RelationshipDefinition{
+			"Pod":        podRule,
+			"Deployment": deploymentRule,
+			"Service":    serviceRule,
+		}
+		for name, rule := range rules {
+			if got := identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(rule, design); len(got) != 0 {
+				t.Errorf("expected 0 Event->%s matches for missing kind, got %d", name, len(got))
+			}
+		}
+	})
 }
