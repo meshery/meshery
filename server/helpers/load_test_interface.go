@@ -1,6 +1,7 @@
 package helpers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -17,6 +18,14 @@ import (
 
 // FortioLoadTest is the actual code which invokes Fortio to run the load test
 func FortioLoadTest(opts *models.LoadTestOptions, log logger.Handler) (map[string]interface{}, *periodic.RunnerResults, error) {
+	return FortioLoadTestContext(context.Background(), opts, log)
+}
+
+// FortioLoadTestContext invokes Fortio to run the load test and aborts the run if ctx is cancelled.
+func FortioLoadTestContext(ctx context.Context, opts *models.LoadTestOptions, log logger.Handler) (map[string]interface{}, *periodic.RunnerResults, error) {
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
 	defaults := &periodic.DefaultRunnerOptions
 	httpOpts, err := sharedHTTPOptions(opts)
 	if err != nil {
@@ -32,6 +41,18 @@ func FortioLoadTest(opts *models.LoadTestOptions, log logger.Handler) (map[strin
 		qps = -1 // 0==unitialized struct == default duration, -1 (0 for flag) is max
 	}
 	labels := opts.Name + " -_- " + rURL
+	aborter := periodic.NewAborter()
+	stopChan := make(chan struct{})
+	defer close(stopChan)
+	if ctx.Done() != nil {
+		go func() {
+			select {
+			case <-ctx.Done():
+				aborter.Abort(false)
+			case <-stopChan:
+			}
+		}()
+	}
 	ro := periodic.RunnerOptions{
 		QPS:         qps,
 		Duration:    opts.Duration,
@@ -41,6 +62,7 @@ func FortioLoadTest(opts *models.LoadTestOptions, log logger.Handler) (map[strin
 		Out:         out,
 		Labels:      labels,
 		Exactly:     0,
+		Stop:        aborter,
 	}
 	var res periodic.HasRunnerResult
 	if opts.SupportedLoadTestMethods == 2 {
@@ -78,6 +100,9 @@ func FortioLoadTest(opts *models.LoadTestOptions, log logger.Handler) (map[strin
 			log.Debug(fmt.Sprintf("Fortio config with options: %+#v", o))
 		}
 		res, err = fhttp.RunHTTPTest(&o)
+	}
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
 	}
 	if err != nil {
 		return nil, nil, ErrRunningTest(err)

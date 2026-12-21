@@ -32,12 +32,17 @@ var TelemetryComps = []string{
 
 // ScanKubernetes scans kubernetes to find the pods for each entity
 func ScanKubernetes(kubeconfig []byte, contextName string, log logger.Handler) (map[string][]corev1.Pod, error) {
+	return ScanKubernetesContext(context.Background(), kubeconfig, contextName, log)
+}
+
+// ScanKubernetesContext scans Kubernetes pods respecting ctx cancellation.
+func ScanKubernetesContext(ctx context.Context, kubeconfig []byte, contextName string, log logger.Handler) (map[string][]corev1.Pod, error) {
 	clientset, err := getK8SClientSet(kubeconfig, contextName)
 	if err != nil {
 		return nil, ErrScanKubernetes(err)
 	}
 	// equivalent to GET request to /api/v1/pods
-	podlist, err := clientset.CoreV1().Pods("").List(context.Background(), metav1.ListOptions{})
+	podlist, err := clientset.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		log.Debug("[ScanKubernetes] Failed to retrieve Pod List")
 		return nil, ErrRetrievePodList(err)

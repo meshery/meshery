@@ -652,7 +652,7 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 			return
 		}
 		options := target.options
-		resultsMap, resultInst, err := helpers.FortioLoadTest(options, h.getLogger())
+		resultsMap, resultInst, err := helpers.FortioLoadTestContext(ctx, options, h.getLogger())
 		if ctx.Err() != nil {
 			return
 		}
@@ -704,7 +704,7 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 					versionChan := make(chan string, 1)
 					meshesChan := make(chan map[string][]corev1.Pod, 1)
 					go func() {
-						value, fetchErr := helpers.FetchKubernetesNodes(k8sConfig, k8sContext.Name, h.getLogger())
+						value, fetchErr := helpers.FetchKubernetesNodesContext(ctx, k8sConfig, k8sContext.Name, h.getLogger())
 						if fetchErr != nil {
 							if h != nil && h.log != nil {
 								h.log.Warn(ErrFetchKubernetes(pkgerrors.Wrap(fetchErr, "unable to ping kubernetes for context: "+k8sContext.ID)))
@@ -713,7 +713,7 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 						nodesChan <- value
 					}()
 					go func() {
-						value, fetchErr := helpers.FetchKubernetesVersion(k8sConfig, k8sContext.Name, h.getLogger())
+						value, fetchErr := helpers.FetchKubernetesVersionContext(ctx, k8sConfig, k8sContext.Name, h.getLogger())
 						if fetchErr != nil {
 							if h != nil && h.log != nil {
 								h.log.Error(ErrFetchKubernetes(fetchErr))
@@ -722,7 +722,7 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 						versionChan <- value
 					}()
 					go func() {
-						value, fetchErr := helpers.ScanKubernetes(k8sConfig, k8sContext.Name, h.getLogger())
+						value, fetchErr := helpers.ScanKubernetesContext(ctx, k8sConfig, k8sContext.Name, h.getLogger())
 						if fetchErr != nil {
 							if h != nil && h.log != nil {
 								h.log.Warn(ErrFetchKubernetes(fetchErr))
