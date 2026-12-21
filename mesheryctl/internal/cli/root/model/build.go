@@ -591,7 +591,7 @@ func resolveArchivePath(archivePath string) (string, error) {
 }
 
 // createModelArchiveTempFile creates an empty hidden file next to archivePath, named
-// .<name>-<random><ext>, with mode before the umask, and returns its path. Unlike
+// .<name>-<random><ext>, with mode before the umask, and returns the open file. Unlike
 // os.CreateTemp, which always uses 0600, the caller chooses the mode: 0666 gives a new archive
 // the mode os.Create gives it.
 func createModelArchiveTempFile(archivePath string, mode os.FileMode) (*os.File, error) {
