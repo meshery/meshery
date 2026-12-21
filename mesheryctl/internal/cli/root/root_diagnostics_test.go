@@ -17,6 +17,7 @@ package root
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,6 +30,58 @@ import (
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
+
+func TestSystemCheckComponentsWithMissingToken(t *testing.T) {
+	const child = "MESHERYCTL_CHECK_MISSING_TOKEN_TEST_CHILD"
+	if os.Getenv(child) == "1" {
+		RootCmd.SetArgs([]string{"system", "check", "--components"})
+		if Execute() != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request with a missing token: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+
+	mesheryDir := utils.IsolateMesheryHome(t)
+	meshconfig := fmt.Sprintf(`current-context: local
+contexts:
+  local:
+    endpoint: %s
+    token: default
+    platform: kubernetes
+tokens:
+  - name: default
+    location: auth.json
+`, srv.URL)
+	if err := os.WriteFile(filepath.Join(mesheryDir, "config.yaml"), []byte(meshconfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start a fresh CLI process so it loads the isolated meshconfig at startup.
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSystemCheckComponentsWithMissingToken$")
+	cmd.Env = append(os.Environ(), child+"=1")
+	output, err := cmd.CombinedOutput()
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
+		t.Fatalf("expected exit code 1, got %v\n%s", err, output)
+	}
+	for _, want := range []string{
+		"auth.json does not exist",
+		"Log in with `mesheryctl system login`",
+		"Error code: " + utils.ErrAttachAuthTokenCode,
+	} {
+		if !strings.Contains(string(output), want) {
+			t.Errorf("expected output to contain %q, got:\n%s", want, output)
+		}
+	}
+	if strings.Contains(string(output), "Meshery is not running or there is a network issue") {
+		t.Errorf("unexpected connectivity diagnosis:\n%s", output)
+	}
+}
 
 func TestVerboseConnectionDiagnostics(t *testing.T) {
 	const child = "MESHERYCTL_DIAGNOSTICS_TEST_CHILD"
