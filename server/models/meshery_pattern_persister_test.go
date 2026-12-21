@@ -4,7 +4,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/catalog/v1alpha1"
 	"github.com/meshery/meshkit/models/patterns"
+	schemasWorkspace "github.com/meshery/schemas/models/v1beta3/workspace"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -67,6 +71,107 @@ func newPatternPersisterTestDB(t *testing.T) (*gorm.DB, *MesheryPatternPersister
 		t.Fatalf("migrate meshery_patterns: %v", err)
 	}
 	return db, &MesheryPatternPersister{DB: &database.Handler{DB: db}}
+}
+
+func TestGetMesheryPatternsUpdatedAfter(t *testing.T) {
+	_, persister := newPatternPersisterTestDB(t)
+	// Exercise a minute boundary as well as a change of calendar date across zones.
+	cutoff := time.Date(2025, 1, 2, 3, 4, 0, 0, time.UTC)
+	east := time.FixedZone("east", 5*3600+30*60)
+	// Go and the SQLite driver accept offsets beyond SQLite's date parser limit.
+	west := time.FixedZone("west", -(15*3600 + 30*60))
+	for name, stamp := range map[string]time.Time{
+		"before":      cutoff.Add(-time.Nanosecond),
+		"equal":       cutoff,
+		"equal-east":  cutoff.In(east),
+		"microsecond": cutoff.Add(time.Microsecond).In(west),
+		"millisecond": cutoff.Add(100 * time.Millisecond),
+		"next":        cutoff.Add(time.Second).In(time.FixedZone("east15", 15*3600)),
+	} {
+		_, err := persister.SaveMesheryPattern(&MesheryPattern{Name: name, PatternFile: persisterTestDesign, UpdatedAt: &stamp})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := []string{"before", "equal", "equal-east", "microsecond", "millisecond", "next"}
+	for _, tc := range []struct {
+		name, after string
+		page, size  uint64
+		want        []string
+		total       int
+	}{
+		{"unfiltered", "", 0, 10, all, 6},
+		{"before all", "2025-01-02 03:03:59", 0, 10, all, 6},
+		{"strict cutoff", "2025-01-02 03:04:00", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"UTC suffix", "2025-01-02 03:04:00Z", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"padded cutoff", " \t2025-01-02T03:04:00Z \n", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"whitespace only", " \t ", 0, 10, nil, 0},
+		{"minute cutoff", "2025-01-02T03:04", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"zoned minute cutoff", "2025-01-01 22:04-05:00", 0, 10, []string{"microsecond", "millisecond", "next"}, 3},
+		{"date cutoff", "2025-01-02", 0, 10, all, 6},
+		{"malformed cutoff", "2024-02-30", 0, 10, nil, 0},
+		{"SQLite cutoff", "2025-01-02 03:04:00+00:00", 0, 2, []string{"microsecond", "millisecond"}, 3},
+		{"fractional SQLite cutoff", "2025-01-02 08:34:00.000001+05:30", 0, 10, []string{"millisecond", "next"}, 2},
+		{"fractional cutoff", "2025-01-01T22:04:00.000001-05:00", 0, 10, []string{"millisecond", "next"}, 2},
+		{"latest", "2025-01-02 03:04:01", 0, 10, nil, 0},
+		{"second page", "2025-01-02 03:04:00", 1, 2, []string{"next"}, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := persister.GetMesheryPatterns("", "name asc", tc.page, tc.size, tc.after, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got MesheryPatternPage
+			if err := json.Unmarshal(b, &got); err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, p := range got.Patterns {
+				names = append(names, p.Name)
+			}
+			if !slices.Equal(names, tc.want) || got.TotalCount != tc.total {
+				t.Errorf("designs = %v, totalCount = %d; want %v, %d", names, got.TotalCount, tc.want, tc.total)
+			}
+		})
+	}
+}
+
+func TestGetMesheryPatternsUpdatedAfterStoredFormats(t *testing.T) {
+	db, persister := newPatternPersisterTestDB(t)
+	id, _ := seedImportedPattern(t, db)
+	for _, row := range []struct{ name, stored, utc string }{
+		{"minute with offset", "2025-01-02 03:04+05:30", "2025-01-01T21:34:00Z"},
+		{"UTC suffix", "2025-01-02T03:04:00Z", "2025-01-02T03:04:00Z"},
+		{"fractional UTC suffix", "2025-01-02T03:04:00.000001Z", "2025-01-02T03:04:00.000001Z"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			// Preserve the stored spelling instead of letting the Go driver format it.
+			if err := db.Exec("UPDATE meshery_patterns SET updated_at = ? WHERE id = ?", row.stored, id).Error; err != nil {
+				t.Fatal(err)
+			}
+			instant, err := time.Parse(time.RFC3339Nano, row.utc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				offset time.Duration
+				want   int
+			}{{-time.Nanosecond, 1}, {0, 0}, {time.Nanosecond, 0}} {
+				cutoff := instant.Add(tc.offset).Format(time.RFC3339Nano)
+				data, err := persister.GetMesheryPatterns("", "", 0, 10, cutoff, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var page MesheryPatternPage
+				if err := json.Unmarshal(data, &page); err != nil {
+					t.Fatal(err)
+				}
+				if len(page.Patterns) != tc.want || page.TotalCount != tc.want {
+					t.Errorf("cutoff %s: got %d designs, totalCount %d; want %d for both", cutoff, len(page.Patterns), page.TotalCount, tc.want)
+				}
+			}
+		})
+	}
 }
 
 // seedImportedPattern stores a design as an import leaves it: original source,
@@ -450,6 +555,157 @@ func TestSaveMesheryPatterns_KeepsSubmittedMetadataOnCreate(t *testing.T) {
 	}
 }
 
+func TestSaveMesheryPattern_CreationIdentityPreservesContents(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		file       string
+		explicitID bool
+	}{
+		{"JSON", persisterTestDesignJSONBigNumber, false},
+		{"YAML", persisterTestDesign, false},
+		{"preassigned ID", persisterTestDesignJSONBigNumber, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mpp := newPatternPersisterTestDB(t)
+			row := &MesheryPattern{Name: "persister-test", PatternFile: tc.file}
+			if tc.explicitID {
+				id := uuid.Must(uuid.NewV4())
+				row.ID = &id
+			}
+			_, err := mpp.SaveMesheryPattern(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored := loadPattern(t, db, *row.ID)
+			var file struct {
+				ID      uuid.UUID `json:"id"`
+				Version string    `json:"version"`
+				Name    string    `json:"name"`
+			}
+			if err := encoding.Unmarshal([]byte(stored.PatternFile), &file); err != nil {
+				t.Fatal(err)
+			}
+			if file.ID != *stored.ID || file.Name != "persister-test" {
+				t.Errorf("file id/name = %s/%q, row id/name = %s/%q", file.ID, file.Name, stored.ID, stored.Name)
+			}
+			if file.Version != "0.0.1" {
+				t.Errorf("version = %s, want 0.0.1", file.Version)
+			}
+			if tc.file == persisterTestDesignJSONBigNumber {
+				assertStoredMetadataOwner(t, stored.PatternFile)
+				if !strings.Contains(stored.PatternFile, `"buildId":9007199254740993`) {
+					t.Errorf("large JSON number changed: %s", stored.PatternFile)
+				}
+			}
+		})
+	}
+}
+
+func TestSaveMesheryPatterns_CreationIdentity(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	explicitID := uuid.Must(uuid.NewV4())
+	catalogID := uuid.Must(uuid.NewV4())
+	catalogSourceID := uuid.Must(uuid.NewV4())
+	rows := []MesheryPattern{
+		{Name: "one", PatternFile: persisterTestDesignJSONBigNumber},
+		{ID: &explicitID, Name: "two", PatternFile: persisterTestDesign},
+		{ID: &catalogID, Name: "catalog", Visibility: Published,
+			PatternFile: strings.Replace(persisterTestDesign, uuid.Nil.String(), catalogSourceID.String(), 1)},
+	}
+	body, err := mpp.SaveMesheryPatterns(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved []MesheryPattern
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved) != 3 {
+		t.Fatalf("saved %d designs, want 3", len(saved))
+	}
+	for _, row := range saved {
+		file, err := patterns.GetPatternFormat(loadPattern(t, db, *row.ID).PatternFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantID := *row.ID
+		if row.Visibility == Published {
+			wantID = catalogSourceID
+		}
+		if file.ID != wantID {
+			t.Errorf("%s: file id %s, want %s", row.Name, file.ID, wantID)
+		}
+	}
+	if *saved[0].ID == *saved[1].ID {
+		t.Fatal("batch assigned duplicate IDs")
+	}
+	assertStoredMetadataOwner(t, loadPattern(t, db, *saved[0].ID).PatternFile)
+	if got := loadPattern(t, db, *saved[0].ID).PatternFile; !strings.Contains(got, `"buildId":9007199254740993`) {
+		t.Errorf("large JSON number changed: %s", got)
+	}
+}
+
+func TestSaveMesheryPattern_PublishedSeedKeepsCatalogIdentity(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	sourceID := uuid.Must(uuid.NewV4())
+	row := &MesheryPattern{
+		ID: &id, Name: "catalog", Visibility: Published,
+		PatternFile: strings.Replace(persisterTestDesign, uuid.Nil.String(), sourceID.String(), 1),
+	}
+	if _, err := mpp.SaveMesheryPattern(row); err != nil {
+		t.Fatal(err)
+	}
+	file, err := patterns.GetPatternFormat(loadPattern(t, db, id).PatternFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.ID != sourceID {
+		t.Errorf("catalog file id = %s, want the published source id %s (not row id %s)", file.ID, sourceID, id)
+	}
+}
+
+func TestSaveMesheryPattern_UpdateDoesNotRepairOldIdentity(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	sourceID := uuid.Must(uuid.NewV4())
+	file := strings.Replace(persisterTestDesign, uuid.Nil.String(), sourceID.String(), 1)
+	if err := db.Create(&MesheryPattern{ID: &id, Name: "old-import", PatternFile: file}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mpp.SaveMesheryPattern(&MesheryPattern{ID: &id, Name: "updated", PatternFile: file}); err != nil {
+		t.Fatal(err)
+	}
+	got := loadPattern(t, db, id)
+	parsed, err := patterns.GetPatternFormat(got.PatternFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.ID != sourceID || got.Name != "updated" || string(parsed.Version) != "0.0.2" {
+		t.Errorf("update changed identity/name/version unexpectedly: %s/%q/%s", parsed.ID, got.Name, parsed.Version)
+	}
+}
+
+func TestSaveMesheryPattern_UpdateKeepsMatchingIdentity(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	file := strings.Replace(persisterTestDesign, uuid.Nil.String(), id.String(), 1)
+	if err := db.Create(&MesheryPattern{ID: &id, Name: "existing", PatternFile: file}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mpp.SaveMesheryPattern(&MesheryPattern{ID: &id, Name: "updated", PatternFile: file}); err != nil {
+		t.Fatal(err)
+	}
+	got := loadPattern(t, db, id)
+	parsed, err := patterns.GetPatternFormat(got.PatternFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.ID != id || got.Name != "updated" || string(parsed.Version) != "0.0.2" {
+		t.Errorf("update changed identity/name/version unexpectedly: %s/%q/%s", parsed.ID, got.Name, parsed.Version)
+	}
+}
+
 // A JSON design's numbers above float64 precision keep their submitted form:
 // the save stamps the version into the raw JSON instead of decoding through
 // map[string]interface{}, which would store buildId as 9.007199254740992e+15.
@@ -659,6 +915,43 @@ func TestSaveMesheryPattern_ConcurrentFirstSaveKeepsWinnerFields(t *testing.T) {
 	}
 }
 
+func TestSaveMesheryPattern_ConcurrentFirstSaveKeepsStampedIdentity(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+
+	fired := false
+	if err := db.Callback().Create().Before("gorm:create").Register("test:concurrent_insert_identity", func(tx *gorm.DB) {
+		if fired {
+			return
+		}
+		fired = true
+		tx.Session(&gorm.Session{NewDB: true}).Exec(
+			"INSERT INTO meshery_patterns (id, name, pattern_file, visibility, created_at) VALUES (?, ?, ?, ?, ?)",
+			id, "winner", persisterTestDesign, Public, persisterTestCreatedAt)
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+
+	if _, err := mpp.SaveMesheryPattern(postStylePattern(id)); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if !fired {
+		t.Fatalf("insert path was not taken")
+	}
+
+	got := loadPattern(t, db, id)
+	file, err := patterns.GetPatternFormat(got.PatternFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.ID != id {
+		t.Errorf("file id = %s, want row id %s (conflict fallback must keep the stamped identity)", file.ID, id)
+	}
+	if string(file.Version) != "0.0.2" {
+		t.Errorf("version = %s, want 0.0.2", file.Version)
+	}
+}
+
 func TestSaveMesheryPattern_DeletedDuringSaveIsError(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 	id, _ := seedImportedPattern(t, db)
@@ -749,6 +1042,118 @@ func TestGetMesheryPattern_MissingDesignReturnsResultNotFound(t *testing.T) {
 			}
 			if body != nil {
 				t.Errorf("body = %q, want none", body)
+			}
+		})
+	}
+}
+
+// Deleting a design ID that matches no row must report not found, as
+// DeleteMesheryFilter does, instead of succeeding. The handler maps
+// the 404 status ErrResultNotFound carries.
+func TestDeleteMesheryPattern_UnknownIDIsNotFound(t *testing.T) {
+	db, p := newPatternPersisterTestDB(t)
+	_, _ = seedImportedPattern(t, db)
+
+	unknown := uuid.Must(uuid.NewV4())
+	_, err := p.DeleteMesheryPattern(unknown)
+	if err == nil {
+		t.Fatalf("DeleteMesheryPattern(%s) on an unknown design returned no error; want not found", unknown)
+	}
+	if code := mkerrors.GetCode(err); code != ErrResultNotFoundCode {
+		t.Fatalf("DeleteMesheryPattern(%s) error code = %q, want %q", unknown, code, ErrResultNotFoundCode)
+	}
+	if got := countPatterns(t, db); got != 1 {
+		t.Fatalf("stored designs = %d, want 1", got)
+	}
+}
+
+// The delete response is what the handler reads the design name from for the
+// "Pattern <name> deleted." event, so it must describe the deleted design.
+func TestDeleteMesheryPattern_ResponseDescribesDeletedDesign(t *testing.T) {
+	db, p := newPatternPersisterTestDB(t)
+	id, seed := seedImportedPattern(t, db)
+
+	resp, err := p.DeleteMesheryPattern(id)
+	if err != nil {
+		t.Fatalf("DeleteMesheryPattern: %v", err)
+	}
+	var got MesheryPattern
+	if err := json.Unmarshal(resp, &got); err != nil {
+		t.Fatalf("unmarshal delete response: %v", err)
+	}
+	if got.Name != seed.Name {
+		t.Fatalf("delete response name = %q, want %q", got.Name, seed.Name)
+	}
+	if n := countPatterns(t, db); n != 0 {
+		t.Fatalf("stored designs after delete = %d, want 0", n)
+	}
+}
+
+// Overlapping deletes on a file-backed SQLite database must not fail with
+// "database is locked": every stored design is deleted, and of several deletes
+// of the same design exactly one succeeds and the rest report not found.
+func TestDeleteMesheryPattern_ConcurrentDeletes(t *testing.T) {
+	const workers, rounds = 8, 20
+
+	tests := []struct {
+		name          string
+		designs       int
+		wantSucceeded int
+	}{
+		{name: "different designs", designs: workers, wantSucceeded: workers},
+		{name: "same design", designs: 1, wantSucceeded: 1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "designs.db")), &gorm.Config{})
+			if err != nil {
+				t.Fatalf("open sqlite: %v", err)
+			}
+			sqlDB, err := db.DB()
+			if err != nil {
+				t.Fatalf("sql db: %v", err)
+			}
+			t.Cleanup(func() { _ = sqlDB.Close() })
+			if err := db.AutoMigrate(&MesheryPattern{}, &schemasWorkspace.WorkspacesDesignsMapping{}); err != nil {
+				t.Fatalf("migrate: %v", err)
+			}
+			p := &MesheryPatternPersister{DB: &database.Handler{DB: db, Mutex: &sync.Mutex{}}}
+
+			for round := 0; round < rounds; round++ {
+				ids := make([]uuid.UUID, tc.designs)
+				for i := range ids {
+					ids[i], _ = seedImportedPattern(t, db)
+				}
+
+				errs := make([]error, workers)
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				for i := 0; i < workers; i++ {
+					wg.Add(1)
+					go func(i int) {
+						defer wg.Done()
+						<-start
+						_, errs[i] = p.DeleteMesheryPattern(ids[i%len(ids)])
+					}(i)
+				}
+				close(start)
+				wg.Wait()
+
+				succeeded := 0
+				for _, err := range errs {
+					if err == nil {
+						succeeded++
+					} else if code := mkerrors.GetCode(err); code != ErrResultNotFoundCode {
+						t.Fatalf("round %d: error code = %q, want %q (err: %v)", round, code, ErrResultNotFoundCode, err)
+					}
+				}
+				if succeeded != tc.wantSucceeded {
+					t.Fatalf("round %d: succeeded = %d, want %d", round, succeeded, tc.wantSucceeded)
+				}
+				if n := countPatterns(t, db); n != 0 {
+					t.Fatalf("round %d: stored designs = %d, want 0", round, n)
+				}
 			}
 		})
 	}

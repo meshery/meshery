@@ -299,8 +299,8 @@ export const getErrorCodesFromEvent = (event) => {
 };
 export const Notification = ({ event_id }) => {
   const event = useSelector((state) => selectEventById(state, event_id));
-  const isVisible = useSelector((state) => selectIsEventVisible(state, event.id));
-  const severityStyles = SEVERITY_STYLE[event.severity] || SEVERITY_STYLE[SEVERITY.INFO];
+  const isVisible = useSelector((state) => selectIsEventVisible(state, event?.id));
+  const severityStyles = SEVERITY_STYLE[event?.severity] || SEVERITY_STYLE[SEVERITY.INFO];
   const eventStyle = SEVERITY_STYLE[event?.severity] || {};
   const notificationColor = severityStyles?.color;
   const theme = useTheme();
@@ -316,7 +316,11 @@ export const Notification = ({ event_id }) => {
   // MeshKit's events.Event names the acting user `owner` and the Meshery
   // instance `systemId` (schemas v1beta3 Event); `userID` / `systemID` were
   // the spellings of an older MeshKit and are never sent.
-  const { data: user } = useGetUserByIdQuery(event.owner);
+  const { data: user } = useGetUserByIdQuery(event?.owner);
+
+  if (!event) {
+    return null;
+  }
 
   const userName = `${user?.firstName || ''} ${user?.lastName || ''}`;
   const userAvatarUrl = user?.avatarUrl || '';

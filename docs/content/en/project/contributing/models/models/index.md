@@ -50,8 +50,8 @@ The schema represents the skeletal structure of an entity and provides a logical
 {{% alert color="info" title="Schema example" %}}
 <details><summary>Component schema excerpt</summary><pre> {
 "$id": "https://schemas.meshery.io/component.json",
-  "$schema": "<http://json-schema.org/draft-07/schema#>",
-"description": "Components are the atomic units for designing infrastructure. Learn more at <https://docs.meshery.io/concepts/components>",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+"description": "Components are the atomic units for designing infrastructure. Learn more at https://docs.meshery.io/concepts/components",
 "required": [
 "apiVersion",
 "kind",

@@ -1,0 +1,35 @@
+{
+  "page": 0,
+  "pageSize": 10000,
+  "totalCount": 2,
+  "filters": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "dup-a",
+      "owner": "2540d988-4ae2-44ff-8688-2301be1ca87a",
+      "filterFile": "name: dup-a\n",
+      "location": {
+        "branch": "",
+        "host": "",
+        "path": "",
+        "type": "local"
+      },
+      "createdAt": "2025-01-01T00:00:00Z",
+      "updatedAt": "2025-01-01T00:00:00Z"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "name": "dup-b",
+      "owner": "2540d988-4ae2-44ff-8688-2301be1ca87a",
+      "filterFile": "name: dup-b\n",
+      "location": {
+        "branch": "",
+        "host": "",
+        "path": "",
+        "type": "local"
+      },
+      "createdAt": "2025-01-02T00:00:00Z",
+      "updatedAt": "2025-01-02T00:00:00Z"
+    }
+  ]
+}

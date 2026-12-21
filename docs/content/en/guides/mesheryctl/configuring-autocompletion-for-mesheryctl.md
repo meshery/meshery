@@ -47,13 +47,14 @@ Follow the "Caveats" that `brew install` prints to source `bash_completion` from
 
     ```bash
     autoload -U compinit; compinit
-    echo "autoload -U compinit; compinit" >> ~/.zshrc
+    printf '\n%s\n' 'autoload -U compinit; compinit' >> ~/.zshrc
     ```
 
-2. Load `mesheryctl` completion in the current shell:
+2. Load `mesheryctl` completion in the current shell and in every new one. Run this after step 1, so that `compinit` runs before the `source` line in `~/.zshrc`:
 
     ```bash
     source <(mesheryctl completion zsh)
+    printf '\n%s\n' 'source <(mesheryctl completion zsh)' >> ~/.zshrc
     ```
 
 3. Start a new shell for the change to take effect.
@@ -81,6 +82,7 @@ mesheryctl completion fish | source
 To load it in every session, write it to fish's completions directory once:
 
 ```bash
+mkdir -p ~/.config/fish/completions
 mesheryctl completion fish > ~/.config/fish/completions/mesheryctl.fish
 ```
 
