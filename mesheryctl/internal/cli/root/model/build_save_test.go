@@ -367,9 +367,11 @@ func TestCreateModelArchiveTempFileMode(t *testing.T) {
 			}
 			dir := t.TempDir()
 
-			path, err := createModelArchiveTempFile(filepath.Join(dir, saveTestArchiveName), tc.Mode)
+			file, err := createModelArchiveTempFile(filepath.Join(dir, saveTestArchiveName), tc.Mode)
 
 			require.NoError(t, err)
+			defer file.Close()
+			path := file.Name()
 			info, err := os.Stat(path)
 			require.NoError(t, err)
 			require.Equal(t, tc.ExpectedMode, info.Mode().Perm())

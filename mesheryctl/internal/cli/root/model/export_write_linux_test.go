@@ -99,3 +99,51 @@ func TestExportWithRestrictiveUmask(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "replacement archive", string(got))
 }
+
+func TestArchiveReplacementPreservesLinksAndAttributes(t *testing.T) {
+	for _, symlink := range []bool{false, true} {
+		t.Run(fmt.Sprintf("symlink=%t", symlink), func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "archive.tar")
+			link := filepath.Join(dir, "other.tar")
+			require.NoError(t, os.WriteFile(path, []byte("original"), 0o640))
+			require.NoError(t, os.Link(path, link))
+			target := path
+			if symlink {
+				target = filepath.Join(dir, "symlink.tar")
+				require.NoError(t, os.Symlink(path, target))
+			}
+			err := saveArchiveFile(target, 0o644, func(f *os.File) error { _, err := f.WriteString("replacement"); return err })
+			require.ErrorContains(t, err, "hard links")
+			for _, name := range []string{path, link} {
+				got, err := os.ReadFile(name)
+				require.NoError(t, err)
+				require.Equal(t, "original", string(got))
+			}
+		})
+	}
+	t.Run("attributes", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "archive.tar")
+		require.NoError(t, os.WriteFile(path, []byte("original"), 0o640))
+		err := syscall.Setxattr(path, "user.meshery-test", []byte("restricted"), 0)
+		if err == syscall.ENOTSUP {
+			t.Skip("filesystem does not support extended attributes")
+		}
+		require.NoError(t, err)
+		before, err := os.Stat(path)
+		require.NoError(t, err)
+		require.NoError(t, saveArchiveFile(path, 0o644, func(f *os.File) error { _, err := f.WriteString("replacement"); return err }))
+		after, err := os.Stat(path)
+		require.NoError(t, err)
+		require.Equal(t, before.Mode(), after.Mode())
+		require.Equal(t, before.Sys().(*syscall.Stat_t).Uid, after.Sys().(*syscall.Stat_t).Uid)
+		require.Equal(t, before.Sys().(*syscall.Stat_t).Gid, after.Sys().(*syscall.Stat_t).Gid)
+		buf := make([]byte, 100)
+		n, err := syscall.Getxattr(path, "user.meshery-test", buf)
+		require.NoError(t, err)
+		require.Equal(t, "restricted", string(buf[:n]))
+		got, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, "replacement", string(got))
+	})
+}

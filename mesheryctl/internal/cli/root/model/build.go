@@ -495,18 +495,16 @@ func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) 
 		return err
 	}
 	existing := err == nil
-	var perm os.FileMode
 	if existing {
+		defer f.Close()
 		// writing in place kept the existing archive's mode; the rename would replace it
 		info, statErr := f.Stat()
-		closeErr := f.Close()
 		if statErr != nil {
 			return archiveSaveStep("reading the existing archive", statErr)
 		}
-		if closeErr != nil {
-			return archiveSaveStep("reading the existing archive", closeErr)
+		if err = checkArchiveReplacement(info); err != nil {
+			return archiveSaveStep("checking the existing archive", err)
 		}
-		perm = info.Mode().Perm()
 	}
 
 	// a new archive gets the mode os.Create gives it; the replacement for an existing archive is
@@ -531,13 +529,13 @@ func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) 
 	if err = write(tmp); err != nil {
 		return archiveSaveStep("writing the archive", err)
 	}
+	if existing {
+		if err = preserveArchiveAccess(f, tmp); err != nil {
+			return archiveSaveStep("preserving the archive access controls", err)
+		}
+	}
 	if err = tmp.Close(); err != nil {
 		return archiveSaveStep("closing the archive", err)
-	}
-	if existing {
-		if err = os.Chmod(tmpPath, perm); err != nil {
-			return archiveSaveStep("setting the archive's permissions", err)
-		}
 	}
 	return archiveSaveStep("replacing the archive", os.Rename(tmpPath, archivePath))
 }
