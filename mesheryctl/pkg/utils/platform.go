@@ -1074,7 +1074,7 @@ func deleteResource(ctx context.Context, kind string, resource metav1.Object, de
 	}
 
 	err := deleteFn(ctx, name, options)
-	if err == nil || apierrors.IsNotFound(err) {
+	if err == nil || apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
 		return nil
 	}
 

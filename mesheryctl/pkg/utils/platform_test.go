@@ -1292,3 +1292,42 @@ spec:
 		}
 	})
 }
+
+func TestDeleteResourceIgnoresConflict(t *testing.T) {
+	resource := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "meshery",
+			Namespace: MesheryNamespace,
+			UID:       "original-uid",
+			Annotations: map[string]string{
+				"meta.helm.sh/release-name":      "meshery",
+				"meta.helm.sh/release-namespace": MesheryNamespace,
+			},
+		},
+	}
+
+	conflict := apierrors.NewConflict(
+		schema.GroupResource{Resource: "configmaps"},
+		resource.Name,
+		errors.New("object was recreated"),
+	)
+
+	err := deleteResource(
+		context.Background(),
+		"configmap",
+		resource,
+		func(_ context.Context, _ string, options metav1.DeleteOptions) error {
+			if options.Preconditions == nil || options.Preconditions.UID == nil {
+				t.Fatal("expected UID precondition")
+			}
+			if *options.Preconditions.UID != "original-uid" {
+				t.Fatalf("unexpected UID precondition: %s", *options.Preconditions.UID)
+			}
+			return conflict
+		},
+	)
+
+	if err != nil {
+		t.Fatalf("expected conflict to be non-fatal, got: %v", err)
+	}
+}
