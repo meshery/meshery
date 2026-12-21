@@ -58,7 +58,7 @@ func (h *Handler) UpdateControllersDefaultConfig(w http.ResponseWriter, req *htt
 
 	if err := models.SaveControllersConfigDefaults(h.dbHandler, cfg); err != nil {
 		h.log.Error(err)
-		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist server-wide controllers configuration defaults.").WithMetadata(map[string]interface{}{"error": err}).Build()
+		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist server-wide controllers configuration defaults.").WithMetadata(normalizeEventErrorMetadata(map[string]interface{}{"error": err})).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
@@ -182,7 +182,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 
 	if _, err := provider.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
 		h.log.Error(err)
-		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist the connection's controllers configuration override.").WithMetadata(map[string]interface{}{"error": err}).Build()
+		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist the connection's controllers configuration override.").WithMetadata(normalizeEventErrorMetadata(map[string]interface{}{"error": err})).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
@@ -198,7 +198,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 			h.log.Error(reconcileErr)
 			event := newEvent().WithSeverity(events.Error).
 				WithDescription("MeshSync deployment mode was saved, but reconciliation failed.").
-				WithMetadata(map[string]interface{}{"error": reconcileErr, "connectionId": connectionID}).Build()
+				WithMetadata(normalizeEventErrorMetadata(map[string]interface{}{"error": reconcileErr, "connectionId": connectionID})).Build()
 			h.persistAndPublish(provider, token, userID, event)
 			writeMeshkitError(w, reconcileErr, http.StatusInternalServerError)
 			return
@@ -587,6 +587,24 @@ func (h *Handler) emitControllersConfigApplyEvent(
 	description string,
 	metadata map[string]interface{},
 ) {
-	event := newEvent().WithSeverity(severity).WithDescription(description).WithMetadata(metadata).Build()
+	event := newEvent().WithSeverity(severity).WithDescription(description).WithMetadata(normalizeEventErrorMetadata(metadata)).Build()
 	h.persistAndPublish(provider, token, userID, event)
+}
+
+// normalizeEventErrorMetadata converts errors that JSON-marshal to {} (such as
+// errors.New or fmt.Errorf values without exported fields) under the "error"
+// key to their message string. Structured errors such as MeshKit ErrorV2 or
+// json.Marshaler implementations are preserved unchanged.
+func normalizeEventErrorMetadata(metadata map[string]interface{}) map[string]interface{} {
+	if metadata == nil {
+		return nil
+	}
+	errVal, ok := metadata["error"].(error)
+	if !ok || errVal == nil {
+		return metadata
+	}
+	if encoded, err := json.Marshal(errVal); err == nil && string(encoded) == "{}" {
+		metadata["error"] = errVal.Error()
+	}
+	return metadata
 }
