@@ -147,7 +147,15 @@ function jsonSchemaBuilder(schema, uiSchema) {
     // (e.g. `oneOf` of formats) still carry `type: 'string'`, so both are
     // covered here. Items whose only shape is `oneOf`/`anyOf` without `type`
     // also carry `properties` (object unions) and have no scalar empty value.
-    if (schema.items?.type === 'string' && !Array.isArray(schema.items.enum)) {
+    //
+    // A string item constrained by `const` is left alone as well: `''` would
+    // not satisfy the const, so its cleared slot must keep the empty sentinel
+    // instead of becoming an invalid value.
+    if (
+      schema.items?.type === 'string' &&
+      schema.items.const === undefined &&
+      !Array.isArray(schema.items.enum)
+    ) {
       uiSchema['items']['ui:emptyValue'] = '';
     }
 
