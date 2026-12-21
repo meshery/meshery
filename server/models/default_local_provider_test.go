@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
@@ -675,6 +676,74 @@ func TestDefaultLocalProviderSaveK8sContextIdempotentOnAlreadyPersisted(t *testi
 	}
 	if conn.ID == uuid.Nil {
 		t.Fatal("expected non-nil connection on idempotent save")
+	}
+}
+
+func TestDefaultLocalProviderSaveK8sContextBackfillsServerIDOnReimport(t *testing.T) {
+	// First import happens while the cluster is unreachable, so KubernetesServerID
+	// is empty on the stored connection. A later re-import (same context ID) now
+	// carries a resolved KubernetesServerID. Because SaveMesheryK8sContext hits
+	// ErrContextAlreadyPersisted on the re-save (row already exists), the local
+	// provider must still run ReconcileK8sContextServerID so the connection's
+	// metadata picks up the real server ID; otherwise MeshSync data ingested
+	// under that server ID would never correlate with this connection.
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to inspect sqlite handle: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&connections.Connection{}, &Credential{}, &K8sContext{}); err != nil {
+		t.Fatalf("failed to migrate k8s context tables: %v", err)
+	}
+
+	dbHandler := &database.Handler{DB: db}
+	provider := &DefaultLocalProvider{
+		GenericPersister:           dbHandler,
+		ConnectionPersister:        &ConnectionPersister{DB: dbHandler},
+		MesheryK8sContextPersister: &MesheryK8sContextPersister{DB: dbHandler},
+	}
+
+	k8sCtx := K8sContext{
+		ID:      "ctx-backfill",
+		Name:    "backfill",
+		Server:  "https://127.0.0.1:6443",
+		Cluster: map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		Auth:    map[string]interface{}{"token": "tok"},
+	}
+
+	first, err := provider.SaveK8sContext("", k8sCtx, nil)
+	if err != nil {
+		t.Fatalf("first SaveK8sContext failed: %v", err)
+	}
+	if got, _ := first.Metadata["kubernetesServerId"].(string); got != "" {
+		t.Fatalf("expected empty kubernetesServerId on first save, got %q", got)
+	}
+
+	serverUUID, err := uuid.NewV4()
+	if err != nil {
+		t.Fatalf("failed to allocate server uuid: %v", err)
+	}
+	coreServerUUID := core.Uuid(serverUUID)
+	k8sCtx.KubernetesServerID = &coreServerUUID
+	k8sCtx.ConnectionID = first.ID.String()
+
+	if _, err := provider.SaveK8sContext("", k8sCtx, nil); err != nil {
+		t.Fatalf("re-import SaveK8sContext must swallow ErrContextAlreadyPersisted and reconcile, got %v", err)
+	}
+
+	reloaded, _, err := provider.GetConnectionByID("", first.ID)
+	if err != nil {
+		t.Fatalf("GetConnectionByID failed: %v", err)
+	}
+	if reloaded == nil {
+		t.Fatal("expected a reloaded connection after re-import")
+	}
+	if got, _ := reloaded.Metadata["kubernetesServerId"].(string); got != serverUUID.String() {
+		t.Fatalf("expected kubernetesServerId to be backfilled to %s, got %q", serverUUID.String(), got)
 	}
 }
 

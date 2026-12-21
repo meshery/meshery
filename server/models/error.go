@@ -781,11 +781,17 @@ func ErrPersistConnection(err error) error {
 // code (meshery-server-1530) so callers can route it via errors.As on a
 // *meshkiterrors.Error / errors.Is on the code.
 func ErrPersistK8sContext(connID string) error {
+	// The short-description list is restricted to string literals so errorutil
+	// can extract it for regenerated error docs; the connection identifier goes
+	// into the long description via fmt.Sprintf, matching the ErrPersistConnection
+	// pattern above. The handler reads err.Error(), which includes both, so the
+	// caller still identifies the connection without needing the storage
+	// diagnostic (which stays on the server; see SaveK8sContext).
 	return errors.New(
 		ErrPersistK8sContextCode,
 		errors.Alert,
-		[]string{fmt.Sprintf("unable to persist Kubernetes context metadata for connection %s", connID)},
-		[]string{"The connection row was committed, but the k8s_contexts row write failed; the stored connection has no backing context metadata. See the server log for the underlying storage error."},
+		[]string{"Unable to persist Kubernetes context metadata"},
+		[]string{fmt.Sprintf("The connection row for %s was committed, but the k8s_contexts row write failed; the stored connection has no backing context metadata. See the server log for the underlying storage error.", connID)},
 		[]string{"The underlying storage layer returned an error (database handler down, transaction failure, constraint violation, disk pressure)."},
 		[]string{"Retry the Kubernetes import: ConnectionPersister.SaveConnection reuses the existing row for the same deterministic ID, so a healthy-persister retry heals the orphan and finally writes the k8s_contexts row."},
 	)
