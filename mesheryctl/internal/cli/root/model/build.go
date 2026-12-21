@@ -643,7 +643,12 @@ func createModelArchiveTempFile(archivePath string, mode os.FileMode) (*os.File,
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(tmpDir, 0o700); err != nil {
+	info, err := os.Stat(tmpDir)
+	if err != nil {
+		_ = os.Remove(tmpDir)
+		return nil, err
+	}
+	if err := os.Chmod(tmpDir, 0o700|info.Mode()&os.ModeSetgid); err != nil {
 		_ = os.Remove(tmpDir)
 		return nil, err
 	}
