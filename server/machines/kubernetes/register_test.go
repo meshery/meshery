@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -98,6 +99,8 @@ func TestRegisterAction_ConcurrentRefreshDoesNotRace(t *testing.T) {
 	ctx = context.WithValue(ctx, models.SystemIDKey, &sysID)
 
 	stopRefresh := make(chan struct{})
+	refreshed := make(chan struct{})
+	var refreshOnce sync.Once
 	var refreshWg sync.WaitGroup
 	refreshWg.Add(1)
 	go func() {
@@ -119,18 +122,34 @@ func TestRegisterAction_ConcurrentRefreshDoesNotRace(t *testing.T) {
 				tok = "token-b"
 				cid = newClusterID
 			}
-			_, _ = m.RefreshK8sContext(buildCtx("conn-1", server.URL, tok, cid), events.NewEvent(), log)
+			if changed, err := m.RefreshK8sContext(buildCtx("conn-1", server.URL, tok, cid), events.NewEvent(), log); err == nil && changed {
+				refreshOnce.Do(func() { close(refreshed) })
+			}
 		}
 	}()
 
 	var nextEvt machines.EventType
 	var execErr error
-	for i := 0; i < 30; i++ {
+	deadline := time.Now().Add(5 * time.Second)
+	for i := 0; ; i++ {
 		nextEvt, _, execErr = (&RegisterAction{}).Execute(ctx, m, nil)
 		if execErr != nil || nextEvt != machines.Connect {
 			break
 		}
+		select {
+		case <-refreshed:
+			if i >= 20 {
+				goto done
+			}
+		default:
+			if time.Now().After(deadline) {
+				close(stopRefresh)
+				refreshWg.Wait()
+				t.Fatal("timed out waiting for RefreshK8sContext to overlap Execute")
+			}
+		}
 	}
+done:
 	close(stopRefresh)
 	refreshWg.Wait()
 
