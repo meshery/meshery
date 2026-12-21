@@ -475,13 +475,13 @@ func describeArchiveSaveError(err error) string {
 // existing archive that cannot be written is refused, and an existing archive's permission bits
 // are kept, as when the archive was written in place.
 func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err error) {
-	return saveArchiveFile(archivePath, 0o666, func(path string) error {
-		return saveOCIArtifact(img, path, repositoryName)
+	return saveArchiveFile(archivePath, 0o666, func(f *os.File) error {
+		return saveOCIArtifact(img, f.Name(), repositoryName)
 	})
 }
 
 // saveArchiveFile writes a replacement alongside the destination before publishing it.
-func saveArchiveFile(archivePath string, mode os.FileMode, write func(string) error) (err error) {
+func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) error) (err error) {
 	archivePath, err = resolveArchivePath(archivePath)
 	if err != nil {
 		return archiveSaveStep("resolving the archive path", err)
@@ -516,18 +516,23 @@ func saveArchiveFile(archivePath string, mode os.FileMode, write func(string) er
 	if existing {
 		createMode = 0o600
 	}
-	tmpPath, err := createModelArchiveTempFile(archivePath, createMode)
+	tmp, err := createModelArchiveTempFile(archivePath, createMode)
 	if err != nil {
 		return archiveSaveStep("creating a temporary file in the output folder", err)
 	}
+	tmpPath := tmp.Name()
 	defer func() {
+		_ = tmp.Close()
 		if err != nil {
 			_ = os.Remove(tmpPath)
 		}
 	}()
 
-	if err = write(tmpPath); err != nil {
+	if err = write(tmp); err != nil {
 		return archiveSaveStep("writing the archive", err)
+	}
+	if err = tmp.Close(); err != nil {
+		return archiveSaveStep("closing the archive", err)
 	}
 	if existing {
 		if err = os.Chmod(tmpPath, perm); err != nil {
@@ -591,7 +596,7 @@ func resolveArchivePath(archivePath string) (string, error) {
 // .<name>-<random><ext>, with mode before the umask, and returns its path. Unlike
 // os.CreateTemp, which always uses 0600, the caller chooses the mode: 0666 gives a new archive
 // the mode os.Create gives it.
-func createModelArchiveTempFile(archivePath string, mode os.FileMode) (string, error) {
+func createModelArchiveTempFile(archivePath string, mode os.FileMode) (*os.File, error) {
 	dir, base := filepath.Split(archivePath)
 	ext := filepath.Ext(base)
 	prefix := "." + strings.TrimSuffix(base, ext) + "-"
@@ -604,15 +609,11 @@ func createModelArchiveTempFile(archivePath string, mode os.FileMode) (string, e
 			continue
 		}
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		if err := f.Close(); err != nil {
-			_ = os.Remove(path)
-			return "", err
-		}
-		return path, nil
+		return f, nil
 	}
-	return "", &os.PathError{Op: "createtemp", Path: filepath.Join(dir, prefix+"*"+ext), Err: os.ErrExist}
+	return nil, &os.PathError{Op: "createtemp", Path: filepath.Join(dir, prefix+"*"+ext), Err: os.ErrExist}
 }
 
 func buildModelCompileImageName(name string, version string, extension string) string {

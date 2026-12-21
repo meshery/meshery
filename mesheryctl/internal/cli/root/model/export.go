@@ -103,8 +103,9 @@ mesheryctl model export meshery-core --version 0.7.2
 
 		exportedModelPath = filepath.Join(output.Path, buildModelCompileImageName(modelName, exportModelFlagsProvided.Version, extension))
 
-		err = saveArchiveFile(exportedModelPath, 0o644, func(path string) error {
-			return os.WriteFile(path, exportedModelData, 0o644)
+		err = saveArchiveFile(exportedModelPath, 0o644, func(f *os.File) error {
+			_, err := f.Write(exportedModelData)
+			return err
 		})
 		if err != nil {
 			return utils.ErrCreateFile(exportedModelPath, err)
