@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -356,13 +357,15 @@ func TestResolveMesheryEndpoint(t *testing.T) {
 	t.Cleanup(func() { tcpCheck = origTCPCheck })
 
 	tests := []struct {
-		name            string
-		endpoint        *meshkitutils.Endpoint
-		restConfigHost  string
-		reachable       map[string]bool
-		wantURL         string
-		wantErr         bool
-		wantErrContains string
+		name               string
+		endpoint           *meshkitutils.Endpoint
+		restConfigHost     string
+		reachable          map[string]bool
+		wantURL            string
+		wantAttempted      []string
+		wantErr            bool
+		wantErrContains    []string
+		wantErrNotContains []string
 	}{
 		{
 			name: "internal endpoint reachable",
@@ -383,7 +386,7 @@ func TestResolveMesheryEndpoint(t *testing.T) {
 			wantURL:   "http://203.0.113.10:9081",
 		},
 		{
-			name: "internal and external unreachable, restConfigHost fallback reachable",
+			name: "internal unreachable and empty external address, restConfigHost fallback reachable",
 			endpoint: &meshkitutils.Endpoint{
 				Internal: &meshkitutils.HostPort{Address: "10.0.0.1", Port: 9081},
 				External: &meshkitutils.HostPort{Address: "", Port: 30081},
@@ -393,12 +396,50 @@ func TestResolveMesheryEndpoint(t *testing.T) {
 			wantURL:        "http://192.168.49.2:30081",
 		},
 		{
+			name: "internal and non-empty external unreachable, restConfigHost fallback reachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "10.0.0.1", Port: 9081},
+				External: &meshkitutils.HostPort{Address: "203.0.113.10", Port: 30081},
+			},
+			restConfigHost: "https://192.168.49.2:8443",
+			reachable:      map[string]bool{"192.168.49.2:30081": true},
+			wantAttempted:  []string{"10.0.0.1:9081", "203.0.113.10:30081", "192.168.49.2:30081"},
+			wantURL:        "http://192.168.49.2:30081",
+		},
+		{
+			name: "IPv6 internal endpoint reachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "::1", Port: 9081},
+			},
+			reachable: map[string]bool{"[::1]:9081": true},
+			wantURL:   "http://[::1]:9081",
+		},
+		{
+			name: "IPv6 external endpoint reachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "fd00::1", Port: 9081},
+				External: &meshkitutils.HostPort{Address: "2001:db8::1", Port: 9081},
+			},
+			reachable: map[string]bool{"[2001:db8::1]:9081": true},
+			wantURL:   "http://[2001:db8::1]:9081",
+		},
+		{
+			name: "IPv6 API host fallback reachable",
+			endpoint: &meshkitutils.Endpoint{
+				Internal: &meshkitutils.HostPort{Address: "fd00::1", Port: 9081},
+				External: &meshkitutils.HostPort{Address: "2001:db8::1", Port: 30081},
+			},
+			restConfigHost: "https://[::1]:6443",
+			reachable:      map[string]bool{"[::1]:30081": true},
+			wantURL:        "http://[::1]:30081",
+		},
+		{
 			name:            "endpoint is nil",
 			endpoint:        nil,
 			restConfigHost:  "https://192.168.49.2:8443",
 			reachable:       map[string]bool{},
 			wantErr:         true,
-			wantErrContains: "Meshery endpoint is nil",
+			wantErrContains: []string{"Meshery endpoint is nil"},
 		},
 		{
 			name: "internal and external endpoints are nil",
@@ -409,7 +450,7 @@ func TestResolveMesheryEndpoint(t *testing.T) {
 			restConfigHost:  "https://192.168.49.2:8443",
 			reachable:       map[string]bool{},
 			wantErr:         true,
-			wantErrContains: "No internal or external endpoint is available",
+			wantErrContains: []string{"No internal or external endpoint is available"},
 		},
 		{
 			name: "internal unreachable and external endpoint is nil",
@@ -420,7 +461,7 @@ func TestResolveMesheryEndpoint(t *testing.T) {
 			restConfigHost:  "https://192.168.49.2:8443",
 			reachable:       map[string]bool{},
 			wantErr:         true,
-			wantErrContains: "10.0.0.1:9081",
+			wantErrContains: []string{"internal 10.0.0.1:9081", "no external endpoint is available"},
 		},
 		{
 			name: "internal unreachable and populated external endpoint and restConfigHost unreachable",
@@ -428,10 +469,11 @@ func TestResolveMesheryEndpoint(t *testing.T) {
 				Internal: &meshkitutils.HostPort{Address: "10.0.0.1", Port: 9081},
 				External: &meshkitutils.HostPort{Address: "203.0.113.10", Port: 9081},
 			},
-			restConfigHost:  "https://192.168.49.2:8443",
-			reachable:       map[string]bool{},
-			wantErr:         true,
-			wantErrContains: "10.0.0.1:9081",
+			restConfigHost:     "https://192.168.49.2:8443",
+			reachable:          map[string]bool{},
+			wantErr:            true,
+			wantErrContains:    []string{"internal 10.0.0.1:9081", "external 203.0.113.10:9081", "API host 192.168.49.2:9081"},
+			wantErrNotContains: []string{"no external endpoint is available"},
 		},
 		{
 			name: "internal unreachable and no external endpoint available",
@@ -442,25 +484,34 @@ func TestResolveMesheryEndpoint(t *testing.T) {
 			restConfigHost:  "https://192.168.49.2:8443",
 			reachable:       map[string]bool{},
 			wantErr:         true,
-			wantErrContains: "10.0.0.1:9081",
+			wantErrContains: []string{"internal 10.0.0.1:9081", "no external endpoint is available"},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			var attempted []string
 			tcpCheck = func(hp *meshkitutils.HostPort, _ *meshkitutils.MockOptions) bool {
-				return tt.reachable[fmt.Sprintf("%s:%d", hp.Address, hp.Port)]
+				key := net.JoinHostPort(strings.Trim(hp.Address, "[]"), strconv.Itoa(int(hp.Port)))
+				attempted = append(attempted, key)
+				return tt.reachable[key]
 			}
 
 			got, err := resolveMesheryEndpoint(tt.endpoint, tt.restConfigHost)
+			if len(tt.wantAttempted) > 0 {
+				assert.Equal(t, tt.wantAttempted, attempted)
+			}
 			if tt.wantErr {
 				assert.Error(t, err)
 				assert.Equal(t, ErrMesheryEndpointUnreachableCode, meshkiterrors.GetCode(err))
 				assert.ErrorContains(t, err, "mesheryctl system dashboard --port-forward")
 				assert.Contains(t, meshkiterrors.GetRemedy(err), "mesheryctl system dashboard --port-forward")
 				assert.NotEmpty(t, meshkiterrors.GetCause(err))
-				if tt.wantErrContains != "" {
-					assert.ErrorContains(t, err, tt.wantErrContains)
+				for _, substr := range tt.wantErrContains {
+					assert.ErrorContains(t, err, substr)
+				}
+				for _, substr := range tt.wantErrNotContains {
+					assert.NotContains(t, err.Error(), substr)
 				}
 				assert.Empty(t, got)
 			} else {
