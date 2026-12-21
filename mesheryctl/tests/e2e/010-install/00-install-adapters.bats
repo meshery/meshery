@@ -73,9 +73,11 @@ setup() {
 # run_installer <workdir> [VAR=value ...]
 # Runs the installer from <workdir> with a fresh HOME and install directory,
 # with ADAPTERS and PLATFORM taken only from the arguments. Set
-# INSTALL_LAUNCHER to prefix the command (e.g. "setsid -w"), or
 # INSTALL_TTY_INPUT to run it on a pseudo-terminal that this text is typed
-# into, which is where the installer reads its prompt answers from.
+# into, which is where the installer reads its prompt answers from. Otherwise,
+# non-TTY runs default to "setsid -w" when INSTALL_LAUNCHER is unset and
+# setsid is available on PATH; set INSTALL_LAUNCHER="" to explicitly opt out
+# or INSTALL_LAUNCHER="<cmd>" to override the launcher.
 run_installer() {
     local workdir="$1"
     shift
