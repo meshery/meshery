@@ -97,17 +97,23 @@ class RepositoryStateTest(unittest.TestCase):
                    if (sync.ROOT / rel).read_text() != content]
         self.assertEqual(drifted, [], "run `make providers-propagate`")
 
-    def test_a_repeated_plan_entry_is_rejected(self):
-        original = sync.replace_k8s
-        calls = []
+    def test_each_managed_path_appears_once_in_the_plan(self):
+        original = Path.read_text
+        reads = []
 
-        def counting_replace_k8s(text, key, value, path):
-            calls.append(path)
-            return original(text, key, value, path)
+        def counting_read_text(path, *args, **kwargs):
+            reads.append(path)
+            return original(path, *args, **kwargs)
 
-        with mock.patch.object(sync, "replace_k8s", counting_replace_k8s):
+        with mock.patch.object(Path, "read_text", counting_read_text):
             sync.desired_contents()
-        self.assertEqual(len(calls), len(set(calls)), "a k8s manifest is listed twice in the plan")
+        managed = [p for p in reads if p != sync.PROVIDERS_ENV]
+        repeated = sorted({str(p.relative_to(sync.ROOT)) for p in managed if managed.count(p) > 1})
+        self.assertEqual(repeated, [], "managed file listed more than once in the plan")
+
+    def test_check_mode_passes_when_in_sync(self):
+        with mock.patch("sys.argv", ["sync-provider-urls.py", "--check"]):
+            self.assertEqual(sync.main(), 0)
 
 
 if __name__ == "__main__":
