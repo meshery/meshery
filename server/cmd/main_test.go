@@ -46,6 +46,16 @@ func trackRegistryLogFile(t *testing.T) *trackedLogFile {
 	return tracked
 }
 
+func assertRegistryLogClosed(t *testing.T, logFile *trackedLogFile) {
+	t.Helper()
+	if !logFile.closed {
+		t.Fatal("registry log file was not closed when run returned")
+	}
+	if _, err := logFile.Write([]byte("after shutdown")); err == nil {
+		t.Fatal("registry log handle remained writable after run returned")
+	}
+}
+
 func TestRun_InvalidEnforcedProviderReturnsErrorAndCleansUp(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
@@ -56,6 +66,8 @@ func TestRun_InvalidEnforcedProviderReturnsErrorAndCleansUp(t *testing.T) {
 	kubeDir := filepath.Join(tmpDir, "kube")
 	t.Setenv("HOME", tmpDir)
 	t.Setenv("USERPROFILE", tmpDir)
+	t.Setenv("HOMEDRIVE", "")
+	t.Setenv("HOMEPATH", "")
 	t.Setenv("USER_DATA_FOLDER", dataDir)
 	t.Setenv("KUBECONFIG_FOLDER", kubeDir)
 	t.Setenv("PROVIDER_BASE_URLS", " ")
@@ -73,9 +85,7 @@ func TestRun_InvalidEnforcedProviderReturnsErrorAndCleansUp(t *testing.T) {
 	if _, err := os.Stat(logPath); err != nil {
 		t.Fatalf("expected registry log at %s: %v", logPath, err)
 	}
-	if !logFile.closed {
-		t.Fatal("registry log file was not closed when run returned")
-	}
+	assertRegistryLogClosed(t, logFile)
 
 	sqlDB, err := models.GetDBInstance().DB.DB()
 	if err != nil {
@@ -120,6 +130,8 @@ func TestRun_MissingHomeForKubeconfigReturnsErrorAndClosesLog(t *testing.T) {
 	dataDir := filepath.Join(tmpDir, "data")
 	t.Setenv("HOME", "")
 	t.Setenv("USERPROFILE", "")
+	t.Setenv("HOMEDRIVE", "")
+	t.Setenv("HOMEPATH", "")
 	t.Setenv("USER_DATA_FOLDER", dataDir)
 	t.Setenv("KUBECONFIG_FOLDER", "")
 	t.Setenv("OTEL_CONFIG", "")
@@ -132,7 +144,10 @@ func TestRun_MissingHomeForKubeconfigReturnsErrorAndClosesLog(t *testing.T) {
 	if _, err := os.Stat(logPath); err != nil {
 		t.Fatalf("expected registry log at fallback path %s: %v", logPath, err)
 	}
-	if !logFile.closed {
-		t.Fatal("registry log file was not closed when run returned")
+	assertRegistryLogClosed(t, logFile)
+
+	dbPath := filepath.Join(dataDir, "mesherydb.sql")
+	if _, err := os.Stat(dbPath); !os.IsNotExist(err) {
+		t.Fatalf("database was created before missing-home KUBECONFIG_FOLDER validation; stat %s returned %v", dbPath, err)
 	}
 }
