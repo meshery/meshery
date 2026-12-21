@@ -261,9 +261,7 @@ describe('buildPatternColumns', () => {
     expect(columns.find((c: any) => c.name === 'updated_at')!.options.sort).toBe(false);
 
     const visibility = columns.find((c: any) => c.name === 'visibility')!;
-    render(
-      visibility.options.customHeadRender({ index: 3, label: 'Visibility' }, sortColumn, {}),
-    );
+    render(visibility.options.customHeadRender({ index: 3, label: 'Visibility' }, sortColumn, {}));
     screen.getByTestId('sortable-cell').click();
     expect(sortColumn).toHaveBeenCalledWith(3);
   });
