@@ -786,16 +786,25 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 		// for this ID), same handling as machines/kubernetes/discover.go.
 		//
 		// The connections row has already been committed by SaveConnection
-		// above. Return it alongside the error (wrapped via %w so callers can
-		// errors.Is / errors.As against the underlying DB failure) so the
-		// caller sees the exact row that needs reconciliation. Retrying the
-		// same import heals it: the connection ID is derived from
-		// k8sContext.ID, and ConnectionPersister.SaveConnection reuses the
-		// existing row for a duplicate deterministic ID (returning it in
-		// place), so a healthy-persister retry writes the k8s_contexts row
-		// against that same Connection rather than orphaning a second one.
+		// above. Return it alongside the error so the caller sees the exact
+		// row that needs reconciliation. Retrying the same import heals it:
+		// the connection ID is derived from k8sContext.ID, and
+		// ConnectionPersister.SaveConnection reuses the existing row for a
+		// duplicate deterministic ID (returning it in place), so a
+		// healthy-persister retry writes the k8s_contexts row against that
+		// same Connection rather than orphaning a second one.
+		//
+		// The returned error is a MeshKit error (ErrPersistK8sContextCode) so
+		// it is identifiable via errors.As on *meshkiterrors.Error and carries
+		// a client-safe short description; the underlying storage diagnostic
+		// is kept on the server by logging it here rather than wrapping it
+		// into the returned error, so the handler's per-context JSON outcome
+		// never leaks raw DB text to the uploading user.
 		if _, err := l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext); err != nil && !stderrors.Is(err, ErrContextAlreadyPersisted) {
-			return *connectionCreated, fmt.Errorf("error persisting k8s context metadata for connection %s: %w", connID, err)
+			if l.Log != nil {
+				l.Log.Errorf("persist k8s context metadata for connection %s: %v", connID, err)
+			}
+			return *connectionCreated, ErrPersistK8sContext(connID.String())
 		}
 	}
 	return *connectionCreated, nil

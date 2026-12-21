@@ -11,6 +11,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/v1beta2/organization"
@@ -569,14 +570,21 @@ func TestDefaultLocalProviderSaveK8sContextFailsWhenContextPersistFails(t *testi
 	if conn.ID != expectedUUID {
 		t.Fatalf("expected orphaned connection id %s on persist failure, got %s", expectedUUID, conn.ID)
 	}
-	// The returned error must identify the connection and wrap the underlying
-	// persist failure so callers can errors.Is / errors.As it, rather than
-	// surfacing an opaque string.
+	// The returned error must identify the connection and be identifiable by
+	// its MeshKit code (ErrPersistK8sContextCode) so callers can route it via
+	// errors.As on *meshkiterrors.Error / errors.Is on the code. The raw DB
+	// diagnostic is kept out of the error text so the handler's per-context
+	// JSON outcome does not leak storage internals to the uploading user; the
+	// underlying failure is logged server-side in SaveK8sContext itself.
 	if !strings.Contains(err.Error(), expectedUUID.String()) {
 		t.Fatalf("expected error to mention connection id %s, got %q", expectedUUID, err.Error())
 	}
-	if errors.Unwrap(err) == nil {
-		t.Fatalf("expected error to wrap the underlying persist failure, got %q", err.Error())
+	var mkErr *meshkiterrors.Error
+	if !errors.As(err, &mkErr) {
+		t.Fatalf("expected error to be identifiable as *meshkiterrors.Error, got %T: %v", err, err)
+	}
+	if code := mkErr.Code; code != ErrPersistK8sContextCode {
+		t.Fatalf("expected MeshKit error code %s, got %s", ErrPersistK8sContextCode, code)
 	}
 	// Confirm the orphaned row is actually in the main DB: this is the state
 	// the retry-heals contract rebuilds from.

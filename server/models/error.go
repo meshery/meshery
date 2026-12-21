@@ -189,6 +189,7 @@ const (
 	ErrMigrateConnectionTypeCode          = "meshery-server-1526"
 	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1527"
 	ErrResultsProfileIndexCode            = "meshery-server-1529"
+	ErrPersistK8sContextCode              = "meshery-server-1530"
 )
 
 var (
@@ -769,6 +770,25 @@ func ErrPersistCredential(err error) error {
 
 func ErrPersistConnection(err error) error {
 	return errors.New(ErrPersistConnectionCode, errors.Alert, []string{"unable to persist connection details"}, []string{err.Error()}, []string{"The connection object is not valid"}, []string{"Ensure all the required fields are provided"})
+}
+
+// ErrPersistK8sContext reports a failure to persist a Kubernetes context's
+// metadata row after its connections row was committed. The short description
+// is the client-safe string callers (such as the upload handler) surface in
+// the per-context import outcome; it names the connection ID only and never
+// the underlying storage diagnostic, which is kept on the server by logging
+// the cause before this error is returned. The error is identifiable by its
+// code (meshery-server-1530) so callers can route it via errors.As on a
+// *meshkiterrors.Error / errors.Is on the code.
+func ErrPersistK8sContext(connID string) error {
+	return errors.New(
+		ErrPersistK8sContextCode,
+		errors.Alert,
+		[]string{fmt.Sprintf("unable to persist Kubernetes context metadata for connection %s", connID)},
+		[]string{"The connection row was committed, but the k8s_contexts row write failed; the stored connection has no backing context metadata. See the server log for the underlying storage error."},
+		[]string{"The underlying storage layer returned an error (database handler down, transaction failure, constraint violation, disk pressure)."},
+		[]string{"Retry the Kubernetes import: ConnectionPersister.SaveConnection reuses the existing row for the same deterministic ID, so a healthy-persister retry heals the orphan and finally writes the k8s_contexts row."},
+	)
 }
 func ErrSaveConnection(err error) error {
 	return errors.New(ErrSaveConnectionCode, errors.Alert, []string{"Unable to save Meshery connection"}, []string{err.Error()}, []string{}, []string{})
