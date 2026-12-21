@@ -91,6 +91,7 @@
           {{- else }} td-sidebar-link__section
           {{- end }}
           {{- if $treeRoot }} tree-root{{ end }}" {{/**/ -}}
+        {{ if $active }}aria-current="page"{{ end }}
         id="{{ $mid }}" {{- /**/ -}}
       >
         {{- with $s.Params.Icon -}}
@@ -113,6 +114,7 @@
           td-sidebar-link
           {{- if $s.IsPage }} td-sidebar-link__page{{ else }} td-sidebar-link__section{{ end }}
           {{- if $treeRoot }} tree-root{{ end }}" {{/**/ -}}
+        {{ if $active }}aria-current="page"{{ end }}
         id="{{ $mid }}" {{- /**/ -}}
       >
       {{- with $s.Params.Icon -}}
