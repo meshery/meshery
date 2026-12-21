@@ -89,7 +89,9 @@ func validateZipEntries(path string) error {
 
 	for _, entry := range reader.File {
 		if err := validateArchiveEntryPath(entry.Name); err != nil {
-			return err
+			if !(entry.FileInfo().IsDir() && isArchiveRootPath(entry.Name, err)) {
+				return err
+			}
 		}
 		if entry.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("archive entry %q is a symbolic link", entry.Name)
@@ -109,7 +111,9 @@ func validateTarEntries(r io.Reader) error {
 			return fmt.Errorf("read tar archive: %w", err)
 		}
 		if err := validateArchiveEntryPath(header.Name); err != nil {
-			return err
+			if !(header.Typeflag == tar.TypeDir && isArchiveRootPath(header.Name, err)) {
+				return err
+			}
 		}
 		switch header.Typeflag {
 		case tar.TypeSymlink, tar.TypeLink:
@@ -122,6 +126,10 @@ func validateTarEntries(r io.Reader) error {
 // outside the archive root. Extraction joins the name onto a directory with
 // filepath.Join, which cleans it first, so an absolute name or one that climbs
 // with ".." escapes even when the raw name looks relative.
+func isArchiveRootPath(name string, err error) bool {
+	return err != nil && filepath.Clean(name) == "."
+}
+
 func validateArchiveEntryPath(name string) error {
 	if name == "" {
 		return errors.New("archive contains an entry with an empty name")
