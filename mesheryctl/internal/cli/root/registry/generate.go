@@ -177,11 +177,18 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		}
 		fmt.Println()
 
+		// attemptedModels records every model handed to MeshKit. MeshKit
+		// reports per-model failures only in its logs and returns nil from the
+		// overall generation call, so this set lets the post-generation check
+		// notice a model that left no version directory behind.
+		attemptedModels := map[string]struct{}{}
+
 		// Configure generation options
 		genOpts := meshkitRegistryUtils.GenerationOptions{
 			ModelTimeout:      modelTimeout,
 			LatestVersionOnly: latestVersionOnly,
 			ProgressCallback: func(modelName string, current, total int) {
+				attemptedModels[modelName] = struct{}{}
 				remaining := total - current
 				fmt.Printf("📦 [%d/%d] Processing: %s (remaining: %d)\n", current, total, modelName, remaining)
 			},
@@ -239,13 +246,42 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		fmt.Println("   (Each model has a timeout of", modelTimeout, ")")
 		fmt.Println()
 
+		// Snapshot the model versions already on disk with a fingerprint of
+		// each directory so only the versions this run writes are validated:
+		// a rewritten directory counts as written, while untouched entries
+		// may predate version normalization.
+		// Stop before generating when the snapshot fails: generating without it
+		// would silently disable the version validation.
+		versionDirsBefore, err := snapshotModelVersionDirs(registryLocation)
+		if err != nil {
+			return ErrGenerateModelVersionSnapshot(err)
+		}
+
 		err = meshkitRegistryUtils.InvokeGenerationFromSheetWithOptions(&wg, registryLocation, sheetGID, componentSpredsheetGID, spreadsheeetID, modelName, modelCSVFilePath, componentCSVFilePath, spreadsheeetCred, relationshipCSVFilePath, relationshipSpredsheetGID, srv, genOpts)
+
+		// A registrant can resolve a non-version name (for example the repository
+		// name "metrics-server") as a model version, or fail before writing any
+		// directory. Report both as structured errors instead of leaving a
+		// misnamed version directory behind or printing success silently.
+		if versionErr := validateGeneratedModelVersions(registryLocation, versionDirsBefore, attemptedModels); versionErr != nil {
+			if err != nil {
+				utils.Log.Error(versionErr)
+			} else {
+				err = versionErr
+			}
+		}
 
 		elapsed := time.Since(startTime).Round(time.Second)
 		fmt.Println()
 		if err != nil {
 			fmt.Printf("❌ Model generation completed with errors after %v\n", elapsed)
 			fmt.Printf("   Check error logs at: %s\n", filepath.Join(logDirPath, "registry-errors.log"))
+		} else if unverified := modelsWithExistingVersions(versionDirsBefore, attemptedModels); len(unverified) > 0 {
+			// MeshKit reports a failed regeneration of an already existing model
+			// only in its logs and returns nil, so these models cannot be
+			// verified from the filesystem.
+			fmt.Printf("✅ Model generation completed in %v\n", elapsed)
+			fmt.Printf("   %d already existing model(s) could not be verified; MeshKit records their regeneration failures only in %s\n", len(unverified), filepath.Join(logDirPath, "registry-errors.log"))
 		} else {
 			fmt.Printf("✅ Model generation completed successfully in %v\n", elapsed)
 		}

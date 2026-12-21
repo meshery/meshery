@@ -2,28 +2,31 @@ package registry
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/meshery/meshkit/errors"
 )
 
 var (
-	ErrGenerateModelCode         = "mesheryctl-1055"
-	ErrGenerateComponentCode     = "mesheryctl-1056"
-	ErrUpdateModelCode           = "mesheryctl-1057"
-	ErrUpdateComponentCode       = "mesheryctl-1058"
-	ErrUpdateRegistryCode        = "mesheryctl-1059"
-	ErrParsingSheetCode          = "mesheryctl-1128"
-	ErrGenerationTimeoutCode     = "mesheryctl-1129"
-	ErrParsingRelationshipCode   = "mesheryctl-1130"
-	ErrModelGenerationFailedCode = "mesheryctl-1159"
-	ErrPublishCode               = "mesheryctl-1233"
-	ErrPurgeInvalidRetainCode    = "mesheryctl-1249"
-	ErrPurgeReadModelsDirCode    = "mesheryctl-1250"
-	ErrPurgeRemoveCode           = "mesheryctl-1251"
-	ErrPurgeUnsafePathCode       = "mesheryctl-1252"
-	ErrRegistryInitCode          = "mesheryctl-1277"
-	ErrGeneratePrerequisitesCode = "mesheryctl-1278"
+	ErrGenerateModelCode                = "mesheryctl-1055"
+	ErrGenerateComponentCode            = "mesheryctl-1056"
+	ErrUpdateModelCode                  = "mesheryctl-1057"
+	ErrUpdateComponentCode              = "mesheryctl-1058"
+	ErrUpdateRegistryCode               = "mesheryctl-1059"
+	ErrParsingSheetCode                 = "mesheryctl-1128"
+	ErrGenerationTimeoutCode            = "mesheryctl-1129"
+	ErrParsingRelationshipCode          = "mesheryctl-1130"
+	ErrModelGenerationFailedCode        = "mesheryctl-1159"
+	ErrPublishCode                      = "mesheryctl-1233"
+	ErrPurgeInvalidRetainCode           = "mesheryctl-1249"
+	ErrPurgeReadModelsDirCode           = "mesheryctl-1250"
+	ErrPurgeRemoveCode                  = "mesheryctl-1251"
+	ErrPurgeUnsafePathCode              = "mesheryctl-1252"
+	ErrRegistryInitCode                 = "mesheryctl-1277"
+	ErrGeneratePrerequisitesCode        = "mesheryctl-1278"
+	ErrGenerateInvalidModelVersionsCode = "mesheryctl-1287"
+	ErrGenerateModelVersionSnapshotCode = "mesheryctl-1288"
 )
 
 func errString(err error) string {
@@ -112,4 +115,30 @@ func ErrRegistryInit(err error) error {
 		[]string{err.Error()},
 		[]string{"An invalid model name, flag value or source URL was provided", "A model-source.yaml already exists for this model", "The target directory cannot be written"},
 		[]string{"Check the model name and flag values against `mesheryctl registry init --help`", "Pass --force to overwrite an existing model-source.yaml", "Ensure the target directory is writable"})
+}
+
+// ErrGenerateInvalidModelVersions is returned when registry generate wrote a
+// model version that is not a semantic version, such as a repository name.
+func ErrGenerateInvalidModelVersions(invalid []modelVersion) error {
+	pairs := make([]string, 0, len(invalid))
+	for _, mv := range invalid {
+		pairs = append(pairs, fmt.Sprintf("%q (model %q)", mv.Version, mv.Model))
+	}
+	meshErr := errors.New(ErrGenerateInvalidModelVersionsCode, errors.Alert,
+		[]string{"Invalid model version generated"},
+		[]string{"registry generate wrote model version directories that are not semantic versions"},
+		[]string{"The model's source URL does not point at a released version", "The registrant derived the version from a URL path segment or file name that is not a version"},
+		[]string{"Point the model's source URL at a released version; for GitHub sources use git://github.com/<owner>/<repo>/<branch>/<path>", "Remove the generated model version directories before regenerating"})
+	meshErr.ProbableCause = append([]string{fmt.Sprintf("These model versions are not semantic versions: %s", strings.Join(pairs, ", "))}, meshErr.ProbableCause...)
+	return meshErr
+}
+
+// ErrGenerateModelVersionSnapshot is returned when the models output
+// directory cannot be inspected to validate the generated model versions.
+func ErrGenerateModelVersionSnapshot(err error) error {
+	return errors.New(ErrGenerateModelVersionSnapshotCode, errors.Alert,
+		[]string{"Unable to inspect generated model versions"},
+		[]string{errString(err)},
+		[]string{"The models output directory is not readable", "Insufficient filesystem permissions"},
+		[]string{"Ensure the models output directory exists and is readable", "Run mesheryctl registry generate from a writable checkout of your Meshery fork"})
 }
