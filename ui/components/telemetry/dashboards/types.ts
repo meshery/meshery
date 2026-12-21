@@ -1,7 +1,7 @@
 // Grafana-specific telemetry types served by the backend grafana telemetry
 // handlers (server/models/telemetry/grafana). Product-agnostic types
 // (GridPos, TimeWindow, ChartSeries) live in ../common/types.
-import type { GridPos } from '../common/types';
+import type { GridPos, PanelMeta } from '../common/types';
 
 export type { GridPos, TimeWindow, ChartSeries } from '../common/types';
 
@@ -12,12 +12,11 @@ export interface Target {
   legendFormat?: string;
 }
 
-export interface Panel {
+export interface Panel extends PanelMeta {
   id: number;
   title: string;
   type: string;
   gridPos: GridPos;
-  unit?: string;
   targets: Target[];
 }
 
