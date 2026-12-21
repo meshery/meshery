@@ -137,14 +137,7 @@ func TestExportModelToFile(t *testing.T) {
 			ModelCmd.SetArgs(args)
 			ModelCmd.SetOut(buf)
 			err := ModelCmd.Execute()
-			if runtime.GOOS != "linux" {
-				require.ErrorContains(t, err, "cannot guarantee archive access controls")
-				got, readErr := os.ReadFile(filepath.Join(outputDir, tc.file))
-				require.NoError(t, readErr)
-				require.Equal(t, "old archive", string(got))
-				require.Equal(t, []string{tc.file}, dirNames(t, outputDir))
-				return
-			}
+
 			require.NoError(t, err)
 			got, err := os.ReadFile(filepath.Join(outputDir, tc.file))
 			require.NoError(t, err)

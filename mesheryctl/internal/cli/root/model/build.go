@@ -6,16 +6,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
@@ -398,7 +398,21 @@ var buildOCIImage = func(sourcePath string) (gcrv1.Image, error) {
 }
 
 // saveOCIArtifact writes the model image as an OCI archive; tests replace it to simulate failures.
-var saveOCIArtifact = meshkitOci.SaveOCIArtifact
+var saveOCIArtifact = defaultSaveOCIArtifact
+
+// closeArchiveTempFile is replaceable in tests to simulate a delayed write failure.
+var closeArchiveTempFile = (*os.File).Close
+
+func defaultSaveOCIArtifact(img gcrv1.Image, f *os.File, repositoryName string) error {
+	ref, err := name.ParseReference(repositoryName + ":latest")
+	if err != nil {
+		return meshkitOci.ErrSavingImage(err)
+	}
+	if err := tarball.Write(ref, img, f); err != nil {
+		return meshkitOci.ErrSavingImage(err)
+	}
+	return nil
+}
 
 // meshkitErrorOr returns err unchanged when it already is a MeshKit error, directly or wrapped
 // with %w, so its own code, cause and remediation are shown once instead of being nested inside
@@ -465,23 +479,18 @@ func describeArchiveSaveError(err error) string {
 	return fmt.Sprintf("%s (%s)", cause, step)
 }
 
-// saveModelArchive saves img as an OCI archive at archivePath without ever leaving a partial
-// archive there. It saves to a hidden temporary file in the same directory and renames it to
-// archivePath only after the save succeeds. The same directory keeps the rename on one
-// filesystem, where it replaces archivePath atomically on Unix; on Windows os.Rename still
-// replaces the existing file, though not atomically. On any failure, including a failed rename,
-// the temporary file is removed and an existing archive at archivePath is left unchanged.
-// A symlink at archivePath is followed, so its target is updated and the symlink kept, an
-// existing archive that cannot be written is refused, and an existing archive's permission bits
-// are kept, as when the archive was written in place.
+// saveModelArchive stages an OCI archive beside the destination and publishes it after
+// writing, syncing, and closing succeed. The destination is rechecked before replacement;
+// concurrent path changes between that check and rename cannot be excluded.
 func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err error) {
 	return saveArchiveFile(archivePath, 0o666, func(f *os.File) error {
-		return saveOCIArtifact(img, f.Name(), repositoryName)
+		return saveOCIArtifact(img, f, repositoryName)
 	})
 }
 
 // saveArchiveFile writes a replacement alongside the destination before publishing it.
 func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) error) (err error) {
+	originalPath := archivePath
 	archivePath, err = resolveArchivePath(archivePath)
 	if err != nil {
 		return archiveSaveStep("resolving the archive path", err)
@@ -490,7 +499,14 @@ func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) 
 	// renaming over a read-only archive would replace it, where writing in place was refused.
 	// The error is returned as it is, not as MeshKit's ErrSavingImage, which drops it and with it
 	// the "permission denied" that explains the refusal.
-	f, err := os.OpenFile(archivePath, os.O_WRONLY, 0)
+	pathInfo, err := os.Lstat(archivePath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err == nil && !pathInfo.Mode().IsRegular() {
+		return errors.New("cannot safely replace a non-regular archive")
+	}
+	f, err := openArchiveForWrite(archivePath)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -501,6 +517,9 @@ func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) 
 		info, statErr := f.Stat()
 		if statErr != nil {
 			return archiveSaveStep("reading the existing archive", statErr)
+		}
+		if pathInfo == nil || !os.SameFile(pathInfo, info) {
+			return errors.New("archive changed while opening it")
 		}
 		if err = checkArchiveReplacement(info); err != nil {
 			return archiveSaveStep("checking the existing archive", err)
@@ -524,18 +543,41 @@ func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) 
 		if err != nil {
 			_ = os.Remove(tmpPath)
 		}
+		_ = os.Remove(filepath.Dir(tmpPath))
 	}()
 
 	if err = write(tmp); err != nil {
 		return archiveSaveStep("writing the archive", err)
 	}
+	if err = tmp.Sync(); err != nil {
+		return archiveSaveStep("syncing the archive", err)
+	}
 	if existing {
 		if err = preserveArchiveAccess(f, tmp); err != nil {
 			return archiveSaveStep("preserving the archive access controls", err)
 		}
+		// Windows does not allow replacing a file while this handle is open.
+		if err = f.Close(); err != nil {
+			return archiveSaveStep("closing the existing archive", err)
+		}
 	}
-	if err = tmp.Close(); err != nil {
+	if err = tmp.Sync(); err != nil {
+		return archiveSaveStep("syncing the archive metadata", err)
+	}
+	if err = closeArchiveTempFile(tmp); err != nil {
 		return archiveSaveStep("closing the archive", err)
+	}
+	resolved, err := resolveArchivePath(originalPath)
+	if err != nil || resolved != archivePath {
+		return errors.New("archive path changed during replacement")
+	}
+	current, statErr := os.Lstat(archivePath)
+	if existing {
+		if statErr != nil || !os.SameFile(pathInfo, current) {
+			return errors.New("archive changed during replacement")
+		}
+	} else if !os.IsNotExist(statErr) {
+		return errors.New("archive appeared during replacement")
 	}
 	return archiveSaveStep("replacing the archive", os.Rename(tmpPath, archivePath))
 }
@@ -590,28 +632,27 @@ func resolveArchivePath(archivePath string) (string, error) {
 	return "", &os.PathError{Op: "resolve", Path: archivePath, Err: errors.New("too many levels of symbolic links")}
 }
 
-// createModelArchiveTempFile creates an empty hidden file next to archivePath, named
-// .<name>-<random><ext>, with mode before the umask, and returns the open file. Unlike
-// os.CreateTemp, which always uses 0600, the caller chooses the mode: 0666 gives a new archive
-// the mode os.Create gives it.
+// createModelArchiveTempFile stages an archive in a private directory beside its destination.
+// The directory prevents inherited ACLs from exposing the file while metadata is restored.
 func createModelArchiveTempFile(archivePath string, mode os.FileMode) (*os.File, error) {
 	dir, base := filepath.Split(archivePath)
-	ext := filepath.Ext(base)
-	prefix := "." + strings.TrimSuffix(base, ext) + "-"
-
-	// os.CreateTemp also gives up after 10000 name collisions
-	for range 10000 {
-		path := filepath.Join(dir, prefix+strconv.FormatUint(uint64(rand.Uint32()), 10)+ext)
-		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
-		if os.IsExist(err) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		return f, nil
+	if dir == "" {
+		dir = "."
 	}
-	return nil, &os.PathError{Op: "createtemp", Path: filepath.Join(dir, prefix+"*"+ext), Err: os.ErrExist}
+	tmpDir, err := os.MkdirTemp(dir, ".meshery-")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(tmpDir, 0o700); err != nil {
+		_ = os.Remove(tmpDir)
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(tmpDir, "archive"+filepath.Ext(base)), os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		_ = os.Remove(tmpDir)
+		return nil, err
+	}
+	return f, nil
 }
 
 func buildModelCompileImageName(name string, version string, extension string) string {

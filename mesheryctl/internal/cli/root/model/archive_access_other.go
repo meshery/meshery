@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin && !freebsd && !openbsd && !netbsd && !dragonfly
 
 package model
 
@@ -7,10 +7,19 @@ import (
 	"os"
 )
 
-func checkArchiveReplacement(os.FileInfo) error {
-	return errors.New("cannot guarantee archive access controls and hard links are preserved on this platform")
+func checkArchiveReplacement(info os.FileInfo) error {
+	if !info.Mode().IsRegular() {
+		return errors.New("cannot safely replace a non-regular archive")
+	}
+	return nil
 }
 
-func preserveArchiveAccess(_, _ *os.File) error {
-	return errors.New("cannot guarantee archive access controls are preserved on this platform")
+func preserveArchiveAccess(src, dst *os.File) error {
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	return dst.Chmod(info.Mode().Perm())
 }
+
+func openArchiveForWrite(path string) (*os.File, error) { return os.OpenFile(path, os.O_WRONLY, 0) }

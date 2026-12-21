@@ -97,8 +97,8 @@ func TestModelBuildSaveErrors(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.Name, func(t *testing.T) {
 			modelsDir, _ := setupModelBuildSaveTest(t)
-			saveOCIArtifact = func(gcrv1.Image, string, string) error { return tc.SaveErr }
-			t.Cleanup(func() { saveOCIArtifact = meshkitOci.SaveOCIArtifact })
+			saveOCIArtifact = func(gcrv1.Image, *os.File, string) error { return tc.SaveErr }
+			t.Cleanup(func() { saveOCIArtifact = defaultSaveOCIArtifact })
 
 			err := runModelBuildSave(t, modelsDir)
 

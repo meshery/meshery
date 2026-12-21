@@ -44,9 +44,11 @@ mesheryctl model export istio-base --discard-components --discard-relationships
 
 `model export` and `model build` write a temporary file beside the destination before replacing it, so the destination directory must allow file creation and renaming. If the destination is a symbolic link, the commands follow it and write beside its target. An existing archive must also be writable.
 
-On Linux, replacement requires a regular file with only one hard link and fails if its ownership, permissions, or extended attributes cannot be preserved. On other platforms, replacing an existing archive is refused because those access controls and hard links cannot be guaranteed. Choose a new destination or move the existing archive aside before retrying.
+On Linux and macOS, replacement requires a regular file with one hard link and preserves its owner, group, mode, and supported extended attributes. Linux skips security namespace attributes, which may be controlled by the filesystem or security policy. On macOS, ordinary extended attributes do not include all access control lists (ACLs), so ACL preservation is not guaranteed. On Windows, mode preservation is best effort; ownership, ACLs, and hard links are not guaranteed to be preserved.
 
 If writing or replacing the archive fails, the existing destination is left unchanged, and the temporary file is removed where possible.
+
+The commands check whether the destination or its symbolic-link target changed before replacement, but this check and the final rename are not atomic. Avoid concurrent writes or permission changes to the same destination. Data is synced before rename; the containing directory is not synced, so a crash may still affect rename durability.
 
 ## Export a model with Meshery UI
 

@@ -40,6 +40,22 @@ permissions:
   contents: read
 
 jobs:
+  model-archive-platforms:
+    name: Model archive tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test model archive replacement
+        run: go test -short ./mesheryctl/internal/cli/root/model -run '^(TestArchiveReplacement|TestExport|TestModelBuildSaveArchive|TestSaveModelArchive)' -count=1
+
   token-file-windows:
     name: Windows token file tests
     runs-on: windows-latest
