@@ -61,9 +61,9 @@ func TestRegisterAction_ConcurrentRefreshDoesNotRace(t *testing.T) {
 	t.Cleanup(func() {
 		if prevSkipSet {
 			viper.Set("SKIP_COMP_GEN", prevSkip)
-		} else {
-			viper.Set("SKIP_COMP_GEN", false)
+			return
 		}
+		viper.Set("SKIP_COMP_GEN", nil)
 	})
 
 	log, err := logger.New("test", logger.Options{})

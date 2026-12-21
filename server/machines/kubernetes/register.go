@@ -51,9 +51,9 @@ func (ra *RegisterAction) Execute(ctx context.Context, machineCtx interface{}, d
 		return machines.NotFound, eventBuilder.Build(), err
 	}
 
-	if machinectx.K8sCompRegHelper != nil {
+	if helper := machinectx.K8sCompRegHelper; helper != nil {
 		contexts := []*models.K8sContext{&k8sContext}
-		machinectx.K8sCompRegHelper.UpdateContexts(contexts).RegisterComponents(contexts, []models.K8sRegistrationFunction{meshmodelcore.RegisterK8sMeshModelComponents}, machinectx.RegistryManager, machinectx.EventBroadcaster, provider, userUUID.String(), true)
+		helper.UpdateContexts(contexts).RegisterComponents(contexts, []models.K8sRegistrationFunction{meshmodelcore.RegisterK8sMeshModelComponents}, machinectx.RegistryManager, machinectx.EventBroadcaster, provider, userUUID.String(), true)
 	}
 
 	return machines.Connect, nil, nil
