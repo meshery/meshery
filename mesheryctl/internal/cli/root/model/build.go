@@ -496,7 +496,7 @@ func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) 
 	}
 	existing := err == nil
 	if existing {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		// writing in place kept the existing archive's mode; the rename would replace it
 		info, statErr := f.Stat()
 		if statErr != nil {
