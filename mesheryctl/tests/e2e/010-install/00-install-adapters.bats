@@ -110,6 +110,19 @@ assert_installed_with_components() {
     assert_line "system start --yes --platform $PLATFORM_UNDER_TEST"
 }
 
+# assert_rejected_before_install
+# Verifies that the installer exited non-zero on invalid adapter input before
+# downloading mesheryctl, installing it, invoking it, or creating a context.
+assert_rejected_before_install() {
+    assert_failure
+    assert_output --partial "ERROR: No supported adapters were specified. Cannot create a custom context."
+
+    assert_file_not_exists "$CURL_CALL_LOG"
+    assert_file_not_exists "$INSTALL_DIR/mesheryctl"
+    assert_file_not_exists "$MESHERYCTL_CALL_LOG"
+    assert_file_not_exists "$INSTALLED_CONFIG"
+}
+
 @test "[TC-6][cut=Installer / Bash Script][tg=Installation] given each supported adapter in ADAPTERS when running the installer then mesheryctl is installed and started with a new context holding only that adapter" {
     local mapping=(
         consul:meshery-consul
@@ -142,11 +155,7 @@ assert_installed_with_components() {
 
 @test "[TC-6][cut=Installer / Bash Script][tg=Installation] given only unsupported adapters in ADAPTERS when running the installer then it exits with an error before installing mesheryctl" {
     run_installer "$BATS_TEST_TMPDIR/unsupported" ADAPTERS="unknown" PLATFORM="$PLATFORM_UNDER_TEST"
-    assert_failure
-    assert_output --partial "ERROR: No supported adapters were specified. Cannot create a custom context."
-
-    assert_file_not_exists "$CURL_CALL_LOG"
-    assert_file_not_exists "$INSTALL_DIR/mesheryctl"
+    assert_rejected_before_install
 }
 
 @test "[TC-6][cut=Installer / Bash Script][tg=Installation] given an empty ADAPTERS when running the installer then Meshery is started without creating a custom context" {
