@@ -223,6 +223,11 @@ _CODE_OR_COMMENT = re.compile(
     (?P<indent>[ \t]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)?)
     (?P<fence>`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n|$)
     |
+    # Indented code and quoted HTML attributes can contain literal comments.
+    ^(?:[ ]{4}|[ ]{0,3}\t)[^\n]*
+    |
+    <[A-Za-z][A-Za-z0-9-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>
+    |
     # Preserve escape pairs and consume unmatched backtick runs whole.
     \\[\\<`]
     |

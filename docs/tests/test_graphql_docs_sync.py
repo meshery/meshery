@@ -167,6 +167,22 @@ class GraphQLDocsSyncTests(unittest.TestCase):
                 self.assertEqual(check_sync(self.schema_text, doc), [])
         self.assertEqual(_strip_html_comments(f"a <!-- note -->{heading}"), f"a {heading}")
 
+    def test_indented_code_preserves_literal_comments(self) -> None:
+        for indent in ("    ", "\t"):
+            for marker in ("<!--", "<!-- literal -->"):
+                with self.subTest(indent=indent, marker=marker):
+                    text = f"{indent}{marker}\n\n### `Query.fetchResults`\n\n"
+                    self.assertEqual(_strip_html_comments(text + "<!-- note -->"), text)
+
+    def test_html_attributes_preserve_literal_comments(self) -> None:
+        for quote in ('"', "'"):
+            for marker in ("<!--", "<!-- literal -->"):
+                with self.subTest(quote=quote, marker=marker):
+                    tag = f"<span title={quote}{marker}{quote}>marker</span>"
+                    text = f"Example: {tag}\n\n### `Query.fetchResults`\n\n"
+                    self.assertEqual(_strip_html_comments(text + "<!-- note -->"), text)
+        self.assertEqual(_strip_html_comments("<span><!-- x --></span>"), "<span></span>")
+
     def test_preserves_literal_comments_until_the_matching_fence(self) -> None:
         example = "  ````html\n```\n<!-- literal -->\n  `````\n"
         self.assertEqual(_strip_html_comments(example + "<!-- hidden -->"), example)
