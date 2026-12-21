@@ -4781,6 +4781,24 @@
       "suggestedRemediation": [
         "If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"
       ]
+    },
+    {
+      "code": "mesheryctl-1306",
+      "moniker": "ErrInactiveTokenCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1306",
+      "severity": "alert",
+      "shortDescription": "Authentication token rejected",
+      "probableCause": [
+        "The token may be inactive, expired or revoked, or the provider may no longer accept it."
+      ],
+      "suggestedRemediation": [
+        "Re-authenticate with `mesheryctl system login`.",
+        "To use a different environment instead, list or switch contexts with `mesheryctl system context`."
+      ]
     }
   ],
   "schemaVersion": 2
