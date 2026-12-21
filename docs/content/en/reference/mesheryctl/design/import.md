@@ -23,7 +23,11 @@ Import a Meshery design
 		its value is ignored and the source type is detected automatically. It will be removed in
 		a future release.
 
-		YAML and TGZ (with helm only) format of file is accepted, if you are importing Meshery Design OCI file format is also supported
+		YAML and JSON files are accepted, as are TAR, TAR.GZ, TGZ and ZIP archives
+		(Helm charts and Meshery Design OCI images).
+
+		The legacy 'mesheryctl app import' command is no longer available. Use this command to
+		import a Docker Compose application as a design.
 
 		If you are providing remote URL, it should be a direct URL to a downloadable file.
 		For example, if the file is stored on GitHub, the URL should be 'https://raw.githubusercontent.com/path-to-file'.
@@ -44,6 +48,26 @@ Import design manifest
 <div class='codeblock'>
 <div class='clipboardjs'>
 mesheryctl design import -f [file/URL] -n [name]
+
+</div>
+</div>
+</pre> 
+
+Import a Docker Compose application
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design import -f docker-compose.yaml -n my-app
+
+</div>
+</div>
+</pre> 
+
+Import a Kubernetes manifest
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design import -f deployment.yaml -n my-app
 
 </div>
 </div>
