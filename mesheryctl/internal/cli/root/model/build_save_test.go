@@ -8,10 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fluxcd/pkg/tar"
 	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"github.com/google/go-containerregistry/pkg/v1/validate"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
-	meshkitOci "github.com/meshery/meshkit/models/oci"
 	"github.com/stretchr/testify/require"
 )
 
@@ -60,7 +62,16 @@ func dirNames(t *testing.T, dir string) []string {
 func requireValidArchive(t *testing.T, path string) {
 	t.Helper()
 	extractDir := t.TempDir()
-	require.NoError(t, meshkitOci.UnCompressOCIArtifact(path, extractDir), "archive must be a valid OCI image")
+	img, err := tarball.ImageFromPath(path, nil)
+	require.NoError(t, err)
+	require.NoError(t, validate.Image(img), "archive must be a valid OCI image")
+	layers, err := img.Layers()
+	require.NoError(t, err)
+	require.NotEmpty(t, layers)
+	blob, err := layers[0].Compressed()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, blob.Close()) }()
+	require.NoError(t, tar.Untar(blob, extractDir, tar.WithMaxUntarSize(-1), tar.WithSkipSymlinks()))
 	require.FileExists(t, filepath.Join(extractDir, "v1.0.0", "model.json"))
 }
 
