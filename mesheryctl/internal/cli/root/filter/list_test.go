@@ -77,21 +77,11 @@ func TestListCmd(t *testing.T) {
 	// test scenrios for fetching data
 	tests := []utils.MesheryCommandTest{
 		{
-			Name:             "Fetch Filter List",
+			Name:             "Fetch Filter List when the filters field is absent",
 			Args:             []string{"list"},
 			ExpectedResponse: "list.filter.output.golden",
 			Fixture:          "list.filter.api.response.golden",
 			URL:              "/api/filter",
-			ExpectError:      false,
-			HttpMethod:       "GET",
-			HttpStatusCode:   200,
-		},
-		{
-			Name:             "Fetch Filter List with pagesize",
-			Args:             []string{"list", "--page", "1", "--pagesize", "10"},
-			ExpectedResponse: "list.filter.output.golden",
-			Fixture:          "list.filter.api.response.golden",
-			URL:              "/api/filter?page=0&pagesize=10",
 			ExpectError:      false,
 			HttpMethod:       "GET",
 			HttpStatusCode:   200,
@@ -203,50 +193,77 @@ func TestListPagination(t *testing.T) {
 		search      string
 		empty       bool
 		serverError bool
+		wantSize    int
 		wantPages   []string
 		wantRows    []string
 	}{
 		{
+			name:      "default page size",
+			wantSize:  25,
+			wantPages: []string{"0"},
+			wantRows:  []string{"Kuma-Test", "RolloutAndIstio"},
+		},
+		{
+			name:      "explicit first page with custom page size",
+			flags:     []string{"--page", "1", "--pagesize", "10"},
+			wantSize:  10,
+			wantPages: []string{"0"},
+			wantRows:  []string{"Kuma-Test", "RolloutAndIstio"},
+		},
+		{
 			name:      "Enter through all pages",
+			flags:     []string{"--pagesize", "2"},
 			keys:      []keyboard.Key{keyboard.KeyEnter, keyboard.KeyEnter},
+			wantSize:  2,
 			wantPages: []string{"0", "1", "2"},
 			wantRows:  []string{"Kuma-Test", "RolloutAndIstio", "Third", "Fourth", "Fifth"},
 		},
 		{
 			name:      "Escape after first page",
+			flags:     []string{"--pagesize", "2"},
 			keys:      []keyboard.Key{keyboard.KeyEsc},
+			wantSize:  2,
 			wantPages: []string{"0"},
 			wantRows:  []string{"Kuma-Test", "RolloutAndIstio"},
 		},
 		{
 			name:       "no terminal",
+			flags:      []string{"--pagesize", "2"},
 			noTerminal: true,
+			wantSize:   2,
 			wantPages:  []string{"0"},
 			wantRows:   []string{"Kuma-Test", "RolloutAndIstio"},
 		},
 		{
 			name:      "explicit second page",
-			flags:     []string{"--page", "2"},
+			flags:     []string{"--page", "2", "--pagesize", "2"},
+			wantSize:  2,
 			wantPages: []string{"1"},
 			wantRows:  []string{"Third", "Fourth"},
 		},
 		{
 			name:      "Down and Space keep search on every page",
+			flags:     []string{"--pagesize", "2"},
 			search:    "Test Filter",
 			keys:      []keyboard.Key{keyboard.KeyArrowDown, keyboard.KeySpace},
+			wantSize:  2,
 			wantPages: []string{"0", "1", "2"},
 			wantRows:  []string{"Kuma-Test", "RolloutAndIstio", "Third", "Fourth", "Fifth"},
 		},
 		{
 			name:      "empty search result",
+			flags:     []string{"--pagesize", "2"},
 			search:    "missing",
 			empty:     true,
+			wantSize:  2,
 			wantPages: []string{"0"},
 		},
 		{
 			name:        "server error on second page",
+			flags:       []string{"--pagesize", "2"},
 			keys:        []keyboard.Key{keyboard.KeyEnter},
 			serverError: true,
+			wantSize:    2,
 			wantPages:   []string{"0", "1"},
 			wantRows:    []string{"Kuma-Test", "RolloutAndIstio"},
 		},
@@ -279,8 +296,8 @@ func TestListPagination(t *testing.T) {
 				query := req.URL.Query()
 				page := query.Get("page")
 				requested = append(requested, page)
-				if query.Get("pagesize") != "2" {
-					t.Errorf("unexpected query %q", req.URL.RawQuery)
+				if got := query.Get("pagesize"); got != fmt.Sprint(tt.wantSize) {
+					t.Errorf("page %s pagesize = %q, want %d", page, got, tt.wantSize)
 				}
 				if got := query.Get("search"); got != tt.search {
 					t.Errorf("page %s search = %q, want %q", page, got, tt.search)
@@ -304,7 +321,7 @@ func TestListPagination(t *testing.T) {
 				_ = out.Close()
 			}()
 			os.Stdout = out
-			args := append([]string{"list", "--pagesize", "2"}, tt.flags...)
+			args := append([]string{"list"}, tt.flags...)
 			if tt.search != "" {
 				args = append(args, tt.search)
 			}
@@ -336,7 +353,7 @@ func TestListPagination(t *testing.T) {
 					t.Errorf("expected %q once in %s", row, got)
 				}
 			}
-			pageCount := (len(tt.wantRows) + 1) / 2
+			pageCount := (len(tt.wantRows) + tt.wantSize - 1) / tt.wantSize
 			utils.Equals(t, pageCount, strings.Count(got, "Page: "))
 			utils.Equals(t, pageCount, strings.Count(got, "Total number of filters: 5"))
 		})
