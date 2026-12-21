@@ -57,15 +57,20 @@ The dashboard library remains available for browsing while pin edits are disable
 
 ## Render and read panels
 
-- Panels are laid out following the dashboard's own grid, and rendered as native
-  time-series charts (and single-stat values) inside Meshery.
+- Meshery follows the dashboard's grid and renders panels as native
+  time-series charts or stat values.
 - In Grafana stat panels, Meshery applies a single saved Minimum, Maximum,
-  Last, or Last (not null) calculation per series in Calculate mode with
-  range queries. Samples of `3 → 0 → 3` show `0` for Minimum and `3` for Last.
-  An active transformation or a visible query that runs in Instant or Both
-  mode makes a saved calculation unsupported. Other calculations, multiple
-  calculations, field filters, and All values mode also display an unsupported
-  message. Panels without a saved calculation keep the latest-sample display.
+  Last, or Last (not null) calculation to each series returned by range queries
+  in Calculate mode. Samples of `3 → 0 → 3` show `0` for Minimum and `3` for Last.
+  Minimum, Maximum, and Last (not null) skip `NaN` samples. If the result is
+  `NaN`, Meshery displays a dash. Signed infinities display as `+∞` or `−∞`.
+  An active transformation or any visible, nonblank query saved in Instant or
+  Both mode makes the panel's saved calculation unsupported, even if that
+  query's datasource cannot be resolved. Other calculations, multiple
+  calculations, field filters, and All values mode are also unsupported.
+  The unsupported calculation message appears even when a successful query
+  returns no samples. Calculate mode without a saved calculation keeps the
+  single latest-sample display.
 - Meshery skips hidden Prometheus queries and keeps visible queries in their
   saved order. Boards with more than 200 visible queries load in batches.
   A panel stays on the dashboard even when all its queries are hidden.
@@ -98,9 +103,10 @@ The dashboard library remains available for browsing while pin edits are disable
   to match either region as `(us|eu)`.
 - If a query fails or its result is missing, the panel shows any available
   data points alongside “Some panel queries failed.” followed by the error
-  detail, including every distinct target datasource-resolution error. If the
-  panel has no data points, it shows the full query error when available, or
-  “Failed to load panel data” otherwise.
+  detail, including every distinct target datasource-resolution error. An
+  unsupported stat panel shows its calculation message alongside that warning.
+  If a query fails and the panel has no data points, it shows the full query
+  error when available, or “Failed to load panel data” otherwise.
 
 Each response from Grafana is limited to 16 MiB, including datasource query
 responses. Larger responses return an explicit error instead of partial JSON. If

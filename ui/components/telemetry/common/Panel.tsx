@@ -69,9 +69,8 @@ const StatValue = styled(Typography)(() => ({
 }));
 
 /**
- * Panel renders a single panel from already-fetched series as either a
- * time-series chart or a single-stat value, with explicit loading / error /
- * empty states. The parent grid owns data fetching.
+ * The parent grid owns data fetching. Panel renders the supplied series as a
+ * time-series chart or as stat values.
  */
 const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOnError }) => {
   const theme = useTheme();
