@@ -181,11 +181,11 @@ func TestFilterViewAllRejectsIncompleteExport(t *testing.T) {
 			},
 		},
 		{
-			name:        "rejects shifted results when total changes",
-			wantMessage: "filter total count changed from 4 to 3",
+			name:        "falling total does not complete an incomplete export",
+			wantMessage: "incomplete filter results: received 2 of 4 filters",
 			pages: []models.MesheryFilterPage{
 				{PageSize: 2, TotalCount: 4, Filters: numberedFilters(1, 2)},
-				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(4, 5)},
+				{PageSize: 2, TotalCount: 3},
 			},
 		},
 	}

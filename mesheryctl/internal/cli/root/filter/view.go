@@ -177,7 +177,7 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 	result := &models.MesheryFilterPage{}
 	seenIDs := make(map[string]struct{})
 	var pageSize uint64
-	var expectedTotalCount int
+	var maxTotalCount int
 
 	for pageNum := 0; ; pageNum++ {
 		query := fmt.Sprintf("api/filter?pagesize=%d", requestedPageSize)
@@ -191,29 +191,25 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 			return nil, display.ErrPagination(err, pageNum)
 		}
 		if page == nil {
-			err := fmt.Errorf("empty filter response")
-			return nil, display.ErrPagination(err, pageNum)
+			return nil, display.ErrPagination(fmt.Errorf("empty filter response"), pageNum)
 		}
 
 		if pageNum == 0 {
 			pageSize = page.PageSize
-			expectedTotalCount = page.TotalCount
 			result.Filters = make([]*models.MesheryFilter, 0, len(page.Filters))
-		} else {
-			if page.PageSize != pageSize {
-				err := fmt.Errorf("filter page size changed")
-				return nil, display.ErrPagination(err, pageNum)
+		} else if page.PageSize != pageSize {
+			return nil, display.ErrPagination(fmt.Errorf("filter page size changed"), pageNum)
+		}
+
+		// --all must complete against the highest observed total.
+		// Name searches use the latest page's total because concurrent
+		// deletions can legitimately reduce the number of matches.
+		completionCount := page.TotalCount
+		if viewAll {
+			if page.TotalCount > maxTotalCount {
+				maxTotalCount = page.TotalCount
 			}
-			// A changed total can indicate that offset pages shifted between requests.
-			// Fail rather than return a potentially incomplete filter set.
-			if page.TotalCount != expectedTotalCount {
-				err := fmt.Errorf(
-					"filter total count changed from %d to %d",
-					expectedTotalCount,
-					page.TotalCount,
-				)
-				return nil, display.ErrPagination(err, pageNum)
-			}
+			completionCount = maxTotalCount
 		}
 
 		addedOnPage := 0
@@ -232,15 +228,22 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 			addedOnPage++
 		}
 
-		completionCount := expectedTotalCount
+		// Check completion before the empty-page/no-progress guard.
+		// A falling total can make an empty terminal page successful
+		// for a name search.
 		if len(result.Filters) >= completionCount {
 			result.Page = 0
 			result.PageSize = uint64(len(result.Filters))
 			result.TotalCount = len(result.Filters)
 			return result, nil
 		}
+
 		if pageSize == 0 || len(page.Filters) == 0 || addedOnPage == 0 {
-			err := fmt.Errorf("incomplete filter results: received %d of %d filters", len(result.Filters), expectedTotalCount)
+			err := fmt.Errorf(
+				"incomplete filter results: received %d of %d filters",
+				len(result.Filters),
+				completionCount,
+			)
 			return nil, display.ErrPagination(err, pageNum)
 		}
 	}

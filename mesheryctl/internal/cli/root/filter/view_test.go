@@ -214,38 +214,58 @@ func TestFetchFilterSearchDeduplicatesAndGuardsProgress(t *testing.T) {
 	})
 }
 
-func TestFetchFilterPagesNameSearchRejectsShiftedResultsWhenTotalChanges(t *testing.T) {
+func TestFetchFilterPagesNameSearchCompletesWhenTotalFallsOnEmptyTerminalPage(t *testing.T) {
 	idA := uuid.Must(uuid.NewV4())
 	idB := uuid.Must(uuid.NewV4())
-	idD := uuid.Must(uuid.NewV4())
-	idE := uuid.Must(uuid.NewV4())
 	calls := 0
 
-	_, err := fetchFilterPages("shift", false, func(string) (*models.MesheryFilterPage, error) {
+	got, err := fetchFilterPages("shift", false, func(raw string) (*models.MesheryFilterPage, error) {
 		calls++
-		if calls == 1 {
+
+		switch calls {
+		case 1:
 			return &models.MesheryFilterPage{
-				PageSize: 2, TotalCount: 4,
-				Filters: []*models.MesheryFilter{{ID: &idA}, {ID: &idB}},
+				PageSize:   2,
+				TotalCount: 3,
+				Filters: []*models.MesheryFilter{
+					{ID: &idA, Name: "surviving-filter-a"},
+					{ID: &idB, Name: "surviving-filter-b"},
+				},
 			}, nil
+		case 2:
+			return &models.MesheryFilterPage{
+				PageSize:   2,
+				TotalCount: 2,
+			}, nil
+		default:
+			t.Fatalf("unexpected extra page request %d: %s", calls, raw)
+			return nil, nil
 		}
-		return &models.MesheryFilterPage{
-			PageSize: 2, TotalCount: 3,
-			Filters: []*models.MesheryFilter{{ID: &idD}, {ID: &idE}},
-		}, nil
 	})
 
+	if err != nil {
+		t.Fatalf("unexpected error after total count fell: %v", err)
+	}
 	if calls != 2 {
 		t.Fatalf("got %d page requests, want 2", calls)
 	}
-	if err == nil {
-		t.Fatal("expected pagination error when TotalCount changes")
+	if got == nil {
+		t.Fatal("expected a filter page result")
 	}
-	if mkerrors.GetCode(err) != display.ErrPaginationCode {
-		t.Fatalf("got error code %s, want %s", mkerrors.GetCode(err), display.ErrPaginationCode)
+	if len(got.Filters) != 2 {
+		t.Fatalf("got %d filters, want 2 surviving filters", len(got.Filters))
 	}
-	if !strings.Contains(err.Error(), "filter total count changed from 4 to 3") {
-		t.Fatalf("unexpected error: %v", err)
+	if got.PageSize != 2 {
+		t.Fatalf("got PageSize %d, want 2", got.PageSize)
+	}
+	if got.TotalCount != 2 {
+		t.Fatalf("got TotalCount %d, want 2", got.TotalCount)
+	}
+	if got.Filters[0].ID == nil || *got.Filters[0].ID != idA {
+		t.Fatal("first surviving filter was not preserved")
+	}
+	if got.Filters[1].ID == nil || *got.Filters[1].ID != idB {
+		t.Fatal("second surviving filter was not preserved")
 	}
 }
 
