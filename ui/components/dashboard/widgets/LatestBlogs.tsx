@@ -18,6 +18,21 @@ type Resource = { name: string; link: string; external: true };
 
 const BLOG_FEED_URL = 'https://meshery.io/feed.xml';
 const LOADING_RESOURCES: Resource[] = [{ name: 'Loading...', link: '#', external: true }];
+// getEntryLink returns an Atom entry's article URL. Per RFC 4287 a <link> with
+// rel="alternate" (or no rel, which defaults to alternate) is the entry's page,
+// so prefer it and only fall back to <content xml:base> and then '#'.
+const getEntryLink = (entry: Element): string => {
+  const alternate = Array.from(entry.getElementsByTagName('link')).find((el) => {
+    const rel = el.getAttribute('rel');
+    return (rel === null || rel === 'alternate') && el.getAttribute('href');
+  });
+  return (
+    alternate?.getAttribute('href') ||
+    entry.getElementsByTagName('content')[0]?.getAttribute('xml:base') ||
+    '#'
+  );
+};
+
 const EMPTY_RESOURCES: Resource[] = [{ name: 'No blog posts found.', link: '#', external: true }];
 
 const LatestBlogs = ({ iconsProps }: LatestBlogsProps) => {
@@ -41,7 +56,7 @@ const LatestBlogs = ({ iconsProps }: LatestBlogsProps) => {
 
         const nextResources = items.slice(0, 5).map((item) => {
           const title = item.getElementsByTagName('title')[0]?.textContent || 'No Title';
-          const link = item.getElementsByTagName('content')[0]?.getAttribute('xml:base') || '#';
+          const link = getEntryLink(item);
 
           return {
             name: title,
