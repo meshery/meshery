@@ -40,7 +40,7 @@ For Kubernetes Connections, use the table below to choose an action. Before you 
 | Action | Available from | Effect |
 |---|---|---|
 | **Register** | Discovered, Ignored | Register the cluster with Meshery or resume registration after ignoring it. |
-| **Connect** | Registered, Disconnected | Start or resume managing the cluster. |
+| **Connect** | Registered, Disconnected | Start or resume managing the cluster. Depending on the MeshSync deployment mode, Meshery may deploy the Operator, MeshSync, and Broker to stream live cluster state. |
 | **Disconnect** | Connected | Stop managing the cluster and keep its registration and collected MeshSync data. You can **Connect** again later. |
 | **Ignore** | Registered, Connected | Keep the Connection on record but exclude it from management. Choose **Register** to bring it back. |
 | **Discover** | Not Found | Retry discovery against the Kubernetes API server. |
