@@ -45,7 +45,7 @@
 <script type="module">
   window.onload = function () {
     const xhr = new XMLHttpRequest();
-    xhr.open('GET', '/excel/keys.csv', true);
+    xhr.open('GET', '{{ "excel/keys.csv" | relURL }}', true);
     xhr.responseType = 'arraybuffer';
 
     xhr.onload = function () {
