@@ -422,6 +422,16 @@ func TestPackagedDesignYAMLCollectionAliases(t *testing.T) {
 // TestExportDesignFileExtension.
 func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
 	archive := legacyOCIExport(t)
+	t.Run("regular archive members", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, archive)
+	})
+	t.Run("linked archive members", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, linkedOCIArchive(t, archive))
+	})
+}
+
+func checkOriginalOCIExportImportRoundtrip(t *testing.T, archive []byte) {
+	t.Helper()
 	fixture := newPatternPOSTFixture(t)
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
 	provider := &identityImportProvider{fixture.provider}
@@ -472,4 +482,33 @@ func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
 	require.Equal(t, "reimported-oci", reimported.Name)
 	require.Equal(t, archive, original.SourceContent)
 	require.Equal(t, archive, reimported.SourceContent)
+}
+
+func linkedOCIArchive(t *testing.T, archive []byte) []byte {
+	t.Helper()
+	reader := tar.NewReader(bytes.NewReader(archive))
+	var linked bytes.Buffer
+	writer := tar.NewWriter(&linked)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		require.Equal(t, byte(tar.TypeReg), header.Typeflag)
+		require.Equal(t, filepath.Base(header.Name), header.Name)
+		name := header.Name
+		require.NoError(t, writer.WriteHeader(&tar.Header{
+			Name: name, Typeflag: tar.TypeLink, Linkname: "links/" + name, Mode: 0o644,
+		}))
+		require.NoError(t, writer.WriteHeader(&tar.Header{
+			Name: "links/" + name, Typeflag: tar.TypeSymlink, Linkname: "../members/" + name, Mode: 0o644,
+		}))
+		header.Name = "members/" + name
+		require.NoError(t, writer.WriteHeader(header))
+		_, err = io.Copy(writer, reader)
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	return linked.Bytes()
 }

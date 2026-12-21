@@ -362,9 +362,6 @@ func writeExportFile(filename string, originalOCI bool, content []byte) error {
 	ext := filepath.Ext(filename)
 	base := strings.TrimSuffix(filename, ext)
 	dir, stem := filepath.Split(base)
-	if ext == ".tar" {
-		stem += ext
-	}
 	for i := 1; ; i++ {
 		file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 		if errors.Is(err, os.ErrExist) {

@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -2304,8 +2305,7 @@ func (h *Handler) GetMesheryDesignTypesHandler(
 
 func isDesignImageArchive(data []byte) bool {
 	reader := tar.NewReader(bytes.NewReader(data))
-	var manifest tarball.Manifest
-	members := make(map[string]bool)
+	members := make(map[string]*tar.Header)
 	for {
 		header, err := reader.Next()
 		if err == io.EOF {
@@ -2314,26 +2314,60 @@ func isDesignImageArchive(data []byte) bool {
 		if err != nil {
 			return false
 		}
-		if header.Typeflag != tar.TypeReg {
-			continue
+		if _, ok := members[header.Name]; !ok {
+			members[header.Name] = header
 		}
-		if header.Name == "manifest.json" {
-			if manifest != nil || json.NewDecoder(reader).Decode(&manifest) != nil {
+	}
+
+	manifestName := resolveImageArchiveMember(members, "manifest.json")
+	if manifestName == "" {
+		return false
+	}
+	reader = tar.NewReader(bytes.NewReader(data))
+	var manifest tarball.Manifest
+	for {
+		header, err := reader.Next()
+		if err != nil {
+			return false
+		}
+		if header.Name == manifestName {
+			if json.NewDecoder(reader).Decode(&manifest) != nil {
 				return false
 			}
-			continue
+			break
 		}
-		members[header.Name] = true
 	}
-	if len(manifest) != 1 || !members[manifest[0].Config] || len(manifest[0].Layers) == 0 {
+	if len(manifest) != 1 || len(manifest[0].Layers) == 0 || resolveImageArchiveMember(members, manifest[0].Config) == "" {
 		return false
 	}
 	for _, layer := range manifest[0].Layers {
-		if !members[layer] {
+		if resolveImageArchiveMember(members, layer) == "" {
 			return false
 		}
 	}
 	return true
+}
+
+func resolveImageArchiveMember(members map[string]*tar.Header, name string) string {
+	seen := make(map[string]struct{})
+	for {
+		header := members[name]
+		if _, repeated := seen[name]; header == nil || repeated {
+			return ""
+		}
+		switch header.Typeflag {
+		case tar.TypeReg:
+			for link := range seen {
+				members[link] = header
+			}
+			return header.Name
+		case tar.TypeLink, tar.TypeSymlink:
+			seen[name] = struct{}{}
+			name = path.Join(filepath.Dir(name), path.Clean(header.Linkname))
+		default:
+			return ""
+		}
+	}
 }
 
 // GetMesheryPatternSourceHandler fetches the design using the given id and sourcetype

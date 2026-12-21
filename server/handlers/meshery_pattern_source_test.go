@@ -197,6 +197,7 @@ func TestGetMesheryPatternSourceHandler_InternalServerError_Returns500(t *testin
 // The source type alone is not sufficient to determine the response media type.
 func TestGetMesheryPatternSourceHandler_Success_OriginalDesign(t *testing.T) {
 	archive := legacyOCIExport(t)
+	linkedArchive := linkedOCIArchive(t, archive)
 	var plainArchive bytes.Buffer
 	tw := tar.NewWriter(&plainArchive)
 	for _, file := range []struct{ name, content string }{
@@ -218,6 +219,8 @@ func TestGetMesheryPatternSourceHandler_Success_OriginalDesign(t *testing.T) {
 	}{
 		{"OCI archive", "meshery-design", archive, "application/tar", true},
 		{"Design archive", string(models.Design), archive, "application/tar", true},
+		{"OCI archive with links", "meshery-design", linkedArchive, "application/tar", true},
+		{"Design archive with links", string(models.Design), linkedArchive, "application/tar", true},
 		{"non-image tar", "meshery-design", plainArchive.Bytes(), "application/x-yaml", false},
 		{"legacy non-image tar", string(models.Design), plainArchive.Bytes(), "application/x-yaml", false},
 		{"text design", "meshery-design", []byte(legacyDesignJSON), "application/x-yaml", false},

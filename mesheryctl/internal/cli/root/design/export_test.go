@@ -327,7 +327,7 @@ func TestExportDesignFileExtension(t *testing.T) {
 		name, designType, sourceType, downloadPath, wantFile, contentType, repeatFormat, displayName string
 	}{
 		{"current design is yaml", "current", "meshery-design", "", "my-design_ef1234567890.yaml", "", "(%d)my-design_ef1234567890", ""},
-		{"generated OCI archive keeps its full name", "oci", string(models.Design), "?oci=true", generatedName + "_ef1234567890.tar", "application/tar", "(%d)" + generatedName + "_ef1234567890.tar", generatedName},
+		{"generated OCI archive keeps legacy filenames", "oci", string(models.Design), "?oci=true", generatedName + "_ef1234567890.tar", "application/tar", "(%d)" + generatedName + "_ef1234567890", generatedName},
 		{"original kubernetes manifest is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "", "(%d)my-design_ef1234567890", ""},
 		{"original kubernetes manifest with tar media type is yaml", "original", string(models.K8sManifest), "/Kubernetes%20Manifest", "my-design_ef1234567890.yaml", "application/x-tar", "(%d)my-design_ef1234567890", ""},
 		{"original docker compose with tar media type is yaml", "original", string(models.DockerCompose), "/Docker%20Compose", "my-design_ef1234567890.yaml", "application/x-tar", "(%d)my-design_ef1234567890", ""},
