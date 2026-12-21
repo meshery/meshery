@@ -3,13 +3,118 @@ package models
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshkit/database"
 	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 )
+
+func TestPerformanceProfileIndexPreservesQueries(t *testing.T) {
+	db := newMigratedDB(t)
+	ppp := &PerformanceProfilePersister{DB: db}
+	ids := []core.Uuid{mustUUID(t), mustUUID(t), mustUUID(t)}
+	for i, name := range []string{"alpha", "beta", "empty"} {
+		if err := db.Create(&PerformanceProfile{ID: ids[i], Owner: mustUUID(t), Name: name}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, profile := range []core.Uuid{ids[0], ids[0], ids[1]} {
+		if err := db.Exec("INSERT INTO meshery_results (id, name, performance_profile, test_start_time, result) VALUES (?, ?, ?, ?, ?)",
+			mustUUID(t), "run", profile, time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC), `{"ok":true}`).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Compare the actual persister responses on the same rows, first without
+	// the index and then with it; this pins sorting, filtering and pagination.
+	if err := db.Exec("DROP INDEX idx_meshery_results_performance_profile").Error; err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		search, order string
+		page, size    uint64
+	}{
+		{"", "name asc", 0, 3},
+		{"", "name asc", 1, 1},
+		{"a", "name desc", 0, 1},
+		{"", "lastRun desc", 0, 3},
+	}
+	before := make([]string, len(cases))
+	for i, tc := range cases {
+		raw, err := ppp.GetPerformanceProfiles("", tc.search, tc.order, tc.page, tc.size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[i] = string(raw)
+	}
+	var page PerformanceProfilePage
+	if err := json.Unmarshal([]byte(before[0]), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.TotalCount != 3 || len(page.Profiles) != 3 ||
+		page.Profiles[0].TotalResults != 2 || page.Profiles[1].TotalResults != 1 ||
+		page.Profiles[2].TotalResults != 0 || page.Profiles[2].LastRun.Valid {
+		t.Fatalf("unexpected profile aggregates: %s", before[0])
+	}
+	if !page.Profiles[0].LastRun.Valid || !strings.HasPrefix(page.Profiles[0].LastRun.Time.Format(time.RFC3339), "2026-01-02") {
+		t.Fatalf("lastRun must reflect latest saved result: %s", before[0])
+	}
+	var filtered, second, byLastRun PerformanceProfilePage
+	if err := json.Unmarshal([]byte(before[2]), &filtered); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(before[1]), &second); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(before[3]), &byLastRun); err != nil {
+		t.Fatal(err)
+	}
+	if filtered.TotalCount != 2 || len(filtered.Profiles) != 1 || filtered.Profiles[0].Name != "beta" ||
+		second.TotalCount != 3 || len(second.Profiles) != 1 || second.Profiles[0].Name != "beta" ||
+		byLastRun.Profiles[0].Name != "beta" {
+		t.Fatalf("filter/order/pagination changed: filtered=%s second=%s lastRun=%s", before[2], before[1], before[3])
+	}
+	mrp := &MesheryResultsPersister{DB: db}
+	resultsBefore, err := mrp.GetResults(0, 10, ids[0].String(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateMesheryResultsProfileIndex(db); err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range cases {
+		raw, err := ppp.GetPerformanceProfiles("", tc.search, tc.order, tc.page, tc.size)
+		if err != nil || string(raw) != before[i] {
+			t.Fatalf("list case %d changed after indexing: err=%v before=%s after=%s", i, err, before[i], raw)
+		}
+	}
+	resultsAfter, err := mrp.GetResults(0, 10, ids[0].String(), nil)
+	if err != nil || string(resultsAfter) != string(resultsBefore) {
+		t.Fatalf("profile result page changed: err=%v before=%s after=%s", err, resultsBefore, resultsAfter)
+	}
+	var results MesheryResultPage
+	if err := json.Unmarshal(resultsAfter, &results); err != nil {
+		t.Fatal(err)
+	}
+	if results.TotalCount != 2 || len(results.Results) != 2 {
+		t.Fatalf("profile-scoped retrieval: %s", resultsAfter)
+	}
+	for i, want := range []int{1, 0} {
+		raw, err := mrp.GetResults(0, 10, ids[i+1].String(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &results); err != nil {
+			t.Fatal(err)
+		}
+		if results.TotalCount != want || len(results.Results) != want {
+			t.Fatalf("profile %d result count = %s, want %d", i+1, raw, want)
+		}
+	}
+}
 
 // newMigratedDB returns an in-memory database carrying exactly the schema boot
 // creates, so these tests read the same columns a running server does.

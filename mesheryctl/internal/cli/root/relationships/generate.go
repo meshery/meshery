@@ -201,6 +201,11 @@ func processSheetData(resp *sheets.ValueRange, jsonFilePath string) error {
 	var customResp []CustomValueRange
 
 	for _, row := range resp.Values[2:] {
+		// The Sheets API leaves out trailing empty cells, so a row with an empty
+		// VisualizationExample arrives one cell short.
+		if len(row) == minRelationshipCSVColumns-1 {
+			row = append(row, "")
+		}
 		if len(row) >= minRelationshipCSVColumns && cellToString(row[0]) != "" {
 			customResp = append(customResp, CustomValueRange{
 				Model:                cellToString(row[0]),
