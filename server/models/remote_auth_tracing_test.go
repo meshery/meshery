@@ -11,6 +11,7 @@ import (
 	"github.com/meshery/meshkit/tracing"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/oauth2"
 )
 
@@ -45,24 +46,34 @@ func initTestTracer(t *testing.T) *sdktrace.TracerProvider {
 
 // Key retrieval has no request context, so it must still emit trace headers via
 // remoteAuthClient's wrapped transport.
-func TestRemoteAuthClient_PropagatesTraceContext(t *testing.T) {
+func TestUpdateJWKs_PropagatesTraceContext(t *testing.T) {
 	initTestTracer(t)
 
 	gotTraceparent := make(chan string, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/keys" {
+			http.NotFound(w, r)
+			return
+		}
 		gotTraceparent <- r.Header.Get("traceparent")
 		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"keys":[]}`))
 	}))
 	t.Cleanup(srv.Close)
 
-	resp, err := remoteAuthClient.Get(srv.URL)
-	if err != nil {
-		t.Fatalf("request: %v", err)
+	provider := newTestRemoteProvider(t, srv.URL)
+	if err := provider.UpdateJWKs(); err != nil {
+		t.Fatalf("UpdateJWKs: %v", err)
 	}
-	_ = resp.Body.Close()
 
-	if got := <-gotTraceparent; got == "" {
-		t.Fatal("expected the request to carry a traceparent header, got none")
+	got := <-gotTraceparent
+	parts := strings.Split(got, "-")
+	if len(parts) != 4 {
+		t.Fatalf("traceparent = %q, want 4 dash-separated fields", got)
+	}
+	traceID, err := trace.TraceIDFromHex(parts[1])
+	if err != nil || !traceID.IsValid() {
+		t.Fatalf("traceparent = %q, want valid trace ID (err=%v)", got, err)
 	}
 }
 
