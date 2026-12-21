@@ -72,6 +72,8 @@ mesheryctl filter list 'Test Filter'
 		if _, err := config.GetMesheryCtl(viper.GetViper()); err != nil {
 			return err
 		}
+		previousToken := utils.TokenFlag
+		defer func() { utils.TokenFlag = previousToken }()
 		if utils.TokenFlag == "" {
 			tokenPath, err := utils.GetCurrentAuthToken()
 			if err != nil {
@@ -105,7 +107,7 @@ mesheryctl filter list 'Test Filter'
 			if flags.Count {
 				return nil, int64(response.TotalCount)
 			}
-			if len(response.Filters) == 0 {
+			if response.TotalCount == 0 {
 				if len(args) > 0 {
 					utils.Log.Info("No WASM Filter to display with name :", args[0])
 				} else {

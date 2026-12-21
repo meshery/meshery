@@ -363,6 +363,152 @@ func TestListPagination(t *testing.T) {
 	}
 }
 
+// runFilterList runs `filter list --pagesize 2` against a mocked server. respond
+// returns the body for a requested page and keys are fed to the paginator in
+// order. It returns the logged output and the pages that were requested.
+func runFilterList(t *testing.T, tokenFlag string, args []string, keys []keyboard.Key, respond func(page string) string) (string, []string) {
+	t.Helper()
+	ctx := utils.InitTestEnvironment(t)
+	t.Cleanup(func() { utils.StopMockery(t) })
+	mesheryctlflags.InitValidators(FilterCmd)
+	t.Cleanup(func() { utils.ResetCommandFlags(FilterCmd, t) })
+	// Point the context token at the fixture so no token under ~/.meshery is read.
+	viper.Set("tokens", []map[string]string{{"name": "default", "location": utils.GetToken(t)}})
+	originalToken := utils.TokenFlag
+	t.Cleanup(func() { utils.TokenFlag = originalToken })
+	utils.TokenFlag = tokenFlag
+	logs := utils.SetupMeshkitLoggerTesting(t, false)
+
+	interactive, readKey := utils.IsInteractiveTerminal, display.ReadNavigationKey
+	t.Cleanup(func() {
+		utils.IsInteractiveTerminal, display.ReadNavigationKey = interactive, readKey
+	})
+	utils.IsInteractiveTerminal = func() bool { return true }
+	reads := 0
+	display.ReadNavigationKey = func() (<-chan keyboard.KeyEvent, func(), error) {
+		if reads >= len(keys) {
+			t.Fatal("unexpected key read")
+		}
+		events := make(chan keyboard.KeyEvent, 1)
+		events <- keyboard.KeyEvent{Key: keys[reads]}
+		close(events)
+		reads++
+		return events, func() {}, nil
+	}
+
+	var requested []string
+	httpmock.RegisterResponder(http.MethodGet, ctx.BaseURL+"/api/filter", func(req *http.Request) (*http.Response, error) {
+		page := req.URL.Query().Get("page")
+		requested = append(requested, page)
+		return httpmock.NewStringResponse(http.StatusOK, respond(page)), nil
+	})
+
+	out, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	t.Cleanup(func() {
+		os.Stdout = stdout
+		_ = out.Close()
+	})
+	os.Stdout = out
+	FilterCmd.SetArgs(append([]string{"list", "--pagesize", "2"}, args...))
+	FilterCmd.SetOut(logs)
+	FilterCmd.SetErr(logs)
+	t.Cleanup(func() {
+		FilterCmd.SetOut(nil)
+		FilterCmd.SetErr(nil)
+	})
+	if err := FilterCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	utils.Equals(t, len(keys), reads)
+	return logs.String(), requested
+}
+
+func TestListCmdRestoresTokenFlag(t *testing.T) {
+	fixtures := filepath.Join(utils.CallerDir(t), "fixtures")
+	firstPage := utils.NewGoldenFile(t, "filter.list.api.response.golden", fixtures).Load()
+	fixtureToken := utils.GetToken(t)
+
+	tests := []struct {
+		name      string
+		tokenFlag string
+	}{
+		{name: "context token fallback does not leak", tokenFlag: ""},
+		{name: "explicit token flag is kept", tokenFlag: fixtureToken},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, requested := runFilterList(t, tt.tokenFlag, []string{"--page", "1"}, nil, func(string) string { return firstPage })
+			utils.Equals(t, []string{"0"}, requested)
+			utils.Equals(t, tt.tokenFlag, utils.TokenFlag)
+		})
+	}
+}
+
+func TestListCmdNoFiltersMessage(t *testing.T) {
+	fixtures := filepath.Join(utils.CallerDir(t), "fixtures")
+	firstPage := utils.NewGoldenFile(t, "filter.list.api.response.golden", fixtures).Load()
+	emptyPage := utils.NewGoldenFile(t, "filter.list.empty.api.response.golden", fixtures).Load()
+	emptyLaterPage := `{"totalCount":5,"filters":[]}`
+
+	tests := []struct {
+		name       string
+		args       []string
+		keys       []keyboard.Key
+		respond    func(page string) string
+		wantPages  []string
+		wantMsg    string
+		wantNoName bool
+	}{
+		{
+			name: "empty later page while filters exist stays silent",
+			keys: []keyboard.Key{keyboard.KeyEnter},
+			respond: func(page string) string {
+				if page == "0" {
+					return firstPage
+				}
+				return emptyLaterPage
+			},
+			wantPages: []string{"0", "1"},
+		},
+		{
+			name:       "no filters at all",
+			respond:    func(string) string { return emptyPage },
+			wantPages:  []string{"0"},
+			wantMsg:    "No WASM Filter to display",
+			wantNoName: true,
+		},
+		{
+			name:      "no filters match the search",
+			args:      []string{"missing"},
+			respond:   func(string) string { return emptyPage },
+			wantPages: []string{"0"},
+			wantMsg:   "No WASM Filter to display with name :",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logged, requested := runFilterList(t, utils.GetToken(t), tt.args, tt.keys, tt.respond)
+			utils.Equals(t, tt.wantPages, requested)
+			if tt.wantMsg == "" {
+				if strings.Contains(logged, "No WASM Filter to display") {
+					t.Errorf("unexpected empty-list message in %q", logged)
+				}
+				return
+			}
+			if !strings.Contains(logged, tt.wantMsg) {
+				t.Errorf("missing %q in %q", tt.wantMsg, logged)
+			}
+			if tt.wantNoName && strings.Contains(logged, "with name") {
+				t.Errorf("unexpected search wording in %q", logged)
+			}
+		})
+	}
+}
+
 func TestProcessFilterData(t *testing.T) {
 	ts := time.Date(2025, time.January, 2, 3, 4, 5, 0, time.UTC)
 	filterID := core.Uuid{0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef}
