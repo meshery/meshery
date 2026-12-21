@@ -175,6 +175,7 @@ func TestMeshSyncConfigMapBinaryDataResponses(t *testing.T) {
 	}{
 		{name: "binary-only", kind: "ConfigMap", binaryData: `{"blob":"AQI=","zero":"AA=="}`, wantData: `{}`, wantBinaryData: true},
 		{name: "mixed-content", kind: "ConfigMap", data: `{"mode":"demo"}`, binaryData: `{"blob":"AQI="}`, wantData: `{"mode":"demo"}`, wantBinaryData: true},
+		{name: "zero-byte-and-nonempty", kind: "ConfigMap", binaryData: `{"empty":"","blob":"AQI="}`, wantData: `{}`, wantBinaryData: true},
 		{name: "binary-data-absent", kind: "ConfigMap", data: `{"mode":"demo"}`, wantData: `{"mode":"demo"}`},
 		{name: "binary-data-empty-object", kind: "ConfigMap", binaryData: `{}`, wantData: `{}`},
 		{name: "binary-data-malformed", kind: "ConfigMap", binaryData: `{"blob":`, wantData: `{}`},
