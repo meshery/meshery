@@ -88,20 +88,20 @@ func listPageHandler[T any](displayData DisplayDataAsync, processDataFunc listRo
 			return false, nil
 		}
 
-		key, err := ReadNavigationKey()
-		if err != nil {
-			return false, err
-		}
+		for {
+			key, err := ReadNavigationKey()
+			if err != nil {
+				return false, err
+			}
 
-		if slices.Contains(escapeKeyboardKeys, key) {
-			return false, nil
-		}
+			if slices.Contains(escapeKeyboardKeys, key) {
+				return false, nil
+			}
 
-		if slices.Contains(nextPageKeyboardKeys, key) {
-			startIndex += pgSize
-			return true, nil
-		} else {
-			return false, nil
+			if slices.Contains(nextPageKeyboardKeys, key) {
+				startIndex += pgSize
+				return true, nil
+			}
 		}
 	}
 }
