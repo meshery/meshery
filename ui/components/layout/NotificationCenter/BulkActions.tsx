@@ -11,12 +11,15 @@ import {
   Typography,
 } from '@sistent/sistent';
 import { useDispatch, useSelector } from 'react-redux';
+import DoneIcon from '../../../assets/icons/DoneIcon';
 import ReadIcon from '../../../assets/icons/ReadIcon';
 import UnreadIcon from '../../../assets/icons/UnreadIcon';
 import { iconMedium } from '../../../css/icons.styles';
 import { EVENT_TYPES } from '../../../lib/event-types';
 import {
   useDeleteEventsMutation,
+  useGetEventsSummaryQuery,
+  useMarkAllEventsReadMutation,
   useUpdateEventsMutation,
 } from '../../../rtk-query/notificationCenter';
 import {
@@ -81,15 +84,26 @@ const BulkActionButton = ({
   );
 };
 
-export const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAll, error } }) => {
+export const BulkActions = ({
+  deleteAllRun: { deleteAll, isPending: isDeletingAll, error },
+  isFilterLoading = false,
+  onMarkedAllRead = () => {},
+}) => {
   const checkedEvents = useSelector(selectCheckedEvents);
   const noEventsPresent = useSelector((state) => selectEvents(state).length === 0);
   const [deleteEvents, { isLoading: isDeleting }] = useDeleteEventsMutation();
   const [updateEvents, { isLoading: isUpdatingStatus }] = useUpdateEventsMutation();
+  const [markAllAsRead, { isLoading: isMarkingAllRead }] = useMarkAllEventsReadMutation();
+  const currentFilters = useSelector((state) => state.events?.current_view?.filters);
+  const { data: summary } = useGetEventsSummaryQuery({ status: STATUS.UNREAD });
+  const unreadCount = (summary?.countBySeverityLevel || []).reduce(
+    (total, item) => total + (item.count || 0),
+    0,
+  );
 
   // Stores which status update is in flight so only the matching action button shows a spinner.
   const [currentOngoingUpdate, setCurrentOngoingUpdate] = useState(null);
-  const isActionInProgress = isDeleting || isUpdatingStatus || isDeletingAll;
+  const isActionInProgress = isDeleting || isUpdatingStatus || isDeletingAll || isMarkingAllRead;
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const requestDeleteAll = () => {
     if (!isActionInProgress) setIsConfirmOpen(true);
@@ -167,6 +181,21 @@ export const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAl
     });
   };
 
+  const handleMarkAllAsRead = async () => {
+    try {
+      await markAllAsRead().unwrap();
+    } catch {
+      // Reported to the user by the global rtkErrorMiddleware
+      return;
+    }
+    resetSelection();
+    // The server decides which events were marked, so refresh from it
+    onMarkedAllRead();
+  };
+
+  const isReadView = currentFilters?.status === STATUS.READ;
+  const showMarkAll = !isReadView && !isFilterLoading && unreadCount > 0;
+
   return (
     <>
       <Box
@@ -217,6 +246,17 @@ export const BulkActions = ({ deleteAllRun: { deleteAll, isPending: isDeletingAl
             />
           </Box>
         </Collapse>
+        {showMarkAll && (
+          <Box sx={{ marginRight: '1rem' }}>
+            <BulkActionButton
+              tooltip="Mark all notifications as read"
+              Icon={DoneIcon}
+              isLoading={isMarkingAllRead}
+              isActionInProgress={isActionInProgress}
+              onClick={handleMarkAllAsRead}
+            />
+          </Box>
+        )}
         <Button
           variant="text"
           size="small"
