@@ -37,7 +37,7 @@ import (
 
 var (
 	// ManifestsFolder is where the Kubernetes manifests are stored
-	ManifestsFolder = "manifests"
+	ManifestsFolder    = "manifests"
 	ReleaseTag         string
 	githubBaseURL      = "https://api.github.com"
 	platformHTTPClient = &http.Client{Timeout: 30 * time.Second}
