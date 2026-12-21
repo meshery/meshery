@@ -45,6 +45,13 @@ export function resolveWindow(durationSec: number, nowMs = Date.now()): TimeWind
   return { start, end, step };
 }
 
+// escapeLabelValue escapes a label value the way PromQL string literals and the
+// Prometheus text format do (backslash, double quote, newline), so a generated
+// `key="value"` pair maps to exactly one label.
+function escapeLabelValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+}
+
 // renderLegend resolves a Grafana legendFormat template (e.g. "{{pod}}")
 // against a Prometheus series' metric labels, falling back to a compact
 // label-set representation.
@@ -60,7 +67,7 @@ export function renderLegend(
   const name = metric.__name__ ?? '';
   const labels = Object.entries(metric)
     .filter(([k]) => k !== '__name__')
-    .map(([k, v]) => `${k}="${v}"`)
+    .map(([k, v]) => `${k}="${escapeLabelValue(String(v))}"`)
     .join(', ');
   if (name && labels) return `${name}{${labels}}`;
   return name || (labels ? `{${labels}}` : 'value');
