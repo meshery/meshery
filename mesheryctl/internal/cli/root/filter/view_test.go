@@ -174,7 +174,7 @@ func TestFetchFilterSearchDeduplicatesAndGuardsProgress(t *testing.T) {
 				Filters:    []*models.MesheryFilter{{ID: &id1, Name: "dup"}},
 			}, nil
 		})
-		if err == nil || !strings.Contains(err.Error(), "incomplete filter search results") {
+		if err == nil || !strings.Contains(err.Error(), "incomplete filter results: received 2 of 3 filters") {
 			t.Fatalf("expected incomplete filter search results error, got %v", err)
 		}
 	})

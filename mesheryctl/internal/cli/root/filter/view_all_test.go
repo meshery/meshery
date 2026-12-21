@@ -159,14 +159,14 @@ func TestFilterViewAllRejectsIncompleteExport(t *testing.T) {
 	}{
 		{
 			name:        "provider stops returning filters",
-			wantMessage: "incomplete filter export: received 2 of 3 filters",
+			wantMessage: "incomplete filter results: received 2 of 3 filters",
 			pages: []models.MesheryFilterPage{
 				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(1, 2)},
 			},
 		},
 		{
 			name:        "provider repeats a page",
-			wantMessage: "incomplete filter export: received 2 of 3 filters",
+			wantMessage: "incomplete filter results: received 2 of 3 filters",
 			pages: []models.MesheryFilterPage{
 				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(1, 2)},
 				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(1, 2)},
