@@ -402,3 +402,29 @@ func mapKeys[K comparable, V any](m map[K]V) []K {
 	}
 	return out
 }
+
+// TestProviderTracker_SkipsNilProviders asserts a nil registry entry, typed or
+// untyped, is neither tracked nor probed, so neither the constructor nor
+// VerifyAll dereferences it.
+func TestProviderTracker_SkipsNilProviders(t *testing.T) {
+	lp := newTestLocalProviderForTracker(t)
+	var typedNil *RemoteProvider
+	providers := map[string]Provider{
+		LocalProviderName: lp,
+		"TypedNil":        typedNil,
+		"Nil":             nil,
+	}
+
+	tracker := NewProviderTracker(providers, lp.Log)
+	tracker.VerifyAll(context.Background())
+
+	snap := tracker.Snapshot()
+	if _, ok := snap[LocalProviderName]; !ok {
+		t.Fatalf("expected %q in tracker snapshot, got keys %v", LocalProviderName, mapKeys(snap))
+	}
+	for _, key := range []string{"TypedNil", "Nil"} {
+		if _, ok := snap[key]; ok {
+			t.Errorf("nil provider %q must not be tracked", key)
+		}
+	}
+}

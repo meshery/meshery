@@ -310,6 +310,8 @@ func (h *Handler) AuthMiddleware(next http.Handler, auth models.AuthenticationMe
 			providerI := req.Context().Value(models.ProviderCtxKey)
 			// logrus.Debugf("models.ProviderCtxKey %s", models.ProviderCtxKey)
 			provider, ok := providerI.(models.Provider)
+			// A typed-nil provider still satisfies the type assertion (ok is
+			// true), so check for nil as well before calling any method on it.
 			if !ok || isNilProvider(provider) {
 				http.Redirect(w, req, fmt.Sprintf("/provider?%s", queryParams.Encode()), http.StatusFound)
 				return
