@@ -69,7 +69,9 @@ func TestFilterViewCLISubprocessPagination(t *testing.T) {
 			case "1":
 				writePage(w, 1, 2, 2, nil)
 			default:
-				http.Error(w, fmt.Sprintf("unexpected name-search page %q", query.Get("page")), http.StatusBadRequest)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprintf("unexpected name-search page %q", query.Get("page"))})
 			}
 			return
 		}
@@ -84,7 +86,9 @@ func TestFilterViewCLISubprocessPagination(t *testing.T) {
 			case "1":
 				writePage(w, 1, 2, 3, nil)
 			default:
-				http.Error(w, fmt.Sprintf("unexpected view-all page %q", query.Get("page")), http.StatusBadRequest)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprintf("unexpected view-all page %q", query.Get("page"))})
 			}
 			return
 		}
