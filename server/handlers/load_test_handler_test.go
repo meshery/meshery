@@ -1127,11 +1127,11 @@ func TestExecuteLoadTestStopsOnCancelledContext(t *testing.T) {
 		{
 			clientIndex: 0,
 			options: &models.LoadTestOptions{
-				Name:          "cancelled-test",
-				URL:           srv.URL,
-				Duration:      time.Second,
+				Name:           "cancelled-test",
+				URL:            srv.URL,
+				Duration:       time.Second,
 				HTTPNumThreads: 1,
-				LoadGenerator: models.FortioLG,
+				LoadGenerator:  models.FortioLG,
 			},
 		},
 	}
@@ -1175,23 +1175,23 @@ func TestExecuteLoadTestStopsBeforeSecondTargetOnCancel(t *testing.T) {
 		{
 			clientIndex: 0,
 			options: &models.LoadTestOptions{
-				Name:          "target-1",
-				URL:           firstSrv.URL,
-				Duration:      100 * time.Millisecond,
+				Name:           "target-1",
+				URL:            firstSrv.URL,
+				Duration:       100 * time.Millisecond,
 				HTTPNumThreads: 1,
-				HTTPQPS:       1,
-				LoadGenerator: models.FortioLG,
+				HTTPQPS:        1,
+				LoadGenerator:  models.FortioLG,
 			},
 		},
 		{
 			clientIndex: 1,
 			options: &models.LoadTestOptions{
-				Name:          "target-2",
-				URL:           secondSrv.URL,
-				Duration:      100 * time.Millisecond,
+				Name:           "target-2",
+				URL:            secondSrv.URL,
+				Duration:       100 * time.Millisecond,
 				HTTPNumThreads: 1,
-				HTTPQPS:       1,
-				LoadGenerator: models.FortioLG,
+				HTTPQPS:        1,
+				LoadGenerator:  models.FortioLG,
 			},
 		},
 	}
