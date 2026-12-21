@@ -261,6 +261,7 @@ func jsonStringsEquivalent(a, b string) bool {
 // applyBrokerCR server-side-applies the explicitly-set Broker fields onto
 // the Broker custom resource under the meshery-server field manager, with
 // the same complete-owned-set withdrawal semantics as applyMeshSyncCR.
+// An empty loadBalancerSourceRanges slice is omitted from spec.service.
 // Broker service changes reconcile in place; version and size changes roll
 // the NATS statefulset under operator control.
 func applyBrokerCR(

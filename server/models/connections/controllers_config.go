@@ -94,8 +94,9 @@ func SetControllersConfigToMetadata(metadata core.Map, cfg *controllersconfig.Me
 // layer's value entirely, because element-wise merging of a whitelist or a
 // namespace filter would produce a scope neither layer asked for. When
 // override sets broker.service.type to a non-LoadBalancer type without setting
-// loadBalancerClass or loadBalancerSourceRanges, inherited values for those
-// LoadBalancer-only fields are dropped from base.
+// loadBalancerClass or loadBalancerSourceRanges (treating an empty
+// loadBalancerSourceRanges slice as unset), inherited values for those
+// LoadBalancer-only fields are dropped from base and cleared to nil.
 func MergeControllersConfig(override, base *controllersconfig.MesheryControllersConfig) *controllersconfig.MesheryControllersConfig {
 	if override == nil && base == nil {
 		return nil

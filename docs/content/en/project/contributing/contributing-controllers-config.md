@@ -409,11 +409,14 @@ MeshSync custom resource, which embedded-mode clusters never install.
 | External endpoint override | `broker.service.externalEndpointOverride` | Broker CR `spec.service.externalEndpointOverride` | The advertised broker endpoint (connection diagnostics) |
 
 `loadBalancerClass` and `loadBalancerSourceRanges` are valid only when
-`service.type` is `LoadBalancer`; the server rejects them otherwise, the
-form clears them when the effective type changes away from `LoadBalancer`, and
-`mergeBrokerServiceConfig` drops inherited values from a lower layer when an
-override sets a non-`LoadBalancer` `service.type` without setting them itself.
-Service changes reconcile in place and must not restart broker pods.
+`service.type` is `LoadBalancer` (an empty `loadBalancerSourceRanges` slice is
+treated as unset): the server rejects them otherwise, the form clears them
+when the effective type changes away from `LoadBalancer`,
+`mergeBrokerServiceConfig` drops inherited values (and clears an empty
+`loadBalancerSourceRanges`) when an override sets a non-`LoadBalancer`
+`service.type` without setting them itself, and `applyBrokerCR` omits an empty
+`loadBalancerSourceRanges` slice from the Broker CR. Service changes reconcile
+in place and must not restart broker pods.
 
 #### How Meshery Server reaches the Broker
 
@@ -644,7 +647,8 @@ Unit coverage that exists today:
   `operator.version`.
 - `server/models/connections/controllers_config_lb_inherit_test.go` - an
   override changing `broker.service.type` away from `LoadBalancer` drops
-  inherited `loadBalancerClass` and `loadBalancerSourceRanges` so both merged
+  inherited `loadBalancerClass` and `loadBalancerSourceRanges` (including
+  clearing an empty `loadBalancerSourceRanges` slice to `nil`) so both merged
   and effective documents pass `ValidateControllersConfig`.
 - `server/models/connections/deployment_mode_resolution_test.go` - deployment
   mode precedence (a server-wide default reaching an inheriting connection),
@@ -736,8 +740,9 @@ Unit coverage that exists today:
   annotated-but-live on the server-wide defaults).
 - `server/models/controllers_config_apply_test.go` - cluster propagation with
   fake clients: per-setting custom-resource and Deployment patch contents,
-  withdrawal when a field is cleared at every layer,
-  restart-only-on-watch-list-change, and the `Skipped[]` reporting.
+  omitting empty `loadBalancerSourceRanges`, withdrawal when a field is cleared
+  at every layer, restart-only-on-watch-list-change, and the `Skipped[]`
+  reporting.
 - `server/handlers/controllers_config_handlers_test.go` - the four endpoints:
   validation rejection, the layered response shape, clearing an override, and
   that an unreadable override is skipped rather than reconciled; plus tracked
