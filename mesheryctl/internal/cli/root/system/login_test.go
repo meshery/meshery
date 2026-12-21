@@ -259,6 +259,25 @@ func TestLoginKeepsErrorsThatAreNotConnectionFailures(t *testing.T) {
 		}
 	})
 
+	t.Run("malformed redirect", func(t *testing.T) {
+		setupContextTestEnv(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", "http://localhost:90x1/")
+			w.WriteHeader(http.StatusFound)
+		}))
+		t.Cleanup(srv.Close)
+		viper.Set("contexts.local.endpoint", srv.URL)
+
+		err := runLogin(t)
+		if err == nil {
+			t.Fatal("expected login to fail, got nil")
+		}
+		if got := meshkiterrors.GetCode(err); got == ErrLoginEndpointCode {
+			t.Errorf("a malformed redirect from a reachable server was reported as an unreachable endpoint: %v", err)
+		}
+	})
+
 	t.Run("malformed endpoint with credentials", func(t *testing.T) {
 		setupContextTestEnv(t)
 		utils.SetupMeshkitLoggerTesting(t, false)

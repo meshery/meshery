@@ -17,6 +17,7 @@ package system
 import (
 	stderrors "errors"
 	"fmt"
+	"net"
 	"net/url"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -98,7 +99,13 @@ mesheryctl system login -p Meshery
 				if transportErr.Op == "parse" {
 					return utils.ErrParsingUrl(transportErr.Err)
 				}
-				return ErrLoginEndpoint(err, currCtx.GetEndpoint())
+				// Only a network failure means the server could not be reached.
+				// Other request errors, such as a malformed redirect from a
+				// reachable server, are returned as they are.
+				var netErr net.Error
+				if stderrors.As(transportErr.Err, &netErr) {
+					return ErrLoginEndpoint(err, currCtx.GetEndpoint())
+				}
 			}
 			return err
 		}
