@@ -324,6 +324,9 @@ func (mpp *MesheryPatternPersister) DeleteMesheryPatterns(patterns MesheryPatter
 // its file carries (0.0.1 when it carries none); a save with an ID (an update,
 // or a clone/seed that minted its own ID) bumps the patch of the file's version.
 func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
+	if pattern == nil {
+		return nil, ErrNilPattern()
+	}
 	pf, err := patterns.GetPatternFormat(pattern.PatternFile)
 	if err != nil {
 		return nil, err

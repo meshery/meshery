@@ -191,6 +191,7 @@ const (
 	ErrResultsProfileIndexCode            = "meshery-server-1529"
 	ErrWorkspaceDesignMappingIndexCode    = "meshery-server-1531"
 	ErrPublishedVisibilityCode            = "meshery-server-1532"
+	ErrNilPatternCode                     = "meshery-server-1533"
 )
 
 var (
@@ -1206,6 +1207,18 @@ func ErrPublishedVisibility() error {
 		[]string{"Local provider user saves can only use the private or public visibility"},
 		[]string{"The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider"},
 		[]string{"Save the design as private or public instead of published"},
+	)
+}
+
+// ErrNilPattern reports a pattern save that was called without a pattern.
+func ErrNilPattern() error {
+	return errors.New(
+		ErrNilPatternCode,
+		errors.Alert,
+		[]string{"The pattern passed to the save is nil"},
+		[]string{"A pattern save requires a pattern"},
+		[]string{"The save was called with a nil pattern"},
+		[]string{"Pass a pattern to the save"},
 	)
 }
 

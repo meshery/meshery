@@ -1276,12 +1276,14 @@ func (l *DefaultLocalProvider) DeleteMesheryPatternResource(_, resourceID string
 // Normalize first: a client can send "Published" or padded variants, and the
 // exact-value check on the raw string would be bypassable.
 func (l *DefaultLocalProvider) SaveMesheryPattern(_ string, pattern *MesheryPattern) ([]byte, error) {
-	if pattern != nil {
-		pattern.Visibility = normalizeVisibility(pattern.Visibility)
-		if pattern.Visibility == Published {
-			err := ErrPublishedVisibility()
-			return marshalSaveError(err), err
-		}
+	if pattern == nil {
+		err := ErrNilPattern()
+		return marshalSaveError(err), err
+	}
+	pattern.Visibility = normalizeVisibility(pattern.Visibility)
+	if pattern.Visibility == Published {
+		err := ErrPublishedVisibility()
+		return marshalSaveError(err), err
 	}
 	return l.MesheryPatternPersister.SaveMesheryPattern(pattern)
 }

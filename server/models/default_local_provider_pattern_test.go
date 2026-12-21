@@ -195,3 +195,39 @@ func TestDefaultLocalProviderSaveConvertedMesheryPatternPreservesStoredVisibilit
 		})
 	}
 }
+
+func TestDefaultLocalProviderSaveMesheryPatternRejectsNilPattern(t *testing.T) {
+	db, persister := newPatternPersisterTestDB(t)
+	provider := &DefaultLocalProvider{MesheryPatternPersister: persister}
+
+	body, err := provider.SaveMesheryPattern("token", nil)
+	if err == nil {
+		t.Fatal("expected nil pattern to be rejected")
+	}
+	if got := meshkiterrors.GetCode(err); got != ErrNilPatternCode {
+		t.Fatalf("error code = %q, want %q", got, ErrNilPatternCode)
+	}
+	if !strings.Contains(string(body), ErrNilPatternCode) {
+		t.Fatalf("error body %q should carry the MeshKit error code %q", body, ErrNilPatternCode)
+	}
+
+	var count int64
+	if err := db.Model(&MesheryPattern{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("nil pattern save wrote %d rows, want 0", count)
+	}
+
+	if _, err := provider.SaveConvertedMesheryPattern(nil); err == nil {
+		t.Fatal("expected nil pattern conversion save to be rejected")
+	} else if got := meshkiterrors.GetCode(err); got != ErrNilPatternCode {
+		t.Fatalf("error code = %q, want %q", got, ErrNilPatternCode)
+	}
+
+	if _, err := persister.SaveMesheryPattern(nil); err == nil {
+		t.Fatal("expected nil pattern persister save to be rejected")
+	} else if got := meshkiterrors.GetCode(err); got != ErrNilPatternCode {
+		t.Fatalf("error code = %q, want %q", got, ErrNilPatternCode)
+	}
+}
