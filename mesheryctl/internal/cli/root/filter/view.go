@@ -177,7 +177,7 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 	result := &models.MesheryFilterPage{}
 	seenIDs := make(map[string]struct{})
 	var pageSize uint64
-	var maxTotalCount int
+	var expectedTotalCount int
 
 	for pageNum := 0; ; pageNum++ {
 		query := fmt.Sprintf("api/filter?pagesize=%d", requestedPageSize)
@@ -203,19 +203,24 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 
 		if pageNum == 0 {
 			pageSize = page.PageSize
+			expectedTotalCount = page.TotalCount
 			result.Filters = make([]*models.MesheryFilter, 0, len(page.Filters))
-		} else if page.PageSize != pageSize {
-			err := fmt.Errorf("filter page size changed")
-			if viewAll {
+		} else {
+			if page.PageSize != pageSize {
+				err := fmt.Errorf("filter page size changed")
+				if viewAll {
+					return nil, display.ErrPagination(err, pageNum)
+				}
+				return nil, err
+			}
+			if page.TotalCount != expectedTotalCount {
+				err := fmt.Errorf(
+					"filter total count changed from %d to %d",
+					expectedTotalCount,
+					page.TotalCount,
+				)
 				return nil, display.ErrPagination(err, pageNum)
 			}
-			return nil, err
-		}
-
-		// Keep the highest observed count so a lower total on a later offset
-		// page cannot prematurely signal that pagination is complete.
-		if page.TotalCount > maxTotalCount {
-			maxTotalCount = page.TotalCount
 		}
 
 		addedOnPage := 0
@@ -234,7 +239,7 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 			addedOnPage++
 		}
 
-		completionCount := maxTotalCount
+		completionCount := expectedTotalCount
 		if len(result.Filters) >= completionCount {
 			result.Page = 0
 			result.PageSize = uint64(len(result.Filters))
@@ -243,7 +248,7 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 		}
 		if pageSize == 0 || len(page.Filters) == 0 || addedOnPage == 0 {
 			if viewAll {
-				err := fmt.Errorf("incomplete filter export: received %d of %d filters", len(result.Filters), maxTotalCount)
+				err := fmt.Errorf("incomplete filter export: received %d of %d filters", len(result.Filters), expectedTotalCount)
 				return nil, display.ErrPagination(err, pageNum)
 			}
 			return nil, fmt.Errorf("incomplete filter search results")

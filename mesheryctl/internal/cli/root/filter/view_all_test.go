@@ -129,7 +129,7 @@ func TestFilterViewAllExportsEveryPage(t *testing.T) {
 		{
 			name: "overlapping pages retain each ID once",
 			pages: []models.MesheryFilterPage{
-				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(1, 2)},
+				{PageSize: 2, TotalCount: 4, Filters: numberedFilters(1, 2)},
 				{PageSize: 2, TotalCount: 4, Filters: numberedFilters(2, 3)},
 				{PageSize: 2, TotalCount: 4, Filters: numberedFilters(4, 4)},
 			},
@@ -181,11 +181,11 @@ func TestFilterViewAllRejectsIncompleteExport(t *testing.T) {
 			},
 		},
 		{
-			name:        "falling total does not hide an incomplete export",
-			wantMessage: "incomplete filter export: received 3 of 4 filters",
+			name:        "rejects shifted results when total changes",
+			wantMessage: "filter total count changed from 4 to 3",
 			pages: []models.MesheryFilterPage{
 				{PageSize: 2, TotalCount: 4, Filters: numberedFilters(1, 2)},
-				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(4, 4)},
+				{PageSize: 2, TotalCount: 3, Filters: numberedFilters(4, 5)},
 			},
 		},
 	}
@@ -195,7 +195,9 @@ func TestFilterViewAllRejectsIncompleteExport(t *testing.T) {
 			output, savedPath, _, err := runViewAll(t, tt.pages)
 			require.ErrorContains(t, err, tt.wantMessage)
 			require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
-			require.NotContains(t, output, "filter-1")
+			for _, name := range []string{"filter-1", "filter-2", "filter-3", "filter-4", "filter-5"} {
+				require.NotContains(t, output, name, "incomplete export must not print partial filters")
+			}
 
 			_, statErr := os.Stat(savedPath)
 			require.True(t, os.IsNotExist(statErr), "partial export must not be saved")

@@ -214,20 +214,38 @@ func TestFetchFilterSearchDeduplicatesAndGuardsProgress(t *testing.T) {
 	})
 }
 
-func TestFetchFilterPagesNameSearchDoesNotTreatFallingTotalAsComplete(t *testing.T) {
+func TestFetchFilterPagesNameSearchRejectsShiftedResultsWhenTotalChanges(t *testing.T) {
+	idA := uuid.Must(uuid.NewV4())
+	idB := uuid.Must(uuid.NewV4())
+	idD := uuid.Must(uuid.NewV4())
+	idE := uuid.Must(uuid.NewV4())
 	calls := 0
-	got, err := fetchFilterPages("falling", false, func(string) (*models.MesheryFilterPage, error) {
+
+	_, err := fetchFilterPages("shift", false, func(string) (*models.MesheryFilterPage, error) {
 		calls++
 		if calls == 1 {
-			return &models.MesheryFilterPage{PageSize: 1, TotalCount: 3, Filters: []*models.MesheryFilter{{Name: "first"}}}, nil
+			return &models.MesheryFilterPage{
+				PageSize: 2, TotalCount: 4,
+				Filters: []*models.MesheryFilter{{ID: &idA}, {ID: &idB}},
+			}, nil
 		}
-		if calls == 2 {
-			return &models.MesheryFilterPage{PageSize: 1, TotalCount: 1, Filters: []*models.MesheryFilter{{Name: "second"}}}, nil
-		}
-		return &models.MesheryFilterPage{PageSize: 1, TotalCount: 1, Filters: []*models.MesheryFilter{{Name: "third"}}}, nil
+		return &models.MesheryFilterPage{
+			PageSize: 2, TotalCount: 3,
+			Filters: []*models.MesheryFilter{{ID: &idD}, {ID: &idE}},
+		}, nil
 	})
-	if err != nil || calls != 3 || len(got.Filters) != 3 {
-		t.Fatalf("pages=%d result=%v error=%v", calls, got, err)
+
+	if calls != 2 {
+		t.Fatalf("got %d page requests, want 2", calls)
+	}
+	if err == nil {
+		t.Fatal("expected pagination error when TotalCount changes")
+	}
+	if mkerrors.GetCode(err) != display.ErrPaginationCode {
+		t.Fatalf("got error code %s, want %s", mkerrors.GetCode(err), display.ErrPaginationCode)
+	}
+	if !strings.Contains(err.Error(), "filter total count changed from 4 to 3") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
