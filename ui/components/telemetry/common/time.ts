@@ -68,18 +68,27 @@ export function renderLegend(
 
 // parsePromMatrix converts a Prometheus query_range response into chart series.
 // It tolerates both matrix (range) and vector (instant) result types.
-export function parsePromMatrix(resp: any, legendFormat?: string): ChartSeries[] {
+export function parsePromMatrix(
+  resp: any,
+  legendFormat?: string,
+  preserveInfinity = false,
+): ChartSeries[] {
   const result = resp?.data?.result;
   if (!Array.isArray(result)) return [];
   const resultType = resp?.data?.resultType;
+  const parsePoint = ([timestamp, sample]: [number, string]): [number, number] => {
+    if (preserveInfinity && sample === '+Inf') return [Number(timestamp), Infinity];
+    if (preserveInfinity && sample === '-Inf') return [Number(timestamp), -Infinity];
+    return [Number(timestamp), Number(sample)];
+  };
 
   return result.map((s: any) => {
     const metric: Record<string, string> = s.metric ?? {};
     let points: Array<[number, number]> = [];
     if (resultType === 'vector' && Array.isArray(s.value)) {
-      points = [[Number(s.value[0]), Number(s.value[1])]];
+      points = [parsePoint(s.value)];
     } else if (Array.isArray(s.values)) {
-      points = s.values.map((v: [number, string]) => [Number(v[0]), Number(v[1])]);
+      points = s.values.map(parsePoint);
     }
     return { name: renderLegend(legendFormat, metric), points };
   });
@@ -87,7 +96,9 @@ export function parsePromMatrix(resp: any, legendFormat?: string): ChartSeries[]
 
 // formatValue renders a numeric metric value with light unit awareness for
 // stat panels.
-export function formatValue(value: number, unit?: string): string {
+export function formatValue(value: number, unit?: string, showInfinity = false): string {
+  if (showInfinity && value === Infinity) return '+∞';
+  if (showInfinity && value === -Infinity) return '−∞';
   if (!isFinite(value)) return '—';
   const abs = Math.abs(value);
   let formatted: string;
