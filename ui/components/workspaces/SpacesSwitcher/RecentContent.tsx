@@ -200,7 +200,11 @@ const RecentContent = () => {
 
           {/* Sort By */}
           <Grid2 size={{ xs: 6, sm: 6, md: 3, lg: 1.5 }}>
-            <SortBySelect sortBy={filters.sortBy} handleSortByChange={handleSortByChange} />
+            <SortBySelect
+              sortBy={filters.sortBy}
+              handleSortByChange={handleSortByChange}
+              includeVisibility={filters.type === RESOURCE_TYPE.DESIGN}
+            />
           </Grid2>
 
           {/* Author Search */}

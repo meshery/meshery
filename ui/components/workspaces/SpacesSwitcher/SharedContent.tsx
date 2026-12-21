@@ -201,7 +201,11 @@ const SharedContent = () => {
 
           {/* Sort By Select */}
           <Grid2 size={{ xs: 12, sm: 12, md: 4, lg: 1.5 }}>
-            <SortBySelect sortBy={filters.sortBy} handleSortByChange={handleSortByChange} />
+            <SortBySelect
+              sortBy={filters.sortBy}
+              handleSortByChange={handleSortByChange}
+              includeVisibility={filters.type === RESOURCE_TYPE.DESIGN}
+            />
           </Grid2>
 
           {/* Author Search */}

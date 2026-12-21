@@ -37,7 +37,6 @@ describe('buildFiltersTableOptions', () => {
 
   const build = (overrides: any = {}) =>
     buildFiltersTableOptions({
-      isLocalProvider: false,
       count: 10,
       page: 0,
       pageSize: 25,
@@ -56,8 +55,7 @@ describe('buildFiltersTableOptions', () => {
       ...overrides,
     });
 
-  it('disables sort on the local provider and enables it on a remote provider', () => {
-    expect(build({ isLocalProvider: true }).sort).toBe(false);
+  it('enables sorting for the table', () => {
     expect(build().sort).toBe(true);
   });
 

@@ -35,7 +35,7 @@ vi.mock('./MainViewsContent', () => ({ default: () => <div data-testid="views-co
 vi.mock('./components', () => ({
   ImportButton: () => null,
   MultiContentSelectToolbar: () => null,
-  SortBySelect: ({ sortBy, handleSortByChange }: any) => (
+  SortBySelect: ({ sortBy, handleSortByChange, includeVisibility }: any) => (
     <select
       aria-label="Sort By"
       data-testid="sort-by-select"
@@ -45,6 +45,7 @@ vi.mock('./components', () => ({
       <option value="updated_at desc">Last Modified</option>
       <option value="name asc">A to Z</option>
       <option value="created_at asc">Oldest</option>
+      {includeVisibility && <option value="visibility asc">Visibility A to Z</option>}
     </select>
   ),
   TableListHeader: () => null,
@@ -126,6 +127,20 @@ describe('WorkspaceContent sort order', () => {
     expect(getDesignsQuerySpy.mock.calls.at(-1)?.[0]).toMatchObject({
       workspaceId: 'ws-1',
       order: 'name asc',
+    });
+  });
+
+  it('passes visibility sort to the Designs query', () => {
+    render(<WorkspaceContent workspace={{ id: 'ws-1', name: 'Test Workspace' }} />);
+
+    fireEvent.change(screen.getByTestId('sort-by-select'), {
+      target: { value: 'visibility desc' },
+    });
+
+    expect(getDesignsQuerySpy.mock.calls.at(-1)?.[0]).toMatchObject({
+      workspaceId: 'ws-1',
+      order: 'visibility desc',
+      page: 0,
     });
   });
 });

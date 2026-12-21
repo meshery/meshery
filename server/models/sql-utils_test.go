@@ -160,6 +160,7 @@ func TestToSnakeCase(t *testing.T) {
 	}{
 		{"createdAt", "created_at"},
 		{"userID", "user_id"},
+		{"HTTPServer", "http_server"},
 		{"created_at", "created_at"},
 		{"name", "name"},
 		{"", ""},

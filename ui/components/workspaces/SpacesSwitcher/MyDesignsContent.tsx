@@ -125,7 +125,11 @@ const MyDesignsContent = () => {
 
         {/* Sort By Select */}
         <Grid2 size={{ xs: 12, sm: 6, md: 2 }}>
-          <SortBySelect sortBy={filters.sortBy} handleSortByChange={handleSortByChange} />
+          <SortBySelect
+            sortBy={filters.sortBy}
+            handleSortByChange={handleSortByChange}
+            includeVisibility
+          />
         </Grid2>
 
         {/* Visibility Select */}

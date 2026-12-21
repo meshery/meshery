@@ -68,9 +68,11 @@ func toSnakeCase(s string) string {
 			b.WriteRune(r)
 			continue
 		}
-		// Break only at a lower-to-upper boundary so an acronym run stays
-		// intact: "userID" folds to "user_id" rather than "user_i_d".
-		if i > 0 && !unicode.IsUpper(runes[i-1]) {
+		// Break before a camelCase boundary while keeping acronym runs intact:
+		// "userID" folds to "user_id" and "HTTPServer" to "http_server".
+		if i > 0 &&
+			(!unicode.IsUpper(runes[i-1]) ||
+				(i+1 < len(runes) && unicode.IsLower(runes[i+1]))) {
 			b.WriteByte('_')
 		}
 		b.WriteRune(unicode.ToLower(r))

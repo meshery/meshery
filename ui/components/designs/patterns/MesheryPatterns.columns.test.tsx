@@ -258,7 +258,6 @@ describe('buildPatternsTableOptions', () => {
       page: 3,
       search: '',
       sortOrder: 'name asc',
-      isLocalProvider: false,
       searchTimeout: { current: null },
       setPage: vi.fn(),
       setPageSize: vi.fn(),
@@ -281,8 +280,7 @@ describe('buildPatternsTableOptions', () => {
     expect(options.download).toBe(false);
   });
 
-  it('disables sort on the local provider and enables it on a remote provider', () => {
-    expect(build({ isLocalProvider: true }).sort).toBe(false);
+  it('enables sorting for the table', () => {
     expect(build().sort).toBe(true);
   });
 });

@@ -234,7 +234,11 @@ const WorkspaceContent = ({ workspace }) => {
 
           {/* Sort By */}
           <Grid2 size={{ xs: 3, md: 2 }}>
-            <SortBySelect sortBy={filters.sortBy} handleSortByChange={handleSortByChange} />
+            <SortBySelect
+              sortBy={filters.sortBy}
+              handleSortByChange={handleSortByChange}
+              includeVisibility={filters.type === RESOURCE_TYPE.DESIGN}
+            />
           </Grid2>
 
           {/* Visibility Select */}
