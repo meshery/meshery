@@ -39,6 +39,10 @@ test('docs search announces the displayed results without moving focus', async t
     ]) {
         await t.test(query.trim() || 'empty query', async () => {
             await page.goto('https://docs.test/search/?q=' + encodeURIComponent(query));
+            // Recheck docs/package.json pins when changing these production scripts.
+            // Search captures jQuery 3.3.1 from layouts/partials/head.html before
+            // the footer loads another copy. Tests use 3.7.1. Lunr comes from
+            // the unversioned unpkg URL in layouts/_default/search.html (currently 2.3.9).
             await page.addScriptTag({ path: require.resolve('jquery') });
             await page.addScriptTag({ path: require.resolve('lunr') });
             const status = page.getByRole('status');
