@@ -16,7 +16,7 @@ test('only the active sidebar destination is announced as current', async t => {
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const partials = join(root, 'layouts/partials');
     mkdirSync(partials, { recursive: true });
-    for (const name of ['sidebar', 'sidebar-tree', 'sidebar-nav-tree']) {
+    for (const name of ['sidebar', 'sidebar-tree', 'sidebar-nav-tree', 'section-children']) {
         cpSync(join(__dirname, '../layouts/partials', name + '.html'), join(partials, name + '.html'));
     }
     for (const name of ['search-input', 'navbar-lang-selector']) {
