@@ -212,6 +212,8 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 			return nil, err
 		}
 
+		// Keep the highest observed count so a lower total on a later offset
+		// page cannot prematurely signal that pagination is complete.
 		if page.TotalCount > maxTotalCount {
 			maxTotalCount = page.TotalCount
 		}
