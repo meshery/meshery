@@ -420,6 +420,13 @@ func run() int {
 		models.RestrictToEnforcedProvider(provs, providerEnvVar)
 	}
 
+	if guestSigner != nil {
+		if err := checkGuestModeProviders(provs); err != nil {
+			log.Error(err)
+			return 1
+		}
+	}
+
 	// Seed the local meshmodel components after synchronous boot checks pass.
 	//
 	// Seeding runs off the request path, in its own goroutine, so a fault in
@@ -441,13 +448,6 @@ func run() int {
 	models.RunSeedStage(log, "content", func() {
 		lProv.SeedContent(log)
 	})
-
-	if guestSigner != nil {
-		if err := checkGuestModeProviders(provs); err != nil {
-			log.Error(err)
-			return 1
-		}
-	}
 
 	// Remaining providers are registered. Build the tracker now and kick off
 	// the boot-time availability probe + post-probe SyncPreferences
