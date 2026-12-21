@@ -221,6 +221,35 @@ describe('LatestBlogs', () => {
       ).toBe('https://meshery.io/blog/real');
     });
 
+    it('accepts the registered IANA IRI for alternate', async () => {
+      expect(
+        await linkFor(
+          '<link rel="http://www.iana.org/assignments/relation/alternate" href="https://meshery.io/blog/iri"/>',
+        ),
+      ).toBe('https://meshery.io/blog/iri');
+    });
+
+    it('ignores links nested inside entry content', async () => {
+      expect(
+        await linkFor(
+          '<content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><link href="https://evil.example/x"/></div></content>' +
+            '<link rel="alternate" href="https://meshery.io/blog/direct"/>',
+        ),
+      ).toBe('https://meshery.io/blog/direct');
+    });
+
+    it('resolves a relative href against the entry xml:base', async () => {
+      expect(
+        await linkFor('<link rel="alternate" href="/blog/post" xml:base="https://meshery.io/"/>'),
+      ).toBe('https://meshery.io/blog/post');
+    });
+
+    it('resolves a relative href against the feed URL when no xml:base is set', async () => {
+      expect(await linkFor('<link rel="alternate" href="/blog/post"/>')).toBe(
+        'https://meshery.io/blog/post',
+      );
+    });
+
     it('falls back to content xml:base when no alternate link exists', async () => {
       expect(
         await linkFor(

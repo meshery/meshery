@@ -18,19 +18,46 @@ type Resource = { name: string; link: string; external: true };
 
 const BLOG_FEED_URL = 'https://meshery.io/feed.xml';
 const LOADING_RESOURCES: Resource[] = [{ name: 'Loading...', link: '#', external: true }];
-// getEntryLink returns an Atom entry's article URL. Per RFC 4287 a <link> with
-// rel="alternate" (or no rel, which defaults to alternate) is the entry's page,
-// so prefer it and only fall back to <content xml:base> and then '#'.
+const ATOM_NS = 'http://www.w3.org/2005/Atom';
+const IANA_ALTERNATE = 'http://www.iana.org/assignments/relation/alternate';
+
+// resolveHref resolves an Atom href against the xml:base chain in scope for the
+// element (RFC 4287 section 2 / XML Base), starting from the feed URL. It
+// returns null when the result is not a valid URL.
+const resolveHref = (el: Element, href: string): string | null => {
+  const chain: string[] = [];
+  for (let node: Element | null = el; node; node = node.parentElement) {
+    const base = node.getAttribute('xml:base');
+    if (base) chain.unshift(base);
+  }
+  try {
+    const base = chain.reduce((acc, next) => new URL(next, acc).href, BLOG_FEED_URL);
+    return new URL(href, base).href;
+  } catch {
+    return null;
+  }
+};
+
+// getEntryLink returns an Atom entry's article URL. Per RFC 4287 section 4.2.7.2
+// a <link> with rel="alternate", the registered IANA IRI for it, or no rel
+// (which defaults to alternate) is the entry's page. Only the entry's own
+// links are considered (not ones nested in its content), and a relative href
+// is resolved against xml:base or the feed URL. It falls back to
+// <content xml:base> and then '#'.
 const getEntryLink = (entry: Element): string => {
-  const alternate = Array.from(entry.getElementsByTagName('link')).find((el) => {
-    const rel = el.getAttribute('rel');
-    return (rel === null || rel === 'alternate') && el.getAttribute('href');
+  const alternates = Array.from(entry.children).filter((child) => {
+    if (child.localName !== 'link' || child.namespaceURI !== ATOM_NS) return false;
+    const rel = child.getAttribute('rel');
+    return (
+      (rel === null || rel === 'alternate' || rel === IANA_ALTERNATE) &&
+      !!child.getAttribute('href')
+    );
   });
-  return (
-    alternate?.getAttribute('href') ||
-    entry.getElementsByTagName('content')[0]?.getAttribute('xml:base') ||
-    '#'
-  );
+  for (const link of alternates) {
+    const resolved = resolveHref(link, link.getAttribute('href') as string);
+    if (resolved) return resolved;
+  }
+  return entry.getElementsByTagName('content')[0]?.getAttribute('xml:base') || '#';
 };
 
 const EMPTY_RESOURCES: Resource[] = [{ name: 'No blog posts found.', link: '#', external: true }];
