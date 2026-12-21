@@ -25,28 +25,11 @@ func checkArchiveReplacement(info os.FileInfo) error {
 }
 
 func preserveArchiveAccess(src, dst *os.File) error {
-	info, err := src.Stat()
-	if err != nil {
-		return err
-	}
-	dstInfo, err := dst.Stat()
-	if err != nil {
-		return err
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return errors.New("cannot inspect archive ownership")
-	}
-	dstStat, ok := dstInfo.Sys().(*syscall.Stat_t)
-	if !ok {
-		return errors.New("cannot inspect temporary archive ownership")
-	}
-	if st.Uid != dstStat.Uid || st.Gid != dstStat.Gid {
-		if err := dst.Chown(int(st.Uid), int(st.Gid)); err != nil {
-			return err
-		}
-	}
-	return dst.Chmod(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky))
+	// The native ACL APIs differ across these operating systems and are not
+	// exposed by x/sys/unix. Replacing an archive without copying its ACL could
+	// silently broaden access, so leave the original intact when ACL preservation
+	// cannot be guaranteed.
+	return errors.New("cannot guarantee native ACL preservation on this platform")
 }
 
 func openArchiveForWrite(path string) (*os.File, error) {

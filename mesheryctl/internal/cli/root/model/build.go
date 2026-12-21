@@ -526,9 +526,9 @@ func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) 
 		}
 	}
 
-	// a new archive gets the mode os.Create gives it; the replacement for an existing archive is
-	// created no more readable than 0600, since a file opened while wider stays readable through
-	// that descriptor after a later chmod, and gets the existing mode just before the rename
+	// A new archive gets the mode os.Create gives it. On Unix, the replacement temp file for an
+	// existing archive starts at 0600 so it cannot be read through its open descriptor before the
+	// existing mode is applied immediately before rename. Windows only exposes the read-only bit.
 	createMode := mode
 	if existing {
 		createMode = 0o600

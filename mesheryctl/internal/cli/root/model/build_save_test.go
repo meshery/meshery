@@ -427,6 +427,29 @@ func TestModelBuildSaveArchiveMode(t *testing.T) {
 			ExpectedMode:     0o640,
 		},
 	}
+	if runtime.GOOS == "windows" {
+		// Windows exposes only the read-only mode bit. Exercise an existing
+		// writable archive and assert the mode Windows reports for writable files.
+		windowsMode := referenceInfo.Mode().Perm()
+		tests = []struct {
+			Name             string
+			ExistingMode     os.FileMode
+			ExpectedSaveMode os.FileMode
+			ExpectedMode     os.FileMode
+		}{
+			{
+				Name:             "given no existing archive then Windows creates a writable archive",
+				ExpectedSaveMode: windowsMode,
+				ExpectedMode:     windowsMode,
+			},
+			{
+				Name:             "given existing writable archive then Windows replaces it successfully",
+				ExistingMode:     0o660,
+				ExpectedSaveMode: windowsMode,
+				ExpectedMode:     windowsMode,
+			},
+		}
+	}
 
 	for _, tc := range tests {
 		t.Run(tc.Name, func(t *testing.T) {
