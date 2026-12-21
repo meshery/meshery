@@ -167,6 +167,7 @@ func TestGetMeshSyncResourceByID_Success(t *testing.T) {
 func TestMeshSyncConfigMapBinaryDataResponses(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
+		apiVersion     string
 		kind           string
 		data           string
 		binaryData     string
@@ -176,18 +177,24 @@ func TestMeshSyncConfigMapBinaryDataResponses(t *testing.T) {
 		{name: "binary-only", kind: "ConfigMap", binaryData: `{"blob":"AQI=","zero":"AA=="}`, wantData: `{}`, wantBinaryData: true},
 		{name: "mixed-content", kind: "ConfigMap", data: `{"mode":"demo"}`, binaryData: `{"blob":"AQI="}`, wantData: `{"mode":"demo"}`, wantBinaryData: true},
 		{name: "zero-byte-and-nonempty", kind: "ConfigMap", binaryData: `{"empty":"","blob":"AQI="}`, wantData: `{}`, wantBinaryData: true},
+		{name: "zero-byte-only", kind: "ConfigMap", binaryData: `{"empty":""}`, wantData: `{}`, wantBinaryData: true},
 		{name: "binary-data-absent", kind: "ConfigMap", data: `{"mode":"demo"}`, wantData: `{"mode":"demo"}`},
 		{name: "binary-data-empty-object", kind: "ConfigMap", binaryData: `{}`, wantData: `{}`},
 		{name: "binary-data-malformed", kind: "ConfigMap", binaryData: `{"blob":`, wantData: `{}`},
 		{name: "binary-data-non-string-value", kind: "ConfigMap", binaryData: `{"blob":null}`, wantData: `{}`},
 		{name: "non-configmap", kind: "Secret", binaryData: `{"blob":"AQI="}`, wantData: `{}`},
+		{name: "non-v1-configmap", apiVersion: "v2", kind: "ConfigMap", binaryData: `{"blob":"AQI="}`, wantData: `{}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, provider, db := newMeshSyncTestFixture(t)
 			h.GoEngine = gopolicies.NewGoEngine(h.log)
+			apiVersion := tc.apiVersion
+			if apiVersion == "" {
+				apiVersion = "v1"
+			}
 
 			resource := model.KubernetesResource{
-				APIVersion: "v1",
+				APIVersion: apiVersion,
 				Kind:       tc.kind,
 				ClusterID:  "test-cluster",
 				Data:       tc.data,
@@ -198,7 +205,7 @@ func TestMeshSyncConfigMapBinaryDataResponses(t *testing.T) {
 					UID:       uuid.Must(uuid.NewV4()).String(),
 				},
 				ComponentMetadata: map[string]interface{}{
-					"component": map[string]interface{}{"kind": tc.kind, "version": "v1"},
+					"component": map[string]interface{}{"kind": tc.kind, "version": apiVersion},
 				},
 			}
 			require.NoError(t, db.Create(&resource).Error)
