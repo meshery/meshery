@@ -31,7 +31,6 @@ import (
 	"github.com/meshery/meshery/server/router"
 	"github.com/meshery/meshkit/broker/nats"
 	"github.com/meshery/meshkit/logger"
-	"github.com/meshery/meshkit/models/meshmodel/core/policies"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/tracing"
 	"github.com/meshery/meshkit/utils/broadcast"
@@ -89,6 +88,13 @@ func main() {
 		logrus.Error(err)
 		os.Exit(1)
 	}
+
+	exitCode := 0
+	defer func() {
+		if exitCode != 0 {
+			os.Exit(exitCode)
+		}
+	}()
 
 	viper.OnConfigChange(func(event fsnotify.Event) {
 		log.Info("received change for", event.Name)
@@ -322,9 +328,8 @@ func main() {
 		log.Error(ErrInitializingKeysRegistration(err))
 		os.Exit(1)
 	}
-	//seed the local meshmodel components
-	rego := policies.Rego{}
-
+	// Seed the local meshmodel components.
+	//
 	// Seeding runs off the request path, in its own goroutine, so a fault in
 	// any stage must degrade the server rather than terminate it: an
 	// unrecovered panic here would take the HTTP listener down with it. Each
@@ -338,15 +343,6 @@ func main() {
 		// This is where models are seeded from meshmodel directory to registry
 		models.RunSeedStage(log, "models", func() {
 			models.SeedComponents(log, hc, regManager, dbHandler)
-		})
-		// Rego is intialized for passing of policy if the policies are made to be per model base this needs to be removed.
-		models.RunSeedStage(log, "policies", func() {
-			r, err := policies.NewRegoInstance(models.PoliciesPath, regManager)
-			if err != nil {
-				log.Warn(handlers.ErrCreatingOPAInstance(err))
-			} else {
-				rego = *r
-			}
 		})
 	}()
 
@@ -439,9 +435,7 @@ func main() {
 
 	models.InitMeshSyncRegistrationQueue()
 	mhelpers.InitRegistrationHelperSingleton(dbHandler, log, &connToInstanceTracker, hc.EventBroadcaster)
-	policies.SyncRelationship.Lock()
-	h := handlers.NewHandlerInstance(hc, meshsyncCh, log, brokerConn, k8sComponentsRegistrationHelper, mctrlHelper, dbHandler, events.NewEventStreamer(), regManager, providerEnvVar, &rego, &connToInstanceTracker, meshsyncDefaultDeploymentMode)
-	policies.SyncRelationship.Unlock()
+	h := handlers.NewHandlerInstance(hc, meshsyncCh, log, brokerConn, k8sComponentsRegistrationHelper, mctrlHelper, dbHandler, events.NewEventStreamer(), regManager, providerEnvVar, &connToInstanceTracker, meshsyncDefaultDeploymentMode)
 
 	b := broadcast.NewBroadcaster(100)
 	defer func() {
@@ -465,6 +459,7 @@ func main() {
 	r := router.NewRouter(ctx, h, port, g, gp, router.WithLogger(log))
 	shutdown, stopShutdownNotify := notifyShutdown()
 
+	listenErr := make(chan error, 1)
 	go func() {
 		log.Info("Meshery Server listening on: ", port)
 		if err := r.Run(); err != nil {
@@ -474,15 +469,32 @@ func main() {
 				log.Info("Meshery Server HTTP listener closed")
 				return
 			}
-			log.Error(ErrListenAndServe(err))
-			os.Exit(1)
+			listenErr <- err
 		}
 	}()
-	sig := <-shutdown
-	// Restore default handling, so a second signal during cleanup terminates
-	// the process instead of being swallowed.
-	stopShutdownNotify()
-	log.Info(fmt.Sprintf("Received %s, shutting down Meshery Server gracefully", sig))
+	listenFailed := false
+	select {
+	case sig := <-shutdown:
+		// Restore default handling, so a second signal during cleanup terminates
+		// the process instead of being swallowed.
+		stopShutdownNotify()
+		log.Info(fmt.Sprintf("Received %s, shutting down Meshery Server gracefully", sig))
+	case err := <-listenErr:
+		stopShutdownNotify()
+		log.Error(ErrListenAndServe(err))
+		listenFailed = true
+		exitCode = 1
+	}
+	drainListenErr := func() {
+		if !listenFailed {
+			select {
+			case err := <-listenErr:
+				log.Error(ErrListenAndServe(err))
+				exitCode = 1
+			default:
+			}
+		}
+	}
 	// Drain the HTTP listener before cleanup closes the resources in-flight
 	// requests use, so no request runs against a closed provider session or
 	// database. Shutdown ends open SSE streams at once, waits up to
@@ -514,34 +526,39 @@ func main() {
 			if joinErr != nil {
 				log.Error(fmt.Errorf("failed to drain auto-registration workers: %w", joinErr))
 				log.Info("Skipping provider and database teardown while auto-registration workers are still active")
+				drainListenErr()
 				return
 			}
 		}
 	}
-	regManager.Cleanup()
-	log.Info("Doing seeded content cleanup...")
+	if !listenFailed {
+		regManager.Cleanup()
+		log.Info("Doing seeded content cleanup...")
 
-	for _, p := range hc.Providers {
-		// Skip the local provider: it does not register a remote session, so
-		// there is nothing to de-register or log out on shutdown.
-		if p.Name() != models.LocalProviderName {
-			log.Info("De-registering Meshery server.")
-			if err = p.DeleteMesheryConnection(); err != nil {
-				log.Error(err)
-				continue
-			}
-			// Logout follows deregistration so the session that authorized
-			// the delete is revoked only after the connection is removed.
-			log.Info("Logging out Meshery server session.")
-			if err = p.LogoutMesheryServer(); err != nil {
-				log.Error(err)
+		for _, p := range hc.Providers {
+			// Skip the local provider: it does not register a remote session, so
+			// there is nothing to de-register or log out on shutdown.
+			if p.Name() != models.LocalProviderName {
+				log.Info("De-registering Meshery server.")
+				if err = p.DeleteMesheryConnection(); err != nil {
+					log.Error(err)
+					continue
+				}
+				// Logout follows deregistration so the session that authorized
+				// the delete is revoked only after the connection is removed.
+				log.Info("Logging out Meshery server session.")
+				if err = p.LogoutMesheryServer(); err != nil {
+					log.Error(err)
+				}
 			}
 		}
-	}
 
-	err = lProv.Cleanup()
-	if err != nil {
-		log.Error(ErrCleaningUpLocalProvider(err))
+		err = lProv.Cleanup()
+		if err != nil {
+			log.Error(ErrCleaningUpLocalProvider(err))
+		}
+	} else {
+		log.Info("Skipping registry and provider cleanup after HTTP listener failure")
 	}
 	utils.DeleteSVGsFromFileSystem()
 	log.Info("Closing database instance...")
@@ -549,6 +566,8 @@ func main() {
 	if err != nil {
 		log.Error(ErrClosingDatabaseInstance(err))
 	}
+
+	drainListenErr()
 
 	log.Info("Shutting down Meshery Server...")
 }

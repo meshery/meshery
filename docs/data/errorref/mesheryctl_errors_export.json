@@ -2315,6 +2315,69 @@
         "short_description": "Meshery prerequisites not met",
         "probable_cause": "Docker is not running or not reachable, or the Kubernetes cluster in your kubeconfig is not reachable or below the minimum supported version.",
         "suggested_remediation": "Fix the checks marked `!!` in the output above, then run `mesheryctl system check --preflight` again. Verify the platform of your current context with `mesheryctl system context view`."
+      },
+      "1280": {
+        "name": "ErrOperatorPodsMissingCode",
+        "code": "1280",
+        "severity": "Alert",
+        "long_description": "Meshery Operator is not running. No matching pods were found in the meshery namespace.",
+        "short_description": "Meshery Operator is not running",
+        "probable_cause": "The Operator may be missing or its Deployment may not have created pods yet.",
+        "suggested_remediation": "Check the Meshery Operator Deployment and pod events in the meshery namespace."
+      },
+      "1281": {
+        "name": "ErrOperatorPodsUnreadyCode",
+        "code": "1281",
+        "severity": "Alert",
+        "long_description": "Meshery Operator has no ready pods. Matching pods exist, but none are ready and non-terminating.",
+        "short_description": "Meshery Operator has no ready pods",
+        "probable_cause": "The Operator pods may be starting, restarting, or terminating.",
+        "suggested_remediation": "Check the Operator pod events and logs, then rerun mesheryctl system check --operator."
+      },
+      "1282": {
+        "name": "ErrDesignInvalidSelectionCode",
+        "code": "1282",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid design selection",
+        "probable_cause": "The selection prompt returned a design that was not offered",
+        "suggested_remediation": "Please run the command again and select one of the listed designs"
+      },
+      "1283": {
+        "name": "ErrVerifyTokenFileACLCode",
+        "code": "1283",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to verify token file ACL restrictions",
+        "probable_cause": "The token file access control list may have been modified by another process\nThe token file may inherit insecure permissions from its parent directory",
+        "suggested_remediation": "Retry the operation\nEnsure the directory containing the token file is secure\nRun `mesheryctl system login` to re-authenticate"
+      },
+      "1284": {
+        "name": "ErrAmbiguousNameCode",
+        "code": "1284",
+        "severity": "Alert",
+        "long_description": "More than one item matches the provided name prefix",
+        "short_description": "Ambiguous name prefix",
+        "probable_cause": "The provided name prefix is shared by more than one item.",
+        "suggested_remediation": "Provide more characters of the name, or the full ID."
+      },
+      "1285": {
+        "name": "ErrDuplicateNameCode",
+        "code": "1285",
+        "severity": "Alert",
+        "long_description": "More than one item shares the provided name",
+        "short_description": "Duplicate name",
+        "probable_cause": "Several items share this name, so the name alone cannot identify one.",
+        "suggested_remediation": "Provide the full ID of the item to use, instead of its name."
+      },
+      "1286": {
+        "name": "ErrIDLookupUnstableCode",
+        "code": "1286",
+        "severity": "Alert",
+        "long_description": "The item list changed while mesheryctl was reading it",
+        "short_description": "Item list changed during lookup",
+        "probable_cause": "Another client modified the list between page requests.",
+        "suggested_remediation": "Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."
       }
     }
   }

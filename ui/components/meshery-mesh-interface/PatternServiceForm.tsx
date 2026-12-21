@@ -41,12 +41,15 @@ function PatternServiceForm({
 
   useEffect(() => {
     if (!schemaSet?.workload) return;
-    if (!schemaSet.workload.properties) {
+    const properties = schemaSet.workload.properties;
+    if (!properties || typeof properties !== 'object' || Array.isArray(properties)) {
       schemaSet.workload.properties = {};
     }
     schemaSet.workload.properties.name = {
       description: 'A descriptive label for this component. Must be unique within this design.',
-      default: '<Name of the Component>',
+      // A hint, not a value: a default here would ship the literal placeholder
+      // text as the component's name whenever the user never edits the field.
+      'x-rjsf-placeholder': '<Name of the Component>',
       type: 'string',
     };
     schemaSet.workload.properties.namespace = {

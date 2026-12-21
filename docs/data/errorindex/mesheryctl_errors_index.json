@@ -4348,6 +4348,133 @@
       "suggestedRemediation": [
         "Fix the checks marked `!!` in the output above, then run `mesheryctl system check --preflight` again. Verify the platform of your current context with `mesheryctl system context view`."
       ]
+    },
+    {
+      "code": "mesheryctl-1280",
+      "moniker": "ErrOperatorPodsMissingCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1280",
+      "severity": "alert",
+      "shortDescription": "Meshery Operator is not running",
+      "longDescription": "Meshery Operator is not running. No matching pods were found in the meshery namespace.",
+      "probableCause": [
+        "The Operator may be missing or its Deployment may not have created pods yet."
+      ],
+      "suggestedRemediation": [
+        "Check the Meshery Operator Deployment and pod events in the meshery namespace."
+      ]
+    },
+    {
+      "code": "mesheryctl-1281",
+      "moniker": "ErrOperatorPodsUnreadyCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1281",
+      "severity": "alert",
+      "shortDescription": "Meshery Operator has no ready pods",
+      "longDescription": "Meshery Operator has no ready pods. Matching pods exist, but none are ready and non-terminating.",
+      "probableCause": [
+        "The Operator pods may be starting, restarting, or terminating."
+      ],
+      "suggestedRemediation": [
+        "Check the Operator pod events and logs, then rerun mesheryctl system check --operator."
+      ]
+    },
+    {
+      "code": "mesheryctl-1282",
+      "moniker": "ErrDesignInvalidSelectionCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1282",
+      "severity": "alert",
+      "shortDescription": "Invalid design selection",
+      "probableCause": [
+        "The selection prompt returned a design that was not offered"
+      ],
+      "suggestedRemediation": [
+        "Please run the command again and select one of the listed designs"
+      ]
+    },
+    {
+      "code": "mesheryctl-1283",
+      "moniker": "ErrVerifyTokenFileACLCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1283",
+      "severity": "alert",
+      "shortDescription": "Failed to verify token file ACL restrictions",
+      "probableCause": [
+        "The token file access control list may have been modified by another process",
+        "The token file may inherit insecure permissions from its parent directory"
+      ],
+      "suggestedRemediation": [
+        "Retry the operation",
+        "Ensure the directory containing the token file is secure",
+        "Run `mesheryctl system login` to re-authenticate"
+      ]
+    },
+    {
+      "code": "mesheryctl-1284",
+      "moniker": "ErrAmbiguousNameCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1284",
+      "severity": "alert",
+      "shortDescription": "Ambiguous name prefix",
+      "longDescription": "More than one item matches the provided name prefix",
+      "probableCause": [
+        "The provided name prefix is shared by more than one item."
+      ],
+      "suggestedRemediation": [
+        "Provide more characters of the name, or the full ID."
+      ]
+    },
+    {
+      "code": "mesheryctl-1285",
+      "moniker": "ErrDuplicateNameCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1285",
+      "severity": "alert",
+      "shortDescription": "Duplicate name",
+      "longDescription": "More than one item shares the provided name",
+      "probableCause": [
+        "Several items share this name, so the name alone cannot identify one."
+      ],
+      "suggestedRemediation": [
+        "Provide the full ID of the item to use, instead of its name."
+      ]
+    },
+    {
+      "code": "mesheryctl-1286",
+      "moniker": "ErrIDLookupUnstableCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1286",
+      "severity": "alert",
+      "shortDescription": "Item list changed during lookup",
+      "longDescription": "The item list changed while mesheryctl was reading it",
+      "probableCause": [
+        "Another client modified the list between page requests."
+      ],
+      "suggestedRemediation": [
+        "Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."
+      ]
     }
   ],
   "schemaVersion": 2
