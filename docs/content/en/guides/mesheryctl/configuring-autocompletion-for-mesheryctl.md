@@ -47,7 +47,7 @@ Follow the "Caveats" that `brew install` prints to source `bash_completion` from
 
     ```bash
     autoload -U compinit; compinit
-    echo "autoload -U compinit; compinit" >> ~/.zshrc
+    printf '\n%s\n' 'autoload -U compinit; compinit' >> ~/.zshrc
     ```
 
 2. Load `mesheryctl` completion in the current shell and in every new one. Run this after step 1, so that `compinit` runs before the `source` line in `~/.zshrc`:

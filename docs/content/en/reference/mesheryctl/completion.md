@@ -92,7 +92,7 @@ Might need to start a new shell for this setup to take effect.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-echo "autoload -U compinit; compinit" &gt;&gt; ~/.zshrc
+printf '\n%s\n' 'autoload -U compinit; compinit' &gt;&gt; ~/.zshrc
 
 </div>
 </div>
