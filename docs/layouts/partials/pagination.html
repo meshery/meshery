@@ -22,7 +22,7 @@
   {{ if gt $index 0 }}
     {{ $prev := index $pages (sub $index 1) }}
     <a class="toc-card prev" href="{{ $prev.url }}" rel="prev">
-      <div class="toc-label">Previous</div>
+      <div class="toc-label">Previous{{ template "pagination-section-context" (dict "current" .CurrentSection "target" $prev) }}</div>
       <div class="toc-title">
         <span class="arrow" aria-hidden="true"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></span>
         {{ replaceRE "\\s*[ↆ↓]$" "" (replaceRE "^[^a-zA-Z0-9]+" "" $prev.title) }}
@@ -33,7 +33,7 @@
   {{ if lt $index (sub (len $pages) 1) }}
     {{ $next := index $pages (add $index 1) }}
     <a class="toc-card next" href="{{ $next.url }}" rel="next">
-      <div class="toc-label">Next</div>
+      <div class="toc-label">Next{{ template "pagination-section-context" (dict "current" .CurrentSection "target" $next) }}</div>
       <div class="toc-title">
         {{ replaceRE "\\s*[ↆ↓]$" "" (replaceRE "^[^a-zA-Z0-9]+" "" $next.title) }}
         <span class="arrow" aria-hidden="true"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></span>
@@ -45,6 +45,14 @@
 
 {{ end }}
 
+{{- define "pagination-section-context" -}}
+  {{- if ne .current .target.section -}}
+    {{- " section" -}}
+    {{- /* The card title already names the section when linking to its landing page. */ -}}
+    {{- if ne .target.url .target.section.RelPermalink }} · {{ .target.section.LinkTitle }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+
 {{- define "pagination-sidebar-pages" -}}
   {{- $node := .node -}}
   {{- $scratch := .scratch -}}
@@ -55,7 +63,7 @@
 
   {{- range $pages_tmp -}}
     {{- if ne .Params.hide_summary true -}}
-      {{- $scratch.Add "pages" (slice (dict "title" (or .LinkTitle .Title) "url" .RelPermalink)) -}}
+      {{- $scratch.Add "pages" (slice (dict "title" (or .LinkTitle .Title) "url" .RelPermalink "section" .CurrentSection)) -}}
     {{- end -}}
     {{- if .IsSection -}}
       {{- template "pagination-sidebar-pages" (dict "node" . "scratch" $scratch) -}}
