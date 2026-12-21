@@ -189,6 +189,26 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
     return GraphQLSchema(scalars, enums, objects, inputs, queries, mutations)
 
 
+def _split_top_sections(doc_text: str) -> dict[str, str]:
+    sections: dict[str, str] = {}
+    matches = list(re.finditer(r"^##\s+(.+)$", doc_text, re.M))
+    for i, m in enumerate(matches):
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(doc_text)
+        sections[m.group(1).strip()] = doc_text[start:end]
+    return sections
+
+
+def _split_h3_sections(section_text: str) -> dict[str, str]:
+    subs: dict[str, str] = {}
+    matches = list(re.finditer(r"^###\s+`([^`]+)`\s*$", section_text, re.M))
+    for i, m in enumerate(matches):
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(section_text)
+        subs[m.group(1).strip()] = section_text[start:end]
+    return subs
+
+
 _CODE_OR_COMMENT = re.compile(
     r"""
     # A quoted fence also ends when its enclosing blockquote ends.
@@ -227,26 +247,6 @@ _CODE_OR_COMMENT = re.compile(
 def _strip_html_comments(text: str) -> str:
     """Keep literal comment markers inside Markdown code examples."""
     return _CODE_OR_COMMENT.sub(lambda m: "" if m["comment"] else m[0], text)
-
-
-def _split_top_sections(doc_text: str) -> dict[str, str]:
-    sections: dict[str, str] = {}
-    matches = list(re.finditer(r"^##\s+(.+)$", doc_text, re.M))
-    for i, m in enumerate(matches):
-        start = m.end()
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(doc_text)
-        sections[m.group(1).strip()] = doc_text[start:end]
-    return sections
-
-
-def _split_h3_sections(section_text: str) -> dict[str, str]:
-    subs: dict[str, str] = {}
-    matches = list(re.finditer(r"^###\s+`([^`]+)`\s*$", section_text, re.M))
-    for i, m in enumerate(matches):
-        start = m.end()
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(section_text)
-        subs[m.group(1).strip()] = section_text[start:end]
-    return subs
 
 
 def _parse_table_rows(
@@ -297,8 +297,9 @@ def _compare_field_table(
 
 
 def check_sync(schema_text: str, doc_text: str) -> list[str]:
+    doc_text = _strip_html_comments(doc_text)
     schema = parse_schema(schema_text)
-    sections = _split_top_sections(_strip_html_comments(doc_text))
+    sections = _split_top_sections(doc_text)
     errors: list[str] = []
 
     # 1. Queries
