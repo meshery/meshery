@@ -2,13 +2,18 @@ package filter
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/eiannone/keyboard"
+	"github.com/jarcoal/httpmock"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
@@ -62,7 +67,7 @@ func TestListCmd(t *testing.T) {
 			Args:             []string{"list", "--page", "1", "--pagesize", "10"},
 			ExpectedResponse: "list.filter.output.golden",
 			Fixture:          "list.filter.api.response.golden",
-			URL:              "/api/filter?pagesize=10&page=0",
+			URL:              "/api/filter?page=0&pagesize=10",
 			ExpectError:      false,
 			HttpMethod:       "GET",
 			HttpStatusCode:   200,
@@ -155,15 +160,172 @@ func TestListCmdCount(t *testing.T) {
 	utils.InvokeMesheryctlTestListCommand(t, update, FilterCmd, tests, currDir, "filter")
 }
 
+func TestListPagination(t *testing.T) {
+	mesheryctlflags.InitValidators(FilterCmd)
+	fixtures := filepath.Join(utils.CallerDir(t), "fixtures")
+	firstPage := utils.NewGoldenFile(t, "filter.list.api.response.golden", fixtures).Load()
+	emptyPage := utils.NewGoldenFile(t, "filter.list.empty.api.response.golden", fixtures).Load()
+	pages := map[string]string{
+		"0": firstPage,
+		"1": `{"totalCount":5,"filters":[{"name":"Third"},{"name":"Fourth"}]}`,
+		"2": `{"totalCount":5,"filters":[{"name":"Fifth"}]}`,
+	}
+
+	tests := []struct {
+		name        string
+		args        []string
+		keys        []keyboard.Key
+		noTerminal  bool
+		search      string
+		empty       bool
+		serverError bool
+		wantPages   []string
+		wantRows    []string
+	}{
+		{
+			name:      "Enter through all pages",
+			keys:      []keyboard.Key{keyboard.KeyEnter, keyboard.KeyEnter},
+			wantPages: []string{"0", "1", "2"},
+			wantRows:  []string{"Kuma-Test", "RolloutAndIstio", "Third", "Fourth", "Fifth"},
+		},
+		{
+			name:      "Escape after first page",
+			keys:      []keyboard.Key{keyboard.KeyEsc},
+			wantPages: []string{"0"},
+			wantRows:  []string{"Kuma-Test", "RolloutAndIstio"},
+		},
+		{
+			name:       "no terminal",
+			noTerminal: true,
+			wantPages:  []string{"0"},
+			wantRows:   []string{"Kuma-Test", "RolloutAndIstio"},
+		},
+		{
+			name:      "explicit second page",
+			args:      []string{"--page", "2"},
+			wantPages: []string{"1"},
+			wantRows:  []string{"Third", "Fourth"},
+		},
+		{
+			name:      "Down and Space keep search on every page",
+			args:      []string{"Test Filter"},
+			search:    "Test%20Filter",
+			keys:      []keyboard.Key{keyboard.KeyArrowDown, keyboard.KeySpace},
+			wantPages: []string{"0", "1", "2"},
+			wantRows:  []string{"Kuma-Test", "RolloutAndIstio", "Third", "Fourth", "Fifth"},
+		},
+		{
+			name:      "empty search result",
+			args:      []string{"missing"},
+			search:    "missing",
+			empty:     true,
+			wantPages: []string{"0"},
+		},
+		{
+			name:        "server error on second page",
+			keys:        []keyboard.Key{keyboard.KeyEnter},
+			serverError: true,
+			wantPages:   []string{"0", "1"},
+			wantRows:    []string{"Kuma-Test", "RolloutAndIstio"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			defer utils.ResetCommandFlags(FilterCmd, t)
+			utils.TokenFlag = utils.GetToken(t)
+			logs := utils.SetupMeshkitLoggerTesting(t, false)
+
+			interactive, readKey := utils.IsInteractiveTerminal, display.ReadNavigationKey
+			t.Cleanup(func() {
+				utils.IsInteractiveTerminal, display.ReadNavigationKey = interactive, readKey
+			})
+			utils.IsInteractiveTerminal = func() bool { return !tt.noTerminal }
+			reads := 0
+			display.ReadNavigationKey = func() (keyboard.Key, error) {
+				if reads >= len(tt.keys) {
+					t.Fatal("unexpected key read")
+				}
+				reads++
+				return tt.keys[reads-1], nil
+			}
+
+			var requested []string
+			httpmock.RegisterResponder(http.MethodGet, ctx.BaseURL+"/api/filter", func(req *http.Request) (*http.Response, error) {
+				query := req.URL.Query()
+				page := query.Get("page")
+				requested = append(requested, page)
+				if query.Get("pagesize") != "2" {
+					t.Errorf("unexpected query %q", req.URL.RawQuery)
+				}
+				if tt.search != "" && (query.Get("search") != tt.args[0] || !strings.Contains(req.URL.RawQuery, "search="+tt.search)) {
+					t.Errorf("incorrect search encoding in %q", req.URL.RawQuery)
+				}
+				if tt.serverError && page == "1" {
+					return httpmock.NewStringResponse(http.StatusInternalServerError, "page failed"), nil
+				}
+				if tt.empty {
+					return httpmock.NewStringResponse(http.StatusOK, emptyPage), nil
+				}
+				return httpmock.NewStringResponse(http.StatusOK, pages[page]), nil
+			})
+
+			out, err := os.CreateTemp(t.TempDir(), "stdout")
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout := os.Stdout
+			defer func() {
+				os.Stdout = stdout
+				_ = out.Close()
+			}()
+			os.Stdout = out
+			FilterCmd.SetArgs(append([]string{"list", "--pagesize", "2"}, tt.args...))
+			FilterCmd.SetOut(logs)
+			FilterCmd.SetErr(logs)
+			defer FilterCmd.SetOut(nil)
+			defer FilterCmd.SetErr(nil)
+			err = FilterCmd.Execute()
+			if tt.serverError {
+				if err == nil || meshkiterrors.GetCode(err) != ErrFetchFilterCode {
+					t.Fatalf("expected filter fetch error, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			utils.Equals(t, tt.wantPages, requested)
+			utils.Equals(t, len(tt.keys), reads)
+			if tt.empty && (!strings.Contains(logs.String(), "No WASM Filter to display with name :") || !strings.Contains(logs.String(), "missing")) {
+				t.Errorf("missing empty search message in %q", logs.String())
+			}
+			output, err := os.ReadFile(out.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := string(output)
+			for _, row := range tt.wantRows {
+				if strings.Count(got, row) != 1 {
+					t.Errorf("expected %q once in %s", row, got)
+				}
+			}
+			pageCount := (len(tt.wantRows) + 1) / 2
+			utils.Equals(t, pageCount, strings.Count(got, "Page: "))
+			utils.Equals(t, pageCount, strings.Count(got, "Total number of filters: 5"))
+		})
+	}
+}
+
 func TestProcessFilterData(t *testing.T) {
 	ts := time.Date(2025, time.January, 2, 3, 4, 5, 0, time.UTC)
 	filterID := core.Uuid{0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef}
 	longOwner := "user1234-5678-90ab-cdef-1234567890ab"
 	shortOwner := "usr"
 
-	header, data, footer := processFilterData(nil, false, true)
-	if header != nil || data != nil || footer != nil {
-		t.Fatalf("processFilterData(nil) = (%v, %v, %v), want (nil, nil, nil)", header, data, footer)
+	data, total := processFilterData(nil, false, true)
+	if data != nil || total != 0 {
+		t.Fatalf("processFilterData(nil) = (%v, %d), want (nil, 0)", data, total)
 	}
 
 	tests := []struct {
@@ -173,7 +335,6 @@ func TestProcessFilterData(t *testing.T) {
 		filter     models.MesheryFilter
 		wantHeader []string
 		wantRow    []string
-		wantFooter []string
 	}{
 		{
 			name:       "local non-verbose handles nil id and timestamps",
@@ -182,7 +343,6 @@ func TestProcessFilterData(t *testing.T) {
 			filter:     models.MesheryFilter{Name: "my-filter.wasm"},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
 			wantRow:    []string{"N/A", "my-filter", "N/A", "N/A"},
-			wantFooter: []string{"Total", "1", "", ""},
 		},
 		{
 			name:       "local verbose handles nil id and timestamps",
@@ -191,7 +351,6 @@ func TestProcessFilterData(t *testing.T) {
 			filter:     models.MesheryFilter{Name: "my-filter.wasm"},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
 			wantRow:    []string{"N/A", "my-filter", "N/A", "N/A"},
-			wantFooter: []string{"Total", "1", "", ""},
 		},
 		{
 			name:       "remote non-verbose handles nil id, owner, and timestamps",
@@ -200,7 +359,6 @@ func TestProcessFilterData(t *testing.T) {
 			filter:     models.MesheryFilter{Name: "remote-filter.wasm"},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
 			wantRow:    []string{"N/A", "null", "remote-filter", "N/A", "N/A"},
-			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
 			name:       "remote non-verbose handles short owner without slice panic",
@@ -209,7 +367,6 @@ func TestProcessFilterData(t *testing.T) {
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &shortOwner, Name: "short-owner.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
 			wantRow:    []string{"12345678", "usr", "short-owner", "1-2-2025", "1-2-2025"},
-			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
 			name:       "remote non-verbose truncates id, owner, and timestamp",
@@ -218,7 +375,6 @@ func TestProcessFilterData(t *testing.T) {
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "short-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
 			wantRow:    []string{"12345678", "user1234", "short-filter", "1-2-2025", "1-2-2025"},
-			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
 			name:       "remote verbose formats full owner and timestamp",
@@ -227,7 +383,6 @@ func TestProcessFilterData(t *testing.T) {
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "full-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
 			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", longOwner, "full-filter", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
-			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
 			name:       "local verbose keeps full id and timestamp",
@@ -236,15 +391,15 @@ func TestProcessFilterData(t *testing.T) {
 			filter:     models.MesheryFilter{ID: &filterID, Name: "full-local.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
 			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "full-local", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
-			wantFooter: []string{"Total", "1", "", ""},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotHeader, gotData, gotFooter := processFilterData(&models.FiltersAPIResponse{
+			gotHeader := filterHeader(tt.isLocal)
+			gotData, gotTotal := processFilterData(&models.FiltersAPIResponse{
 				Filters:    []models.MesheryFilter{tt.filter},
-				TotalCount: 1,
+				TotalCount: 5,
 			}, tt.isVerbose, tt.isLocal)
 			if !reflect.DeepEqual(gotHeader, tt.wantHeader) {
 				t.Errorf("gotHeader = %#v, want %#v", gotHeader, tt.wantHeader)
@@ -252,8 +407,8 @@ func TestProcessFilterData(t *testing.T) {
 			if !reflect.DeepEqual(gotData, [][]string{tt.wantRow}) {
 				t.Errorf("gotData = %#v, want %#v", gotData, [][]string{tt.wantRow})
 			}
-			if !reflect.DeepEqual(gotFooter, tt.wantFooter) {
-				t.Errorf("gotFooter = %#v, want %#v", gotFooter, tt.wantFooter)
+			if gotTotal != 5 {
+				t.Errorf("gotTotal = %d, want 5", gotTotal)
 			}
 		})
 	}
