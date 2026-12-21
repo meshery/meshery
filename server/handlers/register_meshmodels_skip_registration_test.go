@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/models/registration"
+	"github.com/meshery/schemas/models/v1alpha3/relationship"
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 )
@@ -151,17 +153,131 @@ func TestRegisterMeshmodels_SkipRegistration_RetainsComponentOnlyUpload(t *testi
 		t.Errorf("expected the response to report the retained definitions, got: %s", body)
 	}
 
-	compPath := filepath.Join(home, utils.RegistryLocation, "standalone-model", "unknown", "0.1.0", "components", "component-0.json")
-	data, err := os.ReadFile(compPath)
+	compDir := filepath.Join(home, utils.RegistryLocation, "standalone-model", "unknown", "0.1.0", "components")
+	retained := retainedComponents(t, compDir)
+	if len(retained) != 1 {
+		t.Fatalf("retained %d components, want 1", len(retained))
+	}
+	if retained[0].Component.Kind != "StandaloneComponent" {
+		t.Errorf("retained component kind = %q, want %q", retained[0].Component.Kind, "StandaloneComponent")
+	}
+}
+
+// retainedComponents reads every component definition retained in compDir.
+func retainedComponents(t *testing.T, compDir string) []component.ComponentDefinition {
+	t.Helper()
+
+	entries, err := os.ReadDir(compDir)
 	if err != nil {
-		t.Fatalf("expected the generated component at %s, got: %v", compPath, err)
+		t.Fatalf("read components dir: %v", err)
 	}
-	var retained component.ComponentDefinition
-	if err := json.Unmarshal(data, &retained); err != nil {
-		t.Fatalf("unmarshal retained component: %v", err)
+	components := make([]component.ComponentDefinition, 0, len(entries))
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(compDir, entry.Name()))
+		if err != nil {
+			t.Fatalf("read %s: %v", entry.Name(), err)
+		}
+		var retained component.ComponentDefinition
+		if err := json.Unmarshal(data, &retained); err != nil {
+			t.Fatalf("unmarshal %s: %v", entry.Name(), err)
+		}
+		components = append(components, retained)
 	}
-	if retained.Component.Kind != "StandaloneComponent" {
-		t.Errorf("retained component kind = %q, want %q", retained.Component.Kind, "StandaloneComponent")
+	return components
+}
+
+// Two standalone components can share a model and version while remaining
+// distinct definitions. Retention used to name files by their index within a
+// single request, so a second generation request overwrote the first one's
+// components/component-0.json even when the kinds differed.
+func TestRegisterMeshmodels_SkipRegistration_KeepsDistinctStandaloneComponents(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	h, provider := newDeleteConnectionFixture(t)
+
+	upload := func(displayName, kind string) {
+		t.Helper()
+		definition := []byte(fmt.Sprintf(`{
+  "schemaVersion": "components.meshery.io/v1beta1",
+  "version": "0.1.0",
+  "displayName": %q,
+  "format": "JSON",
+  "model": {"name": "shared-model", "version": "0.1.0", "displayName": "Shared Model"},
+  "component": {"version": "v1", "kind": %q, "schema": "{}"},
+  "capabilities": []
+}`, displayName, kind))
+		rec := registerMeshmodelsUpload(t, h, provider, "component.json", definition, false)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("upload %s: status = %d, want %d; body: %s", kind, rec.Code, http.StatusOK, rec.Body.String())
+		}
+	}
+
+	upload("First Component", "FirstKind")
+	upload("Second Component", "SecondKind")
+
+	compDir := filepath.Join(home, utils.RegistryLocation, "shared-model", "unknown", "0.1.0", "components")
+	retainedKinds := map[string]bool{}
+	for _, definition := range retainedComponents(t, compDir) {
+		retainedKinds[definition.Component.Kind] = true
+	}
+	for _, want := range []string{"FirstKind", "SecondKind"} {
+		if !retainedKinds[want] {
+			t.Errorf("component kind %q did not survive a later generation request; retained: %v", want, retainedKinds)
+		}
+	}
+}
+
+// Standalone relationships share the same retention directory as components.
+// Two relationships of one kind and version that differ in type must both
+// survive a later generation request.
+func TestRetainGeneratedModel_KeepsRelationshipsAcrossGenerationRequests(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	retain := func(relationshipType string) string {
+		t.Helper()
+		pkg := registration.PackagingUnit{
+			Relationships: []relationship.RelationshipDefinition{{
+				Kind:             "edge",
+				Version:          "0.1.0",
+				RelationshipType: relationshipType,
+				Model:            modelv1beta1.ModelReference{Name: "shared-rel-model", Version: "0.1.0"},
+			}},
+		}
+		_, modelPath, err := retainGeneratedModel(&pkg)
+		if err != nil {
+			t.Fatalf("retain relationship %s: %v", relationshipType, err)
+		}
+		return modelPath
+	}
+
+	modelPath := retain("network")
+	if other := retain("mount"); other != modelPath {
+		t.Fatalf("both packages should share the model directory: %s != %s", modelPath, other)
+	}
+
+	relDir := filepath.Join(modelPath, "relationships")
+	entries, err := os.ReadDir(relDir)
+	if err != nil {
+		t.Fatalf("read relationships dir: %v", err)
+	}
+	retainedTypes := map[string]bool{}
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(relDir, entry.Name()))
+		if err != nil {
+			t.Fatalf("read %s: %v", entry.Name(), err)
+		}
+		var retained relationship.RelationshipDefinition
+		if err := json.Unmarshal(data, &retained); err != nil {
+			t.Fatalf("unmarshal %s: %v", entry.Name(), err)
+		}
+		retainedTypes[retained.RelationshipType] = true
+	}
+	for _, want := range []string{"network", "mount"} {
+		if !retainedTypes[want] {
+			t.Errorf("relationship type %q did not survive a later generation request; retained: %v", want, retainedTypes)
+		}
 	}
 }
 
@@ -276,25 +392,14 @@ func TestRetainGeneratedModel_KeepsComponentsWithSameKind(t *testing.T) {
 	}
 
 	compDir := filepath.Join(modelPath, "components")
-	entries, err := os.ReadDir(compDir)
-	if err != nil {
-		t.Fatalf("read components dir: %v", err)
-	}
-	if len(entries) != 2 {
-		t.Fatalf("retained %d components, want 2", len(entries))
+	retained := retainedComponents(t, compDir)
+	if len(retained) != 2 {
+		t.Fatalf("retained %d components, want 2", len(retained))
 	}
 
 	retainedVersions := map[string]bool{}
-	for _, entry := range entries {
-		data, err := os.ReadFile(filepath.Join(compDir, entry.Name()))
-		if err != nil {
-			t.Fatalf("read %s: %v", entry.Name(), err)
-		}
-		var retained component.ComponentDefinition
-		if err := json.Unmarshal(data, &retained); err != nil {
-			t.Fatalf("unmarshal %s: %v", entry.Name(), err)
-		}
-		retainedVersions[retained.Component.Version] = true
+	for _, definition := range retained {
+		retainedVersions[definition.Component.Version] = true
 	}
 	for _, want := range []string{"apps/v1", "extensions/v1beta1"} {
 		if !retainedVersions[want] {

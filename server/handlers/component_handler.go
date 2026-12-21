@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1529,16 +1531,14 @@ func retainGeneratedModel(pkg *registration.PackagingUnit) (string, string, erro
 			return "", "", err
 		}
 	}
-	for i, comp := range pkg.Components {
-		// Indexed filenames keep every component. WriteComponentDefinition
-		// names the file after the kind alone and returns without writing when
-		// that file already exists, so two Deployment components for different
-		// API versions would collapse into one.
+	for _, comp := range pkg.Components {
 		data, err := json.MarshalIndent(comp, "", "  ")
 		if err != nil {
 			return "", "", err
 		}
-		if err := os.WriteFile(filepath.Join(compDirPath, fmt.Sprintf("component-%d.json", i)), data, 0644); err != nil {
+		readable := strings.Join([]string{comp.Component.Kind, comp.Component.Version}, "-")
+		compPath := filepath.Join(compDirPath, retainedDefinitionFileName("component", readable, data))
+		if err := os.WriteFile(compPath, data, 0644); err != nil {
 			return "", "", err
 		}
 	}
@@ -1547,18 +1547,52 @@ func retainGeneratedModel(pkg *registration.PackagingUnit) (string, string, erro
 		if err := meshkitutils.CreateDirectory(relationshipDirPath); err != nil {
 			return "", "", err
 		}
-		for i, rel := range pkg.Relationships {
+		for _, rel := range pkg.Relationships {
 			data, err := json.MarshalIndent(rel, "", "  ")
 			if err != nil {
 				return "", "", err
 			}
-			relationshipPath := filepath.Join(relationshipDirPath, fmt.Sprintf("relationship-%d.json", i))
+			readable := strings.Join([]string{string(rel.Kind), rel.RelationshipType, rel.SubType}, "-")
+			relationshipPath := filepath.Join(relationshipDirPath, retainedDefinitionFileName("relationship", readable, data))
 			if err := os.WriteFile(relationshipPath, data, 0644); err != nil {
 				return "", "", err
 			}
 		}
 	}
 	return modelName, modelDirPath, nil
+}
+
+// retainedDefinitionFileName names a definition written by
+// retainGeneratedModel. Packages for the same model share one directory, so an
+// index-based name let a later generation request replace an earlier request's
+// file. The name is derived from the definition instead: a readable prefix and
+// a content hash keep definitions that share a kind (and differ only in
+// version or name) distinct, and regenerating the same definition replaces its
+// own file rather than adding a copy.
+func retainedDefinitionFileName(prefix, readable string, definition []byte) string {
+	sum := sha256.Sum256(definition)
+	return fmt.Sprintf("%s-%s-%s.json", prefix, sanitizeFileNamePart(readable), hex.EncodeToString(sum[:8]))
+}
+
+// sanitizeFileNamePart reduces s to a bounded, filesystem-safe token.
+func sanitizeFileNamePart(s string) string {
+	var token strings.Builder
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			token.WriteRune(r)
+		default:
+			token.WriteByte('-')
+		}
+	}
+	sanitized := strings.Trim(token.String(), "-.")
+	if len(sanitized) > 48 {
+		sanitized = strings.Trim(sanitized[:48], "-.")
+	}
+	if sanitized == "" {
+		return "definition"
+	}
+	return sanitized
 }
 
 var (
