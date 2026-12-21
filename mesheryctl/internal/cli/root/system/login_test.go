@@ -118,7 +118,7 @@ func TestLoginReportsMesheryEndpointWhenUnavailable(t *testing.T) {
 	var platformRequests atomic.Int32
 	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		platformRequests.Add(1)
-		http.Error(w, "test platform unavailable", http.StatusServiceUnavailable)
+		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(platform.Close)
 	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
