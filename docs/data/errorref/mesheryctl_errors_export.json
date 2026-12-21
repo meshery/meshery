@@ -2342,6 +2342,42 @@
         "short_description": "Invalid design selection",
         "probable_cause": "The selection prompt returned a design that was not offered",
         "suggested_remediation": "Please run the command again and select one of the listed designs"
+      },
+      "1283": {
+        "name": "ErrVerifyTokenFileACLCode",
+        "code": "1283",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to verify token file ACL restrictions",
+        "probable_cause": "The token file access control list may have been modified by another process\nThe token file may inherit insecure permissions from its parent directory",
+        "suggested_remediation": "Retry the operation\nEnsure the directory containing the token file is secure\nRun `mesheryctl system login` to re-authenticate"
+      },
+      "1284": {
+        "name": "ErrAmbiguousNameCode",
+        "code": "1284",
+        "severity": "Alert",
+        "long_description": "More than one item matches the provided name prefix",
+        "short_description": "Ambiguous name prefix",
+        "probable_cause": "The provided name prefix is shared by more than one item.",
+        "suggested_remediation": "Provide more characters of the name, or the full ID."
+      },
+      "1285": {
+        "name": "ErrDuplicateNameCode",
+        "code": "1285",
+        "severity": "Alert",
+        "long_description": "More than one item shares the provided name",
+        "short_description": "Duplicate name",
+        "probable_cause": "Several items share this name, so the name alone cannot identify one.",
+        "suggested_remediation": "Provide the full ID of the item to use, instead of its name."
+      },
+      "1286": {
+        "name": "ErrIDLookupUnstableCode",
+        "code": "1286",
+        "severity": "Alert",
+        "long_description": "The item list changed while mesheryctl was reading it",
+        "short_description": "Item list changed during lookup",
+        "probable_cause": "Another client modified the list between page requests.",
+        "suggested_remediation": "Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."
       }
     }
   }

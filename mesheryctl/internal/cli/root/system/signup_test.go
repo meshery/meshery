@@ -1804,6 +1804,10 @@ func executeSignupCmdIO(t *testing.T, stdin io.Reader, args ...string) (stdout, 
 	systemSignupVerifyFlags = cmdSystemSignupVerifyFlags{}
 	systemSignupResendFlags = cmdSystemSignupResendFlags{}
 	logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+	// Capture error logs too, so a test can tell an error that was logged
+	// from one that was only returned.
+	utils.Log.UpdateErrorLogOutput(logBuf)
+	t.Cleanup(func() { utils.Log.UpdateErrorLogOutput(os.Stderr) })
 	utils.IsInteractiveTerminal = func() bool { return false }
 	SystemCmd.SilenceUsage = true
 	SystemCmd.SilenceErrors = true
@@ -1830,6 +1834,30 @@ func executeSignupCmd(t *testing.T, args ...string) error {
 	t.Helper()
 	_, _, _, err := executeSignupCmdIO(t, nil, args...)
 	return err
+}
+
+// A failing sign-up returns its error for the root command to print once,
+// and does not log it as well.
+func TestSignupErrorsAreNotLogged(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		code string
+	}{
+		{name: "no terminal", code: ErrSignupTerminalRequiredCode},
+		{name: "two password sources", args: []string{"start", "-p", "Meshery", "--email", "jane@example.com", "--first-name", "Jane", "--last-name", "Doe", "--password-file", "pw.txt", "--password-stdin"}, code: ErrSignupInvalidInputCode},
+		{name: "malformed verification code", args: []string{"verify", "--signup-id", "6f1c2b7e-0000-4000-8000-000000000001", "--code", "abc"}, code: ErrSignupInvalidInputCode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, logs, err := executeSignupCmdIO(t, nil, tc.args...)
+			if meshkitErrors.GetCode(err) != tc.code {
+				t.Fatalf("err = %v, want code %s", err, tc.code)
+			}
+			if short := meshkitErrors.GetSDescription(err); strings.Contains(logs, short) {
+				t.Errorf("the error was logged before being returned:\n%s", logs)
+			}
+		})
+	}
 }
 
 func TestSignupCmdRejectsInvalidEmailFlag(t *testing.T) {
@@ -2722,12 +2750,15 @@ func TestSignupStartPostCreateStateSaveFailureReportsOrphan(t *testing.T) {
 			if !strings.Contains(err.Error(), "code was sent") || !strings.Contains(err.Error(), "verification email") || !strings.Contains(err.Error(), "system login") {
 				t.Fatalf("unexpected error text: %v", err)
 			}
+			if n := strings.Count(err.Error(), "system login"); n != 1 {
+				t.Errorf("returned error has system login guidance %d times, want once: %v", n, err)
+			}
 			if tc.jsonOut {
 				if strings.TrimSpace(stdout) != "" {
 					t.Errorf("json failure mode printed non-empty stdout: %q", stdout)
 				}
-			} else if !strings.Contains(stdout, "system login") {
-				t.Errorf("text failure mode stdout missing email/login guidance: %q", stdout)
+			} else if strings.Contains(stdout, "system login") {
+				t.Errorf("text failure mode printed the guidance that the returned error already carries: %q", stdout)
 			}
 			assertNoSecretLeak(t, "post-create state save failure", stdout+stderr+logs+err.Error(), pw)
 		})
@@ -2767,15 +2798,17 @@ func TestSignupVerifyRemovesPendingStateOnTokenWriteFailure(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected error when writing auth.json fails")
 			}
-			if !strings.Contains(meshkitErrors.GetLDescription(err), "system login") && !strings.Contains(meshkitErrors.GetRemedy(err), "system login") {
-				t.Errorf("returned error missing system login guidance: err=%v desc=%q rem=%q", err, meshkitErrors.GetLDescription(err), meshkitErrors.GetRemedy(err))
+			for _, guidance := range []string{"system login", "could not be saved"} {
+				if n := strings.Count(err.Error(), guidance); n != 1 {
+					t.Errorf("returned error has %q %d times, want once: %v", guidance, n, err)
+				}
 			}
 			if tc.jsonOut {
 				if strings.TrimSpace(stdout) != "" {
 					t.Errorf("json failure mode printed non-empty stdout: %q", stdout)
 				}
-			} else if !strings.Contains(stdout, "system login") {
-				t.Errorf("stdout missing system login guidance: %q", stdout)
+			} else if strings.Contains(stdout, "system login") {
+				t.Errorf("text failure mode printed the guidance that the returned error already carries: %q", stdout)
 			}
 			if _, statErr := os.Stat(statePath); !os.IsNotExist(statErr) {
 				t.Fatalf("stale pending state %s still exists after verified token-write failure (stat err=%v)", statePath, statErr)

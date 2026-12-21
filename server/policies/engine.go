@@ -59,11 +59,14 @@ func (e *GoEngine) EvaluateDesign(
 ) (pattern.EvaluationResponse, error) {
 	var resp pattern.EvaluationResponse
 
-	// Ensure ModelReference.Name is populated for all components.
-	// Some designs from cloud only have Model.Name set, not ModelReference.Name.
+	// Ensure ModelReference fields are populated for all components.
+	// Some designs from cloud only have Model set, not ModelReference.
 	for _, comp := range design.Components {
 		if comp.ModelReference.Name == "" && comp.Model != nil {
 			comp.ModelReference.Name = comp.Model.Name
+		}
+		if comp.ModelReference.Registrant.Kind == "" && comp.Model != nil {
+			comp.ModelReference.Registrant.Kind = comp.Model.Registrant.Kind
 		}
 	}
 

@@ -190,6 +190,11 @@ func TestRunRelationshipEvaluation_PassesThroughEvalError(t *testing.T) {
 // that ComponentFilter.Get finds it and returns the canonical registry type.
 func seedTestComponent(t *testing.T, rm *registry.RegistryManager) {
 	t.Helper()
+	seedTestComponentOfKind(t, rm, "Job", "batch/v1")
+}
+
+func seedTestComponentOfKind(t *testing.T, rm *registry.RegistryManager, kind, apiVersion string) {
+	t.Helper()
 	conn := connection.Connection{
 		Name:    "test-registrant",
 		Kind:    "kubernetes",
@@ -201,12 +206,13 @@ func seedTestComponent(t *testing.T, rm *registry.RegistryManager) {
 	bgColor := "#123456"
 	shape := core.Shape("round-rectangle")
 	comp := v1beta3comp.ComponentDefinition{
-		DisplayName:   "Job",
+		DisplayName:   kind,
+		Metadata:      v1beta3comp.ComponentDefinition_Metadata{IsNamespaced: true},
 		SchemaVersion: "core.meshery.io/v1beta1",
 		Status:        &enabled,
 		Component: v1beta3comp.Component{
-			Kind:    "Job",
-			Version: "batch/v1",
+			Kind:    kind,
+			Version: apiVersion,
 			Schema:  `{"properties":{}}`, // non-empty required by Create
 		},
 		Model: &modelv1beta2.ModelDefinition{
@@ -228,7 +234,7 @@ func seedTestComponent(t *testing.T, rm *registry.RegistryManager) {
 	require.NoError(t, err)
 	comp.ID = id
 	_, _, err = rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), &comp)
-	require.NoError(t, err, "seedTestComponent: RegisterEntity failed")
+	require.NoError(t, err, "seedTestComponentOfKind: RegisterEntity failed")
 }
 
 // Regression test for #18915: nil pointer dereference in processEvaluationResponse.
@@ -270,7 +276,7 @@ func TestProcessEvaluationResponse_NilPointerGuard(t *testing.T) {
 		rm, _ := newTestRegistryManager(t)
 		var got []*component.ComponentDefinition
 		require.NotPanics(t, func() {
-			got = processEvaluationResponse(rm, pattern.EvaluationRequest{}, makeResp("test-job"))
+			got = processEvaluationResponse(rm, makeResp("test-job"))
 		}, "must not panic when registry returns no entities")
 		require.Len(t, got, 1)
 		assert.Equal(t, "Job", got[0].Component.Kind)
@@ -314,7 +320,7 @@ func TestProcessEvaluationResponse_NilPointerGuard(t *testing.T) {
 		}
 		var got []*component.ComponentDefinition
 		require.NotPanics(t, func() {
-			got = processEvaluationResponse(rm, pattern.EvaluationRequest{}, resp)
+			got = processEvaluationResponse(rm, resp)
 		}, "must not panic when registry returns canonical v1beta3 components")
 		require.Empty(t, got)
 		require.Len(t, resp.Design.Components, 1)
@@ -340,39 +346,11 @@ func TestProcessEvaluationResponse_NilPointerGuard(t *testing.T) {
 		rm, _ := newTestRegistryManager(t)
 		var got []*component.ComponentDefinition
 		require.NotPanics(t, func() {
-			got = processEvaluationResponse(rm, pattern.EvaluationRequest{}, makeResp("my-custom-job"))
+			got = processEvaluationResponse(rm, makeResp("my-custom-job"))
 		})
 		require.Len(t, got, 1)
 		assert.Equal(t, "my-custom-job", got[0].DisplayName)
 		assert.Equal(t, "Job", got[0].Component.Kind)
-	})
-
-	t.Run("ReturnDiffOnly option populates Design from Trace", func(t *testing.T) {
-		t.Parallel()
-		// When ReturnDiffOnly is true, the function replaces Design.Components and
-		// Design.Relationships from the Trace instead of the existing design state.
-		rm, _ := newTestRegistryManager(t)
-		returnDiff := true
-		req := pattern.EvaluationRequest{
-			Options: &pattern.Options{ReturnDiffOnly: &returnDiff},
-		}
-		resp := &pattern.EvaluationResponse{
-			Design: pattern.PatternFile{Version: "0.0.1"},
-			Trace: pattern.Trace{
-				ComponentsAdded: []component.ComponentDefinition{
-					{Component: component.Component{Kind: "Job", Version: "batch/v1"}, DisplayName: "diff-job"},
-				},
-				RelationshipsAdded: []relationship.RelationshipDefinition{
-					{SubType: "binding"},
-				},
-			},
-		}
-		require.NotPanics(t, func() {
-			processEvaluationResponse(rm, req, resp)
-		}, "must not panic with ReturnDiffOnly=true")
-		// Design.Relationships should be populated from Trace.RelationshipsAdded.
-		require.Len(t, resp.Design.Relationships, 1)
-		assert.Equal(t, "binding", resp.Design.Relationships[0].SubType)
 	})
 
 	t.Run("IsAnnotation metadata is copied to hydrated component", func(t *testing.T) {
@@ -396,7 +374,7 @@ func TestProcessEvaluationResponse_NilPointerGuard(t *testing.T) {
 		}
 		var got []*component.ComponentDefinition
 		require.NotPanics(t, func() {
-			got = processEvaluationResponse(rm, pattern.EvaluationRequest{}, resp)
+			got = processEvaluationResponse(rm, resp)
 		})
 		require.Len(t, got, 1)
 		assert.True(t, got[0].Metadata.IsAnnotation)
@@ -517,7 +495,7 @@ func TestProcessEvaluationResponse_PreservesUserCustomizationsOnExistingComponen
 		},
 	}
 
-	got := processEvaluationResponse(rm, pattern.EvaluationRequest{}, resp)
+	got := processEvaluationResponse(rm, resp)
 	require.Empty(t, got, "Namespace must hydrate from registry, not strand into unknownComponents")
 
 	require.Len(t, resp.Design.Components, 2)
@@ -592,7 +570,7 @@ func TestProcessEvaluationResponse_HydratesMultipleAddedComponents(t *testing.T)
 		},
 	}
 
-	got := processEvaluationResponse(rm, pattern.EvaluationRequest{}, resp)
+	got := processEvaluationResponse(rm, resp)
 	require.Empty(t, got, "all known kinds must hydrate; nothing should fall to unknownComponents")
 	require.Len(t, resp.Design.Components, 2)
 
@@ -1010,7 +988,7 @@ func TestProcessEvaluationResponse_PreservesRegistryAnnotationClassification(t *
 		},
 	}
 
-	got := processEvaluationResponse(rm, pattern.EvaluationRequest{}, resp)
+	got := processEvaluationResponse(rm, resp)
 	require.Empty(t, got)
 	require.Len(t, resp.Design.Components, 2)
 

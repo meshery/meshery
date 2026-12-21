@@ -20,7 +20,10 @@ find, and a row without an end-to-end test is a setting nobody can trust.
 ## The three layers
 
 Configuration resolves through a fixed precedence chain. Every field is
-independently layered - leaving a field unset at one layer defers to the next.
+independently layered - leaving a field unset at one layer defers to the next
+(except `LoadBalancer`-only broker service fields when overriding
+`broker.service.type` away from `LoadBalancer`; see
+[Meshery Broker](#meshery-broker)).
 
 | Precedence | Layer | Stored in | Set from |
 | --- | --- | --- | --- |
@@ -291,14 +294,26 @@ removing the operator from underneath every other connection to that cluster,
 and two connections connecting together raced into `helm install` for the same
 release. The cluster-scoped rules live in `server/models/operator_cluster_lifecycle.go`:
 
-- **Implicit transitions never uninstall.** Disconnect, delete, and
-  deployment-mode reconciliation (`reconcileMeshsyncDeploymentMode`, shared by
-  `setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
-  `reconcileInheritedDeploymentMode`) run `DetachFromCluster`, which calls
+- **Implicit transitions never uninstall.** Disconnect and delete run
+  `DetachFromCluster`, and deployment-mode reconciliation
+  (`reconcileMeshsyncDeploymentMode`, shared by `setMeshsyncDeploymentModeAction`,
+  `UpdateConnectionControllersConfig`, and `reconcileInheritedDeploymentMode`)
+  runs `ReconcileDeploymentMode`, which executes the same teardown before
+  re-attaching under `lifecycleMu`: it calls
   `ReleaseOperator` - it drops the connection's claim and touches nothing in the
   cluster - then removes the controller and MeshSync data handlers.
   `UndeployDeployedOperators` no longer exists; do not reintroduce an implicit
   `Undeploy`.
+- **Context refresh releases claims on prior clusters.** When
+  `RefreshK8sContext` or `DiscoverAction.Execute` updates a connection's
+  context, `ReleaseOperatorClaimOnRefresh` drops the connection's claim on
+  cluster keys the refreshed context no longer reaches (retaining a
+  `kubernetes-server-id:` claim across a same-URL refresh without an ID until a
+  URL/ID change, explicit uninstall via `releaseOperatorClaim`, or detach) and
+  records those departed keys in `OperatorTracker.departed` so a `claimOperator`
+  call from an older pre-refresh snapshot cannot re-add them until a refresh
+  reaches those keys again or `ReleaseOperator` clears the record via
+  `forgetDeparted` on detach.
 - **The only uninstall is `SetOperatorDeployment(ot, k8sctx, false)`**, reached
   from the GraphQL `changeOperatorStatus` mutation. It reports its blast radius:
   when other connections on this server hold a claim on the cluster, it emits a
@@ -311,7 +326,9 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   repeating it. Only a re-read showing the operator present (`Deployed` or
   `Deploying`) skips the install; an unreadable status (`Unknown`, as a
   transient API error yields) still attempts it. The lock is per cluster, never global, and is always the
-  innermost lock taken (the FSM holds `setupLock` around the connect chain):
+  innermost lock taken (the FSM holds `controllerLock` around connect/detach and
+  `MesheryControllersHelper` holds `lifecycleMu` around lifecycle transitions,
+  while `setupLock` is released before controller or cluster I/O):
   `withOperatorClusterLock` wraps only the Helm calls and releases the lock even
   if one panics, and consumer lookups, logging and event emission happen before
   or after it, never under it.
@@ -392,9 +409,14 @@ MeshSync custom resource, which embedded-mode clusters never install.
 | External endpoint override | `broker.service.externalEndpointOverride` | Broker CR `spec.service.externalEndpointOverride` | The advertised broker endpoint (connection diagnostics) |
 
 `loadBalancerClass` and `loadBalancerSourceRanges` are valid only when
-`service.type` is `LoadBalancer`; the server rejects them otherwise, and the
-form clears them when the effective type changes away from `LoadBalancer`.
-Service changes reconcile in place and must not restart broker pods.
+`service.type` is `LoadBalancer` (an empty `loadBalancerSourceRanges` slice is
+treated as unset): the server rejects them otherwise, the form clears them
+when the effective type changes away from `LoadBalancer`,
+`mergeBrokerServiceConfig` drops inherited values (and clears an empty
+`loadBalancerSourceRanges`) when an override sets a non-`LoadBalancer`
+`service.type` without setting them itself, and `applyBrokerCR` omits an empty
+`loadBalancerSourceRanges` slice from the Broker CR. Service changes reconcile
+in place and must not restart broker pods.
 
 #### How Meshery Server reaches the Broker
 
@@ -575,12 +597,16 @@ events).
 
 Live application and deployment-mode reconciliation
 (`applyControllersConfigToConnection` and `reconcileMeshsyncDeploymentMode`)
-use `MachineCtx.WithConnectedK8sContext` for lifecycle-sensitive handler
-attachment, embedded MeshSync restart, and mode reconciliation. When a
-connection is disconnected or disconnecting, `reconcileMeshsyncDeploymentMode`
-reports the reconciliation as skipped (`reconciled = false`, `err = nil`) rather
-than successful, and `applyControllersConfigToConnection` returns early without
-emitting an apply-completed event; `reconcileMeshsyncDeploymentMode` callers
+use `MachineCtx.WithConnectedK8sContext` and attach `MachineCtx.LifecycleContext()`
+via `models.WithLifecycleContext` for lifecycle-sensitive handler attachment,
+embedded MeshSync restart, and mode reconciliation. When a connection is
+disconnected or disconnecting, `reconcileMeshsyncDeploymentMode` reports the
+reconciliation as skipped (`reconciled = false`, `err = nil`) rather than
+successful, and `applyControllersConfigToConnection` returns early without
+emitting an apply-completed event; in embedded mode, it also suppresses the
+apply-completed event when `RestartMeshSyncDataHandlers` returns `false`
+(cancelled lifecycle, restart deferred behind a slow-exiting prior run, or
+failed attachment). `reconcileMeshsyncDeploymentMode` callers
 (`setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
 `reconcileInheritedDeploymentMode`) suppress their mode-changed event when
 reconciliation is skipped (or fails) and defer reconciliation to the next
@@ -619,6 +645,11 @@ Unit coverage that exists today:
 - `server/models/connections/controllers_config_test.go` - precedence, atomic
   collection merge, metadata round-trip, validation, and the single reader of
   `operator.version`.
+- `server/models/connections/controllers_config_lb_inherit_test.go` - an
+  override changing `broker.service.type` away from `LoadBalancer` drops
+  inherited `loadBalancerClass` and `loadBalancerSourceRanges` (including
+  clearing an empty `loadBalancerSourceRanges` slice to `nil`) so both merged
+  and effective documents pass `ValidateControllersConfig`.
 - `server/models/connections/deployment_mode_resolution_test.go` - deployment
   mode precedence (a server-wide default reaching an inheriting connection),
   the wizard/editor convergence on one store, and the effective document
@@ -658,9 +689,17 @@ Unit coverage that exists today:
   lock is per cluster rather than global, a connection that switches to
   embedded mode, disconnects or is deleted leaves a shared operator installed,
   the last consumer leaving leaves it installed too, an explicit removal names
-  the other connections it affected (and stays quiet when there are none), and
+  the other connections it affected (and stays quiet when there are none),
   cluster keys unify one cluster reached through different API server
-  addresses.
+  addresses, and `ReleaseOperatorClaimOnRefresh` / `forgetDeparted` release and
+  guard stale cluster claims across refreshes while retaining
+  same-URL-without-ID claims until a URL/ID change, explicit uninstall
+  (keeping the departed guard intact), or detach.
+- `server/machines/kubernetes/refresh_claim_test.go` - `RefreshK8sContext`
+  releasing prior cluster claims across refreshes, `DiscoverAction.Execute`
+  verifying that a returning server ID can be claimed after discovery completes,
+  keeping claims and departed guards intact when a refresh fails, and
+  re-enabling claims when server IDs are synced or discovered.
 
   These are unit tests and none of them may reach a meshkit `Deploy` or
   `Undeploy`. `reachableK8sContext` yields real meshkit handlers, and meshkit
@@ -701,8 +740,9 @@ Unit coverage that exists today:
   annotated-but-live on the server-wide defaults).
 - `server/models/controllers_config_apply_test.go` - cluster propagation with
   fake clients: per-setting custom-resource and Deployment patch contents,
-  withdrawal when a field is cleared at every layer,
-  restart-only-on-watch-list-change, and the `Skipped[]` reporting.
+  omitting empty `loadBalancerSourceRanges`, withdrawal when a field is cleared
+  at every layer, restart-only-on-watch-list-change, and the `Skipped[]`
+  reporting.
 - `server/handlers/controllers_config_handlers_test.go` - the four endpoints:
   validation rejection, the layered response shape, clearing an override, and
   that an unreadable override is skipped rather than reconciled; plus tracked

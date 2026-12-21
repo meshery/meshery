@@ -129,11 +129,23 @@ const MultiSelectWrapper = (props) => {
     );
   };
 
-  const CustomInput = (props) => (
-    <components.Input autoFocus={props.selectProps.menuIsOpen} {...props}>
-      {props.children}
-    </components.Input>
-  );
+  const CustomInput = (props) => {
+    const describedByIds = [props['aria-describedby'], props.selectProps?.['aria-describedby']]
+      .flatMap((value) => (typeof value === 'string' ? value.trim().split(/\s+/) : []))
+      .filter(Boolean);
+    const ariaDescribedBy =
+      describedByIds.length > 0 ? Array.from(new Set(describedByIds)).join(' ') : undefined;
+
+    return (
+      <components.Input
+        autoFocus={props.selectProps?.menuIsOpen}
+        {...props}
+        aria-describedby={ariaDescribedBy}
+      >
+        {props.children}
+      </components.Input>
+    );
+  };
 
   const Menu = (props) => {
     // Custom Menu must re-apply getStyles or customStyles.menu never paints.
