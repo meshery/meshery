@@ -209,3 +209,27 @@ func TestExportModelDeprecatedPageFlag(t *testing.T) {
 	assert.Equal(t, exportedContent, got)
 	assert.Contains(t, buf.String(), "Flag --page has been deprecated")
 }
+
+func TestWriteExportAtomicallyReplacesDestination(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "model.tar")
+	require.NoError(t, os.WriteFile(path, []byte("original archive"), 0o644))
+
+	require.NoError(t, writeExportAtomically(path, []byte("replacement archive")))
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "replacement archive", string(got))
+}
+
+func TestWriteExportAtomicallyLeavesDestinationOnPreparationFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "model.tar")
+	require.NoError(t, os.WriteFile(path, []byte("original archive"), 0o644))
+
+	// A directory cannot be opened as a temporary output file. The existing
+	// destination must remain untouched when preparation fails.
+	err := writeExportAtomically(filepath.Join(dir, "missing", "model.tar"), []byte("replacement"))
+	require.Error(t, err)
+	got, readErr := os.ReadFile(path)
+	require.NoError(t, readErr)
+	assert.Equal(t, "original archive", string(got))
+}
