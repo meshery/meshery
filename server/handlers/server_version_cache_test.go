@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -16,6 +17,9 @@ import (
 	"github.com/spf13/viper"
 )
 
+// These tests swap the package-level serverLatestRelease and the viper BUILD
+// value, so they must not run in parallel with each other or with other tests
+// that call ServerVersionHandler.
 func useLatestReleaseLookup(t *testing.T, lookup func(org, repo string) ([]string, error)) *latestReleaseCache {
 	t.Helper()
 	prev := serverLatestRelease
@@ -24,24 +28,21 @@ func useLatestReleaseLookup(t *testing.T, lookup func(org, repo string) ([]strin
 	return serverLatestRelease
 }
 
-func getServerVersion(t *testing.T, ctx context.Context) system.SystemVersion {
-	t.Helper()
+func getServerVersion(ctx context.Context) (system.SystemVersion, error) {
+	var v system.SystemVersion
 	log, err := logger.New("server-version-test", logger.Options{})
 	if err != nil {
-		t.Fatal(err)
+		return v, err
 	}
 	h := &Handler{log: log}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/system/version", nil).WithContext(ctx)
 	h.ServerVersionHandler(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
+		return v, fmt.Errorf("status = %d, want 200", rec.Code)
 	}
-	var v system.SystemVersion
-	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
-		t.Fatal(err)
-	}
-	return v
+	err = json.Unmarshal(rec.Body.Bytes(), &v)
+	return v, err
 }
 
 func TestServerVersionDoesNotWaitOnBlockedLookup(t *testing.T) {
@@ -57,7 +58,10 @@ func TestServerVersionDoesNotWaitOnBlockedLookup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	v := getServerVersion(t, ctx)
+	v, err := getServerVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("version request took %s while the release lookup was blocked", elapsed)
 	}
@@ -80,18 +84,27 @@ func TestServerVersionCoalescesAndCachesLookup(t *testing.T) {
 	})
 
 	var wg sync.WaitGroup
-	for i := 0; i < 5; i++ {
+	results := make([]system.SystemVersion, 5)
+	errs := make([]error, 5)
+	for i := range results {
 		wg.Add(1)
-		go func() {
+		go func(i int) {
 			defer wg.Done()
-			v := getServerVersion(t, context.Background())
-			if v.Latest == nil || *v.Latest != "v1.0.88" || v.Outdated == nil || !*v.Outdated {
-				t.Errorf("latest/outdated = %v/%v, want v1.0.88/true", v.Latest, v.Outdated)
-			}
-		}()
+			results[i], errs[i] = getServerVersion(context.Background())
+		}(i)
 	}
 	wg.Wait()
-	getServerVersion(t, context.Background())
+	for i, v := range results {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		if v.Latest == nil || *v.Latest != "v1.0.88" || v.Outdated == nil || !*v.Outdated {
+			t.Fatalf("latest/outdated = %v/%v, want v1.0.88/true", v.Latest, v.Outdated)
+		}
+	}
+	if _, err := getServerVersion(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
 	if got := atomic.LoadInt32(&calls); got != 1 {
 		t.Fatalf("release lookups = %d, want 1", got)
@@ -135,5 +148,22 @@ func TestLatestReleaseCacheRecoversLookupPanic(t *testing.T) {
 	}}
 	if latest, err := c.get(context.Background()); err == nil || latest != "" {
 		t.Fatalf("get = %q, %v; want empty and an error", latest, err)
+	}
+}
+
+func TestLatestReleaseCacheDoesNotReturnStaleErrorWhileLookupRuns(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	c := &latestReleaseCache{lookup: func(_, _ string) ([]string, error) {
+		<-release
+		return []string{"v1.0.88"}, nil
+	}}
+	// an earlier failed lookup whose retry time has passed
+	c.err = errors.New("earlier failure")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if latest, err := c.get(ctx); err != nil || latest != "" {
+		t.Fatalf("get = %q, %v; want empty and no error while the lookup runs", latest, err)
 	}
 }

@@ -72,6 +72,7 @@ var serverLatestRelease = &latestReleaseCache{lookup: utils.GetLatestReleaseTags
 // wait for it for at most latestReleaseWait and otherwise get the last known
 // value, which is empty until a lookup has succeeded.
 type latestReleaseCache struct {
+	// lookup returns release tags sorted ascending; the last one is the latest.
 	lookup func(org, repo string) ([]string, error)
 
 	mu        sync.Mutex
@@ -97,14 +98,20 @@ func (c *latestReleaseCache) get(ctx context.Context) (string, error) {
 
 	timer := time.NewTimer(latestReleaseWait)
 	defer timer.Stop()
+	finished := false
 	select {
 	case <-done:
+		finished = true
 	case <-timer.C:
 	case <-ctx.Done():
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !finished {
+		// the lookup is still running, so an earlier error would be stale
+		return c.latest, nil
+	}
 	return c.latest, c.err
 }
 
