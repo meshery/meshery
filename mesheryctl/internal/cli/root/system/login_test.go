@@ -16,6 +16,7 @@ package system
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -234,8 +235,9 @@ func TestLoginKeepsErrorsThatAreNotConnectionFailures(t *testing.T) {
 		viper.Set("contexts.local.endpoint", srv.URL)
 
 		err := runLogin(t)
-		if err == nil {
-			t.Fatal("expected login to fail, got nil")
+		var syntaxErr *json.SyntaxError
+		if !errors.As(err, &syntaxErr) {
+			t.Fatalf("error = %v (%T), want the JSON decoding error", err, err)
 		}
 		if got := meshkiterrors.GetCode(err); got == ErrLoginEndpointCode {
 			t.Errorf("a malformed provider list was reported as an unreachable endpoint: %v", err)
