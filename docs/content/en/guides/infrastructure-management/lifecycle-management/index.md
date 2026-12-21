@@ -193,7 +193,7 @@ Use the **Environments** column to assign a Connection to one or more [Environme
 
 {{< tabpane text=true >}}
 {{% tab header="Meshery UI" %}}
-Open the Connection's **Status** menu, choose **Delete**, and review the details before confirming. For Kubernetes, check the [available actions](#change-a-connections-state) if **Delete** is missing.
+Open the Connection's **Status** menu, choose **Delete**, and review the details before confirming. For a Kubernetes Connection in **Registered**, **Delete** is not offered: choose **Ignore** first, then open the menu again and choose **Delete**. For other states, check the [available actions](#change-a-connections-state) if **Delete** is missing.
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
 ```bash
