@@ -699,6 +699,80 @@ func TestWorkspacePersisterGetUnassignedExcludesSoftDeletedMappings(t *testing.T
 	}
 }
 
+func TestWorkspacePersisterGetWorkspaceDesigns_OrderByVisibility(t *testing.T) {
+	db := newWorkspaceSubresourceTestDB(t)
+	wp := &WorkspacePersister{DB: db}
+
+	ws := &workspace.Workspace{
+		ID:             mustUUID(t),
+		Name:           "visibility-sort-ws",
+		Metadata:       core.Map{},
+		OrganizationID: mustUUID(t),
+	}
+	if _, err := wp.SaveWorkspace(ws); err != nil {
+		t.Fatalf("save workspace: %v", err)
+	}
+
+	seeds := []struct {
+		name       string
+		visibility string
+		updatedAt  time.Time
+	}{
+		{name: "vis-public", visibility: Public, updatedAt: persisterTestCreatedAt.Add(2 * time.Hour)},
+		{name: "vis-published", visibility: Published, updatedAt: persisterTestCreatedAt.Add(time.Hour)},
+		{name: "vis-private", visibility: Private, updatedAt: persisterTestCreatedAt},
+	}
+	for _, seed := range seeds {
+		id := uuid.Must(uuid.NewV4())
+		stamp := seed.updatedAt
+		record := MesheryPattern{
+			ID:          &id,
+			Name:        seed.name,
+			PatternFile: "{}",
+			Visibility:  seed.visibility,
+			CreatedAt:   &stamp,
+			UpdatedAt:   &stamp,
+		}
+		if err := db.Create(&record).Error; err != nil {
+			t.Fatalf("seed pattern %s: %v", seed.name, err)
+		}
+		if _, err := wp.AddDesignToWorkspace(ws.ID, id); err != nil {
+			t.Fatalf("assign pattern %s: %v", seed.name, err)
+		}
+	}
+
+	tests := []struct {
+		order string
+		want  []string
+	}{
+		{order: "visibility asc", want: []string{Private, Public, Published}},
+		{order: "visibility desc", want: []string{Published, Public, Private}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.order, func(t *testing.T) {
+			body, err := wp.GetWorkspaceDesigns(ws.ID, "", tc.order, "0", "10", `{"assigned":true}`, nil)
+			if err != nil {
+				t.Fatalf("GetWorkspaceDesigns: %v", err)
+			}
+			var page struct {
+				Designs []struct {
+					Visibility string `json:"visibility"`
+				} `json:"designs"`
+			}
+			if err := json.Unmarshal(body, &page); err != nil {
+				t.Fatalf("unmarshal page: %v", err)
+			}
+			got := make([]string, 0, len(page.Designs))
+			for _, design := range page.Designs {
+				got = append(got, design.Visibility)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("visibilities = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestWorkspacePersisterGetWorkspaceDesigns_PreservesResolvedAliasesAndComponents(t *testing.T) {
 	db := newWorkspaceSubresourceTestDB(t)
 	wp := &WorkspacePersister{DB: db}

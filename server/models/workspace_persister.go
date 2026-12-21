@@ -554,7 +554,7 @@ func (wp *WorkspacePersister) GetWorkspaceDesigns(workspaceID core.Uuid, search,
 		return nil, ErrDBConnection
 	}
 	// Sanitize the order input
-	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name", "visibility"})
 	if order == "" {
 		order = defaultOrderUpdatedAtDesc
 	}
