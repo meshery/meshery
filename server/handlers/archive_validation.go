@@ -89,7 +89,7 @@ func validateZipEntries(path string) error {
 
 	for _, entry := range reader.File {
 		if err := validateArchiveEntryPath(entry.Name); err != nil {
-			if !(entry.FileInfo().IsDir() && isArchiveRootPath(entry.Name, err)) {
+			if !entry.FileInfo().IsDir() || !isArchiveRootPath(entry.Name, err) {
 				return err
 			}
 		}
@@ -111,7 +111,7 @@ func validateTarEntries(r io.Reader) error {
 			return fmt.Errorf("read tar archive: %w", err)
 		}
 		if err := validateArchiveEntryPath(header.Name); err != nil {
-			if !(header.Typeflag == tar.TypeDir && isArchiveRootPath(header.Name, err)) {
+			if header.Typeflag != tar.TypeDir || !isArchiveRootPath(header.Name, err) {
 				return err
 			}
 		}
