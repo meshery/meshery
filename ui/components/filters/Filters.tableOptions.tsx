@@ -51,8 +51,8 @@ export function buildFiltersTableOptions({
     print: false,
     download: false,
     sortOrder: {
-      name: 'updated_at',
-      direction: 'desc',
+      name: sortOrder.split(' ')[0],
+      direction: sortOrder.split(' ')[1],
     },
     textLabels: {
       selectedRows: {

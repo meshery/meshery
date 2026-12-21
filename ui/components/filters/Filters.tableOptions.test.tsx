@@ -67,6 +67,14 @@ describe('buildFiltersTableOptions', () => {
     expect(options.rowsPerPage).toBe(50);
   });
 
+  it.each([
+    ['visibility asc', 'visibility', 'asc'],
+    ['visibility desc', 'visibility', 'desc'],
+  ])('initializes table sortOrder from %s', (sortOrder, name, direction) => {
+    const options = build({ sortOrder });
+    expect(options.sortOrder).toEqual({ name, direction });
+  });
+
   it('selects row data when cell click is NOT on visibility / actions columns', () => {
     const options = build();
     options.onCellClick(null, { colIndex: 0, rowIndex: 1 });
