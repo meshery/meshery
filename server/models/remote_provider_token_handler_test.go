@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	meshkitErrors "github.com/meshery/meshkit/errors"
 )
 
 // Fake remote provider: /introspect answers introspectStatus, capabilities 200.
@@ -307,8 +308,15 @@ func TestVerifyToken_RejectsInvalidBase64URLClaims(t *testing.T) {
 	provider := newTestRemoteProvider(t, "http://localhost:9876")
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"test-key","typ":"JWT"}`))
 	invalidToken := header + ".not+valid+base64url.sig"
-	if _, err := provider.VerifyToken(invalidToken); err == nil {
-		t.Error("VerifyToken accepted a token with invalid base64url claims")
+	_, err := provider.VerifyToken(invalidToken)
+	if err == nil {
+		t.Fatal("VerifyToken accepted a token with invalid base64url claims")
+	}
+	if got := meshkitErrors.GetCode(err); got != ErrPraseUnverifiedCode {
+		t.Fatalf("error code = %q, want %q (err: %v)", got, ErrPraseUnverifiedCode, err)
+	}
+	if !strings.Contains(err.Error(), "illegal base64 data") {
+		t.Fatalf("error = %q, want cause containing %q", err.Error(), "illegal base64 data")
 	}
 }
 
