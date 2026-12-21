@@ -1,0 +1,59 @@
+// Run after building docs with Hugo. Requires Chrome and the docs dev dependencies.
+const assert = require('node:assert/strict');
+const { join } = require('node:path');
+const test = require('node:test');
+const { chromium } = require('playwright-core');
+
+test('docs search announces the displayed results without moving focus', async t => {
+    const browser = await chromium.launch({ channel: 'chrome' });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const docs = join(__dirname, '..');
+    const index = [
+        { ref: '/guide/', title: 'Meshery guide' },
+        { ref: '/install/', title: 'Meshery installation' },
+        { ref: '/project/releases/1/', title: 'Meshery release' },
+    ];
+
+    // Use the built search markup with local scripts and a deterministic index.
+    await page.route('**/*', route => {
+        const request = route.request();
+        if (request.isNavigationRequest()) {
+            return route.fulfill({ path: join(docs, 'public/search/index.html') });
+        }
+        if (request.resourceType() === 'xhr' && request.url().endsWith('.json')) {
+            return new URL(page.url()).searchParams.get('q') === 'failure'
+                ? route.fulfill({ status: 503 })
+                : route.fulfill({ json: index });
+        }
+        return route.abort();
+    });
+
+    for (const [query, expected, links] of [
+        ['meshery', '2 results found.', 2],
+        ['guide', '1 result found.', 1],
+        ['release', 'No results found.', 0],
+        ['missing', 'No results found.', 0],
+        ['  ', 'Please enter a search term.', 0],
+        ['failure', 'Error loading search index. Please check the console.', 0],
+    ]) {
+        await t.test(query.trim() || 'empty query', async () => {
+            await page.goto('https://docs.test/search/?q=' + encodeURIComponent(query));
+            await page.addScriptTag({ path: require.resolve('jquery') });
+            await page.addScriptTag({ path: require.resolve('lunr') });
+            const status = page.getByRole('status');
+            assert.equal(await status.count(), 1);
+            const initialStatus = await status.elementHandle();
+            await page.locator('#search-title').evaluate(el => {
+                el.tabIndex = -1;
+                el.focus();
+            });
+            await page.addScriptTag({ path: join(docs, 'public/js/search-page.js') });
+            await status.filter({ hasText: expected }).waitFor({ timeout: 5000 });
+            // Live updates must reach the existing region, not a replacement.
+            assert.equal(await initialStatus.textContent(), expected);
+            assert.equal(await page.locator('#search-results a').count(), links);
+            assert.equal(await page.evaluate(() => document.activeElement.id), 'search-title');
+        });
+    }
+});
