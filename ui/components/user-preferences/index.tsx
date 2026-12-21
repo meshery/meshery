@@ -466,6 +466,9 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                               placement="top"
                             >
                               <IconButton
+                                aria-label={
+                                  copied === providerName ? 'Copied!' : `Copy ${providerName}`
+                                }
                                 onClick={() => copyToClipboard(provider, providerName)}
                                 style={{ padding: '0.25rem', float: 'right' }}
                               >

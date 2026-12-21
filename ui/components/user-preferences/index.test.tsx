@@ -30,13 +30,21 @@ let capabilitiesReturn: any = {
 };
 
 let catalogMutationReturn: any = {};
-
 vi.mock('@sistent/sistent', () => ({
   // Default to granted so existing toggle specs aren't masked; deny specs override mockUseHasPermission.
   useHasPermission: (permissionKey: any) => mockUseHasPermission(permissionKey),
   Tab: ({ label, ...rest }: any) => <button {...rest}>{label}</button>,
   Tabs: ({ children, value, onChange }: any) => (
-    <div data-testid="tabs" data-value={value} onClick={(e) => onChange?.(e, 0)}>
+    <div
+      data-testid="tabs"
+      data-value={value}
+      onClick={(e) => {
+        const buttons = Array.from(e.currentTarget.querySelectorAll('button'));
+        const clickedBtn = (e.target as HTMLElement).closest('button');
+        const idx = clickedBtn ? buttons.indexOf(clickedBtn) : 0;
+        onChange?.(e, idx >= 0 ? idx : 0);
+      }}
+    >
       {children}
     </div>
   ),
@@ -58,7 +66,11 @@ vi.mock('@sistent/sistent', () => ({
       data-testid={rest['data-cy'] || 'switch'}
     />
   ),
-  IconButton: ({ children, onClick }: any) => <button onClick={onClick}>{children}</button>,
+  IconButton: ({ children, onClick, ...rest }: any) => (
+    <button onClick={onClick} {...rest}>
+      {children}
+    </button>
+  ),
   Select: ({ children, ...rest }: any) => <select {...rest}>{children}</select>,
   Box: ({ children, ...rest }: any) => <div {...rest}>{children}</div>,
   TextField: (props: any) => <input {...props} />,
@@ -135,7 +147,7 @@ vi.mock('../general/RemoteComponent', () => ({
 }));
 
 vi.mock('../../utils/ExtensionPointSchemaValidator', () => ({
-  default: () => () => null,
+  default: () => () => ({}),
 }));
 
 vi.mock('../settings/MesherySettingsPerformanceComponent', () => ({
@@ -543,5 +555,36 @@ describe('UserPreference', () => {
       JSON.stringify(Keys.ExtensibilityViewMesheryUserPreferences),
     );
     expect(screen.queryByTestId('CatalogContentPreference')).not.toBeInTheDocument();
+  });
+  it('exposes an accessible name on the Copy IconButton and updates it to "Copied!" on click', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    capabilitiesReturn = {
+      data: {
+        providerName: 'Meshery',
+        providerType: 'remote',
+        providerUrl: 'https://meshery.io',
+        capabilities: [],
+        extensions: {},
+      },
+      isSuccess: true,
+    };
+
+    render(<UserPreference />);
+
+    fireEvent.click(screen.getByText('Remote Provider'));
+
+    const copyButton = await screen.findByRole('button', { name: 'Copy providerUrl' });
+    expect(copyButton).toBeInTheDocument();
+
+    fireEvent.click(copyButton);
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith('https://meshery.io');
+    expect(await screen.findByRole('button', { name: 'Copied!' })).toBeInTheDocument();
   });
 });
