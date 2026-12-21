@@ -1014,7 +1014,7 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 	}
 }
 
-func TestGetBoardStatReduceOptions(t *testing.T) {
+func TestGetBoardStatCalculation(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"dashboard":{"panels":[
 			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"values":false,"limit":10},"colorMode":"value"}},
@@ -1026,7 +1026,12 @@ func TestGetBoardStatReduceOptions(t *testing.T) {
 			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"fields":"/filtered/"}}},
 			{"type":"stat","options":{"reduceOptions":{"calcs":["min"],"values":true}}},
 			{"type":"stat","options":{"reduceOptions":{"calcs":"min"}}},
-			{"type":"stat","options":{"reduceOptions":{"calcs":[],"limit":10}}}
+			{"type":"stat","options":{"reduceOptions":{"calcs":[],"limit":10}}},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["min"]}},"targets":[{"expr":"up","instant":true}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["max"]}},"targets":[{"expr":"up","range":true},{"expr":"up","range":true,"instant":true}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["last"]}},"transformations":[{"id":"reduce","disabled":true},{"id":"reduce"}]},
+			{"type":"stat","options":{"reduceOptions":{"calcs":["lastNotNull"]}},"transformations":[{"id":"reduce","disabled":true}],"targets":[{"expr":"up","instant":true,"hide":true},{"expr":" ","instant":true},{"expr":"up","range":true,"instant":false}]},
+			{"type":"stat","targets":[{"expr":"up","instant":true}],"transformations":[{"id":"reduce"}]}
 		]}}`))
 	}))
 	defer srv.Close()
@@ -1044,18 +1049,21 @@ func TestGetBoardStatReduceOptions(t *testing.T) {
 	if err := json.Unmarshal(wire, &response); err != nil {
 		t.Fatal(err)
 	}
-	unsupported := map[string]any{"unsupported": true}
-	want := []map[string]any{
-		{"calcs": []any{"min"}}, nil, nil, nil, {"calcs": []any{"median"}},
-		unsupported, unsupported, unsupported, unsupported, nil,
+	want := []string{
+		"min", "", "", "", "unsupported",
+		"unsupported", "unsupported", "unsupported", "unsupported", "",
+		"unsupported", "unsupported", "unsupported", "lastNotNull", "",
 	}
 	if len(response.Panels) != len(want) {
 		t.Fatalf("got %d panels, want %d", len(response.Panels), len(want))
 	}
-	for i, options := range want {
-		got, present := response.Panels[i]["reduceOptions"]
-		if present != (options != nil) || (present && !reflect.DeepEqual(got, options)) {
-			t.Errorf("panel %d reduceOptions = %v (present: %t), want %v", i, got, present, options)
+	for i, calc := range want {
+		got, present := response.Panels[i]["statCalculation"]
+		if present != (calc != "") || (present && got != calc) {
+			t.Errorf("panel %d statCalculation = %v (present: %t), want %q", i, got, present, calc)
+		}
+		if _, present := response.Panels[i]["reduceOptions"]; present {
+			t.Errorf("panel %d exposes reduceOptions", i)
 		}
 	}
 }

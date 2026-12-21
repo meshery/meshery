@@ -12,7 +12,7 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import TimeSeriesChart from './TimeSeriesChart';
-import { getStatCalculation, reduceStat } from './stat';
+import { reduceStat } from './stat';
 import { formatValue } from './time';
 import type { ChartSeries, PanelMeta } from './types';
 
@@ -77,7 +77,7 @@ const Panel: React.FC<PanelProps> = ({ panel, series, loading, error, showDataOn
   const theme = useTheme();
 
   const isStat = STAT_TYPES.has(panel.type);
-  const calc = getStatCalculation(panel);
+  const calc = panel.statCalculation;
   const firstWithData = series.find((s) => s.points.length > 0);
   const partialFailure = error && showDataOnError && !!firstWithData;
 

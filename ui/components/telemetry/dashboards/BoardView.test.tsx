@@ -677,30 +677,30 @@ it('renders saved stat calculations per series and reports unsupported settings'
   const trailingNaN = matrix(['primary', ['3', '0', '3', 'NaN']]);
   const positiveInfinity = matrix(['primary', ['3', '+Inf']]);
   const cases = [
-    { options: { calcs: ['min'] }, data: replicas, expected: ['0.00', '4.00'] },
-    { options: { calcs: ['last'] }, data: replicas, expected: ['3.00', '5.00'] },
-    { options: { calcs: ['last'] }, data: trailingNaN, expected: ['—'] },
-    { options: { calcs: ['lastNotNull'] }, data: trailingNaN, expected: ['3.00'] },
-    { options: { calcs: ['max'] }, data: positiveInfinity, expected: ['+∞'] },
+    { calc: 'min', data: replicas, expected: ['0.00', '4.00'] },
+    { calc: 'last', data: replicas, expected: ['3.00', '5.00'] },
+    { calc: 'last', data: trailingNaN, expected: ['—'] },
+    { calc: 'lastNotNull', data: trailingNaN, expected: ['3.00'] },
+    { calc: 'max', data: matrix(['primary', ['3', '+Inf', '4']]), expected: ['+∞'] },
     {
-      options: { calcs: ['min'] },
+      calc: 'min',
       data: matrix(['primary', ['3', '-Inf']]),
       expected: ['−∞'],
     },
     {
-      options: { calcs: ['lastNotNull'] },
+      calc: 'lastNotNull',
       data: matrix(['primary', ['3', '+Inf', 'NaN']]),
       expected: ['+∞'],
     },
     {
-      options: { calcs: ['last'] },
+      calc: 'last',
       data: { resultType: 'vector', result: [{ metric: {}, value: [60, '-Inf'] }] },
       expected: ['−∞'],
     },
-    { options: undefined, data: positiveInfinity, expected: ['—'] },
-    { options: { calcs: ['min'] }, data: matrix(), expected: ['No data'] },
-    { options: { calcs: ['median'] }, data: matrix(), expected: [] },
-    { options: { unsupported: true }, data: matrix(), expected: [] },
+    { calc: undefined, data: positiveInfinity, expected: ['—'] },
+    { calc: 'min', data: matrix(), expected: ['No data'] },
+    { calc: 'unsupported', data: replicas, expected: [] },
+    { calc: 'unsupported', data: matrix(), expected: [] },
   ];
   renderBoardWith(async (request) => {
     const { pathname } = new URL(request.url);
@@ -710,10 +710,10 @@ it('renders saved stat calculations per series and reports unsupported settings'
     if (pathname.endsWith('/boards/demo')) {
       return Response.json({
         uid: 'demo',
-        panels: cases.map(({ options }, id) => ({
+        panels: cases.map(({ calc }, id) => ({
           id,
           type: 'stat',
-          reduceOptions: options,
+          statCalculation: calc,
           targets: [{ refId: 'A', expr: 'available_replicas', datasourceUid: 'metrics' }],
         })),
       });

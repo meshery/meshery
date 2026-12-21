@@ -21,7 +21,6 @@ import {
   useQueryGrafanaRangeBatchQuery,
 } from '@/rtk-query/telemetryGrafana';
 import Panel from '../common/Panel';
-import { getStatCalculation } from '../common/stat';
 import TelemetryError from '../common/TelemetryError';
 import { parsePromMatrix } from '../common/time';
 import { buildVarValues, resolveDatasource, resolveExpr } from './resolve';
@@ -196,7 +195,7 @@ const BoardView: React.FC<BoardViewProps> = ({ connectionID, board, timeWindow, 
         continue;
       }
       const series: ChartSeries[] = [];
-      const calc = getStatCalculation(panel);
+      const calc = panel.statCalculation;
       const preserveInfinity = calc !== undefined && calc !== 'unsupported';
       // Every target can carry a distinct resolver error; report all of them
       // (in target order, without duplicates) instead of only the first.
