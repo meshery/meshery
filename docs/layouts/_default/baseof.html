@@ -83,7 +83,7 @@
         </div>
       </div>
 
-      <main class="main-container{{ block "main_class" . }}{{ end }}" role="main">
+      <main id="docs-main" tabindex="-1" class="main-container{{ block "main_class" . }}{{ end }}" role="main">
         {{ if not .IsHome }}
         <nav aria-label="breadcrumb">
           <ol id="breadcrumbs" class="breadcrumb spb-1">
