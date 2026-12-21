@@ -14,7 +14,8 @@ class PaginationTest(unittest.TestCase):
             (root / "hugo.toml").write_text('baseURL = "https://example.org/"')
             layouts = root / "layouts"
             (layouts / "partials").mkdir(parents=True)
-            partial = Path(__file__).resolve().parents[1] / "layouts/partials/pagination.html"
+            docs = Path(__file__).resolve().parents[1]
+            partial = docs / "layouts/partials/pagination.html"
             shutil.copy(partial, layouts / "partials")
             for layout in ("single", "section"):
                 (layouts / f"{layout}.html").write_text('{{ partial "pagination.html" . }}')
@@ -26,7 +27,8 @@ class PaginationTest(unittest.TestCase):
                 page = root / "content" / f"{path}.md"
                 page.parent.mkdir(parents=True, exist_ok=True)
                 page.write_text(f'+++\ntitle = "{title}"\n+++\n')
-            subprocess.run(["hugo", "--quiet"], cwd=root, check=True)
+            hugo = shutil.which("hugo", path=str(docs / "node_modules/.bin")) or "hugo"
+            subprocess.run([hugo, "--quiet"], cwd=root, check=True)
             end = (root / "public/guide/b/index.html").read_text()
             self.assertIn('href="/reference/" rel="next"', end)
             self.assertIn('class="toc-label">Next section<', end)
