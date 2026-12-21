@@ -28,13 +28,18 @@ class PaginationTest(unittest.TestCase):
                 page = root / "content" / f"{path}.md"
                 page.parent.mkdir(parents=True, exist_ok=True)
                 page.write_text(f'+++\ntitle = "{title}"\n+++\n')
-            (root / "content/guide/z.md").write_text('+++\ntitle = "Zulu"\nweight = -1\n+++\n')
+            # Equal weight and title must retain Hugo's page order (newer first),
+            # even when the older entry is a subsection.
+            for path, date in [("z", "2024-02-01"), ("nested/_index", "2024-01-01")]:
+                page = root / "content/guide" / f"{path}.md"
+                page.parent.mkdir(exist_ok=True)
+                page.write_text(f'+++\ntitle = "Zulu"\nweight = -1\ndate = {date}\n+++\n')
             (root / "content/guide/c.md").write_text('+++\ntitle = "Charlie"\ntoc_hide = true\n+++\n')
             hugo = shutil.which("hugo", path=str(docs / "node_modules/.bin")) or "hugo"
             subprocess.run([hugo, "--quiet"], cwd=root, check=True)
             first = (root / "public/guide/z/index.html").read_text(encoding="utf-8")
             self.assertIn('href="/guide/" rel="prev"', first)
-            self.assertIn('href="/guide/a/" rel="next"', first)
+            self.assertIn('href="/guide/nested/" rel="next"', first)
             end = (root / "public/guide/b/index.html").read_text(encoding="utf-8")
             self.assertIn('href="/reference/" rel="next"', end)
             self.assertIn('class="toc-label">Next section<', end)

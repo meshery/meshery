@@ -1,7 +1,8 @@
 {{- /* Keep section indexes grouped by kind. The sidebar and pagination share
-       a separate view ordered by weight, then title, without hidden entries. */ -}}
+       a separate view ordered by weight, then title. Start from .Pages so ties
+       retain Hugo's original order across pages and subsections. */ -}}
 {{- $children := union .Sections .RegularPages -}}
-{{- $nav := where $children ".Params.toc_hide" "!=" true -}}
+{{- $nav := where (union .Pages .Sections) ".Params.toc_hide" "!=" true -}}
 {{- $nav = sort $nav "Title" "asc" -}}
 {{- $nav = sort $nav "Weight" "asc" -}}
 {{- return (dict "children" $children "navigation" $nav) -}}
