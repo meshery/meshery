@@ -150,8 +150,16 @@ export const buildServiceColumns = ({
                   </div>
                 ))}
                 {showViewAll && (
-                  <span
+                  // A native button keeps the action in the tab order and makes
+                  // Enter and Space activate it; the reset styles preserve the
+                  // previous link-like look.
+                  <button
+                    type="button"
                     style={{
+                      background: 'none',
+                      border: 0,
+                      padding: 0,
+                      font: 'inherit',
                       color: 'inherit',
                       textDecorationLine: 'underline',
                       cursor: 'pointer',
@@ -161,7 +169,7 @@ export const buildServiceColumns = ({
                     onClick={() => switchView(SINGLE_VIEW, meshSyncResources[tableMeta.rowIndex])}
                   >
                     View all
-                  </span>
+                  </button>
                 )}
               </div>
             </>

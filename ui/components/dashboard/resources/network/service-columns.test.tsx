@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import MUIDataTable from '@sistent/mui-datatables';
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 vi.mock('../../../../utils/k8s-utils', () => ({
   getStatus: (v: any) => `STATUS:${v}`,
@@ -255,6 +256,31 @@ describe('buildServiceColumns', () => {
     );
     expect(container.textContent).toBe('80/http:TCP (NodePort: 32080),View all');
     screen.getByText('View all').click();
+    expect(switchView).toHaveBeenCalledWith('single', resource);
+  });
+
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' '],
+  ])('opens the full view with the keyboard (%s) from the View all button', async (_name, key) => {
+    const user = userEvent.setup();
+    const resource = { metadata: { name: 'multi-port-svc' } };
+    const { switchView } = renderPorts(
+      {
+        type: 'NodePort',
+        ports: [
+          { port: 80, targetPort: 'http', protocol: 'TCP', nodePort: 32080 },
+          { port: 443, targetPort: 'https', protocol: 'TCP', nodePort: 32443 },
+        ],
+      },
+      vi.fn(),
+      [resource],
+    );
+
+    // Reachable by Tab as a real button, not only by mouse.
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'View all' })).toHaveFocus();
+    await user.keyboard(key);
     expect(switchView).toHaveBeenCalledWith('single', resource);
   });
 });
