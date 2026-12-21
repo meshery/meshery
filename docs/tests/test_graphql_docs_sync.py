@@ -180,6 +180,31 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         self.assertNotEqual(schema_with_directive, self.schema_text)
         self.assertEqual(check_sync(schema_with_directive, self.doc_text), [])
 
+    def test_ignores_delimiters_in_directive_strings(self) -> None:
+        for field, directive in (
+            (
+                "getPerfResult(id: ID!): MesheryResult",
+                '@deprecated(reason: "Use fetchResults() instead")',
+            ),
+            ("metadata: Map", r'@deprecated(reason: "See \"details\" #1 }")'),
+            ("scalar Time", '@specifiedBy(url: "https://example.org/Time(v2)")'),
+        ):
+            with self.subTest(field=field):
+                schema = self.schema_text.replace(field, f"{field} {directive}", 1)
+                self.assertNotEqual(schema, self.schema_text)
+                self.assertEqual(check_sync(schema, self.doc_text), [])
+
+    def test_directive_string_does_not_hide_type_drift(self) -> None:
+        schema = self.schema_text.replace(
+            "  metadata: Map\n",
+            '  metadata: Map! @deprecated(reason: "Use details()") # old API\n',
+            1,
+        )
+        errors = check_sync(schema, self.doc_text)
+        self.assertIn(
+            "PerfProfile.metadata: documented type `Map` != schema `Map!`", errors
+        )
+
     def test_rejects_argument_default(self) -> None:
         schema_with_default = self.schema_text.replace(
             "profileID: String!): PerfPageResult!",

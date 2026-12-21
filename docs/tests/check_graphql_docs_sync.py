@@ -125,9 +125,13 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
     queries: dict[str, tuple[str, dict[str, str]]] = {}
     mutations: dict[str, tuple[str, dict[str, str]]] = {}
 
-    # Strip comments before matching braces, preserving '#' in quoted directive arguments.
+    # Strip comments and mask quoted values before matching blocks and directives.
+    # A ')' or '}' in a reason is data. Keep the quotes so defaults and other
+    # unsupported syntax are still detected.
     uncommented = re.sub(
-        r'("(?:\\.|[^"\\\n])*")|#[^\n]*', r"\1", "\n".join(schema_text.splitlines())
+        r'("(?:\\.|[^"\\\n])*")|#[^\n]*',
+        lambda m: '""' if m.group(1) else "",
+        "\n".join(schema_text.splitlines()),
     )
     for line in uncommented.splitlines():
         if not _SCALAR_DECL_RE.match(line):
