@@ -301,6 +301,9 @@ func resetMeshconfigIfRequested() error {
 
 // invokeDeleteCRs is a wrapper of deleteCR to delete CR instances (brokers and meshsyncs)
 func invokeDeleteCRs(ctx context.Context, client *meshkitkube.Client) error {
+	if client == nil {
+		return errors.New("client is nil")
+	}
 	const (
 		brokerResourceName   = "brokers"
 		brokerInstanceName   = "meshery-broker"
@@ -331,6 +334,9 @@ func invokeDeleteCRs(ctx context.Context, client *meshkitkube.Client) error {
 
 // deleteCRs delete the specified CR instance in the clusters
 func deleteCR(ctx context.Context, resourceName, instanceName string, client *meshkitkube.Client) error {
+	if client == nil {
+		return errors.New("client is nil")
+	}
 	return client.DynamicKubeClient.Resource(schema.GroupVersionResource{
 		Group:    v1alpha1.GroupVersion.Group,
 		Version:  v1alpha1.GroupVersion.Version,
@@ -415,6 +421,9 @@ func deleteCRD(ctx context.Context, name string, client apiextension.Interface) 
 }
 
 func deleteNs(ctx context.Context, ns string, client *kubernetes.Clientset) error {
+	if client == nil {
+		return errors.New("client is nil")
+	}
 	return client.CoreV1().Namespaces().Delete(ctx, ns, metav1.DeleteOptions{})
 }
 
