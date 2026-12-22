@@ -23,8 +23,13 @@ setup() {
   export TESTDATA_DIR="$MESHERYCTL_DIR/tests/e2e/002-model/testdata/model-view"
 }
 
-@test "[cut=Model][tg=Model View] mesheryctl model view rejects a missing model argument" {
+@test "[cut=Model][tg=Model View] mesheryctl model view rejects missing or extra model arguments" {
   run "$MESHERYCTL_BIN" model view
+
+  assert_failure
+  assert_output --partial "only one argument must be provided"
+
+  run "$MESHERYCTL_BIN" model view first second
 
   assert_failure
   assert_output --partial "only one argument must be provided"
