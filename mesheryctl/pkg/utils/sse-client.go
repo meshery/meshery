@@ -82,15 +82,16 @@ func loop(reader *bufio.Reader, events chan Event) {
 			if hasPrefix(b, "{") {
 				var data EventData
 
-				err := json.Unmarshal(b, &data)
-
-				if err == nil {
+				if err := json.Unmarshal(b, &data); err == nil {
 					ev.Data = data
-					buf.Reset()
 					events <- ev
-					ev = Event{}
 				}
 			}
+
+			// Reset on every blank line, even for a malformed or empty event,
+			// so its data and name cannot leak into the next event.
+			buf.Reset()
+			ev = Event{}
 
 		default:
 			close(events)

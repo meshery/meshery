@@ -80,6 +80,15 @@ func TestConvertRespToSSE(t *testing.T) {
 				{ID: "2", Name: "second", Data: EventData{Summary: "two"}},
 			},
 		},
+		{
+			name: "malformed and empty events do not leak into the next event",
+			stream: "event: bad\ndata: not json\n\n" +
+				"id: 5\n\n" +
+				"data: {\"summary\":\"ok\"}\n\n",
+			expected: []Event{
+				{Data: EventData{Summary: "ok"}},
+			},
+		},
 	}
 
 	for _, tt := range tests {
