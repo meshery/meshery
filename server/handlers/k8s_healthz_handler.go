@@ -63,8 +63,11 @@ func (h *Handler) K8sHealthzHandler(w http.ResponseWriter, r *http.Request) {
 			}
 
 			packagePath := providerProps.Extensions.GraphQL[0].Path
+			if strings.TrimSpace(packagePath) == "" {
+				continue
+			}
 			fullPath := path.Join(packageLocation, packagePath)
-			if _, err := os.Stat(fullPath); err == nil {
+			if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {
 				extensionExists = true
 				break
 			}

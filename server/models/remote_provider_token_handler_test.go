@@ -16,7 +16,6 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	meshkitErrors "github.com/meshery/meshkit/errors"
-	"github.com/mitchellh/go-homedir"
 	"github.com/spf13/viper"
 )
 
@@ -161,8 +160,6 @@ func TestTokenHandler_AcceptsValidCallback(t *testing.T) {
 
 func TestTokenHandler_DownloadsPackageForGraphQLExtensionWithoutNavigator(t *testing.T) {
 	setTestHome(t, t.TempDir())
-	homedir.Reset()
-	t.Cleanup(homedir.Reset)
 
 	originalSkip := viper.Get(SKIP_DOWNLOAD_EXTENSIONS_ENV)
 	t.Cleanup(func() {
