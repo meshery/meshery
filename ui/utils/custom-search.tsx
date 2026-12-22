@@ -115,7 +115,9 @@ const SearchBar = ({
         placeholder={placeholder}
         disabled={!expanded}
         aria-hidden={!expanded}
-        inputProps={{ 'aria-label': placeholder || 'Search', tabIndex: expanded ? 0 : -1 }}
+        slotProps={{
+          htmlInput: { 'aria-label': placeholder || 'Search', tabIndex: expanded ? 0 : -1 },
+        }}
         style={{
           width: expanded ? searchWidth : '0',
           opacity: expanded ? 1 : 0,
