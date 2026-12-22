@@ -232,6 +232,20 @@ export const LinkFormatters = {
   },
 };
 
+// Splits sentence punctuation off the end of a matched URL, e.g. `https://host:6443,`.
+// A closing parenthesis stays in the URL when it closes one opened inside the URL.
+const splitTrailingPunctuation = (match: string): [string, string] => {
+  let url = match;
+
+  while (url) {
+    const hasUnmatchedParen = url.endsWith(')') && url.split(')').length > url.split('(').length;
+    if (!/[.,;:!?"']$/.test(url) && !hasUnmatchedParen) break;
+    url = url.slice(0, -1);
+  }
+
+  return [url, match.slice(url.length)];
+};
+
 export const TextWithLinks = ({ text, ...typographyProps }) => {
   // Regular expression to find HTTP links in the text
   const linkRegex = /(https?:\/\/[^\s]+)/g;
@@ -243,7 +257,13 @@ export const TextWithLinks = ({ text, ...typographyProps }) => {
   const elements = parts.map((part, idx) => {
     if (part.match(linkRegex)) {
       // If the part is a link, wrap it in a Link component
-      return <React.Fragment key={idx}>{getFormattedLink(part)}</React.Fragment>;
+      const [url, trailingText] = splitTrailingPunctuation(part);
+      return (
+        <React.Fragment key={idx}>
+          {getFormattedLink(url)}
+          {trailingText}
+        </React.Fragment>
+      );
     } else {
       return <span key={idx}>{part}</span>;
     }

@@ -275,6 +275,21 @@ describe('TextWithLinks', () => {
     expect(container.textContent).toContain('Doc');
   });
 
+  it.each([
+    ['context at https://10.0.0.5:6443, skipping', 'https://10.0.0.5:6443', ', skipping'],
+    ['Get "http://localhost:9090/api": refused', 'http://localhost:9090/api', '": refused'],
+    ['see https://example.com/install.', 'https://example.com/install', '.'],
+    ['docs (https://example.com/a), retry', 'https://example.com/a', '), retry'],
+    ['see https://example.com/a_(b) now', 'https://example.com/a_(b)', ' now'],
+    ['see (https://example.com/a_(b)).', 'https://example.com/a_(b)', ').'],
+    ['see https://example.com/?q=a.b,c now', 'https://example.com/?q=a.b,c', ' now'],
+  ])('keeps sentence punctuation out of the link in "%s"', (text, href, textAfterLink) => {
+    const { container } = render(<TextWithLinks text={text} />);
+
+    expect(screen.getByRole('link')).toHaveAttribute('href', href);
+    expect(container.textContent?.endsWith(textAfterLink)).toBe(true);
+  });
+
   it('handles undefined / non-string input without crashing', () => {
     const { container } = render(<TextWithLinks text={undefined as any} />);
     expect(container).toBeInTheDocument();
