@@ -18,7 +18,7 @@ Consistency is key when designing intuitive interfaces. Although `mesheryctl per
 **2. Intuitive user experiences feel natural to users.**
 
 - _When being designed, each of Meshery's user experiences should be examined first from the user's perspective. Design user experiences that are familiar._
-Command structure and command behavior should be designed in such a way that they are intuitive. Users should ideally be able to understand what a command is used for without having to extensively go through the documentation. For example, `mesheryctl design apply -f <design name>` requires no further clarification as it is evident that the command will apply the design specified.
+Command structure and command behavior should be designed in such a way that they are intuitive. Users should ideally be able to understand what a command is used for without having to extensively go through the documentation. For example, `mesheryctl design apply <design-name>` requires no further clarification as it is evident that the command will apply the design specified.
 
 Part of delivering a great user experience is providing intuitive interfaces. In the case of `mesheryctl` takes inspiration from and delivers similar user experiences as popular CLIs do in this ecosystem, like `kubectl` and `docker`. Here is relevant `kubectl` information to reference - [Kubectl SIG CLI Community Meeting Minutes](https://docs.google.com/document/u/2/d/1r0YElcXt6G5mOWxwZiXgGu_X6he3F--wKwg-9UBc29I/edit#), [contributing to kubectl](https://github.com/kubernetes/community/blob/master/sig-cli/CONTRIBUTING.md).
 
@@ -44,9 +44,9 @@ For example, `mesheryctl system context create <context name>` assumes a default
 
 ### User Experience: GUI vs CLI
 
-Ideally, all functionally provided in Meshery UI should be available to users via CLI (in `mesheryctl`). Meshery strives for parity of functionality between it's two clients. For example, viewing a performance profile in the GUI and with `mesheryctl perf profile <profile-name> --view` in the CLI should show the same data.
+Ideally, all functionality provided in Meshery UI should be available to users via CLI (in `mesheryctl`). Meshery strives for parity of functionality between its two clients. For example, viewing a performance profile in the GUI and with `mesheryctl perf profile <profile-name> --view` in the CLI should show the same data.
 
-Command line interfaces offer less context to the user, which makes them inherently less intuitive compared to graphical user interfaces. Both of these user interfaces, however, are the same in that they are both clients of Meshery Server. Both clients _are_ a user experience and as such, to be attended to in this way. The following considerations should be accounted for when designing `mesheryctl` experiences:
+Command line interfaces offer less context to the user, which makes them inherently less intuitive compared to graphical user interfaces. Both of these user interfaces, however, are the same in that they are both clients of Meshery Server. Both clients _are_ a user experience and as such, should be attended to in the same way. The following considerations should be accounted for when designing `mesheryctl` experiences:
 
 - Provide only relevant output. Use "debug" logs that can be accessed with `--verbose` flag wherever needed.
 - Add headers to output to give context to the user.

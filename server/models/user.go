@@ -69,10 +69,11 @@ func LocalProviderOwnsContent(visibility string) bool {
 // profile joined onto content resources is the same identity /api/user reports.
 func LocalProviderContentUser() *userV1beta2.User {
 	u := LocalProviderUser()
+	lastName := u.LastName
 	return &userV1beta2.User{
 		ID:        u.ID,
 		FirstName: u.FirstName,
-		LastName:  u.LastName,
+		LastName:  &lastName,
 		Email:     u.Email,
 		AvatarUrl: u.AvatarUrl,
 	}

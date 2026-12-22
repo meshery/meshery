@@ -42,7 +42,7 @@ func (h *Handler) ProviderHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     h.config.ProviderCookieName,
-			Value:    providerKey,
+			Value:    models.EncodeProviderCookieValue(providerKey),
 			Path:     "/",
 			HttpOnly: true,
 		})
@@ -63,7 +63,7 @@ func (h *Handler) ProviderHandler(w http.ResponseWriter, r *http.Request) {
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     h.config.ProviderCookieName,
-		Value:    providerKey,
+		Value:    models.EncodeProviderCookieValue(providerKey),
 		Path:     "/",
 		HttpOnly: true,
 	})
@@ -105,6 +105,9 @@ func (h *Handler) ProvidersHandler(w http.ResponseWriter, r *http.Request) {
 		// since GetProviderProperties no longer blocks on HTTP, this
 		// is still bounded.
 		for key, p := range h.config.Providers {
+			if isNilProvider(p) {
+				continue
+			}
 			providers[key] = p.GetProviderProperties()
 		}
 	}
@@ -249,7 +252,7 @@ func (h *Handler) ProviderUIHandler(w http.ResponseWriter, r *http.Request) {
 		if providerKey, ok := models.ResolveProviderKey(enforcedProvider, h.config.Providers); ok {
 			http.SetCookie(w, &http.Cookie{
 				Name:     h.config.ProviderCookieName,
-				Value:    providerKey,
+				Value:    models.EncodeProviderCookieValue(providerKey),
 				Path:     "/",
 				HttpOnly: true,
 			})

@@ -15,10 +15,10 @@ vi.mock('./PatternServiceFormCore', () => ({
 vi.mock('@sistent/sistent', () => ({
   AppBar: ({ children }: any) => <div data-testid="appbar">{children}</div>,
   Box: ({ children }: any) => <div>{children}</div>,
-  IconButton: ({ children, onClick }: any) => (
-    <button data-testid="icon-btn" onClick={onClick}>
+  IconButton: ({ children, onClick, component: Component = 'button', ...rest }: any) => (
+    <Component data-testid="icon-btn" onClick={onClick} {...rest}>
       {children}
-    </button>
+    </Component>
   ),
   Toolbar: ({ children }: any) => <div data-testid="toolbar">{children}</div>,
   Tooltip: ({ children }: any) => <div>{children}</div>,
@@ -62,7 +62,55 @@ describe('PatternServiceForm', () => {
     expect(workload.properties.annotations).toBeDefined();
   });
 
-  it('renders the settings toolbar with a Settings label', () => {
+  it('hints the name via a placeholder rather than defaulting it to placeholder text', () => {
+    const workload: any = { properties: {} };
+    render(
+      <PatternServiceForm
+        formData={{}}
+        schemaSet={{ workload, type: 'workload' }}
+        onSubmit={vi.fn()}
+        onDelete={vi.fn()}
+        namespace="default"
+      />,
+    );
+
+    // A default here would ship the literal placeholder text as the component
+    // name whenever the user never edits the field.
+    expect(workload.properties.name.default).toBeUndefined();
+    expect(workload.properties.name['x-rjsf-placeholder']).toBe('<Name of the Component>');
+    // namespace keeps its real Kubernetes default; it is clearable via ui:emptyValue.
+    expect(workload.properties.namespace.default).toBe('default');
+  });
+
+  it.each([['invalid'], [1], [true], [null], [undefined], [[]]])(
+    'normalizes malformed workload properties before augmentation: %j',
+    (properties) => {
+      const workload: any = { properties };
+      render(
+        <PatternServiceForm
+          formData={{}}
+          schemaSet={{ workload, type: 'workload' }}
+          onSubmit={vi.fn()}
+          onDelete={vi.fn()}
+          namespace="default"
+        />,
+      );
+
+      expect(workload.properties).not.toBeNull();
+      expect(typeof workload.properties).toBe('object');
+      expect(Array.isArray(workload.properties)).toBe(false);
+      expect(workload.properties).toEqual(
+        expect.objectContaining({
+          name: expect.any(Object),
+          namespace: expect.any(Object),
+          labels: expect.any(Object),
+          annotations: expect.any(Object),
+        }),
+      );
+    },
+  );
+
+  it('renders the settings toolbar with a Settings label and accessible Help button', () => {
     const workload: any = { properties: {}, description: 'A description' };
     render(
       <PatternServiceForm
@@ -75,9 +123,12 @@ describe('PatternServiceForm', () => {
     );
     expect(screen.getByText('Settings')).toBeInTheDocument();
     expect(screen.getByTestId('settings-icon')).toBeInTheDocument();
+    const helpBtn = screen.getByRole('button', { name: 'Help' });
+    expect(helpBtn).toHaveAttribute('type', 'button');
+    expect(document.querySelector('label[for="help-button"]')).toBeNull();
   });
 
-  it('invokes reference.current.delete when the trash icon is clicked', () => {
+  it('invokes reference.current.delete when the Delete component button is clicked', () => {
     const deleteSpy = vi.fn();
     const reference = { current: { delete: deleteSpy } };
     const workload: any = { properties: {} };
@@ -91,12 +142,10 @@ describe('PatternServiceForm', () => {
         reference={reference}
       />,
     );
-    // Find the icon button that contains the Delete icon. There are two icon buttons
-    // (help + delete). Click the one that renders the delete icon.
-    const allButtons = screen.getAllByTestId('icon-btn');
-    const deleteBtn = allButtons.find((btn) => btn.querySelector('[data-testid="delete-icon"]'));
-    expect(deleteBtn).toBeDefined();
-    fireEvent.click(deleteBtn!);
+    expect(screen.queryByRole('button', { name: 'Help' })).not.toBeInTheDocument();
+    const deleteBtn = screen.getByRole('button', { name: 'Delete component' });
+    expect(deleteBtn).toHaveAttribute('type', 'button');
+    fireEvent.click(deleteBtn);
     expect(deleteSpy).toHaveBeenCalled();
   });
 });
