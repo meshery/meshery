@@ -161,21 +161,19 @@ func (mch *MesheryControllersHelper) brokerConnectWaitTimeout() time.Duration {
 type brokerStartupRetry struct {
 	stop          chan struct{}
 	lifecycleDone <-chan struct{}
-	contextID     string
-	connectionID  string
 	attach        func() bool // Updated under meshsyncMutex.
 }
 
 // startBrokerStartupRetryLocked schedules one retry while the token is missing.
-// A later attempt in the same session replaces the inputs used for attachment.
+// A later attempt in the same lifecycle replaces the inputs used for attachment.
 // The caller holds meshsyncMutex.
-func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, k8scontext K8sContext, attach func() bool) {
+func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func() bool) {
 	var lifecycleDone <-chan struct{}
 	if lifecycle != nil {
 		lifecycleDone = lifecycle.Done()
 	}
 	if pending := mch.brokerStartupRetry; pending != nil {
-		if pending.lifecycleDone == lifecycleDone && pending.contextID == k8scontext.ID && pending.connectionID == k8scontext.ConnectionID {
+		if pending.lifecycleDone == lifecycleDone {
 			pending.attach = attach
 		}
 		return
@@ -183,8 +181,6 @@ func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle con
 	pending := &brokerStartupRetry{
 		stop:          make(chan struct{}),
 		lifecycleDone: lifecycleDone,
-		contextID:     k8scontext.ID,
-		connectionID:  k8scontext.ConnectionID,
 		attach:        attach,
 	}
 	mch.brokerStartupRetry = pending

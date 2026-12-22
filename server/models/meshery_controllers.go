@@ -478,7 +478,7 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 		// The HTTP request can finish while the operator is still provisioning
 		// the broker. Keep its values and use the connection lifetime to stop.
 		detached := context.WithoutCancel(ctx)
-		mch.startBrokerStartupRetryLocked(lifecycle, k8scontext, func() bool {
+		mch.startBrokerStartupRetryLocked(lifecycle, func() bool {
 			return mch.addMeshsyncDataHandlersLocked(detached, k8scontext, userID, mesheryInstanceID, provider)
 		})
 	} else {
