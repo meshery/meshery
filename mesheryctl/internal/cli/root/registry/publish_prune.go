@@ -184,7 +184,10 @@ func (l publishLayout) pageExistsOnDisk(slug string) bool {
 	return err == nil
 }
 
-func buildPublishPlan(layout publishLayout, currentSlugs []string) (publishPlan, error) {
+func buildPublishPlan(layout publishLayout, currentSlugs []string, prune bool) (publishPlan, error) {
+	if prune && len(currentSlugs) == 0 {
+		return publishPlan{}, fmt.Errorf("refusing to prune: source data contains no models")
+	}
 	prevSlugs, hasManifest, err := loadPublishedManifest(layout.manifestPath())
 	if err != nil {
 		return publishPlan{}, err
@@ -260,10 +263,40 @@ func safeSubdir(root, slug string) (string, error) {
 	return target, nil
 }
 
+func sameAsActiveDir(path string, activeInfos []os.FileInfo) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	for _, active := range activeInfos {
+		if os.SameFile(info, active) {
+			return true
+		}
+	}
+	return false
+}
+
 func pruneOrphanedModels(layout publishLayout, removeSlugs, currentSlugs []string) error {
 	activeImgs := make(map[string]struct{}, len(currentSlugs))
+	activePageInfos := make([]os.FileInfo, 0, len(currentSlugs))
+	activeImgInfos := make([]os.FileInfo, 0, len(currentSlugs))
 	for _, s := range currentSlugs {
-		activeImgs[meshkitUtils.FormatName(s)] = struct{}{}
+		activePagePath, err := safeSubdir(layout.pagesRoot, s)
+		if err != nil {
+			return err
+		}
+		if info, err := os.Stat(activePagePath); err == nil {
+			activePageInfos = append(activePageInfos, info)
+		}
+		imgSlug := meshkitUtils.FormatName(s)
+		activeImgs[imgSlug] = struct{}{}
+		activeImgPath, err := safeSubdir(layout.imgsRoot, imgSlug)
+		if err != nil {
+			return err
+		}
+		if info, err := os.Stat(activeImgPath); err == nil {
+			activeImgInfos = append(activeImgInfos, info)
+		}
 	}
 
 	type pruneTarget struct {
@@ -277,13 +310,16 @@ func pruneOrphanedModels(layout publishLayout, removeSlugs, currentSlugs []strin
 		if err != nil {
 			return err
 		}
+		if sameAsActiveDir(pageDir, activePageInfos) {
+			pageDir = ""
+		}
 		imgSlug := meshkitUtils.FormatName(slug)
 		resolvedImgDir, err := safeSubdir(layout.imgsRoot, imgSlug)
 		if err != nil {
 			return err
 		}
 		imgDir := ""
-		if _, keep := activeImgs[imgSlug]; !keep {
+		if _, keep := activeImgs[imgSlug]; !keep && !sameAsActiveDir(resolvedImgDir, activeImgInfos) {
 			imgDir = resolvedImgDir
 		}
 		targets = append(targets, pruneTarget{
@@ -294,15 +330,19 @@ func pruneOrphanedModels(layout publishLayout, removeSlugs, currentSlugs []strin
 	}
 
 	for _, t := range targets {
-		if err := os.RemoveAll(t.pageDir); err != nil {
-			return err
+		if t.pageDir != "" {
+			if err := os.RemoveAll(t.pageDir); err != nil {
+				return err
+			}
 		}
 		if t.imgDir != "" {
 			if err := os.RemoveAll(t.imgDir); err != nil {
 				return err
 			}
 		}
-		utils.Log.Infof("Pruned orphaned model: %s", t.slug)
+		if t.pageDir != "" || t.imgDir != "" {
+			utils.Log.Infof("Pruned orphaned model: %s", t.slug)
+		}
 	}
 	return nil
 }
