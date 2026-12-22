@@ -74,3 +74,47 @@ setup() {
   assert_file_exists "$BATS_TEST_TMPDIR/accurate.tar"
 
 }
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export rejects an unsupported output format" {
+  run "$MESHERYCTL_BIN" model export accurate -t xml -l "$BATS_TEST_TMPDIR"
+  assert_failure
+
+  assert_output --partial "Invalid value for --output-format 'xml': valid values are json yaml"
+  refute_output --partial "Exported model to"
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export rejects an unsupported output type" {
+  run "$MESHERYCTL_BIN" model export accurate -o invalid -l "$BATS_TEST_TMPDIR"
+  assert_failure
+
+  assert_output --partial "Invalid value for --output-type 'invalid': valid values are oci tar"
+  refute_output --partial "Exported model to"
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export rejects a registry version that is not semver" {
+  run "$MESHERYCTL_BIN" model export accurate --version not-a-semver -l "$BATS_TEST_TMPDIR"
+  assert_failure
+
+  assert_output --partial "Invalid value for --version 'not-a-semver': version must be in format X.X.X or vX.X.X"
+  refute_output --partial "Exported model to"
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export rejects a nonexistent output directory" {
+  # No trailing slash: the dirpath validator accepts a missing path that ends with "/".
+  local missing_dir="$BATS_TEST_TMPDIR/does-not-exist"
+  run "$MESHERYCTL_BIN" model export accurate -l "$missing_dir"
+  assert_failure
+
+  assert_output --partial "Invalid value for --output-location '$missing_dir': directory does not exist"
+  refute_output --partial "Exported model to"
+  assert_dir_not_exists "$missing_dir"
+}
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export rejects extra positional arguments" {
+  run "$MESHERYCTL_BIN" model export accurate extra-arg -l "$BATS_TEST_TMPDIR"
+  assert_failure
+
+  assert_output --partial "too many arguments specified"
+  assert_output --partial "Usage: mesheryctl model export [model-name]"
+  refute_output --partial "Exported model to"
+}
