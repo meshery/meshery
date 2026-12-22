@@ -171,7 +171,11 @@ mesheryctl perf result saturday-profile --view
 			return ErrPerformanceProfileResult(err)
 		}
 
-		if len(results) == 0 {
+		// Same rule as `perf profile`: an empty list is only a "nothing to
+		// show" message for the human readable output. With -o json|yaml it
+		// is still a successful answer, so let the formatter write an empty
+		// document rather than leaving stdout empty.
+		if len(results) == 0 && outputFormatFlag == "" {
 			utils.Log.Info("No test results to display")
 			return nil
 		}
@@ -181,7 +185,7 @@ mesheryctl perf result saturday-profile --view
 
 		if outputFormatFlag != "" {
 			outputFormatterFactory := display.OutputFormatterFactory[[]models.PerformanceResult]{}
-			outputFormatter, err := outputFormatterFactory.New(strings.ToLower(outputFormatFlag), results)
+			outputFormatter, err := outputFormatterFactory.New(strings.ToLower(outputFormatFlag), emptyIfNil(results))
 			if err != nil {
 				return err
 			}

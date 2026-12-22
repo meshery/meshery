@@ -97,7 +97,11 @@ mesheryctl perf profile test --view
 			return err
 		}
 
-		if len(profiles) == 0 {
+		// An empty list is only a "nothing to show" message for the human
+		// readable output. With -o json|yaml it is still a successful answer,
+		// so fall through and let the formatter write an empty document that
+		// scripts can parse, instead of exiting with nothing on stdout.
+		if len(profiles) == 0 && outputFormatFlag == "" {
 			utils.Log.Info("No Performance Profiles to display")
 			return nil
 		}
@@ -108,7 +112,7 @@ mesheryctl perf profile test --view
 		// print in json/yaml format
 		if outputFormatFlag != "" {
 			outputFormatterFactory := display.OutputFormatterFactory[[]perfprofile.PerformanceProfile]{}
-			outputFormatter, err := outputFormatterFactory.New(strings.ToLower(outputFormatFlag), profiles)
+			outputFormatter, err := outputFormatterFactory.New(strings.ToLower(outputFormatFlag), emptyIfNil(profiles))
 			if err != nil {
 				return err
 			}

@@ -83,6 +83,35 @@ func TestProfileCmd(t *testing.T) {
 			ExpectedResponse: "profile.yaml.output.golden",
 			ExpectError:      false,
 		},
+		{
+			Name: "given no profiles and json output when profile then print an empty json array",
+			Args: []string{"profile", "-o", "json"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.empty.json.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "given no profiles and yaml output when profile then print an empty yaml list",
+			Args: []string{"profile", "-o", "yaml"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.empty.yaml.output.golden",
+			ExpectError:      false,
+		},
+		{
+			// A null body decodes to a nil slice, which encodes as null unless
+			// it is normalised to an empty slice first.
+			Name: "given a null response body and json output when profile then print an empty json array",
+			Args: []string{"profile", "-o", "json"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.null.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.empty.json.output.golden",
+			ExpectError:      false,
+		},
 	}
 
 	loggerTests := []utils.MesheryMultiURLCommamdTest{

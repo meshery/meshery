@@ -101,9 +101,51 @@ func TestResultCmd(t *testing.T) {
 			ExpectedResponse: "result.list.output.golden",
 			ExpectError:      false,
 		},
+		{
+			Name: "given no results and json output when result then print an empty json array",
+			Args: []string{"result", "abhishek", "-o", "json"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL, Response: "result.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "result.empty.json.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "given no results and yaml output when result then print an empty yaml list",
+			Args: []string{"result", "abhishek", "-o", "yaml"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL, Response: "result.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "result.empty.yaml.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "given a null results body and json output when result then print an empty json array",
+			Args: []string{"result", "abhishek", "-o", "json"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL, Response: "result.null.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "result.empty.json.output.golden",
+			ExpectError:      false,
+		},
 	}
 
 	loggerTests := []utils.MesheryMultiURLCommamdTest{
+		{
+			// The default (no -o) output keeps its message and writes nothing
+			// to stdout: only structured output changed.
+			Name: "given no results and no output flag when result then display no results message",
+			Args: []string{"result", "abhishek"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "result.profile.response.golden", ResponseCode: 200},
+				{Method: "GET", URL: resultURL, Response: "result.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "result.noResults.output.golden",
+			ExpectError:      false,
+		},
 		{
 			Name:             "negative page",
 			Args:             []string{"result", "abhishek", "--page", "-1"},

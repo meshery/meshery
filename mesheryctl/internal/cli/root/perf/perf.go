@@ -76,3 +76,14 @@ func init() {
 	availableSubcommands = []*cobra.Command{profileCmd, resultCmd, applyCmd, deleteCmd}
 	PerfCmd.AddCommand(availableSubcommands...)
 }
+
+// emptyIfNil returns s unchanged, or an empty non-nil slice when s is nil.
+// A nil slice is encoded as null by the JSON/YAML formatters, so a list that
+// came back empty (or as a null body) must be normalised before it is written
+// as structured output, otherwise scripts get null instead of [].
+func emptyIfNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
