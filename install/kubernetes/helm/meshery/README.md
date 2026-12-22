@@ -165,7 +165,7 @@ The Meshery Server image does not include `curl`, so port-forward to the pod and
 
 ```console
 # Adjust the namespace and deployment name if Meshery was not installed with the defaults,
-# and pick a different local port if 8080 is already in use on your workstation.
+# and pick a different local port, here and in the curl URL, if 8080 is already in use on your workstation.
 kubectl port-forward --namespace meshery deployment/meshery 8080:8080
 
 # In another terminal
