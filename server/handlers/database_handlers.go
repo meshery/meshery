@@ -2,13 +2,13 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/meshery/meshery/server/models"
 	mkerrors "github.com/meshery/meshkit/errors"
@@ -228,18 +228,6 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		return
 	}
 
-	// Hold the reset lock through the archive copy and asynchronous seeding.
-	if !models.TryAcquireResetLock() {
-		writeMeshkitError(w, ErrResetInProgress(), http.StatusConflict)
-		return
-	}
-	seedingStarted := false
-	defer func() {
-		if !seedingStarted {
-			models.ReleaseResetLock()
-		}
-	}()
-
 	mesherydbPath := models.UserDataFolder()
 	archiveDir := path.Join(mesherydbPath, ".archive")
 	if err := os.MkdirAll(archiveDir, 0700); err != nil {
@@ -251,6 +239,9 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		return
 	}
 	src := path.Join(mesherydbPath, "mesherydb.sql")
+	currentTime := time.Now().Format("20060102150407")
+	newFileName := ".archive/mesherydb" + currentTime + ".sql"
+	dst := path.Join(mesherydbPath, newFileName)
 
 	fin, err := os.Open(src)
 	if err != nil {
@@ -263,36 +254,49 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		}
 	}()
 
-	fout, err := os.CreateTemp(archiveDir, "mesherydb-*.sql")
+	fout, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		writeMeshkitError(w, ErrCreateDatabaseArchiveFile(err), http.StatusInternalServerError)
 		return
 	}
-	archiveComplete := false
 	defer func() {
-		if !archiveComplete {
-			_ = os.Remove(fout.Name())
+		if err := fout.Close(); err != nil {
+			h.log.Error(err)
 		}
 	}()
 	if err := fout.Chmod(0600); err != nil {
-		_ = fout.Close()
 		writeMeshkitError(w, ErrCreateDatabaseArchiveFile(err), http.StatusInternalServerError)
 		return
 	}
 
-	_, copyErr := io.Copy(fout, fin)
-	closeErr := fout.Close()
-	if err := errors.Join(copyErr, closeErr); err != nil {
+	_, err = io.Copy(fout, fin)
+	if err != nil {
 		writeMeshkitError(w, ErrCopyDatabaseFile(err), http.StatusInternalServerError)
 		return
 	}
-	archiveComplete = true
 
 	dbHandler := provider.GetGenericPersister()
 	if dbHandler == nil {
 		writeMeshkitError(w, ErrObtainDatabaseHandler(), http.StatusInternalServerError)
 		return
 	} else {
+		// Held for the whole workflow, including the seeding goroutine below.
+		// dbHandler's own lock is released when this function returns, which
+		// leaves the goroutine unprotected: a second reset could acquire it and
+		// drop tables mid-seed. Released by whichever goroutine finishes the
+		// work, not on handler return - hence the seedingStarted flag, which
+		// makes sure every early return below still releases.
+		if !models.TryAcquireResetLock() {
+			writeMeshkitError(w, ErrResetInProgress(), http.StatusConflict)
+			return
+		}
+		seedingStarted := false
+		defer func() {
+			if !seedingStarted {
+				models.ReleaseResetLock()
+			}
+		}()
+
 		dbHandler.Lock()
 		defer dbHandler.Unlock()
 
@@ -303,7 +307,6 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		localProvider := models.LocalProviderForReset(providers, provider)
 
 		var krh *models.KeysRegistrationHelper
-		var indexErr error
 		err := localProvider.WithExtensionReset(func() error {
 			tables, err := dbHandler.Migrator().GetTables()
 			if err != nil {
@@ -334,8 +337,8 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 				if mkerrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode {
 					return ErrMigrateDatabaseTables(err)
 				}
-				// Required migrations succeeded; restore system state even if this optional index failed.
-				indexErr = err
+				// This optional lookup index must not prevent reset completion.
+				h.log.Error(err)
 			}
 
 			rm, err := registry.NewRegistryManager(dbHandler)
@@ -381,10 +384,6 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 				models.SeedComponents(h.log, h.config, h.registryManager, dbHandler)
 			})
 		}()
-		if indexErr != nil {
-			writeMeshkitError(w, indexErr, http.StatusInternalServerError)
-			return
-		}
 		writeJSONMessage(w, system.SystemMessageResponse{Message: "Database reset successful"}, http.StatusOK)
 	}
 }

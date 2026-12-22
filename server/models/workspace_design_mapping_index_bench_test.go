@@ -40,13 +40,13 @@ func BenchmarkWorkspaceDesignMappingIndex(b *testing.B) {
 	for _, assigned := range []string{`{"assigned":true}`, `{"assigned":false}`} {
 		// Captured before the index exists so a filtered with-index run still
 		// compares against the unindexed response.
-		before, err := wp.GetWorkspaceDesigns(workspaceID, "", "", "0", "10", assigned, nil)
+		before, err := wp.GetWorkspaceDesigns(workspaceID, "", "name asc", "0", "10", assigned, nil)
 		if err != nil {
 			b.Fatal(err)
 		}
 		b.Run(assigned+"/without-index", func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
-				if _, err := wp.GetWorkspaceDesigns(workspaceID, "", "", "0", "10", assigned, nil); err != nil {
+				if _, err := wp.GetWorkspaceDesigns(workspaceID, "", "name asc", "0", "10", assigned, nil); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -54,14 +54,17 @@ func BenchmarkWorkspaceDesignMappingIndex(b *testing.B) {
 		if err := migrateWorkspaceDesignMappingIndex(&db); err != nil {
 			b.Fatal(err)
 		}
+		after, err := wp.GetWorkspaceDesigns(workspaceID, "", "name asc", "0", "10", assigned, nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if !bytes.Equal(after, before) {
+			b.Fatal("index changed the listing response")
+		}
 		b.Run(assigned+"/with-index", func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
-				got, err := wp.GetWorkspaceDesigns(workspaceID, "", "", "0", "10", assigned, nil)
-				if err != nil {
+				if _, err := wp.GetWorkspaceDesigns(workspaceID, "", "name asc", "0", "10", assigned, nil); err != nil {
 					b.Fatal(err)
-				}
-				if !bytes.Equal(got, before) {
-					b.Fatal("index changed the listing response")
 				}
 			}
 		})

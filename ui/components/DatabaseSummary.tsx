@@ -25,20 +25,10 @@ const DatabaseSummary: FC<DatabaseSummaryProps> = (props) => {
   const [sortOrder, setSortOrder] = useState('');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
 
-  const handleError = (error) => {
+  const handleError = (msg) => (error) => {
     updateProgress({ showProgress: false });
-    refetch();
-    if (String(error).includes('meshery-server-1531')) {
-      notify({
-        message:
-          'Database reset was applied, but the workspace design index could not be created. Check the database before resetting again.',
-        event_type: EVENT_TYPES.ERROR,
-        details: String(error),
-      });
-      return;
-    }
     notify({
-      message: `Database reset failed or could not be confirmed. Check the database before trying again: ${error}`,
+      message: `${msg}: ${error}`,
       event_type: EVENT_TYPES.ERROR,
       details: error.toString(),
     });
@@ -76,7 +66,7 @@ const DatabaseSummary: FC<DatabaseSummaryProps> = (props) => {
               refetch();
             }
           },
-          error: handleError,
+          error: handleError('Database is not reachable, try restarting server.'),
         });
       }
     };
