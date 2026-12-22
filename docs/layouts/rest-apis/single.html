@@ -1025,6 +1025,12 @@ document.addEventListener("DOMContentLoaded", function () {
       window.history.replaceState(null, "", "#" + activeId);
     }
 
+    if (options.focusHeading) {
+      var heading = panel.querySelector(".rest-api-operation__path");
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+
     if (options.scroll) {
       scrollToElement(panel);
     }
@@ -1175,7 +1181,9 @@ document.addEventListener("DOMContentLoaded", function () {
       event.preventDefault();
       setActive(link.dataset.operationId, {
         updateHash: true,
-        scroll: true
+        scroll: true,
+        // Restore fragment focus for keyboard and assistive technology activation.
+        focusHeading: event.detail === 0
       });
     });
   });

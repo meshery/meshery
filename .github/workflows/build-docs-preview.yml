@@ -107,7 +107,7 @@ jobs:
 
       - name: Test keyboard navigation in the built docs
         if: github.event.action != 'closed'
-        run: node --test docs/tests/skip-link.test.js
+        run: node --test docs/tests/skip-link.test.js docs/tests/rest-api-navigation.test.js
 
       - name: Test validation fields in the HTML and Markdown API references
         if: github.event.action != 'closed'
