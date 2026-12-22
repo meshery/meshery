@@ -395,6 +395,49 @@ func datasourceIdentifiers(sources []Datasource) []string {
 	return out
 }
 
+const unsupportedStatCalculation = "unsupported"
+
+func statCalculation(panel rawPanel) string {
+	if panel.Type != "stat" || len(panel.Options) == 0 {
+		return ""
+	}
+	var options struct {
+		ReduceOptions struct {
+			Calcs  []string `json:"calcs"`
+			Fields string   `json:"fields"`
+			Values bool     `json:"values"`
+		} `json:"reduceOptions"`
+	}
+	err := json.Unmarshal(panel.Options, &options)
+	reduction := options.ReduceOptions
+	if err != nil || reduction.Fields != "" || reduction.Values || len(reduction.Calcs) > 1 {
+		return unsupportedStatCalculation
+	}
+	if len(reduction.Calcs) == 0 {
+		return ""
+	}
+	calc := reduction.Calcs[0]
+	switch calc {
+	case "min", "max", "last", "lastNotNull":
+	default:
+		return unsupportedStatCalculation
+	}
+	if len(panel.Transformations) > 0 {
+		var transformations []struct {
+			Disabled bool `json:"disabled"`
+		}
+		if err := json.Unmarshal(panel.Transformations, &transformations); err != nil {
+			return unsupportedStatCalculation
+		}
+		for _, transformation := range transformations {
+			if !transformation.Disabled {
+				return unsupportedStatCalculation
+			}
+		}
+	}
+	return calc
+}
+
 func normalizeBoard(d rawDashboard) *Board {
 	board := &Board{
 		UID:    d.UID,
@@ -404,17 +447,21 @@ func normalizeBoard(d rawDashboard) *Board {
 	}
 	for _, rp := range flattenPanels(d.Panels) {
 		p := Panel{
-			ID:      rp.ID,
-			Title:   rp.Title,
-			Type:    rp.Type,
-			GridPos: rp.GridPos,
-			Unit:    rp.FieldConfig.Defaults.Unit,
-			Targets: make([]Target, 0, len(rp.Targets)),
+			StatCalculation: statCalculation(rp),
+			ID:              rp.ID,
+			Title:           rp.Title,
+			Type:            rp.Type,
+			GridPos:         rp.GridPos,
+			Unit:            rp.FieldConfig.Defaults.Unit,
+			Targets:         make([]Target, 0, len(rp.Targets)),
 		}
 		panelDS := datasourceUID(rp.Datasource)
 		for _, rt := range rp.Targets {
 			if rt.Hide || strings.TrimSpace(rt.Expr) == "" {
 				continue
+			}
+			if rt.Instant && p.StatCalculation != "" {
+				p.StatCalculation = unsupportedStatCalculation
 			}
 			dsUID := datasourceUID(rt.Datasource)
 			if dsUID == "" {
