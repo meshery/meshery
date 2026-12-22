@@ -28,7 +28,9 @@ func init() {
 // mesheryctl) and the separate server/tools module. --race adds the detector,
 // matching CI's race run, at the cost of needing CGO and a C toolchain.
 func runGoTest(ctx checkContext) (string, error) {
-	flags := []string{"test", "--short"}
+	// -count=1 disables Go's test result cache so a stale cached pass can never
+	// mask a failure that CI (which runs on fresh runners) would catch.
+	flags := []string{"test", "-count=1", "--short"}
 	if ctx.race {
 		flags = append(flags, "-race")
 	}
