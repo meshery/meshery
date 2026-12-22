@@ -568,9 +568,10 @@ var installedHelmChartVersion = func(client *meshkitkube.Client, namespace, rele
 	return helmReleaseChartVersion(client.KubeClient, namespace, releaseName)
 }
 
-// helmReleaseChartVersion returns the chart version of the latest revision of
-// releaseName in namespace when its status matches MeshKit's
-// updateActionIfReleaseFound mask (deployed or failed), or "" if absent.
+// helmReleaseChartVersion returns the chart version of the active revision of
+// releaseName in namespace when the latest revision is deployed or failed
+// (preferring the latest deployed revision when the latest revision failed),
+// or "" if absent.
 func helmReleaseChartVersion(client kubernetes.Interface, namespace, releaseName string) (string, error) {
 	if client == nil {
 		return "", nil
@@ -583,15 +584,31 @@ func helmReleaseChartVersion(client kubernetes.Interface, namespace, releaseName
 	if err != nil {
 		return "", err
 	}
-	if rel == nil || rel.Info == nil || rel.Chart == nil || rel.Chart.Metadata == nil {
+	if rel == nil || rel.Info == nil {
 		return "", nil
 	}
 	switch rel.Info.Status {
-	case helmrelease.StatusDeployed, helmrelease.StatusFailed:
-		return strings.TrimSpace(rel.Chart.Metadata.Version), nil
+	case helmrelease.StatusDeployed:
+		return releaseChartVersion(rel), nil
+	case helmrelease.StatusFailed:
+		deployed, err := store.Deployed(releaseName)
+		if err == nil {
+			return releaseChartVersion(deployed), nil
+		}
+		if errors.Is(err, helmdriver.ErrNoDeployedReleases) {
+			return releaseChartVersion(rel), nil
+		}
+		return "", err
 	default:
 		return "", nil
 	}
+}
+
+func releaseChartVersion(rel *helmrelease.Release) string {
+	if rel == nil || rel.Chart == nil || rel.Chart.Metadata == nil {
+		return ""
+	}
+	return strings.TrimSpace(rel.Chart.Metadata.Version)
 }
 
 // shouldSkipOperatorDowngrade reports whether both versions are valid semver
