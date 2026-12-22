@@ -171,9 +171,14 @@ mesheryctl perf result saturday-profile --view
 			return ErrPerformanceProfileResult(err)
 		}
 
-		if len(results) == 0 {
+		// With -o json/yaml an empty list is still a valid document ([]), so only
+		// the human-readable path short-circuits here.
+		if len(results) == 0 && outputFormatFlag == "" {
 			utils.Log.Info("No test results to display")
 			return nil
+		}
+		if results == nil {
+			results = []models.PerformanceResult{}
 		}
 
 		// get performance results in format of string arrays and resultStruct
