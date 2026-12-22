@@ -848,6 +848,7 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 	resp, err := l.DoRequest(req, tokenString)
 	if resp != nil {
 		defer func() {
+			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
 		}()
 	}
@@ -859,10 +860,6 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 		l.Log.Error(ErrPost(err, "user preference data", 0))
 		return false
 	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-	}()
 	if resp.StatusCode != http.StatusCreated {
 		err = ErrPost(fmt.Errorf("status code: %d. ", resp.StatusCode), "user preference data", resp.StatusCode)
 		l.Log.Error(err)

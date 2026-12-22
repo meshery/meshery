@@ -124,7 +124,7 @@ func TestExecutePrefSync_ClosesResponseBody(t *testing.T) {
 	provider := newResponseBodyTestProvider(t, SyncPrefs, "/user/preferences")
 
 	expectResponseBodiesClosed(t, func() {
-		provider.executePrefSync("test-token", &Preference{})
+		provider.executePrefSync(t.Context(), "test-token", &Preference{})
 	})
 }
 
