@@ -200,6 +200,24 @@ describe('Catalog Content toggle on the Extensions page', () => {
     );
   });
 
+  it('restores the last saved value when a later save fails before the query refetches', async () => {
+    updateUserPref
+      .mockReturnValueOnce({ unwrap: () => Promise.resolve({}) })
+      .mockReturnValueOnce({ unwrap: () => Promise.reject(new Error('save failed')) });
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    render(<Extensions />);
+    fireEvent.click(catalogSwitch());
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+    expect(catalogSwitch()).not.toBeChecked();
+
+    fireEvent.click(catalogSwitch());
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+
+    expect(catalogSwitch()).not.toBeChecked();
+    expect(dispatch).toHaveBeenLastCalledWith(toggleAction(false));
+  });
+
   it('ignores a toggle while a save is still pending', async () => {
     mutationState.isLoading = true;
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Head from 'next/head';
 import {
   Button,
@@ -616,11 +616,16 @@ const Extensions = () => {
   const serverCatalogContent = userData?.usersExtensionPreferences?.catalogContent;
   const [catalogContentOverride, setCatalogContentOverride] = useState<boolean | null>(null);
   const catalogContent = catalogContentOverride ?? serverCatalogContent ?? true;
+  // The value of the last save that went through (or was kept locally). A failed
+  // save restores it, so a refetch that has not arrived yet cannot bring back an
+  // older value.
+  const lastSavedCatalogContent = useRef<boolean | null>(null);
 
   // Reset local override when fresh server data arrives so the UI stays in
   // sync with whatever the server confirms.
   useEffect(() => {
     setCatalogContentOverride(null);
+    lastSavedCatalogContent.current = null;
   }, [serverCatalogContent]);
 
   const handleToggle = () => {
@@ -628,7 +633,7 @@ const Extensions = () => {
     if (isSaving) {
       return;
     }
-    const savedCatalogContent = serverCatalogContent ?? true;
+    const savedCatalogContent = lastSavedCatalogContent.current ?? serverCatalogContent ?? true;
     const next = !catalogContent;
     setCatalogContentOverride(next);
     dispatch(toggleCatalogContent({ catalogVisibility: next }));
@@ -640,6 +645,7 @@ const Extensions = () => {
     })
       .unwrap()
       .then(() => {
+        lastSavedCatalogContent.current = next;
         notify({
           message: `Catalog Content was ${next ? 'enabled' : 'disabled'}`,
           event_type: EVENT_TYPES.SUCCESS,
@@ -647,6 +653,7 @@ const Extensions = () => {
       })
       .catch((error) => {
         if (isPreferenceSavedLocallyError(error)) {
+          lastSavedCatalogContent.current = next;
           notify({
             message: PREFERENCE_SAVED_LOCALLY_WARNING,
             event_type: EVENT_TYPES.WARNING,
@@ -655,7 +662,7 @@ const Extensions = () => {
         }
         console.log(error);
         // The save failed, so show and publish the last saved value again.
-        setCatalogContentOverride(null);
+        setCatalogContentOverride(savedCatalogContent);
         dispatch(toggleCatalogContent({ catalogVisibility: savedCatalogContent }));
         notify({
           message: 'There was an error sending your preference',
