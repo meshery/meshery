@@ -113,6 +113,9 @@ const SearchBar = ({
         onChange={handleSearchChange}
         inputRef={searchRef}
         placeholder={placeholder}
+        disabled={!expanded}
+        aria-hidden={!expanded}
+        inputProps={{ 'aria-label': placeholder || 'Search', tabIndex: expanded ? 0 : -1 }}
         style={{
           width: expanded ? searchWidth : '0',
           opacity: expanded ? 1 : 0,
@@ -141,7 +144,7 @@ const SearchBar = ({
         </ClickAwayListener>
       ) : (
         <CustomTooltip title="Search">
-          <IconButton onClick={handleSearchIconClick} data-testid="search-icon">
+          <IconButton onClick={handleSearchIconClick} data-testid="search-icon" aria-label="Search">
             <SearchIcon fill={theme.palette.icon.secondary} height={'1.5rem'} width={'1.5rem'} />
           </IconButton>
         </CustomTooltip>
