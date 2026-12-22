@@ -43,6 +43,7 @@ jobs:
   token-file-windows:
     name: Windows token file tests
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -58,6 +59,7 @@ jobs:
     name: golangci-lint-server
     if: github.repository == 'meshery/meshery'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -91,6 +93,7 @@ jobs:
   unit-tests-server:
     name: server Unit tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     needs: golangci-server
     steps:
       - uses: actions/checkout@v6
@@ -165,6 +168,7 @@ jobs:
     name: golangci-lint-cli
     if: github.repository == 'meshery/meshery'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -180,6 +184,7 @@ jobs:
   unit-tests-cli:
     name: mesheryctl Unit tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     needs: golangci-cli
     steps:
       - uses: actions/checkout@v6
@@ -238,6 +243,7 @@ jobs:
   build-mesheryctl:
     name: Build Meshery Binaries
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     needs: 
       - golangci-cli
       - golangci-server
@@ -262,6 +268,7 @@ jobs:
   integration-tests:
     name: Integration tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     needs: build-mesheryctl
     strategy:
       fail-fast: false # ensure all matrix combinations run even if one fails

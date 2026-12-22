@@ -14,7 +14,6 @@ import (
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
-	"github.com/meshery/meshkit/utils"
 	"github.com/spf13/viper"
 )
 
@@ -72,12 +71,15 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 	}
 
 	if actions.ClearDb == "true" {
-		// copies the contents .meshery/config/mesherydb.sql to .meshery/config/.archive/mesherydb.sql
-		// then drops all the DB table and then migrate/create tables, missing foreign keys, constraints, columns and indexes.
+		// Copies mesherydb.sql from models.UserDataFolder() into its .archive/mesherydb.sql,
+		// then drops all DB tables (except events) and re-migrates system tables.
 		if actions.HardReset == "true" {
-			mesherydbPath := path.Join(utils.GetHome(), ".meshery/config")
-			err := os.Mkdir(path.Join(mesherydbPath, ".archive"), os.ModePerm)
-			if err != nil && !os.IsExist(err) {
+			mesherydbPath := models.UserDataFolder()
+			archiveDir := path.Join(mesherydbPath, ".archive")
+			if err := os.MkdirAll(archiveDir, 0700); err != nil {
+				return "", err
+			}
+			if err := os.Chmod(archiveDir, 0700); err != nil {
 				return "", err
 			}
 
@@ -89,9 +91,15 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 				return "", err
 			}
 
-			fout, err := os.Create(dst)
+			fout, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 			if err != nil {
 				if closeErr := fin.Close(); closeErr != nil {
+					return "", errors.Join(err, closeErr)
+				}
+				return "", err
+			}
+			if err := fout.Chmod(0600); err != nil {
+				if closeErr := errors.Join(fin.Close(), fout.Close()); closeErr != nil {
 					return "", errors.Join(err, closeErr)
 				}
 				return "", err
@@ -138,61 +146,74 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 			dbHandler.Lock()
 			defer dbHandler.Unlock()
 
-			if r.Log != nil {
-				r.Log.Info("Dropping Meshery Database")
+			var providers map[string]models.Provider
+			if r.Config != nil {
+				providers = r.Config.Providers
 			}
-			tables, err := dbHandler.Migrator().GetTables()
-			if err != nil {
-				if r.Log != nil {
-					r.Log.Error(ErrGormDatabase(err))
-				}
-				return "", err
-			}
+			localProvider := models.LocalProviderForReset(providers, provider)
 
-			for _, table := range tables {
-				if table == "events" {
-					continue
+			var krh *models.KeysRegistrationHelper
+			var rm *registry.RegistryManager
+			if err := localProvider.WithExtensionReset(func() error {
+				if r.Log != nil {
+					r.Log.Info("Dropping Meshery Database")
 				}
-				if err := dbHandler.Migrator().DropTable(table); err != nil {
+				tables, err := dbHandler.Migrator().GetTables()
+				if err != nil {
 					if r.Log != nil {
 						r.Log.Error(ErrGormDatabase(err))
 					}
-					return "", err
+					return err
 				}
-			}
 
-			if r.Log != nil {
-				r.Log.Info("Migrating Meshery Database")
-			}
-			// The events table is intentionally left in place above; re-migrating
-			// it here is idempotent. Share models.SystemDatabaseModels with boot
-			// and the database reset handler so the hard reset can never
-			// re-create only a stale subset of tables.
-			err = models.AutoMigrateSystemTables(dbHandler)
-			if err != nil {
+				for _, table := range tables {
+					if table == "events" {
+						continue
+					}
+					if err := dbHandler.Migrator().DropTable(table); err != nil {
+						if r.Log != nil {
+							r.Log.Error(ErrGormDatabase(err))
+						}
+						return err
+					}
+				}
+
 				if r.Log != nil {
-					r.Log.Error(err)
+					r.Log.Info("Migrating Meshery Database")
 				}
-				return "", err
-			}
-
-			krh, err := models.NewKeysRegistrationHelper(dbHandler, r.Log)
-			if err != nil {
-				return "", err
-			}
-
-			rm, err := registry.NewRegistryManager(dbHandler)
-			if err != nil {
-				return "", err
-			}
-
-			if lp, ok := provider.(*models.DefaultLocalProvider); ok {
-				if err := lp.SeedDefaultOrganization(); err != nil {
+				// The events table is intentionally left in place above; re-migrating
+				// it here is idempotent. Share models.SystemDatabaseModels with boot
+				// and the database reset handler so the hard reset can never
+				// re-create only a stale subset of tables.
+				err = models.AutoMigrateSystemTables(dbHandler)
+				if err != nil {
 					if r.Log != nil {
 						r.Log.Error(err)
 					}
-					return "", err
+					return err
 				}
+
+				krh, err = models.NewKeysRegistrationHelper(dbHandler, r.Log)
+				if err != nil {
+					return err
+				}
+
+				rm, err = registry.NewRegistryManager(dbHandler)
+				if err != nil {
+					return err
+				}
+
+				if localProvider != nil {
+					if err := localProvider.SeedDefaultOrganization(); err != nil {
+						if r.Log != nil {
+							r.Log.Error(err)
+						}
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				return "", err
 			}
 
 			seedingStarted = true
@@ -202,8 +223,8 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 					krh.SeedKeys(viper.GetString("KEYS_PATH"))
 				})
 				models.RunSeedStage(r.Log, "content", func() {
-					if lp, ok := provider.(*models.DefaultLocalProvider); ok {
-						lp.SeedContent(r.Log)
+					if localProvider != nil {
+						localProvider.SeedContent(r.Log)
 					}
 				})
 				models.RunSeedStage(r.Log, "models", func() {

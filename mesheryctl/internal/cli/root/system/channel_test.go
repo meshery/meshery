@@ -10,9 +10,11 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestViewCmd(t *testing.T) {
@@ -67,6 +69,74 @@ func TestViewCmd(t *testing.T) {
 			expectedResponse := tt.ExpectedResponse
 			assert.Equal(t, expectedResponse, actualResponse)
 			BreakupFunc()
+		})
+	}
+}
+
+func TestViewChannelCmd_AllContextValidation(t *testing.T) {
+	tests := []struct {
+		name               string
+		overrideCurrentCtx bool
+		currentContext     string
+		args               []string
+		wantErr            bool
+		wantErrContains    string
+		wantOutput         string
+	}{
+		{
+			name:            "given nonexistent --context with --all when channel view then return set context error without listing contexts",
+			args:            []string{"channel", "view", "--context", "missing", "--all"},
+			wantErr:         true,
+			wantErrContains: "current context missing does not exist",
+		},
+		{
+			name:       "given valid --context with --all when channel view then list all contexts and report focused context",
+			args:       []string{"channel", "view", "-c", "gke", "--all"},
+			wantOutput: "Context: gke\nChannel: stable\nVersion: latest\n\nContext: local\nChannel: stable\nVersion: latest\n\nCurrent Context: gke\n",
+		},
+		{
+			name:               "given nonexistent configured current-context with --all alone when channel view then return set context error",
+			overrideCurrentCtx: true,
+			currentContext:     "missing",
+			args:               []string{"channel", "view", "--all"},
+			wantErr:            true,
+			wantErrContains:    "current context missing does not exist",
+		},
+		{
+			name:               "given empty configured current-context with --all alone when channel view then return set context error",
+			overrideCurrentCtx: true,
+			currentContext:     "",
+			args:               []string{"channel", "view", "--all"},
+			wantErr:            true,
+			wantErrContains:    "Valid context is not available in meshconfig",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupContextTestEnv(t)
+			t.Cleanup(BreakupFunc)
+			if tt.overrideCurrentCtx {
+				viper.Set("current-context", tt.currentContext)
+				require.NoError(t, viper.WriteConfig())
+			}
+
+			buf := setupSystemOutCmdTest(t)
+			defer buf.Reset()
+			SystemCmd.SetArgs(tt.args)
+			execErr := SystemCmd.Execute()
+
+			if tt.wantErr {
+				require.Error(t, execErr)
+				assert.Equal(t, ErrSetCurrentContextCode, meshkiterrors.GetCode(execErr))
+				assert.Contains(t, execErr.Error(), tt.wantErrContains)
+				assert.NotContains(t, buf.String(), "Context: local")
+				assert.NotContains(t, buf.String(), "Current Context:")
+				return
+			}
+
+			require.NoError(t, execErr)
+			assert.Equal(t, tt.wantOutput, buf.String())
 		})
 	}
 }

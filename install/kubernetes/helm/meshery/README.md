@@ -10,6 +10,14 @@ Meshery chart for deploying Meshery
 | ---- | ------ | --- |
 | Meshery Authors | <maintainers@meshery.io> |  |
 
+## Bundled Cilium ServiceAccount
+
+When `meshery-cilium.enabled` is `true`, the adapter uses `meshery-server` by default. If Meshery Server uses a different ServiceAccount, Helm requires an explicit Cilium account selection. Set `meshery-cilium.serviceAccountNameOverride` to the Server's account to share it, or select a separate account using these settings:
+
+1. `meshery-cilium.serviceAccountNameOverride` selects an existing account and takes precedence over both settings below, including account creation.
+2. `meshery-cilium.serviceAccount.name` selects a named account. With creation disabled, the account must already exist.
+3. `meshery-cilium.serviceAccount.create=true` creates the account using the configured name or, when no name is set, the adapter's full name.
+
 ## Values
 
 | Key                                             | Type | Default                                                                                                                                                                                               | Description |
@@ -63,7 +71,7 @@ Meshery chart for deploying Meshery
 | podSecurityContext                              | object | `{}`                                                                                                                                                                                                  |  |
 | probe.livenessProbe.enabled                     | bool | `false`                                                                                                                                                                                               |  |
 | probe.readinessProbe.enabled                    | bool | `false`                                                                                                                                                                                               |  |
-| rbac.nodes                                      | bool | `false`                                                                                                                                                                                               |  |
+| rbac.nodes                                      | bool | `false`                                                                                                                                                                                               | Allow Meshery Server and adapters that share its ServiceAccount to get, list and watch nodes. |
 | replicaCount                                    | int | `1`                                                                                                                                                                                                   |  |
 | resources                                       | object | `{}`                                                                                                                                                                                                  |  |
 | restartPolicy                                   | string | `"Always"`                                                                                                                                                                                            |  |

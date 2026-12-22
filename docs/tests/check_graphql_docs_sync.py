@@ -48,7 +48,7 @@ def _parse_args(arg_blob: str) -> dict[str, str]:
     if not arg_blob:
         return args
     for raw in arg_blob.splitlines():
-        line = raw.split("#", 1)[0].strip().rstrip(",")
+        line = raw.strip().rstrip(",")
         if not line:
             continue
         if "=" in line:
@@ -81,7 +81,7 @@ def _parse_args(arg_blob: str) -> dict[str, str]:
 
 def _parse_operations(body: str) -> dict[str, tuple[str, dict[str, str]]]:
     ops: dict[str, tuple[str, dict[str, str]]] = {}
-    lines = [l.split("#", 1)[0].strip() for l in body.splitlines()]
+    lines = [line.strip() for line in body.splitlines()]
     joined = "\n".join(l for l in lines if l)
     pattern = re.compile(
         r"([A-Za-z0-9_]+)\s*(?:\(([^)]*)\))?\s*:\s*([^\n]+)",
@@ -105,7 +105,7 @@ def _parse_operations(body: str) -> dict[str, tuple[str, dict[str, str]]]:
 def _parse_fields(body: str) -> dict[str, str]:
     fields: dict[str, str] = {}
     for raw in body.splitlines():
-        line = raw.split("#", 1)[0].strip().rstrip(",")
+        line = raw.strip().rstrip(",")
         if not line:
             continue
         m = re.match(r"^([A-Za-z0-9_]+)\s*:\s*(.+)$", line)
@@ -125,11 +125,11 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
     queries: dict[str, tuple[str, dict[str, str]]] = {}
     mutations: dict[str, tuple[str, dict[str, str]]] = {}
 
-    uncommented = "\n".join(
-        l for l in schema_text.splitlines() if not l.lstrip().startswith("#")
+    # Strip comments before matching braces, preserving '#' in quoted directive arguments.
+    uncommented = re.sub(
+        r'("(?:\\.|[^"\\\n])*")|#[^\n]*', r"\1", "\n".join(schema_text.splitlines())
     )
-    for raw in uncommented.splitlines():
-        line = raw.split("#", 1)[0]
+    for line in uncommented.splitlines():
         if not _SCALAR_DECL_RE.match(line):
             continue
         sm = _SCALAR_LINE_RE.fullmatch(line)
@@ -148,17 +148,24 @@ def parse_schema(schema_text: str) -> GraphQLSchema:
         )
 
     block_re = re.compile(
-        r"^\s*(type|input|enum)\s+([A-Za-z0-9_]+)\s*\{([^}]*)\}",
-        re.M | re.S,
+        r"^\s*(type|input|enum)\s+([A-Za-z0-9_]+)\s*\{([^}]*)\}([^\n]*)",
+        re.M,
     )
     consumed: set[str] = set()
     for m in block_re.finditer(uncommented):
-        kind, name, body = m.group(1), m.group(2), m.group(3)
+        kind, name, body, tail = m.groups()
+        # Declarations are matched at line starts, so a second one would be skipped.
+        trailing = tail.strip(" \t,")
+        if trailing:
+            raise ValueError(
+                f"GraphQL docs parity check cannot parse text after {kind} {name}: "
+                f"{trailing!r}. Put each definition on its own line."
+            )
         consumed.add(name)
         if kind == "enum":
             vals = set()
             for raw in body.splitlines():
-                val = raw.split("#", 1)[0].strip().rstrip(",")
+                val = raw.strip().rstrip(",")
                 if val:
                     vals.add(val)
             enums[name] = vals
@@ -202,7 +209,9 @@ def _split_h3_sections(section_text: str) -> dict[str, str]:
     return subs
 
 
-def _parse_table_rows(text: str) -> dict[str, str | None]:
+def _parse_table_rows(
+    text: str, label: str, errors: list[str]
+) -> dict[str, str | None]:
     """Parse markdown table rows of shape '| <a ...></a>`name` | [`Type`](#ref) | ... |'
     or enum rows '| <a ...></a>`VALUE` | ... |'.
     """
@@ -217,6 +226,9 @@ def _parse_table_rows(text: str) -> dict[str, str | None]:
         if not nm:
             continue
         key = nm.group(1)
+        if key in rows:
+            errors.append(f"{label}: duplicate row for `{key}`")
+            continue
         val_type: str | None = None
         if len(cols) >= 2:
             tm = re.search(r"\[`([^`]+)`\]", cols[1])
@@ -226,12 +238,13 @@ def _parse_table_rows(text: str) -> dict[str, str | None]:
     return rows
 
 
-def _compare_field_map(
+def _compare_field_table(
     label: str,
     expected: dict[str, str],
-    actual: dict[str, str | None],
+    body: str,
     errors: list[str],
 ) -> None:
+    actual = _parse_table_rows(body, label, errors)
     for fname, ftype in sorted(expected.items()):
         if fname not in actual:
             errors.append(f"{label}: missing field `{fname}` (`{ftype}`)")
@@ -260,7 +273,7 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
         if not rm or rm.group(1) != ret_type:
             doc_ret = rm.group(1) if rm else "<missing>"
             errors.append(f"{qname}: documented return `{doc_ret}` != schema `{ret_type}`")
-        _compare_field_map(qname, args, _parse_table_rows(body), errors)
+        _compare_field_table(qname, args, body, errors)
     for extra in sorted(set(q_subs) - set(expected_queries)):
         errors.append(f"Queries: stale section `{extra}` not present in schema")
 
@@ -288,10 +301,10 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
         elif input_ref.rstrip("!") in schema.inputs:
             input_type = input_ref.rstrip("!")
             mutation_input_types.add(input_type)
-            _compare_field_map(
+            _compare_field_table(
                 f"{mname} ({input_type})",
                 schema.inputs[input_type],
-                _parse_table_rows(body),
+                body,
                 errors,
             )
     for extra in sorted(set(m_subs) - set(expected_mutations)):
@@ -303,7 +316,7 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
         if tname not in obj_subs:
             errors.append(f"Object types: missing section `### `{tname}``")
             continue
-        _compare_field_map(tname, fields, _parse_table_rows(obj_subs[tname]), errors)
+        _compare_field_table(tname, fields, obj_subs[tname], errors)
     for extra in sorted(set(obj_subs) - set(schema.objects)):
         errors.append(f"Object types: stale section `{extra}` not present in schema")
 
@@ -313,7 +326,7 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
         if ename not in enum_subs:
             errors.append(f"Enumeration types: missing section `### `{ename}``")
             continue
-        doc_vals = set(_parse_table_rows(enum_subs[ename]).keys())
+        doc_vals = set(_parse_table_rows(enum_subs[ename], f"Enum {ename}", errors))
         for missing in sorted(vals - doc_vals):
             errors.append(f"Enum {ename}: missing value `{missing}`")
         for extra in sorted(doc_vals - vals):
@@ -339,7 +352,7 @@ def check_sync(schema_text: str, doc_text: str) -> list[str]:
         if iname not in input_subs:
             errors.append(f"Input types: missing section `### `{iname}``")
             continue
-        _compare_field_map(iname, fields, _parse_table_rows(input_subs[iname]), errors)
+        _compare_field_table(iname, fields, input_subs[iname], errors)
     for extra in sorted(set(input_subs) - set(expected_inputs)):
         errors.append(f"Input types: stale section `{extra}` not present in schema")
 

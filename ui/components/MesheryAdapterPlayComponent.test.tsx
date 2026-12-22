@@ -11,6 +11,7 @@ interface AddonRequest {
 }
 
 const addonRequests: AddonRequest[] = [];
+const namespaceRequests: AddonRequest[] = [];
 
 let mockUi: any = {};
 
@@ -46,7 +47,18 @@ vi.mock('@/graphql/queries/AddonsStatusQuery', () => ({
 }));
 
 vi.mock('@/graphql/queries/NamespaceQuery', () => ({
-  default: () => ({ subscribe: () => ({ unsubscribe: vi.fn() }) }),
+  default: (variables: any) => ({
+    subscribe: (observer: any) => {
+      const unsubscribe = vi.fn();
+      namespaceRequests.push({
+        variables,
+        next: observer.next,
+        error: observer.error,
+        unsubscribe,
+      });
+      return { unsubscribe };
+    },
+  }),
 }));
 
 vi.mock('../rtk-query/system', () => ({
@@ -97,6 +109,7 @@ const addonsFor = (...names: string[]) => ({
 describe('MesheryAdapterPlayComponent addon availability', () => {
   beforeEach(() => {
     addonRequests.length = 0;
+    namespaceRequests.length = 0;
     mockUi = { k8sConfig: baseK8sConfig, selectedK8sContexts: ['ctx-a'] };
   });
 
@@ -185,5 +198,63 @@ describe('MesheryAdapterPlayComponent addon availability', () => {
 
     expect(addonRequests).toHaveLength(2);
     expect(addonRequests[1].variables.type).toBe('ALL');
+  });
+});
+
+describe('MesheryAdapterPlayComponent namespace subscription lifecycle', () => {
+  beforeEach(() => {
+    addonRequests.length = 0;
+    namespaceRequests.length = 0;
+    mockUi = { k8sConfig: baseK8sConfig, selectedK8sContexts: ['ctx-a'] };
+  });
+
+  it('subscribes once on mount and unsubscribes on unmount', () => {
+    const { unmount } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(namespaceRequests).toHaveLength(1);
+    expect(namespaceRequests[0].variables).toEqual({ k8sClusterIDs: ['cluster-a'] });
+
+    unmount();
+    expect(namespaceRequests[0].unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('unsubscribes the previous namespace request when the adapter changes', () => {
+    const { rerender, unmount } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    rerender(<MesheryAdapterPlayComponent adapter={{ ...adapter, name: 'Linkerd' }} />);
+
+    expect(namespaceRequests).toHaveLength(2);
+    expect(namespaceRequests[0].unsubscribe).toHaveBeenCalledTimes(1);
+    expect(namespaceRequests[1].unsubscribe).not.toHaveBeenCalled();
+
+    unmount();
+    expect(namespaceRequests[1].unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('unsubscribes intermediate requests during rapid context switching', () => {
+    const { rerender, unmount } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    mockUi = { ...mockUi, selectedK8sContexts: ['ctx-b'] };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    mockUi = { ...mockUi, selectedK8sContexts: ['ctx-a', 'ctx-b'] };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(namespaceRequests).toHaveLength(3);
+    expect(namespaceRequests[0].unsubscribe).toHaveBeenCalledTimes(1);
+    expect(namespaceRequests[1].unsubscribe).toHaveBeenCalledTimes(1);
+    expect(namespaceRequests[2].unsubscribe).not.toHaveBeenCalled();
+
+    unmount();
+    expect(namespaceRequests[2].unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not resubscribe when k8sConfig is replaced with the same clusters', () => {
+    const { rerender } = render(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    mockUi = { ...mockUi, k8sConfig: baseK8sConfig.map((cfg) => ({ ...cfg })) };
+    rerender(<MesheryAdapterPlayComponent adapter={adapter} />);
+
+    expect(namespaceRequests).toHaveLength(1);
   });
 });

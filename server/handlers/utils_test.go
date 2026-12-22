@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -276,6 +277,27 @@ func TestGetPaginationParams(t *testing.T) {
 				t.Errorf("getPaginationParams() limit = %d, want %d", limit, tc.expectedLimit)
 			}
 		})
+	}
+}
+
+// TestGetPaginationParamsDoesNotOverflowOffset guards against page * limit
+// wrapping to a negative offset for an absurd page value. Registry filters
+// reject a negative offset as invalid pagination, which the handlers would
+// otherwise report as a server error.
+func TestGetPaginationParamsDoesNotOverflowOffset(t *testing.T) {
+	page := int(^uint(0)>>1)/2 + 1
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/test?page=%d&pageSize=2", page), nil)
+
+	gotPage, offset, limit, _, _, _, _ := getPaginationParams(req)
+
+	if gotPage != page {
+		t.Fatalf("page = %d, want %d", gotPage, page)
+	}
+	if limit != 2 {
+		t.Fatalf("limit = %d, want 2", limit)
+	}
+	if offset < 0 {
+		t.Fatalf("offset = %d, want a non-negative offset", offset)
 	}
 }
 

@@ -2,6 +2,7 @@ package models
 
 import (
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/gofrs/uuid"
@@ -50,6 +51,69 @@ type operatorCluster struct {
 	// consumers is the set of operator-mode connections on this server that
 	// currently use this cluster's operator. Guarded by OperatorTracker.mx.
 	consumers map[string]struct{}
+}
+
+// ReleaseOperatorClaimOnRefresh drops oldCtx's connection from the clusters it
+// reached before a refresh and no longer reaches after it, and records those
+// departed keys so a claim built from a snapshot taken before the refresh
+// cannot re-add them. Release and record happen in one critical section, so a
+// late claim lands either before the release or after the record. Callers
+// invoke it only after the refresh has succeeded.
+func (ot *OperatorTracker) ReleaseOperatorClaimOnRefresh(oldCtx, newCtx K8sContext) {
+	if ot == nil {
+		return
+	}
+	id := operatorConsumerID(oldCtx)
+	newKeys := make(map[string]struct{})
+	for _, k := range operatorClusterKeys(newCtx) {
+		newKeys[k] = struct{}{}
+	}
+	newHasID := newCtx.KubernetesServerID != nil && *newCtx.KubernetesServerID != uuid.Nil
+	ot.mx.Lock()
+	defer ot.mx.Unlock()
+	if ot.departed == nil {
+		ot.departed = make(map[string]map[string]struct{})
+	}
+	gone := ot.departed[id]
+	// Lift departed blocks for keys the refreshed context still reaches
+	for k := range newKeys {
+		delete(gone, k)
+	}
+	// Record departed keys and release/retain their claims
+	for _, k := range operatorClusterKeys(oldCtx) {
+		if _, keep := newKeys[k]; keep {
+			continue
+		}
+		// Same-URL refresh without ID: retain the server-ID consumer entry but
+		// still record the key as departed, so a subsequent move to a different
+		// cluster (which may not carry oldCtx's ID) can block stale late claims.
+		sameURLWithoutID := strings.HasPrefix(k, "kubernetes-server-id:") &&
+			!newHasID && oldCtx.Server != "" && oldCtx.Server == newCtx.Server
+
+		if !sameURLWithoutID {
+			if c, ok := ot.clustersByKey[k]; ok {
+				delete(c.consumers, id)
+			}
+		}
+
+		// Always record departed keys, including same-URL-without-ID case
+		if gone == nil {
+			gone = make(map[string]struct{})
+			ot.departed[id] = gone
+		}
+		gone[k] = struct{}{}
+	}
+	// Clean up stale departed server-ID keys when refresh changes URL or when
+	// the new context has an authoritative ID. If oldCtx had no server ID but
+	// departed server-ID keys exist, delete those consumer entries now unless
+	// the key is in newKeys (which would mean the same ID was rediscovered).
+	if gone != nil && (oldCtx.Server != newCtx.Server || newHasID) {
+		ot.releaseDepartedServerIDClaimsLocked(id, newKeys)
+	}
+	// Clean up empty departed map to avoid memory leak
+	if gone != nil && len(gone) == 0 {
+		delete(ot.departed, id)
+	}
 }
 
 // operatorClusterKeys returns, sorted, every key under which the cluster a
@@ -157,12 +221,36 @@ func (ot *OperatorTracker) claimOperator(k8sctx K8sContext) {
 		return
 	}
 	cs := ot.clusters(k8sctx)
+	keys := operatorClusterKeys(k8sctx)
 	id := operatorConsumerID(k8sctx)
 	ot.mx.Lock()
 	defer ot.mx.Unlock()
-	for _, c := range cs {
+	gone := ot.departed[id]
+	for i, c := range cs {
+		if _, blocked := gone[keys[i]]; blocked {
+			continue
+		}
 		c.consumers[id] = struct{}{}
 	}
+}
+
+func (ot *OperatorTracker) releaseDepartedServerIDClaimsLocked(id string, except map[string]struct{}) bool {
+	var released bool
+	for k := range ot.departed[id] {
+		if !strings.HasPrefix(k, "kubernetes-server-id:") {
+			continue
+		}
+		if _, skip := except[k]; skip {
+			continue
+		}
+		if c, ok := ot.clustersByKey[k]; ok {
+			if _, had := c.consumers[id]; had {
+				released = true
+				delete(c.consumers, id)
+			}
+		}
+	}
+	return released
 }
 
 // releaseOperatorClaim removes k8sctx's connection from its cluster's
@@ -182,7 +270,28 @@ func (ot *OperatorTracker) releaseOperatorClaim(k8sctx K8sContext) (released boo
 			delete(c.consumers, id)
 		}
 	}
+	if ot.releaseDepartedServerIDClaimsLocked(id, nil) {
+		released = true
+	}
 	return released, len(consumerUnion(cs))
+}
+
+// forgetDeparted drops the departed-key record for k8sctx's connection. It
+// runs only when the connection is detached (disconnect, delete, mode switch),
+// never from a scoped release during a refresh or from an uninstall.
+func (ot *OperatorTracker) forgetDeparted(k8sctx K8sContext) {
+	if ot == nil {
+		return
+	}
+	id := operatorConsumerID(k8sctx)
+	ot.mx.Lock()
+	defer ot.mx.Unlock()
+	// Clean up any retained consumer entries under departed server-ID keys
+	// before clearing the departed record. If the connection is ID-less when
+	// detaching, operatorClusterKeys(k8sctx) won't include the old ID key,
+	// so check departed keys explicitly.
+	ot.releaseDepartedServerIDClaimsLocked(id, nil)
+	delete(ot.departed, id)
 }
 
 // OperatorConsumers returns, sorted, the connections on this server that use
