@@ -111,7 +111,7 @@ server-local: dep-check
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	OTEL_CONFIG=$(OTEL_CONFIG) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go
+	go run main.go error.go instance_id.go provider_registration.go
 
 ## Build Meshery Server on your local machine.
 build-server: dep-check
@@ -123,7 +123,7 @@ build-server: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	GOPROXY=https://proxy.golang.org,direct GO111MODULE=on go build ./server/cmd/main.go ./server/cmd/error.go ./server/cmd/instance_id.go
+	GOPROXY=https://proxy.golang.org,direct GO111MODULE=on go build ./server/cmd/main.go ./server/cmd/error.go ./server/cmd/instance_id.go ./server/cmd/provider_registration.go
 	chmod +x ./main
 
 ## Running the meshery server using binary.
@@ -161,7 +161,7 @@ server-stg: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server on your local machine.
 server: dep-check
@@ -170,13 +170,12 @@ server: dep-check
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=$(PORT) \
 	DEBUG=true \
-	USE_GO_POLICY_ENGINE=$(USE_GO_POLICY_ENGINE) \
 	OTEL_CONFIG=$(OTEL_CONFIG) \
 	PROVIDER_CAPABILITIES_FILEPATH=$(PROVIDER_CAPABILITIES_FILEPATH) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
 	MESHSYNC_DEFAULT_DEPLOYMENT_MODE=$${MESHSYNC_DEFAULT_DEPLOYMENT_MODE:-operator} \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server with some Meshery Adapters on your local machine.
 server-with-adapters: dep-check
@@ -188,7 +187,7 @@ server-with-adapters: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server on your local machine.
 ## Disable deployment of the Meshery Operator to your Kubernetes cluster(s).
@@ -202,7 +201,7 @@ server-without-operator: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server with no Kubernetes components on your local machine.
 server-skip-compgen:
@@ -215,7 +214,7 @@ server-skip-compgen:
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
  	SKIP_COMP_GEN=true \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server on your local machine.
 ## Do not generate and register Kubernetes models.
@@ -229,7 +228,7 @@ server-without-k8s: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 server-remote-provider: dep-check
 	cd server; cd cmd; go mod tidy; \
@@ -241,7 +240,7 @@ server-remote-provider: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 server-local-provider: dep-check
 	cd server; cd cmd; go mod tidy; \
@@ -253,7 +252,7 @@ server-local-provider: dep-check
 	ADAPTER_URLS=$(ADAPTER_URLS) \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Build and run Meshery Server with no seed content.
 server-no-content:
@@ -266,7 +265,7 @@ server-no-content:
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	SKIP_DOWNLOAD_CONTENT=true \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 server-playground: dep-check
 	cd server; cd cmd; go mod tidy; \
@@ -279,12 +278,80 @@ server-playground: dep-check
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	PLAYGROUND=true \
 	KEYS_PATH=$(KEYS_PATH) \
-	go run main.go error.go instance_id.go;
+	go run main.go error.go instance_id.go provider_registration.go;
 
 ## Lint check Meshery Server.
 golangci: error dep-check
 	golangci-lint run --config=.github/.golangci.yml --timeout=10m
 	go run ./server/internal/lint/orderby/cmd/orderbylint ./...
+
+
+#-----------------------------------------------------------------------------
+# Local verification: reproduce the required Go checks from
+# .github/workflows/go-testing-ci.yml so failures surface before you push.
+# Lint reports only new issues, and gofmt/DCO look only at your changes, so
+# `make verify` passes on a clean master like the CI jobs do on a PR.
+#-----------------------------------------------------------------------------
+
+# Upstream ref compared against. Override if your upstream is not origin:
+# make verify VERIFY_BASE=upstream/master
+VERIFY_BASE ?= origin/master
+
+.PHONY: verify verify-fmt verify-dco verify-lint verify-orderby verify-test
+
+## Run the required Go checks locally (RACE=1 adds -race).
+verify: verify-fmt verify-dco verify-lint verify-orderby verify-test
+	@echo "verify: all checks passed"
+
+verify-fmt:
+	@echo "verify: gofmt (changed files)"
+	@set -e; \
+	git rev-parse --verify --quiet '$(VERIFY_BASE)^{commit}' >/dev/null || { echo "unknown VERIFY_BASE: $(VERIFY_BASE)"; exit 1; }; \
+	list=$$(mktemp); trap 'rm -f "$$list"' EXIT; \
+	git diff -z --name-only --diff-filter=ACMR $(VERIFY_BASE)...HEAD -- '*.go' > "$$list"; \
+	files=""; \
+	if [ -s "$$list" ]; then files=$$(xargs -0 gofmt -l < "$$list"); fi; \
+	if [ -n "$$files" ]; then echo "needs gofmt:"; echo "$$files"; exit 1; fi
+
+verify-dco:
+	@echo "verify: DCO (commits ahead of $(VERIFY_BASE))"
+	@set -e; \
+	git rev-parse --verify --quiet '$(VERIFY_BASE)^{commit}' >/dev/null || { echo "unknown VERIFY_BASE: $(VERIFY_BASE)"; exit 1; }; \
+	commits=$$(git rev-list --no-merges $(VERIFY_BASE)..HEAD); \
+	bad=""; \
+	for c in $$commits; do \
+		signers=$$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' $$c); \
+		a=$$(git log -1 --format='%an <%ae>' $$c); \
+		m=$$(git log -1 --format='%cn <%ce>' $$c); \
+		if printf '%s\n' "$$signers" | grep -qxF -e "$$a" -e "$$m"; then continue; fi; \
+		cands=$$(git log -F --grep="hereby add my Signed-off-by to this commit: $$c" --format=%H $(VERIFY_BASE)..HEAD); \
+		ok=0; \
+		for r in $$cands; do \
+			ra=$$(git log -1 --format='%an <%ae>' $$r); \
+			[ "$$ra" = "$$a" ] || continue; \
+			rsig=$$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' $$r); \
+			rbody=$$(git log -1 --format=%B $$r); \
+			if printf '%s\n' "$$rbody" | grep -qxF "I, $$a, hereby add my Signed-off-by to this commit: $$c" && printf '%s\n' "$$rsig" | grep -qxF -e "$$a"; then ok=1; break; fi; \
+		done; \
+		if [ "$$ok" -eq 1 ]; then continue; fi; \
+		bad="$$bad$$(git log -1 --format='%n%h %s' $$c)"; \
+	done; \
+	if [ -n "$$bad" ]; then printf 'commits without a valid Signed-off-by:%s\n' "$$bad"; exit 1; fi
+
+verify-lint:
+	@echo "verify: golangci-lint (server, server/tools, mesheryctl)"
+	cd server && golangci-lint run --config=../.github/.golangci.yml --timeout=10m --new-from-merge-base=$(VERIFY_BASE)
+	cd server/tools && golangci-lint run --config=../../.github/.golangci.yml --timeout=10m --new-from-merge-base=$(VERIFY_BASE)
+	cd mesheryctl && golangci-lint run --config=../.github/.golangci.yml --timeout=10m --new-from-merge-base=$(VERIFY_BASE)
+
+verify-orderby:
+	@echo "verify: ORDER BY lint"
+	go run ./server/internal/lint/orderby/cmd/orderbylint ./...
+
+verify-test:
+	@echo "verify: go test --short"
+	go test --short $(if $(RACE),-race) ./server/... ./mesheryctl/...
+	cd server/tools && go test --short $(if $(RACE),-race) -count=1 ./...
 
 ## Build Meshery's protobufs.
 proto-build:
@@ -470,20 +537,13 @@ test-e2e-ci:
 	 @set -a; source .env; cd ui; set +a; npm run test:e2e:ci ; cd ..
 
 #-----------------------------------------------------------------------------
-# Rego Policies
+# Relationship Policies
 #-----------------------------------------------------------------------------
-.PHONY: policy-test policy-lint
+.PHONY: policy-test
 
-## Format and lint Rego policy files
-policy-lint:
-	@echo "Formatting Rego files..."
-	@opa fmt --write .
-	@echo "Linting Rego files..."
-	@regal lint --config-file ./server/policies/.regal/config.yaml ./models/meshery-core/0.7.2/v1.0.0/policies
-
-## Run Rego policy unit tests using OPA and Go test runner
+## Run the relationship evaluation engine tests
 policy-test:
-	@echo "Running OPA Rego policy tests..."
+	@echo "Running relationship policy tests..."
 	@cd server/policies && go test -v ./...
 
 ## Build the Go relationship engine as a wasm binary for browser/extension use

@@ -21,7 +21,7 @@ import MultiSelectWrapper from '../general/multi-select-wrapper';
 
 import { Keys } from '@meshery/schemas/permissions';
 import { CustomTextTooltip } from '../meshery-mesh-interface/PatternService/CustomTextTooltip';
-import { getFallbackImageBasedOnKind, normalizeStaticImagePath } from '@/utils/fallback';
+import { getConnectionIconSrc, type ConnectionMetadataMap } from '@/utils/fallback';
 import type { ConnectionTransitionMap } from './ConnectionTable.constants';
 import type { EnvironmentOption, RowData } from './ConnectionTable.types';
 
@@ -103,6 +103,7 @@ type UseConnectionColumnsArgs = {
   // Per-kind connection state machine, keyed by connection kind. Sourced from
   // the connection definitions' `transitionMap` (see `_app.tsx`).
   transitionMapByKind: Record<string, ConnectionTransitionMap | undefined> | null;
+  connectionMetadataState?: ConnectionMetadataMap;
 };
 
 export const useConnectionColumns = ({
@@ -120,10 +121,13 @@ export const useConnectionColumns = ({
   pingPrometheus,
   pingMeshery,
   transitionMapByKind,
+  connectionMetadataState,
 }: UseConnectionColumnsArgs) => {
   const canAssignConnectionsToEnv = useHasPermission(
     Keys.WorkspaceManagementAssignConnectionsToEnvironment,
   );
+  const canCreateEnvironment = useHasPermission(Keys.WorkspaceManagementCreateEnvironment);
+  const canCreateAndAssignEnvironment = canAssignConnectionsToEnv && canCreateEnvironment;
   const canChangeConnectionState = useHasPermission(Keys.LifecycleManagementChangeConnectionState);
 
   return useMemo(() => {
@@ -185,9 +189,10 @@ export const useConnectionColumns = ({
             const name = getColumnValue(tableMeta.rowData, 'metadata.name', nextColumns);
             const kind = getColumnValue(tableMeta.rowData, 'kind', nextColumns);
             const connectionId = getColumnValue(tableMeta.rowData, 'id', nextColumns);
-            const iconSrc = normalizeStaticImagePath(
-              getColumnValue(tableMeta.rowData, 'kindLogo', nextColumns) ||
-                getFallbackImageBasedOnKind(kind),
+            const iconSrc = getConnectionIconSrc(
+              kind,
+              connectionMetadataState,
+              getColumnValue(tableMeta.rowData, 'kindLogo', nextColumns),
             );
 
             // Only attach handlePing for kinds that support a chip ping. An
@@ -274,6 +279,10 @@ export const useConnectionColumns = ({
                   label: String(environment.name).trim(),
                   value: environment.id,
                 })) || [];
+            const connectionId = getColumnValue(tableMeta.rowData, 'id', nextColumns);
+            const environmentHintId = canCreateAndAssignEnvironment
+              ? `connection-environments-hint-${connectionId ?? tableMeta.rowIndex ?? 'row'}`
+              : undefined;
 
             return (
               isEnvironmentsSuccess && (
@@ -288,23 +297,45 @@ export const useConnectionColumns = ({
                   }}
                 >
                   <Box sx={{ width: '100%' }}>
+                    {canCreateAndAssignEnvironment && (
+                      <Box
+                        id={environmentHintId}
+                        component="span"
+                        sx={{
+                          display: 'block',
+                          mb: 0.5,
+                          typography: 'caption',
+                          color: 'text.secondary',
+                        }}
+                      >
+                        Type a name to create and assign an environment
+                      </Box>
+                    )}
                     <MultiSelectWrapper
                       updating={updatingConnection.current}
                       disabled={!canAssignConnectionsToEnv}
-                      onChange={(selected, unselected) =>
-                        handleEnvironmentSelect(
-                          getColumnValue(tableMeta.rowData, 'id', nextColumns),
+                      aria-describedby={environmentHintId}
+                      onChange={(selected, unselected) => {
+                        if (!canAssignConnectionsToEnv) return;
+                        return handleEnvironmentSelect(
+                          connectionId,
                           getColumnValue(tableMeta.rowData, 'name', nextColumns),
                           cleanedEnvs,
-                          selected,
+                          selected.filter(
+                            (environment) =>
+                              canCreateAndAssignEnvironment || !environment.__isNew__,
+                          ),
                           unselected,
-                        )
-                      }
+                        );
+                      }}
                       options={environmentOptions}
                       value={cleanedEnvs}
-                      placeholder="Select or create..."
+                      placeholder={
+                        canCreateAndAssignEnvironment ? 'Select or create...' : 'Select...'
+                      }
+                      isValidNewOption={canCreateAndAssignEnvironment ? undefined : () => false}
                       noOptionsMessage={({ inputValue }) =>
-                        inputValue?.trim()
+                        canCreateAndAssignEnvironment && inputValue?.trim()
                           ? 'No matching environments. Type to create a new one.'
                           : null
                       }
@@ -552,6 +583,7 @@ export const useConnectionColumns = ({
     return nextColumns;
   }, [
     canAssignConnectionsToEnv,
+    canCreateAndAssignEnvironment,
     canChangeConnectionState,
     envUrl,
     environmentOptions,
@@ -565,6 +597,7 @@ export const useConnectionColumns = ({
     pingPrometheus,
     pingMeshery,
     transitionMapByKind,
+    connectionMetadataState,
     updatingConnection,
     url,
   ]);

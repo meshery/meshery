@@ -163,12 +163,14 @@ func TestResultCmd(t *testing.T) {
 				cmdUsed = "result"
 
 				// Replicate the exact JSON unmarshal error by decoding the way
-				// fetchPerformanceProfileResults does: into a pointer to the
+				// fetchPerformanceProfileResults does: into a value of the
 				// production response type. encoding/json names the struct in
-				// its message, so a stand-in type or a value target drifts from
-				// what the command prints. Body matches the camelCase wire form
-				// in the `result.invalidJSON.response.golden` fixture.
-				var response *models.PerformanceResultsAPIResponse
+				// its message, so a stand-in type drifts from what the command
+				// prints, and from Go 1.27 so does a pointer target, which drops
+				// the struct name ("Go struct field .pageSize"). Body matches
+				// the camelCase wire form in the
+				// `result.invalidJSON.response.golden` fixture.
+				var response models.PerformanceResultsAPIResponse
 				innerErr := json.Unmarshal([]byte(`{"pageSize": "25"}`), &response)
 
 				return ErrPerformanceProfileResult(ErrFailUnmarshal(innerErr))

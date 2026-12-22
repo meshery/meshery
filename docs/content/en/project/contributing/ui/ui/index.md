@@ -86,6 +86,72 @@ When contributing to Meshery UI, it is advisable to:
 - Use prettier plugin for Visual Studio Code.
 - Disable plugins other than `prettier` and `eslint` for formatting and linting, if any.
 
+#### Automated UI Audits and ESLint Guardrails
+
+`ui/package.json` separates informational trend-tracking audits from ESLint and test checks that can fail CI:
+
+**Informational audit scripts (always exit `0` by default; do not block merges):**
+
+| Command | Script | What it checks |
+| ------- | ------ | -------------- |
+| `npm run audit:mui` | `scripts/audit-mui.js` | Non-allowlisted imports from `@mui/*`, `@material-ui/*`, and `@rjsf/mui` |
+| `npm run audit:hex` | `scripts/audit-hex.js` | Hardcoded hex (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`) and `rgb()`/`rgba()` color literals |
+| `npm run audit:size` | `scripts/audit-size.js` | Files in `ui/` (`components`, `pages`, `utils`, `store`, `rtk-query`, `machines`, `hooks`, `api`, `theme`, `lib`) reaching **600+** significant lines (warn threshold) or **1000+** significant lines (which triggers a `!!` hard-threshold marker in the audit output), excluding blank lines and comments. `audit:size` always exits with code `0` and does not enforce either threshold as a CI-blocking failure |
+| `npm run audit:all` | - | Runs `audit:mui`, `audit:hex`, and `audit:size` sequentially |
+
+**Lint and script-test checks:**
+
+| Command | What it runs | CI workflow & behavior |
+| ------- | ------------ | ---------------------- |
+| `npm run lint:ui-kit` | `eslint --cache --quiet --ext .js,.jsx,.ts,.tsx .` | Runs in `.github/workflows/ui-audits.yml`; `--quiet` suppresses ESLint warnings (including `max-lines` at 600 lines, `no-restricted-imports`, and `no-restricted-syntax`) and fails only on ESLint errors |
+| `npm run lint` | `eslint --cache --ext .js,.jsx,.ts,.tsx .` | Runs in `.github/workflows/eslint-gh.yml`; prints warnings and fails on ESLint errors |
+| `npm run test:scripts` | `node --test scripts/audit-size.test.js scripts/audit-mui.test.js scripts/audit-hex.test.js scripts/audit-bundle.test.js` | Runs unit tests for the audit scripts; executed via `npm test` in `.github/workflows/eslint-gh.yml` (`ui-unit-tests` job), where failures fail the build |
+
+Run the audits and UI-kit lint check from `ui/`:
+
+{{< code code=`cd ui
+npm run audit:all
+npm run lint:ui-kit` >}}
+
+For guidance on migrating `@mui/*` imports and color literals to `@sistent/sistent`, see [Contributing to Meshery UI - Sistent]({{< ref "project/contributing/ui/sistent" >}}#design-system-and-theme-guardrails).
+
+#### UI Bundle Size Audit
+
+`audit:size` counts lines of source, so it cannot see a heavy import that inflates the built output. `npm run audit:bundle` (`ui/scripts/audit-bundle.js`) measures the JavaScript that `next build` writes to `ui/out/_next/static/chunks` and fails when it exceeds a limit in `ui/bundle-budget.json`:
+
+| Limit | What it caps |
+| ----- | ------------ |
+| `maxChunkBytes` | Raw size of the largest single chunk |
+| `maxTotalBytes` | Raw size of all chunks together |
+| `maxTotalGrowthPercent` | Growth of that total over a baseline build: `(new total - base total) / base total * 100` |
+
+Limits apply to raw sizes. Gzip sizes are reported because they approximate what a browser downloads, but they are not enforced.
+
+`.github/workflows/ui-bundle-size.yml` runs the audit on every pull request that changes `ui/`. It builds the pull request's merge commit and that commit's first parent, which is the `master` commit it was merged onto, so other changes landing on `master` never count as your growth. The result is in the workflow's job summary and in one pull request comment that is updated on each push. The comment judges the sizes against the limits on `master` and points out any limit the pull request changes, while the check itself uses the pull request's limits.
+
+The check fails visibly, but it is not a required status check. It runs only when `ui/` changes, so requiring it would block every other pull request.
+
+Run it locally from `ui/`:
+
+{{< code code=`cd ui
+npm ci
+npm run build
+npm run audit:bundle` >}}
+
+Growth is checked only when you pass a baseline, the `out` directory of a UI build from another checkout:
+
+{{< code code=`npm run audit:bundle -- --baseline ../../meshery-master/ui/out` >}}
+
+When the audit fails, the message says which limit was exceeded and by how much:
+
+- **Largest chunk over the limit:** a single chunk grew too large, usually because an import pulled in a whole package. Import only what you use (for example `@mui/icons-material/Add`, not `@mui/icons-material`), or load the feature with `next/dynamic`.
+- **Total JavaScript over the limit:** look for new or duplicated dependencies in `ui/package-lock.json`.
+- **Total growth over the limit:** this pull request alone adds too much JavaScript, even if the total still fits. Check the dependencies and imports it adds.
+
+If the pull request comment says **NOT MEASURED**, the latest run produced no usable measurement: a UI build failed, the run was cancelled or timed out, or its report could not be read. The comment then says nothing about the limits; open the linked workflow run, fix the cause, and push or re-run it.
+
+Raise a limit only when the added size is needed and cannot reasonably be avoided. Change it in `ui/bundle-budget.json`, in the same pull request, with the reason and the measured before and after sizes in the description so that reviewers can approve it explicitly. Base the new value on a real production build plus a margin of about 10%. When a change shrinks the bundle, lower the limits the same way.
+
 ### Install UI dependencies
 
 To install/update the UI dependencies:

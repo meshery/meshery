@@ -84,7 +84,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
   const [sortOrder, setSortOrder] = useState('');
   const [pageSize, setPageSize] = useState(10);
   const [namespaceList, setNamespaceList] = useState([]);
-  const [namespaceSubscription, setNamespaceSubscription] = useState(null);
+  const namespaceSubscriptionRef = useRef<{ unsubscribe?: () => void } | null>(null);
   const [, setActiveContexts] = useState([]);
   // const [deployModalOpen, setDeployModalOpen] = useState(false);
   const [category, setCategory] = useState(0);
@@ -126,10 +126,6 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
 
   // Equivalent to componentDidMount
   useEffect(() => {
-    const meshname = mapAdapterNameToMeshName(adapter.name);
-    const variables = { type: meshname, k8sClusterIDs: getK8sClusterIds() };
-
-    initSubscription();
     getMeshVersions();
 
     if (selectedK8sContexts) {
@@ -143,27 +139,46 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
         setActiveContexts(selectedK8sContexts);
       }
     }
+  }, [adapter.name]);
 
-    fetchAvailableAddons(variables).subscribe({
+  // Addon availability is reported per cluster, so it must be fetched again
+  // whenever the adapter or the selected clusters change. The request is keyed
+  // on the resolved cluster IDs, not on the raw k8sConfig object, so unrelated
+  // k8sConfig updates do not trigger a refetch. Cleanup cancels an in-flight
+  // request so a slow response for an earlier selection cannot overwrite the
+  // addon switches of the current one.
+  const clusterIdsKey = getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig).join(',');
+  useEffect(() => {
+    const meshname = mapAdapterNameToMeshName(adapter.name);
+    const variables = {
+      type: meshname,
+      k8sClusterIDs: clusterIdsKey ? clusterIdsKey.split(',') : [],
+    };
+
+    // Clear the switches so the previous selection is never shown as current
+    // while the new request is in flight, or if it fails.
+    setAddonSwitchGroup({});
+    const addonSubscription = fetchAvailableAddons(variables).subscribe({
       next: (res) => {
         setAddonsState(res);
       },
       error: (err) => console.log('error at addon fetch: ' + err),
     });
 
-    // Cleanup function (componentWillUnmount)
+    return () => {
+      addonSubscription?.unsubscribe?.();
+    };
+  }, [adapter.name, clusterIdsKey]);
+
+  // Fetch available namespaces whenever the adapter or the resolved cluster IDs
+  // change, and unsubscribe synchronously on cleanup so unmount, adapter switches,
+  // or rapid context changes never leak subscriptions or double-subscribe on mount.
+  useEffect(() => {
+    initSubscription();
     return () => {
       disposeSubscriptions();
     };
-  }, [adapter.name]);
-
-  // Equivalent to componentDidUpdate for selectedK8sContexts
-  useEffect(() => {
-    if (selectedK8sContexts) {
-      disposeSubscriptions();
-      initSubscription();
-    }
-  }, [selectedK8sContexts]);
+  }, [adapter.name, clusterIdsKey]);
 
   // Equivalent to componentDidUpdate for adapter.name
   useEffect(() => {
@@ -173,7 +188,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
   const initSubscription = () => {
     disposeSubscriptions();
 
-    const subscription = fetchAvailableNamespaces({
+    namespaceSubscriptionRef.current = fetchAvailableNamespaces({
       k8sClusterIDs: getK8sClusterIds(),
     }).subscribe({
       next: (res) => {
@@ -195,14 +210,11 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       },
       error: (err) => console.log('error at namespace fetch: ' + err),
     });
-
-    setNamespaceSubscription(subscription);
   };
 
   const disposeSubscriptions = () => {
-    if (namespaceSubscription) {
-      namespaceSubscription.unsubscribe();
-    }
+    namespaceSubscriptionRef.current?.unsubscribe?.();
+    namespaceSubscriptionRef.current = null;
   };
 
   const getK8sClusterIds = () => {

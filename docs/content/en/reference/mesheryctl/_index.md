@@ -27,6 +27,7 @@ Meshery CLI commands are categorized by function, which are:
 - [`mesheryctl relationship`](#meshery-relationship) - View and manage relationships registered in Meshery.
 - [`mesheryctl workspace`](#meshery-workspace) - View and manage workspaces under an organization.
 - [`mesheryctl exp`](#experimental-featuresexp) - Experimental features
+- [`mesheryctl dev`](#developer-workflows) - Developer workflows for contributing to Meshery
 
 ## Global Commands and Flags
 
@@ -37,6 +38,22 @@ Meshery CLI commands are categorized by function, which are:
 Installation, troubleshooting and debugging of Meshery and its adapters
 
 {{< mesheryctl-command-table command="system" >}}
+
+### Contexts
+
+{{< mesheryctl-command-table command="system-context" >}}
+
+### Release Channels
+
+{{< mesheryctl-command-table command="system-channel" >}}
+
+### Providers
+
+{{< mesheryctl-command-table command="system-provider" >}}
+
+### Tokens
+
+{{< mesheryctl-command-table command="system-token" >}}
 
 ## Service Performance Management
 
@@ -89,6 +106,10 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 ## Experimental Features(exp)
 
 {{< mesheryctl-command-table command="exp" >}}
+
+## Developer Workflows
+
+{{< mesheryctl-command-table command="dev" >}}
 
 ## Frequently Asked Questions for Meshery CLI
 
