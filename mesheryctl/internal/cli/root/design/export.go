@@ -345,12 +345,11 @@ func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (mode
 func writeExportFile(dir, patternName, design, ext string, content []byte) error {
 	const maxFilenameBytes = 255
 	const importTempSuffixBytes = 10
-	const maxCollisionSuffix = "(9223372036854775807)"
 
 	idSuffix := "_" + design[strings.LastIndexByte(design, '-')+1:]
 	nameLimit := maxFilenameBytes - len(idSuffix) - len(ext)
-	if ext == ".tar" {
-		nameLimit -= importTempSuffixBytes + len(maxCollisionSuffix)
+	if ext == ".tar" || ext == ".tar.gz" {
+		nameLimit -= importTempSuffixBytes
 	}
 	// The design name comes from the server and may contain path separators
 	// or "..", so sanitize it to keep the file inside the output directory.
@@ -364,10 +363,11 @@ func writeExportFile(dir, patternName, design, ext string, content []byte) error
 		file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 		if errors.Is(err, os.ErrExist) {
 			number := fmt.Sprintf("(%d)", i)
+			stem := truncateExportName(name, nameLimit-len(number)) + idSuffix
 			if ext == ".tar" {
-				filename = filepath.Join(dir, name+idSuffix+number+ext)
+				filename = filepath.Join(dir, stem+number+ext)
 			} else {
-				filename = filepath.Join(dir, number+truncateExportName(name, nameLimit-len(number))+idSuffix+ext)
+				filename = filepath.Join(dir, number+stem+ext)
 			}
 			continue
 		}

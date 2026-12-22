@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/gofrs/uuid"
 	"github.com/jarcoal/httpmock"
@@ -21,6 +20,8 @@ import (
 	"github.com/meshery/meshkit/models/oci"
 	"github.com/meshery/schemas/models/core"
 	"github.com/stretchr/testify/require"
+	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chartutil"
 )
 
 // TestErrDoRequestNilError ensures ErrDoRequest does not panic when err is nil.
@@ -310,6 +311,8 @@ func TestExportDesignFileExtension(t *testing.T) {
 
 	archive := exportOCIArchive(t, "0.0.1")
 	longName := strings.Repeat("é", 119)
+	longFirst := strings.Repeat("é", 114) + "_ef1234567890.tar"
+	longRepeated := strings.Repeat("é", 112) + "_ef1234567890(%d).tar"
 	tests := []struct {
 		name, designType, sourceType, downloadPath, wantFile, contentType, repeatFormat, displayName string
 	}{
@@ -323,8 +326,8 @@ func TestExportDesignFileExtension(t *testing.T) {
 		{"original Design archive is a tar", "original", string(models.Design), "/Design", "my-design_ef1234567890.tar", "application/x-tar", "my-design_ef1234567890(%d).tar", ""},
 		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
 		{"original legacy text design is yaml", "original", string(models.Design), "/Design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
-		{"long original OCI archive can be reimported", "original", "meshery-design", "/meshery-design", "_ef1234567890.tar", "application/tar", "_ef1234567890(%d).tar", longName},
-		{"long generated OCI archive can be reimported", "oci", "meshery-design", "?oci=true", "_ef1234567890.tar", "application/tar", "_ef1234567890(%d).tar", longName},
+		{"long original OCI archive can be reimported", "original", "meshery-design", "/meshery-design", longFirst, "application/tar", longRepeated, longName},
+		{"long generated OCI archive can be reimported", "oci", "meshery-design", "?oci=true", longFirst, "application/tar", longRepeated, longName},
 	}
 
 	for _, tt := range tests {
@@ -370,19 +373,6 @@ func TestExportDesignFileExtension(t *testing.T) {
 			if err := exportDesign(testContext.BaseURL, design, tt.designType); err != nil {
 				t.Fatalf("exportDesign: %v", err)
 			}
-			var prefix string
-			if isTar && tt.displayName != "" {
-				entries, err := os.ReadDir(outputDir)
-				if err != nil || len(entries) != 1 {
-					t.Fatalf("first export wrote %d files: %v", len(entries), err)
-				}
-				var ok bool
-				prefix, ok = strings.CutSuffix(entries[0].Name(), tt.wantFile)
-				if !ok || prefix == "" || !strings.HasPrefix(tt.displayName, prefix) || !utf8.ValidString(prefix) {
-					t.Fatalf("expected a valid shortened display name followed by %q, got %q", tt.wantFile, entries[0].Name())
-				}
-			}
-
 			const repeats = 11
 			start := make(chan struct{})
 			results := make(chan error, repeats)
@@ -399,9 +389,9 @@ func TestExportDesignFileExtension(t *testing.T) {
 				}
 			}
 
-			filenames := []string{prefix + tt.wantFile}
+			filenames := []string{tt.wantFile}
 			for i := 1; i <= repeats; i++ {
-				filenames = append(filenames, prefix+fmt.Sprintf(tt.repeatFormat, i))
+				filenames = append(filenames, fmt.Sprintf(tt.repeatFormat, i))
 			}
 			var importDir string
 			if isTar {
@@ -429,6 +419,35 @@ func TestExportDesignFileExtension(t *testing.T) {
 	}
 }
 
+func TestWriteExportFileLongHelmArchive(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	const design = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
+	chartPath, err := chartutil.Save(&chart.Chart{Metadata: &chart.Metadata{
+		APIVersion: "v2", Name: "my-chart", Version: "0.1.0",
+	}}, t.TempDir())
+	require.NoError(t, err)
+	archive, err := os.ReadFile(chartPath)
+	require.NoError(t, err)
+
+	output, importDir := t.TempDir(), t.TempDir()
+	names := []string{
+		strings.Repeat("h", 225) + "_ef1234567890.tar.gz",
+		"(1)" + strings.Repeat("h", 222) + "_ef1234567890.tar.gz",
+	}
+	for _, name := range names {
+		require.NoError(t, writeExportFile(output, strings.Repeat("h", 230), design, ".tar.gz", archive))
+		data, err := os.ReadFile(filepath.Join(output, name))
+		require.NoError(t, err)
+		require.Equal(t, archive, data)
+		file, err := files.SanitizeFile(data, name, importDir, files.ValidIacExtensions)
+		require.NoError(t, err)
+		identified, err := files.IdentifyFile(file)
+		require.NoError(t, err)
+		require.Equal(t, core.HelmChart, identified.Type)
+	}
+}
+
 func TestExportDesignMixedOCI(t *testing.T) {
 	testContext := utils.InitTestEnvironment(t)
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
@@ -436,7 +455,7 @@ func TestExportDesignMixedOCI(t *testing.T) {
 	utils.TokenFlag = utils.GetToken(t)
 
 	const design = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
-	pattern := models.MesheryPattern{Name: "my-design"}
+	pattern := models.MesheryPattern{Name: strings.Repeat("m", 230)}
 	pattern.Type.String, pattern.Type.Valid = string(core.MesheryDesign), true
 	data, err := json.Marshal(pattern)
 	require.NoError(t, err)
@@ -492,7 +511,10 @@ func TestExportDesignMixedOCI(t *testing.T) {
 			require.Len(t, entries, 2)
 			var exported [][]byte
 			importDir := t.TempDir()
-			for _, filename := range []string{"my-design_ef1234567890.tar", "my-design_ef1234567890(1).tar"} {
+			for _, filename := range []string{
+				strings.Repeat("m", 228) + "_ef1234567890.tar",
+				strings.Repeat("m", 225) + "_ef1234567890(1).tar",
+			} {
 				data, err := os.ReadFile(filepath.Join(outputDir, filename))
 				require.NoError(t, err)
 				exported = append(exported, data)
