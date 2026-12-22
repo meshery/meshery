@@ -2558,10 +2558,19 @@ func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.Even
 		return nil, err
 	}
 
+	var readCount int64
+	if err := e.DB.Model(&events.Event{}).
+		Where("status = ? AND (owner = ? OR owner = ?)", events.Read, userID, sysID).
+		Count(&readCount).Error; err != nil {
+		return nil, err
+	}
+
 	return &EventsResponse{
 		Events:               eventsDB,
+		Page:                 page,
 		PageSize:             eventsFilter.Limit,
 		TotalCount:           count,
+		ReadCount:            readCount,
 		CountBySeverityLevel: countBySeverity,
 	}, nil
 }

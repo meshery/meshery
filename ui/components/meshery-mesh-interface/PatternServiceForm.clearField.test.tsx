@@ -246,6 +246,114 @@ describe('clearing a component settings field', () => {
     );
   });
 
+  it('leaves a cleared string array item empty instead of null', async () => {
+    const user = userEvent.setup();
+    const onSettingsChange = vi.fn();
+    await mountForm(
+      {
+        type: 'object',
+        properties: {
+          // Mirrors `capsule` / `CapsuleConfiguration` `spec.userGroups`.
+          userGroups: {
+            type: 'array',
+            items: { type: 'string' },
+            default: ['capsule.clastix.io'],
+          },
+        },
+      },
+      onSettingsChange,
+    );
+
+    const input = document.querySelector('input[id$="_userGroups_0"]') as HTMLInputElement;
+    expect(input.value).toBe('capsule.clastix.io');
+
+    await clearField(user, input);
+    expect(input.value).toBe('');
+
+    await user.tab();
+    // Clearing emits undefined for the item, which ArrayField keeps as an empty
+    // slot, and the design then serialises it as `null` — not a valid `string`
+    // item. ui:emptyValue on the items uiSchema makes it settle on ''.
+    //
+    // Keep the poll shorter than the test timeout so a regression reports the
+    // emitted payload (`userGroups: [null]`) instead of a generic timeout.
+    await waitFor(
+      () => {
+        const settings = onSettingsChange.mock.calls.at(-1)?.[0];
+        expect(settings).toMatchObject({ userGroups: [''] });
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it('leaves a const string array item alone so it never becomes an invalid empty string', async () => {
+    const user = userEvent.setup();
+    const onSettingsChange = vi.fn();
+    await mountForm(
+      {
+        type: 'object',
+        properties: {
+          userGroups: {
+            type: 'array',
+            items: { type: 'string', const: 'capsule.clastix.io' },
+            default: ['capsule.clastix.io'],
+          },
+        },
+      },
+      onSettingsChange,
+    );
+
+    const input = document.querySelector('input[id$="_userGroups_0"]') as HTMLInputElement;
+    expect(input.value).toBe('capsule.clastix.io');
+
+    await clearField(user, input);
+    expect(input.value).toBe('');
+
+    await user.tab();
+    // ui:emptyValue must not be applied to a const item: '' does not satisfy
+    // the const, so the cleared slot keeps its empty sentinel (null) instead.
+    await waitFor(
+      () => {
+        const settings = onSettingsChange.mock.calls.at(-1)?.[0];
+        expect(settings).toBeDefined();
+        expect(settings.userGroups?.[0] ?? null).toBeNull();
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it('accepts a replacement value after clearing a string array item', async () => {
+    const user = userEvent.setup();
+    const onSettingsChange = vi.fn();
+    await mountForm(
+      {
+        type: 'object',
+        properties: {
+          userGroups: {
+            type: 'array',
+            items: { type: 'string' },
+            default: ['capsule.clastix.io'],
+          },
+        },
+      },
+      onSettingsChange,
+    );
+
+    const input = document.querySelector('input[id$="_userGroups_0"]') as HTMLInputElement;
+    await clearField(user, input);
+    await user.keyboard('system:masters');
+    expect(input.value).toBe('system:masters');
+
+    await user.tab();
+    await waitFor(
+      () =>
+        expect(onSettingsChange.mock.calls.at(-1)?.[0]).toMatchObject({
+          userGroups: ['system:masters'],
+        }),
+      { timeout: 5000 },
+    );
+  });
+
   it('still clears a field that has no default', async () => {
     const user = userEvent.setup();
     // ConfigMap exposes no plain string field without a default, so use a
