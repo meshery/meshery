@@ -182,6 +182,7 @@ probe:
     initialDelaySeconds: 0
     periodSeconds: 10
     failureThreshold: 30  # 30 * 10s = 5 minutes max startup time
+    timeoutSeconds: 5
 ```
 
 ## Monitoring and Troubleshooting
