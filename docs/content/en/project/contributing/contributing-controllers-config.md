@@ -461,6 +461,15 @@ rules govern it:
   resource and the Secret: it needs no watch RBAC, holds no watch stream per
   remote cluster, and costs API calls only while the connection is already
   broken.
+- **A missing token is waited for within the connection.** When the first
+  attach finds the `meshery-nats-auth` token missing, it keeps one startup retry
+  (`brokerStartupRetry`, `server/models/broker_supervisor.go`) that rereads the
+  token on each recheck and attaches once it appears, using the latest inputs of
+  the same live session. The retry stops when its lifecycle ends, a new session
+  starts, the deployment mode changes, or the connection is removed. A new
+  lifecycle that arrives while the token is still missing replaces the pending
+  retry's inputs, so MeshSync attaches once under that lifecycle with its own
+  provider token. A stale token read that finishes after teardown is discarded.
 
 ## What each deployment mode can apply
 
@@ -664,8 +673,11 @@ Unit coverage that exists today:
   the outage clock resetting on reconnect, a removed handler ending its
   supervisor, the real ticker driving a rebuild, a failed rebuild keeping the
   old handler and retrying, the live `IsConnected()` check deciding whether to
-  accept or roll back a replacement after re-acquiring `meshsyncMutex`, and a
-  handler that fails to start closing its broker connection.
+  accept or roll back a replacement after re-acquiring `meshsyncMutex`, a
+  handler that fails to start closing its broker connection, and the startup
+  token wait (`TestBrokerStartup*`): attaching once the token appears,
+  a replacement lifecycle taking over, the stop conditions, and a mode change
+  not blocked by a pending token read.
 - `server/models/operator_chart_version_test.go` - `operator.version` selecting
   the operator Helm chart version, the layering it resolves through, and the
   cases where a chart-version reconcile must not touch the cluster.
