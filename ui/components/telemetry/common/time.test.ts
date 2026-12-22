@@ -53,6 +53,22 @@ describe('renderLegend label escaping', () => {
     },
   );
 
+  it('preserves literal braces around legacy, extended, and missing tokens', () => {
+    expect(
+      renderLegend('{{{\njob\n}}} {{{地域{区}名}}} {{{missing}}} {{{missing-key}}}', {
+        job: 'api',
+        '地域{区}名': 'checkout',
+      }),
+    ).toBe('{api} {checkout} {} {{{missing-key}}}');
+  });
+
+  it.each(['\r', '\n', '\r\n'])('requires an exact token for an internal %j', (lineBreak) => {
+    const key = `地${lineBreak}域`;
+    expect(renderLegend(`{{${key}}} / {{ ${key} }}`, { [key]: 'checkout' })).toBe(
+      `checkout / {{ ${key} }}`,
+    );
+  });
+
   it('preserves unmatched extended tokens and clears missing legacy tokens per series', () => {
     const result = [
       { metric: { job: 'api', 'service-name': 'checkout' }, values: [[60, '1']] },

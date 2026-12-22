@@ -79,8 +79,10 @@ The dashboard library remains available for browsing while pin edits are disable
 - Saved Prometheus legend templates can use hyphenated and Unicode label keys.
   For example, `{{service-name}}` and `{{地域}}` display the value of the exact
   label returned for each series. Meshery tries the token exactly as written
-  before treating surrounding whitespace as padding. If a series lacks that label, the placeholder
-  stays visible.
+  before treating surrounding whitespace as padding. For keys with an internal
+  carriage return or line feed, the token must match the label key exactly,
+  including any surrounding whitespace. Unmatched extended placeholders stay
+  visible, while missing legacy placeholders render as empty text.
 - A shared **time range** picker (last 5 minutes up to last 7 days) applies to
   every panel; use **Refresh** to reload on demand or set an auto-refresh
   interval.

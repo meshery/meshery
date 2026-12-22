@@ -76,7 +76,7 @@ export function renderLegend(
   // metric labels" — treat it the same as an unset legendFormat.
   if (legendFormat && legendFormat.trim() !== '' && legendFormat.trim() !== '__auto') {
     return legendFormat.replace(
-      /\{\{((?:[^{}]|\{(?!\{)|\}(?!\}))+?)\}\}/g,
+      /\{\{(?!\{)((?:[^{}]|\{(?!\{)|\}(?!\}))+?)\}\}/g,
       (placeholder, token: string) => {
         if (Object.prototype.hasOwnProperty.call(metric, token)) return metric[token];
         const key = token.trim();
