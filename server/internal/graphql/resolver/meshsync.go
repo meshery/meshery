@@ -13,6 +13,7 @@ import (
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/models"
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/spf13/viper"
 )
@@ -71,9 +72,27 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 	}
 
 	if actions.ClearDb == "true" {
-		// Copies mesherydb.sql from models.UserDataFolder() into its .archive/mesherydb.sql,
+		// Copies mesherydb.sql from models.UserDataFolder() into a unique archive,
 		// then drops all DB tables (except events) and re-migrates system tables.
 		if actions.HardReset == "true" {
+			// Held for the whole workflow, including the archive copy and the
+			// seeding goroutine below, and shared with the REST reset path so the
+			// two cannot overlap. Acquired before the archive copy so a refused
+			// concurrent reset cannot truncate the only pre-reset archive.
+			// dbHandler's own lock is released when this function returns, which
+			// leaves the goroutine unprotected: a second reset could acquire it
+			// and drop tables mid-seed. seedingStarted makes sure every early
+			// return below still releases.
+			if !models.TryAcquireResetLock() {
+				return "", handlers.ErrResetInProgress()
+			}
+			seedingStarted := false
+			defer func() {
+				if !seedingStarted {
+					models.ReleaseResetLock()
+				}
+			}()
+
 			mesherydbPath := models.UserDataFolder()
 			archiveDir := path.Join(mesherydbPath, ".archive")
 			if err := os.MkdirAll(archiveDir, 0700); err != nil {
@@ -84,20 +103,24 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 			}
 
 			src := path.Join(mesherydbPath, "mesherydb.sql")
-			dst := path.Join(mesherydbPath, ".archive/mesherydb.sql")
-
 			fin, err := os.Open(src)
 			if err != nil {
 				return "", err
 			}
 
-			fout, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+			fout, err := os.CreateTemp(archiveDir, "mesherydb-*.sql")
 			if err != nil {
 				if closeErr := fin.Close(); closeErr != nil {
 					return "", errors.Join(err, closeErr)
 				}
 				return "", err
 			}
+			archiveComplete := false
+			defer func() {
+				if !archiveComplete {
+					_ = os.Remove(fout.Name())
+				}
+			}()
 			if err := fout.Chmod(0600); err != nil {
 				if closeErr := errors.Join(fin.Close(), fout.Close()); closeErr != nil {
 					return "", errors.Join(err, closeErr)
@@ -121,27 +144,12 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 			if err := fout.Close(); err != nil {
 				return "", err
 			}
+			archiveComplete = true
 
 			dbHandler := provider.GetGenericPersister()
 			if dbHandler == nil {
 				return "", model.ErrEmptyHandler
 			}
-
-			// Held for the whole workflow, including the seeding goroutine below,
-			// and shared with the REST reset path so the two cannot overlap.
-			// dbHandler's own lock is released when this function returns, which
-			// leaves the goroutine unprotected: a second reset could acquire it
-			// and drop tables mid-seed. seedingStarted makes sure every early
-			// return below still releases.
-			if !models.TryAcquireResetLock() {
-				return "", handlers.ErrResetInProgress()
-			}
-			seedingStarted := false
-			defer func() {
-				if !seedingStarted {
-					models.ReleaseResetLock()
-				}
-			}()
 
 			dbHandler.Lock()
 			defer dbHandler.Unlock()
@@ -154,6 +162,7 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 
 			var krh *models.KeysRegistrationHelper
 			var rm *registry.RegistryManager
+			var indexErr error
 			if err := localProvider.WithExtensionReset(func() error {
 				if r.Log != nil {
 					r.Log.Info("Dropping Meshery Database")
@@ -187,10 +196,14 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 				// re-create only a stale subset of tables.
 				err = models.AutoMigrateSystemTables(dbHandler)
 				if err != nil {
-					if r.Log != nil {
-						r.Log.Error(err)
+					if mkerrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode {
+						if r.Log != nil {
+							r.Log.Error(err)
+						}
+						return err
 					}
-					return err
+					// Required migrations succeeded; restore system state even if this optional index failed.
+					indexErr = err
 				}
 
 				krh, err = models.NewKeysRegistrationHelper(dbHandler, r.Log)
@@ -231,6 +244,9 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 					models.SeedComponents(r.Log, r.Config, rm, dbHandler)
 				})
 			}()
+			if indexErr != nil {
+				return "", fmt.Errorf("%s: %w", models.ErrWorkspaceDesignMappingIndexCode, indexErr)
+			}
 			if r.Log != nil {
 				r.Log.Info("Hard reset complete.")
 			}

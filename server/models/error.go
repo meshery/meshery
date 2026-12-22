@@ -189,6 +189,7 @@ const (
 	ErrMigrateConnectionTypeCode          = "meshery-server-1526"
 	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1527"
 	ErrResultsProfileIndexCode            = "meshery-server-1529"
+	ErrWorkspaceDesignMappingIndexCode    = "meshery-server-1531"
 )
 
 var (
@@ -1137,6 +1138,17 @@ func ErrResultsProfileIndex(err error) error {
 		ErrResultsProfileIndexCode,
 		errors.Alert,
 		[]string{"Meshery Server could not index saved performance results by profile"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
+func ErrWorkspaceDesignMappingIndex(err error) error {
+	return errors.New(
+		ErrWorkspaceDesignMappingIndexCode,
+		errors.Alert,
+		[]string{"Meshery Server could not index workspace design mappings"},
 		[]string{err.Error()},
 		[]string{"The database is read-only, locked by another process or not reachable"},
 		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},

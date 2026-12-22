@@ -1,12 +1,14 @@
 import React from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useGetDatabaseSummaryQuery, tableProps } = vi.hoisted(() => ({
+const { useGetDatabaseSummaryQuery, tableProps, refetch, notify } = vi.hoisted(() => ({
+  refetch: vi.fn(),
+  notify: vi.fn(),
   useGetDatabaseSummaryQuery: vi.fn((_args: Record<string, unknown>) => ({
     data: { tables: [], totalTables: 40 },
-    refetch: vi.fn(),
+    refetch,
   })),
   tableProps: { current: null as any },
 }));
@@ -18,7 +20,7 @@ vi.mock('@/assets/styles/general/tool.styles', () => ({
   ToolWrapper: ({ children }: any) => <div>{children}</div>,
 }));
 vi.mock('../utils/hooks/useNotification', () => ({
-  useNotification: () => ({ notify: vi.fn() }),
+  useNotification: () => ({ notify }),
 }));
 // Run debounced handlers synchronously so the test doesn't depend on timers.
 vi.mock('../utils/debounce', () => ({ default: (fn: any) => fn }));
@@ -30,7 +32,11 @@ vi.mock('../utils/custom-search', () => ({
   ),
 }));
 vi.mock('@sistent/sistent', () => ({
-  Button: ({ children, onClick }: any) => <button onClick={onClick}>{children}</button>,
+  Button: ({ children, onClick, 'data-testid': testId }: any) => (
+    <button data-testid={testId} onClick={onClick}>
+      {children}
+    </button>
+  ),
   Typography: ({ children }: any) => <span>{children}</span>,
   useTheme: () => ({ palette: { error: { dark: '#000' } } }),
   PROMPT_VARIANTS: { DANGER: 'danger' },
@@ -41,6 +47,7 @@ vi.mock('@sistent/sistent', () => ({
 }));
 
 import DatabaseSummary from './DatabaseSummary';
+import resetDatabase from '@/graphql/queries/ResetDatabaseQuery';
 
 const lastQueryArgs = () => useGetDatabaseSummaryQuery.mock.calls.at(-1)![0];
 
@@ -48,6 +55,9 @@ describe('DatabaseSummary', () => {
   beforeEach(() => {
     useGetDatabaseSummaryQuery.mockClear();
     tableProps.current = null;
+    refetch.mockClear();
+    notify.mockClear();
+    vi.mocked(resetDatabase).mockReset();
   });
 
   it('goes back to the first page when searching from a later page', async () => {
@@ -71,4 +81,41 @@ describe('DatabaseSummary', () => {
     act(() => tableProps.current.options.onColumnSortChange('name', 'desc'));
     expect(lastQueryArgs()).toMatchObject({ order: 'name desc' });
   });
+
+  it('warns and refreshes after a reset whose optional index failed', async () => {
+    vi.mocked(resetDatabase).mockReturnValue({
+      subscribe: ({ error }: any) => error(new Error('meshery-server-1531: index creation failed')),
+    } as any);
+    render(<DatabaseSummary promptRef={{ current: { show: async () => 'RESET' } }} />);
+
+    await userEvent.click(screen.getByTestId('database-reset-button'));
+
+    await waitFor(() => expect(refetch).toHaveBeenCalledOnce());
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('Database reset was applied'),
+      }),
+    );
+  });
+
+  it.each(['network failed', 'meshery-server-1530: metrics server failed'])(
+    'does not mistake %s for an applied reset',
+    async (message) => {
+      vi.mocked(resetDatabase).mockReturnValue({
+        subscribe: ({ error }: any) => error(new Error(message)),
+      } as any);
+      render(<DatabaseSummary promptRef={{ current: { show: async () => 'RESET' } }} />);
+
+      await userEvent.click(screen.getByTestId('database-reset-button'));
+
+      await waitFor(() =>
+        expect(notify).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: expect.stringContaining('could not be confirmed'),
+          }),
+        ),
+      );
+      expect(refetch).toHaveBeenCalledOnce();
+    },
+  );
 });

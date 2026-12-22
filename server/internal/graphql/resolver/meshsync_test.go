@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/99designs/gqlgen/graphql"
 	"github.com/meshery/meshery/server/handlers"
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	"github.com/meshery/meshery/server/models"
@@ -316,11 +317,11 @@ func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
 	if err := os.Chmod(archiveDir, 0o755); err != nil {
 		t.Fatalf("failed to set archive dir permissions: %v", err)
 	}
-	snapshotPath := filepath.Join(archiveDir, "mesherydb.sql")
-	if err := os.WriteFile(snapshotPath, []byte("stale-backup"), 0o644); err != nil {
+	stalePath := filepath.Join(archiveDir, "mesherydb.sql")
+	if err := os.WriteFile(stalePath, []byte("stale-backup"), 0o644); err != nil {
 		t.Fatalf("failed to create stale snapshot file: %v", err)
 	}
-	if err := os.Chmod(snapshotPath, 0o644); err != nil {
+	if err := os.Chmod(stalePath, 0o644); err != nil {
 		t.Fatalf("failed to set stale snapshot permissions: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(configDir, "mesherydb.sql"), []byte("sqlite-backup"), 0o600); err != nil {
@@ -398,6 +399,15 @@ func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
 	if perm := archiveInfo.Mode().Perm(); perm != 0o700 {
 		t.Fatalf("expected archive dir permissions 0700, got %04o", perm)
 	}
+	snapshots, err := filepath.Glob(filepath.Join(archiveDir, "mesherydb-*.sql"))
+	if err != nil || len(snapshots) != 1 {
+		t.Fatalf("expected one new archive, got %v (err=%v)", snapshots, err)
+	}
+	snapshotPath := snapshots[0]
+	staleBytes, err := os.ReadFile(stalePath)
+	if err != nil || string(staleBytes) != "stale-backup" {
+		t.Fatalf("previous archive was overwritten: %q (err=%v)", staleBytes, err)
+	}
 	snapshotInfo, err := os.Stat(snapshotPath)
 	if err != nil {
 		t.Fatalf("expected archived database backup in temp config dir, got %v", err)
@@ -415,6 +425,32 @@ func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
 
 	if !waitForResetLock() {
 		t.Fatal("timed out waiting for background reset seeding to finish")
+	}
+
+	if err := os.WriteFile(filepath.Join(configDir, "mesherydb.sql"), []byte("post-reset-state"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.resyncCluster(resyncCtxWithUser(models.LocalProviderUser()), lp, actions, ""); err != nil {
+		t.Fatalf("second hard reset failed: %v", err)
+	}
+	if !waitForResetLock() {
+		t.Fatal("timed out waiting for second reset seeding to finish")
+	}
+	snapshots, err = filepath.Glob(filepath.Join(archiveDir, "mesherydb-*.sql"))
+	if err != nil || len(snapshots) != 2 {
+		t.Fatalf("expected two distinct archives, got %v (err=%v)", snapshots, err)
+	}
+	snapshotBytes, err = os.ReadFile(snapshotPath)
+	if err != nil || string(snapshotBytes) != "sqlite-backup" {
+		t.Fatalf("first reset archive was overwritten: %q (err=%v)", snapshotBytes, err)
+	}
+	secondArchive := snapshots[0]
+	if secondArchive == snapshotPath {
+		secondArchive = snapshots[1]
+	}
+	secondBytes, err := os.ReadFile(secondArchive)
+	if err != nil || string(secondBytes) != "post-reset-state" {
+		t.Fatalf("second archive does not hold the new snapshot: %q (err=%v)", secondBytes, err)
 	}
 
 	propsAfterReset := lp.GetProviderProperties()
@@ -445,6 +481,81 @@ func TestResyncCluster_HardResetClearsLocalProviderExtensions(t *testing.T) {
 	if len(stored.Extensions.Navigator) != 1 || stored.Extensions.Navigator[0].Title != "Snapshot" {
 		t.Fatalf("expected only Snapshot to be persisted, got %+v", stored.Extensions.Navigator)
 	}
+}
+
+// TestResyncCluster_RefusedHardResetKeepsArchive is the regression test for a
+// concurrent hard reset truncating the only pre-reset archive before the reset
+// lock refused it: the archive copy must happen after the lock is acquired.
+func TestResyncCluster_RefusedHardResetKeepsArchive(t *testing.T) {
+	originalUserDataFolder := viper.Get("USER_DATA_FOLDER")
+	t.Cleanup(func() { viper.Set("USER_DATA_FOLDER", originalUserDataFolder) })
+	viper.Set("USER_DATA_FOLDER", "")
+
+	tempHome := t.TempDir()
+	origWD, wdErr := os.Getwd()
+	if wdErr == nil {
+		_ = os.Chdir(tempHome)
+		t.Cleanup(func() { _ = os.Chdir(origWD) })
+	}
+	t.Setenv("HOME", tempHome)
+	t.Setenv("USERPROFILE", tempHome)
+	configDir := filepath.Join(tempHome, ".meshery", "config")
+	archiveDir := filepath.Join(configDir, ".archive")
+	if err := os.MkdirAll(archiveDir, 0o700); err != nil {
+		t.Fatalf("failed to create archive dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "mesherydb.sql"), []byte("post-reset-state"), 0o600); err != nil {
+		t.Fatalf("failed to create mock db file: %v", err)
+	}
+	archivePath := filepath.Join(archiveDir, "mesherydb.sql")
+	if err := os.WriteFile(archivePath, []byte("pre-reset-backup"), 0o600); err != nil {
+		t.Fatalf("failed to create pre-reset archive: %v", err)
+	}
+
+	if !models.TryAcquireResetLock() {
+		t.Fatal("reset lock was already held")
+	}
+	defer models.ReleaseResetLock()
+
+	r := &Resolver{Config: &models.HandlerConfig{}}
+	actions := &model.ReSyncActions{ClearDb: "true", HardReset: "true"}
+	_, err := r.resyncCluster(resyncCtxWithUser(models.LocalProviderUser()), &models.DefaultLocalProvider{}, actions, "")
+
+	got, readErr := os.ReadFile(archivePath)
+	if readErr != nil {
+		t.Fatalf("failed to read archive: %v", readErr)
+	}
+	if string(got) != "pre-reset-backup" {
+		t.Fatalf("refused reset overwrote the archive: got %q", string(got))
+	}
+	if code := meshkiterrors.GetCode(err); code != handlers.ErrResetInProgressCode {
+		t.Fatalf("expected code %s, got %v", handlers.ErrResetInProgressCode, err)
+	}
+}
+
+func TestResyncCluster_FailedArchiveCopyCleansUpAndUnlocks(t *testing.T) {
+	dir := t.TempDir()
+	original := viper.Get("USER_DATA_FOLDER")
+	t.Cleanup(func() { viper.Set("USER_DATA_FOLDER", original) })
+	viper.Set("USER_DATA_FOLDER", dir)
+
+	// Opening a directory succeeds, but copying it as a database file fails.
+	if err := os.Mkdir(filepath.Join(dir, "mesherydb.sql"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := &Resolver{}
+	actions := &model.ReSyncActions{ClearDb: "true", HardReset: "true"}
+	if _, err := r.resyncCluster(resyncCtxWithUser(models.LocalProviderUser()), &models.DefaultLocalProvider{}, actions, ""); err == nil {
+		t.Fatal("expected archive copy to fail")
+	}
+	files, err := os.ReadDir(filepath.Join(dir, ".archive"))
+	if err != nil || len(files) != 0 {
+		t.Fatalf("failed copy left an incomplete archive: %v (err=%v)", files, err)
+	}
+	if !models.TryAcquireResetLock() {
+		t.Fatal("failed archive copy kept the reset lock")
+	}
+	models.ReleaseResetLock()
 }
 
 func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *testing.T) {
@@ -679,6 +790,54 @@ func TestResyncCluster_HardResetSerializesConcurrentMutationAndClearsOnError(t *
 		}
 		if len(stored.Extensions.Navigator) != 1 || stored.Extensions.Navigator[0].Title != "Snapshot" {
 			t.Fatalf("expected only Snapshot persisted after failed reset, got %+v", stored.Extensions.Navigator)
+		}
+	})
+
+	t.Run("workspace index failure reports error but restores local provider state", func(t *testing.T) {
+		r, lp, _, dbHandler := setupEnv(t)
+		if err := lp.SeedDefaultOrganization(); err != nil {
+			t.Fatal(err)
+		}
+		var injected atomic.Bool
+		if err := dbHandler.DB.Callback().Raw().Before("gorm:raw").Register("test:fail_graphql_workspace_index", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "CREATE INDEX IF NOT EXISTS idx_workspaces_designs_mappings_workspace_design") && injected.CompareAndSwap(false, true) {
+				_ = tx.AddError(errors.New("injected workspace index failure"))
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		actions := &model.ReSyncActions{ClearDb: "true", HardReset: "true"}
+		_, err := r.resyncCluster(resyncCtxWithUser(models.LocalProviderUser()), lp, actions, "")
+		if err == nil ||
+			!strings.Contains(err.Error(), models.ErrWorkspaceDesignMappingIndexCode) ||
+			meshkiterrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode {
+			t.Fatalf("reset must report the workspace index code: %v", err)
+		}
+		wireError, marshalErr := json.Marshal(graphql.DefaultErrorPresenter(context.Background(), err))
+		if marshalErr != nil || !strings.Contains(string(wireError), models.ErrWorkspaceDesignMappingIndexCode) {
+			t.Fatalf("GraphQL error does not expose the index code: %s (err=%v)", wireError, marshalErr)
+		}
+		if !injected.Load() {
+			t.Fatal("reset did not attempt the workspace index")
+		}
+		if !waitForResetLock() {
+			t.Fatal("background seeding did not finish")
+		}
+		var count int64
+		if err := dbHandler.Table("organizations").Count(&count).Error; err != nil || count != 1 {
+			t.Fatalf("default organization after index failure: count=%d err=%v", count, err)
+		}
+		if dbHandler.Migrator().HasIndex("workspaces_designs_mappings", "idx_workspaces_designs_mappings_workspace_design") {
+			t.Fatal("failed index unexpectedly exists")
+		}
+		if !dbHandler.Migrator().HasIndex("events", "idx_events_open_correlation") {
+			t.Fatal("required event index was skipped")
+		}
+		if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
+			t.Fatalf("restart must retry the index: %v", err)
+		}
+		if !dbHandler.Migrator().HasIndex("workspaces_designs_mappings", "idx_workspaces_designs_mappings_workspace_design") {
+			t.Fatal("restart did not create the workspace design mapping index")
 		}
 	})
 
