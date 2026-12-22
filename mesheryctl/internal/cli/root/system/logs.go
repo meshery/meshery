@@ -82,8 +82,9 @@ func streamPodLogs(ctx context.Context, client kubernetes.Interface, namespace, 
 
 // printPodLogs prints the logs of every container in pods. A container whose
 // logs cannot be opened, such as one that is still waiting to start, is skipped
-// with a warning so that it does not hide the logs of the others. It is an error
-// only when no container's logs could be opened.
+// with a warning so that it does not hide the logs of the others. It returns an
+// error only when no container's logs could be opened, when ctx is cancelled,
+// or when reading a stream fails without follow.
 func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCorev1.Pod, follow bool) error {
 	var wg sync.WaitGroup
 	var openErrs []error
