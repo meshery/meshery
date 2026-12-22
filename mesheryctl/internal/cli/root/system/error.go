@@ -90,6 +90,7 @@ const (
 	ErrPrerequisitesNotMetCode            = "mesheryctl-1279"
 	ErrOperatorPodsMissingCode            = "mesheryctl-1280"
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
+	ErrMesheryEndpointUnreachableCode     = "mesheryctl-1291"
 )
 
 var (
@@ -767,4 +768,18 @@ func ErrOperatorPodsUnready() error {
 		[]string{"Meshery Operator has no ready pods. Matching pods exist, but none are ready and non-terminating."},
 		[]string{"The Operator pods may be starting, restarting, or terminating."},
 		[]string{"Check the Operator pod events and logs, then rerun mesheryctl system check --operator."})
+}
+
+func ErrMesheryEndpointUnreachable(detail string) error {
+	e := errors.New(
+		ErrMesheryEndpointUnreachableCode,
+		errors.Alert,
+		[]string{"Meshery endpoint is unreachable"},
+		[]string{"Unable to reach the Meshery UI endpoint in the Kubernetes cluster"},
+		[]string{"None of the discovered internal, external, or Kubernetes API host endpoints for Meshery are reachable from this host"},
+		[]string{"Run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding"})
+	if detail != "" {
+		e.LongDescription = append(e.LongDescription, " "+detail)
+	}
+	return e
 }

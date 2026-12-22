@@ -75,7 +75,16 @@ export function renderLegend(
   // Grafana uses the sentinel "__auto" to mean "derive the series name from the
   // metric labels" — treat it the same as an unset legendFormat.
   if (legendFormat && legendFormat.trim() !== '' && legendFormat.trim() !== '__auto') {
-    return legendFormat.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_m, key) => metric[key] ?? '');
+    return legendFormat.replace(
+      /\{\{(?!\{)((?:[^{}]|\{(?!\{)|\}(?!\}))+?)\}\}/g,
+      (placeholder, token: string) => {
+        if (Object.prototype.hasOwnProperty.call(metric, token)) return metric[token];
+        const key = token.trim();
+        if (!key || /[\r\n]/.test(key)) return placeholder;
+        const value = Object.prototype.hasOwnProperty.call(metric, key) ? metric[key] : undefined;
+        return value ?? (/^[\w.]+$/.test(key) ? '' : placeholder);
+      },
+    );
   }
   // A metric name stays a bare prefix unless it contains label-set syntax, in
   // which case it is rendered as an escaped __name__="..." label so it cannot
