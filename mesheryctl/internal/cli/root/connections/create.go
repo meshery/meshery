@@ -304,11 +304,15 @@ func getContexts(configFile string) ([]string, error) {
 type registeredK8sContext struct {
 	Name         string `json:"name"`
 	ConnectionID string `json:"connectionId"`
+	// Error is the server's reason for not importing the context.
+	Error string `json:"error"`
 }
 
 type saveK8sContextResponse struct {
 	RegisteredContexts []registeredK8sContext `json:"registeredContexts"`
 	ConnectedContexts  []registeredK8sContext `json:"connectedContexts"`
+	IgnoredContexts    []registeredK8sContext `json:"ignoredContexts"`
+	ErroredContexts    []registeredK8sContext `json:"erroredContexts"`
 }
 
 // setContext registers the chosen kubeconfig context with Meshery and returns
@@ -348,7 +352,29 @@ func setContext(configFile, cname string) (string, error) {
 		return "", nil
 	}
 
+	if err := importErrorForContext(response, cname); err != nil {
+		return "", err
+	}
+
 	return connectionIDForContext(response, cname), nil
+}
+
+// importErrorForContext returns an error with the server's reason when the
+// server did not import the given context. The server answers 200 either way and
+// lists such a context under erroredContexts or ignoredContexts, so the status
+// code alone does not show it. Only the selected context decides the result: a
+// failure of another context in the same kubeconfig is not an error here.
+func importErrorForContext(response saveK8sContextResponse, cname string) error {
+	for _, ctx := range slices.Concat(response.ErroredContexts, response.IgnoredContexts) {
+		if ctx.Name != cname {
+			continue
+		}
+		if ctx.Error == "" {
+			return fmt.Errorf("context %q was not imported", cname)
+		}
+		return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
+	}
+	return nil
 }
 
 // connectionIDForContext resolves the connection id for the given context name.

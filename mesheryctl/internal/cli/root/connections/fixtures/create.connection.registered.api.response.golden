@@ -1,0 +1,22 @@
+{
+  "registeredContexts": [
+    {
+      "id": "9f86d081884c7d659a2feaa0c55ad015",
+      "name": "minikube",
+      "server": "https://192.168.49.2:8443",
+      "reachable": true,
+      "connectionId": "11111111-1111-1111-1111-111111111111"
+    }
+  ],
+  "connectedContexts": [],
+  "ignoredContexts": [],
+  "erroredContexts": [
+    {
+      "id": "2c26b46b68ffc68ff99b453c1d304134",
+      "name": "staging",
+      "server": "https://staging.example.com:6443",
+      "reachable": true,
+      "error": "failed to save connection"
+    }
+  ]
+}

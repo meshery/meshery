@@ -2,7 +2,14 @@ package connections
 
 import (
 	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 // TestConnectionIDForContext exercises the connection-id resolution that backs
@@ -181,6 +188,101 @@ func TestCreateConnectionArgs(t *testing.T) {
 			err := createConnectionCmd.Args(createConnectionCmd, tt.args)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Args() error = %v, wantErr = %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestCreateConnectionReportsImportOutcome runs `connection create` against the
+// per-context answer of /api/system/kubernetes. The server answers 200 even when
+// it did not import the selected context, so the command must read the outcome
+// from the body instead of reporting the connection as created.
+func TestCreateConnectionReportsImportOutcome(t *testing.T) {
+	const kubeconfig = `apiVersion: v1
+kind: Config
+current-context: minikube
+clusters:
+- name: minikube
+  cluster:
+    server: https://192.168.49.2:8443
+contexts:
+- name: minikube
+  context:
+    cluster: minikube
+    user: minikube
+users:
+- name: minikube
+  user:
+    token: test-token
+`
+
+	tests := []struct {
+		name     string
+		response string
+		wantErr  string
+	}{
+		{
+			name:     "given the server registers the context when connection create then no error is returned",
+			response: "create.connection.registered.api.response.golden",
+		},
+		{
+			name:     "given the server cannot save the context when connection create then its reason is returned",
+			response: "create.connection.errored.api.response.golden",
+			wantErr:  `context "minikube" was not imported: failed to save connection`,
+		},
+		{
+			name:     "given the server ignores the context when connection create then its reason is returned",
+			response: "create.connection.ignored.api.response.golden",
+			wantErr:  `context "minikube" was not imported: Kubernetes context "minikube" is ignored.`,
+		},
+	}
+
+	currDir := utils.CallerDir(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			previousKubeConfig, previousConfigPath := utils.KubeConfig, utils.ConfigPath
+			t.Cleanup(func() {
+				utils.KubeConfig, utils.ConfigPath = previousKubeConfig, previousConfigPath
+			})
+			utils.KubeConfig = filepath.Join(dir, "config")
+			utils.ConfigPath = filepath.Join(dir, "kubeconfig.yaml")
+			if err := os.WriteFile(utils.KubeConfig, []byte(kubeconfig), 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := utils.RunMesheryctlCommand(t, utils.MesheryCommandRun{
+				Cmd:        ConnectionsCmd,
+				Args:       []string{"create", "--type", "minikube"},
+				CommandDir: currDir,
+				Mocks: []utils.MockURL{
+					{
+						Method:   http.MethodPost,
+						URL:      "/api/system/kubernetes/contexts",
+						Response: "create.connection.contexts.api.response.golden",
+					},
+					{
+						Method:   http.MethodPost,
+						URL:      "/api/system/kubernetes",
+						Response: tt.response,
+					},
+				},
+			})
+
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("connection create failed: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("connection create reported success for a context the server did not import")
+			}
+			if got := meshkiterrors.GetCode(err); got != utils.ErrSetKubernetesContextCode {
+				t.Errorf("error code = %q, want %q", got, utils.ErrSetKubernetesContextCode)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %q, want it to contain %q", err.Error(), tt.wantErr)
 			}
 		})
 	}
