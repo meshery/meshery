@@ -13,6 +13,6 @@ spec:
     - name: wget
       image: busybox
       command: ['wget']
-      args:  ['{{ include "meshery.fullname" . }}:{{ .Values.service.port }}']
+      args:  ['{{ include "meshery.name" . }}:{{ .Values.service.port }}']
   restartPolicy: Never
 {{- end -}}
