@@ -4,7 +4,7 @@ services:
     image: ${DESKTOP_PLUGIN_IMAGE}
     pull_policy: always
     ports:
-      - "7877:7877"
+      - "127.0.0.1:7877:7877"
   meshery:
     image: meshery/meshery:stable-latest
     pull_policy: always

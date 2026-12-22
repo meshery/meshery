@@ -2,6 +2,7 @@ package proxy_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,34 @@ import (
 	"github.com/docker/meshery-extension/vm/proxy"
 	"github.com/gorilla/websocket"
 )
+
+const testSecret = "test-secret"
+
+func newTestProxy() *proxy.Proxy {
+	return proxy.New(testSecret)
+}
+
+func secretHeader() http.Header {
+	return http.Header{proxy.SecretHeader: []string{testSecret}}
+}
+
+func withSecret(req *http.Request) *http.Request {
+	req.Header.Set(proxy.SecretHeader, testSecret)
+	return req
+}
+
+// tokenState decodes the /token response, which must be a small state object
+// and never the token itself.
+func tokenState(t *testing.T, rec *httptest.ResponseRecorder) bool {
+	t.Helper()
+	var state struct {
+		Stored bool `json:"stored"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
+		t.Fatalf("expected a JSON state from /token, got %q: %v", rec.Body.String(), err)
+	}
+	return state.Stored
+}
 
 // runRecover runs f and reports whether it panicked.
 func runRecover(f func()) (panicked bool, val interface{}) {
@@ -33,8 +62,8 @@ func TestServeHTTP_BackendUnreachable(t *testing.T) {
 	old := proxy.MesheryServerHost
 	proxy.MesheryServerHost = "127.0.0.1:1" // connection refused
 	t.Cleanup(func() { proxy.MesheryServerHost = old })
-	p := &proxy.Proxy{}
-	req := httptest.NewRequest(http.MethodGet, "http://localhost/api/system/version", nil)
+	p := newTestProxy()
+	req := withSecret(httptest.NewRequest(http.MethodGet, "http://localhost/api/system/version", nil))
 	rec := httptest.NewRecorder()
 
 	panicked, val := runRecover(func() { p.ServeHTTP(rec, req) })
@@ -50,8 +79,8 @@ func TestServeHTTP_BackendUnreachable(t *testing.T) {
 // returns a nil connection and an error. ServeHTTP must check the error and
 // return before calling ws.SetCloseHandler / handleWsMessage on the nil conn.
 func TestServeHTTP_FailedWSUpgrade(t *testing.T) {
-	p := &proxy.Proxy{}
-	req := httptest.NewRequest(http.MethodGet, "http://localhost/ws", nil) // no upgrade headers
+	p := newTestProxy()
+	req := withSecret(httptest.NewRequest(http.MethodGet, "http://localhost/ws", nil)) // no upgrade headers
 	rec := httptest.NewRecorder()
 
 	panicked, val := runRecover(func() { p.ServeHTTP(rec, req) })
@@ -85,7 +114,7 @@ func serveWithTimeout(t *testing.T, p *proxy.Proxy, req *http.Request) *httptest
 // the case when the browser completes login before the extension UI opens the
 // websocket.
 func TestServeHTTP_TokenStoreWithoutWSClient(t *testing.T) {
-	p := &proxy.Proxy{}
+	p := newTestProxy()
 	req := httptest.NewRequest(http.MethodGet, "http://localhost/token/store?token=abc", nil)
 
 	rec := serveWithTimeout(t, p, req)
@@ -94,30 +123,30 @@ func TestServeHTTP_TokenStoreWithoutWSClient(t *testing.T) {
 	}
 
 	rec = serveWithTimeout(t, p, httptest.NewRequest(http.MethodGet, "http://localhost/token", nil))
-	if got := rec.Body.String(); got != "abc" {
-		t.Fatalf("expected stored token %q, got %q", "abc", got)
+	if !tokenState(t, rec) {
+		t.Fatalf("expected a stored token, got %q", rec.Body.String())
 	}
 }
 
 // Logging out must not hang when no /ws client is connected.
 func TestServeHTTP_TokenDeleteWithoutWSClient(t *testing.T) {
-	p := &proxy.Proxy{}
+	p := newTestProxy()
 	serveWithTimeout(t, p, httptest.NewRequest(http.MethodGet, "http://localhost/token/store?token=abc", nil))
 
-	serveWithTimeout(t, p, httptest.NewRequest(http.MethodDelete, "http://localhost/token", nil))
+	serveWithTimeout(t, p, withSecret(httptest.NewRequest(http.MethodDelete, "http://localhost/token", nil)))
 
 	rec := serveWithTimeout(t, p, httptest.NewRequest(http.MethodGet, "http://localhost/token", nil))
-	if got := rec.Body.String(); got != "null" {
-		t.Fatalf("expected token to be cleared, got %q", got)
+	if tokenState(t, rec) {
+		t.Fatalf("expected token to be cleared, got %q", rec.Body.String())
 	}
 }
 
 // A connected /ws client is still told when the auth state changes.
 func TestServeHTTP_WSClientNotifiedOfAuthChanges(t *testing.T) {
-	srv := httptest.NewServer(&proxy.Proxy{})
+	srv := httptest.NewServer(newTestProxy())
 	defer srv.Close()
 
-	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws", nil)
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws", secretHeader())
 	if err != nil {
 		t.Fatalf("dial /ws: %v", err)
 	}
@@ -143,7 +172,7 @@ func TestServeHTTP_WSClientNotifiedOfAuthChanges(t *testing.T) {
 	resp.Body.Close()
 	expectMsg(proxy.AuthenticatedMsg)
 
-	req, _ := http.NewRequest(http.MethodDelete, srv.URL+"/token", nil)
+	req := withSecret(mustNewRequest(t, http.MethodDelete, srv.URL+"/token", nil))
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("delete token: %v", err)
@@ -152,11 +181,26 @@ func TestServeHTTP_WSClientNotifiedOfAuthChanges(t *testing.T) {
 	expectMsg(proxy.UnauthenticatedMsg)
 }
 
+func mustNewRequest(t *testing.T, method, url string, body *bytes.Buffer) *http.Request {
+	t.Helper()
+	var req *http.Request
+	var err error
+	if body == nil {
+		req, err = http.NewRequest(method, url, nil)
+	} else {
+		req, err = http.NewRequest(method, url, body)
+	}
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	return req
+}
+
 // dialWS opens a websocket to the proxy's /ws endpoint and consumes the
 // initial handshake message.
 func dialWS(t *testing.T, srvURL string) *websocket.Conn {
 	t.Helper()
-	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srvURL, "http")+"/ws", nil)
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srvURL, "http")+"/ws", secretHeader())
 	if err != nil {
 		t.Fatalf("dial /ws: %v", err)
 	}
@@ -172,7 +216,7 @@ func dialWS(t *testing.T, srvURL string) *websocket.Conn {
 // change must reach the newest connection instead of being split between the
 // two listeners.
 func TestServeHTTP_NewestWSClientGetsAllAuthChanges(t *testing.T) {
-	srv := httptest.NewServer(&proxy.Proxy{})
+	srv := httptest.NewServer(newTestProxy())
 	defer srv.Close()
 
 	older := dialWS(t, srv.URL)
@@ -182,7 +226,7 @@ func TestServeHTTP_NewestWSClientGetsAllAuthChanges(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/token/store?token=abc", nil)
 		want := proxy.AuthenticatedMsg
 		if i%2 == 1 {
-			req, _ = http.NewRequest(http.MethodDelete, srv.URL+"/token", nil)
+			req = withSecret(mustNewRequest(t, http.MethodDelete, srv.URL+"/token", nil))
 			want = proxy.UnauthenticatedMsg
 		}
 		resp, err := http.DefaultClient.Do(req)
@@ -221,9 +265,9 @@ func TestServeHTTP_TokenNotLogged(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
 	const secret = "s3cr3t-token-value"
-	p := &proxy.Proxy{}
+	p := newTestProxy()
 	serveWithTimeout(t, p, httptest.NewRequest(http.MethodGet, "http://localhost/token/store?token="+secret, nil))
-	serveWithTimeout(t, p, httptest.NewRequest(http.MethodGet, "http://localhost/api/system/version", nil))
+	serveWithTimeout(t, p, withSecret(httptest.NewRequest(http.MethodGet, "http://localhost/api/system/version", nil)))
 
 	if strings.Contains(buf.String(), secret) {
 		t.Fatalf("auth token leaked into logs:\n%s", buf.String())
@@ -245,7 +289,8 @@ func TestServeHTTP_TokenNotLoggedOnBackendError(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
 	const secret = "s3cr3t-token-value"
-	rec := serveWithTimeout(t, &proxy.Proxy{}, httptest.NewRequest(http.MethodGet, "http://localhost/api/system/version?token="+secret, nil))
+	req := withSecret(httptest.NewRequest(http.MethodGet, "http://localhost/api/system/version?token="+secret, nil))
+	rec := serveWithTimeout(t, newTestProxy(), req)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected status %d, got %d", http.StatusInternalServerError, rec.Code)
 	}
@@ -261,7 +306,7 @@ func TestServeHTTP_TokenNotLoggedOnBackendError(t *testing.T) {
 // authenticated, so a login that lands between the UI reading /token and
 // opening /ws is not lost.
 func TestServeHTTP_WSClientGetsCurrentStateOnConnect(t *testing.T) {
-	srv := httptest.NewServer(&proxy.Proxy{})
+	srv := httptest.NewServer(newTestProxy())
 	defer srv.Close()
 
 	resp, err := http.Get(srv.URL + "/token/store?token=abc")

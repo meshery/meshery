@@ -26,6 +26,18 @@
 
 [Meshery](https://meshery.io) is the cloud native management plane offering lifecycle, configuration, and performance management of Kubernetes, service meshes, and your workloads.
 
+## Proxy security
+
+The extension VM proxy listens on `127.0.0.1:7877` only. Every state-changing or
+proxied request (`/token/store`, `DELETE /token`, `/ws` and the Meshery API proxy)
+must carry the per-install `X-Meshery-Extension-Secret` header. The secret is
+generated with `crypto/rand` when the VM starts and is never logged. The extension
+UI obtains it at startup from the loopback-only `GET /secret` route and sends it
+on its requests. `GET /token` returns only `{"stored": true|false}`, never the
+Meshery auth token; the browser login redirect to `/token/store` is accepted
+without the header because a top-level navigation cannot set one, and its success
+page never displays the token.
+
 <p align="center">
 Meshery is a Cloud Native Computing Foundation project.
 </p>

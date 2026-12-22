@@ -45,9 +45,10 @@ import {
   SELECTED_PROVIDER_NAME,
 } from "../utils/constants";
 
-const AuthenticatedMsg = "Authenticated";
-const UnauthenticatedMsg = "Unauthenticated";
 const proxyUrl = "http://127.0.0.1:7877";
+// The proxy requires this header on state-changing and proxied requests. The
+// secret is per install and fetched from the loopback-only /secret route.
+const secretHeader = "X-Meshery-Extension-Secret";
 const httpDelete = "DELETE";
 const httpPost = "POST";
 
@@ -116,7 +117,7 @@ const ExtensionsComponent = () => {
   const isDarkTheme = useThemeDetector();
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [user, setUser] = useState("");
-  const [token, setToken] = useState();
+  const [secret, setSecret] = useState("");
   const [changing, isChanging] = useState(false);
   // const [emptystate, isEmptystate] = useState(true)
   // const [meshAdapters, setMeshAdapters] = useState(null)
@@ -136,8 +137,24 @@ const ExtensionsComponent = () => {
   const [mesheryVersion, setMesheryVersion] = useState(null);
 
   const logout = () => {
-    fetch(proxyUrl + "/token", { method: httpDelete })
-      .then(console.log)
+    fetch(proxyUrl + "/token", {
+      method: httpDelete,
+      headers: { [secretHeader]: secret },
+    })
+      .then(() => setIsLoggedIn(false))
+      .catch(console.error);
+  };
+
+  const launchMeshery = () => {
+    fetch(
+      proxyUrl + "/token/launch?provider=" + encodeURIComponent(SELECTED_PROVIDER_NAME),
+      { headers: { [secretHeader]: secret } },
+    )
+      .then((res) => {
+        if (!res.ok) throw new Error("Could not create a Meshery launch link");
+        return res.json();
+      })
+      .then(({ url }) => window.ddClient.host.openExternal(proxyUrl + url))
       .catch(console.error);
   };
 
@@ -165,15 +182,34 @@ const ExtensionsComponent = () => {
   };
 
   useEffect(() => {
-    let ws = new WebSocket("ws://127.0.0.1:7877/ws");
-    ws.onmessage = (msg) => {
-      if (msg.data === AuthenticatedMsg) setIsLoggedIn(true);
-      if (msg.data === UnauthenticatedMsg) {
-        setIsLoggedIn(false);
-      }
-    };
-    return () => ws.close();
+    fetch(proxyUrl + "/secret")
+      .then((res) => {
+        if (!res.ok) throw new Error("Could not obtain the extension secret");
+        return res.text();
+      })
+      .then(setSecret)
+      .catch(console.error);
   }, []);
+
+  // /token reports only whether a session token is stored; poll it so a login
+  // completed in the external browser shows up here.
+  useEffect(() => {
+    if (!secret) return undefined;
+    let cancelled = false;
+    const refresh = () =>
+      fetch(proxyUrl + "/token")
+        .then((res) => res.json())
+        .then(({ stored }) => {
+          if (!cancelled) setIsLoggedIn(Boolean(stored));
+        })
+        .catch(console.error);
+    refresh();
+    const interval = setInterval(refresh, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [secret]);
 
   // Event Interceptor to redirect all external links
   useEffect(() => {
@@ -198,46 +234,39 @@ const ExtensionsComponent = () => {
   }, []);
 
   useEffect(() => {
-    fetch(proxyUrl + "/token")
+    if (!isLoggedIn || !secret) return;
+    const headers = { [secretHeader]: secret };
+
+    fetch(proxyUrl + "/api/user", { headers })
       .then((res) => res.text())
       .then((res) => {
-        setToken(res);
-        if (res !== "null") {
-          setIsLoggedIn(true);
-
-          fetch(proxyUrl + "/api/user")
-            .then((res) => res.text())
-            .then((res) => {
-              setUser(JSON.parse(res));
-            })
-            .catch(console.error);
-          // fetch(proxyUrl + '/api/system/sync')
-          //   .then((res) => res.json())
-          //   .then((data) => {
-          //     setMeshAdapters(data.meshAdapters)
-          //     isEmptystate(false)
-          //   })
-          //   .catch(console.err)
-          fetch(proxyUrl + "/api/system/version")
-            .then((result) => result.text())
-            .then((result) => setMesheryVersion(JSON.parse(result)?.build))
-            .catch(console.error);
-          fetch(`${providerUrl}/api/catalog/content/pattern`)
-            .then((result) => result.text())
-            .then((result) => {
-              setCatalogDesigns(JSON.parse(result));
-            })
-            .catch(console.error);
-          fetch(`${providerUrl}/api/catalog/content/filter`)
-            .then((result) => result.text())
-            .then((result) => {
-              setFilter(JSON.parse(result));
-            })
-            .catch(console.error);
-        }
+        setUser(JSON.parse(res));
       })
       .catch(console.error);
-  }, [isLoggedIn]);
+    // fetch(proxyUrl + '/api/system/sync')
+    //   .then((res) => res.json())
+    //   .then((data) => {
+    //     setMeshAdapters(data.meshAdapters)
+    //     isEmptystate(false)
+    //   })
+    //   .catch(console.err)
+    fetch(proxyUrl + "/api/system/version", { headers })
+      .then((result) => result.text())
+      .then((result) => setMesheryVersion(JSON.parse(result)?.build))
+      .catch(console.error);
+    fetch(`${providerUrl}/api/catalog/content/pattern`)
+      .then((result) => result.text())
+      .then((result) => {
+        setCatalogDesigns(JSON.parse(result));
+      })
+      .catch(console.error);
+    fetch(`${providerUrl}/api/catalog/content/filter`)
+      .then((result) => result.text())
+      .then((result) => {
+        setFilter(JSON.parse(result));
+      })
+      .catch(console.error);
+  }, [isLoggedIn, secret]);
 
   useEffect(() => {
     if (user?.id) {
@@ -331,6 +360,7 @@ const ExtensionsComponent = () => {
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+          [secretHeader]: secret,
         },
         body,
       })
@@ -401,11 +431,11 @@ const ExtensionsComponent = () => {
             <AccountDiv>
               <div style={{ marginBottom: "0.5rem" }}>
                 <a
-                  style={{ textDecoration: "none" }}
-                  href={
-                    token &&
-                    `http://localhost:9081/api/user/token?token=${token}&provider=${SELECTED_PROVIDER_NAME}`
-                  }
+                  style={{ textDecoration: "none", cursor: "pointer" }}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    if (isLoggedIn) launchMeshery();
+                  }}
                 >
                   {isLoggedIn ? (
                     <div
@@ -427,11 +457,11 @@ const ExtensionsComponent = () => {
                 {isLoggedIn ? (
                   <LinkButton>
                     <StyledLink
-                      style={{ textDecoration: "none", color: "white" }}
-                      href={
-                        token &&
-                        `http://localhost:9081/api/user/token?token=${token}&provider=${SELECTED_PROVIDER_NAME}`
-                      }
+                      style={{ textDecoration: "none", color: "white", cursor: "pointer" }}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        launchMeshery();
+                      }}
                     >
                       Launch Meshery
                     </StyledLink>
