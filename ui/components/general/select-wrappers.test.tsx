@@ -159,6 +159,28 @@ describe('select wrappers', () => {
     check('light');
   });
 
+  it('allows selecting both options with the same label when neither is selected', () => {
+    const onChange = vi.fn();
+
+    const firstEnvironment = { label: 'dev', value: 'env-101' };
+    const secondEnvironment = { label: 'dev', value: 'env-202' };
+
+    render(
+      <MultiSelectWrapper
+        onChange={onChange}
+        options={[firstEnvironment, secondEnvironment]}
+        value={[]}
+      />,
+    );
+
+    capturedSelectProps.at(-1).onChange([firstEnvironment, secondEnvironment], {
+      action: 'select-option',
+      option: secondEnvironment,
+    });
+
+    expect(onChange).toHaveBeenCalledWith([firstEnvironment, secondEnvironment], []);
+  });
+
   it('marks Mui-selected from isSelected only, not isFocused alone', () => {
     render(
       <MultiSelectWrapper
