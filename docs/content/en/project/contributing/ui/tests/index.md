@@ -5,7 +5,7 @@ categories: [contributing]
 aliases: [/project/contributing/contributing-ui-tests]
 ---
 
-To automate functional integration and end-to-end testing Meshery uses [Playwright](https://playwright.dev/) as one of the tools to automate browser testing. The **Meshery Build And Test** workflow runs these tests on pull requests that match its path filters.
+To automate functional integration and end-to-end testing Meshery uses [Playwright](https://playwright.dev/) as one of the tools to automate browser testing. The **Meshery Build And Test** workflow runs these tests on pull requests that target `master` and match its path filters.
 
 ## Prerequisites:
 
