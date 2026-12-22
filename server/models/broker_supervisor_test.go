@@ -251,6 +251,51 @@ func TestBrokerStartupRetriesWhenTokenAppears(t *testing.T) {
 	}
 }
 
+func TestBrokerStartupRetryReplacesLifecycle(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	mch.brokerRecheckInterval = 10 * time.Millisecond
+	broker.recreate(oldBrokerEndpoint, "")
+
+	k8sContext := K8sContext{ID: "ctx-1", Name: "remote"}
+	first, stopFirst := context.WithCancel(context.Background())
+	defer stopFirst()
+	firstRequest := WithLifecycleContext(context.WithValue(context.Background(), TokenCtxKey, "first-provider-token"), first)
+	mch.AddMeshsyncDataHandlers(firstRequest, k8sContext, uuid.Nil, uuid.Nil, nil)
+
+	second, stopSecond := context.WithCancel(context.Background())
+	defer stopSecond()
+	secondRequest := WithLifecycleContext(context.WithValue(context.Background(), TokenCtxKey, "second-provider-token"), second)
+	mch.AddMeshsyncDataHandlers(secondRequest, k8sContext, uuid.Nil, uuid.Nil, nil)
+
+	stopFirst()
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	deadline := time.After(2 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-deadline:
+			t.Fatal("MeshSync did not attach after the startup lifecycle was replaced")
+		case <-ticker.C:
+			mch.meshsyncMutex.Lock()
+			handler := mch.ctxMeshsyncDataHandler
+			connected := handler != nil && handler.IsConnected()
+			mch.meshsyncMutex.Unlock()
+			if !connected {
+				continue
+			}
+			if handler.Token != "second-provider-token" {
+				t.Fatal("MeshSync did not use the replacement lifecycle's inputs")
+			}
+			opened := dialer.opened()
+			if len(opened) != 1 || opened[0].opts.Token != "ready-token" {
+				t.Fatalf("expected one connection with the ready broker token, opened %d connections", len(opened))
+			}
+			return
+		}
+	}
+}
+
 func TestBrokerStartupRetryStopsWhenConnectionChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

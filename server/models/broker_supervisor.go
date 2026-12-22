@@ -165,7 +165,7 @@ type brokerStartupRetry struct {
 }
 
 // startBrokerStartupRetryLocked schedules one retry while the token is missing.
-// A later attempt in the same lifecycle replaces the inputs used for attachment.
+// A later attempt updates the inputs or replaces the retry if its lifecycle changed.
 // The caller holds meshsyncMutex.
 func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func() bool) {
 	var lifecycleDone <-chan struct{}
@@ -175,8 +175,9 @@ func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle con
 	if pending := mch.brokerStartupRetry; pending != nil {
 		if pending.lifecycleDone == lifecycleDone {
 			pending.attach = attach
+			return
 		}
-		return
+		mch.stopBrokerStartupRetryLocked()
 	}
 	pending := &brokerStartupRetry{
 		stop:          make(chan struct{}),
