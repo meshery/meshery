@@ -78,7 +78,8 @@ The dashboard library remains available for browsing while pin edits are disable
   A panel stays on the dashboard even when all its queries are hidden.
 - Saved Prometheus legend templates can use hyphenated and Unicode label keys.
   For example, `{{service-name}}` and `{{地域}}` display the value of the exact
-  label returned for each series. If a series lacks that label, the placeholder
+  label returned for each series. Meshery tries the token exactly as written
+  before treating surrounding whitespace as padding. If a series lacks that label, the placeholder
   stays visible.
 - A shared **time range** picker (last 5 minutes up to last 7 days) applies to
   every panel; use **Refresh** to reload on demand or set an auto-refresh

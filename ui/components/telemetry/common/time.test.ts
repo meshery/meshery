@@ -26,7 +26,7 @@ describe('renderLegend label escaping', () => {
     expect(renderLegend('{{pod}}', { pod: 'a"b' })).toBe('a"b');
   });
 
-  it.each(['service-name', '地域', 'service_name', 'service.name'])(
+  it.each(['service-name', '地域', '地域{区}名', 'service_name', 'service.name'])(
     'resolves %s in a saved legend for each returned series',
     (key) => {
       const result = ['checkout', 'payments'].map((service) => ({
@@ -38,6 +38,18 @@ describe('renderLegend label escaping', () => {
         `{{\njob\n}} / {{ ${key} }}`,
       );
       expect(series.map((s) => s.name)).toEqual(['api / checkout', 'api / payments']);
+    },
+  );
+
+  it.each(['\u3000地域\u3000', '地\r\n域'])(
+    'resolves the exact whitespace-bearing key %j',
+    (key) => {
+      const result = ['checkout', 'payments'].map((value) => ({
+        metric: { 地域: 'trimmed', [key]: value },
+        values: [[60, '1']],
+      }));
+      const series = parsePromMatrix({ data: { resultType: 'matrix', result } }, `{{${key}}}`);
+      expect(series.map((s) => s.name)).toEqual(['checkout', 'payments']);
     },
   );
 
