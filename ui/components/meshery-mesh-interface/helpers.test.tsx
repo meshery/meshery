@@ -703,6 +703,37 @@ describe('sanitizeNumericArrayItems', () => {
     expect(value).toEqual(snapshot);
   });
 
+  it('sanitizes a changed numeric array when multiple previous candidates match non-numeric fields but none match the numeric value', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'x', ports: [null, 1] },
+        { name: 'x', ports: [null, 2] },
+      ],
+    };
+    const value = { items: [{ name: 'x', ports: [''] }] };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ name: 'x', ports: [] }],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
   it('sanitizes a newly added object item when the previous array was empty', () => {
     const schema = {
       type: 'object',

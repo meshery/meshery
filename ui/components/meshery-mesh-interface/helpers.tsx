@@ -226,7 +226,7 @@ function alignPreviousItems(value, previousValue, itemSchema) {
       }
     });
     if (changedCandidates.length === 0 && unchangedCandidates.length === 0) return;
-    if (changedCandidates.length === 1 && unchangedCandidates.length === 0) {
+    if (changedCandidates.length >= 1 && unchangedCandidates.length === 0) {
       used[changedCandidates[0]] = true;
       aligned[index] = previousValue[changedCandidates[0]];
       return;
