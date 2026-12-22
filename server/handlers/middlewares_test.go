@@ -401,11 +401,6 @@ func TestKubernetesMiddleware_NilGuards(t *testing.T) {
 	})
 }
 
-// TestRegistrationAuthMiddleware pins the auth boundary for component
-// registration: selector-free posts on a PROVIDER-unset deployment must reach
-// the handler (adapters register with no provider selector and local mode has
-// no session to validate), while a remote selector or an enforced provider
-// must go through ProviderAuth instead of reaching the handler.
 // TestAuthMiddlewareTypedNilProvider verifies that a typed nil pointer stored
 // in the provider context is treated like a missing provider: the request is
 // redirected to provider selection instead of panicking in provider.Name().
@@ -416,7 +411,7 @@ func TestAuthMiddlewareTypedNilProvider(t *testing.T) {
 	req = req.WithContext(context.WithValue(req.Context(), models.ProviderCtxKey, typedNil))
 	rec := httptest.NewRecorder()
 
-	h := &Handler{}
+	h := &Handler{log: newTestLogger(t)}
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("next handler must not run for a nil provider")
 	})
@@ -431,6 +426,36 @@ func TestAuthMiddlewareTypedNilProvider(t *testing.T) {
 	}
 }
 
+// TestSessionInjectorMiddlewareTypedNilProvider verifies that the session
+// injector treats a typed nil provider like a missing one instead of calling
+// GetUserDetails on it.
+func TestSessionInjectorMiddlewareTypedNilProvider(t *testing.T) {
+	var typedNil *models.DefaultLocalProvider
+
+	req := httptest.NewRequest(http.MethodGet, "/api/system/sync", nil)
+	req = req.WithContext(context.WithValue(req.Context(), models.ProviderCtxKey, typedNil))
+	rec := httptest.NewRecorder()
+
+	h := &Handler{log: newTestLogger(t)}
+	next := func(http.ResponseWriter, *http.Request, *models.Preference, *models.User, models.Provider) {
+		t.Fatal("next handler must not run for a nil provider")
+	}
+
+	h.SessionInjectorMiddleware(next).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("expected status %d, got %d", http.StatusFound, rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/provider" {
+		t.Fatalf("expected redirect to /provider, got %q", loc)
+	}
+}
+
+// TestRegistrationAuthMiddleware pins the auth boundary for component
+// registration: selector-free posts on a PROVIDER-unset deployment must reach
+// the handler (adapters register with no provider selector and local mode has
+// no session to validate), while a remote selector or an enforced provider
+// must go through ProviderAuth instead of reaching the handler.
 func TestRegistrationAuthMiddleware(t *testing.T) {
 	local := &models.DefaultLocalProvider{}
 	local.Initialize()
