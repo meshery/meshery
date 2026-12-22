@@ -238,8 +238,17 @@ const splitTrailingPunctuation = (match: string): [string, string] => {
   let url = match;
 
   while (url) {
-    const hasUnmatchedParen = url.endsWith(')') && url.split(')').length > url.split('(').length;
-    if (!/[.,;:!?"']$/.test(url) && !hasUnmatchedParen) break;
+    if (/[.,;:!?"']$/.test(url)) {
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (!url.endsWith(')')) break;
+    let depth = 0;
+    for (let i = 0; i < url.length - 1; i += 1) {
+      if (url[i] === '(') depth += 1;
+      else if (url[i] === ')' && depth > 0) depth -= 1;
+    }
+    if (depth > 0) break;
     url = url.slice(0, -1);
   }
 
