@@ -257,3 +257,90 @@ test:
 	assert.JSONEq(t, `{"session":"abc=def"}`, calls.run.Get("cookies"))
 	assert.Equal(t, "application/json", calls.run.Get("contentType"))
 }
+
+func writeRequestSettingsFile(t *testing.T, clientFields string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "perf-config.yaml")
+	cfg := "test:\n  name: from-file\n  duration: 30s\n  clients:\n    - loadGenerator: fortio\n" +
+		"      endpointUrls:\n        - https://meshery.io\n" + clientFields
+	require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
+	return path
+}
+
+// TestApplyFileRequestSettings verifies that headers, cookies and contentType
+// from --file are used, with flags > file > saved profile precedence.
+func TestApplyFileRequestSettings(t *testing.T) {
+	const fromFile = "      headers:\n        Authorization: Bearer file\n" +
+		"      cookies:\n        session: file\n      contentType: application/json\n"
+	const emptyPage = `{"profiles":[],"totalCount":0}`
+	existingPage := `{"profiles":[{"id":"` + requestFlagsProfileID + `","name":"existing","qps":7,"duration":"30s",` +
+		`"endpoints":["https://meshery.io"],"loadGenerators":["fortio"],` +
+		`"requestHeaders":"{\"X-Saved\":\"1\"}","requestCookies":"{\"saved\":\"1\"}","contentType":"text/plain"}],"totalCount":1}`
+
+	tests := []struct {
+		name, page, arg, file               string
+		flags                               map[string]string
+		headers, cookies, wantedContentType string
+	}{
+		{"new profile", emptyPage, "new-profile", fromFile, nil,
+			`{"Authorization":"Bearer file"}`, `{"session":"file"}`, "application/json"},
+		{"file overrides saved profile", existingPage, "existing", fromFile, nil,
+			`{"Authorization":"Bearer file"}`, `{"session":"file"}`, "application/json"},
+		{"flags override file", existingPage, "existing", fromFile,
+			map[string]string{"header": "X-Flag: 1", "cookie": "flag=1", "content-type": "text/html"},
+			`{"X-Flag":"1"}`, `{"flag":"1"}`, "text/html"},
+		{"omitted in file keeps saved profile", existingPage, "existing", "", nil,
+			`{"X-Saved":"1"}`, `{"saved":"1"}`, "text/plain"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			calls := mockRequestFlagServer(t, testContext.BaseURL, tc.page)
+
+			resetVariables()
+			defer resetVariables()
+			origSilent := utils.SilentFlag
+			utils.SilentFlag = true
+			defer func() { utils.SilentFlag = origSilent }()
+			filePath = writeRequestSettingsFile(t, tc.file)
+			for flag, value := range tc.flags {
+				require.NoError(t, applyCmd.Flags().Set(flag, value))
+			}
+
+			require.NoError(t, applyCmd.RunE(applyCmd, []string{tc.arg}))
+
+			require.NotNil(t, calls.run, "the run request was never sent")
+			assert.JSONEq(t, tc.headers, calls.run.Get("headers"))
+			assert.JSONEq(t, tc.cookies, calls.run.Get("cookies"))
+			assert.Equal(t, tc.wantedContentType, calls.run.Get("contentType"))
+			if tc.arg == "new-profile" {
+				require.NotNil(t, calls.saved)
+				assert.JSONEq(t, tc.headers, calls.saved["requestHeaders"].(string))
+				assert.JSONEq(t, tc.cookies, calls.saved["requestCookies"].(string))
+				assert.Equal(t, tc.wantedContentType, calls.saved["contentType"])
+			} else {
+				assert.Nil(t, calls.saved, "the saved profile must not be changed")
+			}
+		})
+	}
+}
+
+// TestParseSMPConfigFileRejectsInvalidRequestSettings verifies that a file gets
+// the same checks as the flags, so a bad value is never sent or saved.
+func TestParseSMPConfigFileRejectsInvalidRequestSettings(t *testing.T) {
+	for name, clientFields := range map[string]string{
+		"content type without subtype": "      contentType: application\n",
+		"header name with separator":   "      headers:\n        \"X:Y\": v\n",
+		"header value with newline":    "      headers:\n        X-A: \"a\\nb\"\n",
+		"header names differ by case":  "      headers:\n        X-A: \"1\"\n        x-a: \"2\"\n",
+		"cookie value with space":      "      cookies:\n        session: a b\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseSMPConfigFile(writeRequestSettingsFile(t, clientFields))
+			assert.Error(t, err)
+		})
+	}
+}
