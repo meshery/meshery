@@ -49,3 +49,16 @@ setup() {
     assert_success
     assert_output --partial "has been deleted"
 }
+
+@test "[cut=Model][tg=Model Delete] given a valid model name when running mesheryctl model delete then the model is deleted successfully" {
+    run $MESHERYCTL_BIN model import -f "$FIXTURES_DIR/valid-model"
+    assert_success
+
+    run $MESHERYCTL_BIN model delete "model-import_cli-e2e-test"
+    assert_success
+    assert_output --partial "has been deleted"
+
+    run $MESHERYCTL_BIN model view "model-import_cli-e2e-test"
+    assert_success
+    assert_output --partial "No model found with name or ID"
+}
