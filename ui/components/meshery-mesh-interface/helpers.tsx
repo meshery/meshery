@@ -362,14 +362,16 @@ function sanitizeValueWithSchema(value, schema, previousValue) {
 }
 
 /**
- * Removes emptied slots from arrays whose items are plain number/integer
- * schemas. Cleared numeric inputs keep `''` in form state so they stay
- * editable, but serialising that sentinel would produce an invalid array item.
- * Other array shapes (strings, enums, objects, tuples) are left untouched.
+ * Removes emptied slots from changed numeric (number/integer item) arrays.
+ * Cleared numeric inputs keep `''` in form state so they stay editable, but
+ * serialising that sentinel would produce an invalid array item. Arrays whose
+ * value is unchanged from `previousValue` are preserved, including pre-existing
+ * null/'' items. Other array shapes (strings, enums, objects, tuples) are left
+ * untouched.
  *
  * @param {*} value Form data to sanitize
  * @param {Record<string, any>} schema RJSF schema describing the form data
- * @param {*} [previousValue] Previous form data; arrays unchanged from it are kept
+ * @param {*} [previousValue] Previous form data used to detect unchanged arrays
  * @returns {*} Sanitized form data
  */
 export function sanitizeNumericArrayItems(value, schema, previousValue) {
