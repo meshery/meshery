@@ -185,7 +185,7 @@ const columnSpan = (count: unknown) => {
   return Math.floor(12 / count);
 };
 
-export const createColumnUiSchema = (options = {}) => {
+export const createColumnUiSchema = (options: any = {}) => {
   const { metadata, numCols } = options ?? {};
   const metadataKeys = metadata && typeof metadata === 'object' ? Object.keys(metadata) : [];
   const columnKeys = numCols && typeof numCols === 'object' ? Object.keys(numCols) : [];
