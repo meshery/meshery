@@ -252,17 +252,17 @@ func gitOutput(dir string, args ...string) (string, error) {
 // changedGoFiles lists the Go files that differ from the resolved base, so the
 // formatting check only looks at the contributor's own changes.
 func changedGoFiles(ctx checkContext) ([]string, error) {
-	base, err := baseRef(ctx.repoRoot, ctx.base)
+	// --merge-base diffs from the fork point of base and HEAD, so files that the
+	// base branch changed after the fork point (but this branch did not touch)
+	// never enter the set. -z yields NUL-separated, unquoted paths so names with
+	// non-ASCII bytes (e.g. "café.go") are forwarded to gofmt verbatim.
+	out, err := gitOutput(ctx.repoRoot, "diff", "--merge-base", ctx.base, "--name-only", "--diff-filter=ACMR", "-z", "--", "*.go")
 	if err != nil {
-		return nil, err
-	}
-	out, err := gitOutput(ctx.repoRoot, "diff", "--name-only", "--diff-filter=ACMR", base, "--", "*.go")
-	if err != nil {
-		return nil, fmt.Errorf("git diff failed: %s", strings.TrimSpace(out))
+		return nil, fmt.Errorf("cannot diff against --base %q (set --base to your upstream ref, e.g. upstream/master): %s", ctx.base, strings.TrimSpace(out))
 	}
 	var files []string
-	for _, f := range strings.Split(strings.TrimSpace(out), "\n") {
-		if strings.TrimSpace(f) != "" {
+	for _, f := range strings.Split(out, "\x00") {
+		if f != "" {
 			files = append(files, f)
 		}
 	}
@@ -332,14 +332,46 @@ func runDCO(ctx checkContext) (string, error) {
 		}
 		author, _ := gitOutput(ctx.repoRoot, "log", "-1", "--format=%an <%ae>", c)
 		committer, _ := gitOutput(ctx.repoRoot, "log", "-1", "--format=%cn <%ce>", c)
+		author = strings.TrimSpace(author)
+		committer = strings.TrimSpace(committer)
 		signers := strings.Split(strings.TrimSpace(trailers), "\n")
-		if !identityMatches(signers, strings.TrimSpace(author), strings.TrimSpace(committer)) {
-			subj, _ := gitOutput(ctx.repoRoot, "log", "-1", "--format=%h %s", c)
-			missing = append(missing, strings.TrimSpace(subj))
+		if identityMatches(signers, author, committer) || hasRemediation(ctx.repoRoot, base, c, author) {
+			continue
 		}
+		subj, _ := gitOutput(ctx.repoRoot, "log", "-1", "--format=%h %s", c)
+		missing = append(missing, strings.TrimSpace(subj))
 	}
 	if len(missing) > 0 {
 		return "missing or mismatched Signed-off-by (must match the commit author or committer):\n" + strings.Join(missing, "\n") + "\nsign commits with: git commit -s", fmt.Errorf("%d commit(s) without a valid sign-off", len(missing))
 	}
 	return "", nil
+}
+
+// hasRemediation reports whether an unsigned commit has a valid DCO remediation:
+// a later commit in base..HEAD, by the same author, whose body carries the exact
+// declaration line and whose own sign-off matches that author. Meshery allows
+// this workflow (.github/dco.yml), mirroring the contract in the Makefile.
+func hasRemediation(repoRoot, base, commit, author string) bool {
+	declaration := fmt.Sprintf("I, %s, hereby add my Signed-off-by to this commit: %s", author, commit)
+	out, err := gitOutput(repoRoot, "log", "-F", "--grep", "hereby add my Signed-off-by to this commit: "+commit, "--format=%H", base+"..HEAD")
+	if err != nil {
+		return false
+	}
+	for _, r := range strings.Fields(strings.TrimSpace(out)) {
+		ra, _ := gitOutput(repoRoot, "log", "-1", "--format=%an <%ae>", r)
+		if strings.TrimSpace(ra) != author {
+			continue
+		}
+		body, _ := gitOutput(repoRoot, "log", "-1", "--format=%B", r)
+		trailers, _ := gitOutput(repoRoot, "log", "-1", "--format=%(trailers:key=Signed-off-by,valueonly)", r)
+		if !identityMatches(strings.Split(strings.TrimSpace(trailers), "\n"), author, author) {
+			continue
+		}
+		for _, line := range strings.Split(body, "\n") {
+			if strings.TrimSpace(line) == declaration {
+				return true
+			}
+		}
+	}
+	return false
 }

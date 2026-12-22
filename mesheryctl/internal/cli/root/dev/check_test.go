@@ -188,3 +188,46 @@ func TestRunDCODetectsUnsignedCommit(t *testing.T) {
 		t.Fatalf("expected pass when no commits are ahead of base, got %v\n%s", err, out)
 	}
 }
+
+// TestRunDCOAcceptsRemediation confirms an unsigned commit is accepted when a
+// later commit by the same author adds a valid DCO remediation declaration -
+// the workflow Meshery allows via .github/dco.yml.
+func TestRunDCOAcceptsRemediation(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+	run("init", "-q")
+	run("config", "user.name", "Tester")
+	run("config", "user.email", "tester@example.com")
+	run("commit", "--allow-empty", "-s", "-m", "base commit")
+	run("branch", "base")
+
+	// An unsigned commit, then a remediation commit by the same author.
+	run("commit", "--allow-empty", "-m", "unsigned change")
+	head := strings.TrimSpace(func() string {
+		cmd := exec.Command("git", "rev-parse", "HEAD")
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("rev-parse: %v", err)
+		}
+		return string(out)
+	}())
+	author := "Tester <tester@example.com>"
+	msg := "remediation\n\nI, " + author + ", hereby add my Signed-off-by to this commit: " + head + "\n\nSigned-off-by: " + author
+	run("commit", "--allow-empty", "-m", msg)
+
+	ctx := checkContext{repoRoot: dir, base: "base"}
+	if out, err := runDCO(ctx); err != nil {
+		t.Fatalf("expected remediated commit to pass DCO, got %v\n%s", err, out)
+	}
+}
