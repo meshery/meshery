@@ -117,6 +117,7 @@ func TestProvisionEKSCluster(t *testing.T) {
 						Name:  "AWS_PROFILE",
 						Value: "meshery-profile",
 					},
+					{Name: "AWS_DEFAULT_PROFILE", Value: "meshery-profile"},
 				}
 				if !reflect.DeepEqual(execConfig.Env, wantEnv) {
 					t.Fatalf("generated exec environment = %#v, want %#v", execConfig.Env, wantEnv)

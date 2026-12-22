@@ -703,3 +703,8 @@ func verifyTokenFileACL(file *os.File, sid *windows.SID, displayPath string) err
 	}
 	return nil
 }
+
+// preserveKubeconfigGroup is a no-op on Windows.
+func preserveKubeconfigGroup(_ os.FileInfo, _ string) error {
+	return nil
+}
