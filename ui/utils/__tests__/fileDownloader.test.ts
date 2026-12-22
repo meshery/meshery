@@ -218,6 +218,9 @@ describe('downloadContent', () => {
     await expect(
       downloadContent({ id: 'x', type: undefined as unknown as string, name: 'x' }),
     ).rejects.toThrow('Invalid type of content to download: undefined');
+    await expect(
+      downloadContent({ id: 'x', type: null as unknown as string, name: 'x' }),
+    ).rejects.toThrow('Invalid type of content to download: null');
   });
 });
 
@@ -264,6 +267,8 @@ describe('downloadFileFromContent', () => {
         writable: true,
         value: originalCreateObjectURL,
       });
+    } else {
+      delete (window.URL as unknown as Record<string, unknown>).createObjectURL;
     }
     if (originalRevokeObjectURL) {
       Object.defineProperty(window.URL, 'revokeObjectURL', {
@@ -271,6 +276,8 @@ describe('downloadFileFromContent', () => {
         writable: true,
         value: originalRevokeObjectURL,
       });
+    } else {
+      delete (window.URL as unknown as Record<string, unknown>).revokeObjectURL;
     }
   });
 
