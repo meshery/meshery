@@ -27,8 +27,21 @@
     ) }}
   {{ end }}
 
-  {{ $rows = sort (sort $rows "name") "order" }}
-  {{ $result = dict "label" $label "rows" $rows }}
+  {{ $fields := slice }}
+  {{ range $row := sort (sort $rows "name") "order" }}
+    {{ $fields = $fields | append $row }}
+    {{/* A map can describe each keyed value with an inline object schema.
+         Keep its fields next to the parent and use the value's required list. */}}
+    {{ $entry := index $row.schema "additionalProperties" }}
+    {{ if and (reflect.IsMap $entry) (index $entry "properties") }}
+      {{ $children := partial "rest-apis/schema-properties.html" $entry }}
+      {{ range $children.rows }}
+        {{ $name := printf "%s[key].%s" $row.name .name }}
+        {{ $fields = $fields | append (merge . (dict "name" $name)) }}
+      {{ end }}
+    {{ end }}
+  {{ end }}
+  {{ $result = dict "label" $label "rows" $fields }}
 {{ end }}
 
 {{ return $result }}
