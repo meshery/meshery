@@ -79,7 +79,7 @@ Install Meshery on Docker (out-of-cluster) and connect it to your EKS cluster.
 
 {{< code code="mesheryctl system start -p docker" >}}
 
-Once Meshery is running, sign in and connect it to your EKS cluster. The `mesheryctl connection create --type eks` command uses the AWS SDK to retrieve cluster details and generate a kubeconfig file at `~/.meshery/kubeconfig.yaml`, which is then uploaded to Meshery Server. The AWS SDK uses your configured AWS credentials and region to access the EKS API. The generated entries are merged into the existing kubeconfig: unrelated entries remain unchanged, matching EKS entries are replaced, and the new EKS context becomes current.
+Once Meshery is running, sign in and connect it to your EKS cluster. The `mesheryctl connection create --type eks` command uses the AWS SDK to retrieve cluster details and generate a kubeconfig file at `~/.meshery/kubeconfig.yaml`, which is then uploaded to Meshery Server. The AWS SDK uses your configured AWS credentials and the region you enter to access the EKS API. Set `AWS_PROFILE` or `AWS_DEFAULT_PROFILE` to select a shared AWS configuration profile; `AWS_PROFILE` takes precedence. The same profile is used for both SDK access and the generated kubeconfig's AWS CLI authentication. The generated entries are merged into the existing kubeconfig: unrelated entries remain unchanged, matching EKS entries are replaced, and the new EKS context becomes current.
 
 **Note:** AWS CLI must still be installed and available in your `PATH`. The generated kubeconfig uses `aws eks get-token` to obtain authentication tokens when `kubectl` connects to the cluster. Ensure your AWS identity has permission to describe the EKS cluster and is authorized to access it.
 
