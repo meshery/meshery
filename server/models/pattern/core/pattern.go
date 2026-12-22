@@ -342,7 +342,8 @@ var ErrEmptyK8sManifest = ErrParseK8sManifest(fmt.Errorf("kubernetes manifest is
 func expandK8sListManifest(manifest map[string]interface{}) (resources []map[string]interface{}, malformed []string) {
 	kind, _ := mutils.Cast[string](manifest["kind"])
 	itemsValue, hasItems := manifest["items"]
-	if kind != "List" && !(hasItems && len(kind) > len("List") && strings.HasSuffix(kind, "List")) {
+	isTypedList := hasItems && len(kind) > len("List") && strings.HasSuffix(kind, "List")
+	if kind != "List" && !isTypedList {
 		return []map[string]interface{}{manifest}, nil
 	}
 
