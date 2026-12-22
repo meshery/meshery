@@ -8247,6 +8247,24 @@
       "suggestedRemediation": [
         "Make sure Meshery Server can write to its database, then restart Meshery Server"
       ]
+    },
+    {
+      "code": "meshery-server-1534",
+      "moniker": "ErrGuestNotAllowedCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1534",
+      "severity": "alert",
+      "shortDescription": "This action needs you to sign in",
+      "longDescription": "Guest mode only permits a fixed set of requests, and this one is not among them",
+      "probableCause": [
+        "The request was made without signing in"
+      ],
+      "suggestedRemediation": [
+        "Sign in to use this feature"
+      ]
     }
   ],
   "schemaVersion": 2

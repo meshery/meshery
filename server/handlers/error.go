@@ -251,7 +251,7 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
-	ErrGuestNotAllowedCode        = "meshery-server-1530"
+	ErrGuestNotAllowedCode        = "meshery-server-1534"
 	ErrGuestSessionCode           = "meshery-server-1531"
 )
 
