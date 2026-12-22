@@ -95,10 +95,12 @@ export const useDeletePattern = () => {
           unassignDesignFromWorkspace({
             workspaceId,
             designId: design.id,
-          }).unwrap(),
+          })
+            .unwrap()
+            .catch((err) => ({ error: err })),
         ),
       );
-      const failed = results.filter((result) => result.status === 'rejected').length;
+      const failed = results.filter((result) => result.value?.error).length;
       if (failed > 0) {
         notify({
           message: `Failed to remove ${failed} of ${patterns.length} designs from workspace "${workspaceName}"`,
