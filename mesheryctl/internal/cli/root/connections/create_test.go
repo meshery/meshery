@@ -235,6 +235,16 @@ users:
 			response: "create.connection.ignored.api.response.golden",
 			wantErr:  `context "minikube" was not imported: Kubernetes context "minikube" is ignored.`,
 		},
+		{
+			name:     "given the server lists the context in none of its lists when connection create then an error is returned",
+			response: "create.connection.unlisted.api.response.golden",
+			wantErr:  `the server did not report context "minikube" as registered or connected`,
+		},
+		{
+			name:     "given the server's answer cannot be read when connection create then an error is returned",
+			response: "create.connection.unreadable.api.response.golden",
+			wantErr:  `unable to read the server's answer for context "minikube"`,
+		},
 	}
 
 	currDir := utils.CallerDir(t)

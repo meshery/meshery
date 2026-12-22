@@ -347,9 +347,10 @@ func setContext(configFile, cname string) (string, error) {
 
 	var response saveK8sContextResponse
 	if err := json.Unmarshal(body, &response); err != nil {
-		// The context was still registered; only id resolution is best-effort.
-		utils.Log.Debugf("Unable to parse set context response for connection id: %s", err.Error())
-		return "", nil
+		// A 200 does not show that the context was imported (see
+		// importErrorForContext), so an answer that cannot be read leaves the
+		// outcome unknown.
+		return "", fmt.Errorf("unable to read the server's answer for context %q: %w", cname, err)
 	}
 
 	if err := importErrorForContext(response, cname); err != nil {
@@ -359,11 +360,13 @@ func setContext(configFile, cname string) (string, error) {
 	return connectionIDForContext(response, cname), nil
 }
 
-// importErrorForContext returns an error with the server's reason when the
-// server did not import the given context. The server answers 200 either way and
-// lists such a context under erroredContexts or ignoredContexts, so the status
-// code alone does not show it. Only the selected context decides the result: a
-// failure of another context in the same kubeconfig is not an error here.
+// importErrorForContext returns an error unless the server reports the given
+// context as registered or connected. The server answers 200 either way: it
+// lists a context it did not import under erroredContexts or ignoredContexts,
+// and a context whose connection is in any other state (for example
+// disconnected) under none of the four lists, so the status code alone does not
+// show the outcome. Only the selected context decides the result: a failure of
+// another context in the same kubeconfig is not an error here.
 func importErrorForContext(response saveK8sContextResponse, cname string) error {
 	for _, ctx := range slices.Concat(response.ErroredContexts, response.IgnoredContexts) {
 		if ctx.Name != cname {
@@ -374,7 +377,12 @@ func importErrorForContext(response saveK8sContextResponse, cname string) error 
 		}
 		return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
 	}
-	return nil
+	for _, ctx := range slices.Concat(response.RegisteredContexts, response.ConnectedContexts) {
+		if ctx.Name == cname {
+			return nil
+		}
+	}
+	return fmt.Errorf("the server did not report context %q as registered or connected", cname)
 }
 
 // connectionIDForContext resolves the connection id for the given context name.
