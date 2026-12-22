@@ -206,9 +206,6 @@ func (sm *StateMachine) getNextState(event EventType) (StateType, error) {
 // ResolveUserAndSystemID safely retrieves the user and system ID from ctx.
 // If either is missing or nil, it defaults to a zero-value UUID (uuid.Nil).
 func ResolveUserAndSystemID(ctx context.Context) (core.Uuid, core.Uuid) {
-	if ctx == nil {
-		return core.Uuid{}, core.Uuid{}
-	}
 	var userUUID core.Uuid
 	if user, ok := ctx.Value(models.UserCtxKey).(*models.User); ok && user != nil {
 		userUUID = user.ID
