@@ -289,6 +289,9 @@ func TestBrokerStartupRetryStopsWhenConnectionChanges(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Fatal("startup retry did not stop after the connection changed")
 			}
+			// A retry that survived the change would reattach within this window:
+			// the recheck interval is 10ms, so it gets about 20 chances.
+			time.Sleep(200 * time.Millisecond)
 			if mch.retryBrokerStartup(pending) {
 				t.Fatal("a stale startup retry was accepted")
 			}
