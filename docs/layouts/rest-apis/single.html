@@ -1027,8 +1027,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
     if (options.focusHeading) {
       var heading = panel.querySelector(".rest-api-operation__path");
-      heading.tabIndex = -1;
-      heading.focus({ preventScroll: true });
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
     }
 
     if (options.scroll) {

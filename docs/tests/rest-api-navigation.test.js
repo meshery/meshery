@@ -1,4 +1,4 @@
-// Run with node --test tests/rest-api-navigation.test.js after building the docs.
+// Run with node --test docs/tests/rest-api-navigation.test.js after building the docs.
 const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const test = require('node:test');
@@ -29,4 +29,13 @@ test('Enter follows a REST endpoint link to its operation heading', async t => {
     assert.equal(await heading.getAttribute('id'), 'get-api-registry-connections');
     assert.ok(await heading.evaluate(el => el === document.activeElement), 'Enter focuses the heading');
     assert.equal(await heading.getAttribute('tabindex'), '-1');
+
+    // A missing heading must not interrupt panel selection or scrolling.
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.locator('#post-api-registry-connections').evaluate(el => el.remove());
+    await link.press('Enter');
+    assert.equal(await page.locator('[data-operation-panel].is-active').getAttribute('data-operation-id'),
+        'post-api-registry-connections');
+    assert.deepEqual(errors, []);
 });
