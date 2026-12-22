@@ -535,7 +535,11 @@ func TestMergeEKSKubeConfig(t *testing.T) {
 		if err := lock.Lock(); err != nil {
 			t.Fatalf("acquire test lock: %v", err)
 		}
-		defer lock.Unlock()
+		defer func() {
+			if err := lock.Unlock(); err != nil {
+				t.Errorf("failed to unlock kubeconfig lock: %v", err)
+			}
+		}()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		defer cancel()
