@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -464,6 +465,80 @@ func TestDesignFileAsYAML_KeepsStoredValues(t *testing.T) {
 			assert.Equal(t, "keep-me", got.Relationships[0].Metadata["custom"], string(out))
 			assert.Equal(t, map[string]any{"ids": []any{9007199254740993}}, got.Relationships[0].Metadata["nested"], string(out))
 		})
+	}
+}
+
+// TestDesignFileAsYAML_UnusedValuesAreNotCopied covers values the export does
+// not restore, at the root and inside a component, that cannot be copied: an
+// anchor that holds an alias to itself. The design decodes without them, so the
+// export does too. The restored values still follow an alias and a merge key to
+// an anchor in a value that is not restored.
+func TestDesignFileAsYAML_UnusedValuesAreNotCopied(t *testing.T) {
+	designFile := "defaults: &defaults {tier: gold}\n" +
+		"scratch: &loop [*loop]\n" +
+		"name: web\n" +
+		"metadata:\n  plan: *defaults\n" +
+		"components:\n" +
+		"- scratch: &inner {self: *inner}\n" +
+		"  metadata: {<<: *defaults, custom: keep-me}\n" +
+		"  configuration: {plan: *defaults}\n" +
+		"relationships:\n" +
+		"- scratch: *loop\n" +
+		"  metadata: *defaults\n"
+
+	out, err := designFileAsYAML(designFile)
+	require.NoError(t, err)
+
+	type item struct {
+		Metadata      map[string]any `yaml:"metadata"`
+		Configuration map[string]any `yaml:"configuration"`
+	}
+	var got struct {
+		Metadata      map[string]any `yaml:"metadata"`
+		Components    []item         `yaml:"components"`
+		Relationships []item         `yaml:"relationships"`
+	}
+	require.NoError(t, yaml.Unmarshal(out, &got), string(out))
+	gold := map[string]any{"tier": "gold"}
+	assert.Equal(t, map[string]any{"plan": gold}, got.Metadata, string(out))
+	require.Len(t, got.Components, 1)
+	require.Len(t, got.Relationships, 1)
+	assert.Equal(t, "gold", got.Components[0].Metadata["tier"], string(out))
+	assert.Equal(t, "keep-me", got.Components[0].Metadata["custom"], string(out))
+	assert.Equal(t, map[string]any{"plan": gold}, got.Components[0].Configuration, string(out))
+	assert.Equal(t, "gold", got.Relationships[0].Metadata["tier"], string(out))
+}
+
+// TestDesignFileAsYAML_LargeMetadata covers metadata with many keys the schema
+// does not name. Every one is restored, next to a key the schema does name.
+func TestDesignFileAsYAML_LargeMetadata(t *testing.T) {
+	const keys = 50_000
+	var metadata strings.Builder
+	metadata.WriteString(`"metadata":{"resolvedAliases":{}`)
+	for i := range keys {
+		fmt.Fprintf(&metadata, `,"key%d":%d`, i, 9007199254740993+i)
+	}
+	metadata.WriteString(`},`)
+
+	out, err := designFileAsYAML(fmt.Sprintf(designJSONFormat, metadata.String()))
+	require.NoError(t, err)
+
+	// The result is read as nodes: decoding a mapping into a Go value compares
+	// each of its keys with every other one.
+	var doc yaml.Node
+	require.NoError(t, yaml.Unmarshal(out, &doc))
+	require.Len(t, doc.Content, 1)
+	metadataNode := yamlValue(doc.Content[0], "metadata")
+	require.NotNil(t, metadataNode)
+	got := make(map[string]string, keys+1)
+	for i := 0; i+1 < len(metadataNode.Content); i += 2 {
+		got[metadataNode.Content[i].Value] = metadataNode.Content[i+1].Value
+	}
+	require.Len(t, metadataNode.Content, 2*(keys+1))
+	require.Len(t, got, keys+1)
+	assert.Contains(t, got, "resolvedAliases")
+	for i := range keys {
+		require.Equal(t, strconv.Itoa(9007199254740993+i), got[fmt.Sprintf("key%d", i)])
 	}
 }
 

@@ -957,7 +957,7 @@ func designFileAsYAML(designFile string) ([]byte, error) {
 		return nil, err
 	}
 	copier := yamlNodeCopier{budget: len(designFile) + yamlAliasAllowance, expanding: make(map[*yaml.Node]bool)}
-	stored, err := copier.copy(parsed)
+	stored, err := copier.copy(parsed, designRestoredValues)
 	if err != nil {
 		return nil, err
 	}
@@ -965,12 +965,13 @@ func designFileAsYAML(designFile string) ([]byte, error) {
 		stored = stored.Content[0]
 	}
 
-	restoreKey(&doc, stored, "metadata")
+	root := &doc
+	restoreKey(root, stored, "metadata")
 	for list, keys := range map[string][]string{
 		"components":    {"metadata", "configuration"},
 		"relationships": {"metadata"},
 	} {
-		encodedList, storedList := yamlValue(&doc, list), yamlValue(stored, list)
+		encodedList, storedList := yamlValue(root, list), yamlValue(stored, list)
 		if encodedList == nil || storedList == nil || len(encodedList.Content) != len(storedList.Content) {
 			continue
 		}
@@ -1012,12 +1013,23 @@ func restoreYAML(encoded, stored *yaml.Node) {
 	}
 	switch {
 	case encoded.Kind == yaml.MappingNode && stored.Kind == yaml.MappingNode:
+		// Index encoded values by key so mappings with many keys are not
+		// repeatedly scanned. For duplicate keys, keep the first value,
+		// matching yamlValue.
+		values := make(map[string]*yaml.Node, len(encoded.Content)/2)
+		for i := 0; i+1 < len(encoded.Content); i += 2 {
+			if _, seen := values[encoded.Content[i].Value]; !seen {
+				values[encoded.Content[i].Value] = encoded.Content[i+1]
+			}
+		}
 		for i := 0; i+1 < len(stored.Content); i += 2 {
-			if value := yamlValue(encoded, stored.Content[i].Value); value != nil {
-				restoreYAML(value, stored.Content[i+1])
+			key, value := stored.Content[i], stored.Content[i+1]
+			if existing, found := values[key.Value]; found {
+				restoreYAML(existing, value)
 				continue
 			}
-			encoded.Content = append(encoded.Content, stored.Content[i], stored.Content[i+1])
+			encoded.Content = append(encoded.Content, key, value)
+			values[key.Value] = value
 		}
 	case encoded.Kind == yaml.SequenceNode && stored.Kind == yaml.SequenceNode && len(encoded.Content) == len(stored.Content):
 		for i := range encoded.Content {
@@ -1101,7 +1113,25 @@ type yamlNodeCopier struct {
 	expanding map[*yaml.Node]bool
 }
 
-func (c *yamlNodeCopier) copy(node *yaml.Node) (*yaml.Node, error) {
+// yamlPick names the part of a value to copy. A nil *yamlPick is all of it.
+// Otherwise only the keys named are copied of a mapping, each as its own pick
+// says, and of a sequence every item is copied as items says, or none when
+// items is nil. A value left out is not read at all, so an alias in it that
+// cannot be copied does not fail the copy.
+type yamlPick struct {
+	keys  map[string]*yamlPick
+	items *yamlPick
+}
+
+// designRestoredValues is the part of a stored design that designFileAsYAML
+// restores.
+var designRestoredValues = &yamlPick{keys: map[string]*yamlPick{
+	"metadata":      nil,
+	"components":    {items: &yamlPick{keys: map[string]*yamlPick{"metadata": nil, "configuration": nil}}},
+	"relationships": {items: &yamlPick{keys: map[string]*yamlPick{"metadata": nil}}},
+}}
+
+func (c *yamlNodeCopier) copy(node *yaml.Node, pick *yamlPick) (*yaml.Node, error) {
 	if node.Kind == yaml.AliasNode {
 		target := node.Alias
 		if target == nil || c.expanding[target] {
@@ -1109,18 +1139,63 @@ func (c *yamlNodeCopier) copy(node *yaml.Node) (*yaml.Node, error) {
 		}
 		c.expanding[target] = true
 		defer delete(c.expanding, target)
-		return c.copy(target)
+		return c.copy(target, pick)
 	}
 	if c.budget--; c.budget < 0 {
 		return nil, stderrors.New("design: aliases expand to more than the design holds")
 	}
 	out := &yaml.Node{Kind: node.Kind, Tag: node.Tag, Value: node.Value}
-	for _, child := range node.Content {
-		childCopy, err := c.copy(child)
-		if err != nil {
-			return nil, err
+	add := func(child *yaml.Node, childPick *yamlPick) error {
+		childCopy, err := c.copy(child, childPick)
+		if err == nil {
+			out.Content = append(out.Content, childCopy)
 		}
-		out.Content = append(out.Content, childCopy)
+		return err
+	}
+	switch {
+	case pick == nil || node.Kind == yaml.DocumentNode:
+		for _, child := range node.Content {
+			if err := add(child, pick); err != nil {
+				return nil, err
+			}
+		}
+	case node.Kind == yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key, value := node.Content[i], node.Content[i+1]
+			name := key.Value
+			if key.Kind == yaml.AliasNode && key.Alias != nil {
+				name = key.Alias.Value
+			}
+			valuePick, wanted := pick.keys[name]
+			if key.ShortTag() == "!!merge" {
+				// The entries a merge key names become entries of this
+				// mapping, so the same keys are picked from them. It names
+				// one mapping or a sequence of them.
+				valuePick, wanted = pick, true
+				merged := value
+				if merged.Kind == yaml.AliasNode && merged.Alias != nil {
+					merged = merged.Alias
+				}
+				if merged.Kind == yaml.SequenceNode {
+					valuePick = &yamlPick{items: pick}
+				}
+			}
+			if !wanted {
+				continue
+			}
+			if err := add(key, nil); err != nil {
+				return nil, err
+			}
+			if err := add(value, valuePick); err != nil {
+				return nil, err
+			}
+		}
+	case node.Kind == yaml.SequenceNode && pick.items != nil:
+		for _, child := range node.Content {
+			if err := add(child, pick.items); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if out.Kind == yaml.MappingNode {
 		out.Content = flattenYAMLMapping(out.Content)
