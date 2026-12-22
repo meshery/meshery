@@ -419,8 +419,11 @@ func TestExportDesignFileExtension(t *testing.T) {
 	}
 }
 
-func TestWriteExportFileLongHelmArchive(t *testing.T) {
+func TestExportDesignLongHelmArchive(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	utils.TokenFlag = utils.GetToken(t)
 
 	const design = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
 	chartPath, err := chartutil.Save(&chart.Chart{Metadata: &chart.Metadata{
@@ -430,21 +433,41 @@ func TestWriteExportFileLongHelmArchive(t *testing.T) {
 	archive, err := os.ReadFile(chartPath)
 	require.NoError(t, err)
 
-	output, importDir := t.TempDir(), t.TempDir()
 	names := []string{
 		strings.Repeat("h", 225) + "_ef1234567890.tar.gz",
 		"(1)" + strings.Repeat("h", 222) + "_ef1234567890.tar.gz",
 	}
-	for _, name := range names {
-		require.NoError(t, writeExportFile(output, strings.Repeat("h", 230), design, ".tar.gz", archive))
-		data, err := os.ReadFile(filepath.Join(output, name))
-		require.NoError(t, err)
-		require.Equal(t, archive, data)
-		file, err := files.SanitizeFile(data, name, importDir, files.ValidIacExtensions)
-		require.NoError(t, err)
-		identified, err := files.IdentifyFile(file)
-		require.NoError(t, err)
-		require.Equal(t, core.HelmChart, identified.Type)
+	for _, sourceType := range []string{"Helm Chart", "helmchart", "helm-chart"} {
+		t.Run(sourceType, func(t *testing.T) {
+			pattern := models.MesheryPattern{Name: strings.Repeat("h", 230)}
+			pattern.Type.String, pattern.Type.Valid = sourceType, true
+			patternBytes, err := json.Marshal(pattern)
+			require.NoError(t, err)
+			httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/pattern/"+design,
+				httpmock.NewBytesResponder(http.StatusOK, patternBytes))
+			httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/pattern/download/"+design+"/"+url.PathEscape(sourceType),
+				func(*http.Request) (*http.Response, error) {
+					response := httpmock.NewBytesResponse(http.StatusOK, archive)
+					response.Header.Set("Content-Type", "application/x-tar")
+					return response, nil
+				})
+
+			prevOutputDir := outputDir
+			outputDir = t.TempDir()
+			t.Cleanup(func() { outputDir = prevOutputDir })
+			importDir := t.TempDir()
+			for _, name := range names {
+				require.NoError(t, exportDesign(testContext.BaseURL, design, "original"))
+				data, err := os.ReadFile(filepath.Join(outputDir, name))
+				require.NoError(t, err)
+				require.Equal(t, archive, data)
+				file, err := files.SanitizeFile(data, name, importDir, files.ValidIacExtensions)
+				require.NoError(t, err)
+				identified, err := files.IdentifyFile(file)
+				require.NoError(t, err)
+				require.Equal(t, core.HelmChart, identified.Type)
+			}
+		})
 	}
 }
 

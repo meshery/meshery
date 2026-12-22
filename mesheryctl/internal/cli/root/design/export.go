@@ -224,10 +224,11 @@ func exportFileExtension(designType, sourceType, contentType string) string {
 	case "oci":
 		return ".tar"
 	case "original":
-		mediaType, _, _ := mime.ParseMediaType(contentType)
-		if models.DesignType(sourceType) == models.HelmChart {
+		switch models.DesignType(sourceType) {
+		case models.HelmChart, "helmchart", models.DesignType(core.HelmChart):
 			return ".tar.gz"
 		}
+		mediaType, _, _ := mime.ParseMediaType(contentType)
 		if (sourceType == string(core.MesheryDesign) || sourceType == string(models.Design)) &&
 			(mediaType == "application/tar" || mediaType == "application/x-tar") {
 			return ".tar"
