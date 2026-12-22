@@ -239,6 +239,134 @@ func TestDesignFileAsYAML_Metadata(t *testing.T) {
 	}
 }
 
+// TestDesignFileAsYAML_MetadataLargeInteger covers a metadata integer above
+// 2^53, which a float64 cannot hold: 9007199254740993 used to be written as
+// 9.007199254740992e+15 for a design stored as JSON.
+func TestDesignFileAsYAML_MetadataLargeInteger(t *testing.T) {
+	tests := []struct {
+		name     string
+		format   string
+		metadata string
+	}{
+		{"JSON", designJSONFormat, `"metadata":{"revision":9007199254740993,"build":{"ids":[9007199254740993]}},`},
+		{"YAML", designYAMLFormat, "metadata:\n  revision: 9007199254740993\n  build:\n    ids: [9007199254740993]\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := designFileAsYAML(fmt.Sprintf(tt.format, tt.metadata))
+			require.NoError(t, err)
+
+			assert.Contains(t, string(out), "revision: 9007199254740993")
+			var got struct {
+				Metadata struct {
+					Revision int64 `yaml:"revision"`
+					Build    struct {
+						IDs []int64 `yaml:"ids"`
+					} `yaml:"build"`
+				} `yaml:"metadata"`
+			}
+			require.NoError(t, yaml.Unmarshal(out, &got), string(out))
+			assert.Equal(t, int64(9007199254740993), got.Metadata.Revision, string(out))
+			assert.Equal(t, []int64{9007199254740993}, got.Metadata.Build.IDs, string(out))
+		})
+	}
+}
+
+// TestDesignFileAsYAML_MetadataValues covers metadata values that are copied
+// from the stored design as they are written there: strings that look like
+// another type, JSON escapes the YAML parser rejects, a repeated key and YAML
+// aliases, whose anchors the encoded design does not have.
+func TestDesignFileAsYAML_MetadataValues(t *testing.T) {
+	tests := []struct {
+		name       string
+		designFile string
+		want       map[string]any
+	}{
+		{
+			"JSON strings that look like another type",
+			fmt.Sprintf(designJSONFormat, `"metadata":{"zip":"01234","flag":"true","none":"null","ratio":"1.0","empty":""},`),
+			map[string]any{"zip": "01234", "flag": "true", "none": "null", "ratio": "1.0", "empty": ""},
+		},
+		{
+			"JSON escapes",
+			fmt.Sprintf(designJSONFormat, `"metadata":{"path":"a\/b","mood":"\ud83d\ude00","text":"one\ntwo"},`),
+			map[string]any{"path": "a/b", "mood": "😀", "text": "one\ntwo"},
+		},
+		{
+			"JSON repeated key",
+			fmt.Sprintf(designJSONFormat, `"metadata":{"team":"blue","tier":1,"team":"green"},`),
+			map[string]any{"team": "green", "tier": 1},
+		},
+		{
+			"YAML scalars",
+			fmt.Sprintf(designYAMLFormat, "metadata:\n  port: 8080\n  ratio: 0.5\n  enabled: true\n  none: null\n  zip: \"01234\"\n  flag: 'true'\n  text: |\n    one\n    two\n"),
+			map[string]any{"port": 8080, "ratio": 0.5, "enabled": true, "none": nil, "zip": "01234", "flag": "true", "text": "one\ntwo\n"},
+		},
+		{
+			"YAML alias to an anchor in the metadata",
+			fmt.Sprintf(designYAMLFormat, "metadata:\n  base: &base {tier: gold, ids: [1, 2]}\n  copy: *base\n"),
+			map[string]any{
+				"base": map[string]any{"tier": "gold", "ids": []any{1, 2}},
+				"copy": map[string]any{"tier": "gold", "ids": []any{1, 2}},
+			},
+		},
+		{
+			"YAML alias to an anchor outside the metadata",
+			"defaults: &defaults {tier: gold}\n" + fmt.Sprintf(designYAMLFormat, "metadata:\n  plan: *defaults\n"),
+			map[string]any{"plan": map[string]any{"tier": "gold"}},
+		},
+		{
+			"YAML metadata that is an alias",
+			"defaults: &defaults {team: blue}\n" + fmt.Sprintf(designYAMLFormat, "metadata: *defaults\n"),
+			map[string]any{"team": "blue"},
+		},
+		{
+			"YAML merge key",
+			"defaults: &defaults\n  team: platform\n" + fmt.Sprintf(designYAMLFormat, "metadata:\n  <<: *defaults\n  revision: 5\n"),
+			map[string]any{"team": "platform", "revision": 5},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := designFileAsYAML(tt.designFile)
+			require.NoError(t, err)
+
+			var got map[string]any
+			require.NoError(t, yaml.Unmarshal(out, &got), string(out))
+			assert.Equal(t, tt.want, got["metadata"], string(out))
+			assert.Equal(t, "web", got["name"])
+		})
+	}
+}
+
+// TestDesignFileAsYAML_MetadataAliasesThatDoNotEnd covers YAML aliases that
+// cannot be written out: an anchor whose value holds an alias to itself, and
+// aliases nested so that a small design expands to millions of values.
+func TestDesignFileAsYAML_MetadataAliasesThatDoNotEnd(t *testing.T) {
+	var nested strings.Builder
+	nested.WriteString("metadata:\n  l0: &l0 [x, x, x, x, x, x, x, x, x, x]\n")
+	for level := 1; level <= 8; level++ {
+		fmt.Fprintf(&nested, "  l%d: &l%d [%s]\n", level, level, strings.TrimSuffix(strings.Repeat(fmt.Sprintf("*l%d, ", level-1), 10), ", "))
+	}
+
+	tests := []struct {
+		name     string
+		metadata string
+		wantErr  string
+	}{
+		{"anchor that contains itself", "metadata:\n  loop: &loop [*loop]\n", `anchor "loop" contains itself`},
+		{"nested aliases", nested.String(), "aliases expand to more than the design holds"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := designFileAsYAML(fmt.Sprintf(designYAMLFormat, tt.metadata))
+			require.Error(t, err)
+			assert.ErrorContains(t, err, tt.wantErr)
+			assert.Nil(t, out)
+		})
+	}
+}
+
 // TestDesignFileAsYAML_MetadataNotAMapping covers metadata that is not a
 // mapping. The design does not decode, so the export fails as it did before.
 func TestDesignFileAsYAML_MetadataNotAMapping(t *testing.T) {
@@ -274,6 +402,7 @@ func exportDesignAsOCI(t *testing.T, designName, designFile string) []byte {
 	require.NoError(t, err)
 	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "oci-export.db")})
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.DBClose() })
 	require.NoError(t, db.AutoMigrate(events.Event{}, models.MesheryPattern{}))
 	rm, err := registry.NewRegistryManager(&db)
 	require.NoError(t, err)

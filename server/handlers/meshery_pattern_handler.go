@@ -940,8 +940,10 @@ func designOCIRepositoryName(designName string) string {
 // designFileAsYAML encodes a stored design as the YAML an OCI image carries.
 // The design is decoded into design.PatternFile, which renames legacy keys, but
 // that type keeps the metadata keys its schema does not name in a field its
-// YAML encoding leaves out. Those keys are read from the stored design and
-// added to the encoded metadata.
+// YAML encoding leaves out. Those keys are copied from the stored design
+// into the encoded metadata as YAML nodes. They are never decoded into Go
+// values: an interface value holds a JSON number as a float64, which rounds an
+// integer above 2^53.
 func designFileAsYAML(designFile string) ([]byte, error) {
 	var designPattern design.PatternFile
 	if err := encoding.Unmarshal([]byte(designFile), &designPattern); err != nil {
@@ -951,29 +953,173 @@ func designFileAsYAML(designFile string) ([]byte, error) {
 	if err := doc.Encode(designPattern); err != nil {
 		return nil, err
 	}
-
-	var stored struct {
-		Metadata map[string]any `json:"metadata" yaml:"metadata"`
+	// Absent and null metadata are not encoded, and stay out of the result.
+	metadata := yamlMappingValue(&doc, "metadata")
+	if metadata == nil {
+		return yaml.Marshal(&doc)
 	}
-	if err := encoding.Unmarshal([]byte(designFile), &stored); err != nil {
+
+	stored, err := designFileAsYAMLNode(designFile)
+	if err != nil {
 		return nil, err
 	}
-	for i := 0; i+1 < len(doc.Content); i += 2 {
-		if doc.Content[i].Value != "metadata" || doc.Content[i+1].Kind != yaml.MappingNode {
-			continue
-		}
-		metadata := doc.Content[i+1]
-		// Keys the encoding already wrote are not added a second time.
-		for j := 0; j+1 < len(metadata.Content); j += 2 {
-			delete(stored.Metadata, metadata.Content[j].Value)
-		}
-		var missing yaml.Node
-		if err := missing.Encode(stored.Metadata); err != nil {
+	storedMetadata := yamlMappingValue(stored, "metadata")
+	if storedMetadata == nil {
+		return yaml.Marshal(&doc)
+	}
+
+	// position maps a metadata key to the index of its value. A key the
+	// encoding wrote is not added a second time. Of a key the stored metadata
+	// repeats, the last value is kept, as JSON decoding keeps it.
+	const encoded = -1
+	position := make(map[string]int)
+	for i := 0; i+1 < len(metadata.Content); i += 2 {
+		position[metadata.Content[i].Value] = encoded
+	}
+	copier := yamlNodeCopier{budget: len(designFile), expanding: make(map[*yaml.Node]bool)}
+	for i := 0; i+1 < len(storedMetadata.Content); i += 2 {
+		key, err := copier.copy(storedMetadata.Content[i])
+		if err != nil {
 			return nil, err
 		}
-		metadata.Content = append(metadata.Content, missing.Content...)
+		value, err := copier.copy(storedMetadata.Content[i+1])
+		if err != nil {
+			return nil, err
+		}
+		if key.Kind == yaml.ScalarNode {
+			at, seen := position[key.Value]
+			if seen {
+				if at != encoded {
+					metadata.Content[at] = value
+				}
+				continue
+			}
+			position[key.Value] = len(metadata.Content) + 1
+		}
+		metadata.Content = append(metadata.Content, key, value)
 	}
 	return yaml.Marshal(&doc)
+}
+
+// designFileAsYAMLNode parses a stored design, JSON or YAML, into a YAML node
+// tree. JSON is read with a JSON decoder: the YAML parser rejects valid JSON
+// strings, such as one with an escaped slash or an escaped surrogate pair.
+func designFileAsYAMLNode(designFile string) (*yaml.Node, error) {
+	if json.Valid([]byte(designFile)) {
+		decoder := json.NewDecoder(strings.NewReader(designFile))
+		decoder.UseNumber()
+		return jsonAsYAMLNode(decoder)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(designFile), &doc); err != nil {
+		return nil, err
+	}
+	return &doc, nil
+}
+
+// jsonAsYAMLNode reads the next JSON value from decoder as a YAML node. An
+// object's keys and values arrive as alternating tokens, which is the order a
+// mapping node holds them in. A number keeps the text the JSON had.
+func jsonAsYAMLNode(decoder *json.Decoder) (*yaml.Node, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch token := token.(type) {
+	case json.Delim:
+		node := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		if token == '{' {
+			node.Kind, node.Tag = yaml.MappingNode, "!!map"
+		}
+		for decoder.More() {
+			child, err := jsonAsYAMLNode(decoder)
+			if err != nil {
+				return nil, err
+			}
+			node.Content = append(node.Content, child)
+		}
+		// The closing delimiter.
+		_, err := decoder.Token()
+		return node, err
+	case string:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: token}, nil
+	case json.Number:
+		// Without a tag the text is written as it is, and read as a number.
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: token.String()}, nil
+	case bool:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(token)}, nil
+	default:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
+	}
+}
+
+// yamlMappingValue returns the mapping stored under key at the root of a YAML
+// tree, or nil if the root is not a mapping or the value is not one. A tree
+// that yaml.Unmarshal parsed is a document node holding its root, while
+// Node.Encode gives the root itself; both are accepted. Of a repeated key the
+// last value is returned, as JSON decoding keeps it.
+func yamlMappingValue(root *yaml.Node, key string) *yaml.Node {
+	if root.Kind == yaml.DocumentNode {
+		if len(root.Content) == 0 {
+			return nil
+		}
+		root = root.Content[0]
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	var value *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Kind == yaml.ScalarNode && root.Content[i].Value == key {
+			value = root.Content[i+1]
+		}
+	}
+	if value != nil && value.Kind == yaml.AliasNode {
+		value = value.Alias
+	}
+	if value == nil || value.Kind != yaml.MappingNode {
+		return nil
+	}
+	return value
+}
+
+// yamlNodeCopier copies parsed YAML nodes for use in another document. An
+// alias becomes a copy of the value it names, as its anchor may not be in that
+// document. Anchors, comments and the source's flow and quoting styles are
+// dropped; tags and values are kept, so every scalar keeps its type and text.
+//
+// budget is the number of nodes that may still be copied. Aliases can make a
+// small design expand without bound, so the caller sets it to the size of the
+// design: a design holds fewer nodes than bytes.
+type yamlNodeCopier struct {
+	budget int
+	// expanding holds the alias targets being copied, to catch an anchor
+	// whose value contains an alias to itself.
+	expanding map[*yaml.Node]bool
+}
+
+func (c *yamlNodeCopier) copy(node *yaml.Node) (*yaml.Node, error) {
+	if node.Kind == yaml.AliasNode {
+		target := node.Alias
+		if target == nil || c.expanding[target] {
+			return nil, fmt.Errorf("design metadata: anchor %q contains itself", node.Value)
+		}
+		c.expanding[target] = true
+		defer delete(c.expanding, target)
+		return c.copy(target)
+	}
+	if c.budget--; c.budget < 0 {
+		return nil, stderrors.New("design metadata: aliases expand to more than the design holds")
+	}
+	out := &yaml.Node{Kind: node.Kind, Tag: node.Tag, Value: node.Value}
+	for _, child := range node.Content {
+		childCopy, err := c.copy(child)
+		if err != nil {
+			return nil, err
+		}
+		out.Content = append(out.Content, childCopy)
+	}
+	return out, nil
 }
 
 // attachmentDisposition returns a Content-Disposition value that carries
