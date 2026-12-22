@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/spf13/viper"
 )
 
 func TestSystemCmdIntegration(t *testing.T) {
@@ -145,5 +146,17 @@ func TestSystemCmdIntegration(t *testing.T) {
 			time.Sleep(time.Duration(tt.TimeoutRequired) * time.Minute)
 			t.Log("Sleeping finished")
 		})
+	}
+}
+
+func TestSystemCmdReturnsConfigError(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+
+	viper.Set("contexts", "invalid-contexts-type")
+
+	err := SystemCmd.RunE(SystemCmd, []string{"status"})
+	if err == nil {
+		t.Fatal("expected error from SystemCmd.RunE when config loading fails, got nil")
 	}
 }
