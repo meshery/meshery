@@ -835,6 +835,87 @@ func TestCloneMesheryPattern_InsertsNewRow(t *testing.T) {
 	}
 }
 
+// Cloning must keep data the pattern schema leaves unmodelled: design
+// metadata, component styles and metadata.dependsOn ordering all live in
+// AdditionalProperties, which re-marshalling the parsed design drops.
+func TestCloneMesheryPattern_PreservesUnmodelledData(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	source := MesheryPattern{
+		ID:         &id,
+		Name:       "persister-test",
+		Visibility: Private,
+		PatternFile: `name: persister-test
+id: ` + id.String() + `
+schemaVersion: designs.meshery.io/v1beta1
+version: 1.2.3
+metadata:
+  owner: keep-me
+components:
+  - id: 11111111-1111-1111-1111-111111111111
+    displayName: widget
+    metadata:
+      dependsOn:
+        - crd
+      styles:
+        positionX: 42
+relationships: []
+`,
+	}
+	if err := db.Create(&source).Error; err != nil {
+		t.Fatalf("seed pattern: %v", err)
+	}
+
+	if _, err := mpp.CloneMesheryPattern(id.String(), &MesheryClonePatternRequestBody{Name: "copy"}); err != nil {
+		t.Fatalf("clone: %v", err)
+	}
+
+	var clone MesheryPattern
+	if err := db.First(&clone, "name = ?", "copy").Error; err != nil {
+		t.Fatalf("load clone: %v", err)
+	}
+	for _, want := range []string{"owner: keep-me", "dependsOn", "- crd", "positionX: 42"} {
+		if !strings.Contains(clone.PatternFile, want) {
+			t.Errorf("clone design file missing %q (file: %s)", want, clone.PatternFile)
+		}
+	}
+	pf, err := patterns.GetPatternFormat(clone.PatternFile)
+	if err != nil {
+		t.Fatalf("parse clone design file: %v", err)
+	}
+	if pf.ID != *clone.ID || pf.Name != "copy" || pf.Version != "0.0.1" {
+		t.Errorf("clone design file id/name/version = %s/%q/%s, want %s/%q/0.0.1", pf.ID, pf.Name, pf.Version, clone.ID, "copy")
+	}
+}
+
+// A JSON-stored design clones through the same splice, keeping unmodelled
+// metadata byte-identical.
+func TestCloneMesheryPattern_PreservesUnmodelledDataJSON(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	source := MesheryPattern{
+		ID:          &id,
+		Name:        "persister-test",
+		Visibility:  Private,
+		PatternFile: `{"name":"persister-test","schemaVersion":"designs.meshery.io/v1beta1","version":"1.2.3","components":[],"relationships":[],"metadata":{"owner":"keep-me","buildId":9007199254740993}}`,
+	}
+	if err := db.Create(&source).Error; err != nil {
+		t.Fatalf("seed pattern: %v", err)
+	}
+	if _, err := mpp.CloneMesheryPattern(id.String(), &MesheryClonePatternRequestBody{Name: "copy"}); err != nil {
+		t.Fatalf("clone: %v", err)
+	}
+	var clone MesheryPattern
+	if err := db.First(&clone, "name = ?", "copy").Error; err != nil {
+		t.Fatalf("load clone: %v", err)
+	}
+	for _, want := range []string{`"owner":"keep-me"`, `"buildId":9007199254740993`, `"name":"copy"`, `"version":"0.0.1"`} {
+		if !strings.Contains(clone.PatternFile, want) {
+			t.Errorf("clone design file missing %s (file: %s)", want, clone.PatternFile)
+		}
+	}
+}
+
 func TestReplaceSeededPatterns_InsertsSeededDesigns(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 
