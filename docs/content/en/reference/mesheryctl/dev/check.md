@@ -19,6 +19,8 @@ golangci-lint, the ORDER BY lint, short unit tests and DCO sign-offs - so you ca
 catch failures before you push. It is the mesheryctl equivalent of 'make verify':
 lint and formatting look only at your changes relative to --base, so a clean
 master passes. Use --fix to auto-apply the formatting and lint fixes.
+When a check fails, its output is shown; if the command cannot start or returns
+no output, the execution error is displayed instead.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
