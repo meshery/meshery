@@ -5253,8 +5253,20 @@ func (l *RemoteProvider) ExtensionProxy(req *http.Request) (*ExtensionProxyRespo
 	remoteProviderURL.RawQuery = req.URL.RawQuery
 	l.Log.Debug("constructed url: ", remoteProviderURL.String())
 
+	// DoRequest replays the request once after a 401 and a token refresh, which needs a body
+	// it can read again. The incoming body is a one-shot stream, so buffer it: bytes.Reader
+	// makes http.NewRequest set GetBody.
+	var reqBody io.Reader
+	if req.Body != nil && req.Body != http.NoBody {
+		bodyBytes, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, ErrDataRead(err, "extension proxy request body")
+		}
+		reqBody = bytes.NewReader(bodyBytes)
+	}
+
 	// make http.Request type variable with the constructed URL
-	cReq, err := http.NewRequest(req.Method, remoteProviderURL.String(), req.Body)
+	cReq, err := http.NewRequest(req.Method, remoteProviderURL.String(), reqBody)
 	if err != nil {
 		return nil, err
 	}
