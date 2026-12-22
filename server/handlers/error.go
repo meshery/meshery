@@ -251,8 +251,8 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
-	ErrGuestNotAllowedCode        = "meshery-server-1527"
-	ErrGuestSessionCode           = "meshery-server-1528"
+	ErrGuestNotAllowedCode        = "meshery-server-1530"
+	ErrGuestSessionCode           = "meshery-server-1531"
 )
 
 var (

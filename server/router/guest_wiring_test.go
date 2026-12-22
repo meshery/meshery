@@ -41,7 +41,7 @@ func guestRouter(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := handlers.NewHandlerInstance(&models.HandlerConfig{GuestSigner: signer, GuestAllowlist: allow}, nil, log, nil, nil, nil, nil, nil, nil, "", nil, nil, "")
+	h := handlers.NewHandlerInstance(&models.HandlerConfig{GuestSigner: signer, GuestAllowlist: allow}, nil, log, nil, nil, nil, nil, nil, nil, "", nil, "")
 	return NewRouter(context.Background(), h, 0, http.NotFoundHandler(), http.NotFoundHandler()).S
 }
 
