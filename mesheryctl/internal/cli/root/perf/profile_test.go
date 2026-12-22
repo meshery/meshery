@@ -94,6 +94,24 @@ func TestProfileCmd(t *testing.T) {
 			ExpectedResponse: "profile.multiEndpoints.output.golden",
 			ExpectError:      false,
 		},
+		{
+			Name: "given no profiles when profile with json output then print an empty list",
+			Args: []string{"profile", "-o", "json"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "empty.json.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "given no profiles when profile with yaml output then print an empty list",
+			Args: []string{"profile", "-o", "yaml"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "empty.yaml.output.golden",
+			ExpectError:      false,
+		},
 	}
 
 	loggerTests := []utils.MesheryMultiURLCommamdTest{

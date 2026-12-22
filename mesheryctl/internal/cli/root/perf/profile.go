@@ -97,9 +97,14 @@ mesheryctl perf profile test --view
 			return err
 		}
 
-		if len(profiles) == 0 {
+		// With -o json/yaml an empty list is still a valid document ([]), so only
+		// the human-readable path short-circuits here.
+		if len(profiles) == 0 && outputFormatFlag == "" {
 			utils.Log.Info("No Performance Profiles to display")
 			return nil
+		}
+		if profiles == nil {
+			profiles = []perfprofile.PerformanceProfile{}
 		}
 
 		// get profiles as string arrays for printing tabular format profiles
