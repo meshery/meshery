@@ -17,6 +17,7 @@ package system
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	apiCorev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -221,6 +223,99 @@ func TestStreamPodLogsCancelPropagates(t *testing.T) {
 	}
 	if got := buf.String(); !strings.Contains(got, "meshery-abc\t|\tfirst line") {
 		t.Fatalf("expected the streamed line in the output, got %q", got)
+	}
+}
+
+func TestPrintPodLogs(t *testing.T) {
+	logsPod := func(name string, containers ...string) apiCorev1.Pod {
+		pod := apiCorev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name}}
+		for _, c := range containers {
+			pod.Spec.Containers = append(pod.Spec.Containers, apiCorev1.Container{Name: c})
+		}
+		return pod
+	}
+	// The API server refuses the logs of every container whose name starts with "waiting".
+	client := newLogsTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		container := r.URL.Query().Get("container")
+		if strings.HasPrefix(container, "waiting") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"BadRequest","code":400,"message":"container \"`+container+`\" is waiting to start"}`)
+			return
+		}
+		_, _ = io.WriteString(w, "hello from "+container+"\n")
+	})
+
+	tests := []struct {
+		name    string
+		pods    []apiCorev1.Pod
+		want    []string
+		wantErr []string
+	}{
+		{
+			name: "a waiting pod does not hide the pods after it",
+			pods: []apiCorev1.Pod{logsPod("broker", "nats"), logsPod("adapter", "waiting-adapter"), logsPod("server", "meshery")},
+			want: []string{"broker/nats\t|\thello from nats", "server/meshery\t|\thello from meshery", `Skipped logs: container "waiting-adapter" is waiting to start`},
+		},
+		{
+			name: "a waiting container does not hide the others in its pod",
+			pods: []apiCorev1.Pod{logsPod("server", "waiting-sidecar", "meshery")},
+			want: []string{"server/meshery\t|\thello from meshery", `Skipped logs: container "waiting-sidecar" is waiting to start`},
+		},
+		{
+			name:    "it fails when no logs can be read",
+			pods:    []apiCorev1.Pod{logsPod("server", "waiting-a", "waiting-b")},
+			wantErr: []string{`"waiting-a" is waiting to start`, `"waiting-b" is waiting to start`},
+		},
+		{name: "no pods"},
+	}
+	for _, tt := range tests {
+		for _, follow := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, follow=%t", tt.name, follow), func(t *testing.T) {
+				buf := utils.SetupMeshkitLoggerTesting(t, false)
+				err := printPodLogs(context.Background(), client, tt.pods, follow)
+				if (err != nil) != (len(tt.wantErr) > 0) {
+					t.Fatalf("printPodLogs() error = %v, want error containing %q", err, tt.wantErr)
+				}
+				for _, want := range tt.wantErr {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error = %v, want it to contain %q", err, want)
+					}
+				}
+				for _, want := range tt.want {
+					if !strings.Contains(buf.String(), want) {
+						t.Errorf("output = %q, want it to contain %q", buf.String(), want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Cancelling the command while the pods are being opened ends it, even when some
+// logs were already printed; the remaining pods are not reported as skipped.
+func TestPrintPodLogsCancelledContext(t *testing.T) {
+	buf := utils.SetupMeshkitLoggerTesting(t, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := newLogsTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("container") == "second" {
+			cancel()
+			<-r.Context().Done()
+			return
+		}
+		_, _ = io.WriteString(w, "hello\n")
+	})
+
+	pod := apiCorev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "server"},
+		Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "first"}, {Name: "second"}}},
+	}
+	if err := printPodLogs(ctx, client, []apiCorev1.Pod{pod}, false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("printPodLogs() error = %v, want context.Canceled", err)
+	}
+	if strings.Contains(buf.String(), "Skipped logs") {
+		t.Errorf("a cancelled command reported skipped logs: %q", buf.String())
 	}
 }
 

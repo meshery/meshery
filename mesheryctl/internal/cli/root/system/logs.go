@@ -31,6 +31,7 @@ import (
 
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	apiCorev1 "k8s.io/api/core/v1"
+	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/spf13/cobra"
@@ -77,6 +78,64 @@ func printLogStream(stream io.Reader, source string) error {
 // a followed stream.
 func streamPodLogs(ctx context.Context, client kubernetes.Interface, namespace, podName string, opts *apiCorev1.PodLogOptions) (io.ReadCloser, error) {
 	return client.CoreV1().Pods(namespace).GetLogs(podName, opts).Stream(ctx)
+}
+
+// printPodLogs prints the logs of every container in pods. A container whose
+// logs cannot be opened, such as one that is still waiting to start, is skipped
+// with a warning so that it does not hide the logs of the others. It is an error
+// only when no container's logs could be opened.
+func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCorev1.Pod, follow bool) error {
+	var wg sync.WaitGroup
+	var openErrs []error
+	opened := false
+
+	for _, pod := range pods {
+		// If a pod has multiple containers, get the logs from all the containers
+		for _, container := range pod.Spec.Containers {
+			source := formatLogSource(pod.GetName(), container.Name)
+			logs, err := streamPodLogs(ctx, client, utils.MesheryNamespace, pod.GetName(), &apiCorev1.PodLogOptions{
+				Container: container.Name,
+				Follow:    follow,
+			})
+			if err != nil {
+				// A cancelled command is not a container to skip.
+				if ctx.Err() != nil {
+					return err
+				}
+				openErrs = append(openErrs, err)
+				continue
+			}
+			opened = true
+
+			if !follow {
+				err := printLogStream(logs, source)
+				_ = logs.Close()
+				if err != nil {
+					return utils.ErrReadResponseBody(err)
+				}
+				continue
+			}
+
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { _ = logs.Close() }()
+				// A cancelled command context ends the stream; it is not a failure.
+				if err := printLogStream(logs, source); err != nil && !errors.Is(err, context.Canceled) {
+					utils.Log.Errorf("error occurred while processing logs %v", err)
+				}
+			}()
+		}
+	}
+
+	if !opened {
+		return utilerrors.NewAggregate(openErrs)
+	}
+	for _, err := range openErrs {
+		utils.Log.Warnf("Skipped logs: %v", err)
+	}
+	wg.Wait()
+	return nil
 }
 
 func formatLogSource(podName, containerName string) string {
@@ -227,56 +286,20 @@ mesheryctl system logs meshery
 			}
 
 			utils.Log.Info("Starting Meshery logging...")
-			wg := &sync.WaitGroup{}
 
 			// List all the pods similar to kubectl get pods -n MesheryNamespace
+			var pods []apiCorev1.Pod
 			for _, pod := range podList.Items {
-
-				// Get the values from the pod status
-				name := pod.GetName()
-
 				// Only print the logs from the required pods
 				if len(requiredPodsMap) > 0 {
-					_, ok := requiredPodsMap[name]
-					if !ok {
+					if _, ok := requiredPodsMap[pod.GetName()]; !ok {
 						continue
 					}
 				}
-
-				// If a pod has multiple containers, get the logs from all the containers
-				for container := range pod.Spec.Containers {
-					containerName := pod.Spec.Containers[container].Name
-
-					// Get the logs from a container within the pod
-					podLogOpts := apiCorev1.PodLogOptions{
-						Container: containerName,
-						Follow:    systemLogsFlags.Follow,
-					}
-
-					logs, err := streamPodLogs(cmd.Context(), client.KubeClient, utils.MesheryNamespace, name, &podLogOpts)
-					if err != nil {
-						return err
-					}
-					if !systemLogsFlags.Follow {
-						err := printLogStream(logs, formatLogSource(name, containerName))
-						_ = logs.Close()
-						if err != nil {
-							return utils.ErrReadResponseBody(err)
-						}
-					} else {
-						wg.Add(1)
-						go func(stream io.ReadCloser, source string) {
-							defer wg.Done()
-							defer func() { _ = stream.Close() }()
-							// A cancelled command context ends the stream; it is not a failure.
-							if err := printLogStream(stream, source); err != nil && !errors.Is(err, context.Canceled) {
-								utils.Log.Errorf("error occurred while processing logs %v", err)
-							}
-						}(logs, formatLogSource(name, containerName))
-					}
-				}
+				pods = append(pods, pod)
 			}
-			wg.Wait()
+
+			return printPodLogs(cmd.Context(), client.KubeClient, pods, systemLogsFlags.Follow)
 		}
 		return nil
 	},
