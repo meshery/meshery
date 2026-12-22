@@ -257,3 +257,94 @@ test:
 	assert.JSONEq(t, `{"session":"abc=def"}`, calls.run.Get("cookies"))
 	assert.Equal(t, "application/json", calls.run.Get("contentType"))
 }
+
+// TestApplySMPFileRequestOptionsWithoutFlags verifies that request headers,
+// cookies and the content type from a test configuration file reach the run
+// request and are saved when the file creates a new profile.
+func TestApplySMPFileRequestOptionsWithoutFlags(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	calls := mockRequestFlagServer(t, testContext.BaseURL, `{"profiles":[],"totalCount":0}`)
+
+	resetVariables()
+	defer resetVariables()
+	origSilent := utils.SilentFlag
+	utils.SilentFlag = true
+	defer func() { utils.SilentFlag = origSilent }()
+
+	smpFile := filepath.Join(t.TempDir(), "smp-options.yaml")
+	smpYAML := `
+test:
+  name: smp-options
+  duration: 30s
+  clients:
+    - endpointUrls:
+        - https://meshery.io
+      rps: 10
+      connections: 1
+      loadGenerator: fortio
+      headers:
+        Authorization: Bearer from-file
+      cookies:
+        session: from-file
+      contentType: application/json
+      body: '{"a":1}'
+`
+	require.NoError(t, os.WriteFile(smpFile, []byte(smpYAML), 0o644))
+	require.NoError(t, applyCmd.Flags().Set("file", smpFile))
+
+	require.NoError(t, applyCmd.RunE(applyCmd, []string{"smp-options"}))
+
+	require.NotNil(t, calls.run, "the run request was never sent")
+	assert.JSONEq(t, `{"Authorization":"Bearer from-file"}`, calls.run.Get("headers"))
+	assert.JSONEq(t, `{"session":"from-file"}`, calls.run.Get("cookies"))
+	assert.Equal(t, "application/json", calls.run.Get("contentType"))
+	assert.Equal(t, `{"a":1}`, calls.run.Get("reqBody"))
+
+	require.NotNil(t, calls.saved, "the profile was never saved")
+	assert.JSONEq(t, `{"Authorization":"Bearer from-file"}`, calls.saved["requestHeaders"].(string))
+	assert.JSONEq(t, `{"session":"from-file"}`, calls.saved["requestCookies"].(string))
+	assert.Equal(t, "application/json", calls.saved["contentType"])
+}
+
+// TestApplySMPFileRequestOptionsBeatSavedProfile verifies that a file's
+// headers, cookies and content type take precedence over a saved profile.
+func TestApplySMPFileRequestOptionsBeatSavedProfile(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	profilePage := `{"profiles":[{"id":"` + requestFlagsProfileID + `","name":"existing","qps":7,"duration":"30s",` +
+		`"endpoints":["https://meshery.io"],"loadGenerators":["fortio"],` +
+		`"requestHeaders":"{\"X-Saved\":\"1\"}","requestCookies":"{\"saved\":\"1\"}","contentType":"text/plain"}],"totalCount":1}`
+	calls := mockRequestFlagServer(t, testContext.BaseURL, profilePage)
+
+	resetVariables()
+	defer resetVariables()
+
+	smpFile := filepath.Join(t.TempDir(), "smp-options.yaml")
+	smpYAML := `
+test:
+  name: smp-options
+  clients:
+    - endpointUrls:
+        - https://meshery.io
+      headers:
+        Authorization: Bearer from-file
+      cookies:
+        session: from-file
+      contentType: application/json
+`
+	require.NoError(t, os.WriteFile(smpFile, []byte(smpYAML), 0o644))
+	require.NoError(t, applyCmd.Flags().Set("file", smpFile))
+
+	require.NoError(t, applyCmd.RunE(applyCmd, []string{"existing"}))
+
+	require.NotNil(t, calls.run, "the run request was never sent")
+	assert.JSONEq(t, `{"Authorization":"Bearer from-file"}`, calls.run.Get("headers"))
+	assert.JSONEq(t, `{"session":"from-file"}`, calls.run.Get("cookies"))
+	assert.Equal(t, "application/json", calls.run.Get("contentType"))
+	assert.Nil(t, calls.saved, "the saved profile must not be changed")
+}

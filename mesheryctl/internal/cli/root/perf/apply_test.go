@@ -258,6 +258,11 @@ test:
       connections: 15
       loadGenerator: fortio
       body: "sample-body"
+      headers:
+        Authorization: Bearer sample
+      cookies:
+        session: sample
+      contentType: application/json
 `
 	if err := os.WriteFile(validPath, []byte(validYAML), 0644); err != nil {
 		t.Fatalf("failed to write valid SMP file: %v", err)
@@ -289,6 +294,15 @@ test:
 	}
 	if params.Body != "sample-body" {
 		t.Errorf("expected Body 'sample-body', got %q", params.Body)
+	}
+	if params.Headers["Authorization"] != "Bearer sample" {
+		t.Errorf("expected Authorization header from file, got %q", params.Headers["Authorization"])
+	}
+	if params.Cookies["session"] != "sample" {
+		t.Errorf("expected session cookie from file, got %q", params.Cookies["session"])
+	}
+	if params.ContentType != "application/json" {
+		t.Errorf("expected ContentType 'application/json', got %q", params.ContentType)
 	}
 
 	// Omitted rps and connections stay empty so profile/default fallback applies

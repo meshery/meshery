@@ -274,11 +274,43 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 			}
 		}
 
-		// Validate SMP configuration file early if provided
+		// Validate SMP configuration file early if provided. Its request
+		// headers, cookies and content type are kept for the precedence
+		// flags > file > saved profile below.
+		var fileParams *PerformanceTestParams
 		if filePath != "" {
-			if _, err := parseSMPConfigFile(filePath); err != nil {
+			parsed, err := parseSMPConfigFile(filePath)
+			if err != nil {
 				return err
 			}
+			fileParams = &parsed
+		}
+
+		applyFileRequestOptions := func() error {
+			if fileParams == nil {
+				return nil
+			}
+			if requestHeaders == "" && len(fileParams.Headers) > 0 {
+				encoded, err := json.Marshal(fileParams.Headers)
+				if err != nil {
+					return ErrFailMarshal(err)
+				}
+				requestHeaders = string(encoded)
+			}
+			if requestCookies == "" && len(fileParams.Cookies) > 0 {
+				encoded, err := json.Marshal(fileParams.Cookies)
+				if err != nil {
+					return ErrFailMarshal(err)
+				}
+				requestCookies = string(encoded)
+			}
+			if contentType == "" {
+				contentType = fileParams.ContentType
+			}
+			return nil
+		}
+		if err := applyFileRequestOptions(); err != nil {
+			return err
 		}
 
 		// Throw error if a profile name is not provided
@@ -752,6 +784,9 @@ type PerformanceTestParams struct {
 	LoadGenerator      string
 	Body               string
 	bodyLiteral        bool
+	Headers            map[string]string
+	Cookies            map[string]string
+	ContentType        string
 }
 
 // FallbackWith populates unset fields in p with non-empty values from fallback.
@@ -899,6 +934,9 @@ func parseSMPConfigFile(path string) (PerformanceTestParams, error) {
 		LoadGenerator: client.LoadGenerator,
 		Body:          client.Body,
 		bodyLiteral:   true,
+		Headers:       client.Headers,
+		Cookies:       client.Cookies,
+		ContentType:   client.ContentType,
 	}
 	if presence.Test != nil && len(presence.Test.Clients) > 0 {
 		if presence.Test.Clients[0].Rps != nil {
