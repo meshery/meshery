@@ -1,12 +1,16 @@
 package models
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/meshery/meshkit/errors"
+	"golang.org/x/oauth2"
 )
 
 // TestExtensionProxy_InvalidPaths verifies that malformed paths or SSRF authority injection
@@ -171,6 +175,73 @@ func TestExtensionProxy_ValidPathPreservation(t *testing.T) {
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatalf("timed out waiting for upstream request for path %q", tc.path)
+			}
+		})
+	}
+}
+
+// TestExtensionProxy_RetriesBodyAfterTokenRefresh asserts that a request with a body
+// is replayed after the remote provider answers 401 and the token is refreshed, instead
+// of failing because the body was already consumed.
+func TestExtensionProxy_RetriesBodyAfterTokenRefresh(t *testing.T) {
+	const payload = `{"name":"extension-config"}`
+
+	var resourceCalls, refreshCalls int32
+	retriedBody := make(chan string, 1)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/refresh":
+			atomic.AddInt32(&refreshCalls, 1)
+			_, _ = w.Write([]byte(`{"token":"refreshed-token"}`))
+		case "/resource":
+			if atomic.AddInt32(&resourceCalls, 1) == 1 {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			body, _ := io.ReadAll(r.Body)
+			retriedBody <- string(body)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	provider := newTestRemoteProvider(t, ts.URL)
+	token := encodeTestToken(t, oauth2.Token{
+		AccessToken:  "expired-access-token",
+		RefreshToken: "refresh-token",
+		TokenType:    "Bearer",
+	})
+
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			atomic.StoreInt32(&resourceCalls, 0)
+			atomic.StoreInt32(&refreshCalls, 0)
+			provider.TokenStore = make(map[string]string)
+
+			req := httptest.NewRequest(method, "/api/extensions/resource", strings.NewReader(payload))
+			req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: token})
+
+			resp, err := provider.ExtensionProxy(req)
+			if err != nil {
+				t.Fatalf("expected the request to be retried after the token refresh, got error: %v", err)
+			}
+			if resp == nil || resp.StatusCode != http.StatusOK {
+				t.Fatalf("expected status 200 OK after the retry, got %+v", resp)
+			}
+
+			select {
+			case got := <-retriedBody:
+				if got != payload {
+					t.Fatalf("expected the retried request to carry %q, got %q", payload, got)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for the retried request")
+			}
+			if got := atomic.LoadInt32(&refreshCalls); got != 1 {
+				t.Fatalf("expected exactly one token refresh, got %d", got)
 			}
 		})
 	}
