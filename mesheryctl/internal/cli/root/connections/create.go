@@ -174,6 +174,9 @@ func createEKSConnection(ctx context.Context) error {
 		utils.ConfigPath,
 	)
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return errAwsCliNotFound(err)
+		}
 		return errAwsEksGetCredentials(err)
 	}
 

@@ -66,6 +66,7 @@ const (
 	ErrLogoutCode                         = "mesheryctl-1229"
 	ErrSystemAzureAksGetCredentialsCode   = "mesheryctl-1234"
 	ErrSystemAzureCliNotFoundCode         = "mesheryctl-1235"
+	ErrSystemAwsCliNotFoundCode           = "mesheryctl-1236"
 	ErrSystemGkeGenerateConfigCode        = "mesheryctl-1237"
 	ErrSystemEksGetCredentialsCode        = "mesheryctl-1238"
 	ErrSystemMinikubeKubeconfigCode       = "mesheryctl-1239"
@@ -148,6 +149,10 @@ func ErrHealthCheckFailed(err error) error {
 		[]string{"Failed to initialize healthchecker: " + err.Error()},
 		[]string{"Health checks execution failed in starting Meshery server"},
 		[]string{"Ensure Mesheryctl is running and has the right configurations."})
+}
+
+func ErrSystemAwsCliNotFound(err error) error {
+	return errors.New(ErrSystemAwsCliNotFoundCode, errors.Alert, []string{"[System] AWS CLI not found"}, []string{"The AWS CLI is required to configure an EKS connection but was not found on your system"}, []string{err.Error()}, []string{"Please install the AWS CLI from https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html and ensure it is accessible in your system's PATH"})
 }
 
 func ErrSystemGkeGenerateConfig(err error) error {
