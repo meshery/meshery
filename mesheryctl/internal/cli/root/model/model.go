@@ -157,7 +157,11 @@ func generateModelDataToDisplay(modelsResponse *model.MeshModelModelsPage) ([][]
 		if modelName == "" {
 			modelName = "N/A"
 		}
-		rows = append(rows, []string{model.ID.String(), modelName, string(model.Category.Name), model.Model.Version})
+		modelVersion := model.Model.Version
+		if modelVersion == "" {
+			modelVersion = "N/A"
+		}
+		rows = append(rows, []string{model.ID.String(), modelName, string(model.Category.Name), modelVersion})
 	}
 
 	if modelsResponse.TotalCount != nil {

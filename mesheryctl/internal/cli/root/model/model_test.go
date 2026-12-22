@@ -156,19 +156,26 @@ func TestGenerateModelDataToDisplayUsesModelVersion(t *testing.T) {
 		Version:     core.SemverString(definitionVersion),
 		Model:       model.Model{Version: core.SemverString(modelVersion)},
 	})
-	total := 1
+	models = append(models, model.ModelDefinition{DisplayName: "NoVersion"})
+	total := 2
 	rows, count := generateModelDataToDisplay(&model.MeshModelModelsPage{
 		Models:     &models,
 		TotalCount: &total,
 	})
-	if len(rows) != 1 || count != 1 {
-		t.Fatalf("expected one row and count 1, got %d rows and %d count", len(rows), count)
+	if len(rows) != 2 || count != 2 {
+		t.Fatalf("expected two rows and count 2, got %d rows and %d count", len(rows), count)
 	}
 	if rows[0][3] != modelVersion {
 		t.Fatalf("expected model version %q in the version column, got %q", modelVersion, rows[0][3])
 	}
+	if rows[1][3] != "N/A" {
+		t.Fatalf("expected N/A for an empty model version, got %q", rows[1][3])
+	}
 	labels := formatLabel(models)
 	if labels[0] != displayName+", version: "+modelVersion {
 		t.Fatalf("expected label to use model version, got %q", labels[0])
+	}
+	if labels[1] != "NoVersion, version: N/A" {
+		t.Fatalf("expected N/A in the label for an empty model version, got %q", labels[1])
 	}
 }
