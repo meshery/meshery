@@ -32,6 +32,10 @@ func (m *Map) Scan(src interface{}) error {
 		*m = nil
 		return nil
 	case []byte:
+		if t == nil {
+			*m = nil
+			return nil
+		}
 		b = t
 	case string:
 		b = []byte(t)
@@ -60,6 +64,11 @@ func (m *Map) UnmarshalJSON(b []byte) error {
 
 	if err := json.Unmarshal(b, &stuff); err != nil {
 		return err
+	}
+
+	if stuff == nil {
+		*m = nil
+		return nil
 	}
 
 	if *m == nil {

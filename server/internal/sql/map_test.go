@@ -110,4 +110,24 @@ func TestMapScan(t *testing.T) {
 			t.Fatal("expected error for nil receiver, got nil")
 		}
 	})
+
+	t.Run("typed nil byte slice clears populated map", func(t *testing.T) {
+		m := Map{"existing": "value"}
+		if err := m.Scan([]byte(nil)); err != nil {
+			t.Fatalf("Scan([]byte(nil)) error: %v", err)
+		}
+		if m != nil {
+			t.Fatalf("expected nil map after Scan([]byte(nil)), got %v", m)
+		}
+	})
+
+	t.Run("json null string clears populated map", func(t *testing.T) {
+		m := Map{"existing": "value"}
+		if err := m.Scan("null"); err != nil {
+			t.Fatalf(`Scan("null") error: %v`, err)
+		}
+		if m != nil {
+			t.Fatalf(`expected nil map after Scan("null"), got %v`, m)
+		}
+	})
 }
