@@ -78,11 +78,17 @@ func TestFormatLogSource(t *testing.T) {
 }
 
 // newLogsTestClient returns a clientset whose requests are served by handler.
-func newLogsTestClient(t *testing.T, handler http.HandlerFunc) kubernetes.Interface {
+// The onClose functions run whenever a response body is closed.
+func newLogsTestClient(t *testing.T, handler http.HandlerFunc, onClose ...func()) kubernetes.Interface {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
+	client, err := kubernetes.NewForConfig(&rest.Config{
+		Host: server.URL,
+		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
+			return &closeHookTransport{RoundTripper: rt, onClose: onClose}
+		},
+	})
 	if err != nil {
 		t.Fatalf("failed to create clientset: %v", err)
 	}
@@ -255,17 +261,17 @@ func TestPrintPodLogs(t *testing.T) {
 		{
 			name: "a waiting pod does not hide the pods after it",
 			pods: []apiCorev1.Pod{logsPod("broker", "nats"), logsPod("adapter", "waiting-adapter"), logsPod("server", "meshery")},
-			want: []string{"broker/nats\t|\thello from nats", "server/meshery\t|\thello from meshery", `Skipped logs: container "waiting-adapter" is waiting to start`},
+			want: []string{"broker/nats\t|\thello from nats", "server/meshery\t|\thello from meshery", `Skipped logs: adapter/waiting-adapter: container "waiting-adapter" is waiting to start`},
 		},
 		{
 			name: "a waiting container does not hide the others in its pod",
 			pods: []apiCorev1.Pod{logsPod("server", "waiting-sidecar", "meshery")},
-			want: []string{"server/meshery\t|\thello from meshery", `Skipped logs: container "waiting-sidecar" is waiting to start`},
+			want: []string{"server/meshery\t|\thello from meshery", `Skipped logs: server/waiting-sidecar: container "waiting-sidecar" is waiting to start`},
 		},
 		{
 			name:    "it fails when no logs can be read",
 			pods:    []apiCorev1.Pod{logsPod("server", "waiting-a", "waiting-b")},
-			wantErr: []string{`"waiting-a" is waiting to start`, `"waiting-b" is waiting to start`},
+			wantErr: []string{`server/waiting-a: container "waiting-a" is waiting to start`, `server/waiting-b: container "waiting-b" is waiting to start`},
 		},
 		{name: "no pods"},
 	}
@@ -292,30 +298,73 @@ func TestPrintPodLogs(t *testing.T) {
 	}
 }
 
-// Cancelling the command while the pods are being opened ends it, even when some
-// logs were already printed; the remaining pods are not reported as skipped.
-func TestPrintPodLogsCancelledContext(t *testing.T) {
+// A read error ends the command, but the containers skipped before it are still reported.
+func TestPrintPodLogsReadError(t *testing.T) {
 	buf := utils.SetupMeshkitLoggerTesting(t, false)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	client := newLogsTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("container") == "second" {
-			cancel()
-			<-r.Context().Done()
+		if r.URL.Query().Get("container") == "refused" {
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
+		// Promise more than is sent, so that reading the body fails.
+		w.Header().Set("Content-Length", "100")
 		_, _ = io.WriteString(w, "hello\n")
 	})
 
 	pod := apiCorev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "server"},
-		Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "first"}, {Name: "second"}}},
+		Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "refused"}, {Name: "broken"}}},
 	}
-	if err := printPodLogs(ctx, client, []apiCorev1.Pod{pod}, false); !errors.Is(err, context.Canceled) {
-		t.Fatalf("printPodLogs() error = %v, want context.Canceled", err)
+	if err := printPodLogs(context.Background(), client, []apiCorev1.Pod{pod}, false); err == nil {
+		t.Fatal("printPodLogs() error = nil, want a read error")
 	}
-	if strings.Contains(buf.String(), "Skipped logs") {
-		t.Errorf("a cancelled command reported skipped logs: %q", buf.String())
+	if !strings.Contains(buf.String(), "Skipped logs: server/refused: ") {
+		t.Errorf("output = %q, want it to report the skipped container", buf.String())
+	}
+}
+
+// Cancelling the command while the pods are being opened ends it, even when some
+// logs were already printed; the remaining pods are not reported as skipped, and
+// streams that are already followed are closed first.
+func TestPrintPodLogsCancelledContext(t *testing.T) {
+	for _, follow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("follow=%t", follow), func(t *testing.T) {
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			// Closing the first stream is slow, so returning without waiting for it shows.
+			var firstClosed atomic.Bool
+			onClose := func() {
+				time.Sleep(100 * time.Millisecond)
+				firstClosed.Store(true)
+			}
+			client := newLogsTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("container") == "second" {
+					cancel()
+					<-r.Context().Done()
+					return
+				}
+				_, _ = io.WriteString(w, "hello\n")
+				if follow {
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+				}
+			}, onClose)
+
+			pod := apiCorev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "server"},
+				Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "first"}, {Name: "second"}}},
+			}
+			if err := printPodLogs(ctx, client, []apiCorev1.Pod{pod}, follow); !errors.Is(err, context.Canceled) {
+				t.Fatalf("printPodLogs() error = %v, want context.Canceled", err)
+			}
+			if !firstClosed.Load() {
+				t.Error("printPodLogs() returned before the first container's stream was closed")
+			}
+			if strings.Contains(buf.String(), "Skipped logs") {
+				t.Errorf("a cancelled command reported skipped logs: %q", buf.String())
+			}
+		})
 	}
 }
 
@@ -333,4 +382,30 @@ func (n *notifyingReader) Read(p []byte) (int, error) {
 		n.onData()
 	}
 	return num, err
+}
+
+// closeHookTransport runs onClose whenever a response body is closed.
+type closeHookTransport struct {
+	http.RoundTripper
+	onClose []func()
+}
+
+func (c *closeHookTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := c.RoundTripper.RoundTrip(req)
+	if err == nil {
+		resp.Body = &closeHookBody{ReadCloser: resp.Body, onClose: c.onClose}
+	}
+	return resp, err
+}
+
+type closeHookBody struct {
+	io.ReadCloser
+	onClose []func()
+}
+
+func (b *closeHookBody) Close() error {
+	for _, f := range b.onClose {
+		f()
+	}
+	return b.ReadCloser.Close()
 }

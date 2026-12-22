@@ -88,6 +88,11 @@ func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCo
 	var wg sync.WaitGroup
 	var openErrs []error
 	opened := false
+	warnSkipped := func() {
+		for _, err := range openErrs {
+			utils.Log.Warnf("Skipped logs: %v", err)
+		}
+	}
 
 	for _, pod := range pods {
 		// If a pod has multiple containers, get the logs from all the containers
@@ -100,9 +105,11 @@ func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCo
 			if err != nil {
 				// A cancelled command is not a container to skip.
 				if ctx.Err() != nil {
+					// Followed streams end with ctx; let them finish printing.
+					wg.Wait()
 					return err
 				}
-				openErrs = append(openErrs, err)
+				openErrs = append(openErrs, fmt.Errorf("%s: %w", source, err))
 				continue
 			}
 			opened = true
@@ -111,6 +118,9 @@ func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCo
 				err := printLogStream(logs, source)
 				_ = logs.Close()
 				if err != nil {
+					if ctx.Err() == nil {
+						warnSkipped()
+					}
 					return utils.ErrReadResponseBody(err)
 				}
 				continue
@@ -131,9 +141,7 @@ func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCo
 	if !opened {
 		return utilerrors.NewAggregate(openErrs)
 	}
-	for _, err := range openErrs {
-		utils.Log.Warnf("Skipped logs: %v", err)
-	}
+	warnSkipped()
 	wg.Wait()
 	return nil
 }
