@@ -7,15 +7,24 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/docker/compose/v2/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/viper"
+	appsv1 "k8s.io/api/apps/v1"
+	v1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/version"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 var versionCheck = []struct {
@@ -471,4 +480,104 @@ func TestIsMesheryRunningContextRespectsCancelledContextKubernetes(t *testing.T)
 	if kubeCalled {
 		t.Fatal("cancelled context reached Kubernetes fallback endpoint")
 	}
+}
+
+func TestWaitForDeploymentRollout(t *testing.T) {
+	int32Ptr := func(v int32) *int32 { return &v }
+	makeDeployment := func(gen, observedGen int64, specReplicas, statusReplicas, updated, ready, available int32, conditions ...appsv1.DeploymentCondition) *appsv1.Deployment {
+		return &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:       "meshery",
+				Namespace:  MesheryNamespace,
+				Generation: gen,
+			},
+			Spec: appsv1.DeploymentSpec{
+				Replicas: int32Ptr(specReplicas),
+			},
+			Status: appsv1.DeploymentStatus{
+				ObservedGeneration: observedGen,
+				Replicas:           statusReplicas,
+				UpdatedReplicas:    updated,
+				ReadyReplicas:      ready,
+				AvailableReplicas:  available,
+				Conditions:         conditions,
+			},
+		}
+	}
+
+	t.Run("returns nil when deployment rollout is complete", func(t *testing.T) {
+		cs := fake.NewSimpleClientset(makeDeployment(1, 1, 1, 1, 1, 1, 1))
+		err := waitForDeploymentRollout(context.Background(), cs, "meshery", MesheryNamespace, 10*time.Millisecond, 200*time.Millisecond)
+		if err != nil {
+			t.Fatalf("expected nil error, got %v", err)
+		}
+	})
+
+	t.Run("times out when old replica is running during incomplete upgrade", func(t *testing.T) {
+		cs := fake.NewSimpleClientset(makeDeployment(2, 2, 1, 2, 1, 1, 1))
+		err := waitForDeploymentRollout(context.Background(), cs, "meshery", MesheryNamespace, 10*time.Millisecond, 60*time.Millisecond)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+		}
+	})
+
+	t.Run("waits until ObservedGeneration catches up and rollout finishes", func(t *testing.T) {
+		cs := fake.NewSimpleClientset()
+		attempts := 0
+		cs.PrependReactor("get", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			attempts++
+			if attempts < 3 {
+				return true, makeDeployment(2, 1, 1, 1, 1, 1, 1), nil
+			}
+			return true, makeDeployment(2, 2, 1, 1, 1, 1, 1), nil
+		})
+
+		err := waitForDeploymentRollout(context.Background(), cs, "meshery", MesheryNamespace, 10*time.Millisecond, 200*time.Millisecond)
+		if err != nil {
+			t.Fatalf("expected nil error, got %v", err)
+		}
+		if attempts < 3 {
+			t.Fatalf("expected at least 3 polls, got %d", attempts)
+		}
+	})
+
+	t.Run("fails fast on ProgressDeadlineExceeded", func(t *testing.T) {
+		dep := makeDeployment(2, 2, 1, 2, 1, 1, 1, appsv1.DeploymentCondition{
+			Type:    appsv1.DeploymentProgressing,
+			Status:  v1.ConditionFalse,
+			Reason:  "ProgressDeadlineExceeded",
+			Message: "ReplicaSet has timed out progressing.",
+		})
+		cs := fake.NewSimpleClientset(dep)
+		err := waitForDeploymentRollout(context.Background(), cs, "meshery", MesheryNamespace, 10*time.Millisecond, time.Second)
+		if err == nil {
+			t.Fatal("expected progress deadline error, got nil")
+		}
+		if !strings.Contains(err.Error(), "progress deadline") {
+			t.Fatalf("expected progress deadline error, got %v", err)
+		}
+	})
+
+	t.Run("waits while deployment is not found and succeeds once ready", func(t *testing.T) {
+		cs := fake.NewSimpleClientset()
+		attempts := 0
+		cs.PrependReactor("get", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			attempts++
+			if attempts < 3 {
+				return true, nil, apierrors.NewNotFound(appsv1.Resource("deployments"), "meshery")
+			}
+			return true, makeDeployment(1, 1, 1, 1, 1, 1, 1), nil
+		})
+
+		err := waitForDeploymentRollout(context.Background(), cs, "meshery", MesheryNamespace, 10*time.Millisecond, 200*time.Millisecond)
+		if err != nil {
+			t.Fatalf("expected nil error, got %v", err)
+		}
+	})
+
+	t.Run("returns error for nil client without panicking", func(t *testing.T) {
+		if err := waitForDeploymentRollout(context.Background(), nil, "meshery", MesheryNamespace, 10*time.Millisecond, 50*time.Millisecond); err == nil {
+			t.Fatal("expected error for nil client, got nil")
+		}
+	})
 }

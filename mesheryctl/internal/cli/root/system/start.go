@@ -24,7 +24,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/pkg/errors"
+	helmrelease "helm.sh/helm/v3/pkg/release"
+	helmstorage "helm.sh/helm/v3/pkg/storage"
+	helmdriver "helm.sh/helm/v3/pkg/storage/driver"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -36,6 +40,7 @@ import (
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"k8s.io/client-go/kubernetes"
 )
 
 // flags
@@ -553,6 +558,56 @@ func init() {
 	startCmd.PersistentFlags().StringVar(&providerFlag, "provider", "", "(optional) Defaults to the provider specified in the current context")
 }
 
+// installedHelmChartVersion looks up the chart version of an installed Helm
+// release. It is a variable so tests can exercise downgrade handling without a
+// cluster.
+var installedHelmChartVersion = func(client *meshkitkube.Client, namespace, releaseName string) (string, error) {
+	if client == nil || client.KubeClient == nil {
+		return "", nil
+	}
+	return helmReleaseChartVersion(client.KubeClient, namespace, releaseName)
+}
+
+// helmReleaseChartVersion returns the chart version of the latest revision of
+// releaseName in namespace when its status matches MeshKit's
+// updateActionIfReleaseFound mask (deployed or failed), or "" if absent.
+func helmReleaseChartVersion(client kubernetes.Interface, namespace, releaseName string) (string, error) {
+	if client == nil {
+		return "", nil
+	}
+	store := helmstorage.Init(helmdriver.NewSecrets(client.CoreV1().Secrets(namespace)))
+	rel, err := store.Last(releaseName)
+	if errors.Is(err, helmdriver.ErrReleaseNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if rel == nil || rel.Info == nil || rel.Chart == nil || rel.Chart.Metadata == nil {
+		return "", nil
+	}
+	switch rel.Info.Status {
+	case helmrelease.StatusDeployed, helmrelease.StatusFailed:
+		return strings.TrimSpace(rel.Chart.Metadata.Version), nil
+	default:
+		return "", nil
+	}
+}
+
+// shouldSkipOperatorDowngrade reports whether both versions are valid semver
+// and requestedVersion is strictly older than installedVersion.
+func shouldSkipOperatorDowngrade(installedVersion, requestedVersion string) bool {
+	inst, err := semver.NewVersion(strings.TrimSpace(installedVersion))
+	if err != nil {
+		return false
+	}
+	req, err := semver.NewVersion(strings.TrimSpace(requestedVersion))
+	if err != nil {
+		return false
+	}
+	return req.LessThan(inst)
+}
+
 // Apply Meshery helm charts
 func applyHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Context, mesheryImageVersion string, dryRun bool, act meshkitkube.HelmChartAction, callbackURL, providerURL string) error {
 	// Validate component references before starting
@@ -594,23 +649,40 @@ func applyHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Context, me
 		DownloadLocation: path.Join(utils.MesheryFolder, utils.ManifestsFolder),
 		DryRun:           dryRun,
 	})
-	errOperator := applyHelmChart(kubeClient, meshkitkube.ApplyHelmChartConfig{
-		Namespace:       utils.MesheryNamespace,
-		ReleaseName:     mesheryOperatorReleaseName,
-		CreateNamespace: true,
-		ChartLocation: meshkitkube.HelmChartLocation{
-			Repository: utils.HelmChartURL,
-			Chart:      utils.HelmChartOperatorName,
-			Version:    chartVersion,
-		},
-		Action:             act,
-		UpgradeIfInstalled: upgradeIfInstalled,
-		// the helm chart will be downloaded to ~/.meshery/manifests if it doesn't exist
-		DownloadLocation: path.Join(utils.MesheryFolder, utils.ManifestsFolder),
-		DryRun:           dryRun,
-	})
+	var errOperator error
+	operatorSkipped := false
+	if act == meshkitkube.INSTALL && chartVersion != "" {
+		installedVer, err := installedHelmChartVersion(kubeClient, utils.MesheryNamespace, mesheryOperatorReleaseName)
+		if err != nil {
+			errOperator = fmt.Errorf("cannot check installed %s chart version: %w", mesheryOperatorReleaseName, err)
+		} else if shouldSkipOperatorDowngrade(installedVer, chartVersion) {
+			utils.Log.Warnf("Skipping %s chart version %s because a newer release (%s) is already installed; system start left %s untouched.",
+				mesheryOperatorReleaseName, chartVersion, installedVer, mesheryOperatorReleaseName)
+			operatorSkipped = true
+		}
+	}
+	if errOperator == nil && !operatorSkipped {
+		errOperator = applyHelmChart(kubeClient, meshkitkube.ApplyHelmChartConfig{
+			Namespace:       utils.MesheryNamespace,
+			ReleaseName:     mesheryOperatorReleaseName,
+			CreateNamespace: true,
+			ChartLocation: meshkitkube.HelmChartLocation{
+				Repository: utils.HelmChartURL,
+				Chart:      utils.HelmChartOperatorName,
+				Version:    chartVersion,
+			},
+			Action:             act,
+			UpgradeIfInstalled: upgradeIfInstalled,
+			// the helm chart will be downloaded to ~/.meshery/manifests if it doesn't exist
+			DownloadLocation: path.Join(utils.MesheryFolder, utils.ManifestsFolder),
+			DryRun:           dryRun,
+		})
+	}
 	if errServer != nil && errOperator != nil {
 		return fmt.Errorf("could not %s Meshery Server: %s\ncould not %s meshery-operator: %s", action, errServer.Error(), action, errOperator.Error())
+	}
+	if errServer != nil && operatorSkipped {
+		return fmt.Errorf("could not %s Meshery Server: %s (skipped %s)", action, errServer.Error(), mesheryOperatorReleaseName)
 	}
 	if errServer != nil {
 		return fmt.Errorf("%s success for Meshery Operator, but failed for Meshery Server: %s", action, errServer.Error())

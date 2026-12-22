@@ -15,10 +15,13 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/docker/docker/api/types/container"
+	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/version"
+	"k8s.io/client-go/kubernetes"
 )
 
 var (
@@ -360,6 +363,58 @@ func WaitForPodRunning(c *meshkitkube.Client, desiredPod, namespace string, time
 	}
 
 	return pollForPodRunning(c, namespace, desiredPodName, time.Duration(timeout)*time.Second)
+}
+
+// WaitForDeploymentRollout waits up to timeout seconds for deploymentName in
+// namespace to complete its rollout, verifying observed generation and replica
+// counts rather than checking whether an arbitrary pod is Running. It fails
+// early if Kubernetes reports ProgressDeadlineExceeded.
+func WaitForDeploymentRollout(c *meshkitkube.Client, deploymentName, namespace string, timeout int) error {
+	if c == nil || c.KubeClient == nil {
+		return errors.New("kubernetes client is nil")
+	}
+	return waitForDeploymentRollout(context.Background(), c.KubeClient, deploymentName, namespace, time.Second, time.Duration(timeout)*time.Second)
+}
+
+func waitForDeploymentRollout(ctx context.Context, client kubernetes.Interface, deploymentName, namespace string, pollInterval, timeout time.Duration) error {
+	if client == nil {
+		return errors.New("kubernetes client is nil")
+	}
+
+	err := wait.PollUntilContextTimeout(ctx, pollInterval, timeout, true, func(pollCtx context.Context) (bool, error) {
+		dep, err := client.AppsV1().Deployments(namespace).Get(pollCtx, deploymentName, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+
+		if dep.Generation > dep.Status.ObservedGeneration {
+			return false, nil
+		}
+
+		for _, cond := range dep.Status.Conditions {
+			if cond.Type == appsv1.DeploymentProgressing && cond.Status == v1.ConditionFalse && cond.Reason == "ProgressDeadlineExceeded" {
+				return false, fmt.Errorf("deployment %q in namespace %q exceeded its progress deadline: %s", deploymentName, namespace, cond.Message)
+			}
+		}
+
+		desired := int32(1)
+		if dep.Spec.Replicas != nil {
+			desired = *dep.Spec.Replicas
+		}
+
+		if dep.Status.UpdatedReplicas < desired || dep.Status.Replicas > dep.Status.UpdatedReplicas || dep.Status.AvailableReplicas < desired || dep.Status.ReadyReplicas < desired {
+			return false, nil
+		}
+
+		return true, nil
+	})
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("timed out waiting for deployment %q rollout in namespace %q: %w", deploymentName, namespace, err)
+	}
+	return err
 }
 
 // Returns condition function to indicate that the `namespace` does not exist anymore.
