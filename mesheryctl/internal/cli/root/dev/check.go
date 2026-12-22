@@ -277,7 +277,9 @@ func runGofmt(ctx checkContext) (string, error) {
 	if len(files) == 0 {
 		return "", nil
 	}
-	out, err := runAt(ctx.repoRoot, "gofmt", append([]string{"-l"}, files...)...)
+	// "--" terminates gofmt's options so a changed file whose name begins with a
+	// dash (e.g. "-example.go") is treated as a path, not a flag.
+	out, err := runAt(ctx.repoRoot, "gofmt", append([]string{"-l", "--"}, files...)...)
 	if err != nil {
 		return out, fmt.Errorf("gofmt failed")
 	}
@@ -295,7 +297,7 @@ func fixGofmt(ctx checkContext) (string, error) {
 	if len(files) == 0 {
 		return "", nil
 	}
-	if out, err := runAt(ctx.repoRoot, "gofmt", append([]string{"-w"}, files...)...); err != nil {
+	if out, err := runAt(ctx.repoRoot, "gofmt", append([]string{"-w", "--"}, files...)...); err != nil {
 		return out, fmt.Errorf("gofmt -w failed")
 	}
 	return "", nil
