@@ -377,7 +377,7 @@ a private network path and apply the controls in
 
 Meshery Server accepts HTTP and HTTPS URLs for design, filter, and pattern
 imports. It refuses connections to restricted IP ranges, including loopback,
-private, link-local, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4
+private, link-local, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), Teredo (`2001::/32`), 6to4
 (`2002::/16`), discard-only (`100::/64`), and cloud metadata addresses. The
 address check applies to each connection, including redirects. Filter and
 pattern fetches allow at most five redirects; design URL imports stop redirect
