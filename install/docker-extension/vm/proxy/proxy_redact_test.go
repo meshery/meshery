@@ -32,6 +32,30 @@ func TestRedactURL(t *testing.T) {
 	}
 }
 
+// TestRedactURL_RawFragment covers request targets the way the server sees
+// them: ParseRequestURI keeps a raw '#' and what follows in the path or query.
+func TestRedactURL_RawFragment(t *testing.T) {
+	cases := []struct{ raw, want string }{
+		{"/api/x?page=2#token=secret", "/api/x?page=2#REDACTED"},
+		{"/api/x#token=secret", "/api/x#REDACTED"},
+		{"/token/store?token=secret#x", "/token/store?token=REDACTED#REDACTED"},
+		{"/api/x#a?token=secret", "/api/x?token=REDACTED#REDACTED"},
+	}
+	for _, c := range cases {
+		u, err := url.ParseRequestURI(c.raw)
+		if err != nil {
+			t.Fatalf("parse %q: %v", c.raw, err)
+		}
+		got := redactURL(u)
+		if got != c.want {
+			t.Errorf("redactURL(%q) = %q, want %q", c.raw, got, c.want)
+		}
+		if strings.Contains(got, "secret") {
+			t.Errorf("redactURL(%q) leaked the token: %q", c.raw, got)
+		}
+	}
+}
+
 func TestRedactTokens(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{`failed to parse Location header "/next%zz?token=secret": invalid URL escape "%zz"`,

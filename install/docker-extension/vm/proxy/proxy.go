@@ -122,15 +122,35 @@ func (p *Proxy) setToken(token string) {
 // the auth token used by /token/store never ends up in the logs. A query that
 // does not parse cleanly is dropped entirely: url.Query silently skips
 // malformed pairs, so a token inside one would otherwise be logged as is.
+//
+// Anything after a '#' is masked too. A request never carries a fragment, but
+// a client can still send a raw '#', and url.ParseRequestURI leaves it (and
+// whatever follows) inside the path or the query rather than in Fragment.
 func redactURL(u *url.URL) string {
 	redacted := *u
-	q, err := url.ParseQuery(u.RawQuery)
+	fragment := false
+	if i := strings.IndexByte(redacted.Path, '#'); i >= 0 {
+		redacted.Path, redacted.RawPath = redacted.Path[:i], ""
+		fragment = true
+	}
+	if i := strings.IndexByte(redacted.RawQuery, '#'); i >= 0 {
+		redacted.RawQuery = redacted.RawQuery[:i]
+		fragment = true
+	}
+	if redacted.Fragment != "" || redacted.RawFragment != "" {
+		redacted.Fragment, redacted.RawFragment = "", ""
+		fragment = true
+	}
+	q, err := url.ParseQuery(redacted.RawQuery)
 	switch {
 	case err != nil:
 		redacted.RawQuery = "REDACTED"
 	case q.Has("token"):
 		q.Set("token", "REDACTED")
 		redacted.RawQuery = q.Encode()
+	}
+	if fragment {
+		return redacted.String() + "#REDACTED"
 	}
 	return redacted.String()
 }
