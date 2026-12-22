@@ -57,7 +57,13 @@ export const useDeletePattern = () => {
           message: 'Design removed from workspace',
           event_type: EVENT_TYPES.SUCCESS,
         });
-      });
+      })
+      .catch((error) =>
+        notify({
+          message: error?.data?.error || 'Error removing design from workspace',
+          event_type: EVENT_TYPES.ERROR,
+        }),
+      );
   };
 
   const handleBulkDeleteModal = async (patterns, modalRef) => {
@@ -84,14 +90,21 @@ export const useDeletePattern = () => {
     });
 
     if (response === 'Delete') {
-      await Promise.allSettled(
+      const results = await Promise.allSettled(
         patterns.map((design) =>
           unassignDesignFromWorkspace({
             workspaceId,
             designId: design.id,
-          }),
+          }).unwrap(),
         ),
       );
+      const failed = results.filter((result) => result.status === 'rejected').length;
+      if (failed > 0) {
+        notify({
+          message: `Failed to remove ${failed} of ${patterns.length} designs from workspace "${workspaceName}"`,
+          event_type: EVENT_TYPES.ERROR,
+        });
+      }
     }
   };
 
