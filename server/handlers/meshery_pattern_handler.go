@@ -1380,14 +1380,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
-		var ymlDesign []byte
-		var designObj interface{}
-		if unmarshalErr := yaml.Unmarshal([]byte(pattern.PatternFile), &designObj); unmarshalErr == nil {
-			ymlDesign, err = yaml.Marshal(designObj)
-		} else {
-			err = nil
-			ymlDesign = []byte(pattern.PatternFile)
-		}
+		ymlDesign, err := packagedDesignYAML([]byte(pattern.PatternFile))
 		if err != nil {
 			err = ErrEncodePattern(err)
 			h.log.Error(err)
@@ -2374,6 +2367,58 @@ func (h *Handler) GetMesheryPatternSourceHandler(
 		if h.log != nil {
 			h.log.Error(ErrApplicationSourceContent(err, "download"))
 		}
+	}
+}
+
+// packagedDesignYAML puts the design identity before potentially large component
+// lists without sorting the remaining fields or decoding their scalar values.
+func packagedDesignYAML(data []byte) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 {
+		return data, nil
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return data, nil
+	}
+
+	// A mapping stores alternating key and value nodes. Move each pair together.
+	fields := root.Content
+	next := 0
+	for _, key := range []string{"name", "schemaVersion", "version"} {
+		for i := next; i < len(fields); i += 2 {
+			if fields[i].Value != key {
+				continue
+			}
+			k, v := fields[i], fields[i+1]
+			// A promoted scalar cannot reference an anchor that now follows it.
+			if v.Kind == yaml.AliasNode && v.Alias.Kind == yaml.ScalarNode {
+				value := *v.Alias
+				value.Anchor = ""
+				v = &value
+			}
+			copy(fields[next+2:i+2], fields[next:i])
+			fields[next], fields[next+1] = k, v
+			next += 2
+			break
+		}
+	}
+
+	// JSON-backed designs parse as flow collections. Expand them into block YAML.
+	setDesignBlockStyle(root)
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(root); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func setDesignBlockStyle(node *yaml.Node) {
+	node.Style &^= yaml.FlowStyle
+	for _, child := range node.Content {
+		setDesignBlockStyle(child)
 	}
 }
 

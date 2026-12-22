@@ -166,9 +166,11 @@ services: {broken:
     configuration:
       port: "8080"
 relationships: []
+metadata:
+  displayName: &title pkg-design
 version: 0.0.1
 schemaVersion: designs.meshery.io/v1beta3
-name: pkg-design
+name: *title
 `,
 		},
 		{
