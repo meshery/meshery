@@ -211,9 +211,13 @@ This involves parsing a flag for the binary to be built whether it exists or not
 
 ## Run End-to-End (in CI)
 
-The same suite runs in GitHub Actions as the `Meshery End-to-End Tests with mesheryctl`
-workflow (`.github/workflows/mesheryctl-e2e.yaml`) - on every push to `master` touching
-`mesheryctl/**`, on a schedule, and on demand via `workflow_dispatch` with `bats_test=true`.
+The [mesheryctl BATS report](https://qa.meshery.io/mesheryctl-bats/) shows end-to-end results separately from Go unit tests.
+On pushes to `master` that change `mesheryctl/**`, the **Meshery End-to-End Tests with mesheryctl**
+workflow publishes results from the matrix entry marked `publish_to_qa: true` in `.github/workflows/mesheryctl-e2e.yaml`.
+
+You can also run the BATS suite manually with `bats_test=true`. Check the **BATS Test** job in GitHub Actions
+for that run's results. Manual runs do not update the dashboard.
+
 It is worth knowing the four ways that run differs from your local one, because most CI-only
 failures come from one of them.
 
