@@ -190,6 +190,9 @@ func stopContext(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if client == nil {
+			return errors.New("client is nil")
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
