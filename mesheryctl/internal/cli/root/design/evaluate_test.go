@@ -157,7 +157,7 @@ func TestPrintDeleteActions(t *testing.T) {
 	}
 }
 
-// captureStdout returns what fn writes to os.Stdout. The output must fit in the pipe buffer.
+// captureStdout returns what fn writes to os.Stdout.
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
 	r, w, err := os.Pipe()
@@ -169,12 +169,13 @@ func captureStdout(t *testing.T, fn func()) string {
 	stdout := os.Stdout
 	os.Stdout = w
 	defer func() { os.Stdout = stdout }()
+
+	done := make(chan string, 1)
+	go func() {
+		out, _ := io.ReadAll(r)
+		done <- string(out)
+	}()
 	fn()
 	_ = w.Close()
-
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(out)
+	return <-done
 }
