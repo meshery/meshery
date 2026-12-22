@@ -90,7 +90,7 @@ If you are using Meshery Cloud as your remote provider, you can [generate and do
 mesheryctl system check
 ```
 
-If you see this error message - `Error: !! Authentication token not found. Please supply a valid user token. Login with mesheryctl system login`, you will need to authenticate using the command:
+If `mesheryctl system check` reports an authentication error, authenticate with:
 
 ```bash
 mesheryctl system login

@@ -1508,3 +1508,66 @@ func TestReadTokenFileErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestMissingAuthFileIsUnauthenticatedAcrossAuthPaths(t *testing.T) {
+	missingPath := filepath.Join(t.TempDir(), "auth.json")
+
+	req, err := http.NewRequest(http.MethodGet, "http://localhost", nil)
+	if err != nil {
+		t.Fatalf("failed to create request: %v", err)
+	}
+
+	t.Run("AddAuthDetails", func(t *testing.T) {
+		err := AddAuthDetails(req, missingPath)
+		if err == nil {
+			t.Fatal("expected unauthenticated error")
+		}
+		if got := errors.GetCode(err); got != ErrUnauthenticatedCode {
+			t.Fatalf("expected error code %s, got %s", ErrUnauthenticatedCode, got)
+		}
+	})
+
+	t.Run("NewRequest", func(t *testing.T) {
+		originalTokenFlag := TokenFlag
+		TokenFlag = missingPath
+		t.Cleanup(func() {
+			TokenFlag = originalTokenFlag
+		})
+
+		_, err := NewRequest(http.MethodGet, "http://localhost", nil)
+		if err == nil {
+			t.Fatal("expected unauthenticated error")
+		}
+		if got := errors.GetCode(err); got != ErrUnauthenticatedCode {
+			t.Fatalf("expected error code %s, got %s", ErrUnauthenticatedCode, got)
+		}
+	})
+}
+
+func TestUnreadableAuthPathKeepsFileReadErrorAcrossAuthPaths(t *testing.T) {
+	unreadablePath := t.TempDir()
+	req, err := http.NewRequest(http.MethodGet, "http://localhost", nil)
+	if err != nil {
+		t.Fatalf("failed to create request: %v", err)
+	}
+
+	t.Run("AddAuthDetails", func(t *testing.T) {
+		err := AddAuthDetails(req, unreadablePath)
+		if err == nil {
+			t.Fatal("expected file read error")
+		}
+		if got := errors.GetCode(err); got != ErrFileReadCode {
+			t.Fatalf("expected error code %s, got %s", ErrFileReadCode, got)
+		}
+	})
+
+	t.Run("ReadToken", func(t *testing.T) {
+		_, err := ReadToken(unreadablePath)
+		if err == nil {
+			t.Fatal("expected file read error")
+		}
+		if got := errors.GetCode(err); got != ErrFileReadCode {
+			t.Fatalf("expected error code %s, got %s", ErrFileReadCode, got)
+		}
+	})
+}

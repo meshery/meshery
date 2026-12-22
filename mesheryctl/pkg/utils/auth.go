@@ -72,12 +72,6 @@ func NewRequest(method string, url string, body io.Reader) (*http.Request, error
 		// set TokenFlag value equals tokenPath
 		TokenFlag = tokenPath
 	}
-	// make sure if token-file exists
-	exist, err := CheckFileExists(tokenPath)
-	if err != nil || !exist {
-		return nil, ErrAttachAuthToken(err)
-	}
-
 	// add token to request
 	err = AddAuthDetails(req, tokenPath)
 	if err != nil {
@@ -238,9 +232,8 @@ func GetCurrentAuthToken() (string, error) {
 
 // AddAuthDetails Adds authentication cookies to the request
 func AddAuthDetails(req *http.Request, filepath string) error {
-	file, err := os.ReadFile(filepath)
+	file, err := readAuthFile(filepath)
 	if err != nil {
-		err = errors.Wrap(err, "could not read token: ")
 		return err
 	}
 
@@ -272,6 +265,18 @@ func AddAuthDetails(req *http.Request, filepath string) error {
 		HttpOnly: true,
 	})
 	return nil
+}
+
+func readAuthFile(filepath string) ([]byte, error) {
+	file, err := os.ReadFile(filepath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrUnauthenticated()
+		}
+		err = errors.Wrap(err, "could not read token: ")
+		return nil, ErrFileRead(err)
+	}
+	return file, nil
 }
 
 // UpdateAuthDetails checks gets the token (old/refreshed) from meshery server and writes it back to the config file
@@ -313,13 +318,9 @@ func UpdateAuthDetails(filepath string) error {
 
 // ReadToken returns a map of the token passed in
 func ReadToken(filepath string) (map[string]string, error) {
-	file, err := os.ReadFile(filepath)
+	file, err := readAuthFile(filepath)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, ErrUnauthenticated()
-		}
-		err = errors.Wrap(err, "could not read token: ")
-		return nil, ErrFileRead(err)
+		return nil, err
 	}
 	if len(bytes.TrimSpace(file)) == 0 {
 		tokenObj, ok := emptyLocalTokenObject()
