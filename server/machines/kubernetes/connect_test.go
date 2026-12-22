@@ -1717,6 +1717,14 @@ func TestConnectAction_RetriesTransientQueuedLookupFailureWithoutNewConnect(t *t
 		t.Fatalf("failed to create test logger: %v", err)
 	}
 
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system_settings: %v", err)
+	}
+
 	connID := uuid.Must(uuid.NewV4())
 	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
 	systemID := core.Uuid(uuid.Must(uuid.NewV4()))
@@ -1725,6 +1733,9 @@ func TestConnectAction_RetriesTransientQueuedLookupFailureWithoutNewConnect(t *t
 		ID:     connID,
 		Kind:   "kubernetes",
 		Status: connections.CONNECTED,
+		Metadata: core.Map{
+			connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+		},
 	}
 
 	var machinectx *MachineCtx
@@ -1753,17 +1764,38 @@ func TestConnectAction_RetriesTransientQueuedLookupFailureWithoutNewConnect(t *t
 	mch := models.NewMesheryControllersHelper(
 		log,
 		controllers.OperatorDeploymentConfig{},
-		nil,
+		&database.Handler{DB: db, Mutex: &sync.Mutex{}},
 		models.NewBroadcaster("test"),
 		provider,
 		&systemID,
 	)
+
+	libStarted := make(chan int32, 4)
+	libStopped := make(chan int32, 4)
+	var libRuns atomic.Int32
+
+	mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		n := libRuns.Add(1)
+		libStarted <- n
+		<-ctx.Done()
+		libStopped <- n
+		return nil
+	})
 
 	machinectx = &MachineCtx{
 		K8sContext: models.K8sContext{
 			ID:           "test-transient-queued-lookup",
 			Name:         "test-cluster",
 			ConnectionID: connID.String(),
+			Cluster: map[string]interface{}{
+				"name":    "test-cluster",
+				"cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"},
+			},
+			Auth: map[string]interface{}{
+				"name": "test-user",
+				"user": map[string]interface{}{"token": "test-token"},
+			},
+			Server: "https://127.0.0.1:6443",
 		},
 		MesheryCtrlsHelper: mch,
 		log:                log,
@@ -1776,6 +1808,25 @@ func TestConnectAction_RetriesTransientQueuedLookupFailureWithoutNewConnect(t *t
 	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
 
 	ca := &ConnectAction{}
+	da := &DisconnectAction{}
+
+	t.Cleanup(func() {
+		if !machinectx.IsDisconnected() {
+			_, _, _ = da.Execute(ctx, machinectx, nil)
+		}
+		machinectx.detachWG.Wait()
+
+		if libRuns.Load() > 0 {
+			select {
+			case stopped := <-libStopped:
+				if stopped != 1 {
+					t.Errorf("expected embedded run 1 to stop, got run %d", stopped)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("timed out waiting for embedded MeshSync shutdown")
+			}
+		}
+	})
 
 	// Hold controllerLock so the first background setup worker cannot
 	// start before the second ConnectAction queues its retry.
@@ -1796,7 +1847,7 @@ func TestConnectAction_RetriesTransientQueuedLookupFailureWithoutNewConnect(t *t
 	}
 
 	if machinectx.IsRetryPending() {
-		t.Fatal("retryPending remained true after terminal lookup failure")
+		t.Fatal("retryPending was true before the overlapping ConnectAction queued a retry")
 	}
 
 	// This is a real overlapping ConnectAction, not a direct mutation
@@ -1836,6 +1887,20 @@ func TestConnectAction_RetriesTransientQueuedLookupFailureWithoutNewConnect(t *t
 
 	if machinectx.IsSetupInProgress() {
 		t.Fatal("setup worker did not finish after successful retry")
+	}
+
+	// Verify that the successful retry actually started embedded MeshSync.
+	select {
+	case run := <-libStarted:
+		if run != 1 {
+			t.Fatalf("expected embedded MeshSync run 1, got run %d", run)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("provider retry succeeded but embedded MeshSync never started; lookups=%d", lookupCount.Load())
+	}
+
+	if got := libRuns.Load(); got != 1 {
+		t.Fatalf("expected exactly one embedded MeshSync run, got %d", got)
 	}
 
 	if got := lookupCount.Load(); got != 4 {
@@ -2075,6 +2140,7 @@ func TestConnectAction_DisconnectReconnectDuringQueuedLookupDoesNotUseStaleConfi
 
 	var eventsMu sync.Mutex
 	var runEvents []string
+	runNamespaces := make(map[int32][]string)
 
 	recordEvent := func(ev string) {
 		eventsMu.Lock()
@@ -2083,11 +2149,21 @@ func TestConnectAction_DisconnectReconnectDuringQueuedLookupDoesNotUseStaleConfi
 	}
 
 	mch.SetLibMeshsyncRunner(
-		func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
-			n := libRuns.Add(1)
-			recordEvent(fmt.Sprintf("start:%d", n))
-			libStarted <- n
+		func(ctx context.Context, _ logger.Handler, opts ...libmeshsync.OptionsSetter) error {
 
+			var effectiveOptions libmeshsync.Options
+			for _, setOption := range opts {
+				setOption(&effectiveOptions)
+			}
+
+			n := libRuns.Add(1)
+
+			eventsMu.Lock()
+			runEvents = append(runEvents, fmt.Sprintf("start:%d", n))
+			runNamespaces[n] = append([]string(nil), effectiveOptions.OnlyK8sNamespaces...)
+			eventsMu.Unlock()
+
+			libStarted <- n
 			<-ctx.Done()
 
 			recordEvent(fmt.Sprintf("stop:%d", n))
@@ -2237,19 +2313,27 @@ func TestConnectAction_DisconnectReconnectDuringQueuedLookupDoesNotUseStaleConfi
 	}
 
 	if len(gotEvents) != len(wantEvents) {
-		t.Fatalf("unexpected MeshSync lifecycle events: got %v, want %v", gotEvents, wantEvents)
+		t.Errorf("unexpected MeshSync lifecycle events: got %v, want %v", gotEvents, wantEvents)
+	} else {
+		for i := range wantEvents {
+			if gotEvents[i] != wantEvents[i] {
+				t.Errorf("events[%d] = %q, want %q; all events: %v",
+					i, gotEvents[i], wantEvents[i], gotEvents)
+			}
+		}
 	}
 
-	for i := range wantEvents {
-		if gotEvents[i] != wantEvents[i] {
-			t.Fatalf(
-				"events[%d] = %q, want %q; all events: %v",
-				i,
-				gotEvents[i],
-				wantEvents[i],
-				gotEvents,
-			)
-		}
+	eventsMu.Lock()
+	run1Namespaces := append([]string(nil), runNamespaces[1]...)
+	run2Namespaces := append([]string(nil), runNamespaces[2]...)
+	eventsMu.Unlock()
+
+	if len(run1Namespaces) != 0 {
+		t.Errorf("expected initial run to use unrestricted namespaces, got %v", run1Namespaces)
+	}
+
+	if len(run2Namespaces) != 1 || run2Namespaces[0] != "default" {
+		t.Errorf("expected reconnect run to use configuration B outputNamespaces [default], got %v", run2Namespaces)
 	}
 
 	if _, _, err := da.Execute(ctx, machinectx, nil); err != nil {
