@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -23,6 +24,7 @@ import (
 	"github.com/meshery/meshery/server/helpers"
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/internal/graphql"
+	"github.com/meshery/meshery/server/internal/metrics"
 	"github.com/meshery/meshery/server/internal/store"
 	"github.com/meshery/meshery/server/machines"
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
@@ -44,6 +46,9 @@ var (
 	version                        = "Not Set"
 	commitsha                      = "Not Set"
 	releasechannel                 = "Not Set"
+	createRegistryLogFile          = func(name string) (io.WriteCloser, error) {
+		return os.Create(name)
+	}
 )
 
 const (
@@ -57,6 +62,12 @@ const (
 )
 
 func main() {
+	if code := run(); code != 0 {
+		os.Exit(code)
+	}
+}
+
+func run() int {
 	if globalTokenForAnonymousResults != "" {
 		models.GlobalTokenForAnonymousResults = globalTokenForAnonymousResults
 	}
@@ -86,15 +97,8 @@ func main() {
 	log, err := logger.New("meshery", logOption)
 	if err != nil {
 		logrus.Error(err)
-		os.Exit(1)
+		return 1
 	}
-
-	exitCode := 0
-	defer func() {
-		if exitCode != 0 {
-			os.Exit(exitCode)
-		}
-	}()
 
 	viper.OnConfigChange(func(event fsnotify.Event) {
 		log.Info("received change for", event.Name)
@@ -106,7 +110,7 @@ func main() {
 	instanceID, err := configureInstanceID(viper.GetViper(), log)
 	if err != nil {
 		log.Error(ErrCreatingUUIDInstance(err))
-		os.Exit(1)
+		return 1
 	}
 
 	// operatingSystem, err := exec.Command("uname", "-s").Output()
@@ -119,6 +123,7 @@ func main() {
 	viper.AutomaticEnv()
 
 	viper.SetDefault("PORT", 8080)
+	viper.SetDefault("METRICS_PORT", 0)
 	viper.SetDefault("ADAPTER_URLS", "")
 	viper.SetDefault("BUILD", version)
 	viper.SetDefault("OS", "meshery")
@@ -169,11 +174,11 @@ func main() {
 
 	log.Infof("MESHSYNC_DEFAULT_DEPLOYMENT_MODE is %s", viper.GetString("MESHSYNC_DEFAULT_DEPLOYMENT_MODE"))
 
-	home, err := os.UserHomeDir()
+	home, homeErr := os.UserHomeDir()
 	if viper.GetString("USER_DATA_FOLDER") == "" {
-		if err != nil {
-			log.Error(ErrRetrievingUserHomeDirectory(err))
-			os.Exit(1)
+		if homeErr != nil {
+			log.Error(ErrRetrievingUserHomeDirectory(homeErr))
+			return 1
 		}
 		viper.SetDefault("USER_DATA_FOLDER", path.Join(home, ".meshery", "config"))
 	}
@@ -181,19 +186,25 @@ func main() {
 	errDir := os.MkdirAll(viper.GetString("USER_DATA_FOLDER"), 0755)
 	if errDir != nil {
 		log.Error(ErrCreatingUserDataDirectory(viper.GetString("USER_DATA_FOLDER")))
-		os.Exit(1)
+		return 1
 	}
-	logDir := path.Join(home, ".meshery", "logs", "registry")
+	logBase := home
+	if homeErr != nil {
+		logBase = viper.GetString("USER_DATA_FOLDER")
+	}
+	logDir := path.Join(logBase, ".meshery", "logs", "registry")
 	errDir = os.MkdirAll(logDir, 0755)
 	if errDir != nil {
-		logrus.Fatalf("Error creating user data directory: %v", err)
+		log.Error(ErrCreatingUserDataDirectory(logDir))
+		return 1
 	}
 
 	// Create or open the log file
 	logFilePath := path.Join(logDir, "registry-logs.log")
-	logFile, err := os.Create(logFilePath)
+	logFile, err := createRegistryLogFile(logFilePath)
 	if err != nil {
-		logrus.Fatalf("Could not create log file: %v", err)
+		log.Error(fmt.Errorf("could not create log file: %w", err))
+		return 1
 	}
 	defer func() {
 		if err := logFile.Close(); err != nil {
@@ -204,9 +215,9 @@ func main() {
 
 	log.Info("Meshery Database is at: ", viper.GetString("USER_DATA_FOLDER"))
 	if viper.GetString("KUBECONFIG_FOLDER") == "" {
-		if err != nil {
-			log.Error(ErrRetrievingUserHomeDirectory(err))
-			os.Exit(1)
+		if homeErr != nil {
+			log.Error(ErrRetrievingUserHomeDirectory(homeErr))
+			return 1
 		}
 		viper.SetDefault("KUBECONFIG_FOLDER", path.Join(home, ".kube"))
 	}
@@ -227,19 +238,29 @@ func main() {
 	preferencePersister, err := models.NewMapPreferencePersister()
 	if err != nil {
 		log.Error(ErrCreatingMapPreferencePersisterInstance(err))
-		os.Exit(1)
+		return 1
 	}
 	defer preferencePersister.ClosePersister()
 
 	dbHandler, err := models.GetNewDBInstance()
 	if err != nil {
 		log.Error(err)
-		os.Exit(1)
+		return 1
 	}
+	closeDB := true
+	defer func() {
+		if !closeDB {
+			return
+		}
+		log.Info("Closing database instance...")
+		if err := dbHandler.DBClose(); err != nil {
+			log.Error(ErrClosingDatabaseInstance(err))
+		}
+	}()
 	regManager, err := meshmodel.NewRegistryManager(dbHandler)
 	if err != nil {
 		log.Error(ErrInitializingRegistryManager(err))
-		os.Exit(1)
+		return 1
 	}
 	meshsyncCh := make(chan struct{}, 10)
 	brokerConn := nats.NewEmptyConnection
@@ -251,7 +272,7 @@ func main() {
 	err = models.AutoMigrateSystemTables(dbHandler)
 	if err != nil {
 		log.Error(ErrDatabaseAutoMigration(err))
-		os.Exit(1)
+		return 1
 	}
 
 	meshsyncDefaultDeploymentMode := connections.MeshsyncDeploymentModeFromString(
@@ -326,9 +347,41 @@ func main() {
 	krh, err := models.NewKeysRegistrationHelper(dbHandler, log)
 	if err != nil {
 		log.Error(ErrInitializingKeysRegistration(err))
-		os.Exit(1)
+		return 1
 	}
-	// Seed the local meshmodel components.
+	provs[lProv.Name()] = lProv
+
+	// Trim once here so a whitespace-only PROVIDER behaves exactly like unset
+	// everywhere downstream. NormalizeProviderName does not trim, so an
+	// untrimmed "  " would satisfy the enforced-provider short-circuits in
+	// resolveProviderName and ProviderHandler while resolving to no registered
+	// provider - an enforced deployment pinned to nothing, which redirects in a
+	// loop rather than failing closed.
+	providerEnvVar := strings.TrimSpace(viper.GetString(constants.ProviderENV))
+	RemoteProviderURLs := utils.SplitAndTrim(viper.GetString(constants.ProviderURLsENV), ", \t\n\r")
+	registerRemoteProviders(provs, RemoteProviderURLs, dbHandler, log, version, meshsyncDefaultDeploymentMode)
+
+	// Resolve PROVIDER before seeding or building the tracker so an invalid
+	// enforced provider fails fast without wasting catalog writes or starting
+	// background DB writers before exit, and so an enforced remote
+	// can drop Local (and any other remotes) from the registration map before
+	// the tracker snapshots statuses.
+	if providerEnvVar != "" {
+		resolveStart := time.Now()
+		resolvedProviderKey, err := models.ResolveProviderKeyWithProbe(ctx, providerEnvVar, provs)
+		if probeElapsed := time.Since(resolveStart); probeElapsed > time.Second {
+			log.Infof("resolving configured PROVIDER %q required a remote capability probe that took %s", providerEnvVar, probeElapsed.Round(time.Millisecond))
+		}
+		if err != nil {
+			log.Error(err)
+			return 1
+		}
+		providerEnvVar = resolvedProviderKey
+		log.Infof("PROVIDER is pinned to %q; unregistering every other provider (including Local)", providerEnvVar)
+		models.RestrictToEnforcedProvider(provs, providerEnvVar)
+	}
+
+	// Seed the local meshmodel components after synchronous boot checks pass.
 	//
 	// Seeding runs off the request path, in its own goroutine, so a fault in
 	// any stage must degrade the server rather than terminate it: an
@@ -349,36 +402,6 @@ func main() {
 	models.RunSeedStage(log, "content", func() {
 		lProv.SeedContent(log)
 	})
-	provs[lProv.Name()] = lProv
-
-	// Trim once here so a whitespace-only PROVIDER behaves exactly like unset
-	// everywhere downstream. NormalizeProviderName does not trim, so an
-	// untrimmed "  " would satisfy the enforced-provider short-circuits in
-	// resolveProviderName and ProviderHandler while resolving to no registered
-	// provider - an enforced deployment pinned to nothing, which redirects in a
-	// loop rather than failing closed.
-	providerEnvVar := strings.TrimSpace(viper.GetString(constants.ProviderENV))
-	RemoteProviderURLs := utils.SplitAndTrim(viper.GetString(constants.ProviderURLsENV), ", \t\n\r")
-	registerRemoteProviders(provs, RemoteProviderURLs, dbHandler, log, version, meshsyncDefaultDeploymentMode)
-
-	// Resolve PROVIDER before the tracker is built so an enforced remote
-	// can drop Local (and any other remotes) from the registration map.
-	// The tracker holds a reference to this map and snapshots statuses at
-	// construction; callers must finish populating it first.
-	if providerEnvVar != "" {
-		resolveStart := time.Now()
-		resolvedProviderKey, err := models.ResolveProviderKeyWithProbe(ctx, providerEnvVar, provs)
-		if probeElapsed := time.Since(resolveStart); probeElapsed > time.Second {
-			log.Infof("resolving configured PROVIDER %q required a remote capability probe that took %s", providerEnvVar, probeElapsed.Round(time.Millisecond))
-		}
-		if err != nil {
-			log.Error(err)
-			os.Exit(1)
-		}
-		providerEnvVar = resolvedProviderKey
-		log.Infof("PROVIDER is pinned to %q; unregistering every other provider (including Local)", providerEnvVar)
-		models.RestrictToEnforcedProvider(provs, providerEnvVar)
-	}
 
 	// Remaining providers are registered. Build the tracker now and kick off
 	// the boot-time availability probe + post-probe SyncPreferences
@@ -456,7 +479,45 @@ func main() {
 	})
 
 	port := viper.GetInt("PORT")
-	r := router.NewRouter(ctx, h, port, g, gp, router.WithLogger(log))
+	metricsPort := viper.GetInt("METRICS_PORT")
+
+	var m *metrics.Metrics
+	routerOpts := []router.Option{router.WithLogger(log)}
+	if metricsPort > 0 {
+		m = metrics.New(version, commitsha, releasechannel)
+		routerOpts = append(routerOpts, router.WithPreRecoveryMiddleware(m.HTTPMiddleware()))
+	}
+
+	r := router.NewRouter(ctx, h, port, g, gp, routerOpts...)
+
+	var metricsSrv *http.Server
+	if m != nil {
+		log.Info("Initializing opt-in Prometheus metrics on port: ", metricsPort)
+
+		notFound := r.S.NotFoundHandler
+		if notFound == nil {
+			notFound = http.NotFoundHandler()
+		}
+		r.S.NotFoundHandler = m.HTTPMiddleware()(notFound)
+
+		methodNotAllowed := r.S.MethodNotAllowedHandler
+		if methodNotAllowed == nil {
+			methodNotAllowed = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+			})
+		}
+		r.S.MethodNotAllowedHandler = m.HTTPMiddleware()(methodNotAllowed)
+
+		srv, err := metrics.StartServer(metricsPort, m, log)
+		if err != nil {
+			log.Error(ErrStartingMetricsServer(err))
+		} else {
+			metricsSrv = srv
+		}
+	} else {
+		log.Info("METRICS_PORT not set; Prometheus metrics server disabled")
+	}
+
 	shutdown, stopShutdownNotify := notifyShutdown()
 
 	listenErr := make(chan error, 1)
@@ -472,6 +533,7 @@ func main() {
 			listenErr <- err
 		}
 	}()
+	exitCode := 0
 	listenFailed := false
 	select {
 	case sig := <-shutdown:
@@ -505,6 +567,14 @@ func main() {
 	if err := r.Shutdown(shutdownCtx); err != nil {
 		log.Error(fmt.Errorf("failed to shut down HTTP server gracefully: %w", err))
 	}
+	if metricsSrv != nil {
+		log.Info("Shutting down Prometheus metrics server...")
+		metricsShutdownCtx, cancelMetrics := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := metricsSrv.Shutdown(metricsShutdownCtx); err != nil {
+			log.Error(err)
+		}
+		cancelMetrics()
+	}
 	models.GetMeshSyncRegistrationQueue().Close()
 	if arh := mhelpers.GetAutoRegistrationSingleton(); arh != nil {
 		shutdownDeadline, _ := shutdownCtx.Deadline()
@@ -526,8 +596,9 @@ func main() {
 			if joinErr != nil {
 				log.Error(fmt.Errorf("failed to drain auto-registration workers: %w", joinErr))
 				log.Info("Skipping provider and database teardown while auto-registration workers are still active")
+				closeDB = false
 				drainListenErr()
-				return
+				return exitCode
 			}
 		}
 	}
@@ -561,15 +632,11 @@ func main() {
 		log.Info("Skipping registry and provider cleanup after HTTP listener failure")
 	}
 	utils.DeleteSVGsFromFileSystem()
-	log.Info("Closing database instance...")
-	err = dbHandler.DBClose()
-	if err != nil {
-		log.Error(ErrClosingDatabaseInstance(err))
-	}
 
 	drainListenErr()
 
 	log.Info("Shutting down Meshery Server...")
+	return exitCode
 }
 
 // httpShutdownTimeout bounds how long the HTTP listener drains in-flight

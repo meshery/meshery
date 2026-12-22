@@ -346,6 +346,89 @@ describe('TextWithLinks', () => {
     const { container } = render(<TextWithLinks text={null as any} />);
     expect(container.firstChild).toBeNull();
   });
+
+  it.each([
+    [
+      'context at https://10.0.0.5:6443, skipping',
+      'https://10.0.0.5:6443',
+      'https://10.0.0.5:6443',
+      ', skipping',
+    ],
+    [
+      'Get "http://localhost:9090/api": refused',
+      'http://localhost:9090/api',
+      'http://localhost:9090/api',
+      '": refused',
+    ],
+    [
+      'see https://example.com/install.',
+      'https://example.com/install',
+      'https://example.com/install',
+      '.',
+    ],
+    ['see https://example.com/a; next', 'https://example.com/a', 'https://example.com/a', '; next'],
+    ['see https://example.com/a!', 'https://example.com/a', 'https://example.com/a', '!'],
+    ['is it https://example.com/a?', 'https://example.com/a', 'https://example.com/a', '?'],
+    ["check 'https://example.com/a'", 'https://example.com/a', 'https://example.com/a', "'"],
+    [
+      'docs (https://example.com/a), retry',
+      'https://example.com/a',
+      'https://example.com/a',
+      '), retry',
+    ],
+    [
+      'see https://example.com/a_(b) now',
+      'https://example.com/a_(b)',
+      'https://example.com/a_(b)',
+      ' now',
+    ],
+    [
+      'see (https://example.com/a_(b)).',
+      'https://example.com/a_(b)',
+      'https://example.com/a_(b)',
+      ').',
+    ],
+    ['see https://example.com/a)(b)', 'https://example.com/a)(b)', 'https://example.com/a)(b)', ''],
+    [
+      'see https://example.com/a)b(c)',
+      'https://example.com/a)b(c)',
+      'https://example.com/a)b(c)',
+      '',
+    ],
+    [
+      'see https://example.com/a)(b))',
+      'https://example.com/a)(b)',
+      'https://example.com/a)(b)',
+      ')',
+    ],
+    [
+      'see https://example.com/?q=a.b,c now',
+      'https://example.com/?q=a.b,c',
+      'https://example.com/?q=a.b,c',
+      ' now',
+    ],
+    ['see https://docs.meshery.io/x, more', 'https://docs.meshery.io/x', 'Doc', ', more'],
+  ])(
+    'keeps sentence punctuation out of the link in "%s"',
+    (text, href, linkText, textAfterLink) => {
+      render(<TextWithLinks text={text} />);
+
+      const link = screen.getByRole('link');
+      expect(link).toHaveAttribute('href', href);
+      expect(link.textContent).toBe(linkText);
+
+      const textAfterNodes: string[] = [];
+      for (let node = link.nextSibling; node; node = node.nextSibling) {
+        textAfterNodes.push(node.textContent ?? '');
+      }
+      expect(textAfterNodes.join('')).toBe(textAfterLink);
+    },
+  );
+
+  it('handles undefined / non-string input without crashing', () => {
+    const { container } = render(<TextWithLinks text={undefined as any} />);
+    expect(container).toBeInTheDocument();
+  });
 });
 
 describe('KeyValue', () => {

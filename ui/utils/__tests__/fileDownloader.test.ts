@@ -70,7 +70,7 @@ describe('downloadContent', () => {
   });
 
   afterEach(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     createElementSpy.mockRestore();
     vi.unstubAllGlobals();
   });
@@ -91,7 +91,7 @@ describe('downloadContent', () => {
     expect(setAttributeSpy).toHaveBeenCalledWith('href', 'blob:download');
     expect(setAttributeSpy).toHaveBeenCalledWith('download', 'download');
     expect(revokeObjectURL).not.toHaveBeenCalled();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:download');
   });
 
@@ -192,17 +192,48 @@ describe('downloadContent', () => {
   });
 
   it('rejects an unknown content type', async () => {
-    await expect(downloadContent({ id: 'x', type: 'unknown', name: 'x' })).rejects.toThrow();
+    await expect(downloadContent({ id: 'x', type: 'unknown', name: 'x' })).rejects.toThrow(
+      'Invalid type of content to download: unknown',
+    );
+  });
+
+  it('rejects empty blobs for PATTERN download', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers(),
+      blob: async () => new Blob([], { type: 'application/octet-stream' }),
+    });
+    await expect(downloadContent({ id: 'f1', type: PATTERN, name: 'f' })).rejects.toThrow(
+      'Download failed: Response is empty',
+    );
+  });
+
+  it('rejects inherited properties on DOWNLOAD_PATH such as toString', async () => {
+    await expect(downloadContent({ id: 'x', type: 'toString', name: 'x' })).rejects.toThrow(
+      'Invalid type of content to download: toString',
+    );
+  });
+
+  it('rejects undefined or null content type', async () => {
+    await expect(
+      downloadContent({ id: 'x', type: undefined as unknown as string, name: 'x' }),
+    ).rejects.toThrow('Invalid type of content to download: undefined');
+    await expect(
+      downloadContent({ id: 'x', type: null as unknown as string, name: 'x' }),
+    ).rejects.toThrow('Invalid type of content to download: null');
   });
 });
 
 describe('downloadFileFromContent', () => {
   let createObjectURLSpy: ReturnType<typeof vi.fn>;
+  let revokeObjectURLSpy: ReturnType<typeof vi.fn>;
   let createElementSpy: ReturnType<typeof vi.spyOn>;
   let setAttributeSpy: ReturnType<typeof vi.fn>;
   let originalCreateObjectURL: typeof window.URL.createObjectURL | undefined;
+  let originalRevokeObjectURL: typeof window.URL.revokeObjectURL | undefined;
 
   beforeEach(() => {
+    vi.useFakeTimers();
     setAttributeSpy = vi.fn();
     createElementSpy = vi.spyOn(document, 'createElement').mockReturnValue({
       setAttribute: setAttributeSpy,
@@ -211,15 +242,24 @@ describe('downloadFileFromContent', () => {
     } as unknown as HTMLElement);
 
     createObjectURLSpy = vi.fn().mockReturnValue('blob:fake-url');
+    revokeObjectURLSpy = vi.fn();
     originalCreateObjectURL = window.URL.createObjectURL;
+    originalRevokeObjectURL = window.URL.revokeObjectURL;
+
     Object.defineProperty(window.URL, 'createObjectURL', {
       configurable: true,
       writable: true,
       value: createObjectURLSpy,
     });
+    Object.defineProperty(window.URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: revokeObjectURLSpy,
+    });
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     createElementSpy.mockRestore();
     if (originalCreateObjectURL) {
       Object.defineProperty(window.URL, 'createObjectURL', {
@@ -227,6 +267,17 @@ describe('downloadFileFromContent', () => {
         writable: true,
         value: originalCreateObjectURL,
       });
+    } else {
+      delete (window.URL as unknown as Record<string, unknown>).createObjectURL;
+    }
+    if (originalRevokeObjectURL) {
+      Object.defineProperty(window.URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalRevokeObjectURL,
+      });
+    } else {
+      delete (window.URL as unknown as Record<string, unknown>).revokeObjectURL;
     }
   });
 
@@ -238,5 +289,21 @@ describe('downloadFileFromContent', () => {
     expect(blob.type).toBe('application/json');
     expect(setAttributeSpy).toHaveBeenCalledWith('href', 'blob:fake-url');
     expect(setAttributeSpy).toHaveBeenCalledWith('download', 'data.json');
+  });
+
+  it('throws an error if content is empty or blank', () => {
+    expect(() => downloadFileFromContent('', 'file.json', 'application/json')).toThrow(
+      'Cannot download empty content',
+    );
+    expect(() => downloadFileFromContent('   ', 'file.json', 'application/json')).toThrow(
+      'Cannot download empty content',
+    );
+  });
+
+  it('revokes the created object URL after initiating download to prevent memory leaks', () => {
+    downloadFileFromContent('{"hello":"world"}', 'data.json', 'application/json');
+    expect(revokeObjectURLSpy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(100);
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:fake-url');
   });
 });

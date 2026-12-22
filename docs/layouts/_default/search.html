@@ -5,12 +5,12 @@
     <div class="container-fluid">
         <h1 id="search-title" style="margin-bottom: 2rem;">Search Results</h1>
 
+        <p id="search-status" role="status">
+            <span class="d-block text-center"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Loading search index...</span>
+        </p>
+
         <div id="search-results"
              data-search-index="{{ $searchIdx.RelPermalink }}">
-        </div>
-
-        <div id="search-loading" style="text-align: center; margin-top: 2rem;">
-            <p><i class="fas fa-spinner fa-spin"></i> Loading search index...</p>
         </div>
     </div>
 </div>
