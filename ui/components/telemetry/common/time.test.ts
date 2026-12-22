@@ -26,6 +26,21 @@ describe('renderLegend label escaping', () => {
     expect(renderLegend('{{pod}}', { pod: 'a"b' })).toBe('a"b');
   });
 
+  it.each(['service-name', '地域', 'service_name', 'service.name'])(
+    'resolves %s in a saved legend for each returned series',
+    (key) => {
+      const result = ['checkout', 'payments'].map((service) => ({
+        metric: { [key]: service, job: 'api' },
+        values: [[60, '1']],
+      }));
+      const series = parsePromMatrix(
+        { data: { resultType: 'matrix', result } },
+        `{{job}} / {{ ${key} }}`,
+      );
+      expect(series.map((s) => s.name)).toEqual(['api / checkout', 'api / payments']);
+    },
+  );
+
   it('keeps legacy identifier keys bare and quotes any other key', () => {
     expect(renderLegend(undefined, { job: 'api', _x1: 'v' })).toBe('{job="api", _x1="v"}');
     expect(renderLegend(undefined, { 'a="x", b': 'v' })).toBe('{"a=\\"x\\", b"="v"}');
