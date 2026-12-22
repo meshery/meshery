@@ -2,6 +2,7 @@ package design
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -90,4 +91,91 @@ func decodeGeneric(t *testing.T, path string, unmarshal func([]byte, interface{}
 		t.Fatal(err)
 	}
 	return m
+}
+
+// TestPrintDeleteActions ensures removed components and relationships are described by
+// the object the server sends, falling back to less detail when fields are missing.
+func TestPrintDeleteActions(t *testing.T) {
+	tests := []struct {
+		name  string
+		op    string
+		value string
+		want  string
+	}{
+		{
+			name:  "component with kind and name",
+			op:    "delete_component",
+			value: `{"id":"c1","component":{"displayName":"nginx-container","component":{"kind":"Container"}}}`,
+			want:  "  - Container \"nginx-container\" (id: c1)\n",
+		},
+		{
+			name:  "component without name",
+			op:    "delete_component",
+			value: `{"id":"c1","component":{"component":{"kind":"Container"}}}`,
+			want:  "  - Container (id: c1)\n",
+		},
+		{
+			name:  "component missing",
+			op:    "delete_component",
+			value: `{"id":"c1"}`,
+			want:  "  - component (id: c1)\n",
+		},
+		{
+			name:  "relationship with kind and subType",
+			op:    "delete_relationship",
+			value: `{"id":"r1","relationship":{"kind":"hierarchical","type":"parent","subType":"alias"}}`,
+			want:  "  - hierarchical/alias (id: r1)\n",
+		},
+		{
+			name:  "relationship without subType",
+			op:    "delete_relationship",
+			value: `{"id":"r1","relationship":{"kind":"hierarchical"}}`,
+			want:  "  - hierarchical (id: r1)\n",
+		},
+		{
+			name:  "relationship missing",
+			op:    "delete_relationship",
+			value: `{"id":"r1"}`,
+			want:  "  - relationship (id: r1)\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			action := pattern.Action{Op: tt.op}
+			if err := json.Unmarshal([]byte(tt.value), &action.Value); err != nil {
+				t.Fatal(err)
+			}
+			got := captureStdout(t, func() {
+				printActionGroup("Removed", tt.op, []pattern.Action{action})
+			})
+			want := "Removed (1)\n----------------------------------------\n" + tt.want + "\n"
+			if got != want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
+// captureStdout returns what fn writes to os.Stdout.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+
+	stdout := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = stdout }()
+
+	done := make(chan string, 1)
+	go func() {
+		out, _ := io.ReadAll(r)
+		done <- string(out)
+	}()
+	fn()
+	_ = w.Close()
+	return <-done
 }
