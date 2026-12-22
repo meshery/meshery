@@ -1,0 +1,50 @@
+=== RUN   TestGetOrganizations_NilProvider
+=== RUN   TestGetOrganizations_NilProvider/untyped_nil_provider_returns_500
+=== RUN   TestGetOrganizations_NilProvider/typed_nil_provider_returns_500
+--- PASS: TestGetOrganizations_NilProvider (0.00s)
+    --- PASS: TestGetOrganizations_NilProvider/untyped_nil_provider_returns_500 (0.00s)
+    --- PASS: TestGetOrganizations_NilProvider/typed_nil_provider_returns_500 (0.00s)
+=== RUN   TestGetOrganizations_NilLogger_DoesNotPanic
+=== RUN   TestGetOrganizations_NilLogger_DoesNotPanic/nil_logger_does_not_panic_on_nil_provider
+=== RUN   TestGetOrganizations_NilLogger_DoesNotPanic/nil_logger_does_not_panic_on_missing_token
+=== RUN   TestGetOrganizations_NilLogger_DoesNotPanic/nil_logger_does_not_panic_on_provider_error
+--- PASS: TestGetOrganizations_NilLogger_DoesNotPanic (0.00s)
+    --- PASS: TestGetOrganizations_NilLogger_DoesNotPanic/nil_logger_does_not_panic_on_nil_provider (0.00s)
+    --- PASS: TestGetOrganizations_NilLogger_DoesNotPanic/nil_logger_does_not_panic_on_missing_token (0.00s)
+    --- PASS: TestGetOrganizations_NilLogger_DoesNotPanic/nil_logger_does_not_panic_on_provider_error (0.00s)
+=== RUN   TestGetOrganizations_LocalProviderPageSize
+=== RUN   TestGetOrganizations_LocalProviderPageSize/all_returns_every_organization
+=== RUN   TestGetOrganizations_LocalProviderPageSize/numeric_page_size_still_paginates
+=== RUN   TestGetOrganizations_LocalProviderPageSize/missing_page_size_defaults_to_10
+=== RUN   TestGetOrganizations_LocalProviderPageSize/camelCase_pageSize_paginates
+=== RUN   TestGetOrganizations_LocalProviderPageSize/camelCase_pageSize_all_returns_every_organization
+=== RUN   TestGetOrganizations_LocalProviderPageSize/all=true_returns_every_organization
+=== RUN   TestGetOrganizations_LocalProviderPageSize/all=true_wins_over_a_numeric_page_size
+--- PASS: TestGetOrganizations_LocalProviderPageSize (0.04s)
+    --- PASS: TestGetOrganizations_LocalProviderPageSize/all_returns_every_organization (0.01s)
+    --- PASS: TestGetOrganizations_LocalProviderPageSize/numeric_page_size_still_paginates (0.01s)
+    --- PASS: TestGetOrganizations_LocalProviderPageSize/missing_page_size_defaults_to_10 (0.01s)
+    --- PASS: TestGetOrganizations_LocalProviderPageSize/camelCase_pageSize_paginates (0.00s)
+    --- PASS: TestGetOrganizations_LocalProviderPageSize/camelCase_pageSize_all_returns_every_organization (0.00s)
+    --- PASS: TestGetOrganizations_LocalProviderPageSize/all=true_returns_every_organization (0.01s)
+    --- PASS: TestGetOrganizations_LocalProviderPageSize/all=true_wins_over_a_numeric_page_size (0.01s)
+=== RUN   TestGetOrganizations_InvalidPaginationIsBadRequest
+=== RUN   TestGetOrganizations_InvalidPaginationIsBadRequest/non-numeric_page
+=== RUN   TestGetOrganizations_InvalidPaginationIsBadRequest/negative_page
+=== RUN   TestGetOrganizations_InvalidPaginationIsBadRequest/page_beyond_32_bits
+=== RUN   TestGetOrganizations_InvalidPaginationIsBadRequest/non-numeric_page_size
+=== RUN   TestGetOrganizations_InvalidPaginationIsBadRequest/negative_page_size
+=== RUN   TestGetOrganizations_InvalidPaginationIsBadRequest/page_size_beyond_32_bits
+--- PASS: TestGetOrganizations_InvalidPaginationIsBadRequest (0.01s)
+    --- PASS: TestGetOrganizations_InvalidPaginationIsBadRequest/non-numeric_page (0.00s)
+    --- PASS: TestGetOrganizations_InvalidPaginationIsBadRequest/negative_page (0.00s)
+    --- PASS: TestGetOrganizations_InvalidPaginationIsBadRequest/page_beyond_32_bits (0.00s)
+    --- PASS: TestGetOrganizations_InvalidPaginationIsBadRequest/non-numeric_page_size (0.00s)
+    --- PASS: TestGetOrganizations_InvalidPaginationIsBadRequest/negative_page_size (0.00s)
+    --- PASS: TestGetOrganizations_InvalidPaginationIsBadRequest/page_size_beyond_32_bits (0.00s)
+=== RUN   TestGetOrganizations_ProviderErrorReturnsFallbackStatus
+--- PASS: TestGetOrganizations_ProviderErrorReturnsFallbackStatus (0.00s)
+=== RUN   TestGetOrganizations_PropagatesProviderStatus
+--- PASS: TestGetOrganizations_PropagatesProviderStatus (0.00s)
+PASS
+ok  	github.com/meshery/meshery/server/handlers	1.049s
