@@ -2430,7 +2430,7 @@ func packagedDesignYAML(data []byte) ([]byte, error) {
 }
 
 func designScalar(node *yaml.Node) *yaml.Node {
-	if node.Kind == yaml.AliasNode && node.Alias.Kind == yaml.ScalarNode {
+	if node.Kind == yaml.AliasNode {
 		value := *node.Alias
 		value.Anchor = ""
 		return &value
