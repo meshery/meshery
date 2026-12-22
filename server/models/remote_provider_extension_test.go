@@ -246,3 +246,37 @@ func TestExtensionProxy_RetriesBodyAfterTokenRefresh(t *testing.T) {
 		})
 	}
 }
+
+// TestExtensionProxy_ForwardsBodyLargerThanTheReplayLimit asserts that a body too large to be
+// buffered for a retry still reaches the remote provider whole.
+func TestExtensionProxy_ForwardsBodyLargerThanTheReplayLimit(t *testing.T) {
+	size := maxReplayableExtensionBody + 10
+	received := make(chan int, 1)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		received <- int(n)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	provider := newTestRemoteProvider(t, ts.URL)
+	req := httptest.NewRequest(http.MethodPost, "/api/extensions/upload", strings.NewReader(strings.Repeat("a", size)))
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+
+	resp, err := provider.ExtensionProxy(req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp == nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status 200 OK, got %+v", resp)
+	}
+
+	select {
+	case got := <-received:
+		if got != size {
+			t.Fatalf("expected the remote provider to receive %d bytes, got %d", size, got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the upstream request")
+	}
+}

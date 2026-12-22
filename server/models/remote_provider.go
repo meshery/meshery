@@ -5233,6 +5233,26 @@ func (l *RemoteProvider) SMPTestConfigDelete(req *http.Request, testUUID string)
 	return ErrDelete(fmt.Errorf("could not delete the test profile: %d", resp.StatusCode), "Perf Test Config :"+testUUID, resp.StatusCode)
 }
 
+// maxReplayableExtensionBody is the largest extension request body held in memory so that
+// DoRequest can send it again after a token refresh.
+const maxReplayableExtensionBody = 16 << 20
+
+// replayableExtensionBody returns a reader for body. DoRequest replays a request once after
+// a 401 and a token refresh, which needs a body it can read again, and the incoming body is
+// a one-shot stream. A body up to maxReplayableExtensionBody is buffered in a bytes.Reader,
+// which makes http.NewRequest set GetBody. A larger one keeps streaming, so a retry after a
+// token refresh is not possible for it, but it is never held in memory.
+func replayableExtensionBody(body io.Reader) (io.Reader, error) {
+	buffered, err := io.ReadAll(io.LimitReader(body, maxReplayableExtensionBody+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(buffered) > maxReplayableExtensionBody {
+		return io.MultiReader(bytes.NewReader(buffered), body), nil
+	}
+	return bytes.NewReader(buffered), nil
+}
+
 // ExtensionProxy - proxy requests to the remote provider which are specific to user_account extension
 func (l *RemoteProvider) ExtensionProxy(req *http.Request) (*ExtensionProxyResponse, error) {
 	l.Log.Info("attempting to request remote provider")
@@ -5253,16 +5273,12 @@ func (l *RemoteProvider) ExtensionProxy(req *http.Request) (*ExtensionProxyRespo
 	remoteProviderURL.RawQuery = req.URL.RawQuery
 	l.Log.Debug("constructed url: ", remoteProviderURL.String())
 
-	// DoRequest replays the request once after a 401 and a token refresh, which needs a body
-	// it can read again. The incoming body is a one-shot stream, so buffer it: bytes.Reader
-	// makes http.NewRequest set GetBody.
 	var reqBody io.Reader
 	if req.Body != nil && req.Body != http.NoBody {
-		bodyBytes, err := io.ReadAll(req.Body)
+		reqBody, err = replayableExtensionBody(req.Body)
 		if err != nil {
 			return nil, ErrDataRead(err, "extension proxy request body")
 		}
-		reqBody = bytes.NewReader(bodyBytes)
 	}
 
 	// make http.Request type variable with the constructed URL
