@@ -131,16 +131,6 @@ mesheryctl system update --skip-reset
 			if err != nil {
 				return err
 			}
-			mesheryImageVersion := currCtx.GetVersion()
-			// If the user skips reset, then just restart the pods else fetch updated manifest files and apply them
-			if !utils.SkipResetFlag {
-
-				// Apply the latest helm chart along with the default image tag specified in the charts "stable-latest"
-				if err = upgradeMesheryHelmCharts(kubeClient, currCtx, mesheryImageVersion); err != nil {
-					return errors.Wrap(err, "cannot update Meshery")
-				}
-			}
-
 			// run k8s checks to make sure if k8s cluster is running
 			hcOptions := &HealthCheckOptions{
 				PrintLogs:           false,
@@ -161,11 +151,8 @@ mesheryctl system update --skip-reset
 			if err != nil {
 				return err
 			}
-			if !running {
-				// Meshery is not running, run the start command
-				if err := start(); err != nil {
-					return ErrRestartMeshery(err)
-				}
+			if err := updateKubernetesDeployment(kubeClient, currCtx, mctlCfg.GetCurrentContextName(), running); err != nil {
+				return err
 			}
 
 			currCtx.SetVersion("latest")
@@ -196,6 +183,39 @@ func upgradeMesheryHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Co
 	callbackURL := viper.GetString(c.CallbackURLENV)
 	providerURL := viper.GetString(c.ProviderURLsENV)
 	return applyHelmChartsFn(kubeClient, currCtx, mesheryImageVersion, false, meshkitkube.UPGRADE, callbackURL, providerURL)
+}
+
+// startFn starts Meshery. Tests replace it.
+var startFn = start
+
+// updateKubernetesDeployment upgrades the Helm releases of a running Meshery.
+// Helm cannot upgrade a release that is not installed, so Meshery is started
+// when it is not running, which installs the latest charts.
+func updateKubernetesDeployment(kubeClient *meshkitkube.Client, currCtx *config.Context, contextName string, running bool) error {
+	if !running {
+		// start deploys the version saved in the meshconfig, which can still be
+		// the pinned one that the user agreed to supersede.
+		if err := config.UpdateContextInConfig(currCtx, contextName); err != nil {
+			return err
+		}
+		if err := startFn(); err != nil {
+			return ErrRestartMeshery(err)
+		}
+		return nil
+	}
+
+	if utils.SkipResetFlag {
+		return nil
+	}
+	// The charts are downloaded to this folder. It does not exist when Meshery
+	// was not started by mesheryctl on this machine.
+	if err := utils.CreateManifestsFolder(); err != nil {
+		return utils.ErrCreateManifestsFolder(err)
+	}
+	if err := upgradeMesheryHelmCharts(kubeClient, currCtx, currCtx.GetVersion()); err != nil {
+		return errors.Wrap(err, "cannot update Meshery")
+	}
+	return nil
 }
 
 func init() {
