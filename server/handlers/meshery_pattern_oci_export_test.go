@@ -367,6 +367,35 @@ func TestDesignFileAsYAML_MetadataAliasesThatDoNotEnd(t *testing.T) {
 	}
 }
 
+// TestDesignFileAsYAML_HeavilyReusedAnchor covers a valid design that shares
+// one anchored block between many components, so it expands to more values
+// than it has bytes.
+func TestDesignFileAsYAML_HeavilyReusedAnchor(t *testing.T) {
+	const components, variables = 40, 60
+	var designFile strings.Builder
+	designFile.WriteString("name: web\nenv: &env\n")
+	for i := range variables {
+		fmt.Fprintf(&designFile, "- {name: V%d, value: v}\n", i)
+	}
+	designFile.WriteString("components:\n")
+	designFile.WriteString(strings.Repeat("- configuration: {env: *env}\n", components))
+
+	out, err := designFileAsYAML(designFile.String())
+	require.NoError(t, err)
+
+	var got struct {
+		Components []struct {
+			Configuration map[string][]map[string]string `yaml:"configuration"`
+		} `yaml:"components"`
+	}
+	require.NoError(t, yaml.Unmarshal(out, &got))
+	require.Len(t, got.Components, components)
+	for _, component := range got.Components {
+		require.Len(t, component.Configuration["env"], variables)
+		assert.Equal(t, map[string]string{"name": "V59", "value": "v"}, component.Configuration["env"][variables-1])
+	}
+}
+
 // TestDesignFileAsYAML_MetadataNotAMapping covers metadata that is not a
 // mapping. The design does not decode, so the export fails as it did before.
 func TestDesignFileAsYAML_MetadataNotAMapping(t *testing.T) {

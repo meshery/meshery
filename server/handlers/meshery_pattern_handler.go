@@ -956,7 +956,7 @@ func designFileAsYAML(designFile string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	copier := yamlNodeCopier{budget: len(designFile), expanding: make(map[*yaml.Node]bool)}
+	copier := yamlNodeCopier{budget: len(designFile) + yamlAliasAllowance, expanding: make(map[*yaml.Node]bool)}
 	stored, err := copier.copy(parsed)
 	if err != nil {
 		return nil, err
@@ -1080,6 +1080,11 @@ func jsonAsYAMLNode(decoder *json.Decoder) (*yaml.Node, error) {
 	}
 }
 
+// yamlAliasAllowance is the number of nodes aliases may add to a design when
+// it is copied. It matches the alias-driven decodes the YAML decoder itself
+// accepts from a small document.
+const yamlAliasAllowance = 400_000
+
 // yamlNodeCopier copies parsed YAML nodes for use in another document. An
 // alias becomes a copy of the value it names, as its anchor may not be in that
 // document, and a mapping holds each key once, with merge keys resolved.
@@ -1087,8 +1092,8 @@ func jsonAsYAMLNode(decoder *json.Decoder) (*yaml.Node, error) {
 // dropped; tags and values are kept, so every scalar keeps its type and text.
 //
 // budget is the number of nodes that may still be copied. Aliases can make a
-// small design expand without bound, so the caller sets it to the size of the
-// design: a design holds fewer nodes than bytes.
+// small design expand without bound, so the caller limits it to the size of the
+// design plus yamlAliasAllowance.
 type yamlNodeCopier struct {
 	budget int
 	// expanding holds the alias targets being copied, to catch an anchor
