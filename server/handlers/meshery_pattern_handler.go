@@ -928,6 +928,45 @@ func designOCIRepositoryName(designName string) string {
 	return ociRepositoryNameOr(strings.ToLower(strings.ReplaceAll(designName, " ", "")), "design")
 }
 
+// designFileAsYAML encodes a stored design as the YAML an OCI image carries.
+// The design is decoded into design.PatternFile, which renames legacy keys, but
+// that type keeps the metadata keys its schema does not name in a field its
+// YAML encoding leaves out. Those keys are read from the stored design and
+// added to the encoded metadata.
+func designFileAsYAML(designFile string) ([]byte, error) {
+	var designPattern design.PatternFile
+	if err := encoding.Unmarshal([]byte(designFile), &designPattern); err != nil {
+		return nil, err
+	}
+	var doc yaml.Node
+	if err := doc.Encode(designPattern); err != nil {
+		return nil, err
+	}
+
+	var stored struct {
+		Metadata map[string]any `json:"metadata" yaml:"metadata"`
+	}
+	if err := encoding.Unmarshal([]byte(designFile), &stored); err != nil {
+		return nil, err
+	}
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		if doc.Content[i].Value != "metadata" || doc.Content[i+1].Kind != yaml.MappingNode {
+			continue
+		}
+		metadata := doc.Content[i+1]
+		// Keys the encoding already wrote are not added a second time.
+		for j := 0; j+1 < len(metadata.Content); j += 2 {
+			delete(stored.Metadata, metadata.Content[j].Value)
+		}
+		var missing yaml.Node
+		if err := missing.Encode(stored.Metadata); err != nil {
+			return nil, err
+		}
+		metadata.Content = append(metadata.Content, missing.Content...)
+	}
+	return yaml.Marshal(&doc)
+}
+
 // attachmentDisposition returns a Content-Disposition value that carries
 // filename as a valid parameter. A design name with a space or a quote is
 // quoted, so mime.ParseMediaType reads the whole name back. A name with
@@ -1168,24 +1207,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 			}
 		}()
 
-		var designPattern design.PatternFile
-
-		err = encoding.Unmarshal([]byte(pattern.PatternFile), &designPattern)
-
-		if err != nil {
-
-			err = ErrEncodePattern(err)
-			h.log.Error(err)
-			event := newDownloadEvent().WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": err,
-			}).WithDescription(fmt.Sprintf("Failed to export design \"%s\" as OCI image.", pattern.Name)).Build()
-			h.persistAndPublish(provider, token, userID, event)
-
-			writeMeshkitError(rw, err, http.StatusInternalServerError)
-			return
-		}
-
-		ymlDesign, err := yaml.Marshal(designPattern)
+		ymlDesign, err := designFileAsYAML(pattern.PatternFile)
 
 		if err != nil {
 			err = ErrEncodePattern(err)
