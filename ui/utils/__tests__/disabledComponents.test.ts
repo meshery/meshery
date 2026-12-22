@@ -57,6 +57,54 @@ describe('ProviderUiAccessControl', () => {
     });
   });
 
+  describe('isSidebarTogglerEnabled', () => {
+    it('returns true when not in playground environment', () => {
+      const accessControl = new ProviderUiAccessControl({});
+      expect(accessControl.isSidebarTogglerEnabled()).toBe(true);
+    });
+
+    it('stays enabled in playground when the payload omits toggler (#17898)', () => {
+      const accessControl = new ProviderUiAccessControl({
+        restrictedAccess: {
+          isMesheryUIRestricted: true,
+          allowedComponents: {
+            navigator: {
+              designs: true,
+            },
+          },
+        },
+      });
+
+      expect(accessControl.isSidebarTogglerEnabled()).toBe(true);
+    });
+
+    it('stays enabled in playground when allowedComponents is absent', () => {
+      const accessControl = new ProviderUiAccessControl({
+        restrictedAccess: { isMesheryUIRestricted: true },
+      });
+
+      expect(accessControl.isSidebarTogglerEnabled()).toBe(true);
+    });
+
+    it('honours an explicit toggler value in playground', () => {
+      const enabled = new ProviderUiAccessControl({
+        restrictedAccess: {
+          isMesheryUIRestricted: true,
+          allowedComponents: { navigator: { toggler: true } },
+        },
+      });
+      const disabled = new ProviderUiAccessControl({
+        restrictedAccess: {
+          isMesheryUIRestricted: true,
+          allowedComponents: { navigator: { toggler: false } },
+        },
+      });
+
+      expect(enabled.isSidebarTogglerEnabled()).toBe(true);
+      expect(disabled.isSidebarTogglerEnabled()).toBe(false);
+    });
+  });
+
   describe('isHeaderComponentEnabled', () => {
     it('returns true when not in playground environment', () => {
       const accessControl = new ProviderUiAccessControl({});
