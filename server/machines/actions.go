@@ -49,6 +49,9 @@ func (da *DefaultConnectAction) ExecuteOnEntry(ctx context.Context, machineCtx i
 
 // Execute persists the connection and user credential for the default connect state transition.
 func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	userUUID, systemID := ResolveUserAndSystemID(ctx)
 
@@ -56,12 +59,18 @@ func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interfac
 
 	eventBuilder := events.NewEvent().ActedUpon(userUUID).WithCategory("connection").WithAction("update").FromSystem(systemID).FromOwner(userUUID).WithDescription("Failed to interact with the connection.")
 
-	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
-
 	payload, err := utils.Cast[connections.ConnectionPayload](data)
 	if err != nil {
 		return NoOp, eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
+
+	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
+	if utils.IsInterfaceNil(provider) {
+		_err := models.ErrPersistConnection(fmt.Errorf("failed to retrieve provider from context"))
+		return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to persist the \"%s\" connection details", payload.Name)).
+			WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
+	}
+
 	existingCredID, ok := payload.CredentialSecret["id"]
 	credential := &models.Credential{}
 	// If existing credential is used do not persist again
@@ -106,6 +115,11 @@ func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interfac
 		}
 		credentialID = &parsed
 	} else {
+		if credential == nil {
+			_err := models.ErrPersistCredential(fmt.Errorf("provider returned empty credential for connection %s", payload.Name))
+			return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to persist credential information for the connection %s", payload.Name)).
+				WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
+		}
 		credentialID = &credential.ID
 	}
 
@@ -121,7 +135,8 @@ func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interfac
 	}, token, false)
 	if err != nil {
 		_err := models.ErrPersistConnection(err)
-		return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to perisit the \"%s\" connection details", payload.Name)).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
+		return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to perisit the \"%s\" connection details", payload.Name)).
+			WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
 	}
 	logrus.Debug(connection, "grafana connected connection")
 	return NoOp, nil, nil
