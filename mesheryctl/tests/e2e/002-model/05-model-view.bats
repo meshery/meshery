@@ -77,14 +77,16 @@ setup() {
   # the written file instead of the "Data saved to file" console line.
   local save_home="$BATS_TEST_TMPDIR/home"
   mkdir -p "$save_home/.meshery"
-  cp "$MESHERY_CONFIG_FILE_PATH" "$MESHERY_AUTH_FILE" "$save_home/.meshery/"
+  run cp "$MESHERY_CONFIG_FILE_PATH" "$MESHERY_AUTH_FILE" "$save_home/.meshery/"
+  assert_success
 
   run bash -c "printf '\n' | HOME='$save_home' '$MESHERYCTL_BIN' model view amd-gpu -o json --save"
   assert_success
 
+  shopt -s nullglob
   local saved=("$save_home"/.meshery/model_*.json)
   assert_equal "${#saved[@]}" 1
-  assert_file_exists "${saved[0]}"
+  assert_file_exist "${saved[0]}"
 
   run jq -e '.name == "amd-gpu"' "${saved[0]}"
   assert_success
