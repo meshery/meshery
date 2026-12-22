@@ -10,11 +10,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	meshkitErrors "github.com/meshery/meshkit/errors"
+	"github.com/mitchellh/go-homedir"
+	"github.com/spf13/viper"
 )
 
 // Fake remote provider: /introspect answers introspectStatus, capabilities 200.
@@ -153,6 +156,61 @@ func TestTokenHandler_AcceptsValidCallback(t *testing.T) {
 	}
 	if ck := findResponseCookie(rec, LoginStateCookieName); ck == nil || ck.MaxAge != -1 {
 		t.Errorf("login state cookie was not redeemed: %v", ck)
+	}
+}
+
+func TestTokenHandler_DownloadsPackageForGraphQLExtensionWithoutNavigator(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	homedir.Reset()
+	t.Cleanup(homedir.Reset)
+
+	originalSkip := viper.Get(SKIP_DOWNLOAD_EXTENSIONS_ENV)
+	t.Cleanup(func() {
+		viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, originalSkip)
+	})
+	viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, false)
+
+	var packageRequests atomic.Int64
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/introspect", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	var server *httptest.Server
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/capabilities"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"providerName":"graphql-only-test","packageVersion":"v1","packageUrl":"` + server.URL + `/package.tar.gz","extensions":{"graphql":[{"component":"query","path":"graphql/plugin.so","type":"backend"}]}}`))
+		case r.URL.Path == "/package.tar.gz":
+			packageRequests.Add(1)
+			w.Header().Set("Content-Type", "application/gzip")
+			_, _ = w.Write(makeProviderPackageArchive("graphql-only-package"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	server = httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	provider := newTokenHandlerProvider(t, server)
+	rec := httptest.NewRecorder()
+	req := newTokenHandlerRequest(url.Values{
+		"token":          {"provider-token"},
+		"session_cookie": {"provider-session"},
+		"state":          {"test-state"},
+	}, "test-state")
+
+	provider.TokenHandler(rec, req, false)
+	waitForPostLoginAsync(t, provider)
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("callback status = %d, want %d", rec.Code, http.StatusFound)
+	}
+
+	if got := packageRequests.Load(); got != 1 {
+		t.Fatalf("provider package download requests = %d, want 1 for GraphQL extension without Navigator", got)
 	}
 }
 

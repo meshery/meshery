@@ -10,6 +10,7 @@ import (
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/logger"
+	"github.com/mitchellh/go-homedir"
 )
 
 // TestLoadExtensionFromPackageOpensPluginOnce checks that a failed plugin load
@@ -18,6 +19,8 @@ import (
 func TestLoadExtensionFromPackageOpensPluginOnce(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	homedir.Reset()
+	t.Cleanup(homedir.Reset)
 
 	props := models.ProviderProperties{
 		ProviderName:   "TestProvider",
@@ -26,7 +29,7 @@ func TestLoadExtensionFromPackageOpensPluginOnce(t *testing.T) {
 	props.Extensions.GraphQL = models.GraphQLExtensions{{Path: "graphql/plugin.so"}}
 	provider := newMockProvider(props)
 
-	pluginPath := filepath.Join(provider.PackageLocation(), "graphql", "plugin.so")
+	pluginPath := filepath.Join(props.PackageLocation(), "graphql", "plugin.so")
 	if err := os.MkdirAll(filepath.Dir(pluginPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
