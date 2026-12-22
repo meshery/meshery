@@ -23,7 +23,7 @@ def job_names(fullname):
 
 class OperatorHookNamesTest(unittest.TestCase):
     def test_hook_job_names(self):
-        hooks = {"crd-update", "cr-cleanup", "webhook-teardown"}
+        hooks = {"crd-update", "cr-cleanup", "webhook-teardown", "webhook-activate"}
         for size in (len("meshery-operator"), 46, 47, 52, 53, 63):
             fullname = "meshery-operator" if size == len("meshery-operator") else "a" * size
             names = job_names(fullname)
