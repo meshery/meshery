@@ -85,9 +85,29 @@ describe('ModelImportedSection', () => {
     expect(screen.getByText('core-mesh')).toBeInTheDocument();
     expect(screen.getByTestId('title-link')).toHaveAttribute(
       'href',
-      'settings?settingsCategory=Registry&tab=Models&searchText=core-mesh',
+      '/settings?settingsCategory=Registry&tab=Models&searchText=core-mesh',
     );
     expect(screen.getByText('PodComp')).toBeInTheDocument();
+  });
+
+  it('links to the Registry from nested pages and keeps the model name in searchText', () => {
+    const modelName = 'my model&v=2#x';
+    render(
+      <ModelImportedSection
+        modelDetails={{
+          [modelName]: { Components: [], Relationships: [], Errors: [] },
+        }}
+      />,
+    );
+
+    const href = screen.getByTestId('title-link').getAttribute('href') as string;
+    // Opened from a nested route, the link must still resolve to /settings.
+    const resolved = new URL(href, 'http://localhost:9081/configuration/designs');
+    expect(resolved.pathname).toBe('/settings');
+    expect(resolved.searchParams.get('settingsCategory')).toBe('Registry');
+    expect(resolved.searchParams.get('tab')).toBe('Models');
+    expect(resolved.searchParams.get('searchText')).toBe(modelName);
+    expect(resolved.hash).toBe('');
   });
 
   it('renders FILE NAME header with no TitleLink for yaml/yml/json entity files', () => {
