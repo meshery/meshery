@@ -29,6 +29,7 @@ import (
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
+	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/meshkit/utils/walker"
 	"github.com/meshery/schemas/models/v1beta2/organization"
@@ -2024,6 +2025,13 @@ func (l *DefaultLocalProvider) SaveUserCredential(token string, credential *Cred
 		}
 		credential.ID = newID
 	}
+	if credential.Secret != nil {
+		encSecret, err := serverutils.EncryptMapAtRest(credential.Secret)
+		if err != nil {
+			return nil, fmt.Errorf("error encrypting user credentials: %w", err)
+		}
+		credential.Secret = encSecret
+	}
 	result := l.GetGenericPersister().Table("credentials").Create(&credential)
 	if result.Error != nil {
 		return nil, fmt.Errorf("error saving user credentials: %v", result.Error)
@@ -2039,6 +2047,13 @@ func (l *DefaultLocalProvider) GetCredentialByID(token string, credentialID core
 			return nil, http.StatusNotFound, fmt.Errorf("credential with id %s not found", credentialID)
 		}
 		return nil, http.StatusInternalServerError, fmt.Errorf("error retrieving credential with id %s: %v", credentialID, result.Error)
+	}
+	if credential.Secret != nil {
+		decSecret, err := serverutils.DecryptMapAtRest(credential.Secret)
+		if err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("error decrypting credential with id %s: %w", credentialID, err)
+		}
+		credential.Secret = decSecret
 	}
 	return credential, http.StatusOK, nil
 }
