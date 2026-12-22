@@ -97,13 +97,14 @@ mesheryctl perf profile test --view
 			return err
 		}
 
-		// With -o json/yaml an empty list is still a valid document ([]), so only
-		// the human-readable path short-circuits here.
-		if len(profiles) == 0 && outputFormatFlag == "" {
-			utils.Log.Info("No Performance Profiles to display")
-			return nil
-		}
-		if profiles == nil {
+		if len(profiles) == 0 {
+			// Only the human-readable path short-circuits. With -o json/yaml an empty
+			// list is still a valid document, so fall through to the formatter.
+			if outputFormatFlag == "" {
+				utils.Log.Info("No Performance Profiles to display")
+				return nil
+			}
+			// A nil slice would serialise as null rather than [].
 			profiles = []perfprofile.PerformanceProfile{}
 		}
 

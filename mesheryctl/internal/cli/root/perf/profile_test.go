@@ -172,6 +172,19 @@ func TestProfileCmd(t *testing.T) {
 			ExpectedError:    display.ErrInvalidOutputFormat("invalid"),
 		},
 		{
+			// With no profiles an invalid -o must still be reported, not silently
+			// swallowed by an early return.
+			Name: "given no profiles and invalid output format when profile then throw error",
+			Args: []string{"profile", "-o", "invalid"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    display.ErrInvalidOutputFormat("invalid"),
+		},
+		{
 			Name: "given invalid API response when profile then throw error",
 			Args: []string{"profile"},
 			URLs: []utils.MockURL{
