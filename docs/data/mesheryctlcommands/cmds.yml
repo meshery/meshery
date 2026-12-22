@@ -839,8 +839,8 @@ design:
       flags:
         file:
           name: --file, -f
-          description: Undeploy application with an application file
-          usage: mesheryctl design undeploy -f [filepath]
+          description: Undeploy application with an application file or URL
+          usage: mesheryctl design undeploy -f [filepath | URL]
           example: mesheryctl design undeploy -f "bookInfo.yaml"
     view:
       name: view

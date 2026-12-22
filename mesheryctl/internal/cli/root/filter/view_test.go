@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mkerrors "github.com/meshery/meshkit/errors"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/schemas/models/core"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -112,13 +114,16 @@ func TestSelectFilterByName(t *testing.T) {
 
 func TestFetchFilterSearchPages(t *testing.T) {
 	calls := 0
-	got, err := fetchFilterSearch("auth & token", func(raw string) (*models.MesheryFilterPage, error) {
+	got, err := fetchFilterPages("auth & token", false, func(raw string) (*models.MesheryFilterPage, error) {
 		u, parseErr := url.Parse(raw)
 		if parseErr != nil {
 			t.Fatal(parseErr)
 		}
-		if u.Query().Get("search") != "auth & token" || u.Query().Get("page") != fmt.Sprint(calls) {
+		if u.Query().Get("search") != "auth & token" || u.Query().Get("page") != fmt.Sprint(calls) || u.Query().Get("pagesize") != "10000" {
 			t.Fatalf("unexpected query %s", raw)
+		}
+		if !strings.Contains(raw, "search=auth+%26+token") {
+			t.Fatalf("search term was not URL-escaped: %s", raw)
 		}
 		calls++
 		if calls == 1 {
@@ -128,6 +133,9 @@ func TestFetchFilterSearchPages(t *testing.T) {
 	})
 	if err != nil || calls != 2 || len(got.Filters) != 2 || got.Filters[1].Name != "auth & token" {
 		t.Fatalf("pages=%d result=%v error=%v", calls, got, err)
+	}
+	if got.Page != 0 || got.PageSize != 2 || got.TotalCount != 2 {
+		t.Fatalf("unexpected aggregate metadata: page=%d pageSize=%d total=%d", got.Page, got.PageSize, got.TotalCount)
 	}
 }
 
@@ -147,7 +155,7 @@ func TestFetchFilterSearchDeduplicatesAndGuardsProgress(t *testing.T) {
 
 	t.Run("rejects overlapping page that adds no new filter IDs", func(t *testing.T) {
 		calls := 0
-		_, err := fetchFilterSearch("dup", func(string) (*models.MesheryFilterPage, error) {
+		_, err := fetchFilterPages("dup", false, func(string) (*models.MesheryFilterPage, error) {
 			calls++
 			if calls == 1 {
 				return &models.MesheryFilterPage{
@@ -166,14 +174,14 @@ func TestFetchFilterSearchDeduplicatesAndGuardsProgress(t *testing.T) {
 				Filters:    []*models.MesheryFilter{{ID: &id1, Name: "dup"}},
 			}, nil
 		})
-		if err == nil || !strings.Contains(err.Error(), "incomplete filter search results") {
+		if err == nil || !strings.Contains(err.Error(), "incomplete filter results: received 2 of 3 filters") {
 			t.Fatalf("expected incomplete filter search results error, got %v", err)
 		}
 	})
 
 	t.Run("deduplicates repeated IDs while preserving distinct same-name filters", func(t *testing.T) {
 		calls := 0
-		got, err := fetchFilterSearch("dup", func(string) (*models.MesheryFilterPage, error) {
+		got, err := fetchFilterPages("dup", false, func(string) (*models.MesheryFilterPage, error) {
 			calls++
 			if calls == 1 {
 				return &models.MesheryFilterPage{
@@ -204,4 +212,119 @@ func TestFetchFilterSearchDeduplicatesAndGuardsProgress(t *testing.T) {
 			t.Fatalf("unexpected filter IDs order/set: %v, %v, %v", *got.Filters[0].ID, *got.Filters[1].ID, *got.Filters[2].ID)
 		}
 	})
+}
+
+func TestFetchFilterPagesNameSearchCompletesWhenTotalFallsOnEmptyTerminalPage(t *testing.T) {
+	idA := uuid.Must(uuid.NewV4())
+	idB := uuid.Must(uuid.NewV4())
+	calls := 0
+
+	got, err := fetchFilterPages("shift", false, func(raw string) (*models.MesheryFilterPage, error) {
+		calls++
+
+		switch calls {
+		case 1:
+			return &models.MesheryFilterPage{
+				PageSize:   2,
+				TotalCount: 3,
+				Filters: []*models.MesheryFilter{
+					{ID: &idA, Name: "surviving-filter-a"},
+					{ID: &idB, Name: "surviving-filter-b"},
+				},
+			}, nil
+		case 2:
+			return &models.MesheryFilterPage{
+				PageSize:   2,
+				TotalCount: 2,
+			}, nil
+		default:
+			t.Fatalf("unexpected extra page request %d: %s", calls, raw)
+			return nil, nil
+		}
+	})
+
+	if err != nil {
+		t.Fatalf("unexpected error after total count fell: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("got %d page requests, want 2", calls)
+	}
+	if got == nil {
+		t.Fatal("expected a filter page result")
+	}
+	if len(got.Filters) != 2 {
+		t.Fatalf("got %d filters, want 2 surviving filters", len(got.Filters))
+	}
+	if got.PageSize != 2 {
+		t.Fatalf("got PageSize %d, want 2", got.PageSize)
+	}
+	if got.TotalCount != 2 {
+		t.Fatalf("got TotalCount %d, want 2", got.TotalCount)
+	}
+	if got.Filters[0].ID == nil || *got.Filters[0].ID != idA {
+		t.Fatal("first surviving filter was not preserved")
+	}
+	if got.Filters[1].ID == nil || *got.Filters[1].ID != idB {
+		t.Fatal("second surviving filter was not preserved")
+	}
+}
+
+func TestFetchFilterPagesAllPreservesNilIDsDeduplicatesZeroIDAndSkipsNilFilters(t *testing.T) {
+	zero := core.Uuid{}
+	repeatedZero := core.Uuid{}
+	got, err := fetchFilterPages("should-be-ignored", true, func(raw string) (*models.MesheryFilterPage, error) {
+		if strings.Contains(raw, "search=") {
+			t.Fatalf("--all query included search: %s", raw)
+		}
+		return &models.MesheryFilterPage{PageSize: 10, TotalCount: 3, Filters: []*models.MesheryFilter{
+			{ID: nil, Name: "nil-id-one"},
+			{ID: nil, Name: "nil-id-two"},
+			{ID: &zero, Name: "zero-id"},
+			{ID: &repeatedZero, Name: "zero-id"},
+			nil,
+		}}, nil
+	})
+	if err != nil || len(got.Filters) != 3 {
+		t.Fatalf("result=%v error=%v", got, err)
+	}
+	if got.Filters[0].ID != nil || got.Filters[1].ID != nil {
+		t.Fatalf("nil IDs were not preserved: %#v", got.Filters)
+	}
+	if got.Filters[2].ID == nil || !got.Filters[2].ID.IsNil() {
+		t.Fatalf("zero ID was not kept exactly once: %#v", got.Filters)
+	}
+}
+
+// Name search keeps its existing zero-UUID handling; only --all deduplicates
+// the zero UUID.
+func TestFetchFilterSearchKeepsRepeatedZeroIDs(t *testing.T) {
+	zero := core.Uuid{}
+	got, err := fetchFilterPages("zero", false, func(string) (*models.MesheryFilterPage, error) {
+		return &models.MesheryFilterPage{PageSize: 10, TotalCount: 2, Filters: []*models.MesheryFilter{
+			{ID: &zero, Name: "zero-id-one"},
+			{ID: &zero, Name: "zero-id-two"},
+		}}, nil
+	})
+	if err != nil || len(got.Filters) != 2 {
+		t.Fatalf("result=%v error=%v", got, err)
+	}
+}
+
+func TestFetchFilterPagesOmitsEmptySearchTerm(t *testing.T) {
+	_, err := fetchFilterPages("", false, func(raw string) (*models.MesheryFilterPage, error) {
+		if strings.Contains(raw, "search=") {
+			t.Fatalf("empty name search added a search parameter: %s", raw)
+		}
+		return &models.MesheryFilterPage{PageSize: 10, TotalCount: 0}, nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestFetchFilterPagesAllWrapsNilResponse(t *testing.T) {
+	_, err := fetchFilterPages("", true, func(string) (*models.MesheryFilterPage, error) { return nil, nil })
+	if err == nil || mkerrors.GetCode(err) != display.ErrPaginationCode {
+		t.Fatalf("got %v, want pagination error", err)
+	}
 }

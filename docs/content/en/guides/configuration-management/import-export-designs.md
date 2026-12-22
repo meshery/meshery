@@ -241,7 +241,7 @@ Meshery UI | fa fa-desktop
 | **Meshery Design (yaml)** | A complete Meshery design, including embedded images. Use it for backups or to move a design to another Meshery Server without losing anything. |
 | **Meshery Design (OCI image)** | The design as an OCI image that you can push to and pull from a container registry. |
 | **Kubernetes Manifest (yaml)** | The design's Kubernetes resources as a plain manifest, for use with `kubectl` or other tools. |
-| **Helm Chart (tar.gz)** | The design packaged as a Helm chart. |
+| **Helm Chart (tar.gz)** | The design's deployable Kubernetes resources packaged as a Helm chart. |
 
 The Designs page shows a progress indicator while retrieving a design from either the grid or table view and announces success only after retrieval finishes. This notification means the file was passed to the browser for saving; it does not confirm that it was saved to disk. When downloading multiple designs from a workspace, the progress indicator stays visible until every retrieval finishes or fails, and only successful retrievals produce success notifications.
 
@@ -258,16 +258,24 @@ mesheryctl design export <design-name-or-ID> [--type <type>] [-o <directory>]
     - `oci`: the design as an OCI image.
 - `-o` is the directory to save the file in. The default is the current directory.
 
-For example, to export a design as an OCI image into `./exports`:
+Run the command for the format you need:
 
 ```bash
-mesheryctl design export my-app --type oci -o ./exports
+# Export the current Meshery design as YAML.
+mesheryctl design export my-app --type current
+
+# Export the current design as an OCI image.
+mesheryctl design export my-app --type oci
+
+# Retrieve the source file for a design imported from a Helm chart.
+mesheryctl design export my-helm-design --type original
 ```
 
-To export a design as a Helm chart or a Kubernetes manifest, use Meshery UI.
+To generate a Helm chart or a Kubernetes manifest from your current design, use the Meshery UI.
 {{< /tabs >}}
 
 ## See also
 
+- [Publishing to the Meshery Catalog]({{< ref "concepts/architecture/catalog/index.md#publish-a-design-to-the-meshery-catalog" >}})
 - [Creating a Meshery Design]({{< ref "guides/configuration-management/creating-a-meshery-design/index.md" >}})
 - [`mesheryctl design` reference]({{< ref "reference/mesheryctl/design/_index.md" >}})
