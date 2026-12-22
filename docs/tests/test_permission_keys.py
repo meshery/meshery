@@ -21,7 +21,7 @@ class PermissionKeysTest(unittest.TestCase):
             fields = ("Category", "Function", "Feature", "Key ID")
             expected = [
                 "| " + " | ".join(cell(row[field]) for field in fields) + " |"
-                for row in csv.DictReader(source) if row["Category"].strip()
+                for row in csv.DictReader(source) if row["Key ID"].strip()
             ]
         self.assertTrue(expected)
         rows = [line for line in markdown.splitlines() if line.startswith("| ")]
