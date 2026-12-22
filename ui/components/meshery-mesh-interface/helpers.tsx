@@ -193,20 +193,41 @@ function alignPreviousItems(value, previousValue, itemSchema) {
   const aligned = value.map(() => undefined);
   if (!Array.isArray(previousValue) || previousValue.length === 0) return aligned;
   const used = previousValue.map(() => false);
-  const matched = value.map(() => false);
+  const resolved = value.map(() => false);
 
-  value.forEach((item, index) => {
-    const matchIndex = previousValue.findIndex(
-      (candidate, candidateIndex) => !used[candidateIndex] && deepEqual(item, candidate),
-    );
-    if (matchIndex === -1) return;
-    used[matchIndex] = true;
-    matched[index] = true;
-    aligned[index] = previousValue[matchIndex];
+  // Exact-match pass. A greedy match is unsafe when several new rows are
+  // identical to the same previous row (or one new row matches several
+  // previous rows): we cannot tell which row is the edited one, so preserve
+  // every row involved instead of guessing and sanitizing an untouched row.
+  const exactCandidates = value.map((item) =>
+    previousValue.reduce((indices, candidate, candidateIndex) => {
+      if (deepEqual(item, candidate)) indices.push(candidateIndex);
+      return indices;
+    }, []),
+  );
+  const claimCounts = previousValue.map(() => 0);
+  exactCandidates.forEach((indices) => {
+    indices.forEach((candidateIndex) => {
+      claimCounts[candidateIndex] += 1;
+    });
   });
 
   value.forEach((item, index) => {
-    if (matched[index]) return;
+    const candidates = exactCandidates[index];
+    if (candidates.length === 0) return;
+    if (candidates.length === 1 && claimCounts[candidates[0]] === 1) {
+      const matchIndex = candidates[0];
+      used[matchIndex] = true;
+      resolved[index] = true;
+      aligned[index] = previousValue[matchIndex];
+      return;
+    }
+    resolved[index] = true;
+    aligned[index] = UNKNOWN_PREVIOUS;
+  });
+
+  value.forEach((item, index) => {
+    if (resolved[index]) return;
     const changedCandidates = [];
     const unchangedCandidates = [];
     uniqueCandidates(previousValue, used).forEach((candidateIndex) => {
