@@ -84,7 +84,23 @@ vi.mock('@sistent/sistent', () => ({
   LeftArrowIcon: () => <svg />,
   CardContent: ({ children }: any) => <div>{children}</div>,
   CardHeader: ({ children }: any) => <div>{children}</div>,
-  CustomTooltip: ({ children }: any) => <>{children}</>,
+  CustomTooltip: ({ children, title, describeChild }: any) => {
+    const tooltipId = React.useId();
+    if (!React.isValidElement(children)) {
+      return <>{children}</>;
+    }
+    return (
+      <>
+        {React.cloneElement(
+          children as React.ReactElement<Record<string, unknown>>,
+          describeChild ? { 'aria-describedby': tooltipId } : { 'aria-labelledby': tooltipId },
+        )}
+        <span id={tooltipId} role="tooltip">
+          {title}
+        </span>
+      </>
+    );
+  },
   NoSsr: ({ children }: any) => <>{children}</>,
   TachometerIcon: () => <svg />,
   SettingsCellIcon: () => <svg />,
@@ -557,34 +573,40 @@ describe('UserPreference', () => {
     expect(screen.queryByTestId('CatalogContentPreference')).not.toBeInTheDocument();
   });
   it('exposes an accessible name on the Copy IconButton and updates it to "Copied!" on click', async () => {
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText },
-      configurable: true,
-    });
+    try {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      });
 
-    capabilitiesReturn = {
-      data: {
-        providerName: 'Meshery',
-        providerType: 'remote',
-        providerUrl: 'https://meshery.io',
-        capabilities: [],
-        extensions: {},
-      },
-      isSuccess: true,
-    };
+      capabilitiesReturn = {
+        data: {
+          providerName: 'Meshery',
+          providerType: 'remote',
+          providerUrl: 'https://meshery.io',
+          capabilities: [],
+          extensions: {},
+        },
+        isSuccess: true,
+      };
 
-    render(<UserPreference />);
+      render(<UserPreference />);
 
-    fireEvent.click(screen.getByText('Remote Provider'));
+      fireEvent.click(screen.getByText('Remote Provider'));
 
-    const copyButton = await screen.findByRole('button', { name: 'Copy providerUrl' });
-    expect(copyButton).toBeInTheDocument();
+      const copyButton = await screen.findByRole('button', { name: 'Copy providerUrl' });
+      expect(copyButton).toBeInTheDocument();
 
-    fireEvent.click(copyButton);
+      fireEvent.click(copyButton);
 
-    expect(writeText).toHaveBeenCalledTimes(1);
-    expect(writeText).toHaveBeenCalledWith('https://meshery.io');
-    expect(await screen.findByRole('button', { name: 'Copied!' })).toBeInTheDocument();
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(writeText).toHaveBeenCalledWith('https://meshery.io');
+      expect(await screen.findByRole('button', { name: 'Copied!' })).toBeInTheDocument();
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
   });
 });

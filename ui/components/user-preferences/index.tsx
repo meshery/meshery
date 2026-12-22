@@ -464,6 +464,7 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                             <CustomTooltip
                               title={copied === providerName ? 'Copied!' : 'Copy'}
                               placement="top"
+                              describeChild
                             >
                               <IconButton
                                 aria-label={
