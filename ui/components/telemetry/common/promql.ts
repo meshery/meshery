@@ -86,16 +86,24 @@ function expandReplacement(
   literal: string,
   expand: (source: string) => string,
   captures: Set<string>,
+  resolveDashboard?: (source: string) => string,
 ) {
   const offsets: number[] = [];
   const value = stringValue(literal, offsets);
-  const referencesAndText = /\$\$|\$\{([\p{L}\p{Nd}_]+)\}|\$([\p{L}\p{Nd}_]+)|[^$]+|\$/gu;
+  // Grafana also supports formatted and legacy references. Neither is a Go capture.
+  const referencesAndText = resolveDashboard
+    ? /\$\$|\$\{([\p{L}\p{Nd}_]+)\}|\$([\p{L}\p{Nd}_]+)|\$\{[^}]+\}|\[\[[^\]]+\]\]|[^$\[]+|[\[$]/gu
+    : /\$\$|\$\{([\p{L}\p{Nd}_]+)\}|\$([\p{L}\p{Nd}_]+)|[^$]+|\$/gu;
   const sourceOffset = (index: number) => 1 + (offsets[index] ?? index);
   const parts = Array.from(value.matchAll(referencesAndText), (part) => {
     const start = sourceOffset(part.index);
     const source = literal.slice(start, sourceOffset(part.index + part[0].length));
     const name = part[1] ?? part[2];
-    const text = name && !captures.has(name) ? expand(source) : source;
+    const variable = name
+      ? !captures.has(name) && !/^\d+$/.test(name)
+      : source.startsWith('${') || source.startsWith('[[');
+    const resolved = variable ? expand(source) : source;
+    const text = variable && resolveDashboard ? resolveDashboard(resolved) : resolved;
     const nameOffset = part[2] ? sourceOffset(part.index + 1) - start : 0;
     const expanded = text !== source;
     const decoded = expanded ? stringValue(literal[0] + text + literal[0]) : part[0];
@@ -120,6 +128,14 @@ function expandReplacement(
 /** Expand time macros while preserving capture references for Prometheus to resolve. */
 export function expandTimeMacros(expr: string, window: TimeWindow): string {
   if (!/\$\{?__/.test(expr)) return expr;
+  return expandQuery(expr, window);
+}
+
+function expandQuery(
+  expr: string,
+  window: TimeWindow,
+  resolveDashboard?: (source: string) => string,
+): string {
   const macros = timeMacros(window);
   const expand = (token: string) =>
     token.replace(timeMacroReference, (ref, braced, bare, offset) => {
@@ -130,6 +146,10 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
       return macros[`$${name}`] ?? ref;
     });
 
+  // Matchers need to be resolved as a whole. Flush complete spans on either side
+  // of a replacement, whose capture names are determined by the fifth argument.
+  const spans: string[] = [];
+  let start = 0;
   const tokens: string[] = [];
   const tokenPattern =
     /#[^\r\n]*|"(?:\\[^\n]|[^"\\\n])*"|'(?:\\[^\n]|[^'\\\n])*'|`[^`]*`|\$\{__\w+\}|\$__\w+|[\w:]+|\s+|\S/g;
@@ -162,12 +182,26 @@ export function expandTimeMacros(expr: string, window: TimeWindow): string {
       tokens[i] = expand(token);
       if (call?.arg === 5 && call.replacement !== undefined && isString) {
         const replacement = tokens[call.replacement]!;
-        tokens[call.replacement] = expandReplacement(replacement, expand, captureNames(tokens[i]));
+        const pattern = resolveDashboard ? resolveDashboard(tokens[i]) : tokens[i];
+        const resolved = expandReplacement(
+          replacement,
+          expand,
+          captureNames(pattern),
+          resolveDashboard,
+        );
+        if (resolveDashboard) {
+          spans.push(resolveDashboard(tokens.slice(start, call.replacement).join('')), resolved);
+          start = call.replacement + 1;
+        } else {
+          tokens[call.replacement] = resolved;
+        }
       }
     }
     previous = token;
   }
-  return tokens.join('');
+  if (!resolveDashboard) return tokens.join('');
+  spans.push(resolveDashboard(tokens.slice(start).join('')));
+  return spans.join('');
 }
 
 export type RenderCustomAll = (
@@ -226,14 +260,6 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   const references = new RegExp(known.source + '|' + unknown.source, 'g');
   if (expr.search(references) === -1 && expr.search(timeMacroReference) === -1) return expr;
   const macros = timeMacros(window);
-  let out = expr;
-  for (const [macro, value] of Object.entries(macros)) {
-    out = out
-      .split(macro)
-      .join(value)
-      .split(`\${${macro.slice(1)}}`)
-      .join(value);
-  }
   const ordinary: { ref: RegExp; value: string; pattern: boolean }[] = [];
   const custom = new Map<string, RenderCustomAll>();
   for (const [name, value] of Object.entries(varValues)) {
@@ -281,7 +307,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   // Always consume the whole label, even when no exact matcher follows it.
   const matcher = `(?<name>${label})(?:(?<before>${gap})(?<op>!?=)(?<after>${gap})(?<quoted>${stringLiteral}))?`;
   const fragments = new RegExp([matcher, '#[^\\r\\n]*', unknown.source].join('|'), 'g');
-  return interpolate(out, fragments, (match) => {
+  const resolveFragment = (match: RegExpExecArray) => {
     const { name = '', before, op, after, quoted = '' } = match.groups!;
     const source = match[0];
     if (!op) {
@@ -340,5 +366,9 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       }
     }
     return [prefix + regexOp + after + quote + result + literal() + quote];
-  }).join('');
+  };
+  const resolve = (source: string) => interpolate(source, fragments, resolveFragment).join('');
+  return expr.includes('label_replace')
+    ? expandQuery(expr, window, resolve)
+    : resolve(withWindow(expr));
 }

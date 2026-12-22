@@ -251,3 +251,40 @@ describe('resolveExpr', () => {
     );
   });
 });
+
+describe('label_replace in Grafana dashboards', () => {
+  it('scopes captures to the replacement and still expands neighboring variables', () => {
+    const vars = { app: 'frontend', env: 'prod' };
+    const label = (source: string, value: string, pattern: string) =>
+      `label_replace(${source}, "service", "${value}", "job", "${pattern}")`;
+    const inner = label('up{app="$app"}', '${app}-$env', '(?P<app>.*)');
+    const expected = label('up{app="frontend"}', '${app}-prod', '(?P<app>.*)');
+    expect(resolveExpr(label(inner, '$app-$env', '(?P<env>.*)'), vars, win)).toBe(
+      label(expected, 'frontend-$env', '(?P<env>.*)'),
+    );
+  });
+
+  it('distinguishes macro-shaped captures, numbered groups and escaped dollars', () => {
+    const query = (replacement: string) =>
+      `label_replace(up, "service", "${replacement}", "job", "(?P<__interval>.*)")`;
+    expect(resolveExpr(query('$__interval-$1$__range_s-$$app'), {}, win)).toBe(
+      query('$__interval-${1}3600-$$app'),
+    );
+  });
+
+  it('retains Grafana formatting and legacy references alongside a native capture', () => {
+    const query = (replacement: string) =>
+      `label_replace(up, "service", "${replacement}", "job", "(?<app>.*)")`;
+    expect(resolveExpr(query('$app-${env:regex}-[[env]]'), { env: 'prod' }, win)).toBe(
+      query('$app-prod-prod'),
+    );
+  });
+
+  it('uses the resolved pattern to identify captures and keeps multi-value selectors', () => {
+    const expr = 'label_replace(up{job="$jobs"}, "service", "$app", "job", "$pattern")';
+    const vars = { jobs: 'api|web', pattern: '(?P<app>.+)' };
+    expect(resolveExpr(expr, vars, win)).toBe(
+      'label_replace(up{job=~"api|web"}, "service", "$app", "job", "(?P<app>.+)")',
+    );
+  });
+});
