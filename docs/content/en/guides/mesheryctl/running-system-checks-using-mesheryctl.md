@@ -131,9 +131,9 @@ See [Production Deployments]({{< ref "installation/production/_index.md" >}}).
 
 Preflight checks require no Meshery add-ons. For a running deployment, see [the checks for your platform](#check-a-running-deployment), including the component requirements for Kubernetes.
 
-### The adapter check fails with "Auth token not found". What should I do?
+### What if `mesheryctl system check --components` reports that `auth.json` does not exist?
 
-Run `mesheryctl system login` to get a token, then run the check again. See [Authenticating Meshery via CLI]({{< ref "guides/mesheryctl/authenticate-with-meshery-via-cli/index.md" >}}).
+The check stops before contacting Meshery Server because it cannot find the token file. Run `mesheryctl system login` to get a token, then run the check again. See [Authenticating Meshery via CLI]({{< ref "guides/mesheryctl/authenticate-with-meshery-via-cli/index.md" >}}).
 
 ### My Kubernetes cluster is running, but Meshery can't reach it and the checks fail. What should I do?
 
