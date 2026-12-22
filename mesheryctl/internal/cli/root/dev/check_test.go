@@ -58,17 +58,29 @@ func TestSelectChecksRejectsUnknownGroup(t *testing.T) {
 	}
 }
 
-func TestHasSignoff(t *testing.T) {
-	cases := map[string]bool{
-		"feat: thing\n\nSigned-off-by: Jane Doe <jane@example.com>": true,
-		"feat: thing\n\nSigned-off-by: -dash <d@e.com>":             true,
-		"feat: thing":                            false,
-		"feat: thing\n\nSigned-off-by: no email": false,
+func TestIdentityMatches(t *testing.T) {
+	const author = "Jane Doe <jane@example.com>"
+	const committer = "Com Mitter <com@example.com>"
+	cases := []struct {
+		name    string
+		signers []string
+		want    bool
+	}{
+		{"matches author", []string{author}, true},
+		{"matches committer", []string{committer}, true},
+		{"author among several", []string{"Other One <o@e.com>", author}, true},
+		{"present but wrong identity", []string{"Other One <o@e.com>"}, false},
+		{"no sign-off", []string{""}, false},
 	}
-	for body, want := range cases {
-		if got := hasSignoff(body); got != want {
-			t.Errorf("hasSignoff(%q) = %v, want %v", body, got, want)
+	for _, c := range cases {
+		if got := identityMatches(c.signers, author, committer); got != c.want {
+			t.Errorf("%s: identityMatches(%q) = %v, want %v", c.name, c.signers, got, c.want)
 		}
+	}
+
+	// A dash-prefixed identity must match when it is the author's own identity.
+	if !identityMatches([]string{"-dash name <d@e.com>"}, "-dash name <d@e.com>", committer) {
+		t.Error("dash-prefixed author identity should match its own sign-off")
 	}
 }
 
@@ -158,6 +170,16 @@ func TestRunDCODetectsUnsignedCommit(t *testing.T) {
 	}
 	if !strings.Contains(out, "unsigned change") {
 		t.Errorf("expected the unsigned commit to be named, got:\n%s", out)
+	}
+
+	// A commit carrying a Signed-off-by under a different identity than its
+	// author must still be flagged - a bare sign-off line is not enough.
+	run("branch", "-f", "base", "HEAD")
+	run("commit", "--allow-empty", "-m", "mismatched signoff\n\nSigned-off-by: Someone Else <other@example.com>")
+	if out, err := runDCO(ctx); err == nil {
+		t.Fatalf("expected runDCO to fail on a sign-off that does not match the author; output:\n%s", out)
+	} else if !strings.Contains(out, "mismatched signoff") {
+		t.Errorf("expected the mismatched commit to be named, got:\n%s", out)
 	}
 
 	// With base at HEAD there are no commits ahead, so it must pass.

@@ -20,7 +20,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -302,10 +301,19 @@ func fixGofmt(ctx checkContext) (string, error) {
 	return "", nil
 }
 
-// signoffRe matches a DCO trailer line, e.g. "Signed-off-by: Jane Doe <jane@example.com>".
-var signoffRe = regexp.MustCompile(`(?mi)^Signed-off-by: .+ <.+@.+>$`)
-
-func hasSignoff(body string) bool { return signoffRe.MatchString(body) }
+// identityMatches reports whether any Signed-off-by trailer value equals the
+// commit's author or committer identity. This mirrors the DCO check enforced in
+// CI: a mere "Signed-off-by:" line is not enough - the sign-off must belong to
+// the author or committer, so a sign-off under a different identity is rejected.
+func identityMatches(signers []string, author, committer string) bool {
+	for _, s := range signers {
+		s = strings.TrimSpace(s)
+		if s != "" && (s == author || s == committer) {
+			return true
+		}
+	}
+	return false
+}
 
 func runDCO(ctx checkContext) (string, error) {
 	base, err := baseRef(ctx.repoRoot, ctx.base)
@@ -318,17 +326,20 @@ func runDCO(ctx checkContext) (string, error) {
 	}
 	var missing []string
 	for _, c := range strings.Fields(strings.TrimSpace(out)) {
-		body, err := gitOutput(ctx.repoRoot, "show", "-s", "--format=%B", c)
+		trailers, err := gitOutput(ctx.repoRoot, "log", "-1", "--format=%(trailers:key=Signed-off-by,valueonly)", c)
 		if err != nil {
-			return body, fmt.Errorf("git show failed for %s", c)
+			return trailers, fmt.Errorf("git log failed for %s", c)
 		}
-		if !hasSignoff(body) {
-			subj, _ := gitOutput(ctx.repoRoot, "show", "-s", "--format=%h %s", c)
+		author, _ := gitOutput(ctx.repoRoot, "log", "-1", "--format=%an <%ae>", c)
+		committer, _ := gitOutput(ctx.repoRoot, "log", "-1", "--format=%cn <%ce>", c)
+		signers := strings.Split(strings.TrimSpace(trailers), "\n")
+		if !identityMatches(signers, strings.TrimSpace(author), strings.TrimSpace(committer)) {
+			subj, _ := gitOutput(ctx.repoRoot, "log", "-1", "--format=%h %s", c)
 			missing = append(missing, strings.TrimSpace(subj))
 		}
 	}
 	if len(missing) > 0 {
-		return "missing Signed-off-by:\n" + strings.Join(missing, "\n") + "\nsign commits with: git commit -s", fmt.Errorf("%d unsigned commit(s)", len(missing))
+		return "missing or mismatched Signed-off-by (must match the commit author or committer):\n" + strings.Join(missing, "\n") + "\nsign commits with: git commit -s", fmt.Errorf("%d commit(s) without a valid sign-off", len(missing))
 	}
 	return "", nil
 }
