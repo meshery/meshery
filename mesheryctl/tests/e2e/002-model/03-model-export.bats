@@ -74,3 +74,11 @@ setup() {
   assert_file_exists "$BATS_TEST_TMPDIR/accurate.tar"
 
 }
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export fails when model does not exist" {
+  run "$MESHERYCTL_BIN" model export nonexistent-model -l "$BATS_TEST_TMPDIR"
+  assert_failure
+
+  assert_output --partial "model with name nonexistent-model has not been found"
+  assert_file_not_exists "$BATS_TEST_TMPDIR/nonexistent-model.tar"
+}
