@@ -1,12 +1,16 @@
 package system
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
 
+	config "github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/viper"
 )
 
@@ -153,10 +157,27 @@ func TestSystemCmdReturnsConfigError(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
 
+	prevLog := utils.Log
+	t.Cleanup(func() {
+		utils.Log = prevLog
+	})
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	var errBuf bytes.Buffer
+	utils.Log.UpdateErrorLogOutput(&errBuf)
+	t.Cleanup(func() {
+		utils.Log.UpdateErrorLogOutput(os.Stderr)
+	})
+
 	viper.Set("contexts", "invalid-contexts-type")
 
 	err := SystemCmd.RunE(SystemCmd, []string{"status"})
 	if err == nil {
 		t.Fatal("expected error from SystemCmd.RunE when config loading fails, got nil")
+	}
+	if got := meshkiterrors.GetCode(err); got != config.ErrInvalidMeshConfigCode {
+		t.Fatalf("expected error code %q, got %q (err: %v)", config.ErrInvalidMeshConfigCode, got, err)
+	}
+	if errBuf.String() != "" {
+		t.Fatalf("expected empty error log output, got %q", errBuf.String())
 	}
 }
