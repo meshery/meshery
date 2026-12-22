@@ -161,10 +161,13 @@ probe:
 
 ### Monitoring Health Status
 
-Check detailed health status with verbose output:
+The Meshery Server image does not include `curl`, so port-forward to the pod and query the endpoint from your workstation:
 
 ```console
-kubectl exec --namespace meshery deployment/meshery -- curl -s "http://localhost:8080/healthz/ready?verbose=1"
+kubectl port-forward --namespace meshery deployment/meshery 8080:8080
+
+# In another terminal
+curl -s "http://localhost:8080/healthz/ready?verbose=1"
 ```
 
 Example output:
