@@ -35,11 +35,26 @@ describe('renderLegend label escaping', () => {
       }));
       const series = parsePromMatrix(
         { data: { resultType: 'matrix', result } },
-        `{{job}} / {{ ${key} }}`,
+        `{{\njob\n}} / {{ ${key} }}`,
       );
       expect(series.map((s) => s.name)).toEqual(['api / checkout', 'api / payments']);
     },
   );
+
+  it('preserves unmatched extended tokens and clears missing legacy tokens per series', () => {
+    const result = [
+      { metric: { job: 'api', 'service-name': 'checkout' }, values: [[60, '1']] },
+      { metric: { job: 'worker' }, values: [[60, '2']] },
+    ];
+    const series = parsePromMatrix(
+      { data: { resultType: 'matrix', result } },
+      '{{job}} [{{missing}}] {{service-name}} {{p95 / p99}}',
+    );
+    expect(series.map((s) => s.name)).toEqual([
+      'api [] checkout {{p95 / p99}}',
+      'worker [] {{service-name}} {{p95 / p99}}',
+    ]);
+  });
 
   it('keeps legacy identifier keys bare and quotes any other key', () => {
     expect(renderLegend(undefined, { job: 'api', _x1: 'v' })).toBe('{job="api", _x1="v"}');
