@@ -19,7 +19,10 @@ vi.mock('@sistent/sistent', () => ({
       <span>{label}</span>
     </label>
   ),
-  Switch: ({ checked, onClick, onChange, disabled, ...rest }: any) => (
+  // MUI applies `inputProps` (e.g. aria-label) to the underlying <input>, so the
+  // mock does too; otherwise an aria-label there would never reach the DOM and a
+  // wrong accessible name could not be detected.
+  Switch: ({ checked, onClick, onChange, disabled, inputProps, size: _size, ...rest }: any) => (
     <input
       type="checkbox"
       data-testid="switch"
@@ -27,6 +30,7 @@ vi.mock('@sistent/sistent', () => ({
       onClick={onClick}
       disabled={disabled}
       onChange={onChange}
+      {...inputProps}
       {...rest}
     />
   ),
