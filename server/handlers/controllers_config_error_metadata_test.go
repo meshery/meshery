@@ -9,6 +9,16 @@ import (
 	"github.com/meshery/meshkit/models/events"
 )
 
+type marshalFailErr struct {
+	msg string
+}
+
+func (e marshalFailErr) Error() string { return e.msg }
+
+func (marshalFailErr) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("marshal boom")
+}
+
 func TestNormalizeEventErrorMetadata(t *testing.T) {
 	t.Run("plain error serializes as message string", func(t *testing.T) {
 		meta := normalizeEventErrorMetadata(map[string]interface{}{
@@ -41,6 +51,21 @@ func TestNormalizeEventErrorMetadata(t *testing.T) {
 		got := string(b)
 		if !strings.Contains(got, `"Code":"`) {
 			t.Fatalf("expected structured MeshKit error fields in JSON, got: %s", got)
+		}
+	})
+
+	t.Run("marshal-failing error falls back to message string", func(t *testing.T) {
+		meta := normalizeEventErrorMetadata(map[string]interface{}{
+			"error": marshalFailErr{msg: "unmarshalable failure"},
+		})
+		ev := events.NewEvent().WithMetadata(meta).Build()
+		b, err := json.Marshal(ev.Metadata)
+		if err != nil {
+			t.Fatalf("unexpected marshal error: %v", err)
+		}
+		got := string(b)
+		if !strings.Contains(got, `"error":"unmarshalable failure"`) {
+			t.Fatalf("expected error message string in JSON, got: %s", got)
 		}
 	})
 
