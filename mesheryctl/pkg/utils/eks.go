@@ -183,10 +183,8 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 
 	if profile != "" {
 		authInfo.Exec.Env = []clientcmdapi.ExecEnvVar{
-			{
-				Name:  "AWS_PROFILE",
-				Value: profile,
-			},
+			{Name: "AWS_PROFILE", Value: profile},
+			{Name: "AWS_DEFAULT_PROFILE", Value: profile},
 		}
 	}
 	eksConfig.AuthInfos[clusterARN] = authInfo
