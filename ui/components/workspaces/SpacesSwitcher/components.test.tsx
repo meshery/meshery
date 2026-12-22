@@ -56,18 +56,26 @@ describe('ImportButton', () => {
     importDesign.mockReturnValue(mutationResult({ data: [{ id: 'design-1' }] }));
   });
 
-  it('reports an error when the imported design cannot be added to the workspace', async () => {
-    assignDesignToWorkspace.mockReturnValue(mutationResult({ error: { status: 403 } }));
+  it.each([
+    ['server message', { status: 403, data: 'permission denied' }, 'permission denied'],
+    ['status only', { status: 500 }, 'Request failed with status 500'],
+  ])(
+    'reports why the design was not added and still refetches (%s)',
+    async (_name, error, reason) => {
+      assignDesignToWorkspace.mockReturnValue(mutationResult({ error }));
+      const refetch = vi.fn();
 
-    await importIntoWorkspace(vi.fn());
+      await importIntoWorkspace(refetch);
 
-    expect(errorMessages()).toEqual([
-      expect.objectContaining({
-        message: '"demo" was imported but could not be added to the workspace',
-      }),
-    ]);
-    expect(screen.queryByText('Submit import')).not.toBeInTheDocument();
-  });
+      expect(errorMessages()).toEqual([
+        expect.objectContaining({
+          message: `"demo" was imported but could not be added to the workspace\n\n${reason}`,
+        }),
+      ]);
+      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('Submit import')).not.toBeInTheDocument();
+    },
+  );
 
   it('refetches the workspace only after the design has been added to it', async () => {
     let finishAssignment: () => void = () => {};

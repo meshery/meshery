@@ -33,6 +33,7 @@ import { getAllUsers } from '@/rtk-query/user';
 import { ImportDesignModal } from '@/components/designs/ImportDesignModal';
 import { buildImportDesignRequestBody } from '@/components/designs/import-design-request';
 import { useNotification } from '@/utils/hooks/useNotification';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 import { EVENT_TYPES } from 'lib/event-types';
 import { useImportDesignMutation } from '@/rtk-query/design';
 import { updateProgress } from '@/store/slices/mesheryUi';
@@ -376,9 +377,13 @@ export const ImportButton = ({ workspaceId, disabled = false, refetch, permissio
               workspaceId: workspaceId,
               designId: data[0].id,
             }).unwrap();
-          } catch {
+          } catch (error) {
+            const { message: reason } = formatApiError(
+              error,
+              `Request failed with status ${error?.status ?? 'unknown'}`,
+            );
             notify({
-              message: `"${name}" was imported but could not be added to the workspace`,
+              message: `"${name}" was imported but could not be added to the workspace\n\n${reason}`,
               event_type: EVENT_TYPES.ERROR,
             });
           }
