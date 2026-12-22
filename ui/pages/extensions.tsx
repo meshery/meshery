@@ -10,7 +10,12 @@ import {
   Box,
   useHasPermission,
 } from '@sistent/sistent';
-import { useGetUserPrefQuery, useUpdateUserPrefMutation } from '@/rtk-query/user';
+import {
+  isPreferenceSavedLocallyError,
+  useGetUserPrefQuery,
+  useUpdateUserPrefMutation,
+} from '@/rtk-query/user';
+import { PREFERENCE_SAVED_LOCALLY_WARNING } from '@/rtk-query/preferenceSyncError';
 import { Adapters, VisualDesignerExtension } from '../components/extensions';
 import DefaultError from '@/components/general/error-404';
 import { EVENT_TYPES } from '../lib/event-types';
@@ -641,6 +646,13 @@ const Extensions = () => {
         });
       })
       .catch((error) => {
+        if (isPreferenceSavedLocallyError(error)) {
+          notify({
+            message: PREFERENCE_SAVED_LOCALLY_WARNING,
+            event_type: EVENT_TYPES.WARNING,
+          });
+          return;
+        }
         console.log(error);
         // The save failed, so show and publish the last saved value again.
         setCatalogContentOverride(null);

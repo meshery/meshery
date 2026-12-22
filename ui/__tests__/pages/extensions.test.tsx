@@ -30,10 +30,14 @@ vi.mock('@sistent/sistent', async (importOriginal) => ({
   useHasPermission: (...args: unknown[]) => useHasPermission(...args),
 }));
 
-vi.mock('@/rtk-query/user', () => ({
-  useGetUserPrefQuery: (...args: unknown[]) => useGetUserPrefQuery(...args),
-  useUpdateUserPrefMutation: () => [updateUserPref, mutationState],
-}));
+vi.mock('@/rtk-query/user', async () => {
+  const { isPreferenceSavedLocallyError } = await import('@/rtk-query/preferenceSyncError');
+  return {
+    useGetUserPrefQuery: (...args: unknown[]) => useGetUserPrefQuery(...args),
+    useUpdateUserPrefMutation: () => [updateUserPref, mutationState],
+    isPreferenceSavedLocallyError,
+  };
+});
 
 vi.mock('@/components/extensions', () => ({
   Adapters: () => <div data-testid="extensions-adapters" />,
@@ -155,6 +159,31 @@ describe('Catalog Content toggle on the Extensions page', () => {
     expect(dispatch).toHaveBeenNthCalledWith(1, toggleAction(false));
     expect(dispatch).toHaveBeenLastCalledWith(toggleAction(true));
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: EVENT_TYPES.ERROR }));
+  });
+
+  it('keeps the new value and warns when the preference was only saved locally', async () => {
+    updateUserPref.mockReturnValue({
+      unwrap: () =>
+        Promise.reject({
+          status: 503,
+          data: {
+            longDescription: [
+              'preference saved locally but remote synchronization was not queued: queue full',
+            ],
+          },
+        }),
+    });
+
+    render(<Extensions />);
+    fireEvent.click(catalogSwitch());
+
+    await waitFor(() => expect(notify).toHaveBeenCalled());
+    expect(catalogSwitch()).not.toBeChecked();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledWith(toggleAction(false));
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ event_type: EVENT_TYPES.WARNING }),
+    );
   });
 
   it('keeps the new value and reports success when the save works', async () => {
