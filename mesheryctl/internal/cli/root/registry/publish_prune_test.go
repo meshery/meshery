@@ -201,6 +201,23 @@ func TestWebsiteSystem_WithoutPruneKeepsOldModels(t *testing.T) {
 	assert.FileExists(t, filepath.Join(modelsDir, "model-one", "index.md"))
 	assert.FileExists(t, filepath.Join(modelsDir, "model-two", "index.md"))
 	assert.DirExists(t, filepath.Join(imgsDir, "model-two"))
+
+	gotManifest, err := os.ReadFile(filepath.Join(modelsDir, publishedModelsManifestFile))
+	require.NoError(t, err)
+	var slugs []string
+	require.NoError(t, json.Unmarshal(gotManifest, &slugs))
+	assert.Equal(t, []string{"model-one", "model-two"}, slugs)
+
+	publishPrune = true
+	require.NoError(t, websiteSystem())
+	_, err = os.Stat(filepath.Join(modelsDir, "model-two"))
+	assert.True(t, os.IsNotExist(err))
+	_, err = os.Stat(filepath.Join(imgsDir, "model-two"))
+	assert.True(t, os.IsNotExist(err))
+	gotManifest, err = os.ReadFile(filepath.Join(modelsDir, publishedModelsManifestFile))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(gotManifest, &slugs))
+	assert.Equal(t, []string{"model-one"}, slugs)
 }
 
 func TestPublishCmd_FlagsRegistered(t *testing.T) {
@@ -303,4 +320,192 @@ func TestRemoteProviderSystem_PruneAndRejectUnsafeSlug(t *testing.T) {
 	// Reject path-traversal slugs before touching disk.
 	_, err = safeSubdir(modelsDir, "../escape")
 	require.Error(t, err)
+}
+
+func TestDryRun_WithoutPruneReportsZeroRemovals(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		run    func() error
+		format string
+		page   string
+	}{
+		{name: "website", run: websiteSystem, format: "md", page: "index.md"},
+		{name: "remote-provider", run: remoteProviderSystem, format: "", page: "model.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logBuf bytes.Buffer
+			utils.SetupMeshkitLoggerTesting(t, false)
+			utils.Log.UpdateLogOutput(&logBuf)
+			savePublishGlobals(t)
+
+			root := t.TempDir()
+			workDir := filepath.Join(root, "work")
+			modelsDir := filepath.Join(root, "models")
+			imgsDir := filepath.Join(root, "imgs")
+			require.NoError(t, os.MkdirAll(workDir, 0o755))
+			require.NoError(t, os.MkdirAll(modelsDir, 0o755))
+			require.NoError(t, os.MkdirAll(imgsDir, 0o755))
+			t.Chdir(workDir)
+
+			require.NoError(t, os.MkdirAll(filepath.Join(modelsDir, "kept"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(modelsDir, "kept", tc.page), []byte("old"), 0o644))
+			require.NoError(t, os.MkdirAll(filepath.Join(modelsDir, "orphan"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(modelsDir, "orphan", tc.page), []byte("orphan"), 0o644))
+			manifestBytes, err := json.Marshal([]string{"kept", "orphan"})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(modelsDir, publishedModelsManifestFile), manifestBytes, 0o644))
+
+			outputFormat = tc.format
+			modelsOutputPath = "models"
+			imgsOutputPath = "imgs"
+			models = minimalPublishModels("kept")
+			components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+			relationships = nil
+			publishDryRun = true
+			publishPrune = false
+
+			require.NoError(t, tc.run())
+			out := logBuf.String()
+			assert.Contains(t, out, "Models to remove:  0")
+			assert.NotContains(t, out, "orphan")
+		})
+	}
+}
+
+func TestRemoteProviderSystem_MixedCaseAndSpacesIconPrune(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	savePublishGlobals(t)
+
+	root := t.TempDir()
+	workDir := filepath.Join(root, "work")
+	modelsDir := filepath.Join(root, "rp-models")
+	imgsDir := filepath.Join(root, "rp-imgs")
+	require.NoError(t, os.MkdirAll(workDir, 0o755))
+	require.NoError(t, os.MkdirAll(modelsDir, 0o755))
+	require.NoError(t, os.MkdirAll(imgsDir, 0o755))
+	t.Chdir(workDir)
+
+	outputFormat = ""
+	modelsOutputPath = "rp-models"
+	imgsOutputPath = "rp-imgs"
+	components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+	relationships = nil
+	publishDryRun = false
+	publishPrune = true
+
+	models = minimalPublishModels("AWS EC2", "Kept Model")
+	require.NoError(t, remoteProviderSystem())
+	assert.FileExists(t, filepath.Join(modelsDir, "AWS EC2", "model.json"))
+	assert.DirExists(t, filepath.Join(imgsDir, "aws-ec2"))
+
+	// Dry-run must not invoke UpdateModelDefinition side effects (e.g. capabilities parsing).
+	models[0].Capabilities = "{not-json"
+	publishDryRun = true
+	var logBuf bytes.Buffer
+	utils.Log.UpdateLogOutput(&logBuf)
+	require.NoError(t, remoteProviderSystem())
+	assert.NotContains(t, logBuf.String(), "error")
+	assert.NotContains(t, logBuf.String(), "invalid character")
+
+	// Renaming "AWS EC2" to "aws-ec2" removes the old model dir while preserving active icons.
+	publishDryRun = false
+	models = minimalPublishModels("aws-ec2", "Kept Model")
+	require.NoError(t, remoteProviderSystem())
+	_, err := os.Stat(filepath.Join(modelsDir, "AWS EC2"))
+	assert.True(t, os.IsNotExist(err))
+	assert.FileExists(t, filepath.Join(modelsDir, "aws-ec2", "model.json"))
+	assert.DirExists(t, filepath.Join(imgsDir, "aws-ec2"))
+
+	// Dropping "aws-ec2" removes both its model dir and its icon dir.
+	models = minimalPublishModels("Kept Model")
+	require.NoError(t, remoteProviderSystem())
+	_, err = os.Stat(filepath.Join(modelsDir, "aws-ec2"))
+	assert.True(t, os.IsNotExist(err))
+	_, err = os.Stat(filepath.Join(imgsDir, "aws-ec2"))
+	assert.True(t, os.IsNotExist(err))
+	assert.FileExists(t, filepath.Join(modelsDir, "Kept Model", "model.json"))
+}
+
+func TestManifestNullAndAtomicPruneValidation(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	savePublishGlobals(t)
+
+	root := t.TempDir()
+	workDir := filepath.Join(root, "work")
+	modelsDir := filepath.Join(root, "models")
+	imgsDir := filepath.Join(root, "imgs")
+	require.NoError(t, os.MkdirAll(workDir, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(modelsDir, "alpha"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(modelsDir, "alpha", "model.json"), []byte("{}"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(imgsDir, "alpha"), 0o755))
+	t.Chdir(workDir)
+
+	layout := publishLayout{pagesRoot: modelsDir, imgsRoot: imgsDir, system: "remote-provider"}
+	err := pruneOrphanedModels(layout, []string{"alpha", "bad/slug"}, nil)
+	require.Error(t, err)
+	assert.FileExists(t, filepath.Join(modelsDir, "alpha", "model.json"))
+	assert.DirExists(t, filepath.Join(imgsDir, "alpha"))
+
+	outputFormat = ""
+	modelsOutputPath = "models"
+	imgsOutputPath = "imgs"
+	models = minimalPublishModels("keep")
+	components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+	relationships = nil
+	publishDryRun = false
+	publishPrune = true
+
+	require.NoError(t, os.WriteFile(filepath.Join(modelsDir, publishedModelsManifestFile), []byte("null"), 0o644))
+	err = remoteProviderSystem()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), publishedModelsManifestFile)
+
+	badManifest, err := json.Marshal([]string{"alpha", "bad/slug"})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(modelsDir, publishedModelsManifestFile), badManifest, 0o644))
+	err = remoteProviderSystem()
+	require.Error(t, err)
+	assert.FileExists(t, filepath.Join(modelsDir, "alpha", "model.json"))
+	assert.DirExists(t, filepath.Join(imgsDir, "alpha"))
+}
+
+func TestPublishRejectsUnsafeModelSlugsUpFront(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		run    func() error
+		format string
+	}{
+		{name: "remote-provider", run: remoteProviderSystem, format: ""},
+		{name: "website", run: websiteSystem, format: "md"},
+	} {
+		for _, bad := range []string{"", ".", "..", "bad/slug", `bad\slug`} {
+			t.Run(tc.name+"/"+bad, func(t *testing.T) {
+				utils.SetupMeshkitLoggerTesting(t, false)
+				savePublishGlobals(t)
+
+				root := t.TempDir()
+				workDir := filepath.Join(root, "work")
+				modelsDir := filepath.Join(root, "models")
+				imgsDir := filepath.Join(root, "imgs")
+				require.NoError(t, os.MkdirAll(workDir, 0o755))
+				require.NoError(t, os.MkdirAll(modelsDir, 0o755))
+				require.NoError(t, os.MkdirAll(imgsDir, 0o755))
+				t.Chdir(workDir)
+
+				outputFormat = tc.format
+				modelsOutputPath = "models"
+				imgsOutputPath = "imgs"
+				models = minimalPublishModels("valid-model", bad)
+				components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+				relationships = nil
+				publishDryRun = false
+				publishPrune = false
+
+				err := tc.run()
+				require.Error(t, err)
+				_, statErr := os.Stat(filepath.Join(modelsDir, "valid-model"))
+				assert.True(t, os.IsNotExist(statErr), "valid-model should not be written when another model slug is unsafe")
+			})
+		}
+	}
 }

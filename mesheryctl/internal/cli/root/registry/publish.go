@@ -215,12 +215,16 @@ func remoteProviderSystem() error {
 	if err != nil {
 		return err
 	}
-	plan, err := buildPublishPlan(layout, collectPublishSlugs("remote-provider", models))
+	slugs, err := collectPublishSlugs("remote-provider", models)
+	if err != nil {
+		return err
+	}
+	plan, err := buildPublishPlan(layout, slugs)
 	if err != nil {
 		return err
 	}
 	if publishDryRun {
-		logPublishPlan(plan)
+		logPublishPlan(plan, publishPrune)
 		return nil
 	}
 
@@ -256,12 +260,16 @@ func websiteSystem() error {
 	if err != nil {
 		return err
 	}
-	plan, err := buildPublishPlan(layout, collectPublishSlugs("website", models))
+	slugs, err := collectPublishSlugs("website", models)
+	if err != nil {
+		return err
+	}
+	plan, err := buildPublishPlan(layout, slugs)
 	if err != nil {
 		return err
 	}
 	if publishDryRun {
-		logPublishPlan(plan)
+		logPublishPlan(plan, publishPrune)
 		return nil
 	}
 

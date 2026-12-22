@@ -44,19 +44,18 @@ func isSafeModelSlug(slug string) bool {
 
 func publishSlugForModel(sys string, m meshkitRegistryUtils.ModelCSV) string {
 	if sys == "remote-provider" {
-		def := m.CreateModelDefinition("", defVersion)
-		return def.Name
+		return m.Model
 	}
 	return meshkitUtils.FormatName(m.Model)
 }
 
-func collectPublishSlugs(sys string, modelList []meshkitRegistryUtils.ModelCSV) []string {
+func collectPublishSlugs(sys string, modelList []meshkitRegistryUtils.ModelCSV) ([]string, error) {
 	seen := make(map[string]struct{}, len(modelList))
 	slugs := make([]string, 0, len(modelList))
 	for _, m := range modelList {
 		slug := publishSlugForModel(sys, m)
 		if !isSafeModelSlug(slug) {
-			continue
+			return nil, fmt.Errorf("unsafe model slug %q", slug)
 		}
 		if _, ok := seen[slug]; ok {
 			continue
@@ -65,7 +64,7 @@ func collectPublishSlugs(sys string, modelList []meshkitRegistryUtils.ModelCSV) 
 		slugs = append(slugs, slug)
 	}
 	sort.Strings(slugs)
-	return slugs
+	return slugs, nil
 }
 
 func resolvePublishLayout(sys, format, modelsOut, imgsOut string) (publishLayout, error) {
@@ -118,10 +117,16 @@ func loadPublishedManifest(path string) ([]string, bool, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, false, fmt.Errorf("invalid %s: %w", publishedModelsManifestFile, err)
 	}
+	if raw == nil {
+		return nil, false, fmt.Errorf("invalid %s: expected JSON array of model slugs", publishedModelsManifestFile)
+	}
 
 	seen := make(map[string]struct{}, len(raw))
 	slugs := make([]string, 0, len(raw))
 	for _, s := range raw {
+		if !isSafeModelSlug(s) {
+			return nil, false, fmt.Errorf("invalid %s: unsafe model slug %q", publishedModelsManifestFile, s)
+		}
 		if _, ok := seen[s]; ok {
 			continue
 		}
@@ -140,7 +145,7 @@ func savePublishedManifest(path string, slugs []string) error {
 	seen := make(map[string]struct{}, len(slugs))
 	for _, s := range slugs {
 		if !isSafeModelSlug(s) {
-			continue
+			return fmt.Errorf("unsafe model slug %q", s)
 		}
 		if _, ok := seen[s]; ok {
 			continue
@@ -232,10 +237,14 @@ func formatDryRunSlugs(slugs []string) string {
 	return "   (" + strings.Join(slugs[:dryRunPreviewLimit], ", ") + ", ...)"
 }
 
-func logPublishPlan(plan publishPlan) {
+func logPublishPlan(plan publishPlan, prune bool) {
+	toRemove := plan.remove
+	if !prune {
+		toRemove = nil
+	}
 	utils.Log.Info(fmt.Sprintf("Models to add:     %d%s", len(plan.add), formatDryRunSlugs(plan.add)))
 	utils.Log.Info(fmt.Sprintf("Models to update:  %d", len(plan.update)))
-	utils.Log.Info(fmt.Sprintf("Models to remove:  %d%s", len(plan.remove), formatDryRunSlugs(plan.remove)))
+	utils.Log.Info(fmt.Sprintf("Models to remove:  %d%s", len(toRemove), formatDryRunSlugs(toRemove)))
 	utils.Log.Info("Dry run: no files were written or removed.")
 }
 
@@ -251,34 +260,64 @@ func safeSubdir(root, slug string) (string, error) {
 	return target, nil
 }
 
-func pruneOrphanedModels(layout publishLayout, slugs []string) error {
-	for _, slug := range slugs {
+func pruneOrphanedModels(layout publishLayout, removeSlugs, currentSlugs []string) error {
+	activeImgs := make(map[string]struct{}, len(currentSlugs))
+	for _, s := range currentSlugs {
+		activeImgs[meshkitUtils.FormatName(s)] = struct{}{}
+	}
+
+	type pruneTarget struct {
+		slug    string
+		pageDir string
+		imgDir  string
+	}
+	targets := make([]pruneTarget, 0, len(removeSlugs))
+	for _, slug := range removeSlugs {
 		pageDir, err := safeSubdir(layout.pagesRoot, slug)
 		if err != nil {
 			return err
 		}
-		if err := os.RemoveAll(pageDir); err != nil {
-			return err
-		}
-
-		imgDir, err := safeSubdir(layout.imgsRoot, slug)
+		imgSlug := meshkitUtils.FormatName(slug)
+		resolvedImgDir, err := safeSubdir(layout.imgsRoot, imgSlug)
 		if err != nil {
 			return err
 		}
-		if err := os.RemoveAll(imgDir); err != nil {
+		imgDir := ""
+		if _, keep := activeImgs[imgSlug]; !keep {
+			imgDir = resolvedImgDir
+		}
+		targets = append(targets, pruneTarget{
+			slug:    slug,
+			pageDir: pageDir,
+			imgDir:  imgDir,
+		})
+	}
+
+	for _, t := range targets {
+		if err := os.RemoveAll(t.pageDir); err != nil {
 			return err
 		}
-
-		utils.Log.Infof("Pruned orphaned model: %s", slug)
+		if t.imgDir != "" {
+			if err := os.RemoveAll(t.imgDir); err != nil {
+				return err
+			}
+		}
+		utils.Log.Infof("Pruned orphaned model: %s", t.slug)
 	}
 	return nil
 }
 
 func finalizePublishState(layout publishLayout, plan publishPlan, prune bool) error {
 	if prune && len(plan.remove) > 0 {
-		if err := pruneOrphanedModels(layout, plan.remove); err != nil {
+		if err := pruneOrphanedModels(layout, plan.remove, plan.current); err != nil {
 			return err
 		}
 	}
-	return savePublishedManifest(layout.manifestPath(), plan.current)
+	manifestSlugs := plan.current
+	if !prune && len(plan.remove) > 0 {
+		manifestSlugs = make([]string, 0, len(plan.current)+len(plan.remove))
+		manifestSlugs = append(manifestSlugs, plan.current...)
+		manifestSlugs = append(manifestSlugs, plan.remove...)
+	}
+	return savePublishedManifest(layout.manifestPath(), manifestSlugs)
 }
