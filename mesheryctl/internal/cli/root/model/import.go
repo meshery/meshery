@@ -479,6 +479,7 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 				entityType = et
 			}
 		}
+		entityType = strings.ToLower(entityType)
 		nameStr, ok := name.(string)
 		if !ok {
 			continue
@@ -488,11 +489,11 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 				continue
 			}
 		} else if modelName == "" {
-			if !strings.EqualFold(entityType, "unknown") {
+			if entityType != "unknown" {
 				continue
 			}
 		}
-		switch strings.ToLower(entityType) {
+		switch entityType {
 		case "unknown":
 			utils.Log.Infof("\n%s: Error encountered while importing model %s: \n    %s\n\n    Ensure that you are importing an existing model.\n    Create a new model to import or find an existing model in the Meshery \x1b]8;;https://meshery.io/catalog/models\x1b\\catalog\x1b]8;;\x1b\\.", utils.BoldString("ERROR"), nameStr, longDescription)
 			if probableCause != "" {
