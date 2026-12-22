@@ -8,11 +8,13 @@ setup() {
 }
 
 # Pod log lines and component errors are Kubernetes-specific; Docker deployments
-# print docker compose logs instead.
+# print docker compose logs instead. The expected pods come from kubectl, so it
+# is required too.
 skip_unless_kubernetes() {
     if [[ "$PLATFORM_UNDER_TEST" != "kubernetes" ]]; then
         skip "system logs pod selection is Kubernetes-specific (platform: $PLATFORM_UNDER_TEST)"
     fi
+    command -v kubectl >/dev/null 2>&1 || skip "kubectl is required for this test"
 }
 
 # Waits up to three minutes until no pod in the meshery namespace is Pending.
@@ -31,8 +33,25 @@ wait_for_meshery_pods_started() {
     done
 }
 
-# Prints the distinct pods that the log lines in $output came from, one per
-# line. On Kubernetes, system logs writes each line as
+# Prints, sorted, the pods a Deployment selects with its own label selector.
+# This identifies a component's pods independently of how system logs matches
+# component names.
+deployment_pods() {
+    local selector
+    selector="$(kubectl -n meshery get deployment "$1" \
+        -o go-template='{{range $k, $v := .spec.selector.matchLabels}}{{$k}}={{$v}},{{end}}')" || return 1
+    kubectl -n meshery get pods -l "${selector%,}" \
+        -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}' | sort -u
+}
+
+# Prints, sorted, the pods in the meshery namespace whose names contain $1.
+namespace_pods_matching() {
+    kubectl -n meshery get pods -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}' \
+        | grep -F -- "$1" | sort -u
+}
+
+# Prints, sorted, the distinct pods that the log lines in $output came from.
+# On Kubernetes, system logs writes each line as
 # "<pod>/<container><TAB>|<TAB><message>".
 log_source_pods() {
     printf '%s\n' "$output" | awk -F'\t' '$2 == "|" { split($1, source, "/"); print source[1] }' | sort -u
@@ -48,49 +67,43 @@ log_source_pods() {
 
     assert_output --partial "Starting Meshery logging..."
 
-    if [[ "$PLATFORM_UNDER_TEST" == "kubernetes" ]]; then
-        local pods
-        pods="$(log_source_pods)"
-        if [[ -z "$pods" ]]; then
-            fail "expected log lines prefixed with their <pod>/<container> source"
+    if [[ "$PLATFORM_UNDER_TEST" == "kubernetes" ]] && command -v kubectl >/dev/null 2>&1; then
+        local server_pod
+        server_pod="$(deployment_pods meshery)"
+        if ! grep -qxF -- "$server_pod" <<<"$(log_source_pods)"; then
+            fail "expected log lines from the Meshery server pod $server_pod, got sources:"$'\n'"$(log_source_pods)"
         fi
-        assert_line --regexp $'^meshery-[a-z0-9-]+/[a-z0-9.-]+\t\\|\t'
     fi
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs meshery prints only the Meshery server pod logs" {
     skip_unless_kubernetes
 
+    local expected
+    expected="$(deployment_pods meshery)"
+    if [[ -z "$expected" ]]; then
+        fail "no pods found for deployment/meshery in the meshery namespace"
+    fi
+
     run "$MESHERYCTL_BIN" system logs meshery
     assert_success
 
-    local pods
-    pods="$(log_source_pods)"
-    if [[ "$(printf '%s\n' "$pods" | grep -c .)" -ne 1 ]]; then
-        fail "expected logs from exactly one pod, got:"$'\n'"$pods"
-    fi
-    if [[ "$pods" =~ ^meshery-(operator|broker|meshsync)- ]]; then
-        fail "expected the Meshery server pod, got logs from $pods"
-    fi
+    assert_equal "$(log_source_pods)" "$expected"
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs prints logs for each requested component" {
     skip_unless_kubernetes
 
+    local expected
+    expected="$(printf '%s\n%s\n' "$(deployment_pods meshery)" "$(deployment_pods meshery-operator)" | sort -u)"
+    if [[ "$(grep -c . <<<"$expected")" -ne 2 ]]; then
+        fail "expected one meshery and one meshery-operator pod, found:"$'\n'"$expected"
+    fi
+
     run "$MESHERYCTL_BIN" system logs meshery meshery-operator
     assert_success
 
-    local pods
-    pods="$(log_source_pods)"
-    if [[ "$(printf '%s\n' "$pods" | grep -c .)" -ne 2 ]]; then
-        fail "expected logs from the server and operator pods, got:"$'\n'"$pods"
-    fi
-    if ! grep -q '^meshery-operator-' <<<"$pods"; then
-        fail "expected logs from the meshery-operator pod, got:"$'\n'"$pods"
-    fi
-    if ! grep -qvE '^meshery-(operator|broker|meshsync)-' <<<"$pods"; then
-        fail "expected logs from the Meshery server pod, got:"$'\n'"$pods"
-    fi
+    assert_equal "$(log_source_pods)" "$expected"
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs --follow keeps streaming until stopped" {
@@ -100,33 +113,40 @@ log_source_pods() {
     run timeout --kill-after=5 20 "$MESHERYCTL_BIN" system logs meshery --follow
     assert_equal "$status" 124
 
-    if [[ -z "$(log_source_pods)" ]]; then
-        fail "expected --follow to print log lines before it was stopped"
-    fi
+    assert_equal "$(log_source_pods)" "$(deployment_pods meshery)"
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs rejects a nonexistent component" {
     skip_unless_kubernetes
+
+    if [[ -n "$(namespace_pods_matching not-a-meshery-component)" ]]; then
+        fail "precondition: a pod named like not-a-meshery-component exists in the meshery namespace"
+    fi
 
     run "$MESHERYCTL_BIN" system logs not-a-meshery-component
     assert_failure
 
     assert_output --partial "pod \"not-a-meshery-component\" specified, does not exist in the 'meshery' namespace"
     refute_output --partial "Starting Meshery logging..."
-    if [[ -n "$(log_source_pods)" ]]; then
-        fail "expected no log lines for a nonexistent component"
-    fi
+    assert_equal "$(log_source_pods)" ""
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs rejects a component name that matches several pods" {
     skip_unless_kubernetes
 
+    local expected
+    expected="$(namespace_pods_matching mesh)"
+    if [[ "$(grep -c . <<<"$expected")" -lt 2 ]]; then
+        fail "precondition: expected at least two pods containing \"mesh\", found:"$'\n'"$expected"
+    fi
+
     run "$MESHERYCTL_BIN" system logs mesh
     assert_failure
 
-    assert_output --regexp 'pod "mesh" is ambiguous; matches: meshery-[^,]+, meshery-'
+    assert_output --partial 'pod "mesh" is ambiguous; matches: '
+    local listed
+    listed="$(sed -n 's/.*is ambiguous; matches: //p' <<<"$output" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | sort -u)"
+    assert_equal "$listed" "$expected"
     refute_output --partial "Starting Meshery logging..."
-    if [[ -n "$(log_source_pods)" ]]; then
-        fail "expected no log lines for an ambiguous component"
-    fi
+    assert_equal "$(log_source_pods)" ""
 }
