@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1051,6 +1053,8 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 	}()
 	userID := user.ID
 	var message string
+	var generationOnlyMessage string
+	var generationOnlyErrMsg string
 
 	token, err := provider.GetProviderToken(r)
 	if err != nil {
@@ -1323,6 +1327,61 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		dir = registration.NewDir(tempFilePath)
 		if importRequest.Register {
 			registrationHelper.Register(dir)
+		} else {
+			// Generation-only: the registry is the only consumer of a parsed
+			// package, so skipping registration used to discard the upload
+			// with the temporary file. Parse it and keep the generated
+			// definitions under the models directory instead.
+			//
+			// PkgUnit extracts archives without checking that entries stay
+			// inside the extraction directory, and the retention checks run
+			// only after it has written them. Validate the entries first so a
+			// crafted upload cannot create or truncate files outside it.
+			if err := validateArchiveEntries(tempFilePath); err != nil {
+				err = ErrUnsafeArchive(err)
+				h.log.Error(err)
+				writeMeshkitError(rw, err, http.StatusBadRequest)
+				h.sendErrorEvent(userID, provider, "Error validating uploaded archive", err, token)
+				return
+			}
+			pkg, parseErr := dir.PkgUnit(regErrorStore)
+			// PkgUnit rejects a package without a model entity, but a standalone
+			// component definition is valid generation input and is still
+			// returned with the entities it parsed. Only a package with nothing
+			// to retain is a real failure.
+			if parseErr != nil && (pkg.Model.Name != "" || !hasRetainableEntities(pkg)) {
+				h.handleError(rw, parseErr, "Error generating model from file")
+				h.sendErrorEvent(userID, provider, "Error generating model from file", parseErr, token)
+				return
+			}
+			retainedName, retainedPath, err := retainGeneratedModel(&pkg)
+			if err != nil {
+				h.handleError(rw, err, "Error retaining generated model")
+				h.sendErrorEvent(userID, provider, "Error retaining generated model", err, token)
+				return
+			}
+			if pkg.Model.Name != "" {
+				generationOnlyMessage = fmt.Sprintf("Model %s generated at %s; registration skipped", retainedName, retainedPath)
+				response.EntityCount.ModelCount = 1
+			} else {
+				generationOnlyMessage = fmt.Sprintf("Definitions for model %s generated at %s; registration skipped", retainedName, retainedPath)
+			}
+			response.ModelName = append(response.ModelName, retainedName)
+			response.EntityCount.CompCount = len(pkg.Components)
+			response.EntityCount.RelCount = len(pkg.Relationships)
+
+			// Report what the parser could not turn into definitions instead
+			// of returning a clean generation response for an incomplete
+			// output. The missing model is expected for component-only input,
+			// so drop only the error PkgUnit returned for it.
+			regErrors := regErrorStore.GetEntityRegErrors()
+			if parseErr != nil {
+				regErrors = withoutEntityRegError(regErrors, parseErr)
+			}
+			applyEntityRegErrors(&mu, &response, regErrors)
+			if response.EntityCount.TotalErrCount > 0 {
+				generationOnlyErrMsg = ErrMsgContruct(&response)
+			}
 		}
 	case "urlImport":
 		downloadFile := func(targetURL string) ([]byte, error) {
@@ -1388,6 +1447,11 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		}
 	}
 
+	if generationOnlyMessage != "" {
+		h.sendSuccessResponse(rw, userID, provider, generationOnlyMessage, generationOnlyErrMsg, &response, token)
+		return
+	}
+
 	h.handleRegistrationAndError(registrationHelper, &mu, &response, regErrorStore)
 	var errMsg string
 	message = writeMessageString(&response)
@@ -1397,6 +1461,150 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 
 	h.sendSuccessResponse(rw, userID, provider, message, errMsg, &response, token)
 
+}
+
+// hasRetainableEntities reports whether a parsed package contains entities that
+// retainGeneratedModel can write. A package can hold them without a model
+// definition when the input is a standalone component or relationship.
+func hasRetainableEntities(pkg registration.PackagingUnit) bool {
+	return len(pkg.Components) > 0 || len(pkg.Relationships) > 0
+}
+
+// withoutEntityRegError returns errs without the entry that reports target.
+func withoutEntityRegError(errs []models.EntityRegError, target error) []models.EntityRegError {
+	if target == nil {
+		return errs
+	}
+	kept := make([]models.EntityRegError, 0, len(errs))
+	for _, entry := range errs {
+		if errors.Is(entry.Err, target) {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	return kept
+}
+
+// retainGeneratedModel writes a parsed package to the models directory
+// without registering it, so a generation-only request still leaves output
+// that can be inspected or registered later. The package may have no model
+// entity: a standalone component definition carries its model reference on the
+// component instead.
+func retainGeneratedModel(pkg *registration.PackagingUnit) (string, string, error) {
+	model := pkg.Model
+	if model.Name == "" {
+		for _, comp := range pkg.Components {
+			if comp.Model == nil {
+				continue
+			}
+			if converted := patternutils.ModelV1beta2ToV1beta1(comp.Model); converted.Name != "" {
+				model = *converted
+				break
+			}
+		}
+	}
+	if model.Name == "" {
+		for _, rel := range pkg.Relationships {
+			if rel.Model.Name != "" {
+				model.Name = rel.Model.Name
+				model.Version = rel.Model.Version
+				break
+			}
+		}
+	}
+
+	// The name and versions come from the uploaded file, so they must not be
+	// able to escape the models directory when joined into its path. The model
+	// version and the definition version are distinct fields and both are kept
+	// in the path: two packages can share a name and definition version while
+	// differing in model version.
+	modelName := model.Name
+	if modelName == "" || !isSafePathComponent(modelName) {
+		modelName = "model"
+	}
+	modelVersion := string(model.Model.Version)
+	if modelVersion == "" || !isSafePathComponent(modelVersion) {
+		modelVersion = "unknown"
+	}
+	definitionVersion := string(model.Version)
+	if definitionVersion == "" || !isSafePathComponent(definitionVersion) {
+		definitionVersion = "unknown"
+	}
+	modelDirPath := filepath.Join(os.Getenv("HOME"), utils.RegistryLocation, modelName, modelVersion, definitionVersion)
+	compDirPath := filepath.Join(modelDirPath, "components")
+	if err := meshkitutils.CreateDirectory(compDirPath); err != nil {
+		return "", "", err
+	}
+
+	// A component-only package has no model definition of its own; do not
+	// fabricate one, but still keep the components below.
+	if pkg.Model.Name != "" {
+		if err := pkg.Model.WriteModelDefinition(filepath.Join(modelDirPath, "model.json"), "json"); err != nil {
+			return "", "", err
+		}
+	}
+	for _, comp := range pkg.Components {
+		data, err := json.MarshalIndent(comp, "", "  ")
+		if err != nil {
+			return "", "", err
+		}
+		readable := strings.Join([]string{comp.Component.Kind, comp.Component.Version}, "-")
+		compPath := filepath.Join(compDirPath, retainedDefinitionFileName("component", readable, data))
+		if err := os.WriteFile(compPath, data, 0644); err != nil {
+			return "", "", err
+		}
+	}
+	if len(pkg.Relationships) > 0 {
+		relationshipDirPath := filepath.Join(modelDirPath, "relationships")
+		if err := meshkitutils.CreateDirectory(relationshipDirPath); err != nil {
+			return "", "", err
+		}
+		for _, rel := range pkg.Relationships {
+			data, err := json.MarshalIndent(rel, "", "  ")
+			if err != nil {
+				return "", "", err
+			}
+			readable := strings.Join([]string{string(rel.Kind), rel.RelationshipType, rel.SubType}, "-")
+			relationshipPath := filepath.Join(relationshipDirPath, retainedDefinitionFileName("relationship", readable, data))
+			if err := os.WriteFile(relationshipPath, data, 0644); err != nil {
+				return "", "", err
+			}
+		}
+	}
+	return modelName, modelDirPath, nil
+}
+
+// retainedDefinitionFileName names a definition written by
+// retainGeneratedModel. Packages for the same model share one directory, so an
+// index-based name let a later generation request replace an earlier request's
+// file. The name is derived from the definition instead: a readable prefix and
+// a content hash keep definitions that share a kind (and differ only in
+// version or name) distinct, and regenerating the same definition replaces its
+// own file rather than adding a copy.
+func retainedDefinitionFileName(prefix, readable string, definition []byte) string {
+	sum := sha256.Sum256(definition)
+	return fmt.Sprintf("%s-%s-%s.json", prefix, sanitizeFileNamePart(readable), hex.EncodeToString(sum[:8]))
+}
+
+// sanitizeFileNamePart reduces s to a bounded, filesystem-safe token.
+func sanitizeFileNamePart(s string) string {
+	var token strings.Builder
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			token.WriteRune(r)
+		default:
+			token.WriteByte('-')
+		}
+	}
+	sanitized := strings.Trim(token.String(), "-.")
+	if len(sanitized) > 48 {
+		sanitized = strings.Trim(sanitized[:48], "-.")
+	}
+	if sanitized == "" {
+		return "definition"
+	}
+	return sanitized
 }
 
 var (

@@ -31,10 +31,18 @@ setup() {
     assert_output --partial "Model can be accessed from"
 }
 
-@test "[cut=Model][tg=Model Generate] given a URL without a template when running mesheryctl model generate then an error message is displayed" {
-    run $MESHERYCTL_BIN model generate --file "https://github.com/cert-manager/cert-manager/releases/download/v1.13.0/cert-manager.crds.yaml"
+@test "[cut=Model][tg=Model Generate] given a URL to a model archive when running mesheryctl model generate then the archive is imported" {
+    run $MESHERYCTL_BIN model generate --file "https://github.com/meshery/meshery/raw/master/mesheryctl/tests/e2e/002-model/fixtures/model-import/valid-oci-model-archive.tar" --skip-registration
+    assert_success
+    assert_output --partial "Generating model from URL:"
+    assert_output --partial "Model generated, registration skipped"
+    assert_output --partial "Model can be accessed from"
+}
+
+@test "[cut=Model][tg=Model Generate] given a URL without a template and a non-existent file when running mesheryctl model generate then the HTTP status is reported" {
+    run $MESHERYCTL_BIN model generate --file "https://github.com/cert-manager/cert-manager/releases/download/v1.13.0/does-not-exist.yaml"
     assert_failure
-    assert_output --partial "no template file is provided while using url for importing a model"
+    assert_output --partial "404"
 }
 
 @test "[cut=Model][tg=Model Generate] given a non-existent template when running mesheryctl model generate then an error message is displayed" {
