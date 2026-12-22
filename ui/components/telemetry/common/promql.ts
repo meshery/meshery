@@ -93,7 +93,7 @@ function expandReplacement(
   const value = stringValue(literal, offsets);
   const native = /\$\$|\$\{([\p{L}\p{Nd}_]+)\}|\$([\p{L}\p{Nd}_]+)/uy;
   const sourceOffset = (index: number) => 1 + (offsets[index] ?? index);
-  const parts = [];
+  const parts: { text: string; nameOffset: number; decoded: string; expanded: boolean }[] = [];
   for (let i = 0; i < value.length; ) {
     const start = sourceOffset(i);
     native.lastIndex = i;
@@ -101,7 +101,7 @@ function expandReplacement(
     const name = part?.[1] ?? part?.[2];
     const protectedRef = part && (!name || captures.has(name) || /^\d+$/.test(name));
     let end = i + (part?.[0].length ?? 1);
-    let match = null;
+    let match: RegExpExecArray | null = null;
     if (!protectedRef && references && (literal[start] === '$' || literal[start] === '[')) {
       references.lastIndex = start;
       match = references.exec(literal);
@@ -134,6 +134,17 @@ function expandReplacement(
     if (expanded && /(?:^|[^$])(?:\$\$)*\$$/.test(decoded) && expandedValue[offset] === '$')
       return text + '$';
     if (decoded === '$' && native.exec(expandedValue)?.[1]) return text + '$';
+    // Prometheus reads $app_blue as one name. Brace a saved capture before a name suffix.
+    if (expanded && render && /^[\p{L}\p{Nd}_]/u.test(expandedValue.slice(offset))) {
+      const name = /(?:^|[^$])(?:\$\$)*\$([\p{L}\p{Nd}_]+)$/u.exec(decoded)?.[1];
+      if (name && (captures.has(name) || /^\d+$/.test(name))) {
+        const boundary = decoded.length - name.length;
+        const positions: number[] = [];
+        stringValue(literal[0] + text + literal[0], positions);
+        const start = positions[boundary] ?? boundary;
+        return `${text.slice(0, start)}{${text.slice(start)}}`;
+      }
+    }
     if (nameOffset && !expanded && parts[i + 1]?.expanded) {
       return `${text.slice(0, nameOffset)}{${text.slice(nameOffset)}}`;
     }

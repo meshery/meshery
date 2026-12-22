@@ -320,6 +320,23 @@ describe('label_replace in Grafana dashboards', () => {
     expect(resolveExpr(query('${start:raw}${end:raw}'), vars, win)).toBe(query('"$app-prod"'));
   });
 
+  it.each([
+    ['$app', '${app}_blue'],
+    ['api-$1', 'api-${1}_blue'],
+    ['$$app', '$$app_blue'],
+    ['${app}', '${app}_blue'],
+    [String.raw`\x24app`, String.raw`\x24{app}_blue`],
+  ])('keeps the suffix separate from a saved replacement %s', (saved, expected) => {
+    const vars = buildVarValues([
+      { name: 'saved', current: [saved] },
+      { name: 'scope', current: ['$__all'], allValue: '$saved' },
+      { name: 'nested', current: ['$__all'], allValue: '${scope}_blue' },
+    ]);
+    for (const arg of ['${saved:raw}_blue', '${scope}_blue', '$nested']) {
+      expect(resolveExpr(query(`"${arg}"`), vars, win)).toBe(query(`"${expected}"`));
+    }
+  });
+
   it.each(['"', "'", '`'])('renders custom selections inside %s quotes once', (quote) => {
     const vars = buildVarValues([
       { name: 'app', type: 'query', current: ['frontend'] },
