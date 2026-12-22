@@ -1018,7 +1018,7 @@
         "URL for load test could be invalid."
       ],
       "suggestedRemediation": [
-        "Please refer to: https://docs.meshery.io/tasks/performance-management"
+        "Please refer to: https://docs.meshery.io/guides/performance-management/performance-management/"
       ]
     },
     {
@@ -8212,6 +8212,23 @@
       ],
       "suggestedRemediation": [
         "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1530",
+      "moniker": "ErrStartingMetricsServerCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1530",
+      "severity": "alert",
+      "shortDescription": "Error starting Prometheus metrics server",
+      "probableCause": [
+        "Check if METRICS_PORT is already bound to another process"
+      ],
+      "suggestedRemediation": [
+        "Specify an open port for METRICS_PORT or unset it to disable"
       ]
     }
   ],

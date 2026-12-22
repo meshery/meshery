@@ -22,16 +22,23 @@ export const downloadFileFromUrl = (url, name) => {
  * Fetches the file before initiating a browser download. Rejections let callers
  * distinguish request failures from successful retrieval; resolution does not
  * confirm that the browser has saved the file to disk.
- * @param {string} type - pattern or filter
+ * @param {string} type - must be a supported type (pattern, filter); throws if invalid
  * @param {string} id - id of the file to download
  * @param {string} name - fallback filename when Content-Disposition has no filename
  * @param {string} source_type - source type of the file to download
+ * @throws {Error} if type is not a supported download type
  * @returns {Promise<void>}
  */
 export default async function downloadContent({ id, type, name, source_type, params }) {
-  const uri = DOWNLOAD_PATH[type]({ id, source_type, params });
+  const downloadFn = Object.prototype.hasOwnProperty.call(DOWNLOAD_PATH, type)
+    ? DOWNLOAD_PATH[type]
+    : undefined;
+  if (typeof downloadFn !== 'function') {
+    throw new Error(`Invalid type of content to download: ${type}`);
+  }
+  const uri = downloadFn({ id, source_type, params });
   if (!uri) {
-    throw new Error('Invalid type of content to download', type);
+    throw new Error(`Invalid type of content to download: ${type}`);
   }
   const response = await fetch(uri, { redirect: 'error' });
   if (!response.ok) {
@@ -53,16 +60,25 @@ export default async function downloadContent({ id, type, name, source_type, par
     }
   })();
   const blob = await response.blob();
+  if (blob.size === 0) {
+    throw new Error('Download failed: Response is empty');
+  }
   const url = window.URL.createObjectURL(blob);
   try {
     downloadFileFromUrl(url, downloadName);
   } finally {
-    setTimeout(() => window.URL.revokeObjectURL(url), 0);
+    setTimeout(() => window.URL.revokeObjectURL(url), 100);
   }
 }
 
 export const downloadFileFromContent = (content, fileName, type) => {
+  if (!content || (typeof content === 'string' && content.trim() === '')) {
+    throw new Error('Cannot download empty content');
+  }
   const blob = new Blob([content], { type: type });
   const url = window.URL.createObjectURL(blob);
   downloadFileFromUrl(url, fileName);
+  setTimeout(() => {
+    window.URL.revokeObjectURL(url);
+  }, 100);
 };
