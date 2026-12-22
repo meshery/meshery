@@ -24,7 +24,7 @@ The [`/mesheryctl`](https://github.com/meshery/meshery/tree/master/mesheryctl) f
 
 ### Read the local configuration
 
-Use `config.GetMesheryCtl` to read the CLI configuration and `GetCurrentContext` to retrieve the active context. After changing a `Context` with its setters, call `config.UpdateContextInConfig` to save it to the active config file (by default, `~/.meshery/config.yaml`). These functions and the `MesheryCtlConfig` type live in `mesheryctl/internal/cli/root/config/config.go`.
+Use `config.GetMesheryCtl` to read the CLI configuration, then call `GetCurrentContext` on the returned `MesheryCtlConfig` to retrieve the active context. After changing a `Context` with its setters, call `config.UpdateContextInConfig` with the context and its name to save it to the active config file (by default, `~/.meshery/config.yaml`). These functions and the `MesheryCtlConfig` type live in `mesheryctl/internal/cli/root/config/config.go`.
 
 ### Choose an API response type
 
