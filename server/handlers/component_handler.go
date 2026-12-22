@@ -890,10 +890,19 @@ func (h *Handler) RegisterMeshmodelComponents(rw http.ResponseWriter, r *http.Re
 			writeMeshkitError(rw, models.ErrUnmarshal(err, "component definition"), http.StatusBadRequest)
 			return
 		}
-		// Reject a model version that could escape the export working
-		// directory. Registration is unauthenticated, so a hostile version
-		// planted here would otherwise reach ExportModel (CWE-22).
-		if c.Model != nil && (!isSafePathComponent(c.Model.Version) || !isSafePathComponent(c.Model.Model.Version)) {
+		// Reject model name, component kind, and model versions that could
+		// escape the directories they are interpolated into. Registration
+		// is unauthenticated in local mode, so hostile values planted here
+		// would otherwise reach the SVG write below and ExportModel
+		// (CWE-22). Name and kind must be present: both become file and
+		// directory names.
+		if c.Model == nil || !utils.IsSafePathComponent(c.Model.Name) || !utils.IsSafePathComponent(c.Component.Kind) {
+			err := fmt.Errorf("invalid model name or component kind: must be a single path component")
+			h.log.Error(ErrRequestBody(err))
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+			return
+		}
+		if !isSafePathComponent(c.Model.Version) || !isSafePathComponent(c.Model.Model.Version) {
 			err := fmt.Errorf("invalid model version: must be a single path component")
 			h.log.Error(ErrRequestBody(err))
 			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
@@ -1097,6 +1106,16 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			h.sendErrorEvent(userID, provider, "Error fetching or decoding Model CSV", err, token)
 			return
 		}
+		// Validate the rows generation will process before any fetch or
+		// file write, with the same rules as the url upload type, so the
+		// csv upload type cannot bypass them on this endpoint.
+		selectedModel := strings.TrimSpace(importRequest.ImportBody.Model.Model)
+		if err := validateModelCSV(modelCSVData, selectedModel); err != nil {
+			h.log.Error(ErrRequestBody(err))
+			h.sendErrorEvent(userID, provider, "Invalid model CSV", err, token)
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+			return
+		}
 		modelCsvFile, err := os.CreateTemp("", "model-*.csv")
 		if err != nil {
 			err = ErrCreateFile(err, "Error creating temp file for Model CSV")
@@ -1190,7 +1209,6 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 				h.log.Error(err)
 			}
 		}()
-		selectedModel := strings.TrimSpace(importRequest.ImportBody.Model.Model)
 		err = meshkitRegistryUtils.InvokeGenerationFromSheet(&wg, tempDir, 0, 0, "", selectedModel, modelCsvFile.Name(), componentCsvFile.Name(), "", relationshipCsvFile.Name(), 0, nil)
 		if err != nil {
 			h.handleError(rw, err, "Error invoking generation from sheet")
@@ -1250,12 +1268,42 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		}
 		setDefaultValues(model)
 		//Model generation strats from here
-		model.Model = strings.ToLower(model.Model)
+		model.Model = strings.ToLower(strings.TrimSpace(model.Model))
+
+		// The model name becomes a registry directory and file name, and
+		// the source URL is fetched server-side. Validate both before any
+		// fetch or file write (SSRF / CWE-22 hardening); this endpoint is
+		// authenticated with a remote provider and reachable without a
+		// session in local mode, so validation must fail closed.
+		if !utils.IsSafePathComponent(model.Model) {
+			err := fmt.Errorf("invalid model name %q: must be a single path component", model.Model)
+			h.log.Error(ErrRequestBody(err))
+			h.sendErrorEvent(userID, provider, "Invalid model name", err, token)
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+			return
+		}
+		if err := validateModelSourceURL(model.Registrant, importRequest.ImportBody.Url); err != nil {
+			h.log.Error(ErrRequestBody(err))
+			h.sendErrorEvent(userID, provider, "Invalid model source URL", err, token)
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+			return
+		}
 
 		pkg, version, err := meshkitRegistryUtils.GenerateModels(model.Registrant, importRequest.ImportBody.Url, model.Model)
 		if err != nil {
 			h.handleError(rw, err, "Error generating model")
 			h.sendErrorEvent(userID, provider, "Error generating model", err, token)
+			return
+		}
+		// The version is remote-derived (source URL, release tag, or chart
+		// version) and becomes a registry directory name, so treat it as
+		// untrusted. An empty version only occurs on a malformed source.
+		version = strings.TrimSpace(version)
+		if !utils.IsSafePathComponent(version) {
+			err := fmt.Errorf("invalid model version %q: must be a single path component", version)
+			h.log.Error(ErrRequestBody(err))
+			h.sendErrorEvent(userID, provider, "Invalid model version", err, token)
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 			return
 		}
 		modelDirPath, compDirPath, err := utils.CreateVersionedDirectoryForModelAndComp(version, model.Model)
@@ -1291,23 +1339,10 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 		}
 
 	case "file":
-		base64Data, err := json.Marshal(importRequest.ImportBody.ModelFile)
-		if err != nil {
-			h.log.Error(models.ErrMarshal(err, "model file"))
-			writeMeshkitError(rw, models.ErrMarshal(err, "model file"), http.StatusInternalServerError)
-			return
-		}
-		base64String := string(base64Data)
-		// Remove double quotes
-		base64String = base64String[1 : len(base64String)-1]
-
-		decodedBytes, err := base64.StdEncoding.DecodeString(base64String)
-		if err != nil {
-			h.log.Error(fmt.Errorf("invalid base64 data: %w", err))
-			writeMeshkitError(rw, ErrInvalidBase64Data(err), http.StatusBadRequest)
-			return
-		}
-		tempFilePath, err = CreateTemp(importRequest.ImportBody.FileName, decodedBytes)
+		// ModelFile is []byte, so the JSON decoder has already
+		// base64-decoded it; a nil value is an empty file, which
+		// registration then reports as an empty model.
+		tempFilePath, err = CreateTemp(importRequest.ImportBody.FileName, importRequest.ImportBody.ModelFile)
 		if err != nil {
 			err = meshkitutils.ErrCreateFile(err, "Error creating temp file")
 			h.handleError(rw, err, err.Error())
@@ -1443,12 +1478,13 @@ func ociRepositoryNameOr(name, fallback string) string {
 
 // isSafePathComponent reports whether s can be interpolated into a filesystem
 // path as a single component without escaping its parent directory. An empty
-// string is harmless (filepath.Join drops it) and is accepted.
+// string is harmless (filepath.Join drops it) and is accepted; callers that
+// require a value use utils.IsSafePathComponent, which rejects empty.
 func isSafePathComponent(s string) bool {
 	if s == "" {
 		return true
 	}
-	return s != "." && s != ".." && filepath.Base(s) == s
+	return utils.IsSafePathComponent(s)
 }
 
 func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
@@ -1471,6 +1507,13 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	}
 	if outputFormat == "" {
 		outputFormat = "json"
+	}
+	// outputFormat is interpolated into exported file names, so constrain
+	// it to the formats the writers support (CWE-22).
+	if outputFormat != "json" && outputFormat != "yaml" {
+		err := fmt.Errorf("invalid output format %q: must be json or yaml", outputFormat)
+		writeMeshkitError(rw, ErrExportModel(err, "output format validation"), http.StatusBadRequest)
+		return
 	}
 	hasComponents, err := strconv.ParseBool(r.URL.Query().Get("components"))
 	if err != nil {
@@ -1602,6 +1645,25 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	// Relationships can be nil if hasRelationships is false
 	if model.Relationships != nil {
 		relationships = model.Relationships.([]relationship.RelationshipDefinition)
+	}
+
+	// Component and relationship kinds become exported file names. Reject
+	// a hostile kind planted at registration time before any file is
+	// written (CWE-22). An empty component kind is a no-op in the writer
+	// and stays accepted.
+	for _, comp := range components {
+		if !isSafePathComponent(comp.Component.Kind) {
+			err := fmt.Errorf("invalid component kind %q: must be a single path component", comp.Component.Kind)
+			writeMeshkitError(rw, ErrExportModel(err, "component kind validation"), http.StatusBadRequest)
+			return
+		}
+	}
+	for _, rel := range relationships {
+		if !isSafePathComponent(string(rel.Kind)) {
+			err := fmt.Errorf("invalid relationship kind %q: must be a single path component", rel.Kind)
+			writeMeshkitError(rw, ErrExportModel(err, "relationship kind validation"), http.StatusBadRequest)
+			return
+		}
 	}
 
 	model.Relationships = nil

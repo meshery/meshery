@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -165,5 +167,86 @@ func BenchmarkSanitizeFileName(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_ = SanitizeFileName("meshery-test-ca-certificate.pem")
+	}
+}
+
+func TestIsSafePathComponent(t *testing.T) {
+	tests := []struct {
+		in   string
+		want bool
+	}{
+		{"istio-base", true},
+		{"confidential containers", true},
+		{"container network interface (cni)", true},
+		{"v1.35.0-alpha.1", true},
+		{"0.7.2", true},
+		{"", false},
+		{".", false},
+		{"..", false},
+		{"../../evil", false},
+		{"a/b", false},
+		{`a\b`, false},
+		{"/etc/passwd", false},
+	}
+	for _, tt := range tests {
+		if got := IsSafePathComponent(tt.in); got != tt.want {
+			t.Errorf("IsSafePathComponent(%q) = %v, want %v", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestCreateVersionedDirectoryForModelAndComp(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	modelDir, compDir, err := CreateVersionedDirectoryForModelAndComp("v1.0.0", "istio-base")
+	if err != nil {
+		t.Fatalf("legitimate model: %v", err)
+	}
+	wantModelDir := filepath.Join(home, ".meshery", "models", "istio-base", "v1.0.0", "1.0.0")
+	if modelDir != wantModelDir {
+		t.Errorf("modelDir = %q, want %q", modelDir, wantModelDir)
+	}
+	if compDir != filepath.Join(wantModelDir, "components") {
+		t.Errorf("compDir = %q, want components under %q", compDir, wantModelDir)
+	}
+	if info, err := os.Stat(compDir); err != nil || !info.IsDir() {
+		t.Errorf("components directory not created: %v", err)
+	}
+
+	for _, tt := range []struct{ version, model string }{
+		{"v1", "../../evil"},
+		{"v1", "a/b"},
+		{"v1", ".."},
+		{"v1", ""},
+		{"../../evil", "istio-base"},
+		{"..", "istio-base"},
+		{"", "istio-base"},
+	} {
+		if _, _, err := CreateVersionedDirectoryForModelAndComp(tt.version, tt.model); err == nil {
+			t.Errorf("CreateVersionedDirectoryForModelAndComp(%q, %q) = nil error, want rejection", tt.version, tt.model)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "evil")); !os.IsNotExist(err) {
+		t.Errorf("traversal created a directory outside the registry location")
+	}
+}
+
+// A hostile model name or component kind must not write SVG files anywhere:
+// writeSVGHelper returns empty paths without touching the filesystem.
+func TestWriteSVGHelperRejectsTraversal(t *testing.T) {
+	for _, tt := range []struct{ dirname, filename string }{
+		{"../../evil", "kind"},
+		{"model", "../../evil"},
+		{"a/b", "kind"},
+		{"model", "a/b"},
+		{"", "kind"},
+		{"model", ""},
+		{"..", ".."},
+	} {
+		color, white, complete := writeSVGHelper("<svg/>", "<svg/>", "<svg/>", tt.dirname, tt.filename)
+		if color != "" || white != "" || complete != "" {
+			t.Errorf("writeSVGHelper(%q, %q) = (%q, %q, %q), want empty paths", tt.dirname, tt.filename, color, white, complete)
+		}
 	}
 }
