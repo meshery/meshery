@@ -6,7 +6,6 @@ import (
 
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	"github.com/meshery/meshery/server/models"
-	meshkitKube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/meshkit/utils/kubernetes/describe"
 )
 
@@ -35,7 +34,41 @@ func (r *Resolver) getAvailableNamespaces(ctx context.Context, provider models.P
 	return modelnamespaces, nil
 }
 
-func (r *Resolver) getKubectlDescribe(_ context.Context, name, kind, namespace string) (*model.KctlDescribeDetails, error) {
+func resolveKubectlDescribeContext(ctx context.Context, k8scontextID *string) (models.K8sContext, error) {
+	var ctxID string
+	if k8scontextID != nil {
+		ctxID = strings.TrimSpace(*k8scontextID)
+	}
+
+	if ctxID != "" {
+		allContexts, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext)
+		if !ok || len(allContexts) == 0 {
+			return models.K8sContext{}, ErrEmptyCurrentK8sContext
+		}
+		for _, kctx := range allContexts {
+			if kctx != nil && kctx.ID == ctxID {
+				return *kctx, nil
+			}
+		}
+		return models.K8sContext{}, ErrEmptyCurrentK8sContext
+	}
+
+	if selected, ok := ctx.Value(models.KubeClustersKey).([]models.K8sContext); ok && len(selected) > 0 {
+		return selected[0], nil
+	}
+
+	if allContexts, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext); ok {
+		for _, kctx := range allContexts {
+			if kctx != nil {
+				return *kctx, nil
+			}
+		}
+	}
+
+	return models.K8sContext{}, ErrEmptyCurrentK8sContext
+}
+
+func (r *Resolver) getKubectlDescribe(ctx context.Context, name, kind, namespace string, k8scontextID *string) (*model.KctlDescribeDetails, error) {
 	var ResourceMap = map[string]describe.DescribeType{
 		"pod":                       describe.Pod,
 		"deployment":                describe.Deployment,
@@ -73,15 +106,33 @@ func (r *Resolver) getKubectlDescribe(_ context.Context, name, kind, namespace s
 		Type:      ResourceMap[strings.ToLower(kind)],
 	}
 
-	client, err := meshkitKube.New([]byte(""))
+	k8scontext, err := resolveKubectlDescribeContext(ctx, k8scontextID)
 	if err != nil {
-		r.Log.Error(model.ErrMesheryClient(err))
+		if r.Log != nil {
+			r.Log.Error(err)
+		}
 		return nil, err
+	}
+
+	client, err := k8scontext.GenerateKubeHandler()
+	if err != nil {
+		if r.Log != nil {
+			r.Log.Error(model.ErrMesheryClient(err))
+		}
+		return nil, err
+	}
+	if client == nil || client.KubeClient == nil {
+		if r.Log != nil {
+			r.Log.Error(ErrNilClient)
+		}
+		return nil, ErrNilClient
 	}
 
 	details, err := describe.Describe(client, options)
 	if err != nil {
-		r.Log.Error(ErrKubectlDescribe(err))
+		if r.Log != nil {
+			r.Log.Error(ErrKubectlDescribe(err))
+		}
 		return nil, err
 	}
 
