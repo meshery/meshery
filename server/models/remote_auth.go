@@ -701,6 +701,8 @@ func (l *RemoteProvider) revokeToken(ctx context.Context, tokenString string) er
 	}
 	revokeReq, err := http.NewRequestWithContext(ctx, http.MethodPost, remoteURL.String(), bytes.NewReader(body))
 	if err != nil {
+		err = ErrTokenRevoke(err)
+		l.Log.Error(err)
 		return err
 	}
 	revokeReq.Header.Set("Content-Type", "application/json")
