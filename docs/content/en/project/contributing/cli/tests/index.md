@@ -216,7 +216,8 @@ On pushes to `master` that change `mesheryctl/**`, the **Meshery End-to-End Test
 workflow publishes results from the matrix entry marked `publish_to_qa: true` in `.github/workflows/mesheryctl-e2e.yaml`.
 
 You can also run the BATS suite manually with `bats_test=true`. Check the **BATS Test** job in GitHub Actions
-for that run's results. Manual runs do not update the dashboard.
+for that run's results. The daily schedule runs a separate job and skips the BATS suite.
+Neither manual nor scheduled runs update the BATS report.
 
 It is worth knowing the four ways that run differs from your local one, because most CI-only
 failures come from one of them.
