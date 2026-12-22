@@ -135,9 +135,10 @@
           {{- else if eq $status "failing" -}}
             {{- $status_class = "status-failing" -}}
           {{- end -}}
+          {{- $detailsID := printf "integration-%d-edge-%s" $.Ordinal .File.UniqueID -}}
           <tr style="visibility: hidden; display: none;" class="test-details edge edge_visible" onclick="toggle_visibility(this, event);">
             <td class="{{ $status_class }}">
-              <button type="button" class="run-toggle" aria-expanded="false"
+              <button type="button" class="run-toggle" aria-expanded="false" aria-controls="{{ $detailsID }}"
                       aria-label="Test details for {{ $comp }}, {{ $status }}, {{ index .Params "timestamp" }}">
                 {{ index .Params "timestamp" }}
               </button>
@@ -150,7 +151,7 @@
             <td style="white-space: nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
             <td>{{ index .Params "service-mesh-version" }}</td>
           </tr>
-          <tr class="hidden-details" style="visibility:hidden; display:none;">
+          <tr id="{{ $detailsID }}" class="hidden-details" style="visibility:hidden; display:none;">
             <td colspan="2" class="details">
               <i>Platform:</i>
               <ul style="margin: 5px 0;">
@@ -204,9 +205,10 @@
         {{- else if eq $status "failing" -}}
           {{- $status_class = "status-failing" -}}
         {{- end -}}
+        {{- $detailsID := printf "integration-%d-stable-%s" $.Ordinal .File.UniqueID -}}
         <tr style="visibility: hidden; display: none;" class="test-details stable stable_visible" onclick="toggle_visibility(this, event);">
           <td class="{{ $status_class }}">
-            <button type="button" class="run-toggle" aria-expanded="false"
+            <button type="button" class="run-toggle" aria-expanded="false" aria-controls="{{ $detailsID }}"
                     aria-label="Test details for {{ $comp }}, {{ $status }}, {{ index .Params "timestamp" }}">
               {{ index .Params "timestamp" }}
             </button>
@@ -219,7 +221,7 @@
           <td style="white-space:nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
           <td>{{ index .Params "service-mesh-version" }}</td>
         </tr>
-        <tr class="hidden-details" style="visibility:hidden; display:none;">
+        <tr id="{{ $detailsID }}" class="hidden-details" style="visibility:hidden; display:none;">
           <td colspan="2" class="details">
             <i>Platform:</i>
             <ul style="margin: 5px 0;">
@@ -255,13 +257,13 @@
 
 <script>
   function toggle_visibility(row, event) {
-    if (event.target.closest("a")) return;
+    if (event?.target?.closest?.("a")) return;
     var details = row.nextElementSibling;
     if (!details || !details.classList.contains("hidden-details")) return;
     var expanded = details.style.visibility !== "visible";
     details.style.display = expanded ? "table-row" : "none";
     details.style.visibility = expanded ? "visible" : "hidden";
-    row.querySelector(".run-toggle").setAttribute("aria-expanded", String(expanded));
+    row.querySelector(".run-toggle")?.setAttribute("aria-expanded", String(expanded));
   }
 
   function handleEdgeCheckboxChange() {
