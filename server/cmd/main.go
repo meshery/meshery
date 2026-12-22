@@ -32,6 +32,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/router"
 	"github.com/meshery/meshkit/broker/nats"
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/tracing"
@@ -60,6 +61,13 @@ const (
 	DefaultProviderURL = models.PrimaryProviderURL
 	RelationshipsPath  = "../../models/kubernetes/"
 )
+
+// fatalSystemMigrationError reports whether a boot-time system migration error
+// must stop startup. The workspace design mapping index is a lookup
+// optimization; every other migration is required.
+func fatalSystemMigrationError(err error) bool {
+	return err != nil && mkerrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode
+}
 
 func main() {
 	if code := run(); code != 0 {
@@ -271,8 +279,14 @@ func run() int {
 	// models.SystemDatabaseModels.
 	err = models.AutoMigrateSystemTables(dbHandler)
 	if err != nil {
-		log.Error(ErrDatabaseAutoMigration(err))
-		return 1
+		if fatalSystemMigrationError(err) {
+			log.Error(ErrDatabaseAutoMigration(err))
+			return 1
+		}
+		// The workspace design mapping index is a lookup optimization, not a
+		// prerequisite: serve without it and retry on the next boot instead of
+		// taking the server out of service.
+		log.Error(err)
 	}
 
 	meshsyncDefaultDeploymentMode := connections.MeshsyncDeploymentModeFromString(
