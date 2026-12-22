@@ -394,6 +394,48 @@ func TestDesignFileAsYAML_MetadataNotAMapping(t *testing.T) {
 	}
 }
 
+// TestDesignFileAsYAML_KeepsStoredValues covers what the design type cannot
+// hold: unknown metadata inside components and relationships, a configuration
+// integer above 2^53 and metadata supplied by a merge key at the root.
+func TestDesignFileAsYAML_KeepsStoredValues(t *testing.T) {
+	type item struct {
+		Metadata      map[string]any `yaml:"metadata"`
+		Configuration map[string]any `yaml:"configuration"`
+	}
+	tests := []struct {
+		name       string
+		designFile string
+	}{
+		{
+			"JSON",
+			`{"name":"web","metadata":{"team":"blue"},"components":[{"metadata":{"custom":"keep-me"},"configuration":{"ids":[9007199254740993]}}],"relationships":[{"metadata":{"custom":"keep-me"}}]}`,
+		},
+		{
+			"YAML aliases and a root merge key",
+			"defaults: &defaults {custom: keep-me}\n<<: {metadata: {team: blue}}\nname: web\ncomponents:\n- metadata: *defaults\n  configuration: {ids: [9007199254740993]}\nrelationships:\n- metadata: {<<: *defaults}\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := designFileAsYAML(tt.designFile)
+			require.NoError(t, err)
+
+			var got struct {
+				Metadata      map[string]any `yaml:"metadata"`
+				Components    []item         `yaml:"components"`
+				Relationships []item         `yaml:"relationships"`
+			}
+			require.NoError(t, yaml.Unmarshal(out, &got), string(out))
+			assert.Equal(t, map[string]any{"team": "blue"}, got.Metadata, string(out))
+			require.Len(t, got.Components, 1)
+			require.Len(t, got.Relationships, 1)
+			assert.Equal(t, "keep-me", got.Components[0].Metadata["custom"], string(out))
+			assert.Equal(t, map[string]any{"ids": []any{9007199254740993}}, got.Components[0].Configuration, string(out))
+			assert.Equal(t, "keep-me", got.Relationships[0].Metadata["custom"], string(out))
+		})
+	}
+}
+
 // exportDesignAsOCI stores a design, downloads it as an OCI image and returns
 // the image tarball.
 func exportDesignAsOCI(t *testing.T, designName, designFile string) []byte {

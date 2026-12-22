@@ -939,11 +939,10 @@ func designOCIRepositoryName(designName string) string {
 
 // designFileAsYAML encodes a stored design as the YAML an OCI image carries.
 // The design is decoded into design.PatternFile, which renames legacy keys, but
-// that type keeps the metadata keys its schema does not name in a field its
-// YAML encoding leaves out. Those keys are copied from the stored design
-// into the encoded metadata as YAML nodes. They are never decoded into Go
-// values: an interface value holds a JSON number as a float64, which rounds an
-// integer above 2^53.
+// that type's YAML encoding drops the metadata keys its schema does not name,
+// and holds JSON numbers as float64, which rounds an integer above 2^53. So the
+// metadata of the design, its components and its relationships, and the
+// component configurations, are restored from the stored design.
 func designFileAsYAML(designFile string) ([]byte, error) {
 	var designPattern design.PatternFile
 	if err := encoding.Unmarshal([]byte(designFile), &designPattern); err != nil {
@@ -953,52 +952,80 @@ func designFileAsYAML(designFile string) ([]byte, error) {
 	if err := doc.Encode(designPattern); err != nil {
 		return nil, err
 	}
-	// Absent and null metadata are not encoded, and stay out of the result.
-	metadata := yamlMappingValue(&doc, "metadata")
-	if metadata == nil {
-		return yaml.Marshal(&doc)
-	}
-
-	stored, err := designFileAsYAMLNode(designFile)
+	parsed, err := designFileAsYAMLNode(designFile)
 	if err != nil {
 		return nil, err
 	}
-	storedMetadata := yamlMappingValue(stored, "metadata")
-	if storedMetadata == nil {
-		return yaml.Marshal(&doc)
+	copier := yamlNodeCopier{budget: len(designFile), expanding: make(map[*yaml.Node]bool)}
+	stored, err := copier.copy(parsed)
+	if err != nil {
+		return nil, err
+	}
+	if stored.Kind == yaml.DocumentNode && len(stored.Content) > 0 {
+		stored = stored.Content[0]
 	}
 
-	// position maps a metadata key to the index of its value. A key the
-	// encoding wrote is not added a second time. Of a key the stored metadata
-	// repeats, the last value is kept, as JSON decoding keeps it.
-	const encoded = -1
-	position := make(map[string]int)
-	for i := 0; i+1 < len(metadata.Content); i += 2 {
-		position[metadata.Content[i].Value] = encoded
-	}
-	copier := yamlNodeCopier{budget: len(designFile), expanding: make(map[*yaml.Node]bool)}
-	for i := 0; i+1 < len(storedMetadata.Content); i += 2 {
-		key, err := copier.copy(storedMetadata.Content[i])
-		if err != nil {
-			return nil, err
+	restoreKey(&doc, stored, "metadata")
+	for list, keys := range map[string][]string{
+		"components":    {"metadata", "configuration"},
+		"relationships": {"metadata"},
+	} {
+		encodedList, storedList := yamlValue(&doc, list), yamlValue(stored, list)
+		if encodedList == nil || storedList == nil || len(encodedList.Content) != len(storedList.Content) {
+			continue
 		}
-		value, err := copier.copy(storedMetadata.Content[i+1])
-		if err != nil {
-			return nil, err
-		}
-		if key.Kind == yaml.ScalarNode {
-			at, seen := position[key.Value]
-			if seen {
-				if at != encoded {
-					metadata.Content[at] = value
-				}
-				continue
+		for i, item := range encodedList.Content {
+			for _, key := range keys {
+				restoreKey(item, storedList.Content[i], key)
 			}
-			position[key.Value] = len(metadata.Content) + 1
 		}
-		metadata.Content = append(metadata.Content, key, value)
 	}
 	return yaml.Marshal(&doc)
+}
+
+// yamlValue returns the value stored under key in a mapping node, or nil.
+func yamlValue(mapping *yaml.Node, key string) *yaml.Node {
+	if mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// restoreKey restores the value under key in encoded from the one in stored.
+func restoreKey(encoded, stored *yaml.Node, key string) {
+	to, from := yamlValue(encoded, key), yamlValue(stored, key)
+	if to != nil && from != nil {
+		restoreYAML(to, from)
+	}
+}
+
+// restoreYAML puts back into encoded what encoding lost of stored: the mapping
+// keys it left out and the text of its numbers.
+func restoreYAML(encoded, stored *yaml.Node) {
+	isNumber := func(n *yaml.Node) bool {
+		return n.Kind == yaml.ScalarNode && (n.ShortTag() == "!!int" || n.ShortTag() == "!!float")
+	}
+	switch {
+	case encoded.Kind == yaml.MappingNode && stored.Kind == yaml.MappingNode:
+		for i := 0; i+1 < len(stored.Content); i += 2 {
+			if value := yamlValue(encoded, stored.Content[i].Value); value != nil {
+				restoreYAML(value, stored.Content[i+1])
+				continue
+			}
+			encoded.Content = append(encoded.Content, stored.Content[i], stored.Content[i+1])
+		}
+	case encoded.Kind == yaml.SequenceNode && stored.Kind == yaml.SequenceNode && len(encoded.Content) == len(stored.Content):
+		for i := range encoded.Content {
+			restoreYAML(encoded.Content[i], stored.Content[i])
+		}
+	case isNumber(encoded) && isNumber(stored):
+		*encoded = *stored
+	}
 }
 
 // designFileAsYAMLNode parses a stored design, JSON or YAML, into a YAML node
@@ -1053,39 +1080,10 @@ func jsonAsYAMLNode(decoder *json.Decoder) (*yaml.Node, error) {
 	}
 }
 
-// yamlMappingValue returns the mapping stored under key at the root of a YAML
-// tree, or nil if the root is not a mapping or the value is not one. A tree
-// that yaml.Unmarshal parsed is a document node holding its root, while
-// Node.Encode gives the root itself; both are accepted. Of a repeated key the
-// last value is returned, as JSON decoding keeps it.
-func yamlMappingValue(root *yaml.Node, key string) *yaml.Node {
-	if root.Kind == yaml.DocumentNode {
-		if len(root.Content) == 0 {
-			return nil
-		}
-		root = root.Content[0]
-	}
-	if root.Kind != yaml.MappingNode {
-		return nil
-	}
-	var value *yaml.Node
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Kind == yaml.ScalarNode && root.Content[i].Value == key {
-			value = root.Content[i+1]
-		}
-	}
-	if value != nil && value.Kind == yaml.AliasNode {
-		value = value.Alias
-	}
-	if value == nil || value.Kind != yaml.MappingNode {
-		return nil
-	}
-	return value
-}
-
 // yamlNodeCopier copies parsed YAML nodes for use in another document. An
 // alias becomes a copy of the value it names, as its anchor may not be in that
-// document. Anchors, comments and the source's flow and quoting styles are
+// document, and a mapping holds each key once, with merge keys resolved.
+// Anchors, comments and the source's flow and quoting styles are
 // dropped; tags and values are kept, so every scalar keeps its type and text.
 //
 // budget is the number of nodes that may still be copied. Aliases can make a
@@ -1102,14 +1100,14 @@ func (c *yamlNodeCopier) copy(node *yaml.Node) (*yaml.Node, error) {
 	if node.Kind == yaml.AliasNode {
 		target := node.Alias
 		if target == nil || c.expanding[target] {
-			return nil, fmt.Errorf("design metadata: anchor %q contains itself", node.Value)
+			return nil, fmt.Errorf("design: anchor %q contains itself", node.Value)
 		}
 		c.expanding[target] = true
 		defer delete(c.expanding, target)
 		return c.copy(target)
 	}
 	if c.budget--; c.budget < 0 {
-		return nil, stderrors.New("design metadata: aliases expand to more than the design holds")
+		return nil, stderrors.New("design: aliases expand to more than the design holds")
 	}
 	out := &yaml.Node{Kind: node.Kind, Tag: node.Tag, Value: node.Value}
 	for _, child := range node.Content {
@@ -1119,7 +1117,47 @@ func (c *yamlNodeCopier) copy(node *yaml.Node) (*yaml.Node, error) {
 		}
 		out.Content = append(out.Content, childCopy)
 	}
+	if out.Kind == yaml.MappingNode {
+		out.Content = flattenYAMLMapping(out.Content)
+	}
 	return out, nil
+}
+
+// flattenYAMLMapping returns the key and value nodes of a mapping with each key
+// once. Of a repeated key the last value is kept, as JSON decoding keeps it. A
+// merge key is replaced by the entries it names that the mapping lacks; of a
+// sequence of mappings the earlier one wins.
+func flattenYAMLMapping(content []*yaml.Node) []*yaml.Node {
+	var out, merged []*yaml.Node
+	position := make(map[string]int)
+	for i := 0; i+1 < len(content); i += 2 {
+		key, value := content[i], content[i+1]
+		if key.ShortTag() == "!!merge" {
+			merged = append(merged, value)
+			continue
+		}
+		if at, seen := position[key.Value]; seen {
+			out[at] = value
+			continue
+		}
+		position[key.Value] = len(out) + 1
+		out = append(out, key, value)
+	}
+	for _, value := range merged {
+		sources := []*yaml.Node{value}
+		if value.Kind == yaml.SequenceNode {
+			sources = value.Content
+		}
+		for _, source := range sources {
+			for i := 0; i+1 < len(source.Content); i += 2 {
+				if _, seen := position[source.Content[i].Value]; !seen {
+					position[source.Content[i].Value] = len(out) + 1
+					out = append(out, source.Content[i], source.Content[i+1])
+				}
+			}
+		}
+	}
+	return out
 }
 
 // attachmentDisposition returns a Content-Disposition value that carries
