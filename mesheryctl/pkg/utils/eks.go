@@ -44,11 +44,7 @@ func ProvisionEKSCluster(ctx context.Context, region string, clusterName string,
 		profile = os.Getenv("AWS_DEFAULT_PROFILE")
 	}
 
-	loadOptions := []func(*config.LoadOptions) error{
-		config.WithRegion(region),
-	}
-
-	cfg, err := config.LoadDefaultConfig(ctx, loadOptions...)
+	cfg, err := loadEKSConfig(ctx, region, profile)
 	if err != nil {
 		return errors.Wrap(err, "failed to load AWS SDK configuration")
 	}
@@ -61,6 +57,17 @@ func ProvisionEKSCluster(ctx context.Context, region string, clusterName string,
 		profile,
 		eks.NewFromConfig(cfg),
 	)
+}
+
+func loadEKSConfig(ctx context.Context, region string, profile string) (aws.Config, error) {
+	loadOptions := []func(*config.LoadOptions) error{
+		config.WithRegion(region),
+	}
+	if profile != "" {
+		loadOptions = append(loadOptions, config.WithSharedConfigProfile(profile))
+	}
+
+	return config.LoadDefaultConfig(ctx, loadOptions...)
 }
 
 // provisionEKSCluster describes and validates the cluster, builds its

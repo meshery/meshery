@@ -303,6 +303,39 @@ func TestProvisionEKSCluster(t *testing.T) {
 	}
 }
 
+func TestLoadEKSConfigUsesSelectedProfile(t *testing.T) {
+	dir := t.TempDir()
+	credentialsPath := filepath.Join(dir, "credentials")
+	credentials := "[default]\naws_access_key_id = DEFAULT\naws_secret_access_key = default-secret\n\n[team]\naws_access_key_id = TEAM\naws_secret_access_key = team-secret\n"
+	if err := os.WriteFile(credentialsPath, []byte(credentials), 0o600); err != nil {
+		t.Fatalf("write AWS credentials: %v", err)
+	}
+	configPath := filepath.Join(dir, "config")
+	if err := os.WriteFile(configPath, nil, 0o600); err != nil {
+		t.Fatalf("write AWS config: %v", err)
+	}
+
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", credentialsPath)
+	t.Setenv("AWS_CONFIG_FILE", configPath)
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+	cfg, err := loadEKSConfig(t.Context(), testEKSRegion, "team")
+	if err != nil {
+		t.Fatalf("load AWS config: %v", err)
+	}
+	got, err := cfg.Credentials.Retrieve(t.Context())
+	if err != nil {
+		t.Fatalf("retrieve selected profile credentials: %v", err)
+	}
+	if got.AccessKeyID != "TEAM" {
+		t.Fatalf("resolved access key ID = %q, want credentials from the selected team profile", got.AccessKeyID)
+	}
+}
+
 func TestMergeEKSKubeConfig(t *testing.T) {
 	eksConfig := kubeConfigForTest(testEKSClusterARN, testEKSClusterARN, testEKSClusterARN, testEKSEndpoint)
 
