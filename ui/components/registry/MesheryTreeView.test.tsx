@@ -251,4 +251,13 @@ describe('MesheryTreeView', () => {
     await user.click(screen.getByTestId('switch'));
     expect(setChecked).toHaveBeenCalled();
   });
+
+  it('names the Duplicates switch from its visible label, not "controlled"', () => {
+    render(<MesheryTreeView {...makeProps({ view: 'Models' })} />);
+
+    // Oracle: the label wrapping the switch reads "Duplicates", so that is the
+    // accessible name a screen reader should announce.
+    expect(screen.getByRole('checkbox', { name: 'Duplicates' })).toBe(screen.getByTestId('switch'));
+    expect(screen.queryByRole('checkbox', { name: 'controlled' })).not.toBeInTheDocument();
+  });
 });
