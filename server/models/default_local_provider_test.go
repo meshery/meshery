@@ -833,21 +833,33 @@ func TestDefaultLocalProviderSaveK8sContextRetryHealsAfterPersistRecovers(t *tes
 		t.Fatalf("expected healed connection to reuse id %s, got %s", expectedUUID, healed.ID)
 	}
 
-	// Exactly one connection row (the same orphan, reused) and exactly one
-	// matching k8s_contexts row now exist in the main DB.
+	// Total row counts, without a primary-ID filter, so a regression that
+	// inserted an extra connection under another ID (or a duplicate context
+	// row linked elsewhere) would fail the test. The retry must land exactly
+	// one connection and exactly one k8s_contexts row.
 	var connCount int64
-	if cerr := mainDB.Model(&connections.Connection{}).Where("id = ?", expectedUUID).Count(&connCount).Error; cerr != nil {
+	if cerr := mainDB.Model(&connections.Connection{}).Count(&connCount).Error; cerr != nil {
 		t.Fatalf("failed to count connections rows after retry: %v", cerr)
 	}
 	if connCount != 1 {
 		t.Fatalf("expected exactly 1 connection row after heal, got %d", connCount)
 	}
 	var ctxCountAfter int64
-	if cerr := mainDB.Model(&K8sContext{}).Where("id = ?", k8sCtx.ID).Count(&ctxCountAfter).Error; cerr != nil {
+	if cerr := mainDB.Model(&K8sContext{}).Count(&ctxCountAfter).Error; cerr != nil {
 		t.Fatalf("failed to count k8s_contexts rows after retry: %v", cerr)
 	}
 	if ctxCountAfter != 1 {
 		t.Fatalf("expected exactly 1 k8s_contexts row after heal, got %d", ctxCountAfter)
+	}
+	// The single k8s_contexts row must point at the single connection; a
+	// regression that stored a different ConnectionID on the context row
+	// would not have been caught by the counts above.
+	var storedCtx K8sContext
+	if cerr := mainDB.First(&storedCtx, "id = ?", k8sCtx.ID).Error; cerr != nil {
+		t.Fatalf("failed to load k8s_contexts row after retry: %v", cerr)
+	}
+	if storedCtx.ConnectionID != expectedUUID.String() {
+		t.Fatalf("expected k8s_contexts.connection_id %s, got %s", expectedUUID.String(), storedCtx.ConnectionID)
 	}
 }
 
