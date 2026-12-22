@@ -48,39 +48,48 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
   const references = variableReferences([...variables.keys()], true);
   const renderCustom =
     (root: string, allValue: string): RenderCustomAll =>
-    (quote, withWindow) => {
+    (quote, withWindow, replacement) => {
       const textOf = (parts: CustomAllPart[]) =>
         parts.map((part) => (typeof part === 'string' ? part : part.glob)).join('');
-      const expand = (source: string, parents: string[]): CustomAllPart[] =>
-        interpolate(
-          withWindow(source),
-          references,
-          ([ref, braced, format, bracketed, bracketFormat, bare]) => {
-            const name = (braced ?? bracketed ?? bare)!;
-            const { current, custom } = variables.get(name)!;
-            if (parents.includes(name)) return [ref];
-            const path = [...parents, name];
-            if (custom) return expand(custom, path);
-            if (!current.length) return ['.*'];
-            const regex = (format ?? bracketFormat) === 'regex';
-            const values = current.map((value) => expand(value, path));
-            if (values.length === 1) {
-              return regex ? [quotedRegexValue(textOf(values[0]!), quote)] : values[0]!;
-            }
-            if (!regex) return [{ glob: `{${values.map(textOf).join(',')}}` }];
-            const patterns = values.map((parts) => quotedRegexValue(textOf(parts), quote));
-            return ['(' + patterns.join('|') + ')'];
-          },
-        );
+      const expand = (source: string, parents: string[]): CustomAllPart[] => {
+        const render = ([
+          ref,
+          braced,
+          format,
+          bracketed,
+          bracketFormat,
+          bare,
+        ]: RegExpExecArray): CustomAllPart[] => {
+          const name = (braced ?? bracketed ?? bare)!;
+          const { current, custom } = variables.get(name)!;
+          if (parents.includes(name)) return [ref];
+          const path = [...parents, name];
+          if (custom) return expand(custom, path);
+          if (!current.length) return ['.*'];
+          const regex = (format ?? bracketFormat) === 'regex';
+          const values = current.map((value) => expand(value, path));
+          if (values.length === 1) {
+            return regex ? [quotedRegexValue(textOf(values[0]!), quote)] : values[0]!;
+          }
+          if (!regex) return [{ glob: `{${values.map(textOf).join(',')}}` }];
+          const patterns = values.map((parts) => quotedRegexValue(textOf(parts), quote));
+          return ['(' + patterns.join('|') + ')'];
+        };
+        return replacement
+          ? [replacement(source, references, (match) => formatParts(render(match)))]
+          : interpolate(withWindow(source), references, render);
+      };
+      const formatParts = (parts: CustomAllPart[]) =>
+        parts
+          .map((part) => {
+            if (typeof part === 'string') return part;
+            if (quote !== '"' && quote !== "'") return part.glob;
+            const escaped = JSON.stringify(part.glob).slice(1, -1);
+            return quote === '"' ? escaped : escaped.replaceAll('\\"', '"').replaceAll("'", "\\'");
+          })
+          .join('');
       const parts = expand(allValue, [root]);
-      const value = parts
-        .map((part) => {
-          if (typeof part === 'string') return part;
-          if (quote !== '"' && quote !== "'") return part.glob;
-          const escaped = JSON.stringify(part.glob).slice(1, -1);
-          return quote === '"' ? escaped : escaped.replaceAll('\\"', '"').replaceAll("'", "\\'");
-        })
-        .join('');
+      const value = formatParts(parts);
       const regex = parts
         .map((part) => (typeof part === 'string' ? part : quotedRegexValue(part.glob, quote)))
         .join('');

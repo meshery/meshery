@@ -755,24 +755,15 @@ it('keeps Prometheus capture references when sending a Grafana dashboard batch',
     'sum by (service) (label_replace(rate(requests_total{env="$env"}[$__rate_interval]), ' +
     '"service", "$app", "job", "(?P<app>[^:]+):.*"))';
   const onBatch = vi.fn();
-  renderBoardWith(async (request) => {
-    const { pathname } = new URL(request.url);
-    if (pathname.endsWith('/datasources')) {
-      return Response.json([{ uid: 'metrics', type: 'prometheus', isDefault: true }]);
-    }
-    if (pathname.endsWith('/boards/demo')) {
-      return Response.json({
-        uid: 'demo',
-        templateVars: [{ name: 'env', type: 'query', current: ['prod'] }],
-        panels: [
-          { id: 1, type: 'stat', targets: [{ refId: 'A', expr, datasourceUid: 'metrics' }] },
-        ],
-      });
-    }
-    const { queries } = await request.json();
-    onBatch(queries[0].query);
-    return emptyBatch(queries);
-  });
+  renderBoard(
+    {
+      uid: 'demo',
+      templateVars: [{ name: 'env', type: 'query', current: ['prod'] }],
+      panels: [{ id: 1, type: 'stat', targets: [{ refId: 'A', expr, datasourceUid: 'metrics' }] }],
+    },
+    [{ uid: 'metrics', type: 'prometheus', isDefault: true }],
+    (queries) => onBatch(queries[0]!.query),
+  );
 
   await vi.waitFor(() => expect(onBatch).toHaveBeenCalled());
   expect(onBatch).toHaveBeenCalledWith(

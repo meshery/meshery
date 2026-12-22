@@ -1,3 +1,4 @@
+import { buildVarValues } from '../dashboards/resolve';
 import { describe, expect, it } from 'vitest';
 import { expandTimeMacros, resolveExpr } from './promql';
 import type { TimeWindow } from './types';
@@ -286,5 +287,61 @@ describe('label_replace in Grafana dashboards', () => {
     expect(resolveExpr(expr, vars, win)).toBe(
       'label_replace(up{job=~"api|web"}, "service", "$app", "job", "(?P<app>.+)")',
     );
+  });
+
+  const query = (arg: string, pattern = '"(?P<app>.+)"') =>
+    `label_replace(up, "service", ${arg}, "job", ${pattern})`;
+
+  it('matches dashboard names at source boundaries around native references', () => {
+    const vars = { '.alias': 'worker', 'region-name': 'east', env: 'prod' };
+    expect(
+      resolveExpr(
+        query(String.raw`"[[$app]]-$.alias-$region-name-$env\x5fblue-$__interval_bucket"`),
+        vars,
+        win,
+      ),
+    ).toBe(query(String.raw`"[[$app]]-worker-east-prod\x5fblue-15s_bucket"`));
+    expect(resolveExpr('up{window="$__interval_bucket"}', {}, win)).toBe('up{window="15s_bucket"}');
+  });
+
+  it('resolves complete arguments and saved aliases before capture classification', () => {
+    const vars = {
+      app: 'frontend',
+      alias: '$replacement',
+      replacement: '"$app"',
+      pattern: '"(?P<app>.+)"',
+      start: '"$app',
+      end: '-$env"',
+      env: 'prod',
+      saved: '$app',
+    };
+    expect(resolveExpr(query('${alias:raw}', '${pattern:raw}'), vars, win)).toBe(query('"$app"'));
+    expect(resolveExpr(query('"${saved:raw}"'), vars, win)).toBe(query('"$app"'));
+    expect(resolveExpr(query('${start:raw}${end:raw}'), vars, win)).toBe(query('"$app-prod"'));
+  });
+
+  it.each(['"', "'", '`'])('renders custom selections inside %s quotes once', (quote) => {
+    const vars = buildVarValues([
+      { name: 'app', type: 'query', current: ['frontend'] },
+      { name: 'region', type: 'query', current: ['us.east'] },
+      {
+        name: 'scope',
+        type: 'query',
+        current: ['$__all'],
+        allValue: '$app-$$app-${region:regex}-${region:csv}',
+      },
+      { name: 'prefix', type: 'query', current: ['$__all'], allValue: 'US$' },
+    ]);
+    const region = quote === '`' ? 'us\\.east' : 'us\\\\.east';
+    expect(resolveExpr(query(quote + '$scope' + quote), vars, win)).toBe(
+      query(quote + '$app-$$app-' + region + '-${region:csv}' + quote),
+    );
+    for (const capture of ['$app', '$1', '${app}', '${1}']) {
+      for (const values of [vars, { prefix: 'US$' }]) {
+        expect(resolveExpr(query(quote + '${prefix}' + capture + quote), values, win)).toBe(
+          query(quote + 'US$$' + capture + quote),
+        );
+      }
+    }
   });
 });
