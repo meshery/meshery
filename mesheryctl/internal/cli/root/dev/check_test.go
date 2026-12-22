@@ -158,6 +158,9 @@ func TestRunDCODetectsUnsignedCommit(t *testing.T) {
 	run("init", "-q")
 	run("config", "user.name", "Tester")
 	run("config", "user.email", "tester@example.com")
+	// DCO sign-off is a trailer, not a cryptographic signature; disable gpgsign
+	// so an inherited commit.gpgsign=true with no key can't fail the fixture.
+	run("config", "commit.gpgsign", "false")
 	run("commit", "--allow-empty", "-s", "-m", "base commit")
 	run("branch", "base")
 	run("commit", "--allow-empty", "-m", "unsigned change")
@@ -208,6 +211,9 @@ func TestRunDCOAcceptsRemediation(t *testing.T) {
 	run("init", "-q")
 	run("config", "user.name", "Tester")
 	run("config", "user.email", "tester@example.com")
+	// DCO sign-off is a trailer, not a cryptographic signature; disable gpgsign
+	// so an inherited commit.gpgsign=true with no key can't fail the fixture.
+	run("config", "commit.gpgsign", "false")
 	run("commit", "--allow-empty", "-s", "-m", "base commit")
 	run("branch", "base")
 
