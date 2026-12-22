@@ -1471,3 +1471,40 @@ func TestValidateTokenProviderCanonicalizesWhitespaceOnly(t *testing.T) {
 		t.Fatalf("tokenObj[%q] = %q, want empty string", providerName, got)
 	}
 }
+
+func TestReadTokenFileErrors(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	tests := []struct {
+		name         string
+		path         string
+		expectedCode string
+	}{
+		{
+			name:         "missing auth file maps to unauthenticated",
+			path:         filepath.Join(tmpDir, "auth.json"), // never created
+			expectedCode: ErrUnauthenticatedCode,
+		},
+		{
+			name:         "unreadable path still maps to file read error",
+			path:         tmpDir, // a directory, so ReadFile fails but not with "not exist"
+			expectedCode: ErrFileReadCode,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			token, err := ReadToken(tt.path)
+
+			if err == nil {
+				t.Fatalf("expected an error, got nil (token: %v)", token)
+			}
+			if token != nil {
+				t.Errorf("expected nil token, got %v", token)
+			}
+			if got := errors.GetCode(err); got != tt.expectedCode {
+				t.Errorf("expected error code %s, got %s", tt.expectedCode, got)
+			}
+		})
+	}
+}
