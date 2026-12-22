@@ -776,8 +776,60 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 
 	k8sContext.ConnectionID = connID.String()
 
-	if l.MesheryK8sContextPersister != nil {
-		_, _ = l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext)
+	// A nil MesheryK8sContextPersister means the server was initialized without
+	// local Kubernetes context storage. Mirror GetK8sContext's handling of the
+	// same uninitialized dependency and fail here rather than returning a
+	// successful-looking save with no backing k8s_contexts row, which would
+	// leave downstream lookups (DiscoverAction, KubernetesPingHandler,
+	// K8sCompRegHelper, MeshSync handler) resolving to record-not-found.
+	if l.MesheryK8sContextPersister == nil {
+		return *connectionCreated, ErrDBConnection
+	}
+
+	// Surface a failure to persist the k8s_contexts row. Without it, every
+	// downstream Kubernetes lookup (DiscoverAction, KubernetesPingHandler,
+	// K8sCompRegHelper, MeshSync handler) resolves the context by connection
+	// ID through GetMesheryK8sContext and gets record-not-found, leaving a
+	// connected-looking cluster in the UI that silently does nothing.
+	//
+	// The connections row has already been committed by SaveConnection
+	// above. On a genuine persist failure we return it alongside a MeshKit
+	// error (ErrPersistK8sContextCode) so the caller sees the exact row
+	// that needs reconciliation, and the underlying storage diagnostic is
+	// kept on the server by logging it here rather than wrapping it into
+	// the returned error - the handler's per-context JSON outcome never
+	// leaks raw DB text to the uploading user. Retrying the same import
+	// heals the orphan: the connection ID is derived from k8sContext.ID,
+	// and ConnectionPersister.SaveConnection reuses the existing row for
+	// a duplicate deterministic ID, so a healthy-persister retry writes
+	// the k8s_contexts row against that same Connection rather than
+	// orphaning a second one.
+	//
+	// ErrContextAlreadyPersisted is not a failure - the context row
+	// already exists for this ID. We do not surface it to the caller
+	// (the import handler treats any non-nil error as a failed context
+	// import), but we do run the server-ID backfill inline here so a
+	// local-provider re-import of a context that was first saved with
+	// an empty kubernetesServerId (unreachable cluster, or migrated
+	// from older Meshery) gets its metadata corrected. The remote
+	// provider still surfaces the sentinel and relies on
+	// machines/kubernetes/discover.go's errors.Is branch to run the
+	// same reconcile; without this inline call the local provider
+	// would skip the backfill entirely, since we deliberately swallow
+	// the sentinel below.
+	_, err = l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext)
+	switch {
+	case err == nil:
+		// Fresh save; nothing extra to do.
+	case stderrors.Is(err, ErrContextAlreadyPersisted):
+		if rerr := ReconcileK8sContextServerID(l, "", k8sContext); rerr != nil && l.Log != nil {
+			l.Log.Warn(rerr)
+		}
+	default:
+		if l.Log != nil {
+			l.Log.Errorf("persist k8s context metadata for connection %s: %v", connID, err)
+		}
+		return *connectionCreated, ErrPersistK8sContext(connID.String())
 	}
 	return *connectionCreated, nil
 }
