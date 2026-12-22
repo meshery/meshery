@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Keys } from '@meshery/schemas/permissions';
 
@@ -11,10 +11,15 @@ import { Keys } from '@meshery/schemas/permissions';
  * pin the live destination and keep the dead one from coming back.
  */
 
-const { useHasPermission, useGetUserPrefQuery } = vi.hoisted(() => ({
-  useHasPermission: vi.fn(() => true),
-  useGetUserPrefQuery: vi.fn(() => ({ data: undefined, isLoading: false })),
-}));
+const { useHasPermission, useGetUserPrefQuery, updateUserPref, notify, dispatch, mutationState } =
+  vi.hoisted(() => ({
+    useHasPermission: vi.fn(() => true),
+    useGetUserPrefQuery: vi.fn(() => ({ data: undefined, isLoading: false })),
+    updateUserPref: vi.fn(),
+    notify: vi.fn(),
+    dispatch: vi.fn(),
+    mutationState: { isLoading: false },
+  }));
 
 vi.mock('next/head', () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -27,7 +32,7 @@ vi.mock('@sistent/sistent', async (importOriginal) => ({
 
 vi.mock('@/rtk-query/user', () => ({
   useGetUserPrefQuery: (...args: unknown[]) => useGetUserPrefQuery(...args),
-  useUpdateUserPrefMutation: () => [vi.fn()],
+  useUpdateUserPrefMutation: () => [updateUserPref, mutationState],
 }));
 
 vi.mock('@/components/extensions', () => ({
@@ -42,14 +47,17 @@ vi.mock('@/components/general/error-404', () => ({
 }));
 
 vi.mock('@/utils/hooks', () => ({
-  useNotification: () => ({ notify: vi.fn() }),
+  useNotification: () => ({ notify }),
   usePageTitle: vi.fn(),
 }));
 
-vi.mock('react-redux', () => ({ useDispatch: () => vi.fn() }));
+vi.mock('react-redux', () => ({ useDispatch: () => dispatch }));
 
-vi.mock('@/store/slices/mesheryUi', () => ({ toggleCatalogContent: vi.fn() }));
+vi.mock('@/store/slices/mesheryUi', () => ({
+  toggleCatalogContent: (payload: unknown) => ({ type: 'toggleCatalogContent', payload }),
+}));
 
+import { EVENT_TYPES } from '../../lib/event-types';
 import Extensions, { WrappedCloudExtension } from '../../pages/extensions';
 
 describe('Meshery Cloud extension card', () => {
@@ -110,5 +118,69 @@ describe('Extensions page access gate', () => {
     expect(useGetUserPrefQuery).toHaveBeenCalledWith(undefined, { skip: false });
     expect(screen.getByTestId('extensions-adapters')).toBeInTheDocument();
     expect(screen.queryByTestId('default-error')).not.toBeInTheDocument();
+  });
+});
+
+describe('Catalog Content toggle on the Extensions page', () => {
+  const toggleAction = (catalogVisibility: boolean) => ({
+    type: 'toggleCatalogContent',
+    payload: { catalogVisibility },
+  });
+  const catalogSwitch = () => screen.getByRole('switch');
+
+  beforeEach(() => {
+    useHasPermission.mockReset();
+    useHasPermission.mockReturnValue(true);
+    updateUserPref.mockReset();
+    notify.mockClear();
+    dispatch.mockClear();
+    mutationState.isLoading = false;
+    useGetUserPrefQuery.mockReturnValue({
+      data: { usersExtensionPreferences: { catalogContent: true } },
+      isLoading: false,
+    });
+  });
+
+  it('rolls the switch and the shared visibility back when the save fails', async () => {
+    updateUserPref.mockReturnValue({ unwrap: () => Promise.reject(new Error('save failed')) });
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    render(<Extensions />);
+    expect(catalogSwitch()).toBeChecked();
+
+    fireEvent.click(catalogSwitch());
+
+    await waitFor(() => expect(notify).toHaveBeenCalled());
+    expect(catalogSwitch()).toBeChecked();
+    expect(dispatch).toHaveBeenNthCalledWith(1, toggleAction(false));
+    expect(dispatch).toHaveBeenLastCalledWith(toggleAction(true));
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: EVENT_TYPES.ERROR }));
+  });
+
+  it('keeps the new value and reports success when the save works', async () => {
+    updateUserPref.mockReturnValue({ unwrap: () => Promise.resolve({}) });
+
+    render(<Extensions />);
+    fireEvent.click(catalogSwitch());
+
+    await waitFor(() => expect(notify).toHaveBeenCalled());
+    expect(catalogSwitch()).not.toBeChecked();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ event_type: EVENT_TYPES.SUCCESS }),
+    );
+  });
+
+  it('ignores a toggle while a save is still pending', async () => {
+    mutationState.isLoading = true;
+
+    render(<Extensions />);
+    expect(catalogSwitch()).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(catalogSwitch());
+    });
+
+    expect(updateUserPref).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 });

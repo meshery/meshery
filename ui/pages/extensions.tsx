@@ -20,6 +20,7 @@ import { Keys } from '@meshery/schemas/permissions';
 import { CardContainer, FrontSideDescription } from '../css/icons.styles';
 import { useDispatch } from 'react-redux';
 import { toggleCatalogContent } from '@/store/slices/mesheryUi';
+import { CATALOG_CONTENT_PREFERENCE_KEY } from '@/utils/hooks/useSyncCatalogContentPreference';
 
 type ChildrenProps = {
   children: React.ReactNode;
@@ -517,10 +518,16 @@ const KubectlMeshSyncExtension = () => (
 type CatalogCardProps = {
   catalogContent: boolean;
   handleToggle: () => void;
+  isSaving?: boolean;
   theme: { palette: { text: { brand: string } } };
 };
 
-const CatalogCard = ({ catalogContent, handleToggle, theme }: CatalogCardProps) => (
+const CatalogCard = ({
+  catalogContent,
+  handleToggle,
+  isSaving = false,
+  theme,
+}: CatalogCardProps) => (
   <Grid2 size={GRID_SIZE}>
     <UnifiedCardContainer>
       <Typography data-testid="catalog-section-heading" variant="h5" component="div">
@@ -567,6 +574,7 @@ const CatalogCard = ({ catalogContent, handleToggle, theme }: CatalogCardProps) 
         <Switch
           checked={catalogContent}
           onChange={handleToggle}
+          disabled={isSaving}
           name="OperatorSwitch"
           color="primary"
         />
@@ -591,7 +599,9 @@ const Extensions = () => {
   usePageTitle('Extensions');
   const { notify } = useNotification();
   const hasPermission = useHasPermission(Keys.ExtensibilityViewExtensions);
-  const [updateUserPref] = useUpdateUserPrefMutation();
+  const [updateUserPref, { isLoading: isSaving }] = useUpdateUserPrefMutation({
+    fixedCacheKey: CATALOG_CONTENT_PREFERENCE_KEY,
+  });
   const dispatch = useDispatch();
   const theme = useTheme();
   const { data: userData } = useGetUserPrefQuery(undefined, {
@@ -609,6 +619,11 @@ const Extensions = () => {
   }, [serverCatalogContent]);
 
   const handleToggle = () => {
+    // A second toggle while a save is pending would rebase on an unconfirmed value.
+    if (isSaving) {
+      return;
+    }
+    const savedCatalogContent = serverCatalogContent ?? true;
     const next = !catalogContent;
     setCatalogContentOverride(next);
     dispatch(toggleCatalogContent({ catalogVisibility: next }));
@@ -627,6 +642,13 @@ const Extensions = () => {
       })
       .catch((error) => {
         console.log(error);
+        // The save failed, so show and publish the last saved value again.
+        setCatalogContentOverride(null);
+        dispatch(toggleCatalogContent({ catalogVisibility: savedCatalogContent }));
+        notify({
+          message: 'There was an error sending your preference',
+          event_type: EVENT_TYPES.ERROR,
+        });
       });
   };
 
@@ -649,7 +671,12 @@ const Extensions = () => {
           <WrappedMesheryAcademyExtension />
           <WrappedDigitalOceanAcademyExtension />
           <WrappedShapeBuilderExtension />
-          <CatalogCard catalogContent={catalogContent} handleToggle={handleToggle} theme={theme} />
+          <CatalogCard
+            catalogContent={catalogContent}
+            handleToggle={handleToggle}
+            isSaving={isSaving}
+            theme={theme}
+          />
           <Adapters />
         </Grid2>
       ) : (
