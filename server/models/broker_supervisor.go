@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"sync"
@@ -155,6 +156,63 @@ func (mch *MesheryControllersHelper) brokerConnectWaitTimeout() time.Duration {
 		return defaultBrokerConnectWait
 	}
 	return mch.brokerConnectWait
+}
+
+// startBrokerStartupRetryLocked schedules a single attachment retry loop
+// while the broker token is missing. The caller holds meshsyncMutex.
+func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func() bool) {
+	if mch.brokerStartupRetry != nil {
+		return
+	}
+	stop := make(chan struct{})
+	mch.brokerStartupRetry = stop
+	var lifecycleDone <-chan struct{}
+	if lifecycle != nil {
+		lifecycleDone = lifecycle.Done()
+	}
+	interval, _ := mch.brokerTimings()
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		defer func() {
+			mch.meshsyncMutex.Lock()
+			defer mch.meshsyncMutex.Unlock()
+			if mch.brokerStartupRetry == stop {
+				mch.stopBrokerStartupRetryLocked()
+			}
+		}()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-lifecycleDone:
+				return
+			case <-ticker.C:
+				if !mch.retryBrokerStartup(stop, attach) {
+					return
+				}
+			}
+		}
+	}()
+}
+
+func (mch *MesheryControllersHelper) retryBrokerStartup(stop <-chan struct{}, attach func() bool) bool {
+	// Serialize with mode reconciliation and detach before checking that this
+	// is still the current retry.
+	mch.lifecycleMu.Lock()
+	defer mch.lifecycleMu.Unlock()
+	mch.meshsyncMutex.Lock()
+	defer mch.meshsyncMutex.Unlock()
+	return mch.brokerStartupRetry == stop && attach()
+}
+
+// stopBrokerStartupRetryLocked invalidates any pending attachment retry.
+// The caller holds meshsyncMutex.
+func (mch *MesheryControllersHelper) stopBrokerStartupRetryLocked() {
+	if mch.brokerStartupRetry != nil {
+		close(mch.brokerStartupRetry)
+		mch.brokerStartupRetry = nil
+	}
 }
 
 // superviseBroker records target as the attached connection's and starts its

@@ -200,6 +200,81 @@ func stopped(target *brokerTarget) bool {
 	}
 }
 
+func TestBrokerStartupRetriesWhenTokenAppears(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	mch.brokerRecheckInterval = 10 * time.Millisecond
+	broker.recreate(oldBrokerEndpoint, "")
+
+	lifecycle, stopLifecycle := context.WithCancel(context.Background())
+	defer stopLifecycle()
+	request, finishRequest := context.WithCancel(WithLifecycleContext(context.Background(), lifecycle))
+	k8sContext := K8sContext{ID: "ctx-1", Name: "remote"}
+	for range 3 {
+		mch.AddMeshsyncDataHandlers(request, k8sContext, uuid.Nil, uuid.Nil, nil)
+	}
+	finishRequest()
+	if opened := dialer.opened(); len(opened) != 0 {
+		t.Fatalf("opened %d connections before the broker token was ready", len(opened))
+	}
+
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	deadline := time.After(2 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-deadline:
+			t.Fatal("MeshSync did not attach after the broker token became available")
+		case <-ticker.C:
+			mch.meshsyncMutex.Lock()
+			connected := mch.ctxMeshsyncDataHandler != nil && mch.ctxMeshsyncDataHandler.IsConnected()
+			mch.meshsyncMutex.Unlock()
+			if connected {
+				opened := dialer.opened()
+				if len(opened) != 1 || opened[0].opts.Token != "ready-token" {
+					t.Fatalf("expected one connection with the new broker token, opened %d connections", len(opened))
+				}
+				return
+			}
+		}
+	}
+}
+
+func TestBrokerStartupRetryStopsWhenConnectionChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel func(*MesheryControllersHelper, context.CancelFunc)
+	}{
+		{"remove", func(mch *MesheryControllersHelper, _ context.CancelFunc) {
+			mch.RemoveMeshSyncDataHandler(context.Background(), "ctx-1")
+		}},
+		{"embedded", func(mch *MesheryControllersHelper, _ context.CancelFunc) {
+			mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+		}},
+		{"new session", func(mch *MesheryControllersHelper, _ context.CancelFunc) {
+			mch.SetMeshsyncSessionEpoch(1)
+		}},
+		{"lifecycle canceled", func(_ *MesheryControllersHelper, stop context.CancelFunc) { stop() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mch, broker, dialer := supervisedConnection(t)
+			mch.brokerRecheckInterval = 10 * time.Millisecond
+			broker.recreate(oldBrokerEndpoint, "")
+			lifecycle, stop := context.WithCancel(context.Background())
+			defer stop()
+			ctx := WithLifecycleContext(context.Background(), lifecycle)
+			mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-1", Name: "remote"}, uuid.Nil, uuid.Nil, nil)
+
+			tc.cancel(mch, stop)
+			broker.recreate(oldBrokerEndpoint, "ready-token")
+			time.Sleep(100 * time.Millisecond)
+			if opened := dialer.opened(); len(opened) != 0 {
+				t.Fatalf("opened %d connections after the initial attach was canceled", len(opened))
+			}
+		})
+	}
+}
+
 // TestRecreatedBrokerIsReconnectedWithItsNewEndpointAndToken is defect C: the
 // broker was recreated with a new endpoint and token, and the handler kept
 // retrying the old ones (the token rejection is terminal for the NATS client)
