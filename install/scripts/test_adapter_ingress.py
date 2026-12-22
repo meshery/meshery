@@ -45,6 +45,8 @@ class AdapterIngressTest(unittest.TestCase):
                 ingress = manifests["Ingress", name]
                 self.assertEqual(ingress["apiVersion"], f"networking.k8s.io/{api}")
                 rule, = ingress["spec"]["rules"]
+                expected_host = f"{adapter}.example.test" if configured_path else "chart-example.local"
+                self.assertEqual(rule.get("host"), expected_host)
                 self.assertIsInstance(rule["http"]["paths"], list)
                 path, = rule["http"]["paths"]
                 if api == "v1":
