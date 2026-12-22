@@ -119,8 +119,10 @@ vi.mock('./shared/Modal/Modal', () => ({
     );
   },
 }));
+const { promptShowSpy } = vi.hoisted(() => ({ promptShowSpy: vi.fn(async () => 'Cancel') }));
 vi.mock('./general/PromptComponent', () => ({
-  default: React.forwardRef(function PromptStub() {
+  default: React.forwardRef(function PromptStub(_props: any, ref: any) {
+    React.useImperativeHandle(ref, () => ({ show: promptShowSpy }));
     return null;
   }),
 }));
@@ -602,7 +604,7 @@ describe('MesheryCredentialComponent schema forms and toolbar actions', () => {
     expect(await screen.findByText('prom-edit')).toBeInTheDocument();
 
     // 1. Failed save keeps the edit dialog open with its data intact.
-    fireEvent.click(screen.getByRole('button', { name: /edit/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit prom-edit' }));
     fireEvent.click(screen.getByTestId('modal-save-btn'));
     await waitFor(() => {
       expect(callCount).toBe(1);
@@ -637,5 +639,56 @@ describe('MesheryCredentialComponent schema forms and toolbar actions', () => {
       'data-title',
       'Create Credential',
     );
+  });
+});
+
+describe('MesheryCredentialComponent row action aria-labels', () => {
+  beforeEach(() => {
+    canViewSpy.mockReturnValue(true);
+    promptShowSpy.mockClear();
+    storedCredentials = [
+      {
+        id: '00000000-0000-0000-0000-000000000201',
+        name: 'prod-k8s-cred',
+        type: 'kubernetes',
+        createdAt: '2026-11-11T10:00:00Z',
+        updatedAt: '2026-11-11T10:00:00Z',
+      },
+      {
+        id: '00000000-0000-0000-0000-000000000202',
+        type: 'prometheus',
+        createdAt: '2026-11-11T10:00:00Z',
+        updatedAt: '2026-11-11T10:00:00Z',
+      } as any,
+    ];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (req) =>
+      credentialsResponse(new URL((req as Request).url)),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('exposes row-qualified Edit and Delete accessible names and triggers handlers on click', async () => {
+    renderPage();
+    expect(await screen.findByText('prod-k8s-cred')).toBeInTheDocument();
+
+    const editNamedBtn = screen.getByRole('button', { name: 'Edit prod-k8s-cred' });
+    const deleteNamedBtn = screen.getByRole('button', { name: 'Delete prod-k8s-cred' });
+    expect(editNamedBtn).toBeInTheDocument();
+    expect(deleteNamedBtn).toBeInTheDocument();
+
+    // Fallback labels when credential name is absent
+    expect(screen.getByRole('button', { name: 'Edit Credential' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete Credential' })).toBeInTheDocument();
+
+    fireEvent.click(editNamedBtn);
+    expect(screen.getByTestId('credential-modal')).toHaveAttribute('data-title', 'Edit Credential');
+
+    fireEvent.click(deleteNamedBtn);
+    await waitFor(() => {
+      expect(promptShowSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });
