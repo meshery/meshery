@@ -69,6 +69,24 @@ describe('renderLegend label escaping', () => {
     );
   });
 
+  it('distinguishes empty and missing labels without reading inherited properties', () => {
+    const result = [
+      {
+        metric: { 'service-name': '', constructor: 'checkout', ['__proto__']: 'primary' },
+        values: [[60, '1']],
+      },
+      { metric: {}, values: [[60, '2']] },
+    ];
+    const series = parsePromMatrix(
+      { data: { resultType: 'matrix', result } },
+      '[{{service-name}}] [{{constructor}}] [{{__proto__}}]',
+    );
+    expect(series.map((s) => s.name)).toEqual([
+      '[] [checkout] [primary]',
+      '[{{service-name}}] [] []',
+    ]);
+  });
+
   it('preserves unmatched extended tokens and clears missing legacy tokens per series', () => {
     const result = [
       { metric: { job: 'api', 'service-name': 'checkout' }, values: [[60, '1']] },
