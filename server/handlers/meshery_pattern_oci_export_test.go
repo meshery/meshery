@@ -437,11 +437,11 @@ func TestDesignFileAsYAML_KeepsStoredValues(t *testing.T) {
 	}{
 		{
 			"JSON",
-			`{"name":"web","metadata":{"team":"blue"},"components":[{"metadata":{"custom":"keep-me"},"configuration":{"ids":[9007199254740993]}}],"relationships":[{"metadata":{"custom":"keep-me"}}]}`,
+			`{"name":"web","metadata":{"team":"blue"},"components":[{"metadata":{"custom":"keep-me","nested":{"ids":[9007199254740993]}},"configuration":{"ids":[9007199254740993]}}],"relationships":[{"metadata":{"custom":"keep-me","nested":{"ids":[9007199254740993]}}}]}`,
 		},
 		{
 			"YAML aliases and a root merge key",
-			"defaults: &defaults {custom: keep-me}\n<<: {metadata: {team: blue}}\nname: web\ncomponents:\n- metadata: *defaults\n  configuration: {ids: [9007199254740993]}\nrelationships:\n- metadata: {<<: *defaults}\n",
+			"defaults: &defaults {custom: keep-me, nested: {ids: [9007199254740993]}}\n<<: {metadata: {team: blue}}\nname: web\ncomponents:\n- metadata: *defaults\n  configuration: {ids: [9007199254740993]}\nrelationships:\n- metadata: {<<: *defaults}\n",
 		},
 	}
 	for _, tt := range tests {
@@ -459,8 +459,10 @@ func TestDesignFileAsYAML_KeepsStoredValues(t *testing.T) {
 			require.Len(t, got.Components, 1)
 			require.Len(t, got.Relationships, 1)
 			assert.Equal(t, "keep-me", got.Components[0].Metadata["custom"], string(out))
+			assert.Equal(t, map[string]any{"ids": []any{9007199254740993}}, got.Components[0].Metadata["nested"], string(out))
 			assert.Equal(t, map[string]any{"ids": []any{9007199254740993}}, got.Components[0].Configuration, string(out))
 			assert.Equal(t, "keep-me", got.Relationships[0].Metadata["custom"], string(out))
+			assert.Equal(t, map[string]any{"ids": []any{9007199254740993}}, got.Relationships[0].Metadata["nested"], string(out))
 		})
 	}
 }
