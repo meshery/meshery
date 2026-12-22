@@ -24,34 +24,71 @@ skip_unless_kubernetes() {
 # condition: a pod leaves it only once all of its containers exist, and from
 # then on each container has logs, including a crash-looping one's last run.
 # Waiting for Ready instead would block on an unready pod whose logs system logs
-# reads fine. A timeout is not a failure here: the test then runs and reports
-# whatever system logs does.
+# reads fine. Pods still Pending at the deadline are not a failure here: the
+# test then runs and reports whatever system logs does. A failed kubectl call
+# never counts as "nothing is Pending"; if the last call before the deadline
+# failed, the helper returns non-zero.
 wait_for_meshery_pods_started() {
     command -v kubectl >/dev/null 2>&1 || return 0
-    local deadline=$((SECONDS + 180))
-    while [[ -n "$(kubectl -n meshery get pods --field-selector=status.phase=Pending -o name 2>/dev/null)" ]]; do
+    local deadline=$((SECONDS + 180)) pending listed
+    while true; do
+        listed=false
+        if pending="$(kubectl -n meshery get pods --field-selector=status.phase=Pending -o name)"; then
+            listed=true
+            if [[ -z "$pending" ]]; then
+                return 0
+            fi
+        fi
         if ((SECONDS >= deadline)); then
-            return 0
+            [[ "$listed" == true ]] && return 0
+            return 1
         fi
         sleep 5
     done
+}
+
+# Prints the names of all pods in the meshery namespace, one per line.
+meshery_namespace_pods() {
+    kubectl -n meshery get pods -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}'
+}
+
+# Prints, sorted, the pods in the meshery namespace that have log output in at
+# least one container. Logs only grow, so each of these must be a source of a
+# later system logs run; a container that has written nothing yet produces no
+# log line, so it is not expected.
+pods_with_logs() {
+    local pods pod containers container found=""
+    pods="$(meshery_namespace_pods)" || return 1
+    for pod in $pods; do
+        containers="$(kubectl -n meshery get pod "$pod" -o jsonpath='{.spec.containers[*].name}')" || return 1
+        for container in $containers; do
+            kubectl -n meshery logs "$pod" -c "$container" --limit-bytes=1 >"$BATS_TEST_TMPDIR/first-log-byte" || return 1
+            if [[ -s "$BATS_TEST_TMPDIR/first-log-byte" ]]; then
+                found+="$pod"$'\n'
+                break
+            fi
+        done
+    done
+    printf '%s' "$found" | sort -u
 }
 
 # Prints, sorted, the pods a Deployment selects with its own label selector.
 # This identifies a component's pods independently of how system logs matches
 # component names.
 deployment_pods() {
-    local selector
+    local selector pods
     selector="$(kubectl -n meshery get deployment "$1" \
         -o go-template='{{range $k, $v := .spec.selector.matchLabels}}{{$k}}={{$v}},{{end}}')" || return 1
-    kubectl -n meshery get pods -l "${selector%,}" \
-        -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}' | sort -u
+    pods="$(kubectl -n meshery get pods -l "${selector%,}" \
+        -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}')" || return 1
+    sort -u <<<"$pods"
 }
 
 # Prints, sorted, the pods in the meshery namespace whose names contain $1.
 namespace_pods_matching() {
-    kubectl -n meshery get pods -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}' \
-        | grep -F -- "$1" | sort -u
+    local pods
+    pods="$(meshery_namespace_pods)" || return 1
+    grep -F -- "$1" <<<"$pods" | sort -u
 }
 
 # Prints, sorted, the distinct pods that the log lines in $output came from.
@@ -63,7 +100,18 @@ log_source_pods() {
 
 @test "[cut=System][tg=System Management] mesheryctl system logs prints Meshery logs" {
     if [[ "$PLATFORM_UNDER_TEST" == "kubernetes" ]]; then
-        wait_for_meshery_pods_started
+        wait_for_meshery_pods_started || fail "kubectl could not list the pods in the meshery namespace"
+    fi
+
+    local check_pods=false server_pod expected_pods
+    if [[ "$PLATFORM_UNDER_TEST" == "kubernetes" ]] && command -v kubectl >/dev/null 2>&1; then
+        check_pods=true
+        server_pod="$(deployment_pods meshery)"
+        # Read before system logs runs, so every pod listed already has logs.
+        expected_pods="$(pods_with_logs)" || fail "kubectl could not read the logs of the pods in the meshery namespace"
+        if [[ "$(grep -c . <<<"$expected_pods")" -lt 2 ]]; then
+            fail "precondition: expected at least two pods with logs in the meshery namespace, found:"$'\n'"$expected_pods"
+        fi
     fi
 
     run "$MESHERYCTL_BIN" system logs
@@ -71,11 +119,16 @@ log_source_pods() {
 
     assert_output --partial "Starting Meshery logging..."
 
-    if [[ "$PLATFORM_UNDER_TEST" == "kubernetes" ]] && command -v kubectl >/dev/null 2>&1; then
-        local server_pod
-        server_pod="$(deployment_pods meshery)"
-        if ! grep -qxF -- "$server_pod" <<<"$(log_source_pods)"; then
-            fail "expected log lines from the Meshery server pod $server_pod, got sources:"$'\n'"$(log_source_pods)"
+    if [[ "$check_pods" == true ]]; then
+        local sources missing
+        sources="$(log_source_pods)"
+        if ! grep -qxF -- "$server_pod" <<<"$sources"; then
+            fail "expected log lines from the Meshery server pod $server_pod, got sources:"$'\n'"$sources"
+        fi
+        # With no component named, system logs reads every pod in the namespace.
+        missing="$(comm -23 <(printf '%s\n' "$expected_pods") <(printf '%s\n' "$sources"))"
+        if [[ -n "$missing" ]]; then
+            fail "expected log lines from every pod with logs; missing:"$'\n'"$missing"$'\n'"got sources:"$'\n'"$sources"
         fi
     fi
 }
@@ -118,17 +171,22 @@ log_source_pods() {
 @test "[cut=System][tg=System Management] mesheryctl system logs --follow keeps streaming until stopped" {
     skip_unless_kubernetes
 
+    local expected
+    expected="$(deployment_pods meshery)"
+
     # timeout exits with 124 only if the command was still running when the time ran out.
     run timeout --kill-after=5 20 "$MESHERYCTL_BIN" system logs meshery --follow
     assert_equal "$status" 124
 
-    assert_equal "$(log_source_pods)" "$(deployment_pods meshery)"
+    assert_equal "$(log_source_pods)" "$expected"
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs rejects a nonexistent component" {
     skip_unless_kubernetes
 
-    if [[ -n "$(namespace_pods_matching not-a-meshery-component)" ]]; then
+    local existing
+    existing="$(namespace_pods_matching not-a-meshery-component)"
+    if [[ -n "$existing" ]]; then
         fail "precondition: a pod named like not-a-meshery-component exists in the meshery namespace"
     fi
 
