@@ -2145,6 +2145,15 @@ func addMeshkitErr(res *meshes.EventsResponse, err error) {
 	}
 }
 
+func isDesignSaveValidationCode(code string) bool {
+	switch code {
+	case models.ErrPublishedVisibilityCode, models.ErrNilPatternCode, models.ErrInvalidDesignVersionCode:
+		return true
+	default:
+		return false
+	}
+}
+
 func (h *Handler) handlePatternUpdate(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -2257,7 +2266,7 @@ func (h *Handler) handlePatternUpdate(
 		var meshkitErr errors.Error
 		if len(resp) > 0 && json.Unmarshal(resp, &meshkitErr) == nil && len(meshkitErr.ShortDescription) > 0 {
 			errPatternSave = &meshkitErr
-			if _, tagged := httputil.ProviderStatusCode(err); !tagged {
+			if _, tagged := httputil.ProviderStatusCode(err); !tagged && isDesignSaveValidationCode(meshkitErr.Code) {
 				status = http.StatusBadRequest
 			}
 		}

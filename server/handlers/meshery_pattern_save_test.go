@@ -369,6 +369,40 @@ func TestHandlePatternUpdate_PreservesUpstreamProviderStatus(t *testing.T) {
 	}
 }
 
+func TestHandlePatternUpdate_UntaggedInternalSaveErrorReturnsInternalServerError(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+
+	internalErr := models.ErrDBPut(fmt.Errorf("database unavailable"))
+	internalBody, err := json.Marshal(internalErr)
+	if err != nil {
+		t.Fatalf("marshal internal error: %v", err)
+	}
+	provider := &failingPatternSaveProvider{
+		DefaultLocalProvider: f.provider,
+		resp:                 internalBody,
+		err:                  internalErr,
+	}
+
+	body := `{"name":"envelope","patternData":{"id":"` + id.String() + `","name":"demo"}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+	rec := httptest.NewRecorder()
+	f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	var resp meshkitErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrDBPutCode {
+		t.Fatalf("error code = %q, want %q", resp.Code, models.ErrDBPutCode)
+	}
+}
+
 func TestCloneMesheryPatternHandler_ConvertsPublishedLegacyDesign(t *testing.T) {
 	f := newPatternPOSTFixture(t)
 	id := uuid.Must(uuid.NewV4())
