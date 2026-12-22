@@ -99,15 +99,16 @@ func TestGetOrganizations_LocalProviderPageSize(t *testing.T) {
 // not with the 502 the generic provider fallback produces.
 func TestGetOrganizations_InvalidPaginationIsBadRequest(t *testing.T) {
 	cases := []struct {
-		name  string
-		query string
+		name     string
+		query    string
+		wantCode string
 	}{
-		{name: "non-numeric page", query: "?page=abc"},
-		{name: "negative page", query: "?page=-1"},
-		{name: "page beyond 32 bits", query: "?page=99999999999"},
-		{name: "non-numeric page size", query: "?pageSize=abc"},
-		{name: "negative page size", query: "?pageSize=-5"},
-		{name: "page size beyond 32 bits", query: "?pageSize=99999999999"},
+		{name: "non-numeric page", query: "?page=abc", wantCode: models.ErrPageNumberCode},
+		{name: "negative page", query: "?page=-1", wantCode: models.ErrPageNumberCode},
+		{name: "page beyond 32 bits", query: "?page=99999999999", wantCode: models.ErrPageNumberCode},
+		{name: "non-numeric page size", query: "?pageSize=abc", wantCode: models.ErrPageSizeCode},
+		{name: "negative page size", query: "?pageSize=-5", wantCode: models.ErrPageSizeCode},
+		{name: "page size beyond 32 bits", query: "?pageSize=99999999999", wantCode: models.ErrPageSizeCode},
 	}
 
 	for _, tc := range cases {
@@ -122,6 +123,13 @@ func TestGetOrganizations_InvalidPaginationIsBadRequest(t *testing.T) {
 
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			body := decodeErrorBody(t, rec.Body.Bytes())
+			if body.Code != tc.wantCode {
+				t.Errorf("error code = %q, want %q", body.Code, tc.wantCode)
+			}
+			if body.Error == "" {
+				t.Error("error message is empty")
 			}
 		})
 	}
