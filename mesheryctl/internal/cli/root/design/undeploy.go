@@ -36,19 +36,19 @@ var designUndeployCmd = &cobra.Command{
 	Long: `Undeploy design will trigger undeploy of design.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/undeploy`,
 	Example: `
-// Undeploy design by providing file path
-mesheryctl design undeploy -f [filepath]
+// Undeploy design by providing file path or URL
+mesheryctl design undeploy -f [file | URL]
 	`,
 
 	Args: func(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("file") && strings.TrimSpace(file) == "" {
-			errMsg := `Usage: mesheryctl design undeploy -f [filepath]`
+			errMsg := `Usage: mesheryctl design undeploy -f [file | URL]`
 			return ErrUndeployDesign(fmt.Errorf("%s", errMsg))
 		}
 
 		if len(args) == 0 && file == "" {
 			return ErrUndeployDesign(
-				fmt.Errorf("provide either a design ID or -f [filepath]"),
+				fmt.Errorf("provide either a design ID or -f [file | URL]"),
 			)
 		}
 
@@ -77,32 +77,37 @@ mesheryctl design undeploy -f [filepath]
 		design := ""
 		isID := false
 		if len(args) > 0 {
-			design, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), args[0], "pattern")
+			designArg := strings.TrimSpace(args[0])
+			design, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), designArg, "pattern")
 			if err != nil {
 				return err
 			}
-		}
-
-		// Delete the design using the id
-		if isID {
-			err := utils.DeleteConfiguration(mctlCfg.GetBaseMesheryURL(), design, "pattern")
-			if err != nil {
-				return ErrDeleteDesign(err, args[0])
+			// Delete the design using the id
+			if isID {
+				err := utils.DeleteConfiguration(mctlCfg.GetBaseMesheryURL(), design, "pattern")
+				if err != nil {
+					return ErrDeleteDesign(err, designArg)
+				}
+				utils.Log.Infof("design %s deleted", designArg)
+				return nil
 			}
-			utils.Log.Infof("design %s deleted", args[0])
-			return nil
 		}
 
 		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy"
 
-		if !utils.IsValidUrl(file) {
+		trimmedFile := strings.TrimSpace(file)
+		if utils.IsValidUrl(trimmedFile) {
+			content, err := fetchDesignFile(trimmedFile)
+			if err != nil {
+				return err
+			}
+			designFile = string(content)
+		} else {
 			content, err := os.ReadFile(file)
 			if err != nil {
 				return utils.ErrFileRead(err)
 			}
 			designFile = string(content)
-		} else {
-			return utils.ErrInvalidArgument(fmt.Errorf("URLs are not currently supported"))
 		}
 
 		payload := models.MesheryPatternFileDeployPayload{
@@ -139,5 +144,5 @@ mesheryctl design undeploy -f [filepath]
 }
 
 func init() {
-	designUndeployCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file")
+	designUndeployCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file or URL")
 }

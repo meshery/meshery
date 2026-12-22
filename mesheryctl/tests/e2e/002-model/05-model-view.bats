@@ -47,6 +47,14 @@ setup() {
   assert_output --partial "No model(s) found for the given name  non-existent-model"
 }
 
+@test "[cut=Model][tg=Model View] mesheryctl model view rejects an unsupported output format" {
+  run "$MESHERYCTL_BIN" model view non-existent-model --output-format xml
+
+  assert_failure
+  assert_output --partial "Invalid value for --output-format 'xml'"
+  assert_output --partial "valid values are json yaml"
+}
+
 @test "[cut=Model][tg=Model View] mesheryctl model view supports JSON output" {
   run bash -c "printf '\n' | $MESHERYCTL_BIN model view amd-gpu -o json \
     | jq -e \"$REQUIRED_FIELDS\""

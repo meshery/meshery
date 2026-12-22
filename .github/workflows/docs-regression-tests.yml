@@ -8,6 +8,13 @@ on:
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
+      - "docs/tests/test_section_pages.py"
+      - "docs/layouts/partials/section-children.html"
+      - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar-nav-tree.html"
+      - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/tests/sidebar-toggle.test.js"
+      - "docs/static/js/main.js"
       - "docs/layouts/partials/pagination.html"
       - "docs/data/errorref/**"
       - "docs/data/versions.yml"
@@ -24,6 +31,13 @@ on:
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
+      - "docs/tests/test_section_pages.py"
+      - "docs/layouts/partials/section-children.html"
+      - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar-nav-tree.html"
+      - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/tests/sidebar-toggle.test.js"
+      - "docs/static/js/main.js"
       - "docs/layouts/partials/pagination.html"
       - "docs/data/errorref/**"
       - "docs/data/versions.yml"
@@ -45,6 +59,7 @@ jobs:
   docs-regression-tests:
     name: Run docs regression tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
@@ -73,6 +88,9 @@ jobs:
       - name: Run version navigation and layout tests
         run: python3 docs/tests/test_version_navigation.py
 
+      - name: Test the docs sidebar toggle
+        run: node --test docs/tests/sidebar-toggle.test.js
+
       - name: Install Hugo Extended
         uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3
         with:
@@ -81,3 +99,6 @@ jobs:
 
       - name: Run pagination tests
         run: python3 docs/tests/test_pagination.py
+
+      - name: Test docs section listings
+        run: python3 docs/tests/test_section_pages.py

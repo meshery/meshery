@@ -4642,6 +4642,15 @@
         "short_description": "Meshery Server could not index saved performance results by profile",
         "probable_cause": "The database is read-only, locked by another process or not reachable",
         "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1530": {
+        "name": "ErrStartingMetricsServerCode",
+        "code": "1530",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Error starting Prometheus metrics server",
+        "probable_cause": "Check if METRICS_PORT is already bound to another process",
+        "suggested_remediation": "Specify an open port for METRICS_PORT or unset it to disable"
       }
     }
   }
