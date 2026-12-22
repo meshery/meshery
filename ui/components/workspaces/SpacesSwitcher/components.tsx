@@ -364,17 +364,24 @@ export const ImportButton = ({ workspaceId, disabled = false, refetch, permissio
       body: importRequest.requestBody,
     })
       .unwrap()
-      .then((data) => {
+      .then(async (data) => {
         updateProgress({ showProgress: false });
         notify({
           message: `"${name}" design uploaded`,
           event_type: EVENT_TYPES.SUCCESS,
         });
         if (workspaceId) {
-          assignDesignToWorkspace({
-            workspaceId: workspaceId,
-            designId: data[0].id,
-          });
+          try {
+            await assignDesignToWorkspace({
+              workspaceId: workspaceId,
+              designId: data[0].id,
+            }).unwrap();
+          } catch {
+            notify({
+              message: `"${name}" was imported but could not be added to the workspace`,
+              event_type: EVENT_TYPES.ERROR,
+            });
+          }
         }
         handleImportModalClose();
         if (refetch) {
