@@ -17,6 +17,12 @@ func Paginate(page, pageSize uint) func(db *gorm.DB) *gorm.DB {
 		if pageSize == 0 || page <= uint(math.MaxInt)/pageSize {
 			offset = int(page * pageSize)
 		}
-		return db.Offset(offset).Limit(int(pageSize))
+		// pageSize wraps negative in the same way, and gorm treats a negative
+		// limit as no limit, so clamp it as well.
+		limit := math.MaxInt
+		if pageSize <= uint(math.MaxInt) {
+			limit = int(pageSize)
+		}
+		return db.Offset(offset).Limit(limit)
 	}
 }

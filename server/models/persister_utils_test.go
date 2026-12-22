@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -40,6 +41,9 @@ func TestPaginateHugePageReturnsNoRows(t *testing.T) {
 		// values are valid 32-bit unsigned numbers, so they reach Paginate
 		// unchanged from the page and pagesize query parameters.
 		{"offset beyond int64", 3_100_000_000, 3_100_000_000, 0},
+		// A pageSize above math.MaxInt must not wrap to a negative limit.
+		{"first page with the largest page size", 0, math.MaxUint, 5},
+		{"largest page with a page size of one", math.MaxUint, 1, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
