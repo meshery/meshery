@@ -235,6 +235,7 @@ export default React.memo(Modal);
  * @param {Object} [props.widgets={}] - Custom RJSF widgets.
  * @param {boolean} [props.isSubmitting=false] - Shows a spinner and disables submit while submitting.
  * @param {boolean} [props.submitDisabled=false] - Optional consumer-controlled flag to disable submit.
+ * @param {Function} [props.customValidate] - Optional RJSF custom validation function.
  */
 function RJSFModalWrapper({
   handleClose,
@@ -249,6 +250,7 @@ function RJSFModalWrapper({
   widgets = {},
   isSubmitting = false,
   submitDisabled = false,
+  customValidate = undefined,
 }) {
   const formRef = useRef();
   const formStateRef = useRef();
@@ -314,6 +316,7 @@ function RJSFModalWrapper({
             formRef={formRef}
             hideTitle={true}
             widgets={widgets}
+            customValidate={customValidate}
           />
         )}
       </ModalBody>
