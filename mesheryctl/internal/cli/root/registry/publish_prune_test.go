@@ -267,8 +267,18 @@ func TestWebsiteSystem_JSFormatPruneAndDryRun(t *testing.T) {
 	assert.FileExists(t, filepath.Join(integrationsDir, "data.js"))
 	assert.FileExists(t, filepath.Join(integrationsDir, publishedModelsManifestFile))
 
-	// Drop model-beta and prune.
+	// Dry-run dropping model-beta must report the planned removal without deleting files.
 	models = minimalPublishModels("model-alpha")
+	publishDryRun = true
+	require.NoError(t, websiteSystem())
+	out := logBuf.String()
+	assert.Contains(t, out, "Models to remove:")
+	assert.Contains(t, out, "model-beta")
+	assert.FileExists(t, filepath.Join(collectionsModelsDir, "model-beta", "model-beta.md"))
+	assert.DirExists(t, filepath.Join(imgsDir, "model-beta"))
+
+	// Drop model-beta and prune.
+	publishDryRun = false
 	require.NoError(t, websiteSystem())
 
 	_, err := os.Stat(filepath.Join(collectionsModelsDir, "model-beta"))
@@ -401,11 +411,14 @@ func TestRemoteProviderSystem_MixedCaseAndSpacesIconPrune(t *testing.T) {
 	// Dry-run must not invoke UpdateModelDefinition side effects (e.g. capabilities parsing).
 	models[0].Capabilities = "{not-json"
 	publishDryRun = true
-	var logBuf bytes.Buffer
-	utils.Log.UpdateLogOutput(&logBuf)
+	var meshkitLogBuf bytes.Buffer
+	prevMeshkitLog := meshkitRegistryUtils.Log
+	meshkitRegistryUtils.Log = meshkitRegistryUtils.SetupLogger("registry-publish-test", false, &meshkitLogBuf)
+	t.Cleanup(func() { meshkitRegistryUtils.Log = prevMeshkitLog })
 	require.NoError(t, remoteProviderSystem())
-	assert.NotContains(t, logBuf.String(), "error")
-	assert.NotContains(t, logBuf.String(), "invalid character")
+	assert.NotContains(t, meshkitLogBuf.String(), "error")
+	assert.NotContains(t, meshkitLogBuf.String(), "invalid character")
+	assert.Empty(t, meshkitLogBuf.String())
 
 	// Renaming "AWS EC2" to "aws-ec2" removes the old model dir while preserving active icons.
 	publishDryRun = false
@@ -505,6 +518,101 @@ func TestPublishRejectsUnsafeModelSlugsUpFront(t *testing.T) {
 				require.Error(t, err)
 				_, statErr := os.Stat(filepath.Join(modelsDir, "valid-model"))
 				assert.True(t, os.IsNotExist(statErr), "valid-model should not be written when another model slug is unsafe")
+			})
+		}
+	}
+}
+
+func TestRemoteProviderSystem_CaseOnlyRenamePreservesActiveModel(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	savePublishGlobals(t)
+
+	root := t.TempDir()
+	workDir := filepath.Join(root, "work")
+	modelsDir := filepath.Join(root, "rp-models")
+	imgsDir := filepath.Join(root, "rp-imgs")
+	require.NoError(t, os.MkdirAll(workDir, 0o755))
+	require.NoError(t, os.MkdirAll(modelsDir, 0o755))
+	require.NoError(t, os.MkdirAll(imgsDir, 0o755))
+	t.Chdir(workDir)
+
+	outputFormat = ""
+	modelsOutputPath = "rp-models"
+	imgsOutputPath = "rp-imgs"
+	components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+	relationships = nil
+	publishDryRun = false
+	publishPrune = true
+
+	models = minimalPublishModels("AWS")
+	require.NoError(t, remoteProviderSystem())
+	assert.FileExists(t, filepath.Join(modelsDir, "AWS", "model.json"))
+	assert.DirExists(t, filepath.Join(imgsDir, "aws"))
+
+	models = minimalPublishModels("aws")
+	require.NoError(t, remoteProviderSystem())
+	assert.FileExists(t, filepath.Join(modelsDir, "aws", "model.json"))
+	assert.DirExists(t, filepath.Join(imgsDir, "aws"))
+
+	gotManifest, err := os.ReadFile(filepath.Join(modelsDir, publishedModelsManifestFile))
+	require.NoError(t, err)
+	var slugs []string
+	require.NoError(t, json.Unmarshal(gotManifest, &slugs))
+	assert.Equal(t, []string{"aws"}, slugs)
+}
+
+func TestPruneRefusesEmptyModelsSource(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		run    func() error
+		format string
+		page   string
+	}{
+		{name: "remote-provider", run: remoteProviderSystem, format: "", page: "model.json"},
+		{name: "website-md", run: websiteSystem, format: "md", page: "index.md"},
+	} {
+		for _, dryRun := range []bool{false, true} {
+			mode := "apply"
+			if dryRun {
+				mode = "dry-run"
+			}
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				utils.SetupMeshkitLoggerTesting(t, false)
+				savePublishGlobals(t)
+
+				root := t.TempDir()
+				workDir := filepath.Join(root, "work")
+				modelsDir := filepath.Join(root, "models")
+				imgsDir := filepath.Join(root, "imgs")
+				require.NoError(t, os.MkdirAll(workDir, 0o755))
+				require.NoError(t, os.MkdirAll(filepath.Join(modelsDir, "existing"), 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(modelsDir, "existing", tc.page), []byte("keep"), 0o644))
+				require.NoError(t, os.MkdirAll(filepath.Join(imgsDir, "existing"), 0o755))
+				manifestBytes, err := json.Marshal([]string{"existing"})
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(modelsDir, publishedModelsManifestFile), manifestBytes, 0o644))
+				t.Chdir(workDir)
+
+				outputFormat = tc.format
+				modelsOutputPath = "models"
+				imgsOutputPath = "imgs"
+				models = nil
+				components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+				relationships = nil
+				publishDryRun = dryRun
+				publishPrune = true
+
+				err = tc.run()
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "refusing to prune")
+				assert.FileExists(t, filepath.Join(modelsDir, "existing", tc.page))
+				assert.DirExists(t, filepath.Join(imgsDir, "existing"))
+
+				gotManifest, readErr := os.ReadFile(filepath.Join(modelsDir, publishedModelsManifestFile))
+				require.NoError(t, readErr)
+				var slugs []string
+				require.NoError(t, json.Unmarshal(gotManifest, &slugs))
+				assert.Equal(t, []string{"existing"}, slugs)
 			})
 		}
 	}

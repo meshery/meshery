@@ -108,6 +108,7 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		componentCSVHelper := &meshkitRegistryUtils.ComponentCSVHelper{}
 		relationshipCSVHelper := &meshkitRegistryUtils.RelationshipCSVHelper{}
 		url := GoogleSpreadSheetURL + sheetID
+		parsedModelsSheet := false
 
 		for _, v := range resp.Sheets {
 			switch v.Properties.Title {
@@ -124,6 +125,7 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 					utils.Log.Error(err)
 					return err
 				}
+				parsedModelsSheet = true
 			case "Components":
 				componentCSVHelper, err = meshkitRegistryUtils.NewComponentCSVHelper(url, v.Properties.Title, v.Properties.SheetId, componentCSVFilePath)
 				if err != nil {
@@ -156,6 +158,10 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		models = modelCSVHelper.Models
 		components = componentCSVHelper.Components
 		relationships = relationshipCSVHelper.Relationships
+
+		if publishPrune && !parsedModelsSheet {
+			return ErrPublish(fmt.Errorf("refusing to prune: spreadsheet has no %q sheet", "Models"), system)
+		}
 
 		switch system {
 		case "meshery":
@@ -219,7 +225,7 @@ func remoteProviderSystem() error {
 	if err != nil {
 		return err
 	}
-	plan, err := buildPublishPlan(layout, slugs)
+	plan, err := buildPublishPlan(layout, slugs, publishPrune)
 	if err != nil {
 		return err
 	}
@@ -264,7 +270,7 @@ func websiteSystem() error {
 	if err != nil {
 		return err
 	}
-	plan, err := buildPublishPlan(layout, slugs)
+	plan, err := buildPublishPlan(layout, slugs, publishPrune)
 	if err != nil {
 		return err
 	}
