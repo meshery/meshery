@@ -158,8 +158,11 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
 
     if (applyInitialCompatibility()) return;
 
+    const maxAttempts = 20;
+    let attempts = 0;
     const timer = setInterval(() => {
-      if (applyInitialCompatibility()) {
+      attempts += 1;
+      if (applyInitialCompatibility() || technologyEdited.current || attempts >= maxAttempts) {
         clearInterval(timer);
       }
     }, 50);
@@ -215,9 +218,27 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     if (!isCompatibilityChanged(labels)) return savedCompatibility ?? [];
 
     const selectedLabels = new Set(labels.map(_.toLower));
-    return technologyModels
-      .filter((model) => selectedLabels.has(_.toLower(model.displayName)))
+    const visibleLabels = new Set(technologyModels.map((model) => _.toLower(model.displayName)));
+    const preservedLabels = new Set<string>();
+    const preserved = (savedCompatibility ?? []).filter((name) => {
+      const label = meshModels.find(
+        (model) => model.displayName && _.toLower(model.name) === _.toLower(name),
+      )?.displayName;
+      const normalizedLabel = label ? _.toLower(label) : '';
+      if (!normalizedLabel || !visibleLabels.has(normalizedLabel)) return true;
+      if (selectedLabels.has(normalizedLabel)) {
+        preservedLabels.add(normalizedLabel);
+        return true;
+      }
+      return false;
+    });
+    const selected = technologyModels
+      .filter((model) => {
+        const normalizedLabel = _.toLower(model.displayName);
+        return selectedLabels.has(normalizedLabel) && !preservedLabels.has(normalizedLabel);
+      })
       .map((model) => model.name);
+    return _.uniq([...preserved, ...selected]);
   };
 
   const handlePublish = (formData) => {

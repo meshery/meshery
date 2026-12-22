@@ -901,6 +901,56 @@ func TestHandleProviderPatternSaveError_InvalidVersionReturnsBadRequest(t *testi
 	assert.Equal(t, []any{"Set the design file's version to a semver string such as 0.0.1 and save again"}, payload["suggestedRemediation"])
 }
 
+func TestHandleProviderPatternSaveError_SanitizesBodyWithoutShortDescription(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4())
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	provider := &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	eventBuilder := _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create)
+
+	tests := []struct {
+		name     string
+		body     []byte
+		err      error
+		wantCode string
+	}{
+		{
+			name:     "meshkit code without short description strips unrelated fields",
+			body:     []byte(`{"code":"ERR-SAVE-TEST","internalSecret":"do-not-leak"}`),
+			err:      fmt.Errorf("provider rejected save"),
+			wantCode: "ERR-SAVE-TEST",
+		},
+		{
+			name:     "empty json object falls back to ErrSavePattern",
+			body:     []byte(`{}`),
+			err:      nil,
+			wantCode: ErrSavePatternCode,
+		},
+		{
+			name:     "unrelated json object falls back to ErrSavePattern without echoing raw fields",
+			body:     []byte(`{"internalSecret":"do-not-leak"}`),
+			err:      fmt.Errorf("provider rejected save"),
+			wantCode: ErrSavePatternCode,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.handleProviderPatternSaveError(rec, eventBuilder, userID, tc.body, tc.err, provider, "test-token")
+
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+			assert.NotContains(t, rec.Body.String(), "internalSecret")
+			assert.NotContains(t, rec.Body.String(), "do-not-leak")
+
+			var payload map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+			assert.Equal(t, tc.wantCode, payload["code"])
+			assert.NotEmpty(t, payload["error"])
+		})
+	}
+}
+
 func TestErrRequestBody_NilError(t *testing.T) {
 	err := ErrRequestBody(nil)
 	if err == nil {

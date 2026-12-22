@@ -33,6 +33,7 @@ const mockGetProviderCapabilities = vi.fn();
 const mockGetMeshModels = vi.fn();
 
 let mockState: any = { ui: { user: { id: 'u1', roleNames: ['admin'] } } };
+let mockFormRefMounted = true;
 
 vi.mock('react-redux', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-redux')>()),
@@ -160,7 +161,7 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
         schemaRef.current = { ...jsonSchema };
       }, [jsonSchema]);
       React.useImperativeHandle(
-        formRef,
+        mockFormRefMounted ? formRef : null,
         () => ({
           state: {
             formData: data,
@@ -845,7 +846,7 @@ describe('InfoModal', () => {
         catalogData: {
           patternInfo: 'Edited before the registry responded',
           compatibility: editTechnology
-            ? ['kubernetes', 'crossplane']
+            ? ['crossplane-types', 'unlisted-model', 'kubernetes']
             : ['crossplane-types', 'unlisted-model'],
         },
       });
@@ -1063,7 +1064,46 @@ describe('InfoModal', () => {
   });
 
   it.each(['Save', 'Publish to Catalog'])(
-    'honors an explicit Technology clear on %s with a partial registry',
+    'preserves unlabeled saved compatibility after editing visible Technology on %s with a partial registry',
+    async (action) => {
+      const user = userEvent.setup();
+      mockGetMeshModels.mockResolvedValueOnce({
+        models: [{ name: 'kubernetes', displayName: 'Kubernetes' }],
+      });
+      render(
+        <InfoModal
+          infoModalOpen={true}
+          handleInfoModalClose={vi.fn()}
+          resourceOwnerID="u1"
+          selectedResource={{
+            ...baseSelectedResource,
+            catalogData: { ...baseSelectedResource.catalogData, compatibility: ['unlisted-model'] },
+          }}
+          patternFetcher={vi.fn()}
+        />,
+      );
+      const technology = await screen.findByRole('listbox', { name: 'Technology' });
+      await screen.findByRole('option', { name: 'Kubernetes' });
+      await user.selectOptions(technology, 'Kubernetes');
+      if (action === 'Save') {
+        await user.click(screen.getByTestId('visibility-menu'));
+        await user.click(screen.getByRole('button', { name: action }));
+        await waitFor(() => expect(updatePatternMock).toHaveBeenCalledTimes(1));
+        expect(
+          JSON.parse(updatePatternMock.mock.calls[0]![0].updateBody).catalogData.compatibility,
+        ).toEqual(['unlisted-model', 'kubernetes']);
+      } else {
+        await user.click(screen.getByRole('button', { name: action }));
+        await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
+        expect(
+          JSON.parse(publishMock.mock.calls[0]![0].publishBody).catalogData.compatibility,
+        ).toEqual(['unlisted-model', 'kubernetes']);
+      }
+    },
+  );
+
+  it.each(['Save', 'Publish to Catalog'])(
+    'keeps unlabeled saved compatibility when visible Technology is selected then cleared on %s',
     async (action) => {
       const user = userEvent.setup();
       mockGetMeshModels.mockResolvedValueOnce({
@@ -1091,11 +1131,76 @@ describe('InfoModal', () => {
         await waitFor(() => expect(updatePatternMock).toHaveBeenCalledTimes(1));
         expect(
           JSON.parse(updatePatternMock.mock.calls[0]![0].updateBody).catalogData.compatibility,
-        ).toEqual([]);
+        ).toEqual(['unlisted-model']);
       } else {
         await user.click(screen.getByRole('button', { name: action }));
-        expect(publishMock).not.toHaveBeenCalled();
+        await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
+        expect(
+          JSON.parse(publishMock.mock.calls[0]![0].publishBody).catalogData.compatibility,
+        ).toEqual(['unlisted-model']);
       }
     },
   );
+
+  it('sends empty compatibility on Save when a visible saved Technology is cleared', async () => {
+    const user = userEvent.setup();
+    mockGetMeshModels.mockResolvedValueOnce({
+      models: [{ name: 'kubernetes', displayName: 'Kubernetes' }],
+    });
+    render(
+      <InfoModal
+        infoModalOpen={true}
+        handleInfoModalClose={vi.fn()}
+        resourceOwnerID="u1"
+        selectedResource={baseSelectedResource}
+        patternFetcher={vi.fn()}
+      />,
+    );
+    const technology = await screen.findByRole('listbox', { name: 'Technology' });
+    await waitFor(() => expect(technology).toHaveValue(['Kubernetes']));
+    await user.deselectOptions(technology, 'Kubernetes');
+    await user.click(screen.getByTestId('visibility-menu'));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updatePatternMock).toHaveBeenCalledTimes(1));
+    expect(
+      JSON.parse(updatePatternMock.mock.calls[0]![0].updateBody).catalogData.compatibility,
+    ).toEqual([]);
+  });
+
+  it('stops polling for formRef mount after bounded retries', async () => {
+    mockFormRefMounted = false;
+    mockGetMeshModels.mockResolvedValueOnce({
+      models: [{ name: 'kubernetes', displayName: 'Kubernetes' }],
+    });
+    vi.useFakeTimers();
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    try {
+      render(
+        <InfoModal
+          infoModalOpen={true}
+          handleInfoModalClose={vi.fn()}
+          resourceOwnerID="u1"
+          selectedResource={baseSelectedResource}
+          patternFetcher={vi.fn()}
+        />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const pollCallIndex = setIntervalSpy.mock.calls.findIndex(([, delay]) => delay === 50);
+      expect(pollCallIndex).toBeGreaterThanOrEqual(0);
+      const pollTimerId = setIntervalSpy.mock.results[pollCallIndex]?.value;
+      expect(clearIntervalSpy).not.toHaveBeenCalledWith(pollTimerId);
+      await act(async () => {
+        vi.advanceTimersByTime(50 * 20);
+      });
+      expect(clearIntervalSpy).toHaveBeenCalledWith(pollTimerId);
+    } finally {
+      setIntervalSpy.mockRestore();
+      clearIntervalSpy.mockRestore();
+      mockFormRefMounted = true;
+      vi.useRealTimers();
+    }
+  });
 });

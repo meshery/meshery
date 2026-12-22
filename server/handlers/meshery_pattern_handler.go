@@ -289,7 +289,10 @@ func designSaveError(body []byte, err error) (status int, saveErr error) {
 	status = providerStatusOrInternal(err)
 
 	var meshkitErr errors.Error
-	if len(body) > 0 && json.Unmarshal(body, &meshkitErr) == nil && len(meshkitErr.ShortDescription) > 0 {
+	errorParsingToMeshkitError := json.Unmarshal(body, &meshkitErr)
+	hasMeshkitFields := errorParsingToMeshkitError == nil &&
+		((meshkitErr.Code != "" && meshkitErr.Code != "None") || len(meshkitErr.ShortDescription) > 0)
+	if len(body) > 0 && hasMeshkitFields {
 		saveErr = &meshkitErr
 		if _, tagged := httputil.ProviderStatusCode(err); !tagged && isDesignSaveValidationCode(meshkitErr.Code) {
 			status = http.StatusBadRequest
