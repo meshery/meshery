@@ -941,8 +941,9 @@ func designOCIRepositoryName(designName string) string {
 // The design is decoded into design.PatternFile, which renames legacy keys, but
 // that type's YAML encoding drops the metadata keys its schema does not name,
 // and holds JSON numbers as float64, which rounds an integer above 2^53. So the
-// metadata of the design, its components and its relationships, and the
-// component configurations, are restored from the stored design.
+// metadata of the design, its components, their models and its relationships,
+// and the component configurations and styles, are restored from the stored
+// design.
 func designFileAsYAML(designFile string) ([]byte, error) {
 	var designPattern design.PatternFile
 	if err := encoding.Unmarshal([]byte(designFile), &designPattern); err != nil {
@@ -968,7 +969,7 @@ func designFileAsYAML(designFile string) ([]byte, error) {
 	root := &doc
 	restoreKey(root, stored, "metadata")
 	for list, keys := range map[string][]string{
-		"components":    {"metadata", "configuration"},
+		"components":    {"metadata", "configuration", "model", "styles"},
 		"relationships": {"metadata"},
 	} {
 		encodedList, storedList := yamlValue(root, list), yamlValue(stored, list)
@@ -1126,8 +1127,13 @@ type yamlPick struct {
 // designRestoredValues is the part of a stored design that designFileAsYAML
 // restores.
 var designRestoredValues = &yamlPick{keys: map[string]*yamlPick{
-	"metadata":      nil,
-	"components":    {items: &yamlPick{keys: map[string]*yamlPick{"metadata": nil, "configuration": nil}}},
+	"metadata": nil,
+	"components": {items: &yamlPick{keys: map[string]*yamlPick{
+		"metadata":      nil,
+		"configuration": nil,
+		"model":         {keys: map[string]*yamlPick{"metadata": nil}},
+		"styles":        nil,
+	}}},
 	"relationships": {items: &yamlPick{keys: map[string]*yamlPick{"metadata": nil}}},
 }}
 
@@ -1145,6 +1151,11 @@ func (c *yamlNodeCopier) copy(node *yaml.Node, pick *yamlPick) (*yaml.Node, erro
 		return nil, stderrors.New("design: aliases expand to more than the design holds")
 	}
 	out := &yaml.Node{Kind: node.Kind, Tag: node.Tag, Value: node.Value}
+	// The encoder writes a multi-line string as a literal block, which cannot
+	// be read back when the string starts with a tab.
+	if out.Tag == "!!str" && strings.HasPrefix(out.Value, "\t") {
+		out.Style = yaml.DoubleQuotedStyle
+	}
 	add := func(child *yaml.Node, childPick *yamlPick) error {
 		childCopy, err := c.copy(child, childPick)
 		if err == nil {

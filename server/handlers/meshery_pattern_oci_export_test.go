@@ -468,6 +468,76 @@ func TestDesignFileAsYAML_KeepsStoredValues(t *testing.T) {
 	}
 }
 
+// TestDesignFileAsYAML_ModelMetadataAndStyles covers unknown keys and integers
+// above 2^53 in a component's model metadata and styles.
+func TestDesignFileAsYAML_ModelMetadataAndStyles(t *testing.T) {
+	tests := []struct {
+		name       string
+		designFile string
+	}{
+		{"JSON", `{"name":"web","components":[{"model":{"name":"kubernetes","metadata":{"source_uri":"git://models","revision":9007199254740993}},"styles":{"custom":"keep-me","revision":9007199254740993}}],"relationships":[]}`},
+		{"YAML", "name: web\ncomponents:\n- model:\n    name: kubernetes\n    metadata: {source_uri: 'git://models', revision: 9007199254740993}\n  styles: {custom: keep-me, revision: 9007199254740993}\nrelationships: []\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := designFileAsYAML(tt.designFile)
+			require.NoError(t, err)
+
+			var got struct {
+				Components []struct {
+					Model struct {
+						Name     string         `yaml:"name"`
+						Metadata map[string]any `yaml:"metadata"`
+					} `yaml:"model"`
+					Styles map[string]any `yaml:"styles"`
+				} `yaml:"components"`
+			}
+			require.NoError(t, yaml.Unmarshal(out, &got), string(out))
+			require.Len(t, got.Components, 1)
+			component := got.Components[0]
+			assert.Equal(t, "kubernetes", component.Model.Name)
+			assert.Equal(t, "git://models", component.Model.Metadata["source_uri"], string(out))
+			assert.Equal(t, 9007199254740993, component.Model.Metadata["revision"], string(out))
+			assert.Equal(t, "keep-me", component.Styles["custom"], string(out))
+			assert.Equal(t, 9007199254740993, component.Styles["revision"], string(out))
+		})
+	}
+}
+
+// TestDesignFileAsYAML_TabLedMultilineStrings covers restored keys and values
+// that start with a tab and span lines, which a YAML literal block cannot hold.
+func TestDesignFileAsYAML_TabLedMultilineStrings(t *testing.T) {
+	const value = "\tindented\nline"
+	tests := []struct {
+		name       string
+		designFile string
+	}{
+		{"JSON", `{"name":"web","metadata":{"\tindented\nline":"\tindented\nline"},"components":[{"metadata":{"note":"\tindented\nline"}}],"relationships":[{"metadata":{"note":"\tindented\nline"}}]}`},
+		{"YAML", "name: web\nmetadata: {\"\\tindented\\nline\": \"\\tindented\\nline\"}\ncomponents:\n- metadata: {note: \"\\tindented\\nline\"}\nrelationships:\n- metadata: {note: \"\\tindented\\nline\"}\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := designFileAsYAML(tt.designFile)
+			require.NoError(t, err)
+
+			type item struct {
+				Metadata map[string]any `yaml:"metadata"`
+			}
+			var got struct {
+				Metadata      map[string]any `yaml:"metadata"`
+				Components    []item         `yaml:"components"`
+				Relationships []item         `yaml:"relationships"`
+			}
+			require.NoError(t, yaml.Unmarshal(out, &got), string(out))
+			assert.Equal(t, map[string]any{value: value}, got.Metadata, string(out))
+			require.Len(t, got.Components, 1)
+			require.Len(t, got.Relationships, 1)
+			assert.Equal(t, value, got.Components[0].Metadata["note"], string(out))
+			assert.Equal(t, value, got.Relationships[0].Metadata["note"], string(out))
+		})
+	}
+}
+
 // TestDesignFileAsYAML_UnusedValuesAreNotCopied covers values the export does
 // not restore, at the root and inside a component, that cannot be copied: an
 // anchor that holds an alias to itself. The design decodes without them, so the
