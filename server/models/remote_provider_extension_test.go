@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -247,36 +248,76 @@ func TestExtensionProxy_RetriesBodyAfterTokenRefresh(t *testing.T) {
 	}
 }
 
-// TestExtensionProxy_ForwardsBodyLargerThanTheReplayLimit asserts that a body too large to be
-// buffered for a retry still reaches the remote provider whole.
-func TestExtensionProxy_ForwardsBodyLargerThanTheReplayLimit(t *testing.T) {
-	size := maxReplayableExtensionBody + 10
-	received := make(chan int, 1)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n, _ := io.Copy(io.Discard, r.Body)
-		received <- int(n)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer ts.Close()
+// closeRecorder is an incoming request body that records whether it was closed.
+type closeRecorder struct {
+	io.Reader
+	once   sync.Once
+	closed chan struct{}
+}
 
-	provider := newTestRemoteProvider(t, ts.URL)
-	req := httptest.NewRequest(http.MethodPost, "/api/extensions/upload", strings.NewReader(strings.Repeat("a", size)))
-	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+func (c *closeRecorder) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return nil
+}
 
-	resp, err := provider.ExtensionProxy(req)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+// TestExtensionProxy_ClosesTheBodyAndSendsItsLength asserts, for a body below and above the
+// replay limit, that the remote provider receives the whole body with its real length (not
+// chunked, and not a stale Content-Length header copied from the incoming request) and that
+// the incoming request body is closed.
+func TestExtensionProxy_ClosesTheBodyAndSendsItsLength(t *testing.T) {
+	type received struct {
+		contentLength    int64
+		transferEncoding []string
+		bytes            int64
 	}
-	if resp == nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected status 200 OK, got %+v", resp)
-	}
+	for _, tc := range []struct {
+		name string
+		size int
+	}{
+		{name: "buffered for a retry", size: 1 << 10},
+		{name: "over the replay limit, streamed", size: maxReplayableExtensionBody + 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := make(chan received, 1)
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n, _ := io.Copy(io.Discard, r.Body)
+				got <- received{contentLength: r.ContentLength, transferEncoding: r.TransferEncoding, bytes: n}
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer ts.Close()
 
-	select {
-	case got := <-received:
-		if got != size {
-			t.Fatalf("expected the remote provider to receive %d bytes, got %d", size, got)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for the upstream request")
+			provider := newTestRemoteProvider(t, ts.URL)
+			body := &closeRecorder{Reader: strings.NewReader(strings.Repeat("a", tc.size)), closed: make(chan struct{})}
+			req := httptest.NewRequest(http.MethodPost, "/api/extensions/upload", body)
+			req.ContentLength = int64(tc.size)
+			req.Header.Set("Content-Length", "1") // stale on purpose: it must not reach the provider
+			req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+
+			resp, err := provider.ExtensionProxy(req)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if resp == nil || resp.StatusCode != http.StatusOK {
+				t.Fatalf("expected status 200 OK, got %+v", resp)
+			}
+
+			select {
+			case r := <-got:
+				if r.bytes != int64(tc.size) {
+					t.Fatalf("expected the remote provider to receive %d bytes, got %d", tc.size, r.bytes)
+				}
+				if r.contentLength != int64(tc.size) || len(r.transferEncoding) != 0 {
+					t.Fatalf("expected Content-Length %d and no Transfer-Encoding, got %d and %v", tc.size, r.contentLength, r.transferEncoding)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for the upstream request")
+			}
+
+			select {
+			case <-body.closed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the incoming request body was not closed")
+			}
+		})
 	}
 }
