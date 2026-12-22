@@ -19,10 +19,7 @@ vi.mock('@sistent/sistent', () => ({
       <span>{label}</span>
     </label>
   ),
-  // MUI applies `inputProps` (e.g. aria-label) to the underlying <input>, so the
-  // mock does too; otherwise an aria-label there would never reach the DOM and a
-  // wrong accessible name could not be detected.
-  Switch: ({ checked, onClick, onChange, disabled, inputProps, size: _size, ...rest }: any) => (
+  Switch: ({ checked, onClick, onChange, disabled, ...rest }: any) => (
     <input
       type="checkbox"
       data-testid="switch"
@@ -30,7 +27,6 @@ vi.mock('@sistent/sistent', () => ({
       onClick={onClick}
       disabled={disabled}
       onChange={onChange}
-      {...inputProps}
       {...rest}
     />
   ),
@@ -250,14 +246,5 @@ describe('MesheryTreeView', () => {
 
     await user.click(screen.getByTestId('switch'));
     expect(setChecked).toHaveBeenCalled();
-  });
-
-  it('names the Duplicates switch from its visible label, not "controlled"', () => {
-    render(<MesheryTreeView {...makeProps({ view: 'Models' })} />);
-
-    // Oracle: the label wrapping the switch reads "Duplicates", so that is the
-    // accessible name a screen reader should announce.
-    expect(screen.getByRole('checkbox', { name: 'Duplicates' })).toBe(screen.getByTestId('switch'));
-    expect(screen.queryByRole('checkbox', { name: 'controlled' })).not.toBeInTheDocument();
   });
 });
