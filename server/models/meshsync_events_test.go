@@ -1301,6 +1301,7 @@ func TestPersistStoreUpdateRecoversMissingRegistryMetadata(t *testing.T) {
 		ID:          uuid.FromStringOrNil("22222222-2222-2222-2222-222222222222"),
 		ModelID:     &modelID,
 		DisplayName: "Registry ConfigMap",
+		Description: "Registry description",
 		Component:   component.Component{Kind: "ConfigMap", Version: "v1"},
 	}
 	require.NoError(t, db.Create(&definition).Error)
@@ -1321,6 +1322,40 @@ func TestPersistStoreUpdateRecoversMissingRegistryMetadata(t *testing.T) {
 	resourceState.Model = before.Model
 	resourceState.ComponentMetadata = before.ComponentMetadata
 	assert.Equal(t, before, resourceState, "only derived registry fields may be refreshed")
+
+	// A persisted model name alone does not establish that enrichment is complete.
+	for _, tt := range []struct {
+		name            string
+		metadata        map[string]interface{}
+		wantDescription string
+	}{
+		{name: "missing metadata", wantDescription: "Registry description"},
+		{
+			name: "missing display name",
+			metadata: map[string]interface{}{
+				"displayName":  "",
+				"description":  "Cached description",
+				"capabilities": map[string]interface{}{"connection": true},
+			},
+			wantDescription: "Cached description",
+		},
+	} {
+		require.NoError(t, db.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", initial.ID).
+			Select("component_metadata").
+			UpdateColumns(&meshsyncmodel.KubernetesResource{ComponentMetadata: tt.metadata}).Error)
+		partial := read()
+		require.Equal(t, "kubernetes", partial.Model)
+		assert.Equal(t, tt.metadata, partial.ComponentMetadata, tt.name)
+
+		require.NoError(t, replacement.persistStoreUpdate(resource("101", "snapshot")))
+		recovered = read()
+		assert.Equal(t, "Registry ConfigMap", recovered.ComponentMetadata["displayName"], tt.name)
+		assert.Equal(t, tt.wantDescription, recovered.ComponentMetadata["description"], tt.name)
+		assert.Equal(t, tt.metadata["capabilities"], recovered.ComponentMetadata["capabilities"], tt.name)
+		resourceState = recovered
+		resourceState.ComponentMetadata = partial.ComponentMetadata
+		assert.Equal(t, partial, resourceState, tt.name)
+	}
 
 	require.NoError(t, db.Delete(&definition).Error)
 	require.NoError(t, newHandler().persistStoreUpdate(resource("101", "snapshot")))

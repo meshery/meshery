@@ -340,12 +340,18 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 			object.ClusterID == "" || object.ClusterID != cached.ClusterID ||
 			object.APIVersion != cached.APIVersion || object.Kind != cached.Kind ||
 			incoming.Namespace != stored.Namespace || incoming.Name != stored.Name {
+			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: identity mismatch", object.Kind, incoming.Namespace, incoming.Name)
 			return nil
 		}
 
 		order, err := resourceversion.CompareResourceVersion(incoming.ResourceVersion, stored.ResourceVersion)
 		// Store replies carry no request correlation or freshness marker.
-		if err != nil || order < 0 {
+		if err != nil {
+			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: incomparable resource version", object.Kind, incoming.Namespace, incoming.Name)
+			return nil
+		}
+		if order < 0 {
+			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: stale resource version", object.Kind, incoming.Namespace, incoming.Name)
 			return nil
 		}
 		if order == 0 {
@@ -375,11 +381,8 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 // recoverMissingRegistryMetadata runs under the database lock after the
 // snapshot confirms the cached object's identity and version.
 func (mh *MeshsyncDataHandler) recoverMissingRegistryMetadata(cached *meshsyncmodel.KubernetesResource) error {
-	if cached.Model != "" {
-		return nil
-	}
 	metadata, model := mh.getComponentMetadata(cached.APIVersion, cached.Kind)
-	if model == "" || len(metadata) == 0 {
+	if model == "" || len(metadata) == 0 || (cached.Model != "" && cached.Model != model) {
 		return nil
 	}
 
@@ -389,6 +392,20 @@ func (mh *MeshsyncDataHandler) recoverMissingRegistryMetadata(cached *meshsyncmo
 	}
 	// Discovery stores its own capabilities in this field.
 	delete(metadata, "capabilities")
+	if cached.Model != "" {
+		// A known model can have missing component metadata. Fill gaps without
+		// replacing metadata already persisted for that model.
+		model = ""
+		for key, value := range metadata {
+			current := persisted.ComponentMetadata[key]
+			if value == nil || value == "" || (current != nil && current != "") {
+				delete(metadata, key)
+			}
+		}
+		if len(metadata) == 0 {
+			return nil
+		}
+	}
 	enrichment := meshsyncmodel.KubernetesResource{
 		Model:             model,
 		ComponentMetadata: utils.MergeMaps(persisted.ComponentMetadata, metadata),
