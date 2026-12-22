@@ -16,18 +16,19 @@ describe('SearchBar', () => {
     expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
   });
 
-  it('keeps the collapsed input out of the tab order', () => {
-    renderWithTheme(
+  it('keeps the collapsed input out of the tab order and accessibility tree', () => {
+    const { container } = renderWithTheme(
       <SearchBar expanded={false} setExpanded={() => {}} placeholder="Search models" />,
     );
-    const input = screen.getByLabelText('Search models');
+    expect(screen.queryByRole('textbox', { name: 'Search models' })).not.toBeInTheDocument();
+    const input = container.querySelector('input');
     expect(input).toBeDisabled();
     expect(input).toHaveAttribute('tabindex', '-1');
   });
 
   it('labels and enables the input when expanded', () => {
     renderWithTheme(<SearchBar expanded setExpanded={() => {}} placeholder="Search models" />);
-    const input = screen.getByLabelText('Search models');
+    const input = screen.getByRole('textbox', { name: 'Search models' });
     expect(input).toBeEnabled();
     expect(input).toHaveAttribute('tabindex', '0');
   });
