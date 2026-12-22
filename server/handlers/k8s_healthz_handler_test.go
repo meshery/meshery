@@ -348,6 +348,19 @@ func TestK8sHealthzHandler_GraphQLExtensionWithoutNavigator(t *testing.T) {
 		}
 	})
 
+	t.Run("trims whitespace around GraphQL plugin path", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+		newGraphQLOnlyHandler(" graphql/plugin.so ").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package found") {
+			t.Errorf("GraphQL plugin path with surrounding whitespace should be detected; response: %s", w.Body.String())
+		}
+	})
+
 	for _, tc := range []struct {
 		name        string
 		graphqlPath string
