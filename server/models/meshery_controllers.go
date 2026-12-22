@@ -474,13 +474,15 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 	if lifecycle != nil && lifecycle.Err() != nil {
 		return mch
 	}
-	if mch.addMeshsyncDataHandlersLocked(ctx, k8scontext, userID, mesheryInstanceID, provider) {
-		// The HTTP request can finish while the operator is still provisioning
-		// the broker. Keep its values and use the connection lifetime to stop.
-		detached := context.WithoutCancel(ctx)
-		mch.startBrokerStartupRetryLocked(lifecycle, func() bool {
-			return mch.addMeshsyncDataHandlersLocked(detached, k8scontext, userID, mesheryInstanceID, provider)
-		})
+	mch.stopForeignBrokerStartupRetryLocked(lifecycle)
+	// The HTTP request can finish while the operator is still provisioning
+	// the broker. Keep its values and use the connection lifetime to stop.
+	detached := context.WithoutCancel(ctx)
+	attach := func() bool {
+		return mch.addMeshsyncDataHandlersLocked(detached, k8scontext, userID, mesheryInstanceID, provider)
+	}
+	if mch.addMeshsyncDataHandlersLocked(ctx, k8scontext, userID, mesheryInstanceID, provider) || (mch.brokerStartupRetry != nil && mch.ctxMeshsyncDataHandler == nil) {
+		mch.startBrokerStartupRetryLocked(lifecycle, attach)
 	} else {
 		// The synchronous attempt settled the attachment. Cancel the timer
 		// before it probes readiness again.

@@ -164,20 +164,34 @@ type brokerStartupRetry struct {
 	attach        func() bool // Updated under meshsyncMutex.
 }
 
-// startBrokerStartupRetryLocked schedules one retry while the token is missing.
-// A later attempt updates the inputs or replaces the retry if its lifecycle changed.
-// The caller holds meshsyncMutex.
-func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func() bool) {
+// stopForeignBrokerStartupRetryLocked stops a pending retry that belongs to a
+// different connection lifecycle than lifecycle, so the next attempt starts from
+// no retry and its inputs replace the old ones. The caller holds meshsyncMutex.
+func (mch *MesheryControllersHelper) stopForeignBrokerStartupRetryLocked(lifecycle context.Context) {
+	pending := mch.brokerStartupRetry
+	if pending == nil {
+		return
+	}
 	var lifecycleDone <-chan struct{}
 	if lifecycle != nil {
 		lifecycleDone = lifecycle.Done()
 	}
-	if pending := mch.brokerStartupRetry; pending != nil {
-		if pending.lifecycleDone == lifecycleDone {
-			pending.attach = attach
-			return
-		}
+	if pending.lifecycleDone != lifecycleDone {
 		mch.stopBrokerStartupRetryLocked()
+	}
+}
+
+// startBrokerStartupRetryLocked schedules one retry while the token is missing.
+// A pending retry of the same lifecycle keeps running and takes the latest attach.
+// The caller holds meshsyncMutex and has called stopForeignBrokerStartupRetryLocked.
+func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func() bool) {
+	if pending := mch.brokerStartupRetry; pending != nil {
+		pending.attach = attach
+		return
+	}
+	var lifecycleDone <-chan struct{}
+	if lifecycle != nil {
+		lifecycleDone = lifecycle.Done()
 	}
 	pending := &brokerStartupRetry{
 		stop:          make(chan struct{}),
