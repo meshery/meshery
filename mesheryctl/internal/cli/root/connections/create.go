@@ -18,21 +18,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/pkg/errors"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"io"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"net/http"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
-
-	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
-	//"github.com/meshery/meshery/mesheryctl/internal/cli/root/eksworkflow"
-	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/pkg/errors"
-	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
-	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"time"
 )
 
 var (
@@ -78,7 +77,7 @@ mesheryctl connection create --type gke --token auth.json
 		case "aks":
 			return createAKSConnection()
 		case "eks":
-			return createEKSConnection()
+			return createEKSConnection(cmd.Context())
 		case "gke":
 			return createGKEConnection()
 		case "minikube":
@@ -147,7 +146,7 @@ func createAKSConnection() error {
 	return nil
 }
 
-func createEKSConnection() error {
+func createEKSConnection(ctx context.Context) error {
 	utils.Log.Info("Configuring Meshery to access EKS...")
 
 	regionName, err := getUserPrompt(userPrompt{
@@ -166,8 +165,10 @@ func createEKSConnection() error {
 		return err
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	err = utils.ProvisionEKSCluster(
-		context.Background(),
+		ctx,
 		regionName,
 		clusterName,
 		utils.ConfigPath,

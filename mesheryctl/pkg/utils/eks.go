@@ -40,12 +40,6 @@ func ProvisionEKSCluster(ctx context.Context, region string, clusterName string,
 	loadOptions := []func(*config.LoadOptions) error{
 		config.WithRegion(region),
 	}
-	if profile != "" {
-		loadOptions = append(
-			loadOptions,
-			config.WithSharedConfigProfile(profile),
-		)
-	}
 
 	cfg, err := config.LoadDefaultConfig(ctx, loadOptions...)
 	if err != nil {
@@ -178,9 +172,6 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 		clusterFlag, clusterIdentifier,
 		"--output", "json",
 	}
-	if profile != "" {
-		execArgs = append(execArgs, "--profile", profile)
-	}
 
 	authInfo := clientcmdapi.NewAuthInfo()
 	authInfo.Exec = &clientcmdapi.ExecConfig{
@@ -188,6 +179,15 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 		Command:         "aws",
 		Args:            execArgs,
 		InteractiveMode: clientcmdapi.NeverExecInteractiveMode,
+	}
+
+	if profile != "" {
+		authInfo.Exec.Env = []clientcmdapi.ExecEnvVar{
+			{
+				Name:  "AWS_PROFILE",
+				Value: profile,
+			},
+		}
 	}
 	eksConfig.AuthInfos[clusterARN] = authInfo
 
@@ -208,10 +208,26 @@ func mergeEKSKubeConfig(path string, eksConfig *clientcmdapi.Config) error {
 		return errors.Wrap(err, "failed to create kubeconfig directory")
 	}
 
-	existing := clientcmdapi.NewConfig()
+	// Resolve symlinks so the atomic rename updates the target, not the link.
+	resolvedPath := path
+	linkInfo, err := os.Lstat(path)
+	if err == nil && linkInfo.Mode()&os.ModeSymlink != 0 {
+		resolvedPath, err = filepath.EvalSymlinks(path)
+		if err != nil {
+			return errors.Wrap(err, "failed to resolve kubeconfig symlink")
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return errors.Wrap(err, "failed to inspect kubeconfig path")
+	}
 
-	if _, err := os.Stat(path); err == nil {
-		loaded, err := clientcmd.LoadFromFile(path)
+	existing := clientcmdapi.NewConfig()
+	fileMode := os.FileMode(0o600)
+
+	info, err := os.Stat(resolvedPath)
+	if err == nil {
+		fileMode = info.Mode().Perm()
+
+		loaded, err := clientcmd.LoadFromFile(resolvedPath)
 		if err != nil {
 			return errors.Wrap(err, "failed to load existing kubeconfig")
 		}
@@ -235,7 +251,7 @@ func mergeEKSKubeConfig(path string, eksConfig *clientcmdapi.Config) error {
 	}
 
 	tmpFile, err := os.CreateTemp(
-		filepath.Dir(path),
+		filepath.Dir(resolvedPath),
 		".kubeconfig-*.tmp",
 	)
 	if err != nil {
@@ -255,11 +271,11 @@ func mergeEKSKubeConfig(path string, eksConfig *clientcmdapi.Config) error {
 		return errors.Wrap(err, "failed to write kubeconfig")
 	}
 
-	if err := os.Chmod(tmpPath, 0o600); err != nil {
+	if err := os.Chmod(tmpPath, fileMode); err != nil {
 		return errors.Wrap(err, "failed to set kubeconfig file permissions")
 	}
 
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := os.Rename(tmpPath, resolvedPath); err != nil {
 		return errors.Wrap(err, "failed to install kubeconfig")
 	}
 

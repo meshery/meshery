@@ -18,11 +18,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"io"
 	"os"
 	"os/exec"
-
-	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -203,7 +203,7 @@ mesheryctl system config aks
 
 // createEKSConnection delegates the deprecated command to the shared EKS
 // connection workflow while preserving its existing prompts and registration.
-var createEKSConnection = func() error {
+var createEKSConnection = func(ctx context.Context) error {
 	utils.Log.Info("Configuring Meshery to access EKS...")
 
 	var regionName, clusterName string
@@ -236,8 +236,10 @@ var createEKSConnection = func() error {
 		}
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	if err := utils.ProvisionEKSCluster(
-		context.Background(),
+		ctx,
 		regionName,
 		clusterName,
 		utils.ConfigPath,
@@ -270,7 +272,7 @@ mesheryctl system config eks
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return createEKSConnection()
+		return createEKSConnection(cmd.Context())
 	},
 }
 

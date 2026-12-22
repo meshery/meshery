@@ -28,6 +28,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -101,11 +102,27 @@ func TestProvisionEKSCluster(t *testing.T) {
 					execConfig.InteractiveMode != clientcmdapi.NeverExecInteractiveMode {
 					t.Fatalf("generated exec configuration does not satisfy the expected AWS ExecCredential contract")
 				}
-				wantArgs := []string{"--region", testEKSRegion, "eks", "get-token", "--cluster-name", testEKSCluster, "--output", "json", "--profile", "meshery-profile"}
-				if !equalStrings(execConfig.Args, wantArgs) {
-					t.Fatalf("generated exec arguments did not preserve the region, cluster, and profile")
+				wantArgs := []string{
+					"--region", testEKSRegion,
+					"eks", "get-token",
+					"--cluster-name", testEKSCluster,
+					"--output", "json",
 				}
-				if len(execConfig.Env) != 0 || authInfo.Token != "" {
+				if !equalStrings(execConfig.Args, wantArgs) {
+					t.Fatalf("generated exec arguments did not preserve the region and cluster")
+				}
+
+				wantEnv := []clientcmdapi.ExecEnvVar{
+					{
+						Name:  "AWS_PROFILE",
+						Value: "meshery-profile",
+					},
+				}
+				if !reflect.DeepEqual(execConfig.Env, wantEnv) {
+					t.Fatalf("generated exec environment = %#v, want %#v", execConfig.Env, wantEnv)
+				}
+
+				if authInfo.Token != "" {
 					t.Fatalf("generated kubeconfig unexpectedly contains credentials")
 				}
 				contextEntry, ok := got.Contexts[testEKSClusterARN]
@@ -379,6 +396,60 @@ func TestMergeEKSKubeConfig(t *testing.T) {
 		}
 		if len(got.Clusters) != 1 || len(got.AuthInfos) != 1 || len(got.Contexts) != 1 {
 			t.Fatalf("matching EKS entries were duplicated")
+		}
+		assertEKSConfigEntries(t, got, testEKSEndpoint)
+	})
+
+	t.Run("preserves existing kubeconfig permissions", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config")
+		if err := clientcmd.WriteToFile(*eksConfig, path); err != nil {
+			t.Fatalf("write existing kubeconfig: %v", err)
+		}
+		if err := os.Chmod(path, 0o640); err != nil {
+			t.Fatalf("chmod existing kubeconfig: %v", err)
+		}
+
+		if err := mergeEKSKubeConfig(path, eksConfig); err != nil {
+			t.Fatalf("mergeEKSKubeConfig() error = %v", err)
+		}
+
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat kubeconfig: %v", err)
+		}
+		if got := info.Mode().Perm(); got != 0o640 {
+			t.Fatalf("kubeconfig permissions = %04o, want 0640", got)
+		}
+	})
+
+	t.Run("preserves kubeconfig symlink", func(t *testing.T) {
+		dir := t.TempDir()
+		target := filepath.Join(dir, "actual-config")
+		link := filepath.Join(dir, "config")
+
+		if err := clientcmd.WriteToFile(*eksConfig, target); err != nil {
+			t.Fatalf("write target kubeconfig: %v", err)
+		}
+
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks are not supported: %v", err)
+		}
+
+		if err := mergeEKSKubeConfig(link, eksConfig); err != nil {
+			t.Fatalf("mergeEKSKubeConfig() error = %v", err)
+		}
+
+		info, err := os.Lstat(link)
+		if err != nil {
+			t.Fatalf("lstat kubeconfig symlink: %v", err)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			t.Fatal("kubeconfig symlink was replaced")
+		}
+
+		got, err := clientcmd.LoadFromFile(target)
+		if err != nil {
+			t.Fatalf("load target kubeconfig: %v", err)
 		}
 		assertEKSConfigEntries(t, got, testEKSEndpoint)
 	})
