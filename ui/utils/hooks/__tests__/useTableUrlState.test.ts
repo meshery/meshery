@@ -138,6 +138,17 @@ describe('useTableUrlState', () => {
     });
   });
 
+  it('falls back to a custom page size default for an invalid page size', () => {
+    router.query = { con_page: '4', con_ps: '0' };
+
+    const { result } = renderHook(() =>
+      useTableUrlState({ ...options, defaults: { ...options.defaults, page: 2, pageSize: 25 } }),
+    );
+
+    expect(result.current.tableState.page).toBe(4);
+    expect(result.current.tableState.pageSize).toBe(25);
+  });
+
   it.each(PERCENT_VALUES)('round-trips search %j through the router unchanged', (value) => {
     const { result, rerender } = renderTableState();
 
