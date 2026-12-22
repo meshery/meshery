@@ -1116,6 +1116,9 @@ func TestQueryRangeFallbackSurfacesDatasourceListFailure(t *testing.T) {
 	if results[0].Err == nil || errors.As(results[0].Err, &dsErr) {
 		t.Fatalf("batch query: list failure was masked as DatasourceNotFoundError: %v", results[0].Err)
 	}
+	if got := StatusCode(results[0].Err); got != http.StatusServiceUnavailable {
+		t.Fatalf("batch query: status = %d, want %d (%v)", got, http.StatusServiceUnavailable, results[0].Err)
+	}
 	if results[1].Err != nil || string(results[1].Body) != okPayload {
 		t.Fatalf("batch query: direct uid result = %+v, want success", results[1])
 	}
