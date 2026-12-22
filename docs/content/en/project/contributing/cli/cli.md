@@ -42,7 +42,7 @@ Compare the command's API responses in `fixtures/` with the expected output in `
 - **Missing fields.** Check empty pages and omitted IDs and timestamps. `TestProcessDesignDataNilFields` in `design/list_test.go` shows the expected output for local and remote providers.
 - **Older servers.** `server/models/organization.go` accepts both `totalCount` and `total_count`. Test both spellings before replacing a decoder that supports older responses.
 
-If the generated type lacks a field the command needs, follow the [Meshery Schemas contributor guide]({{< ref "project/contributing/contributing-schemas.md" >}}) to update the API definition.
+If the generated type lacks a field the command needs, follow the [Meshery Schemas contributor guide]({{< ref "project/contributing/contributing-schemas" >}}) to update the API definition.
 
 ### Logging
 
