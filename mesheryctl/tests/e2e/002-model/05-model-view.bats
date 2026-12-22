@@ -70,3 +70,23 @@ setup() {
   assert_success
   assert_output "true"
 }
+
+@test "[cut=Model][tg=Model View] mesheryctl model view --save writes the model JSON to a file" {
+  # model view --save writes under $HOME/.meshery, so run it against a
+  # per-test home carrying the suite's config and auth file, then assert on
+  # the written file instead of the "Data saved to file" console line.
+  local save_home="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$save_home/.meshery"
+  cp "$MESHERY_CONFIG_FILE_PATH" "$MESHERY_AUTH_FILE" "$save_home/.meshery/"
+
+  run bash -c "printf '\n' | HOME='$save_home' '$MESHERYCTL_BIN' model view amd-gpu -o json --save"
+  assert_success
+
+  local saved=("$save_home"/.meshery/model_*.json)
+  assert_equal "${#saved[@]}" 1
+  assert_file_exists "${saved[0]}"
+
+  run jq -e '.name == "amd-gpu"' "${saved[0]}"
+  assert_success
+  assert_output "true"
+}
