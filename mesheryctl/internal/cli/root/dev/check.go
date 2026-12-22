@@ -187,6 +187,10 @@ func runChecks(ctx checkContext, checks []check) error {
 			_, _ = fmt.Fprintf(checkStdout, "  %s %s\n", failMark, c.name)
 			if trimmed := strings.TrimSpace(out); trimmed != "" {
 				_, _ = fmt.Fprintln(checkStdout, indent(trimmed))
+			} else {
+				// A check can fail with no output (e.g. base resolution failed).
+				// Surface the error so the user sees the cause, not just the mark.
+				_, _ = fmt.Fprintln(checkStdout, indent(err.Error()))
 			}
 			continue
 		}
@@ -219,6 +223,16 @@ func repoRoot() (string, error) {
 		return "", fmt.Errorf("not a git repository, or git is not installed: %w", err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// cmdFailure formats a failed subprocess for display: its own output when it
+// produced any, otherwise the execution error (e.g. a missing binary leaves the
+// output empty) qualified with the directory it ran in.
+func cmdFailure(dir, out string, err error) string {
+	if trimmed := strings.TrimSpace(out); trimmed != "" {
+		return trimmed
+	}
+	return fmt.Sprintf("%v (in %s)", err, dir)
 }
 
 // baseRef resolves the comparison point for gofmt and DCO: the merge-base of

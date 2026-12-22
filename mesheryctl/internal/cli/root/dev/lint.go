@@ -50,10 +50,11 @@ func runGolangci(fix bool) func(checkContext) (string, error) {
 			if fix {
 				args = append(args, "--fix")
 			}
-			out, err := runAt(filepath.Join(ctx.repoRoot, m.dir), "golangci-lint", args...)
+			dir := filepath.Join(ctx.repoRoot, m.dir)
+			out, err := runAt(dir, "golangci-lint", args...)
 			if err != nil {
 				failed = true
-				_, _ = fmt.Fprintf(&sb, "[%s]\n%s\n", m.dir, strings.TrimSpace(out))
+				_, _ = fmt.Fprintf(&sb, "[%s]\n%s\n", m.dir, cmdFailure(dir, out, err))
 			}
 		}
 		if failed {
@@ -66,7 +67,7 @@ func runGolangci(fix bool) func(checkContext) (string, error) {
 func runOrderBy(ctx checkContext) (string, error) {
 	out, err := runAt(ctx.repoRoot, "go", "run", "./server/internal/lint/orderby/cmd/orderbylint", "./...")
 	if err != nil {
-		return out, fmt.Errorf("ORDER BY lint failed")
+		return cmdFailure(ctx.repoRoot, out, err), fmt.Errorf("ORDER BY lint failed")
 	}
 	return "", nil
 }

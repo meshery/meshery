@@ -41,13 +41,14 @@ func runGoTest(ctx checkContext) (string, error) {
 	rootArgs := append(append([]string{}, flags...), "./server/...", "./mesheryctl/...")
 	if out, err := runAt(ctx.repoRoot, "go", rootArgs...); err != nil {
 		failed = true
-		sb.WriteString(strings.TrimSpace(out) + "\n")
+		sb.WriteString(cmdFailure(ctx.repoRoot, out, err) + "\n")
 	}
 
+	toolsDir := filepath.Join(ctx.repoRoot, "server", "tools")
 	toolsArgs := append(append([]string{}, flags...), "./...")
-	if out, err := runAt(filepath.Join(ctx.repoRoot, "server", "tools"), "go", toolsArgs...); err != nil {
+	if out, err := runAt(toolsDir, "go", toolsArgs...); err != nil {
 		failed = true
-		sb.WriteString(strings.TrimSpace(out) + "\n")
+		sb.WriteString(cmdFailure(toolsDir, out, err) + "\n")
 	}
 
 	if failed {
