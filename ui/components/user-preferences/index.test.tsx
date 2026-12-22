@@ -596,7 +596,7 @@ describe('UserPreference', () => {
 
       fireEvent.click(screen.getByText('Remote Provider'));
 
-      const copyButton = await screen.findByRole('button', { name: 'Copy providerUrl' });
+      const copyButton = await screen.findByRole('button', { name: 'Copy Provider Url' });
       expect(copyButton).toBeInTheDocument();
 
       fireEvent.click(copyButton);
