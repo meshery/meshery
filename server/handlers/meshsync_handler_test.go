@@ -27,9 +27,11 @@ import (
 	googleuuid "github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	gopolicies "github.com/meshery/meshery/server/policies"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshsync/pkg/model"
+	"github.com/stretchr/testify/require"
 )
 
 // newMockHandler initializes a mock Handler instance configured for testing.
@@ -159,6 +161,99 @@ func TestGetMeshSyncResourceByID_Success(t *testing.T) {
 
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("expected Content-Type application/json, got %q", ct)
+	}
+}
+
+func TestMeshSyncConfigMapBinaryDataResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		apiVersion     string
+		kind           string
+		data           string
+		binaryData     string
+		wantData       string
+		wantBinaryData bool
+	}{
+		{name: "binary-only", kind: "ConfigMap", binaryData: `{"blob":"AQI=","zero":"AA=="}`, wantData: `{}`, wantBinaryData: true},
+		{name: "mixed-content", kind: "ConfigMap", data: `{"mode":"demo"}`, binaryData: `{"blob":"AQI="}`, wantData: `{"mode":"demo"}`, wantBinaryData: true},
+		{name: "zero-byte-and-nonempty", kind: "ConfigMap", binaryData: `{"empty":"","blob":"AQI="}`, wantData: `{}`, wantBinaryData: true},
+		{name: "zero-byte-only", kind: "ConfigMap", binaryData: `{"empty":""}`, wantData: `{}`, wantBinaryData: true},
+		{name: "binary-data-absent", kind: "ConfigMap", data: `{"mode":"demo"}`, wantData: `{"mode":"demo"}`},
+		{name: "binary-data-empty-object", kind: "ConfigMap", binaryData: `{}`, wantData: `{}`},
+		{name: "binary-data-malformed", kind: "ConfigMap", binaryData: `{"blob":`, wantData: `{}`},
+		{name: "binary-data-non-string-value", kind: "ConfigMap", binaryData: `{"blob":null}`, wantData: `{}`},
+		{name: "non-configmap", kind: "Secret", binaryData: `{"blob":"AQI="}`, wantData: `{}`},
+		{name: "non-v1-configmap", apiVersion: "v2", kind: "ConfigMap", binaryData: `{"blob":"AQI="}`, wantData: `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, provider, db := newMeshSyncTestFixture(t)
+			h.GoEngine = gopolicies.NewGoEngine(h.log)
+			apiVersion := tc.apiVersion
+			if apiVersion == "" {
+				apiVersion = "v1"
+			}
+
+			resource := model.KubernetesResource{
+				APIVersion: apiVersion,
+				Kind:       tc.kind,
+				ClusterID:  "test-cluster",
+				Data:       tc.data,
+				BinaryData: tc.binaryData,
+				KubernetesResourceMeta: &model.KubernetesResourceObjectMeta{
+					Name:      "settings",
+					Namespace: "default",
+					UID:       uuid.Must(uuid.NewV4()).String(),
+				},
+				ComponentMetadata: map[string]interface{}{
+					"component": map[string]interface{}{"kind": tc.kind, "version": apiVersion},
+				},
+			}
+			require.NoError(t, db.Create(&resource).Error)
+
+			assertConfiguration := func(t *testing.T, configuration map[string]json.RawMessage) {
+				t.Helper()
+				require.JSONEq(t, tc.wantData, string(configuration["data"]))
+				if !tc.wantBinaryData {
+					require.NotContains(t, configuration, "binaryData")
+				} else {
+					require.Contains(t, configuration, "binaryData")
+					require.JSONEq(t, tc.binaryData, string(configuration["binaryData"]))
+				}
+			}
+
+			type componentResponse struct {
+				Configuration map[string]json.RawMessage
+			}
+
+			t.Run("asDesign", func(t *testing.T) {
+				query := url.Values{"asDesign": {"true"}, "clusterIds": {`["test-cluster"]`}, "kind": {tc.kind}}
+				req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources?"+query.Encode(), nil)
+				rec := httptest.NewRecorder()
+				h.GetMeshSyncResources(rec, req, nil, nil, provider)
+
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var response struct {
+					Design struct {
+						Components []componentResponse
+					}
+				}
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+				require.Len(t, response.Design.Components, 1)
+				assertConfiguration(t, response.Design.Components[0].Configuration)
+			})
+
+			t.Run("detail", func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/api/system/meshsync/resources/"+resource.ID, nil)
+				req = mux.SetURLVars(req, map[string]string{"id": resource.ID})
+				rec := httptest.NewRecorder()
+				h.GetMeshSyncResourceByID(rec, req, nil, nil, provider)
+
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var response componentResponse
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+				assertConfiguration(t, response.Configuration)
+			})
+		})
 	}
 }
 

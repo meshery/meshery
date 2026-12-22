@@ -18,6 +18,7 @@ import (
 	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitOci "github.com/meshery/meshkit/models/oci"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -84,18 +85,22 @@ mesheryctl model build [model-name]/[model-version]
 		}
 
 		folder := buildModelCompileFolderName(cmdModelBuildFlagsProvided.Path, name, version)
-		// check if combined folder exists
+		// check the model folder, and the version folder when one is given, exist and are
+		// directories: a missing folder or a file in their place is an argument mistake, so it is
+		// reported with the usage rather than as a failure to read the model files
 		{
-			// if folder does not exist return with error
-			_, err := os.Stat(folder)
-			if os.IsNotExist(err) {
-				return ErrModelBuildFromStrings(
-					errBuildUsage,
-					fmt.Sprintf(
-						errBuildFolderNotFound,
-						folder,
-					),
-				)
+			dirs := []string{buildModelCompileFolderName(cmdModelBuildFlagsProvided.Path, name, "")}
+			if version != "" {
+				dirs = append(dirs, folder)
+			}
+			for _, dir := range dirs {
+				info, err := os.Stat(dir)
+				if os.IsNotExist(err) {
+					return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildFolderNotFound, dir))
+				}
+				if err == nil && !info.IsDir() {
+					return ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildFolderNotDirectory, dir))
+				}
 			}
 		}
 
@@ -105,7 +110,7 @@ mesheryctl model build [model-name]/[model-version]
 		if version != "" {
 			isModelPath, err := isModelDirectory(folder, name, version)
 			if err != nil {
-				return ErrModelBuild(err)
+				return ErrModelSourceRead(err)
 			}
 			if isModelPath {
 				return ErrModelBuildFromStrings(
@@ -126,7 +131,7 @@ mesheryctl model build [model-name]/[model-version]
 		if version == "" {
 			versions, err := findModelVersionDirs(folder)
 			if err != nil {
-				return ErrModelBuild(err)
+				return ErrModelSourceRead(err)
 			}
 
 			if len(versions) == 0 {
@@ -161,17 +166,16 @@ mesheryctl model build [model-name]/[model-version]
 
 		utils.Log.Infof("Building meshery model from path %s", folder)
 
+		// the root command prints a returned error with its code, so it is not logged here as well
 		buildSource, cleanup, err := prepareModelBuildSource(folder)
 		if err != nil {
-			err = ErrModelBuild(err)
-			utils.Log.Error(err)
-			return err
+			return ErrModelSourceRead(err)
 		}
 		defer cleanup()
 
-		img, errBuildImage := meshkitOci.BuildImage(buildSource)
-		if errBuildImage != nil {
-			return ErrModelBuild(errBuildImage)
+		img, err := buildOCIImage(buildSource)
+		if err != nil {
+			return meshkitErrorOr(err, ErrModelBuildImage)
 		}
 
 		// Save OCI artifact into a tar file under current folder
@@ -179,7 +183,12 @@ mesheryctl model build [model-name]/[model-version]
 
 		utils.Log.Infof("Saving OCI artifact as %s", imageName)
 		if err := saveModelArchive(img, imageName, ociRepositoryName(name)); err != nil {
-			return ErrModelBuild(err)
+			return meshkitErrorOr(err, func(err error) error {
+				// the message names the archive rather than the hidden temporary file; the full
+				// error, with every path, is kept for --verbose
+				utils.Log.Debugf("saving the model archive %s failed: %v", imageName, err)
+				return ErrModelArchiveSave(err, imageName)
+			})
 		}
 
 		return nil
@@ -383,8 +392,78 @@ func buildModelCompileFolderName(path string, name string, version string) strin
 	return filepath.Join(dirParts...)
 }
 
+// buildOCIImage packages the model files into an OCI image; tests replace it to simulate failures.
+var buildOCIImage = func(sourcePath string) (gcrv1.Image, error) {
+	return meshkitOci.BuildImage(sourcePath)
+}
+
 // saveOCIArtifact writes the model image as an OCI archive; tests replace it to simulate failures.
 var saveOCIArtifact = meshkitOci.SaveOCIArtifact
+
+// meshkitErrorOr returns err unchanged when it already is a MeshKit error, directly or wrapped
+// with %w, so its own code, cause and remediation are shown once instead of being nested inside
+// another MeshKit error. Any other error is passed to wrap, which gives it a code, cause and
+// remediation that fit the step that failed.
+func meshkitErrorOr(err error, wrap func(error) error) error {
+	if isMeshkitError(err) {
+		return err
+	}
+	return wrap(err)
+}
+
+// isMeshkitError reports whether err is a MeshKit error, directly or wrapped with %w.
+func isMeshkitError(err error) bool {
+	var errV1 *meshkiterrors.Error
+	var errV2 *meshkiterrors.ErrorV2
+	return errors.As(err, &errV1) || errors.As(err, &errV2)
+}
+
+// archiveSaveStepError records which step of saving the model archive failed, so the error
+// shown to the user can describe it without naming the hidden temporary file.
+type archiveSaveStepError struct {
+	step string
+	err  error
+}
+
+func (e *archiveSaveStepError) Error() string { return e.step + ": " + e.err.Error() }
+
+func (e *archiveSaveStepError) Unwrap() error { return e.err }
+
+// archiveSaveStep marks err as having happened while doing step. A MeshKit error is returned
+// unchanged, so it is still shown as it is.
+func archiveSaveStep(step string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if isMeshkitError(err) {
+		return err
+	}
+	return &archiveSaveStepError{step: step, err: err}
+}
+
+// describeArchiveSaveError describes err for the message of ErrModelArchiveSave, which names the
+// archive itself: the path in an *os.PathError or *os.LinkError (often the hidden temporary
+// file) is left out and only its Err is kept, followed by the step that failed, if known.
+func describeArchiveSaveError(err error) string {
+	cause := err
+	step := ""
+	var stepErr *archiveSaveStepError
+	if errors.As(err, &stepErr) {
+		cause, step = stepErr.err, stepErr.step
+	}
+	var pathErr *os.PathError
+	var linkErr *os.LinkError
+	switch {
+	case errors.As(cause, &pathErr):
+		cause = pathErr.Err
+	case errors.As(cause, &linkErr):
+		cause = linkErr.Err
+	}
+	if step == "" {
+		return cause.Error()
+	}
+	return fmt.Sprintf("%s (%s)", cause, step)
+}
 
 // saveModelArchive saves img as an OCI archive at archivePath without ever leaving a partial
 // archive there. It saves to a hidden temporary file in the same directory and renames it to
@@ -398,13 +477,15 @@ var saveOCIArtifact = meshkitOci.SaveOCIArtifact
 func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err error) {
 	archivePath, err = resolveArchivePath(archivePath)
 	if err != nil {
-		return err
+		return archiveSaveStep("resolving the archive path", err)
 	}
 
-	// renaming over a read-only archive would replace it, where writing in place was refused
+	// renaming over a read-only archive would replace it, where writing in place was refused.
+	// The error is returned as it is, not as MeshKit's ErrSavingImage, which drops it and with it
+	// the "permission denied" that explains the refusal.
 	f, err := os.OpenFile(archivePath, os.O_WRONLY, 0)
 	if err != nil && !os.IsNotExist(err) {
-		return meshkitOci.ErrSavingImage(err)
+		return err
 	}
 	existing := err == nil
 	var perm os.FileMode
@@ -413,10 +494,10 @@ func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err 
 		info, statErr := f.Stat()
 		closeErr := f.Close()
 		if statErr != nil {
-			return statErr
+			return archiveSaveStep("reading the existing archive", statErr)
 		}
 		if closeErr != nil {
-			return closeErr
+			return archiveSaveStep("reading the existing archive", closeErr)
 		}
 		perm = info.Mode().Perm()
 	}
@@ -430,7 +511,7 @@ func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err 
 	}
 	tmpPath, err := createModelArchiveTempFile(archivePath, createMode)
 	if err != nil {
-		return err
+		return archiveSaveStep("creating a temporary file in the output folder", err)
 	}
 	defer func() {
 		if err != nil {
@@ -439,14 +520,14 @@ func saveModelArchive(img gcrv1.Image, archivePath, repositoryName string) (err 
 	}()
 
 	if err = saveOCIArtifact(img, tmpPath, repositoryName); err != nil {
-		return err
+		return archiveSaveStep("writing the archive", err)
 	}
 	if existing {
 		if err = os.Chmod(tmpPath, perm); err != nil {
-			return err
+			return archiveSaveStep("setting the archive's permissions", err)
 		}
 	}
-	return os.Rename(tmpPath, archivePath)
+	return archiveSaveStep("replacing the archive", os.Rename(tmpPath, archivePath))
 }
 
 // maxArchiveSymlinks bounds how many symlinks resolveArchivePath follows, so a symlink loop fails

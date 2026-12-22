@@ -618,6 +618,20 @@ func TestVerifyAndConvertToDesignDoesNotSaveStaleHelmChart(t *testing.T) {
 	}
 }
 
+func expectedLegacyDesignName(displayName string) string {
+	names := map[string]string{
+		"shop.tgz":    "shop",
+		"shop":        "shop",
+		"shop.TGZ":    "shop",
+		"shop.TAR.GZ": "shop",
+		"shop.tGz":    "shop",
+		"shop.Tar.Gz": "shop",
+		"shop.v1":     "shop.v1",
+		"shop-1.2.3":  "shop-1.2.3",
+	}
+	return names[displayName]
+}
+
 func TestVerifyAndConvertToDesignKeepsHelmComponentIDsAcrossReads(t *testing.T) {
 	rm, _ := newTestRegistryDB(t)
 	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
@@ -640,6 +654,7 @@ func TestVerifyAndConvertToDesignKeepsHelmComponentIDsAcrossReads(t *testing.T) 
 		assert.Nil(t, provider.stored, "a read saved the design")
 		var file design.PatternFile
 		require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
+		assert.Equal(t, expectedLegacyDesignName(name), file.Name, "the design name for display name %q", name)
 		assert.Equal(t, "0.0.1", file.Version, "a read advanced or dropped the version")
 		ids := make([]uuid.UUID, 0, len(file.Components))
 		for _, c := range file.Components {
@@ -658,6 +673,12 @@ func TestVerifyAndConvertToDesignKeepsHelmComponentIDsAcrossReads(t *testing.T) 
 	assert.Len(t, unique, 4, "resources share a component ID")
 	assert.Equal(t, first, read(id, "shop.tgz"))
 	assert.Equal(t, first, read(id, "shop"))
+	assert.Equal(t, first, read(id, "shop.v1"))
+	assert.Equal(t, first, read(id, "shop-1.2.3"))
+	assert.Equal(t, first, read(id, "shop.TGZ"))
+	assert.Equal(t, first, read(id, "shop.TAR.GZ"))
+	assert.Equal(t, first, read(id, "shop.tGz"))
+	assert.Equal(t, first, read(id, "shop.Tar.Gz"))
 	for _, cid := range read(uuid.Must(uuid.NewV4()), "shop.tgz") {
 		assert.NotContains(t, first, cid, "another design reused a component ID")
 	}

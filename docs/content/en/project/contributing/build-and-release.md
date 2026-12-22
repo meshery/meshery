@@ -139,7 +139,7 @@ When the check fails on a pull request, `.github/workflows/no-mistakes-failure-h
 
 Agents drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`. A clone without a `no-mistakes` remote needs `no-mistakes init` once, then `no-mistakes axi run --intent "<goal>"`.
 
-Human contributors should follow the step-by-step setup and daily usage guide under [Running the pre-landing Quality Gate (No-Mistakes)]({{< ref "project/contributing/_index.md#no-mistakes-quality-gate" >}}).
+Human contributors should follow the step-by-step setup and daily usage guide under [Running the pre-landing Quality Gate (No-Mistakes)]({{< ref "project/contributing/_index.md#no-mistakes-quality-gate" >}}). Contributors without a paid agent plan can use one of the [free agent options]({{< ref "project/contributing/_index.md#no-mistakes-free-agents" >}}).
 
 ### Test result reporting (QA dashboard)
 

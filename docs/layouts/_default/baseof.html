@@ -2,7 +2,6 @@
 <html lang="{{ .Site.Language.Lang }}" class="no-js">
   <head>
     {{ partial "head.html" (dict "Title" .Title "Description" .Params.abstract "Kind" .Kind "Permalink" .Permalink "Site" .Site) }}
-    {{ partialCached "header.html" . .RelPermalink }}
     <script src="https://cdn.jsdelivr.net/npm/clipboard@1/dist/clipboard.min.js"></script>
     <link
       rel="stylesheet"
@@ -17,6 +16,7 @@
   </head>
 
   <body class="td-{{ .Kind }}{{ with .Params.body_class }} {{ . }}{{ end }}{{ block "body_class" . }}{{ end }}">
+    {{ partialCached "header.html" . .RelPermalink }}
     <script>
       (function () {
         const savedMode = localStorage.getItem("mode");
@@ -83,7 +83,7 @@
         </div>
       </div>
 
-      <main class="main-container{{ block "main_class" . }}{{ end }}" role="main">
+      <main id="docs-main" tabindex="-1" class="main-container{{ block "main_class" . }}{{ end }}" role="main">
         {{ if not .IsHome }}
         <nav aria-label="breadcrumb">
           <ol id="breadcrumbs" class="breadcrumb spb-1">

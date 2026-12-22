@@ -8199,12 +8199,29 @@
     },
     {
       "code": "meshery-server-1529",
-      "moniker": "ErrStartingMetricsServerCode",
+      "moniker": "ErrResultsProfileIndexCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1529",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index saved performance results by profile",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1530",
+      "moniker": "ErrStartingMetricsServerCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1530",
       "severity": "alert",
       "shortDescription": "Error starting Prometheus metrics server",
       "probableCause": [
