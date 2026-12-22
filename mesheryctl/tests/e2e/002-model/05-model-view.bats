@@ -48,7 +48,7 @@ setup() {
 }
 
 @test "[cut=Model][tg=Model View] mesheryctl model view rejects an unsupported output format" {
-  run "$MESHERYCTL_BIN" model view amd-gpu --output-format xml
+  run "$MESHERYCTL_BIN" model view non-existent-model --output-format xml
 
   assert_failure
   assert_output --partial "Invalid value for --output-format 'xml'"
