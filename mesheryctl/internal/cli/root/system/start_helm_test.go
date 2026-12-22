@@ -24,15 +24,24 @@ import (
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"helm.sh/helm/v3/pkg/chart"
+	helmrelease "helm.sh/helm/v3/pkg/release"
+	helmstorage "helm.sh/helm/v3/pkg/storage"
+	helmdriver "helm.sh/helm/v3/pkg/storage/driver"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 // TestApplyHelmCharts verifies applyHelmCharts across install, upgrade, and
-// uninstall actions. Its subtests mutate the package-level applyHelmChart seam,
-// so they must not run in parallel with each other or with other tests in this
-// package that use the same seam.
+// uninstall actions. Its subtests mutate the package-level applyHelmChart and
+// installedHelmChartVersion seams, so they must not run in parallel with each
+// other or with other tests in this package that use those seams.
 func TestApplyHelmCharts(t *testing.T) {
 	previousApply := applyHelmChart
-	t.Cleanup(func() { applyHelmChart = previousApply })
+	previousLookup := installedHelmChartVersion
+	t.Cleanup(func() {
+		applyHelmChart = previousApply
+		installedHelmChartVersion = previousLookup
+	})
 
 	stubApply := func(t *testing.T, failures map[string]error) *[]meshkitkube.ApplyHelmChartConfig {
 		t.Helper()
@@ -41,8 +50,23 @@ func TestApplyHelmCharts(t *testing.T) {
 			calls = append(calls, cfg)
 			return failures[cfg.ReleaseName]
 		}
-		t.Cleanup(func() { applyHelmChart = previousApply })
+		installedHelmChartVersion = func(_ *meshkitkube.Client, _, _ string) (string, error) {
+			return "", nil
+		}
+		t.Cleanup(func() {
+			applyHelmChart = previousApply
+			installedHelmChartVersion = previousLookup
+		})
 		return &calls
+	}
+
+	stubInstalledVersion := func(t *testing.T, version string, err error) {
+		t.Helper()
+		installedHelmChartVersion = func(_ *meshkitkube.Client, namespace, releaseName string) (string, error) {
+			assert.Equal(t, utils.MesheryNamespace, namespace)
+			assert.Equal(t, mesheryOperatorReleaseName, releaseName)
+			return version, err
+		}
 	}
 
 	wantDownloadLocation := path.Join(utils.MesheryFolder, utils.ManifestsFolder)
@@ -182,5 +206,172 @@ func TestApplyHelmCharts(t *testing.T) {
 		err := applyHelmCharts(nil, currCtx, "latest", false, meshkitkube.INSTALL, "", "")
 		require.Error(t, err)
 		assert.Empty(t, *calls)
+	})
+
+	t.Run("skips operator downgrade on install with warning naming both versions", func(t *testing.T) {
+		logs := utils.SetupMeshkitLoggerTesting(t, false)
+		calls := stubApply(t, nil)
+		stubInstalledVersion(t, "v1.0.88", nil)
+		currCtx := &config.Context{
+			Platform: "kubernetes",
+			Channel:  "stable",
+			Version:  "v1.0.50",
+		}
+
+		err := applyHelmCharts(nil, currCtx, "v1.0.50", false, meshkitkube.INSTALL, "", "")
+		require.NoError(t, err)
+		require.Len(t, *calls, 1)
+		assert.Equal(t, mesheryReleaseName, (*calls)[0].ReleaseName)
+		assert.Equal(t, "v1.0.50", (*calls)[0].ChartLocation.Version)
+
+		logged := logs.String()
+		assert.Contains(t, logged, "v1.0.50")
+		assert.Contains(t, logged, "v1.0.88")
+		assert.Contains(t, logged, "left meshery-operator untouched")
+	})
+
+	t.Run("reports skipped operator when server fails and operator downgrade is skipped", func(t *testing.T) {
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		calls := stubApply(t, map[string]error{
+			mesheryReleaseName: errors.New("server boom"),
+		})
+		stubInstalledVersion(t, "v1.0.88", nil)
+		currCtx := &config.Context{
+			Platform: "kubernetes",
+			Channel:  "stable",
+			Version:  "v1.0.50",
+		}
+
+		err := applyHelmCharts(nil, currCtx, "v1.0.50", false, meshkitkube.INSTALL, "", "")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "could not install Meshery Server: server boom (skipped meshery-operator)")
+		assert.NotContains(t, err.Error(), "install success for Meshery Operator")
+		require.Len(t, *calls, 1)
+	})
+
+	t.Run("applies both charts when installed operator is older, equal, or context is latest", func(t *testing.T) {
+		cases := []struct {
+			name         string
+			installedVer string
+			requestedVer string
+		}{
+			{name: "older installed operator", installedVer: "v1.0.50", requestedVer: "v1.0.88"},
+			{name: "equal installed operator", installedVer: "v1.0.88", requestedVer: "v1.0.88"},
+			{name: "latest context", installedVer: "v1.0.88", requestedVer: "latest"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				calls := stubApply(t, nil)
+				stubInstalledVersion(t, tc.installedVer, nil)
+				currCtx := &config.Context{
+					Platform: "kubernetes",
+					Channel:  "stable",
+					Version:  tc.requestedVer,
+				}
+
+				err := applyHelmCharts(nil, currCtx, tc.requestedVer, false, meshkitkube.INSTALL, "", "")
+				require.NoError(t, err)
+				require.Len(t, *calls, 2)
+				assert.Equal(t, mesheryReleaseName, (*calls)[0].ReleaseName)
+				assert.Equal(t, mesheryOperatorReleaseName, (*calls)[1].ReleaseName)
+			})
+		}
+	})
+
+	t.Run("explicit upgrade still applies lower pinned operator version", func(t *testing.T) {
+		calls := stubApply(t, nil)
+		installedHelmChartVersion = func(_ *meshkitkube.Client, _, _ string) (string, error) {
+			t.Fatal("installedHelmChartVersion must not be called for explicit UPGRADE")
+			return "", nil
+		}
+		currCtx := &config.Context{
+			Platform: "kubernetes",
+			Channel:  "stable",
+			Version:  "v1.0.50",
+		}
+
+		err := applyHelmCharts(nil, currCtx, "v1.0.50", false, meshkitkube.UPGRADE, "", "")
+		require.NoError(t, err)
+		require.Len(t, *calls, 2)
+	})
+
+	t.Run("surfaces operator version lookup error without applying operator", func(t *testing.T) {
+		calls := stubApply(t, nil)
+		stubInstalledVersion(t, "", errors.New("secrets forbidden"))
+		currCtx := &config.Context{
+			Platform: "kubernetes",
+			Channel:  "stable",
+			Version:  "v1.0.50",
+		}
+
+		err := applyHelmCharts(nil, currCtx, "v1.0.50", false, meshkitkube.INSTALL, "", "")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot check installed meshery-operator chart version")
+		assert.Contains(t, err.Error(), "secrets forbidden")
+		require.Len(t, *calls, 1)
+		assert.Equal(t, mesheryReleaseName, (*calls)[0].ReleaseName)
+	})
+}
+
+func TestHelmReleaseChartVersion(t *testing.T) {
+	newRelease := func(name string, revision int, version string, status helmrelease.Status) *helmrelease.Release {
+		return &helmrelease.Release{
+			Name:    name,
+			Version: revision,
+			Info:    &helmrelease.Info{Status: status},
+			Chart: &chart.Chart{
+				Metadata: &chart.Metadata{
+					Name:    name,
+					Version: version,
+				},
+			},
+		}
+	}
+
+	t.Run("nil client returns empty string without error", func(t *testing.T) {
+		got, err := helmReleaseChartVersion(nil, utils.MesheryNamespace, mesheryOperatorReleaseName)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("no secrets returns empty string without error", func(t *testing.T) {
+		got, err := helmReleaseChartVersion(fake.NewSimpleClientset(), utils.MesheryNamespace, mesheryOperatorReleaseName)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("returns chart version of latest deployed revision", func(t *testing.T) {
+		cs := fake.NewSimpleClientset()
+		store := helmstorage.Init(helmdriver.NewSecrets(cs.CoreV1().Secrets(utils.MesheryNamespace)))
+		require.NoError(t, store.Create(newRelease(mesheryOperatorReleaseName, 1, "v1.0.50", helmrelease.StatusSuperseded)))
+		require.NoError(t, store.Create(newRelease(mesheryOperatorReleaseName, 2, "v1.0.88", helmrelease.StatusDeployed)))
+
+		got, err := helmReleaseChartVersion(cs, utils.MesheryNamespace, mesheryOperatorReleaseName)
+		require.NoError(t, err)
+		assert.Equal(t, "v1.0.88", got)
+	})
+
+	t.Run("returns chart version of latest failed revision", func(t *testing.T) {
+		cs := fake.NewSimpleClientset()
+		store := helmstorage.Init(helmdriver.NewSecrets(cs.CoreV1().Secrets(utils.MesheryNamespace)))
+		require.NoError(t, store.Create(newRelease(mesheryOperatorReleaseName, 1, "v1.0.88", helmrelease.StatusFailed)))
+
+		got, err := helmReleaseChartVersion(cs, utils.MesheryNamespace, mesheryOperatorReleaseName)
+		require.NoError(t, err)
+		assert.Equal(t, "v1.0.88", got)
+	})
+
+	t.Run("ignores uninstalled and pending-install latest revisions", func(t *testing.T) {
+		for _, status := range []helmrelease.Status{helmrelease.StatusUninstalled, helmrelease.StatusPendingInstall} {
+			t.Run(string(status), func(t *testing.T) {
+				cs := fake.NewSimpleClientset()
+				store := helmstorage.Init(helmdriver.NewSecrets(cs.CoreV1().Secrets(utils.MesheryNamespace)))
+				require.NoError(t, store.Create(newRelease(mesheryOperatorReleaseName, 1, "v1.0.88", status)))
+
+				got, err := helmReleaseChartVersion(cs, utils.MesheryNamespace, mesheryOperatorReleaseName)
+				require.NoError(t, err)
+				assert.Empty(t, got)
+			})
+		}
 	})
 }
