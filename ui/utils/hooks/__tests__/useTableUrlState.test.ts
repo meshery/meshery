@@ -80,6 +80,64 @@ describe('useTableUrlState', () => {
     expect(result.current.tableState.sortOrder).toBe('createdAt desc');
   });
 
+  // [page, page size] as they appear in the URL, and the state they restore
+  // with the defaults 0 and 10.
+  it.each([
+    ['-1', '0', 0, 10],
+    ['2', '-5', 2, 10],
+    ['3abc', '25rows', 0, 10],
+    ['2.9', '12.5', 0, 10],
+    [['2', '4'], ['25', '10'], 0, 10],
+    ['9007199254740993', '9007199254740993', 0, 10],
+    ['+1', ' 25', 0, 10],
+    ['1', '25', 1, 25],
+    [undefined, undefined, 0, 10],
+  ] as const)(
+    'restores page %j and page size %j as %i and %i',
+    (page, ps, expectedPage, expectedSize) => {
+      router.query = {
+        con_page: page as string | string[] | undefined,
+        con_ps: ps as string | string[] | undefined,
+      };
+
+      const { result } = renderTableState();
+
+      expect(result.current.tableState.page).toBe(expectedPage);
+      expect(result.current.tableState.pageSize).toBe(expectedSize);
+    },
+  );
+
+  it.each(['des', 'fil'])('validates pagination for the %s table too', (tableKey) => {
+    router.query = { [`${tableKey}_page`]: '-1', [`${tableKey}_ps`]: '0' };
+
+    const { result } = renderHook(() => useTableUrlState({ ...options, tableKey }));
+
+    expect(result.current.tableState.page).toBe(0);
+    expect(result.current.tableState.pageSize).toBe(10);
+  });
+
+  it('falls back to custom defaults for invalid values and keeps the rest of the link', () => {
+    router.query = {
+      con_page: '-3',
+      con_ps: '50',
+      con_q: 'mesh',
+      con_sort: 'name asc',
+      con_status: 'connected',
+    };
+
+    const { result } = renderHook(() =>
+      useTableUrlState({ ...options, defaults: { ...options.defaults, page: 2, pageSize: 25 } }),
+    );
+
+    expect(result.current.tableState).toEqual({
+      page: 2,
+      pageSize: 50,
+      sortOrder: 'name asc',
+      search: 'mesh',
+      filters: { status: 'connected', kind: '' },
+    });
+  });
+
   it.each(PERCENT_VALUES)('round-trips search %j through the router unchanged', (value) => {
     const { result, rerender } = renderTableState();
 
