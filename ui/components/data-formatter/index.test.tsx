@@ -316,12 +316,7 @@ describe('TextWithLinks', () => {
       'https://example.com/a_(b)',
       ').',
     ],
-    [
-      'see https://example.com/a)(b)',
-      'https://example.com/a)(b)',
-      'https://example.com/a)(b)',
-      '',
-    ],
+    ['see https://example.com/a)(b)', 'https://example.com/a)(b)', 'https://example.com/a)(b)', ''],
     [
       'see https://example.com/a)b(c)',
       'https://example.com/a)b(c)',
