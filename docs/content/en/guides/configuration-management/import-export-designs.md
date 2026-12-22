@@ -258,7 +258,7 @@ mesheryctl design export <design-name-or-ID> [--type <type>] [-o <directory>]
     - `oci`: the design as an OCI image.
 - `-o` is the directory to save the file in. The default is the current directory.
 
-For `--type original`, `mesheryctl` saves the original OCI archive bytes as a `.tar` file when Meshery Server responds with `application/tar` or `application/x-tar`. Both `--type original` and `--type oci` use numbered `.tar` filenames such as `my-app_ef1234567890(1).tar` when a name is already taken. Long design names may be shortened in the filename so you can reimport the archive directly with `mesheryctl design import -f <archive>.tar`.
+For `--type original`, `mesheryctl` saves the original OCI archive bytes as a `.tar` file when Meshery Server responds with `application/tar` or `application/x-tar`. Both `--type original` and `--type oci` use numbered `.tar` filenames such as `my-app_ef1234567890(1).tar` when a name is already taken. Long design names may be shortened in the filename so you can reimport the archive directly.
 
 If an older Meshery Server reports the archive as YAML, `mesheryctl` saves the same bytes with a `.yaml` extension. Rename the file to a short `.tar` filename such as `source.tar` before reimporting it.
 
@@ -275,7 +275,13 @@ mesheryctl design export my-app --type oci
 mesheryctl design export my-helm-design --type original
 ```
 
-To generate a Helm chart or a Kubernetes manifest from your current design, use the Meshery UI.
+To reimport a numbered export, put single quotes around the path. Use the same quoting for numbered Helm (`.tar.gz`) and YAML (`.yaml`) exports.
+
+```bash
+mesheryctl design import -f './exports/my-app_ef1234567890(1).tar'
+```
+
+To export a design as a Helm chart or a Kubernetes manifest, use Meshery UI.
 {{< /tabs >}}
 
 ## See also
