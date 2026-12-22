@@ -86,21 +86,28 @@ In case of any installation issues, use the [discussion forum](https://discuss.m
 
 ### Using Docker
 
-If you have Docker and `make` installed on your system, then you can serve the site locally. This doesn't require the need to install _Hugo_, _Node.js_, or _Go_ on your system.
+The container includes Hugo, Node.js dependencies, and Go. Start Docker and check that your Docker Compose installation supports Watch. From the `docs` directory, run the following commands.
+
+```bash
+docker compose watch --help
+docker compose config --services
+```
+
+The first command should show usage information for Watch. If Docker reports an unknown command, update the Docker Compose plugin. The second command should list `server`. If Compose cannot find a configuration file, check that you are in the directory containing `compose.yaml`.
 
 {{% alert color="info" %}}
 This may not work in Windows.
 {{% /alert %}}
 
-Run the following command from the _docs_ folder.
+To start the preview, run `make docker`. If you don't have Make installed, run the same command directly from `docs`.
 
 ```bash
-make docker
+docker compose watch
 ```
 
-This runs `docker compose watch`, which builds and serves the site inside a container.
+Leave the terminal open. The first build can take several minutes while Hugo downloads modules. Open <http://localhost:1313/> when the server is ready. Compose syncs edits from the docs directory to `/src` in the container, excluding `node_modules/`.
 
-The initial startup may take several minutes while Hugo downloads modules and builds the site. Once ready, the site will be available at <http://localhost:1313/>.
+To stop watching, press Ctrl+C. To remove the preview containers and network, run `docker compose down` from `docs`.
 
 ### Using Gitpod
 - Ensure you have an account on <a href="https://www.gitpod.io/" class="meshery-light">Gitpod</a> and add the <a href="https://chromewebstore.google.com/detail/gitpod/dodmmooeoklaejobgleioelladacbeki" class="meshery-light">Gitpod extension</a> to your browser.
