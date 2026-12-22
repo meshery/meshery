@@ -179,14 +179,8 @@ func exportDesign(baseUrl, design, designType string) error {
 		return utils.ErrReadFromBody(err)
 	}
 
-	filename, originalOCI := generateFilename(pattern.Name, design, designType, pattern.Type.String, resp.Header.Get("Content-Type"))
-	outputFilePath := filepath.Join(outputDir, filename)
-
-	if err = os.MkdirAll(filepath.Dir(outputFilePath), 0o755); err != nil {
-		return models.ErrMakeDir(err, outputFilePath)
-	}
-
-	return writeExportFile(outputFilePath, originalOCI, buf.Bytes())
+	ext := exportFileExtension(designType, pattern.Type.String, resp.Header.Get("Content-Type"))
+	return writeExportFile(outputDir, pattern.Name, design, ext, buf.Bytes())
 }
 
 func fetchPatternData(dataURL string) (*models.MesheryPattern, error) {
@@ -221,45 +215,35 @@ func makeRequest(method, url string) (*http.Response, error) {
 	return utils.MakeRequest(req)
 }
 
-// generateFilename names the exported file after what the server sends back:
+// exportFileExtension matches the exported file to what the server sends back:
 // an OCI image tarball for "oci", the uploaded source for "original" (a
 // packaged chart for Helm, tar for OCI archives, or YAML for text designs),
 // and a Meshery design YAML for "current".
-func generateFilename(patternName, design, designType, sourceType, contentType string) (string, bool) {
-	ext := ".yaml"
-	originalOCI := false
+func exportFileExtension(designType, sourceType, contentType string) string {
 	switch designType {
 	case "oci":
-		ext = ".tar"
+		return ".tar"
 	case "original":
 		mediaType, _, _ := mime.ParseMediaType(contentType)
 		if models.DesignType(sourceType) == models.HelmChart {
-			ext = ".tar.gz"
-		} else if (sourceType == string(core.MesheryDesign) || sourceType == string(models.Design)) &&
+			return ".tar.gz"
+		}
+		if (sourceType == string(core.MesheryDesign) || sourceType == string(models.Design)) &&
 			(mediaType == "application/tar" || mediaType == "application/x-tar") {
-			ext = ".tar"
-			originalOCI = true
+			return ".tar"
 		}
 	}
+	return ".yaml"
+}
 
-	lastPartOfID := design[strings.LastIndexByte(design, '-')+1:]
-	suffix := "_" + lastPartOfID + ext
-	// The design name comes from the server and may contain path separators
-	// or "..", so sanitize it to keep the file inside the output directory.
-	name := utils.SanitizeFileName(patternName)
-	if originalOCI {
-		const maxFilenameBytes = 255
-		const importTempSuffixBytes = 10
-		const maxCollisionSuffix = "(9223372036854775807)"
-		limit := maxFilenameBytes - importTempSuffixBytes - len(maxCollisionSuffix) - len(suffix)
-		if len(name) > limit {
-			for !utf8.RuneStart(name[limit]) {
-				limit--
-			}
-			name = name[:limit]
-		}
+func truncateExportName(name string, limit int) string {
+	if len(name) <= limit {
+		return name
 	}
-	return name + suffix, originalOCI
+	for !utf8.RuneStart(name[limit]) {
+		limit--
+	}
+	return name[:limit]
 }
 
 func centerAlign(text string, width int) string {
@@ -358,17 +342,32 @@ func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (mode
 	}
 }
 
-func writeExportFile(filename string, originalOCI bool, content []byte) error {
-	ext := filepath.Ext(filename)
-	base := strings.TrimSuffix(filename, ext)
-	dir, stem := filepath.Split(base)
+func writeExportFile(dir, patternName, design, ext string, content []byte) error {
+	const maxFilenameBytes = 255
+	const importTempSuffixBytes = 10
+	const maxCollisionSuffix = "(9223372036854775807)"
+
+	idSuffix := "_" + design[strings.LastIndexByte(design, '-')+1:]
+	nameLimit := maxFilenameBytes - len(idSuffix) - len(ext)
+	if ext == ".tar" {
+		nameLimit -= importTempSuffixBytes + len(maxCollisionSuffix)
+	}
+	// The design name comes from the server and may contain path separators
+	// or "..", so sanitize it to keep the file inside the output directory.
+	name := truncateExportName(utils.SanitizeFileName(patternName), nameLimit)
+	filename := filepath.Join(dir, name+idSuffix+ext)
+	if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
+		return models.ErrMakeDir(err, filename)
+	}
+
 	for i := 1; ; i++ {
 		file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 		if errors.Is(err, os.ErrExist) {
-			if originalOCI {
-				filename = fmt.Sprintf("%s(%d)%s", base, i, ext)
+			number := fmt.Sprintf("(%d)", i)
+			if ext == ".tar" {
+				filename = filepath.Join(dir, name+idSuffix+number+ext)
 			} else {
-				filename = fmt.Sprintf("%s(%d)%s", dir, i, stem)
+				filename = filepath.Join(dir, number+truncateExportName(name, nameLimit-len(number))+idSuffix+ext)
 			}
 			continue
 		}
