@@ -591,11 +591,11 @@ func (h *Handler) emitControllersConfigApplyEvent(
 	h.persistAndPublish(provider, token, userID, event)
 }
 
-// normalizeEventErrorMetadata converts errors that fail to JSON-marshal or
-// marshal to {} (such as errors.New or fmt.Errorf values without exported
-// fields) under the "error" key to their message string. Structured errors
-// such as MeshKit ErrorV2 or json.Marshaler implementations are preserved
-// unchanged. It mutates metadata in place.
+// normalizeEventErrorMetadata converts errors under the "error" key that fail
+// to JSON-marshal or marshal to {} (such as errors.New or fmt.Errorf values
+// without exported fields) to their message string. Errors that marshal
+// without error to any other JSON value (such as MeshKit ErrorV2) are
+// preserved unchanged. It mutates metadata in place.
 func normalizeEventErrorMetadata(metadata map[string]interface{}) map[string]interface{} {
 	if metadata == nil {
 		return nil
