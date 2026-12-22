@@ -180,6 +180,33 @@ name: *title
 			sourceType:  "design",
 			patternFile: `{"components":[],"version":"1.0.0","name":"json-design","schemaVersion":"designs.meshery.io/v1beta3","metadata":{"revision":"001"}}`,
 		},
+		{
+			name:        "7. Packaged design with inherited name and version",
+			exportQuery: "?pkg=true",
+			patternName: "merged-design",
+			sourceType:  "design",
+			patternFile: `components: []
+relationships: []
+<<: {name: merged-design, version: 1.0.0, metadata: {revision: "001"}}
+schemaVersion: designs.meshery.io/v1beta3
+`,
+		},
+		{
+			name:        "8. Packaged design with explicit overrides and merged schema",
+			exportQuery: "?pkg=true",
+			patternName: "override-design",
+			sourceType:  "design",
+			patternFile: `components: []
+metadata:
+  defaults: &defaults
+    schemaVersion: designs.meshery.io/v1beta3
+    name: default-design
+    version: "001"
+<<: [*defaults, {version: 2.0.0}]
+name: override-design
+relationships: []
+`,
+		},
 	}
 
 	for _, tc := range testCases {

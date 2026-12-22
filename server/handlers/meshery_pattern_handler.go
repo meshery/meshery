@@ -2384,25 +2384,42 @@ func packagedDesignYAML(data []byte) ([]byte, error) {
 
 	// A mapping stores alternating key and value nodes. Move each pair together.
 	fields := root.Content
-	next := 0
-	for _, key := range []string{"name", "schemaVersion", "version"} {
-		for i := next; i < len(fields); i += 2 {
-			if fields[i].Value != key {
-				continue
+	var effective map[string]yaml.Node
+	for i := 0; i < len(fields); i += 2 {
+		if fields[i].ShortTag() == "!!merge" {
+			if err := root.Decode(&effective); err != nil {
+				return nil, err
 			}
-			k, v := fields[i], fields[i+1]
-			// A promoted scalar cannot reference an anchor that now follows it.
-			if v.Kind == yaml.AliasNode && v.Alias.Kind == yaml.ScalarNode {
-				value := *v.Alias
-				value.Anchor = ""
-				v = &value
-			}
-			copy(fields[next+2:i+2], fields[next:i])
-			fields[next], fields[next+1] = k, v
-			next += 2
 			break
 		}
 	}
+
+	next := 0
+	for _, key := range []string{"name", "schemaVersion", "version"} {
+		i := next
+		for i < len(fields) && fields[i].Value != key {
+			i += 2
+		}
+		if i == len(fields) {
+			value, ok := effective[key]
+			if !ok {
+				continue
+			}
+			value.Anchor = ""
+			fields = append(fields, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &value)
+		}
+		k, v := fields[i], fields[i+1]
+		// A promoted scalar cannot reference an anchor that now follows it.
+		if v.Kind == yaml.AliasNode && v.Alias.Kind == yaml.ScalarNode {
+			value := *v.Alias
+			value.Anchor = ""
+			v = &value
+		}
+		copy(fields[next+2:i+2], fields[next:i])
+		fields[next], fields[next+1] = k, v
+		next += 2
+	}
+	root.Content = fields
 
 	// JSON-backed designs parse as flow collections. Expand them into block YAML.
 	setDesignBlockStyle(root)
