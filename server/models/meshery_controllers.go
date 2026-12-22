@@ -147,7 +147,7 @@ type MesheryControllersHelper struct {
 
 	// brokerStartupRetry stops the pending first attachment when the broker's
 	// token is not yet available. Guarded by meshsyncMutex.
-	brokerStartupRetry chan struct{}
+	brokerStartupRetry *brokerStartupRetry
 
 	// brokerRebuildCancel cancels the replacement wait of an in-flight broker
 	// rebuild, if one is running, and brokerRebuildStale is the old handler
@@ -478,10 +478,12 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 		// The HTTP request can finish while the operator is still provisioning
 		// the broker. Keep its values and use the connection lifetime to stop.
 		detached := context.WithoutCancel(ctx)
-		mch.startBrokerStartupRetryLocked(lifecycle, func() bool {
+		mch.startBrokerStartupRetryLocked(lifecycle, k8scontext, func() bool {
 			return mch.addMeshsyncDataHandlersLocked(detached, k8scontext, userID, mesheryInstanceID, provider)
 		})
 	} else {
+		// The synchronous attempt settled the attachment. Cancel the timer
+		// before it probes readiness again.
 		mch.stopBrokerStartupRetryLocked()
 	}
 	return mch

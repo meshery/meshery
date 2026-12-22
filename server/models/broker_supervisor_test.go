@@ -39,6 +39,7 @@ type liveBroker struct {
 	// A test uses it to change the world while the supervisor is
 	// re-resolving, between its stale check and its rebuild.
 	onResolve func()
+	onToken   func()
 }
 
 // accepts reports whether the broker accepts a token for a new connection.
@@ -82,8 +83,12 @@ func (b *liveBroker) GetPublicEndpoint() (string, error) {
 
 func (b *liveBroker) GetToken() (string, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.token, nil
+	token, onToken := b.token, b.onToken
+	b.mu.Unlock()
+	if onToken != nil {
+		onToken()
+	}
+	return token, nil
 }
 
 func (b *liveBroker) recreate(endpoint, token string) {
@@ -207,12 +212,14 @@ func TestBrokerStartupRetriesWhenTokenAppears(t *testing.T) {
 
 	lifecycle, stopLifecycle := context.WithCancel(context.Background())
 	defer stopLifecycle()
-	request, finishRequest := context.WithCancel(WithLifecycleContext(context.Background(), lifecycle))
+	ctx := WithLifecycleContext(context.Background(), lifecycle)
+	request, finishRequest := context.WithCancel(context.WithValue(ctx, TokenCtxKey, "first-provider-token"))
 	k8sContext := K8sContext{ID: "ctx-1", Name: "remote"}
-	for range 3 {
-		mch.AddMeshsyncDataHandlers(request, k8sContext, uuid.Nil, uuid.Nil, nil)
-	}
+	mch.AddMeshsyncDataHandlers(request, k8sContext, uuid.Nil, uuid.Nil, nil)
 	finishRequest()
+	latest, finishLatest := context.WithCancel(context.WithValue(ctx, TokenCtxKey, "latest-provider-token"))
+	mch.AddMeshsyncDataHandlers(latest, k8sContext, uuid.Nil, uuid.Nil, nil)
+	finishLatest()
 	if opened := dialer.opened(); len(opened) != 0 {
 		t.Fatalf("opened %d connections before the broker token was ready", len(opened))
 	}
@@ -227,9 +234,13 @@ func TestBrokerStartupRetriesWhenTokenAppears(t *testing.T) {
 			t.Fatal("MeshSync did not attach after the broker token became available")
 		case <-ticker.C:
 			mch.meshsyncMutex.Lock()
-			connected := mch.ctxMeshsyncDataHandler != nil && mch.ctxMeshsyncDataHandler.IsConnected()
+			handler := mch.ctxMeshsyncDataHandler
+			connected := handler != nil && handler.IsConnected()
 			mch.meshsyncMutex.Unlock()
 			if connected {
+				if handler.Token != "latest-provider-token" {
+					t.Fatal("MeshSync did not use the latest inputs from the same session")
+				}
 				opened := dialer.opened()
 				if len(opened) != 1 || opened[0].opts.Token != "ready-token" {
 					t.Fatalf("expected one connection with the new broker token, opened %d connections", len(opened))
@@ -264,14 +275,87 @@ func TestBrokerStartupRetryStopsWhenConnectionChanges(t *testing.T) {
 			defer stop()
 			ctx := WithLifecycleContext(context.Background(), lifecycle)
 			mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-1", Name: "remote"}, uuid.Nil, uuid.Nil, nil)
+			mch.meshsyncMutex.Lock()
+			pending := mch.brokerStartupRetry
+			mch.meshsyncMutex.Unlock()
+			if pending == nil {
+				t.Fatal("expected a pending startup retry")
+			}
 
 			tc.cancel(mch, stop)
 			broker.recreate(oldBrokerEndpoint, "ready-token")
-			time.Sleep(100 * time.Millisecond)
+			select {
+			case <-pending.stop:
+			case <-time.After(2 * time.Second):
+				t.Fatal("startup retry did not stop after the connection changed")
+			}
+			if mch.retryBrokerStartup(pending) {
+				t.Fatal("a stale startup retry was accepted")
+			}
+			mch.meshsyncMutex.Lock()
+			hasHandler := mch.ctxMeshsyncDataHandler != nil
+			mch.meshsyncMutex.Unlock()
+			if hasHandler {
+				t.Fatal("the canceled startup retry attached a data handler")
+			}
 			if opened := dialer.opened(); len(opened) != 0 {
 				t.Fatalf("opened %d connections after the initial attach was canceled", len(opened))
 			}
 		})
+	}
+}
+
+func TestBrokerStartupRetryDoesNotBlockModeChange(t *testing.T) {
+	mch, broker, dialer := supervisedConnection(t)
+	mch.brokerRecheckInterval = 10 * time.Millisecond
+	broker.recreate(oldBrokerEndpoint, "")
+	ctx := context.Background()
+	mch.AddMeshsyncDataHandlers(ctx, K8sContext{ID: "ctx-1", Name: "remote"}, uuid.Nil, uuid.Nil, nil)
+	mch.meshsyncMutex.Lock()
+	pending := mch.brokerStartupRetry
+	mch.meshsyncMutex.Unlock()
+	if pending == nil {
+		t.Fatal("expected a pending startup retry")
+	}
+
+	reading, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	releaseRead := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseRead()
+	var started sync.Once
+	broker.mu.Lock()
+	broker.token, broker.acceptedToken = "ready-token", "ready-token"
+	broker.onToken = func() {
+		started.Do(func() { close(reading) })
+		<-release
+	}
+	broker.mu.Unlock()
+	select {
+	case <-reading:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the retry did not reach the broker token read")
+	}
+
+	changed := make(chan struct{})
+	go func() {
+		mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+		mch.RemoveMeshSyncDataHandler(ctx, "ctx-1")
+		close(changed)
+	}()
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the blocked broker read prevented the mode change and removal")
+	}
+	releaseRead()
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("the stale token read could still attach")
+	}
+	mch.meshsyncMutex.Lock()
+	hasHandler := mch.ctxMeshsyncDataHandler != nil
+	mch.meshsyncMutex.Unlock()
+	if hasHandler || len(dialer.opened()) != 0 {
+		t.Fatal("the stale token read established a connection after the mode change")
 	}
 }
 
