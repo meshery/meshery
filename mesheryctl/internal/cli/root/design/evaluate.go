@@ -303,12 +303,15 @@ func printAddComponentAction(action pattern.Action) {
 }
 
 func printDeleteComponentAction(action pattern.Action) {
-	kind := extractStringField(action.Value, "component")
+	kind, displayName := extractComponentInfo(action.Value["component"])
 	id := extractID(action.Value)
-	if kind != "" {
-		fmt.Printf("  - %s (id: %s)\n", kind, id)
-	} else {
+	switch {
+	case kind == "":
 		fmt.Printf("  - component (id: %s)\n", id)
+	case displayName == "":
+		fmt.Printf("  - %s (id: %s)\n", kind, id)
+	default:
+		fmt.Printf("  - %s %q (id: %s)\n", kind, displayName, id)
 	}
 }
 
@@ -334,12 +337,15 @@ func printAddRelationshipAction(action pattern.Action) {
 }
 
 func printDeleteRelationshipAction(action pattern.Action) {
-	relType := extractStringField(action.Value, "relationship")
+	kind, subType, _, _ := extractRelationshipInfo(action.Value["relationship"])
 	id := extractID(action.Value)
-	if relType != "" {
-		fmt.Printf("  - %s (id: %s)\n", relType, id)
-	} else {
+	switch {
+	case kind == "":
 		fmt.Printf("  - relationship (id: %s)\n", id)
+	case subType == "":
+		fmt.Printf("  - %s (id: %s)\n", kind, id)
+	default:
+		fmt.Printf("  - %s/%s (id: %s)\n", kind, subType, id)
 	}
 }
 
@@ -374,7 +380,8 @@ func extractStringField(value map[string]interface{}, key string) string {
 	return s
 }
 
-// extractComponentInfo pulls kind and displayName from an add_component action's "item" field.
+// extractComponentInfo pulls kind and displayName from the component object
+// carried by an action: "item" for add_component, "component" for delete_component.
 func extractComponentInfo(item interface{}) (kind, displayName string) {
 	m, ok := item.(map[string]interface{})
 	if !ok {
@@ -390,7 +397,8 @@ func extractComponentInfo(item interface{}) (kind, displayName string) {
 	return kind, displayName
 }
 
-// extractRelationshipInfo pulls kind, subType, from, and to from an add_relationship action's "item" field.
+// extractRelationshipInfo pulls kind, subType, from, and to from the relationship object
+// carried by an action: "item" for add_relationship, "relationship" for delete_relationship.
 func extractRelationshipInfo(item interface{}) (kind, subType, from, to string) {
 	m, ok := item.(map[string]interface{})
 	if !ok {
