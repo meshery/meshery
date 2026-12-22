@@ -154,8 +154,18 @@ func TestSystemCmdIntegration(t *testing.T) {
 }
 
 func TestSystemCmdReturnsConfigError(t *testing.T) {
+	prevSettings := viper.AllSettings()
+	prevConfigFile := viper.ConfigFileUsed()
 	viper.Reset()
-	t.Cleanup(viper.Reset)
+	t.Cleanup(func() {
+		viper.Reset()
+		if prevConfigFile != "" {
+			viper.SetConfigFile(prevConfigFile)
+		}
+		for k, v := range prevSettings {
+			viper.Set(k, v)
+		}
+	})
 
 	prevLog := utils.Log
 	t.Cleanup(func() {
@@ -170,6 +180,9 @@ func TestSystemCmdReturnsConfigError(t *testing.T) {
 
 	viper.Set("contexts", "invalid-contexts-type")
 
+	// Invoked directly because registered subcommands dispatch to their own RunE
+	// and system cannot import root. Root Execute() rendering a returned MeshKit
+	// error once is covered by TestExecuteRendersMeshkitErrorCodeOnce in root_error_test.go.
 	err := SystemCmd.RunE(SystemCmd, []string{"status"})
 	if err == nil {
 		t.Fatal("expected error from SystemCmd.RunE when config loading fails, got nil")
