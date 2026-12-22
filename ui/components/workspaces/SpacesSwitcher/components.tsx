@@ -372,18 +372,26 @@ export const ImportButton = ({ workspaceId, disabled = false, refetch, permissio
           event_type: EVENT_TYPES.SUCCESS,
         });
         if (workspaceId) {
-          try {
-            await assignDesignToWorkspace({
-              workspaceId: workspaceId,
-              designId: data[0].id,
-            }).unwrap();
-          } catch (error) {
-            const { message: reason } = formatApiError(
-              error,
-              `Request failed with status ${error?.status ?? 'unknown'}`,
-            );
+          const designId = data?.[0]?.id;
+          let assignErrorReason;
+          if (!designId) {
+            assignErrorReason = 'The server did not return the design ID';
+          } else {
+            try {
+              await assignDesignToWorkspace({
+                workspaceId: workspaceId,
+                designId,
+              }).unwrap();
+            } catch (error) {
+              assignErrorReason = formatApiError(
+                error,
+                `Request failed with status ${error?.status ?? 'unknown'}`,
+              ).message;
+            }
+          }
+          if (assignErrorReason) {
             notify({
-              message: `"${name}" was imported but could not be added to the workspace\n\n${reason}`,
+              message: `"${name}" was imported but could not be added to the workspace\n\n${assignErrorReason}`,
               event_type: EVENT_TYPES.ERROR,
             });
           }

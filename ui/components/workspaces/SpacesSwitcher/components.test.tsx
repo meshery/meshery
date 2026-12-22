@@ -77,6 +77,30 @@ describe('ImportButton', () => {
     },
   );
 
+  it.each([
+    ['empty array', []],
+    ['undefined response', undefined],
+    ['entry without id', [{}]],
+  ])(
+    'reports a missing design ID without calling assignDesignToWorkspace (%s)',
+    async (_name, data) => {
+      importDesign.mockReturnValue(mutationResult({ data }));
+      const refetch = vi.fn();
+
+      await importIntoWorkspace(refetch);
+
+      expect(assignDesignToWorkspace).not.toHaveBeenCalled();
+      expect(errorMessages()).toEqual([
+        expect.objectContaining({
+          message:
+            '"demo" was imported but could not be added to the workspace\n\nThe server did not return the design ID',
+        }),
+      ]);
+      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('Submit import')).not.toBeInTheDocument();
+    },
+  );
+
   it('refetches the workspace only after the design has been added to it', async () => {
     let finishAssignment: () => void = () => {};
     assignDesignToWorkspace.mockReturnValue({
