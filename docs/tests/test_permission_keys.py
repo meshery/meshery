@@ -14,7 +14,9 @@ class PermissionKeysTest(unittest.TestCase):
         self.assertIn("| Category | Key Name | Description | Key ID |", markdown)
 
         def cell(value):
-            return re.sub(r"\s*\r?\n\s*", " ", value).strip().replace("|", r"\|") or "-"
+            # Match the Hugo table-cell partial's RE2 \s, which excludes vertical tabs and Unicode spaces.
+            value = re.sub(r"[ \t\f\r\n]*\n[ \t\f\r\n]*", " ", value)
+            return value.strip().replace("|", r"\|") or "-"
 
         with (docs / "static/excel/keys.csv").open(newline="") as source:
             next(source)  # The first row groups columns. The second names them.
@@ -24,7 +26,7 @@ class PermissionKeysTest(unittest.TestCase):
                 for row in csv.DictReader(source) if row["Key ID"].strip()
             ]
         self.assertTrue(expected)
-        rows = [line for line in markdown.splitlines() if line.startswith("| ")]
+        rows = [line for line in markdown.split("\n") if line.startswith("| ")]
         self.assertCountEqual(rows[2:], expected)
 
 
