@@ -5,4 +5,4 @@ Friday, December 18, 2026 was my first Meshery Newcomers Meeting. I'm excited to
 ## Profiles
 
 - **GitHub:** [Abdulazeez Mayowa](https://github.com/MAYOR-001-star)
-- **LinkedIn:** [Abdulazeez Mayowa](www.linkedin.com/in/abdul-azeez-baruwa-505551316)
+- **LinkedIn:** [Abdulazeez Mayowa](https://www.linkedin.com/in/abdul-azeez-baruwa-505551316))
