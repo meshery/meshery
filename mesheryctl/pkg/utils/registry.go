@@ -52,55 +52,55 @@ func GenerateMDXStyleDocs(model meshkitRegistryUtils.ModelCSV, components []mesh
 	modelName := utils.FormatName(model.Model)
 	// create dir for model
 	modelDir, _ := filepath.Abs(filepath.Join("../", modelPath, modelName))
-	err := os.MkdirAll(modelDir, 0777)
+	err := os.MkdirAll(modelDir, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating model directory: %w", err)
 	}
 
 	// create img for model
 	imgsOutputPath, _ := filepath.Abs(filepath.Join("../", imgPath))
 	imgDir := filepath.Join(imgsOutputPath, modelName)
-	err = os.MkdirAll(imgDir, 0777)
+	err = os.MkdirAll(imgDir, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating image directory: %w", err)
 	}
 
 	// create dir for color model icons
 	iconsDir := filepath.Join(imgDir, "icons", "color")
-	err = os.MkdirAll(iconsDir, 0777)
+	err = os.MkdirAll(iconsDir, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating color icons directory: %w", err)
 	}
 
 	err = utils.WriteToFile(filepath.Join(iconsDir, modelName+"-color.svg"), model.SVGColor)
 	if err != nil {
-		return err
+		return fmt.Errorf("writing color icon: %w", err)
 	}
 
 	// create dir for white model icons
 	iconsDir = filepath.Join(modelDir, "icons", "white")
-	err = os.MkdirAll(iconsDir, 0777)
+	err = os.MkdirAll(iconsDir, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating white icons directory: %w", err)
 	}
 
 	err = utils.WriteToFile(filepath.Join(iconsDir, modelName+"-white.svg"), model.SVGWhite)
 	if err != nil {
-		return err
+		return fmt.Errorf("writing white icon: %w", err)
 	}
 
 	// generate components metadata and create svg files
 	compIconsSubDir := filepath.Join("icons", "components")
 	componentMetadata, err := meshkitRegistryUtils.CreateComponentsMetadataAndCreateSVGsForMDXStyle(model, components, modelDir, compIconsSubDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating component metadata and SVGs: %w", err)
 	}
 
 	// generate markdown file
 	md := model.CreateMarkDownForMDXStyle(componentMetadata)
 	err = utils.WriteToFile(filepath.Join(modelDir, "index.mdx"), md)
 	if err != nil {
-		return err
+		return fmt.Errorf("writing markdown file: %w", err)
 	}
 
 	return nil
@@ -122,37 +122,37 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, c
 	imgsOutputPath, _ := filepath.Abs(filepath.Join("../", imgPath, modelName))
 	colorIconsDir := filepath.Join(imgsOutputPath, "icons", "color")
 	// create svg dir
-	err := os.MkdirAll(colorIconsDir, 0777)
+	err := os.MkdirAll(colorIconsDir, 0o755)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("creating color icons directory: %w", err)
 	}
 
 	// write color svg
 	err = utils.WriteToFile(filepath.Join(colorIconsDir, modelName+"-color.svg"), model.SVGColor)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("writing color icon: %w", err)
 	}
 
 	// create white dir for icons
 	whiteIconsDir := filepath.Join(imgsOutputPath, "icons", "white")
 	// create svg dir
-	err = os.MkdirAll(whiteIconsDir, 0777)
+	err = os.MkdirAll(whiteIconsDir, 0o755)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("creating white icons directory: %w", err)
 	}
 
 	// write white svg
 	err = utils.WriteToFile(filepath.Join(whiteIconsDir, modelName+"-white.svg"), model.SVGWhite)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("writing white icon: %w", err)
 	}
 
 	parts := strings.Split(modelPath, "meshery.io")
 	modelCollections := filepath.Join(parts[0], "meshery.io", "collections", "_models", modelName)
 
-	err = os.MkdirAll(modelCollections, 0777)
+	err = os.MkdirAll(modelCollections, 0o755)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("creating model collections directory: %w", err)
 	}
 	mdDir, _ := filepath.Abs(filepath.Join(modelCollections))
 
@@ -160,24 +160,24 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, c
 	_iconsSubDir := filepath.Join(filepath.Join(strings.Split(imgPath, "meshery.io/")[1:]...), modelName, "components")
 	componentMetadata, err := meshkitRegistryUtils.CreateComponentsMetadataAndCreateSVGsForMDStyle(model, components, _imgOutputPath, _iconsSubDir)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("creating component metadata and SVGs: %w", err)
 	}
 	relationshipMetadata, err := meshkitRegistryUtils.CreateRelationshipsMetadata(model, relationships)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("creating relationship metadata: %w", err)
 	}
 
 	// generate markdown file
 	md := model.CreateMarkDownForMDStyle(componentMetadata, relationshipMetadata, componentsCount, relationshipsCount, "mesheryio")
 	file, err := os.Create(filepath.Join(mdDir, modelName+".md"))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("creating markdown file: %w", err)
 	}
 	defer func() { _ = file.Close() }()
 
 	_, err = io.WriteString(file, md)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("writing markdown file: %w", err)
 	}
 
 	return docsJSON, nil
@@ -196,7 +196,7 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	mdDir := filepath.Join(modelsOutputPath, modelName) // path, "extensions", "models"
 	err = os.MkdirAll(mdDir, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating model directory: %w", err)
 	}
 
 	// dir for icons
@@ -207,31 +207,31 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	iconsDir := filepath.Join(imgsOutputPath)
 	err = os.MkdirAll(iconsDir, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating icons directory: %w", err)
 	}
 
 	// for color icons
 	colorIconsDir := filepath.Join(iconsDir, "icons", "color")
 	err = os.MkdirAll(colorIconsDir, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating color icons directory: %w", err)
 	}
 
 	err = utils.WriteToFile(filepath.Join(colorIconsDir, modelName+"-color.svg"), model.SVGColor)
 	if err != nil {
-		return err
+		return fmt.Errorf("writing color icon: %w", err)
 	}
 
 	// for white icons
 	whiteIconsDir := filepath.Join(iconsDir, "icons", "white")
 	err = os.MkdirAll(whiteIconsDir, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating white icons directory: %w", err)
 	}
 
 	err = utils.WriteToFile(filepath.Join(whiteIconsDir, modelName+"-white.svg"), model.SVGWhite)
 	if err != nil {
-		return err
+		return fmt.Errorf("writing white icon: %w", err)
 	}
 
 	// generate components metadata and create svg files
@@ -239,24 +239,24 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	_imgOutputPath := filepath.Join(imgsOutputPath, "components")
 	componentMetadata, err := meshkitRegistryUtils.CreateComponentsMetadataAndCreateSVGsForMDStyle(model, components, _imgOutputPath, _iconsSubDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating component metadata and SVGs: %w", err)
 	}
 	relationshipMetadata, err := meshkitRegistryUtils.CreateRelationshipsMetadata(model, relationships)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating relationship metadata: %w", err)
 	}
 
 	// generate markdown file
 	md := model.CreateMarkDownForMDStyle(componentMetadata, relationshipMetadata, componentsCount, relationshipsCount, "mesherydocs")
 	file, err := os.Create(filepath.Join(mdDir, "index.md"))
 	if err != nil {
-		return err
+		return fmt.Errorf("creating markdown file: %w", err)
 	}
 	defer func() { _ = file.Close() }()
 
 	_, err = io.WriteString(file, md)
 	if err != nil {
-		return err
+		return fmt.Errorf("writing markdown file: %w", err)
 	}
 
 	return nil
@@ -268,33 +268,33 @@ func GenerateIcons(model meshkitRegistryUtils.ModelCSV, components []meshkitRegi
 	// Dir for icons
 	imgsOutputPath, _ := filepath.Abs(filepath.Join("../", imgPath, modelName))
 	iconsDir := filepath.Join(imgsOutputPath)
-	err := os.MkdirAll(iconsDir, 0777)
+	err := os.MkdirAll(iconsDir, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating icons directory: %w", err)
 	}
 
 	// For color icons
 	colorIconsDir := filepath.Join(iconsDir, "icons", "color")
-	err = os.MkdirAll(colorIconsDir, 0777)
+	err = os.MkdirAll(colorIconsDir, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating color icons directory: %w", err)
 	}
 
 	err = utils.WriteToFile(filepath.Join(colorIconsDir, modelName+"-color.svg"), model.SVGColor)
 	if err != nil {
-		return err
+		return fmt.Errorf("writing color icon: %w", err)
 	}
 
 	// For white icons
 	whiteIconsDir := filepath.Join(iconsDir, "icons", "white")
-	err = os.MkdirAll(whiteIconsDir, 0777)
+	err = os.MkdirAll(whiteIconsDir, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating white icons directory: %w", err)
 	}
 
 	err = utils.WriteToFile(filepath.Join(whiteIconsDir, modelName+"-white.svg"), model.SVGWhite)
 	if err != nil {
-		return err
+		return fmt.Errorf("writing white icon: %w", err)
 	}
 
 	// Generate components metadata and create SVG files
@@ -302,7 +302,7 @@ func GenerateIcons(model meshkitRegistryUtils.ModelCSV, components []meshkitRegi
 	_imgOutputPath := filepath.Join(imgsOutputPath, "components")
 	_, err = meshkitRegistryUtils.CreateComponentsMetadataAndCreateSVGsForMDStyle(model, components, _imgOutputPath, _iconsSubDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("creating component metadata and SVGs: %w", err)
 	}
 
 	return nil
