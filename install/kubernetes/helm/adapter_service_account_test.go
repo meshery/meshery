@@ -117,6 +117,63 @@ func TestClearedOverrideUsesDedicatedAdapterAccount(t *testing.T) {
 	}
 }
 
+// sharedAccountCreator configures one adapter to create a ServiceAccount named name.
+func sharedAccountCreator(enabled bool, name string) map[string]any {
+	return map[string]any{
+		"enabled":                    enabled,
+		"serviceAccountNameOverride": "",
+		"serviceAccount":             map[string]any{"create": true, "name": name},
+	}
+}
+
+// Another enabled adapter can create meshery-server for an adapter that keeps the bundled default.
+func TestAdapterMayShareMesheryServerCreatedByAnotherAdapter(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"meshery-istio", "meshery-linkerd"},
+		{"meshery-kuma", "meshery-traefik-mesh"},
+		{"meshery-cilium", "meshery-consul"},
+	} {
+		creator, user := pair[0], pair[1]
+		t.Run(creator+" creates for "+user, func(t *testing.T) {
+			rendered, err := renderAdapterAccountChart(t, map[string]any{
+				"serviceAccount": map[string]any{"name": "team-server"},
+				creator:          sharedAccountCreator(true, "meshery-server"),
+				user:             map[string]any{"enabled": true},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := renderedAdapterAccount(t, rendered, user); got != "meshery-server" {
+				t.Fatalf("%s serviceAccountName = %q, want meshery-server", user, got)
+			}
+			if !strings.Contains(rendered["meshery/charts/"+creator+"/templates/serviceaccount.yaml"], "name: meshery-server") {
+				t.Fatalf("%s did not render the meshery-server ServiceAccount", creator)
+			}
+		})
+	}
+}
+
+// The guard still fails when no enabled chart creates meshery-server.
+func TestAdapterGuardIgnoresAccountsNotCreatedAsMesheryServer(t *testing.T) {
+	for name, creator := range map[string]map[string]any{
+		"creator disabled":        sharedAccountCreator(false, "meshery-server"),
+		"creator uses another":    sharedAccountCreator(true, "adapter-sa"),
+		"creator override wins":   {"enabled": true, "serviceAccountNameOverride": "team-server", "serviceAccount": map[string]any{"create": true, "name": "meshery-server"}},
+		"creator does not create": {"enabled": true, "serviceAccountNameOverride": "", "serviceAccount": map[string]any{"create": false, "name": "meshery-server"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := renderAdapterAccountChart(t, map[string]any{
+				"serviceAccount":  map[string]any{"name": "team-server"},
+				"meshery-istio":   creator,
+				"meshery-linkerd": map[string]any{"enabled": true},
+			})
+			if err == nil || !strings.Contains(err.Error(), "meshery-linkerd still uses meshery-server") {
+				t.Fatalf("error = %v, want the meshery-linkerd guard failure", err)
+			}
+		})
+	}
+}
+
 // With only serviceAccount.name changed, the release creates team-server, yet each adapter still
 // references meshery-server, which no longer exists, so Kubernetes refuses to create the adapter
 // Pods. The render must fail and say what to set, as it already does for meshery-cilium.
