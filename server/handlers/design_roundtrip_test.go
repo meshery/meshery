@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -22,7 +21,8 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
-	"gopkg.in/yaml.v2"
+	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 )
 
 type roundtripProvider struct {
@@ -154,15 +154,29 @@ services: {broken:
 			expectError: true,
 		},
 		{
-			name:        "5. Exception override case with pkg export",
+			name:        "5. Packaged design with metadata after components",
 			exportQuery: "?pkg=true",
 			patternName: "pkg-design",
 			sourceType:  "design",
-			patternFile: `name: pkg-design
-schemaVersion: designs.meshery.io/v1beta1
+			patternFile: `components:
+  - name: frontend
+    component:
+      kind: Service
+      version: v1
+    configuration:
+      port: "8080"
+relationships: []
 version: 0.0.1
-components: []
+schemaVersion: designs.meshery.io/v1beta3
+name: pkg-design
 `,
+		},
+		{
+			name:        "6. Packaged design stored as JSON",
+			exportQuery: "?pkg=true",
+			patternName: "json-design",
+			sourceType:  "design",
+			patternFile: `{"components":[],"version":"1.0.0","name":"json-design","schemaVersion":"designs.meshery.io/v1beta3","metadata":{"revision":"001"}}`,
 		},
 	}
 
@@ -247,11 +261,18 @@ components: []
 					t.Fatalf("Tar archive missing metadata file artifacthub-pkg.yml")
 				}
 
-				// Inspect whether extracted design is double-marshalled YAML string
-				var unquoted string
-				if err := yaml.Unmarshal(extractedDesign, &unquoted); err == nil && strings.TrimSpace(unquoted) == strings.TrimSpace(tc.patternFile) {
-					t.Errorf("Design inside archive was double-serialized as a quoted YAML scalar string instead of valid YAML object. Extracted:\n%s", string(extractedDesign))
-				}
+				// Check the packaged YAML itself before the import path normalizes it.
+				require.YAMLEq(t, tc.patternFile, string(extractedDesign))
+				var doc yaml.Node
+				require.NoError(t, yaml.Unmarshal(extractedDesign, &doc))
+				require.Len(t, doc.Content, 1)
+				require.Equal(t, yaml.MappingNode, doc.Content[0].Kind)
+				require.Zero(t, doc.Content[0].Style&yaml.FlowStyle)
+				fields := doc.Content[0].Content
+				require.GreaterOrEqual(t, len(fields), 6)
+				require.Equal(t, "name", fields[0].Value)
+				require.Equal(t, "schemaVersion", fields[2].Value)
+				require.Equal(t, "version", fields[4].Value)
 
 				// Check for trailing content after archive EOF, ensuring that any
 				// remaining bytes beyond the tar end-of-archive marker consist strictly of zero padding
