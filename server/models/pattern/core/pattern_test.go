@@ -7,6 +7,10 @@ import (
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
+	"github.com/meshery/schemas/models/v1beta1/category"
+	"github.com/meshery/schemas/models/v1beta1/connection"
+	"github.com/meshery/schemas/models/v1beta2/model"
+	componentv1beta3 "github.com/meshery/schemas/models/v1beta3/component"
 )
 
 func TestDesignNameFromFileName(t *testing.T) {
@@ -124,6 +128,130 @@ func newEmptyTestRegistry(t testing.TB) *registry.RegistryManager {
 	}
 
 	return reg
+}
+
+// seedTestComponent registers one component definition in the registry, so
+// manifest imports can resolve it the way a seeded server would.
+func seedTestComponent(t *testing.T, reg *registry.RegistryManager, kind, apiVersion string) {
+	t.Helper()
+
+	enabled := componentv1beta3.Enabled
+	comp := componentv1beta3.ComponentDefinition{
+		DisplayName:   kind,
+		SchemaVersion: "core.meshery.io/v1beta1",
+		Status:        &enabled,
+		Component: componentv1beta3.Component{
+			Kind:    kind,
+			Version: apiVersion,
+			Schema:  `{"properties":{}}`,
+		},
+		Model: &model.ModelDefinition{
+			Name:          "kubernetes",
+			DisplayName:   "Kubernetes",
+			SchemaVersion: "models.meshery.io/v1beta1",
+			Version:       "v1.25.0",
+			Model:         model.Model{Version: "v1.25.0"},
+			Category:      category.CategoryDefinition{Name: "Orchestration"},
+			Status:        model.Enabled,
+		},
+	}
+
+	id, err := comp.GenerateID()
+	if err != nil {
+		t.Fatalf("failed to generate a component id: %v", err)
+	}
+	comp.ID = id
+
+	registrant := connection.Connection{
+		Name:    "pattern-test-registrant",
+		Kind:    "kubernetes",
+		Type:    "platform",
+		SubType: "orchestration",
+		Status:  connection.ConnectionStatusConnected,
+	}
+
+	if _, _, err := reg.RegisterEntity(registry.RegistrantHostToV1beta3(registrant), &comp); err != nil {
+		t.Fatalf("failed to register the component definition: %v", err)
+	}
+}
+
+func TestNewPatternFileFromK8sManifest_TypedListExpandsIntoItems(t *testing.T) {
+	// Arrange: `kubectl get deployments -o yaml` output — a DeploymentList
+	// whose items omit kind and apiVersion.
+	reg := newEmptyTestRegistry(t)
+	seedTestComponent(t, reg, "Deployment", "apps/v1")
+	manifest := `apiVersion: apps/v1
+kind: DeploymentList
+items:
+- metadata:
+    name: web
+  spec:
+    replicas: 2
+- metadata:
+    name: api
+  spec:
+    replicas: 1
+`
+
+	// Act
+	design, err := NewPatternFileFromK8sManifest(manifest, "deployments.yaml", false, reg)
+
+	// Assert: one Deployment component per item, not one DeploymentList.
+	if err != nil {
+		t.Fatalf("expected typed list import to succeed, got: %v", err)
+	}
+	if len(design.Components) != 2 {
+		t.Fatalf("expected 2 components, got %d", len(design.Components))
+	}
+	for i, wantName := range []string{"web", "api"} {
+		comp := design.Components[i]
+		if comp.DisplayName != wantName {
+			t.Errorf("component %d: expected name %q, got %q", i, wantName, comp.DisplayName)
+		}
+		if comp.Component.Kind != "Deployment" || comp.Component.Version != "apps/v1" {
+			t.Errorf("component %d: expected apps/v1 Deployment, got %s %s", i, comp.Component.Version, comp.Component.Kind)
+		}
+	}
+}
+
+func TestNewPatternFileFromK8sManifest_MalformedListItemIsReported(t *testing.T) {
+	// Arrange: a typed list whose second item is not a resource map.
+	reg := newEmptyTestRegistry(t)
+	seedTestComponent(t, reg, "Deployment", "apps/v1")
+	manifest := `apiVersion: apps/v1
+kind: DeploymentList
+items:
+- metadata:
+    name: web
+- not-a-resource
+`
+
+	// Act
+	_, err := NewPatternFileFromK8sManifest(manifest, "deployments.yaml", false, reg)
+
+	// Assert: the malformed item is named instead of silently skipped.
+	if err == nil || !strings.Contains(err.Error(), "apps/v1 DeploymentList item 1") {
+		t.Errorf("expected error naming the malformed item, got: %v", err)
+	}
+}
+
+func TestNewPatternFileFromK8sManifest_TypedListWithoutItemsImportsAsItself(t *testing.T) {
+	// Arrange: a kind ending in List but carrying no items, empty registry.
+	reg := newEmptyTestRegistry(t)
+	manifest := `apiVersion: apps/v1
+kind: DeploymentList
+metadata:
+  name: web
+`
+
+	// Act
+	_, err := NewPatternFileFromK8sManifest(manifest, "deployments.yaml", true, reg)
+
+	// Assert: it is treated as a single (unmatched) resource, not expanded
+	// away into an empty manifest.
+	if err == nil || !strings.Contains(err.Error(), "apps/v1 DeploymentList") {
+		t.Errorf("expected error naming the unmatched DeploymentList, got: %v", err)
+	}
 }
 
 func TestNewPatternFileFromK8sManifest_AllResourcesUnmatched(t *testing.T) {
