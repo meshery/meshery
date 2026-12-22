@@ -39,6 +39,8 @@ var (
 	components            = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
 	relationships         = []meshkitRegistryUtils.RelationshipCSV{}
 	outputFormat          string
+	publishDryRun         bool
+	publishPrune          bool
 )
 
 // Example publishing to meshery docs
@@ -209,6 +211,19 @@ func mesherySystem() error {
 // Create models definitions to remote provider path
 // and add models icons to image output path
 func remoteProviderSystem() error {
+	layout, err := resolvePublishLayout("remote-provider", "", modelsOutputPath, imgsOutputPath)
+	if err != nil {
+		return err
+	}
+	plan, err := buildPublishPlan(layout, collectPublishSlugs("remote-provider", models))
+	if err != nil {
+		return err
+	}
+	if publishDryRun {
+		logPublishPlan(plan)
+		return nil
+	}
+
 	// Construct absolute path to store models
 	outputPath, _ := filepath.Abs(filepath.Join("../", modelsOutputPath))
 	modelDir := filepath.Join(outputPath)
@@ -233,11 +248,22 @@ func remoteProviderSystem() error {
 		totalModelsPublished++
 	}
 	utils.Log.Info("Total model published: ", totalModelsPublished)
-	return nil
+	return finalizePublishState(layout, plan, publishPrune)
 }
 
 func websiteSystem() error {
-	var err error
+	layout, err := resolvePublishLayout("website", outputFormat, modelsOutputPath, imgsOutputPath)
+	if err != nil {
+		return err
+	}
+	plan, err := buildPublishPlan(layout, collectPublishSlugs("website", models))
+	if err != nil {
+		return err
+	}
+	if publishDryRun {
+		logPublishPlan(plan)
+		return nil
+	}
 
 	relationshipMap := make(map[string][]meshkitRegistryUtils.RelationshipCSV)
 	for _, rel := range relationships {
@@ -286,7 +312,7 @@ func websiteSystem() error {
 		}
 	}
 
-	return nil
+	return finalizePublishState(layout, plan, publishPrune)
 }
 
 func init() {
@@ -299,6 +325,8 @@ func init() {
 	// publishCmd.Flags().StringVarP(&imgsOutputPath, "imgs-output-path", "p", "", "images output path")
 
 	publishCmd.Flags().StringVarP(&outputFormat, "output-format", "o", "", "output format [md | mdx | js]")
+	publishCmd.Flags().BoolVar(&publishDryRun, "dry-run", false, "preview models to add, update, and remove without writing or deleting files")
+	publishCmd.Flags().BoolVar(&publishPrune, "prune", false, "delete previously published model pages and icons that are no longer in the source data")
 
 	// publishCmd.MarkFlagRequired("system")
 	// publishCmd.MarkFlagRequired("google-sheet-credential")

@@ -1,0 +1,284 @@
+package registry
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
+	meshkitUtils "github.com/meshery/meshkit/utils"
+)
+
+const (
+	publishedModelsManifestFile = ".published-models.json"
+	dryRunPreviewLimit          = 10
+)
+
+type publishLayout struct {
+	manifestDir string
+	pagesRoot   string
+	imgsRoot    string
+	system      string
+	format      string
+}
+
+type publishPlan struct {
+	hasManifest bool
+	current     []string
+	add         []string
+	update      []string
+	remove      []string
+}
+
+func isSafeModelSlug(slug string) bool {
+	if slug == "" || slug == "." || slug == ".." {
+		return false
+	}
+	return !strings.ContainsAny(slug, "/\\")
+}
+
+func publishSlugForModel(sys string, m meshkitRegistryUtils.ModelCSV) string {
+	if sys == "remote-provider" {
+		def := m.CreateModelDefinition("", defVersion)
+		return def.Name
+	}
+	return meshkitUtils.FormatName(m.Model)
+}
+
+func collectPublishSlugs(sys string, modelList []meshkitRegistryUtils.ModelCSV) []string {
+	seen := make(map[string]struct{}, len(modelList))
+	slugs := make([]string, 0, len(modelList))
+	for _, m := range modelList {
+		slug := publishSlugForModel(sys, m)
+		if !isSafeModelSlug(slug) {
+			continue
+		}
+		if _, ok := seen[slug]; ok {
+			continue
+		}
+		seen[slug] = struct{}{}
+		slugs = append(slugs, slug)
+	}
+	sort.Strings(slugs)
+	return slugs
+}
+
+func resolvePublishLayout(sys, format, modelsOut, imgsOut string) (publishLayout, error) {
+	layout := publishLayout{
+		system: sys,
+		format: format,
+	}
+
+	var err error
+	if sys == "website" && format == "js" {
+		layout.manifestDir, err = filepath.Abs(modelsOut)
+		if err != nil {
+			return publishLayout{}, err
+		}
+		parts := strings.Split(modelsOut, "meshery.io")
+		layout.pagesRoot, err = filepath.Abs(filepath.Join(parts[0], "meshery.io", "collections", "_models"))
+		if err != nil {
+			return publishLayout{}, err
+		}
+	} else {
+		layout.manifestDir, err = filepath.Abs(filepath.Join("../", modelsOut))
+		if err != nil {
+			return publishLayout{}, err
+		}
+		layout.pagesRoot = layout.manifestDir
+	}
+
+	layout.imgsRoot, err = filepath.Abs(filepath.Join("../", imgsOut))
+	if err != nil {
+		return publishLayout{}, err
+	}
+
+	return layout, nil
+}
+
+func (l publishLayout) manifestPath() string {
+	return filepath.Join(l.manifestDir, publishedModelsManifestFile)
+}
+
+func loadPublishedManifest(path string) ([]string, bool, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+
+	var raw []string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, false, fmt.Errorf("invalid %s: %w", publishedModelsManifestFile, err)
+	}
+
+	seen := make(map[string]struct{}, len(raw))
+	slugs := make([]string, 0, len(raw))
+	for _, s := range raw {
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		slugs = append(slugs, s)
+	}
+	sort.Strings(slugs)
+	return slugs, true, nil
+}
+
+func savePublishedManifest(path string, slugs []string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	normalized := make([]string, 0, len(slugs))
+	seen := make(map[string]struct{}, len(slugs))
+	for _, s := range slugs {
+		if !isSafeModelSlug(s) {
+			continue
+		}
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		normalized = append(normalized, s)
+	}
+	sort.Strings(normalized)
+
+	data, err := json.MarshalIndent(normalized, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	return os.WriteFile(path, data, 0o644)
+}
+
+func (l publishLayout) pageExistsOnDisk(slug string) bool {
+	if !isSafeModelSlug(slug) {
+		return false
+	}
+	var target string
+	switch {
+	case l.system == "remote-provider":
+		target = filepath.Join(l.pagesRoot, slug, "model.json")
+	case l.format == "md":
+		target = filepath.Join(l.pagesRoot, slug, "index.md")
+	case l.format == "mdx":
+		target = filepath.Join(l.pagesRoot, slug, "index.mdx")
+	case l.format == "js":
+		target = filepath.Join(l.pagesRoot, slug, slug+".md")
+	default:
+		return false
+	}
+	_, err := os.Stat(target)
+	return err == nil
+}
+
+func buildPublishPlan(layout publishLayout, currentSlugs []string) (publishPlan, error) {
+	prevSlugs, hasManifest, err := loadPublishedManifest(layout.manifestPath())
+	if err != nil {
+		return publishPlan{}, err
+	}
+
+	plan := publishPlan{
+		hasManifest: hasManifest,
+		current:     currentSlugs,
+	}
+
+	if !hasManifest {
+		for _, slug := range currentSlugs {
+			if layout.pageExistsOnDisk(slug) {
+				plan.update = append(plan.update, slug)
+			} else {
+				plan.add = append(plan.add, slug)
+			}
+		}
+		return plan, nil
+	}
+
+	prevSet := make(map[string]struct{}, len(prevSlugs))
+	for _, s := range prevSlugs {
+		prevSet[s] = struct{}{}
+	}
+	currSet := make(map[string]struct{}, len(currentSlugs))
+	for _, s := range currentSlugs {
+		currSet[s] = struct{}{}
+		if _, ok := prevSet[s]; ok {
+			plan.update = append(plan.update, s)
+		} else {
+			plan.add = append(plan.add, s)
+		}
+	}
+	for _, s := range prevSlugs {
+		if _, ok := currSet[s]; !ok {
+			plan.remove = append(plan.remove, s)
+		}
+	}
+	return plan, nil
+}
+
+func formatDryRunSlugs(slugs []string) string {
+	if len(slugs) == 0 {
+		return ""
+	}
+	if len(slugs) <= dryRunPreviewLimit {
+		return "   (" + strings.Join(slugs, ", ") + ")"
+	}
+	return "   (" + strings.Join(slugs[:dryRunPreviewLimit], ", ") + ", ...)"
+}
+
+func logPublishPlan(plan publishPlan) {
+	utils.Log.Info(fmt.Sprintf("Models to add:     %d%s", len(plan.add), formatDryRunSlugs(plan.add)))
+	utils.Log.Info(fmt.Sprintf("Models to update:  %d", len(plan.update)))
+	utils.Log.Info(fmt.Sprintf("Models to remove:  %d%s", len(plan.remove), formatDryRunSlugs(plan.remove)))
+	utils.Log.Info("Dry run: no files were written or removed.")
+}
+
+func safeSubdir(root, slug string) (string, error) {
+	if !isSafeModelSlug(slug) {
+		return "", fmt.Errorf("unsafe model slug %q", slug)
+	}
+	target := filepath.Join(root, slug)
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("model path %q escapes root directory %q", target, root)
+	}
+	return target, nil
+}
+
+func pruneOrphanedModels(layout publishLayout, slugs []string) error {
+	for _, slug := range slugs {
+		pageDir, err := safeSubdir(layout.pagesRoot, slug)
+		if err != nil {
+			return err
+		}
+		if err := os.RemoveAll(pageDir); err != nil {
+			return err
+		}
+
+		imgDir, err := safeSubdir(layout.imgsRoot, slug)
+		if err != nil {
+			return err
+		}
+		if err := os.RemoveAll(imgDir); err != nil {
+			return err
+		}
+
+		utils.Log.Infof("Pruned orphaned model: %s", slug)
+	}
+	return nil
+}
+
+func finalizePublishState(layout publishLayout, plan publishPlan, prune bool) error {
+	if prune && len(plan.remove) > 0 {
+		if err := pruneOrphanedModels(layout, plan.remove); err != nil {
+			return err
+		}
+	}
+	return savePublishedManifest(layout.manifestPath(), plan.current)
+}
