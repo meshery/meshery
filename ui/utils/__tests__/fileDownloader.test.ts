@@ -70,7 +70,7 @@ describe('downloadContent', () => {
   });
 
   afterEach(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     createElementSpy.mockRestore();
     vi.unstubAllGlobals();
   });
@@ -91,7 +91,7 @@ describe('downloadContent', () => {
     expect(setAttributeSpy).toHaveBeenCalledWith('href', 'blob:download');
     expect(setAttributeSpy).toHaveBeenCalledWith('download', 'download');
     expect(revokeObjectURL).not.toHaveBeenCalled();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:download');
   });
 
@@ -291,8 +291,11 @@ describe('downloadFileFromContent', () => {
     expect(setAttributeSpy).toHaveBeenCalledWith('download', 'data.json');
   });
 
-  it('throws an error if content is empty', () => {
+  it('throws an error if content is empty or blank', () => {
     expect(() => downloadFileFromContent('', 'file.json', 'application/json')).toThrow(
+      'Cannot download empty content',
+    );
+    expect(() => downloadFileFromContent('   ', 'file.json', 'application/json')).toThrow(
       'Cannot download empty content',
     );
   });

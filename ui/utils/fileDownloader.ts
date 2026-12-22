@@ -67,12 +67,12 @@ export default async function downloadContent({ id, type, name, source_type, par
   try {
     downloadFileFromUrl(url, downloadName);
   } finally {
-    setTimeout(() => window.URL.revokeObjectURL(url), 0);
+    setTimeout(() => window.URL.revokeObjectURL(url), 100);
   }
 }
 
 export const downloadFileFromContent = (content, fileName, type) => {
-  if (!content) {
+  if (!content || (typeof content === 'string' && content.trim() === '')) {
     throw new Error('Cannot download empty content');
   }
   const blob = new Blob([content], { type: type });
