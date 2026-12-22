@@ -114,6 +114,10 @@ jobs:
         if: github.event.action != 'closed'
         run: node --test docs/tests/validation-reference.test.js
 
+      - name: Check the Markdown permission reference against the synced keys
+        if: github.event.action != 'closed'
+        run: python3 docs/tests/test_permission_keys.py
+
       - name: Stage preview artifact
         # upload-artifact v4 flattens a path list of one directory, so a closed
         # run that uploaded only pr/ put number and action at the artifact root.
