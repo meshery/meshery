@@ -8,6 +8,7 @@
 {{ $linkUrlSelected := cond (ne $activeVersionUrl "") (printf "%s/" $activeVersionUrl) "" }}
 
 <header>
+  <a class="docs-skip-link" href="#docs-main">Skip to main content</a>
   <nav class="js-navbar-scroll navbar">
     <a class="navbar-brand" href="{{ $linkUrlSelected | relURL }}">
       <div class="navbar-logo">
