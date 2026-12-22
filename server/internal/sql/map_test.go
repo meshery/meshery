@@ -65,3 +65,49 @@ func TestMapUnmarshalText(t *testing.T) {
 		}
 	})
 }
+
+func TestMapScan(t *testing.T) {
+	t.Run("nil source clears populated map", func(t *testing.T) {
+		m := Map{"existing": "value"}
+		if err := m.Scan(nil); err != nil {
+			t.Fatalf("Scan(nil) error: %v", err)
+		}
+		if m != nil {
+			t.Fatalf("expected nil map after Scan(nil), got %v", m)
+		}
+	})
+
+	t.Run("nil source on nil map succeeds", func(t *testing.T) {
+		var m Map
+		if err := m.Scan(nil); err != nil {
+			t.Fatalf("Scan(nil) error: %v", err)
+		}
+		if m != nil {
+			t.Fatalf("expected nil map after Scan(nil), got %v", m)
+		}
+	})
+
+	t.Run("string source is unmarshaled", func(t *testing.T) {
+		var m Map
+		if err := m.Scan(`{"foo":"bar"}`); err != nil {
+			t.Fatalf("Scan(string) error: %v", err)
+		}
+		if m["foo"] != "bar" {
+			t.Fatalf("expected foo=bar, got %v", m)
+		}
+	})
+
+	t.Run("unsupported source type returns error", func(t *testing.T) {
+		var m Map
+		if err := m.Scan(123); err == nil {
+			t.Fatal("expected error for unsupported type, got nil")
+		}
+	})
+
+	t.Run("nil receiver returns error", func(t *testing.T) {
+		var m *Map
+		if err := m.Scan(nil); err == nil {
+			t.Fatal("expected error for nil receiver, got nil")
+		}
+	})
+}
