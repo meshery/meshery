@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -23,10 +24,18 @@ var (
 	TestingServer     = "localhost:9081"
 )
 
+// upgrader is shared by every /ws request, so it is configured once here
+// rather than per request, which would race when two clients connect at once.
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
+	CheckOrigin:     func(r *http.Request) bool { return true },
 }
+
+// wsWriteTimeout bounds a single websocket write. A client that stays
+// connected but stops reading would otherwise block the write forever while
+// it holds writeMu, and with it every other writer on that connection.
+var wsWriteTimeout = 10 * time.Second
 
 const AuthenticatedMsg = "Authenticated"
 const UnauthenticatedMsg = "Unauthenticated"
@@ -137,21 +146,25 @@ type wsConn struct {
 func (c *wsConn) WriteMessage(messageType int, data []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	if err := c.Conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout)); err != nil {
+		return err
+	}
 	return c.Conn.WriteMessage(messageType, data)
 }
 
-// urlQuery matches the query part of a URL quoted in a string, such as an
-// error message. Go quotes URLs in errors with %q, so the query runs until an
+// urlQuery matches the query or fragment of a URL quoted in a string, such as
+// an error message. A fragment is masked too, since a redirect can carry a
+// token there (#token=...). Go quotes URLs in errors with %q, so the query runs until an
 // unescaped double quote; escaped characters, apostrophes and spaces inside
 // it are all consumed. Outside a quoted string it runs to the end, which only
 // redacts more.
-var urlQuery = regexp.MustCompile(`\?(?:\\.|[^"\\])*`)
+var urlQuery = regexp.MustCompile(`([?#])(?:\\.|[^"\\])*`)
 
-// redactTokens masks the whole query of every URL quoted in s. It does not
+// redactTokens masks the whole query and fragment of every URL quoted in s. It does not
 // look for a "token" name, because a name can be percent-encoded (%74oken)
 // and still be decoded by the receiver.
 func redactTokens(s string) string {
-	return urlQuery.ReplaceAllString(s, "?REDACTED")
+	return urlQuery.ReplaceAllString(s, "${1}REDACTED")
 }
 
 // handleWsMessage echoes client messages until the connection fails, then
@@ -185,8 +198,6 @@ func (p *Proxy) ServeHTTP(wr http.ResponseWriter, req *http.Request) {
 
 	switch req.URL.Path {
 	case "/ws":
-		upgrader.CheckOrigin = func(r *http.Request) bool { return true }
-
 		upgraded, err := upgrader.Upgrade(wr, req, nil)
 		if err != nil {
 			log.Println(err)
