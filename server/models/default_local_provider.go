@@ -1296,7 +1296,7 @@ func (l *DefaultLocalProvider) SaveMesheryPattern(_ string, pattern *MesheryPatt
 // as supplied: normalizing a stored legacy value such as "Published" would make
 // the row match the catalog deletion predicate on the next refresh.
 func (l *DefaultLocalProvider) SaveConvertedMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
-	return l.MesheryPatternPersister.SaveMesheryPattern(pattern)
+	return l.MesheryPatternPersister.SaveConvertedMesheryPattern(pattern)
 }
 
 // GetMesheryPatterns gives the patterns stored with the provider

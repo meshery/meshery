@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/catalog/v1alpha1"
 	"github.com/meshery/meshkit/models/events"
@@ -221,6 +223,41 @@ func TestHandlePatternPOST_OmittedDesignFileStillInsertsNewDesign(t *testing.T) 
 	}
 }
 
+type meshkitErrorResponse struct {
+	Error                string   `json:"error"`
+	Code                 string   `json:"code"`
+	Severity             string   `json:"severity"`
+	ProbableCause        []string `json:"probableCause"`
+	SuggestedRemediation []string `json:"suggestedRemediation"`
+	LongDescription      []string `json:"longDescription"`
+}
+
+func assertPublishedVisibilityErrorResponse(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want application/json; charset=utf-8", got)
+	}
+	var resp meshkitErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrPublishedVisibilityCode {
+		t.Errorf("error code = %q, want %q", resp.Code, models.ErrPublishedVisibilityCode)
+	}
+	if resp.Error == "" || resp.Severity == "" {
+		t.Errorf("error/severity = %q/%q, want non-empty", resp.Error, resp.Severity)
+	}
+	if len(resp.LongDescription) == 0 {
+		t.Errorf("longDescription is empty in response %s", rec.Body.String())
+	}
+	if len(resp.ProbableCause) == 0 {
+		t.Errorf("probableCause is empty in response %s", rec.Body.String())
+	}
+	if len(resp.SuggestedRemediation) == 0 {
+		t.Errorf("suggestedRemediation is empty in response %s", rec.Body.String())
+	}
+}
+
 func TestHandlePatternPOST_RejectsPublishedVisibility(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -235,9 +272,7 @@ func TestHandlePatternPOST_RejectsPublishedVisibility(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 			}
-			if !strings.Contains(rec.Body.String(), models.ErrPublishedVisibilityCode) {
-				t.Errorf("response should carry %q, got %s", models.ErrPublishedVisibilityCode, rec.Body.String())
-			}
+			assertPublishedVisibilityErrorResponse(t, rec)
 			var count int64
 			if err := f.db.Model(&models.MesheryPattern{}).Count(&count).Error; err != nil {
 				t.Fatal(err)
@@ -258,9 +293,7 @@ func TestHandlePatternPOST_RejectsPublishedResave(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), models.ErrPublishedVisibilityCode) {
-		t.Errorf("response should carry %q, got %s", models.ErrPublishedVisibilityCode, rec.Body.String())
-	}
+	assertPublishedVisibilityErrorResponse(t, rec)
 	got := f.load(t, id)
 	if got.Name != "demo" || got.Visibility != models.Private {
 		t.Errorf("stored name/visibility = %q/%q, want demo/private", got.Name, got.Visibility)
@@ -281,12 +314,54 @@ func TestHandlePatternUpdate_RejectsPublishedVisibility(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), models.ErrPublishedVisibilityCode) {
-		t.Errorf("response should carry %q, got %s", models.ErrPublishedVisibilityCode, rec.Body.String())
-	}
+	assertPublishedVisibilityErrorResponse(t, rec)
 	got := f.load(t, id)
 	if got.Name != "demo" || got.Visibility != models.Private {
 		t.Errorf("stored name/visibility = %q/%q, want demo/private", got.Name, got.Visibility)
+	}
+}
+
+type failingPatternSaveProvider struct {
+	*models.DefaultLocalProvider
+	resp []byte
+	err  error
+}
+
+func (p *failingPatternSaveProvider) SaveMesheryPattern(_ string, _ *models.MesheryPattern) ([]byte, error) {
+	return p.resp, p.err
+}
+
+func TestHandlePatternUpdate_PreservesUpstreamProviderStatus(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+
+	upstreamErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("upstream rejected design"))
+	upstreamBody, err := json.Marshal(upstreamErr)
+	if err != nil {
+		t.Fatalf("marshal upstream error: %v", err)
+	}
+	provider := &failingPatternSaveProvider{
+		DefaultLocalProvider: f.provider,
+		resp:                 upstreamBody,
+		err:                  httputil.WithProviderStatus(upstreamErr, http.StatusServiceUnavailable),
+	}
+
+	body := `{"name":"envelope","patternData":{"id":"` + id.String() + `","name":"demo"}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+	rec := httptest.NewRecorder()
+	f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusServiceUnavailable, rec.Body.String())
+	}
+	var resp meshkitErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrInvalidDesignVersionCode {
+		t.Fatalf("error code = %q, want %q", resp.Code, models.ErrInvalidDesignVersionCode)
 	}
 }
 

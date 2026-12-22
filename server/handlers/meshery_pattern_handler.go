@@ -292,8 +292,7 @@ func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBu
 	}
 
 	if errorParsingToMeshkitError == nil {
-		rw.WriteHeader(http.StatusBadRequest)
-		_, _ = rw.Write(body)
+		writeMeshkitError(rw, &meshkitErr, http.StatusBadRequest)
 		if h.log != nil {
 			h.log.Error(&meshkitErr)
 		}
@@ -2253,11 +2252,13 @@ func (h *Handler) handlePatternUpdate(
 	resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
 	if err != nil {
 		errPatternSave := ErrSavePattern(err)
-		status := http.StatusInternalServerError
+		status := providerStatusOrInternal(err)
 		var meshkitErr errors.Error
 		if len(resp) > 0 && json.Unmarshal(resp, &meshkitErr) == nil && len(meshkitErr.ShortDescription) > 0 {
 			errPatternSave = &meshkitErr
-			status = http.StatusBadRequest
+			if status == http.StatusInternalServerError {
+				status = http.StatusBadRequest
+			}
 		}
 		h.log.Error(errPatternSave)
 
