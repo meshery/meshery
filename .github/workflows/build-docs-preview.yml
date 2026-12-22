@@ -21,6 +21,7 @@ concurrency:
 jobs:
   build-docs-preview:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     # Runs on `closed` too, but only to hand the PR number and action to
     # deploy-docs-preview.yml, which removes the preview. Skipping the whole job
     # on `closed` left this run "skipped", so the post-build workflow (which
