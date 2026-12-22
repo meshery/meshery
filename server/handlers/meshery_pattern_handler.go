@@ -2423,6 +2423,9 @@ func packagedDesignYAML(data []byte) ([]byte, error) {
 	if err := enc.Encode(root); err != nil {
 		return nil, err
 	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
 	return buf.Bytes(), nil
 }
 
