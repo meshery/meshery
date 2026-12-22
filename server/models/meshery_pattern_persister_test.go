@@ -857,6 +857,7 @@ components:
     metadata:
       dependsOn:
         - crd
+        - namespace
       styles:
         positionX: 42
 relationships: []
@@ -874,10 +875,13 @@ relationships: []
 	if err := db.First(&clone, "name = ?", "copy").Error; err != nil {
 		t.Fatalf("load clone: %v", err)
 	}
-	for _, want := range []string{"owner: keep-me", "dependsOn", "- crd", "positionX: 42"} {
+	for _, want := range []string{"owner: keep-me", "dependsOn", "- crd", "- namespace", "positionX: 42"} {
 		if !strings.Contains(clone.PatternFile, want) {
 			t.Errorf("clone design file missing %q (file: %s)", want, clone.PatternFile)
 		}
+	}
+	if crd, namespace := strings.Index(clone.PatternFile, "- crd"), strings.Index(clone.PatternFile, "- namespace"); crd < 0 || namespace < 0 || crd > namespace {
+		t.Errorf("clone dependsOn order not preserved: - crd at %d, - namespace at %d (file: %s)", crd, namespace, clone.PatternFile)
 	}
 	pf, err := patterns.GetPatternFormat(clone.PatternFile)
 	if err != nil {
@@ -897,7 +901,7 @@ func TestCloneMesheryPattern_PreservesUnmodelledDataJSON(t *testing.T) {
 		ID:          &id,
 		Name:        "persister-test",
 		Visibility:  Private,
-		PatternFile: `{"name":"persister-test","schemaVersion":"designs.meshery.io/v1beta1","version":"1.2.3","components":[],"relationships":[],"metadata":{"owner":"keep-me","buildId":9007199254740993}}`,
+		PatternFile: `{"name":"persister-test","id":"` + id.String() + `","schemaVersion":"designs.meshery.io/v1beta1","version":"1.2.3","components":[],"relationships":[],"metadata":{"owner":"keep-me","buildId":9007199254740993}}`,
 	}
 	if err := db.Create(&source).Error; err != nil {
 		t.Fatalf("seed pattern: %v", err)
@@ -909,7 +913,7 @@ func TestCloneMesheryPattern_PreservesUnmodelledDataJSON(t *testing.T) {
 	if err := db.First(&clone, "name = ?", "copy").Error; err != nil {
 		t.Fatalf("load clone: %v", err)
 	}
-	for _, want := range []string{`"owner":"keep-me"`, `"buildId":9007199254740993`, `"name":"copy"`, `"version":"0.0.1"`} {
+	for _, want := range []string{`"owner":"keep-me"`, `"buildId":9007199254740993`, `"name":"copy"`, `"version":"0.0.1"`, `"id":"` + clone.ID.String() + `"`} {
 		if !strings.Contains(clone.PatternFile, want) {
 			t.Errorf("clone design file missing %s (file: %s)", want, clone.PatternFile)
 		}
