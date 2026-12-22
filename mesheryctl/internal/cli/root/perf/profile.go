@@ -133,7 +133,7 @@ mesheryctl perf profile test --view
 			fmt.Printf("Name: %v\n", a.Name)
 			fmt.Printf("ID: %s\n", a.ID.String())
 			fmt.Printf("Total Results: %d\n", a.TotalResults)
-			fmt.Printf("Endpoint: %v\n", joinStrings(a.Endpoints))
+			fmt.Printf("Endpoints: %v\n", joinStrings(a.Endpoints))
 			fmt.Printf("Load Generators: %v\n", joinStrings(a.LoadGenerators))
 			fmt.Printf("Test run duration: %v\n", a.Duration)
 			fmt.Printf("QPS: %d\n", a.QPS)
