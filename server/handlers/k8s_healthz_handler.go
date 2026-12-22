@@ -62,13 +62,18 @@ func (h *Handler) K8sHealthzHandler(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			packagePath := providerProps.Extensions.GraphQL[0].Path
-			if strings.TrimSpace(packagePath) == "" {
-				continue
+			for _, graphqlExtension := range providerProps.Extensions.GraphQL {
+				packagePath := graphqlExtension.Path
+				if strings.TrimSpace(packagePath) == "" {
+					continue
+				}
+				fullPath := path.Join(packageLocation, packagePath)
+				if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {
+					extensionExists = true
+					break
+				}
 			}
-			fullPath := path.Join(packageLocation, packagePath)
-			if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {
-				extensionExists = true
+			if extensionExists {
 				break
 			}
 		}

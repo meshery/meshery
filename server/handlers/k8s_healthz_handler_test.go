@@ -290,7 +290,16 @@ func TestK8sHealthzHandler_GraphQLExtensionWithoutNavigator(t *testing.T) {
 		t.Fatalf("Failed to create extension file: %v", err)
 	}
 
-	newGraphQLOnlyHandler := func(graphqlPath string) *Handler {
+	newGraphQLOnlyHandler := func(graphqlPaths ...string) *Handler {
+		graphqlExtensions := make(models.GraphQLExtensions, 0, len(graphqlPaths))
+		for _, graphqlPath := range graphqlPaths {
+			graphqlExtensions = append(graphqlExtensions, models.GraphQLExtension{
+				Component: "query",
+				Path:      graphqlPath,
+				Type:      "backend",
+			})
+		}
+
 		provider := newMockProvider(models.ProviderProperties{
 			ProviderName:   "graphql-only-provider",
 			PackageVersion: "1.0.0",
@@ -301,13 +310,7 @@ func TestK8sHealthzHandler_GraphQLExtensionWithoutNavigator(t *testing.T) {
 				},
 			},
 			Extensions: models.Extensions{
-				GraphQL: models.GraphQLExtensions{
-					{
-						Component: "query",
-						Path:      graphqlPath,
-						Type:      "backend",
-					},
-				},
+				GraphQL: graphqlExtensions,
 			},
 		})
 
@@ -329,6 +332,19 @@ func TestK8sHealthzHandler_GraphQLExtensionWithoutNavigator(t *testing.T) {
 		}
 		if !strings.Contains(w.Body.String(), "[i]extension extension package found") {
 			t.Errorf("GraphQL-only extension file should be detected; response: %s", w.Body.String())
+		}
+	})
+
+	t.Run("detects plugin in second GraphQL entry", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+		newGraphQLOnlyHandler("graphql/missing.so", "graphql/plugin.so").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package found") {
+			t.Errorf("GraphQL plugin in second entry should be detected; response: %s", w.Body.String())
 		}
 	})
 
