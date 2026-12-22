@@ -182,13 +182,17 @@ func TestExtensionProxy_ValidPathPreservation(t *testing.T) {
 }
 
 // TestExtensionProxy_RetriesBodyAfterTokenRefresh asserts that a request with a body
-// is replayed after the remote provider answers 401 and the token is refreshed, instead
+// is replayed with the refreshed token after the remote provider answers 401, instead
 // of failing because the body was already consumed.
 func TestExtensionProxy_RetriesBodyAfterTokenRefresh(t *testing.T) {
 	const payload = `{"name":"extension-config"}`
 
+	type retried struct {
+		body          string
+		authorization string
+	}
 	var resourceCalls, refreshCalls int32
-	retriedBody := make(chan string, 1)
+	retriedRequest := make(chan retried, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/refresh":
@@ -200,7 +204,7 @@ func TestExtensionProxy_RetriesBodyAfterTokenRefresh(t *testing.T) {
 				return
 			}
 			body, _ := io.ReadAll(r.Body)
-			retriedBody <- string(body)
+			retriedRequest <- retried{body: string(body), authorization: r.Header.Get("Authorization")}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		default:
@@ -234,9 +238,12 @@ func TestExtensionProxy_RetriesBodyAfterTokenRefresh(t *testing.T) {
 			}
 
 			select {
-			case got := <-retriedBody:
-				if got != payload {
-					t.Fatalf("expected the retried request to carry %q, got %q", payload, got)
+			case got := <-retriedRequest:
+				if got.body != payload {
+					t.Fatalf("expected the retried request to carry %q, got %q", payload, got.body)
+				}
+				if got.authorization != "bearer refreshed-token" {
+					t.Fatalf("expected the retried request to use the refreshed token, got Authorization %q", got.authorization)
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("timed out waiting for the retried request")
@@ -320,4 +327,74 @@ func TestExtensionProxy_ClosesTheBodyAndSendsItsLength(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestExtensionProxy_RefusesRedirectFromHTTPSToHTTP asserts that a request with a replayable
+// body does not follow a remote provider redirect from https to plain http, where net/http
+// would send the body and the Authorization header again in clear text, and that a redirect
+// that stays on https is still followed with the body.
+func TestExtensionProxy_RefusesRedirectFromHTTPSToHTTP(t *testing.T) {
+	const payload = `{"name":"extension-config"}`
+
+	var plainCalls int32
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&plainCalls, 1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer plain.Close()
+
+	followedBody := make(chan string, 1)
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/to-plain":
+			http.Redirect(w, r, plain.URL+"/resource", http.StatusTemporaryRedirect)
+		case "/to-secure":
+			http.Redirect(w, r, "/resource", http.StatusTemporaryRedirect)
+		case "/resource":
+			body, _ := io.ReadAll(r.Body)
+			followedBody <- string(body)
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer secure.Close()
+
+	provider := newTestRemoteProvider(t, secure.URL)
+	provider.requestHTTPClient = secure.Client()
+	token := encodeTestToken(t, oauth2.Token{AccessToken: "access-token", TokenType: "Bearer"})
+
+	newRequest := func(path string) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/api/extensions"+path, strings.NewReader(payload))
+		req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: token})
+		return req
+	}
+
+	t.Run("https to http is refused", func(t *testing.T) {
+		resp, err := provider.ExtensionProxy(newRequest("/to-plain"))
+		if err == nil {
+			t.Fatalf("expected the redirect to plain http to be refused, got %+v", resp)
+		}
+		if got := atomic.LoadInt32(&plainCalls); got != 0 {
+			t.Fatalf("expected the plain http server not to be called, got %d calls", got)
+		}
+	})
+
+	t.Run("https to https is followed", func(t *testing.T) {
+		resp, err := provider.ExtensionProxy(newRequest("/to-secure"))
+		if err != nil {
+			t.Fatalf("expected the redirect within https to be followed, got error: %v", err)
+		}
+		if resp == nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected status 200 OK after the redirect, got %+v", resp)
+		}
+		select {
+		case got := <-followedBody:
+			if got != payload {
+				t.Fatalf("expected the redirected request to carry %q, got %q", payload, got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for the redirected request")
+		}
+	})
 }

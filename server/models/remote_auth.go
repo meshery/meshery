@@ -456,6 +456,9 @@ func (l *RemoteProvider) doRequestHelper(req *http.Request, token string) (*http
 			Transport: tracing.NewTransport(http.DefaultTransport), // Create tracing transport to pass tracing context
 		}
 	}
+	// Do not mutate a client that may be shared by other provider requests.
+	client := *c
+	client.CheckRedirect = refuseDowngradeRedirect(c.CheckRedirect)
 	req.Header.Set("Authorization", fmt.Sprintf("bearer %s", token))
 	if token == GlobalTokenForAnonymousResults {
 		req.Header.Set("X-API-Key", token)
@@ -467,11 +470,33 @@ func (l *RemoteProvider) doRequestHelper(req *http.Request, token string) (*http
 		req.Header.Del("X-API-Key")
 	}
 	req.Header.Set("SystemID", viper.GetString("INSTANCE_ID")) // Adds the system id to the header for event tracking
-	resp, err := c.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, ErrTokenClientCheck(err)
 	}
 	return resp, nil
+}
+
+// maxProviderRedirects matches the limit net/http applies when a client has no CheckRedirect.
+const maxProviderRedirects = 10
+
+// refuseDowngradeRedirect wraps a client's redirect policy so that a provider request never
+// follows a redirect from https to plain http. On a redirect to the same host name, net/http
+// keeps the Authorization header and, when the body can be replayed, sends the body again, so
+// following such a redirect would send the token and the body in clear text.
+func refuseDowngradeRedirect(next func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+			return fmt.Errorf("refusing a redirect from https to %s for a remote provider request", req.URL.Scheme)
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		if len(via) >= maxProviderRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxProviderRedirects)
+		}
+		return nil
+	}
 }
 
 // GetToken - extracts token form a request
