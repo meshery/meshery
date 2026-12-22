@@ -21,6 +21,7 @@ import (
 	helpers "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/resource/selector"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
@@ -2256,7 +2257,7 @@ func (h *Handler) handlePatternUpdate(
 		var meshkitErr errors.Error
 		if len(resp) > 0 && json.Unmarshal(resp, &meshkitErr) == nil && len(meshkitErr.ShortDescription) > 0 {
 			errPatternSave = &meshkitErr
-			if status == http.StatusInternalServerError {
+			if _, tagged := httputil.ProviderStatusCode(err); !tagged {
 				status = http.StatusBadRequest
 			}
 		}

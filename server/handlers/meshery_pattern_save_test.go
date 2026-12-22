@@ -332,36 +332,40 @@ func (p *failingPatternSaveProvider) SaveMesheryPattern(_ string, _ *models.Mesh
 }
 
 func TestHandlePatternUpdate_PreservesUpstreamProviderStatus(t *testing.T) {
-	f := newPatternPOSTFixture(t)
-	id := uuid.Must(uuid.NewV4())
-	f.seed(t, id)
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+			id := uuid.Must(uuid.NewV4())
+			f.seed(t, id)
 
-	upstreamErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("upstream rejected design"))
-	upstreamBody, err := json.Marshal(upstreamErr)
-	if err != nil {
-		t.Fatalf("marshal upstream error: %v", err)
-	}
-	provider := &failingPatternSaveProvider{
-		DefaultLocalProvider: f.provider,
-		resp:                 upstreamBody,
-		err:                  httputil.WithProviderStatus(upstreamErr, http.StatusServiceUnavailable),
-	}
+			upstreamErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("upstream rejected design"))
+			upstreamBody, err := json.Marshal(upstreamErr)
+			if err != nil {
+				t.Fatalf("marshal upstream error: %v", err)
+			}
+			provider := &failingPatternSaveProvider{
+				DefaultLocalProvider: f.provider,
+				resp:                 upstreamBody,
+				err:                  httputil.WithProviderStatus(upstreamErr, status),
+			}
 
-	body := `{"name":"envelope","patternData":{"id":"` + id.String() + `","name":"demo"}}`
-	req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
-	req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
-	rec := httptest.NewRecorder()
-	f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+			body := `{"name":"envelope","patternData":{"id":"` + id.String() + `","name":"demo"}}`
+			req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+			req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+			rec := httptest.NewRecorder()
+			f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
 
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusServiceUnavailable, rec.Body.String())
-	}
-	var resp meshkitErrorResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
-	}
-	if resp.Code != models.ErrInvalidDesignVersionCode {
-		t.Fatalf("error code = %q, want %q", resp.Code, models.ErrInvalidDesignVersionCode)
+			if rec.Code != status {
+				t.Fatalf("status = %d, want %d; body = %s", rec.Code, status, rec.Body.String())
+			}
+			var resp meshkitErrorResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+			}
+			if resp.Code != models.ErrInvalidDesignVersionCode {
+				t.Fatalf("error code = %q, want %q", resp.Code, models.ErrInvalidDesignVersionCode)
+			}
+		})
 	}
 }
 
