@@ -207,6 +207,40 @@ name: override-design
 relationships: []
 `,
 		},
+		{
+			name:        "9. Packaged design with aliased keys overriding a merge",
+			exportQuery: "?pkg=true",
+			patternName: "alias-design",
+			sourceType:  "design",
+			patternFile: `metadata:
+  fields: [&identity name, &schema schemaVersion, &release version]
+components: []
+relationships: []
+<<: {name: default-design, version: 0.0.1}
+*identity: alias-design
+*schema: designs.meshery.io/v1beta3
+*release: 1.0.0
+`,
+		},
+		{
+			name:        "10. Packaged design with reused scalar anchors",
+			exportQuery: "?pkg=true",
+			patternName: "anchor-design",
+			sourceType:  "design",
+			patternFile: `metadata:
+  displayName: &label other
+  previous: *label
+  revision: &revision 1
+name: &label anchor-design
+version: &revision "001"
+schemaVersion: designs.meshery.io/v1beta3
+components:
+  - name: *label
+    configuration:
+      revision: *revision
+relationships: []
+`,
+		},
 	}
 
 	for _, tc := range testCases {

@@ -2382,6 +2382,8 @@ func packagedDesignYAML(data []byte) ([]byte, error) {
 		return data, nil
 	}
 
+	prepareDesignYAML(root, 0)
+
 	// A mapping stores alternating key and value nodes. Move each pair together.
 	fields := root.Content
 	var effective map[string]yaml.Node
@@ -2397,7 +2399,7 @@ func packagedDesignYAML(data []byte) ([]byte, error) {
 	next := 0
 	for _, key := range []string{"name", "schemaVersion", "version"} {
 		i := next
-		for i < len(fields) && fields[i].Value != key {
+		for i < len(fields) && designScalar(fields[i]).Value != key {
 			i += 2
 		}
 		if i == len(fields) {
@@ -2408,21 +2410,13 @@ func packagedDesignYAML(data []byte) ([]byte, error) {
 			value.Anchor = ""
 			fields = append(fields, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &value)
 		}
-		k, v := fields[i], fields[i+1]
-		// A promoted scalar cannot reference an anchor that now follows it.
-		if v.Kind == yaml.AliasNode && v.Alias.Kind == yaml.ScalarNode {
-			value := *v.Alias
-			value.Anchor = ""
-			v = &value
-		}
+		k, v := designScalar(fields[i]), designScalar(fields[i+1])
 		copy(fields[next+2:i+2], fields[next:i])
 		fields[next], fields[next+1] = k, v
 		next += 2
 	}
 	root.Content = fields
 
-	// JSON-backed designs parse as flow collections. Expand them into block YAML.
-	setDesignBlockStyle(root)
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
@@ -2432,11 +2426,27 @@ func packagedDesignYAML(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func setDesignBlockStyle(node *yaml.Node) {
-	node.Style &^= yaml.FlowStyle
-	for _, child := range node.Content {
-		setDesignBlockStyle(child)
+func designScalar(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.AliasNode && node.Alias.Kind == yaml.ScalarNode {
+		value := *node.Alias
+		value.Anchor = ""
+		return &value
 	}
+	return node
+}
+
+func prepareDesignYAML(node *yaml.Node, anchors int) int {
+	node.Style &^= yaml.FlowStyle
+	if node.Kind == yaml.AliasNode {
+		node.Value = node.Alias.Anchor
+	} else if node.Anchor != "" {
+		anchors++
+		node.Anchor = "anchor" + strconv.Itoa(anchors)
+	}
+	for _, child := range node.Content {
+		anchors = prepareDesignYAML(child, anchors)
+	}
+	return anchors
 }
 
 func createArtifactHubPkg(pattern *models.MesheryPattern, user string) ([]byte, error) {
