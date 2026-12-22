@@ -55,7 +55,7 @@
       ],
       "suggestedRemediation": [
         "Provide a file path/design name.",
-        "Usage: mesheryctl design undeploy -f [filepath]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
+        "Usage: mesheryctl design undeploy -f [file | URL]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
       ]
     },
     {
@@ -4542,6 +4542,24 @@
       "suggestedRemediation": [
         "Pass the service account key JSON base64-encoded, for example \"$(base64 \u003c service-account.json)\"",
         "Download a fresh key for the service account from the Google Cloud console"
+      ]
+    },
+    {
+      "code": "mesheryctl-1291",
+      "moniker": "ErrAdapterChecksFailedCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1291",
+      "severity": "alert",
+      "shortDescription": "One or more Meshery adapter checks failed",
+      "longDescription": "A configured Meshery adapter is not running or is not reachable",
+      "probableCause": [
+        "The adapter is not deployed, has stopped, or Meshery Server cannot reach it."
+      ],
+      "suggestedRemediation": [
+        "Fix the checks marked `!!` in the output above, then run `mesheryctl system check` again."
       ]
     }
   ],

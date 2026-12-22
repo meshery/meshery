@@ -28,7 +28,7 @@
         "long_description": "Unable to undeploy design due to empty path",
         "short_description": "Undeploying design failed",
         "probable_cause": "File path or design name not provided.",
-        "suggested_remediation": "Provide a file path/design name.\nUsage: mesheryctl design undeploy -f [filepath]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
+        "suggested_remediation": "Provide a file path/design name.\nUsage: mesheryctl design undeploy -f [file | URL]\nExample: mesheryctl design undeploy -f ./pattern.yml\nDescription: Undeploy design"
       },
       "1006": {
         "name": "ErrDesignFlagCode",
@@ -2414,6 +2414,15 @@
         "short_description": "Invalid Google Sheets credential",
         "probable_cause": "The credential is not a base64-encoded Google service account key\nThe decoded service account key is not valid JSON or is missing fields",
         "suggested_remediation": "Pass the service account key JSON base64-encoded, for example \"$(base64 < service-account.json)\"\nDownload a fresh key for the service account from the Google Cloud console"
+      },
+      "1291": {
+        "name": "ErrAdapterChecksFailedCode",
+        "code": "1291",
+        "severity": "Alert",
+        "long_description": "A configured Meshery adapter is not running or is not reachable",
+        "short_description": "One or more Meshery adapter checks failed",
+        "probable_cause": "The adapter is not deployed, has stopped, or Meshery Server cannot reach it.",
+        "suggested_remediation": "Fix the checks marked `!!` in the output above, then run `mesheryctl system check` again."
       }
     }
   }

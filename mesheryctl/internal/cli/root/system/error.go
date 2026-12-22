@@ -88,6 +88,7 @@ const (
 	ErrSignupTerminalRequiredCode         = "mesheryctl-1275"
 	ErrSignupUnexpectedResponseCode       = "mesheryctl-1276"
 	ErrPrerequisitesNotMetCode            = "mesheryctl-1279"
+	ErrAdapterChecksFailedCode            = "mesheryctl-1291"
 	ErrOperatorPodsMissingCode            = "mesheryctl-1280"
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
 )
@@ -234,6 +235,25 @@ func ErrPrerequisitesNotMet(failed int) error {
 		[]string{"One or more preflight checks failed for the platform of the current context"},
 		[]string{"Docker is not running or not reachable, or the Kubernetes cluster in your kubeconfig is not reachable or below the minimum supported version."},
 		[]string{"Fix the checks marked `!!` in the output above, then run `mesheryctl system check --preflight` again. Verify the platform of your current context with `mesheryctl system context view`."})
+	// Instance text is appended after New returns: errorutil extracts only
+	// string literals from the description lists. MeshKit joins the entries
+	// with ".", so the appended text starts with a space.
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf(" Failed checks: %d.", failed))
+	return e
+}
+
+// ErrAdapterChecksFailed is returned by `mesheryctl system check` when
+// --adapter, --adapters or --components found an adapter that is not
+// running or not reachable.
+func ErrAdapterChecksFailed(failed int) error {
+	e := errors.New(
+		ErrAdapterChecksFailedCode,
+		errors.Alert,
+		[]string{"One or more Meshery adapter checks failed"},
+		[]string{"A configured Meshery adapter is not running or is not reachable"},
+		[]string{"The adapter is not deployed, has stopped, or Meshery Server cannot reach it."},
+		[]string{"Fix the checks marked `!!` in the output above, then run `mesheryctl system check` again."},
+	)
 	// Instance text is appended after New returns: errorutil extracts only
 	// string literals from the description lists. MeshKit joins the entries
 	// with ".", so the appended text starts with a space.
