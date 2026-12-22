@@ -244,6 +244,9 @@ var createEKSConnection = func(ctx context.Context) error {
 		clusterName,
 		utils.ConfigPath,
 	); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return ErrSystemAwsCliNotFound(err)
+		}
 		return ErrSystemEksGetCredentials(
 			fmt.Errorf("error generating kubeconfig: %w", err),
 		)

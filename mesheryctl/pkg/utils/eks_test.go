@@ -36,6 +36,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"github.com/gofrs/flock"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
@@ -307,7 +308,7 @@ func TestMergeEKSKubeConfig(t *testing.T) {
 
 	t.Run("creates a kubeconfig and restricts permissions", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "nested", "config")
-		if err := mergeEKSKubeConfig(path, eksConfig); err != nil {
+		if err := mergeEKSKubeConfig(context.Background(), path, eksConfig); err != nil {
 			t.Fatalf("mergeEKSKubeConfig() error = %v", err)
 		}
 		got, err := clientcmd.LoadFromFile(path)
@@ -344,7 +345,7 @@ func TestMergeEKSKubeConfig(t *testing.T) {
 			t.Fatalf("write existing kubeconfig: %v", err)
 		}
 
-		if err := mergeEKSKubeConfig(path, eksConfig); err != nil {
+		if err := mergeEKSKubeConfig(context.Background(), path, eksConfig); err != nil {
 			t.Fatalf("mergeEKSKubeConfig() error = %v", err)
 		}
 		got, err := clientcmd.LoadFromFile(path)
@@ -388,7 +389,7 @@ func TestMergeEKSKubeConfig(t *testing.T) {
 			t.Fatalf("write existing kubeconfig: %v", err)
 		}
 
-		if err := mergeEKSKubeConfig(path, eksConfig); err != nil {
+		if err := mergeEKSKubeConfig(context.Background(), path, eksConfig); err != nil {
 			t.Fatalf("mergeEKSKubeConfig() error = %v", err)
 		}
 		got, err := clientcmd.LoadFromFile(path)
@@ -410,7 +411,7 @@ func TestMergeEKSKubeConfig(t *testing.T) {
 			t.Fatalf("chmod existing kubeconfig: %v", err)
 		}
 
-		if err := mergeEKSKubeConfig(path, eksConfig); err != nil {
+		if err := mergeEKSKubeConfig(context.Background(), path, eksConfig); err != nil {
 			t.Fatalf("mergeEKSKubeConfig() error = %v", err)
 		}
 
@@ -436,7 +437,7 @@ func TestMergeEKSKubeConfig(t *testing.T) {
 			t.Skipf("symlinks are not supported: %v", err)
 		}
 
-		if err := mergeEKSKubeConfig(link, eksConfig); err != nil {
+		if err := mergeEKSKubeConfig(context.Background(), link, eksConfig); err != nil {
 			t.Fatalf("mergeEKSKubeConfig() error = %v", err)
 		}
 
@@ -455,13 +456,74 @@ func TestMergeEKSKubeConfig(t *testing.T) {
 		assertEKSConfigEntries(t, got, testEKSEndpoint)
 	})
 
+	t.Run("preserves a multi-level dangling symlink chain", func(t *testing.T) {
+		dir := t.TempDir()
+		nestedDir := filepath.Join(dir, "nested")
+		if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+			t.Fatalf("create target directory: %v", err)
+		}
+
+		target := filepath.Join(nestedDir, "actual-config")
+		alias := filepath.Join(dir, "alias")
+		link := filepath.Join(dir, "config")
+
+		if err := os.Symlink(filepath.Join("nested", "actual-config"), alias); err != nil {
+			t.Skipf("symlinks are not supported: %v", err)
+		}
+		if err := os.Symlink("alias", link); err != nil {
+			t.Skipf("symlinks are not supported: %v", err)
+		}
+
+		if err := mergeEKSKubeConfig(context.Background(), link, eksConfig); err != nil {
+			t.Fatalf("mergeEKSKubeConfig() error = %v", err)
+		}
+
+		for _, symlink := range []string{link, alias} {
+			info, err := os.Lstat(symlink)
+			if err != nil {
+				t.Fatalf("lstat %q: %v", symlink, err)
+			}
+			if info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("%q was replaced instead of preserved as a symlink", symlink)
+			}
+		}
+
+		got, err := clientcmd.LoadFromFile(target)
+		if err != nil {
+			t.Fatalf("load final target kubeconfig: %v", err)
+		}
+		assertEKSConfigEntries(t, got, testEKSEndpoint)
+	})
+
+	t.Run("does not merge when lock acquisition is cancelled", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config")
+		lock := flock.New(path + ".meshery.lock")
+
+		if err := lock.Lock(); err != nil {
+			t.Fatalf("acquire test lock: %v", err)
+		}
+		defer lock.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+
+		err := mergeEKSKubeConfig(ctx, path, &clientcmdapi.Config{})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("mergeEKSKubeConfig() error = %v, want context deadline exceeded", err)
+		}
+
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("kubeconfig should not be written after lock cancellation; stat error = %v", err)
+		}
+	})
+
 	t.Run("rejects malformed existing kubeconfig without changing it", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config")
 		before := []byte("clusters: [")
 		if err := os.WriteFile(path, before, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := mergeEKSKubeConfig(path, eksConfig); err == nil {
+		if err := mergeEKSKubeConfig(context.Background(), path, eksConfig); err == nil {
 			t.Fatal("mergeEKSKubeConfig() accepted malformed kubeconfig")
 		}
 		after, err := os.ReadFile(path)

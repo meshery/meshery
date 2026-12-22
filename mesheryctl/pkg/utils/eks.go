@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
@@ -35,7 +36,7 @@ type eksDescribeClusterAPI interface {
 // connection details into the specified kubeconfig.
 func ProvisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string) error {
 	if _, err := exec.LookPath("aws"); err != nil {
-		return errors.Wrap(err, "AWS CLI is required for EKS authentication; install aws and ensure it is available in PATH")
+		return err
 	}
 
 	profile := os.Getenv("AWS_PROFILE")
@@ -201,72 +202,95 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 	eksConfig.Contexts[clusterARN] = eksContext
 	eksConfig.CurrentContext = clusterARN
 
-	return mergeEKSKubeConfig(kubeconfigPath, eksConfig)
+	return mergeEKSKubeConfig(ctx, kubeconfigPath, eksConfig)
 }
 
 // resolveKubeconfigPath resolves a kubeconfig symlink without requiring
 // its final target to exist. Relative symlink targets are resolved relative
 // to the directory containing the symlink.
 func resolveKubeconfigPath(path string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
-	if err == nil {
-		return resolved, nil
+	absolutePath, err := filepath.Abs(path)
+	if err != nil {
+		return "", errors.Wrap(err, "failed to resolve kubeconfig path")
 	}
 
-	linkInfo, lstatErr := os.Lstat(path)
-	if lstatErr != nil {
-		if os.IsNotExist(lstatErr) {
-			return path, nil
+	seen := make(map[string]struct{})
+
+	var resolve func(string) (string, error)
+	resolve = func(candidate string) (string, error) {
+		candidate = filepath.Clean(candidate)
+
+		resolved, err := filepath.EvalSymlinks(candidate)
+		if err == nil {
+			return resolved, nil
 		}
-		return "", errors.Wrap(lstatErr, "failed to inspect kubeconfig path")
+
+		linkInfo, lstatErr := os.Lstat(candidate)
+		if lstatErr != nil {
+			if !os.IsNotExist(lstatErr) {
+				return "", errors.Wrap(lstatErr, "failed to inspect kubeconfig path")
+			}
+
+			// Resolve existing parent components while preserving any
+			// directories that still need to be created.
+			parent, parentErr := resolve(filepath.Dir(candidate))
+			if parentErr != nil {
+				return "", parentErr
+			}
+			return filepath.Join(parent, filepath.Base(candidate)), nil
+		}
+
+		if linkInfo.Mode()&os.ModeSymlink == 0 {
+			return "", errors.Wrap(err, "failed to resolve kubeconfig path")
+		}
+
+		if _, exists := seen[candidate]; exists {
+			return "", fmt.Errorf("symlink loop detected while resolving kubeconfig path %q", candidate)
+		}
+		seen[candidate] = struct{}{}
+
+		target, readErr := os.Readlink(candidate)
+		if readErr != nil {
+			return "", errors.Wrap(readErr, "failed to read kubeconfig symlink")
+		}
+
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(candidate), target)
+		}
+
+		return resolve(target)
 	}
 
-	if linkInfo.Mode()&os.ModeSymlink == 0 {
-		return path, nil
-	}
-
-	target, err := os.Readlink(path)
-	if err != nil {
-		return "", errors.Wrap(err, "failed to read kubeconfig symlink")
-	}
-
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(path), target)
-	}
-	target = filepath.Clean(target)
-
-	parent, err := filepath.EvalSymlinks(filepath.Dir(target))
-	if err != nil {
-		return "", errors.Wrap(err, "failed to resolve kubeconfig symlink target directory")
-	}
-
-	return filepath.Join(parent, filepath.Base(target)), nil
+	return resolve(absolutePath)
 }
 
 // mergeEKSKubeConfig preserves unrelated kubeconfig entries, replaces
 // matching EKS entries, and makes the new EKS context current. It writes
 // through a temporary file and atomically renames it into place.
-func mergeEKSKubeConfig(path string, eksConfig *clientcmdapi.Config) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return errors.Wrap(err, "failed to create kubeconfig directory")
-	}
-
-	// Keep the lock for the entire read/merge/write/rename operation.
-	lock := flock.New(path + ".lock")
-	if err := lock.Lock(); err != nil {
-		return errors.Wrap(err, "failed to lock kubeconfig")
-	}
-	defer func() {
-		_ = lock.Unlock()
-	}()
-
+func mergeEKSKubeConfig(ctx context.Context, path string, eksConfig *clientcmdapi.Config) error {
+	// Resolve symlinks before locking so aliases to the same kubeconfig
+	// serialize on one canonical lock file.
 	resolvedPath, err := resolveKubeconfigPath(path)
 	if err != nil {
 		return err
 	}
+
 	if err := os.MkdirAll(filepath.Dir(resolvedPath), 0o755); err != nil {
 		return errors.Wrap(err, "failed to create kubeconfig target directory")
 	}
+
+	// Keep the lock for the entire read/merge/write/rename operation.
+	lock := flock.New(resolvedPath + ".meshery.lock")
+	locked, err := lock.TryLockContext(ctx, 100*time.Millisecond)
+	if err != nil {
+		return errors.Wrap(err, "failed to lock kubeconfig")
+	}
+	if !locked {
+		return fmt.Errorf("failed to acquire kubeconfig lock")
+	}
+	defer func() {
+		_ = lock.Unlock()
+	}()
 
 	existing := clientcmdapi.NewConfig()
 	fileMode := os.FileMode(0o600)
