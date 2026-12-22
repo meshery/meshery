@@ -82,6 +82,28 @@ describe('select wrappers', () => {
     expect(capturedSelectProps.at(-1).noOptionsMessage).toBe(customMessage);
   });
 
+  it('allows selecting options with the same label but different values', () => {
+    const onChange = vi.fn();
+
+    const firstEnvironment = { label: 'dev', value: 'env-101' };
+    const secondEnvironment = { label: 'dev', value: 'env-202' };
+
+    render(
+      <MultiSelectWrapper
+        onChange={onChange}
+        options={[firstEnvironment, secondEnvironment]}
+        value={[firstEnvironment]}
+      />,
+    );
+
+    capturedSelectProps.at(-1).onChange([firstEnvironment, secondEnvironment], {
+      action: 'select-option',
+      option: secondEnvironment,
+    });
+
+    expect(onChange).toHaveBeenCalledWith([firstEnvironment, secondEnvironment], []);
+  });
+
   it('uses the theme card background for the menu in dark mode', () => {
     themeMode = 'dark';
     render(<MultiSelectWrapper onChange={vi.fn()} options={[]} value={[]} />);
