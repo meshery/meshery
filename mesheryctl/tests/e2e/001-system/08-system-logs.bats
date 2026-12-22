@@ -19,9 +19,13 @@ skip_unless_kubernetes() {
 
 # Waits up to three minutes until no pod in the meshery namespace is Pending.
 # With no component named, system logs reads every pod and fails on a container
-# that has not started yet, and the operator creates the MeshSync and NATS pods
-# shortly after it starts. A timeout is not a failure here: the test then runs
-# and reports whatever system logs does.
+# that has never been created ("waiting to start"), and the operator creates
+# the MeshSync and NATS pods shortly after it starts. Pending is the right
+# condition: a pod leaves it only once all of its containers exist, and from
+# then on each container has logs, including a crash-looping one's last run.
+# Waiting for Ready instead would block on an unready pod whose logs system logs
+# reads fine. A timeout is not a failure here: the test then runs and reports
+# whatever system logs does.
 wait_for_meshery_pods_started() {
     command -v kubectl >/dev/null 2>&1 || return 0
     local deadline=$((SECONDS + 180))
@@ -94,16 +98,21 @@ log_source_pods() {
 @test "[cut=System][tg=System Management] mesheryctl system logs prints logs for each requested component" {
     skip_unless_kubernetes
 
-    local expected
-    expected="$(printf '%s\n%s\n' "$(deployment_pods meshery)" "$(deployment_pods meshery-operator)" | sort -u)"
-    if [[ "$(grep -c . <<<"$expected")" -ne 2 ]]; then
-        fail "expected one meshery and one meshery-operator pod, found:"$'\n'"$expected"
+    local server_pod operator_pod
+    server_pod="$(deployment_pods meshery)"
+    operator_pod="$(deployment_pods meshery-operator)"
+    if [[ "$(grep -c . <<<"$server_pod")" -ne 1 || "$(grep -c . <<<"$operator_pod")" -ne 1 ]]; then
+        fail "expected one meshery and one meshery-operator pod, found:"$'\n'"$server_pod"$'\n'"$operator_pod"
     fi
+
+    # Each name must select its own component; the meshery case is the test above.
+    run "$MESHERYCTL_BIN" system logs meshery-operator
+    assert_success
+    assert_equal "$(log_source_pods)" "$operator_pod"
 
     run "$MESHERYCTL_BIN" system logs meshery meshery-operator
     assert_success
-
-    assert_equal "$(log_source_pods)" "$expected"
+    assert_equal "$(log_source_pods)" "$(printf '%s\n%s\n' "$server_pod" "$operator_pod" | sort -u)"
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs --follow keeps streaming until stopped" {
