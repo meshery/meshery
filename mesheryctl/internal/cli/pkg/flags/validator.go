@@ -220,6 +220,9 @@ func InitValidators(cmd *cobra.Command) {
 }
 
 func ValidateCmdFlags[T any](cmd *cobra.Command, cmdFlags *T) error {
+	if cmd == nil || cmd.Context() == nil {
+		return utils.ErrCommandContextMissing(string(FlagValidatorKey))
+	}
 	flagValidator, ok := cmd.Context().Value(FlagValidatorKey).(*FlagValidator)
 	if !ok || flagValidator == nil {
 		return utils.ErrCommandContextMissing(string(FlagValidatorKey))
