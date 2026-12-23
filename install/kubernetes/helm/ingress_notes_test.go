@@ -34,7 +34,9 @@ func TestIngressNotesRenderTemplatedHost(t *testing.T) {
 	}
 
 	const want = "http://demo.example.com/ui\n"
-	if notes := rendered["meshery/templates/NOTES.txt"]; !strings.Contains(notes, want) {
+	// Checkouts with core.autocrlf=true have CRLF templates.
+	notes := strings.ReplaceAll(rendered["meshery/templates/NOTES.txt"], "\r\n", "\n")
+	if !strings.Contains(notes, want) {
 		t.Errorf("NOTES.txt does not contain %q:\n%s", want, notes)
 	}
 }
