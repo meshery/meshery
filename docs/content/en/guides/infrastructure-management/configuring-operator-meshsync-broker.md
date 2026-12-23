@@ -106,7 +106,7 @@ MeshSync's discovery never creates, modifies, or deletes anything in your cluste
 
 ### Scoping discovery with the watch-list
 
-MeshSync v1.0.3 reads `spec.watch-list` at startup from the `MeshSync` named `meshery-meshsync` in the `meshery` namespace. For a standalone Helm release in another namespace, editing that release's resource and restarting the agent will not apply its watch-list. The Broker namespace setting controls where MeshSync publishes and does not change this lookup. The examples below assume the agent is deployed in `meshery`.
+MeshSync v1.0.3 reads `spec.watch-list` at startup from the `MeshSync` named `meshery-meshsync` in the `meshery` namespace. This lookup is fixed, even when the Helm release or the Broker uses a different namespace. The restart example below assumes the agent is deployed in `meshery`. [MeshSync v1.0.3 configuration lookup](https://github.com/meshery/meshsync/blob/v1.0.3/internal/config/crd_config.go#L15-L20)
 
 The watch-list holds exactly one of two keys:
 
@@ -235,6 +235,8 @@ spec:
 - **`spec.broker`** selects where MeshSync publishes: `native` points at a `Broker` resource by name and namespace (the Operator resolves its endpoint and injects `BROKER_URL`), while `custom.url` points MeshSync at an externally managed NATS verbatim.
 
 When you install the `meshery-operator` chart directly with Helm, MeshSync uses the bundled Broker in the release namespace by default. To use an existing `meshery-broker` in another namespace, set `meshery-meshsync.broker.namespace` to that namespace and set `meshery-broker.enabled=false` in the same Helm install or upgrade. This directs MeshSync to the existing Broker and avoids creating a second Broker with the same name.
+
+The parent `meshery` chart still bundles the pinned `meshery-operator` 1.0.7 archive, which defaults the native Broker reference to `meshery`.
 
 The `MeshSync` resource's `status` reports where MeshSync is publishing (`publishing-to`) and reconciliation `conditions`. MeshSync deliberately does not write its running version back into `spec.version`: the spec is your (and the Operator's) declaration of desired state, and the running version is advertised over the Broker instead.
 
