@@ -5,8 +5,21 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@sistent/sistent', () => ({
   Box: ({ children }: any) => <div>{children}</div>,
   Grid2: ({ children }: any) => <div>{children}</div>,
-  IconButton: ({ children, onClick, className, disabled }: any) => (
-    <button data-testid={className || 'icon-button'} onClick={onClick} disabled={!!disabled}>
+  IconButton: ({
+    children,
+    onClick,
+    className,
+    disabled,
+    'aria-label': ariaLabel,
+    'aria-expanded': ariaExpanded,
+  }: any) => (
+    <button
+      data-testid={className || 'icon-button'}
+      onClick={onClick}
+      disabled={!!disabled}
+      aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
+    >
       {children}
     </button>
   ),
@@ -114,6 +127,36 @@ describe('ObjectFieldTemplate', () => {
     );
     expect(screen.getByTestId('object-property-expand')).toBeInTheDocument();
     expect(screen.getByTestId('add-icon')).toBeInTheDocument();
+  });
+
+  it('names the toggle button and exposes whether the section is expanded', () => {
+    render(<ObjectFieldTemplate {...(baseProps as any)} />);
+    const expand = screen.getByRole('button', { name: 'Expand Settings' });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(expand);
+    const collapse = screen.getByRole('button', { name: 'Collapse Settings' });
+    expect(collapse).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.click(collapse);
+    expect(screen.getByRole('button', { name: 'Expand Settings' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.queryByTestId('prop-content')).not.toBeInTheDocument();
+  });
+
+  it('names the add button and calls onAddProperty when it is clicked', () => {
+    const onAddProperty = vi.fn();
+    render(
+      <ObjectFieldTemplate
+        {...(baseProps as any)}
+        schema={{ canExpand: true, properties: { name: { type: 'string' } } }}
+        onAddProperty={onAddProperty}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add Settings' }));
+    expect(onAddProperty).toHaveBeenCalledTimes(1);
   });
 
   it('renders an error tooltip when errorSchema contains errors', () => {
