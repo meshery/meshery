@@ -106,7 +106,7 @@ MeshSync's discovery never creates, modifies, or deletes anything in your cluste
 
 ### Scoping discovery with the watch-list
 
-The watch-list is MeshSync's primary discovery-scope control. It lives on the `MeshSync` custom resource (`meshery-meshsync` in the `meshery` namespace) under `spec.watch-list`, and it is read by the MeshSync agent itself at startup. Note that the Operator deploys MeshSync but does not act on the watch-list; the agent reads its own custom resource, which is why changes require a pod restart rather than waiting for operator reconciliation.
+The watch-list is MeshSync's primary discovery-scope control. It lives under `spec.watch-list` on the `MeshSync` custom resource (`meshery-meshsync`), and the MeshSync agent reads it at startup. The Operator deploys MeshSync and leaves watch-list handling to the agent, so changes require a pod restart. For a standalone Helm install, use the release namespace in the commands below.
 
 The watch-list holds exactly one of two keys:
 
@@ -273,7 +273,7 @@ that comes up late is tolerated.
 
 After a successful connection, reconnection is handled by the NATS client automatically (2-second reconnect intervals, up to 60 attempts). None of these timings are configurable.
 
-If MeshSync stays not-ready, check the injected Broker address and its reachability:
+If MeshSync stays not-ready, check the injected Broker address and its reachability. For a standalone Helm install, use the release namespace in the first command. In the second command, use the Broker namespace from `spec.broker.native.namespace` on the `MeshSync` resource.
 
 ```bash
 kubectl -n meshery get deploy meshery-meshsync \
