@@ -1,0 +1,165 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CredentialDetails, SelectConnection } from './StepperContent';
+
+const notify = vi.fn();
+const processConnectionRegistration = vi.fn();
+
+vi.mock('@sistent/sistent', () => {
+  const Passthrough = ({ children }) => <div>{children}</div>;
+  return {
+    Box: Passthrough,
+    Checkbox: (props) => <input type="checkbox" {...props} />,
+    FormControl: Passthrough,
+    InputLabel: Passthrough,
+    ListItemText: ({ primary }) => <span>{primary}</span>,
+    MenuItem: Passthrough,
+    OutlinedInput: () => null,
+    Select: Passthrough,
+    Typography: Passthrough,
+  };
+});
+
+vi.mock('./StepperContentWrapper', () => ({
+  default: ({ children, btnText, handleCallback, disabled }) => (
+    <div>
+      {children}
+      <button type="button" disabled={disabled} onClick={handleCallback}>
+        {btnText ?? 'Next'}
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock('./Notification', () => ({
+  default: ({ title, message, retry, onRetry }) => (
+    <div data-testid="inline-notification">
+      <span>{title ?? 'default-title'}</span>
+      <span>{message}</span>
+      {retry && (
+        <button type="button" onClick={onRetry}>
+          Retry
+        </button>
+      )}
+    </div>
+  ),
+}));
+
+vi.mock('../../../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
+  default: ({ onChange }) => (
+    <>
+      <button
+        type="button"
+        onClick={() => onChange({ selectedConnectionType: 'Prometheus Connection' })}
+      >
+        pick-prometheus
+      </button>
+      <button type="button" onClick={() => onChange({ secret: 'token' })}>
+        fill-credential
+      </button>
+    </>
+  ),
+}));
+
+vi.mock('@/components/shared/FormFields/rjsf-utils/common', () => ({
+  selectCompSchema: () => ({}),
+}));
+
+vi.mock('../../../../utils/utils', () => ({
+  JsonParse: (value) => (value ? JSON.parse(value) : {}),
+  randomPatternNameGenerator: () => 'name',
+}));
+
+vi.mock('@/rtk-query/connection', () => ({
+  useProcessConnectionRegistrationMutation: () => [processConnectionRegistration],
+}));
+
+vi.mock('@/utils/hooks/useAllUserCredentials', () => ({
+  useAllUserCredentials: () => ({ credentials: [] }),
+}));
+
+vi.mock('@/utils/hooks/useNotification', () => ({
+  useNotification: () => ({ notify }),
+}));
+
+const rejectWith = (error: unknown) => ({ unwrap: () => Promise.reject(error) });
+const resolveWith = (value: unknown = {}) => ({ unwrap: () => Promise.resolve(value) });
+
+const sharedData = {
+  kind: 'prometheus',
+  connection: { id: 'conn-1', type: 'Platform', subType: 'Observability' },
+  componentForm: { name: 'prom' },
+  schemas: { connection: {}, credential: {} },
+  onClose: vi.fn(),
+};
+
+const statusesSent = () =>
+  processConnectionRegistration.mock.calls.map(([arg]) => arg?.body?.status);
+
+describe('MeshSync stepper error feedback', () => {
+  beforeEach(() => {
+    notify.mockReset();
+    processConnectionRegistration.mockReset();
+  });
+
+  it('notifies the user when starting the registration fails, and stays on the step', async () => {
+    processConnectionRegistration.mockReturnValue(rejectWith({ data: 'boom' }));
+    const handleNext = vi.fn();
+    render(<SelectConnection setSharedData={vi.fn()} handleNext={handleNext} />);
+
+    fireEvent.click(screen.getByText('pick-prometheus'));
+
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+    expect(notify.mock.calls[0][0]).toMatchObject({ event_type: expect.anything() });
+    expect(notify.mock.calls[0][0].message).toContain('boom');
+    expect(handleNext).not.toHaveBeenCalled();
+  });
+
+  it('notifies and offers a verification retry when verification fails', async () => {
+    processConnectionRegistration.mockReturnValue(rejectWith({}));
+    render(
+      <CredentialDetails
+        sharedData={sharedData}
+        handleNext={vi.fn()}
+        handleRegistrationComplete={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('fill-credential'));
+    fireEvent.click(screen.getByText('Verify Connection'));
+
+    await screen.findByText('Credential for prometheus verification failed');
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0][0].message).toContain('Unable to verify prometheus connection');
+
+    fireEvent.click(screen.getByText('Retry'));
+    await waitFor(() => expect(statusesSent()).toEqual(['register', 'register']));
+  });
+
+  it('reports a failed connect as a connection failure and retries only the connect step', async () => {
+    processConnectionRegistration
+      .mockReturnValueOnce(resolveWith())
+      .mockReturnValueOnce(rejectWith({}))
+      .mockReturnValueOnce(resolveWith());
+    render(
+      <CredentialDetails
+        sharedData={sharedData}
+        handleNext={vi.fn()}
+        handleRegistrationComplete={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('fill-credential'));
+    fireEvent.click(screen.getByText('Verify Connection'));
+
+    await screen.findByText('Connecting to prometheus failed');
+    expect(screen.getByText('Connection Failed')).toBeDefined();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0][0].message).toContain('Unable to connect to prometheus');
+
+    fireEvent.click(screen.getByText('Retry'));
+    await screen.findByText('Credential for prometheus created');
+    expect(statusesSent()).toEqual(['register', 'connect', 'connect']);
+  });
+});

@@ -47,6 +47,13 @@ describe('MeshSync Stepper Notification', () => {
     expect(handleRetry).toHaveBeenCalledTimes(1);
   });
 
+  it('uses a custom title when one is given', () => {
+    render(<Notification type="error" title="Connection Failed" message="Connecting failed" />);
+
+    expect(screen.getByText('Connection Failed')).toBeDefined();
+    expect(screen.queryByText('Verification Failed')).toBeNull();
+  });
+
   it('omits retry button when retry prop is false in error state', () => {
     render(<Notification type="error" message="Verification failed" retry={false} />);
 

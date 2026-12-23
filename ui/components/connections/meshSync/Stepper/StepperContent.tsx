@@ -25,6 +25,9 @@ import Notification from './Notification';
 import { useProcessConnectionRegistrationMutation } from '@/rtk-query/connection';
 import { useAllUserCredentials } from '@/utils/hooks/useAllUserCredentials';
 import { resolveCredentialAuthSecret } from '@/utils/credentialSecret';
+import { useNotification } from '@/utils/hooks/useNotification';
+import { formatApiError } from '@/utils/helpers/meshkitError';
+import { EVENT_TYPES } from 'lib/event-types';
 
 const CONNECTION_TYPES = ['Prometheus Connection', 'Grafana Connection'];
 
@@ -36,6 +39,7 @@ const schema = selectCompSchema(
 );
 export const SelectConnection = ({ setSharedData, handleNext }) => {
   const formRef = useRef();
+  const { notify } = useNotification();
   const [processConnectionRegistration] = useProcessConnectionRegistrationMutation();
 
   const handleRegisterConnection = async (componentName: string) => {
@@ -68,7 +72,11 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
 
       handleNext();
     } catch (error) {
-      console.error('Failed to register connection:', error);
+      notify({
+        message: formatApiError(error, `Unable to start ${componentName} connection registration`)
+          .message,
+        event_type: EVENT_TYPES.ERROR,
+      });
     }
   };
 
@@ -218,6 +226,7 @@ export const ConnectionDetails = ({ sharedData, setSharedData, handleNext }) => 
 
 export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationComplete }) => {
   const { credentials: existingCredentials } = useAllUserCredentials();
+  const { notify } = useNotification();
   const [processConnectionRegistration] = useProcessConnectionRegistrationMutation();
   const [selectedCredential, setSelectedCredential] = useState(null);
   const [prevSelectedCredential, setPrevSelectedCredential] = useState(null);
@@ -225,6 +234,9 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
   const [skipCredentialVerification, setSkipCredentialVerification] = useState(false);
   const [disableVerify, setDisableVerify] = useState(true);
   const [isSuccess, setIsSuccess] = React.useState(null);
+  // Which request failed, so the inline message and Retry match it: a failed
+  // connect comes after a successful verify and must not re-run verification.
+  const [failedStep, setFailedStep] = useState<'verify' | 'connect' | null>(null);
   const formRef = React.createRef();
 
   useEffect(() => {
@@ -266,10 +278,15 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
       // failures reject through unwrap().
       await processConnectionRegistration({ body: buildRegistrationEvent('register') }).unwrap();
       setIsSuccess(true);
+      setFailedStep(null);
       handleConnectToConnection();
     } catch (error) {
-      console.error('Error verifying connection:', error);
       setIsSuccess(false);
+      setFailedStep('verify');
+      notify({
+        message: formatApiError(error, `Unable to verify ${sharedData?.kind} connection`).message,
+        event_type: EVENT_TYPES.ERROR,
+      });
     }
   };
 
@@ -277,15 +294,23 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
     try {
       await processConnectionRegistration({ body: buildRegistrationEvent('connect') }).unwrap();
       setIsSuccess(true);
+      setFailedStep(null);
     } catch (error) {
-      console.error('Error connecting to connection:', error);
       setIsSuccess(false);
+      setFailedStep('connect');
+      notify({
+        message: formatApiError(error, `Unable to connect to ${sharedData?.kind}`).message,
+        event_type: EVENT_TYPES.ERROR,
+      });
     }
   };
 
+  const retryFailedStep = () =>
+    failedStep === 'connect' ? handleConnectToConnection() : verifyConnection();
+
   const handleCallback = () => {
     if (isSuccess === null || isSuccess === false) {
-      verifyConnection();
+      retryFailedStep();
     } else {
       handleNext();
       handleRegistrationComplete();
@@ -412,11 +437,16 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
       {isSuccess !== null && (
         <Notification
           type={isSuccess ? 'success' : 'error'}
-          message={`Credential for ${sharedData?.kind} ${
-            isSuccess ? 'created' : 'verification failed'
-          }`}
+          title={!isSuccess && failedStep === 'connect' ? 'Connection Failed' : undefined}
+          message={
+            isSuccess
+              ? `Credential for ${sharedData?.kind} created`
+              : failedStep === 'connect'
+                ? `Connecting to ${sharedData?.kind} failed`
+                : `Credential for ${sharedData?.kind} verification failed`
+          }
           retry={!isSuccess}
-          onRetry={() => verifyConnection()}
+          onRetry={retryFailedStep}
         />
       )}
     </StepperContent>
