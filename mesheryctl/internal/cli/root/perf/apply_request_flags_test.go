@@ -413,6 +413,7 @@ test:
         Authorization: Bearer from-file
       cookies:
         session: from-file
+        Session: distinct
       contentType: application/json
 `
 	require.NoError(t, os.WriteFile(smpFile, []byte(smpYAML), 0o644))
@@ -424,7 +425,7 @@ test:
 	require.NotNil(t, calls.run, "the run request was never sent")
 	assert.Equal(t, "https://meshery.io", calls.run.Get("url"))
 	assert.JSONEq(t, `{"Authorization":"Bearer from-file"}`, calls.run.Get("headers"))
-	assert.JSONEq(t, `{"session":"from-file"}`, calls.run.Get("cookies"))
+	assert.JSONEq(t, `{"session":"from-file","Session":"distinct"}`, calls.run.Get("cookies"))
 	assert.Equal(t, "application/json", calls.run.Get("contentType"))
 	assert.Nil(t, calls.saved, "the saved profile must not be changed")
 }
@@ -434,6 +435,8 @@ func TestApplyRejectsInvalidFileRequestOptions(t *testing.T) {
 		name, options, want string
 	}{
 		{"header name", `headers: {"X Bad": value}`, "invalid name for file header"},
+		{"identical header", `headers: {Authorization: first, Authorization: second}`, "Failed to unmarshal configuration file"},
+		{"identical cookie", "cookies:\n        session: first\n        session: second", "Failed to unmarshal configuration file"},
 		{"duplicate header", `headers: {X-Test: first, x-test: second}`, "duplicate value for file header"},
 		{"header value", `headers: {X-Test: "a\r\nb"}`, "invalid value for file header"},
 		{"cookie name", `cookies: {"a;b": value}`, "invalid name for file cookie"},

@@ -29,7 +29,6 @@ import (
 	"time"
 
 	"github.com/asaskevich/govalidator"
-	"github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -40,6 +39,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/net/http/httpguts"
+	"sigs.k8s.io/yaml"
 )
 
 var (
@@ -65,25 +65,29 @@ var (
 	contentType        string
 )
 
-func loadSMPConfigFile(path string) (*servermodels.PerformanceTestConfigFile, error) {
+func loadSMPConfigFile(path string) (*servermodels.PerformanceTestConfigFile, []byte, error) {
 	// Read the test configuration file
 	smpConfig, err := os.ReadFile(path)
 	if err != nil {
-		return nil, ErrReadFilepath(errors.Wrap(err, "Unable to read test configuration file. \n"))
+		return nil, nil, ErrReadFilepath(errors.Wrap(err, "Unable to read test configuration file. \n"))
+	}
+
+	configJSON, err := yaml.YAMLToJSONStrict(smpConfig)
+	if err != nil {
+		return nil, nil, ErrFailUnmarshalFile(err)
 	}
 
 	testConfig := servermodels.PerformanceTestConfigFile{}
-
 	err = yaml.Unmarshal(smpConfig, &testConfig)
 	if err != nil {
-		return nil, ErrFailUnmarshalFile(err)
+		return nil, nil, ErrFailUnmarshalFile(err)
 	}
 
 	if testConfig.Config == nil || len(testConfig.Config.Clients) == 0 {
-		return nil, ErrInvalidTestConfigFile()
+		return nil, nil, ErrInvalidTestConfigFile()
 	}
 
-	return &testConfig, nil
+	return &testConfig, configJSON, nil
 }
 
 func consolidateSMPConfig(testConfig *servermodels.PerformanceTestConfigFile) {
@@ -920,18 +924,9 @@ func defaultProfileParams() PerformanceTestParams {
 
 // parseSMPConfigFile reads and parses an SMP test configuration file into PerformanceTestParams.
 func parseSMPConfigFile(path string) (PerformanceTestParams, error) {
-	smpConfig, err := os.ReadFile(path)
+	testConfig, configJSON, err := loadSMPConfigFile(path)
 	if err != nil {
-		return PerformanceTestParams{}, ErrReadFilepath(errors.Wrap(err, "Unable to read test configuration file. \n"))
-	}
-
-	testConfig := servermodels.PerformanceTestConfigFile{}
-	if err = yaml.Unmarshal(smpConfig, &testConfig); err != nil {
-		return PerformanceTestParams{}, ErrFailUnmarshalFile(err)
-	}
-
-	if testConfig.Config == nil || len(testConfig.Config.Clients) == 0 {
-		return PerformanceTestParams{}, ErrInvalidTestConfigFile()
+		return PerformanceTestParams{}, err
 	}
 
 	// Decode rps and connections into pointer fields so omitted keys stay empty
@@ -944,7 +939,7 @@ func parseSMPConfigFile(path string) (PerformanceTestParams, error) {
 			} `json:"clients"`
 		} `json:"test"`
 	}
-	if err = yaml.Unmarshal(smpConfig, &presence); err != nil {
+	if err = json.Unmarshal(configJSON, &presence); err != nil {
 		return PerformanceTestParams{}, ErrFailUnmarshalFile(err)
 	}
 

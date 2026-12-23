@@ -33,7 +33,7 @@ func TestApplyConfigResolution(t *testing.T) {
 		if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
 			t.Fatal(err)
 		}
-		cfg, err := loadSMPConfigFile(path)
+		cfg, _, err := loadSMPConfigFile(path)
 		if (err == nil) != tc.valid {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -60,7 +60,7 @@ func TestApplyConfigResolution(t *testing.T) {
 		}
 
 	}
-	if _, err := loadSMPConfigFile(filepath.Join(dir, "missing")); err == nil {
+	if _, _, err := loadSMPConfigFile(filepath.Join(dir, "missing")); err == nil {
 		t.Fatal("expected missing file error")
 	}
 }
