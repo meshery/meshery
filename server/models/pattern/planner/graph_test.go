@@ -147,3 +147,51 @@ func BenchmarkGraph_DetectCycle(b *testing.B) {
 		}
 	}
 }
+
+func TestGraph_FindCycle(t *testing.T) {
+	acyclic := NewGraph()
+	for _, n := range []string{"a", "b", "c"} {
+		acyclic.AddNode(n, component.ComponentDefinition{})
+	}
+	acyclic.AddEdge("a", "b").AddEdge("b", "c")
+	if got := acyclic.FindCycle(); got != nil {
+		t.Fatalf("FindCycle() on an acyclic graph = %v, want nil", got)
+	}
+
+	cyclic := NewGraph()
+	for _, n := range []string{"a", "b", "c"} {
+		cyclic.AddNode(n, component.ComponentDefinition{})
+	}
+	cyclic.AddEdge("a", "b").AddEdge("b", "c").AddEdge("c", "a")
+
+	cycle := cyclic.FindCycle()
+	if cycle == nil {
+		t.Fatal("FindCycle() on a cyclic graph = nil, want a cycle")
+	}
+	if len(cycle) < 2 || cycle[0] != cycle[len(cycle)-1] {
+		t.Fatalf("FindCycle() = %v, want a closed path (first element repeated at the end)", cycle)
+	}
+	seen := map[string]bool{}
+	for _, n := range cycle[:len(cycle)-1] {
+		seen[n] = true
+	}
+	for _, n := range []string{"a", "b", "c"} {
+		if !seen[n] {
+			t.Errorf("FindCycle() = %v, missing node %q", cycle, n)
+		}
+	}
+	for i := 0; i < len(cycle)-1; i++ {
+		if !cycleHasEdge(cyclic, cycle[i], cycle[i+1]) {
+			t.Errorf("FindCycle() = %v, %q -> %q is not an edge", cycle, cycle[i], cycle[i+1])
+		}
+	}
+}
+
+func cycleHasEdge(g *Graph, src, dst string) bool {
+	for _, e := range g.Edges[src] {
+		if e == dst {
+			return true
+		}
+	}
+	return false
+}

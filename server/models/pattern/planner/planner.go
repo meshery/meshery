@@ -43,7 +43,7 @@ func (p *Plan) Execute(ctx context.Context, cb VisitFn, withheld WithheldFn, log
 		return err
 	}
 	if !feasible {
-		return ErrCyclicDependency(p.Data.Name, false)
+		return ErrCyclicDependency(p.Data.Name, false, p.FindCycle())
 	}
 
 	parallelGraph, err := NewParallelProcessGraph(p.Graph)

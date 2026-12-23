@@ -176,3 +176,60 @@ func (g *Graph) Visit(fn VisitFn) error {
 
 	return nil
 }
+
+// FindCycle returns the components that form a dependency cycle, as an ordered
+// path with the first component repeated at the end (for example A -> B -> C ->
+// A), or nil when the graph is acyclic. DetectCycle stays the fast yes/no
+// check; FindCycle is used to explain a detected cycle to the user. Unknown
+// dependency targets are skipped here because topologicalSort already reports
+// them separately.
+func (g *Graph) FindCycle() []string {
+	g.RLock()
+	defer g.RUnlock()
+
+	const (
+		white = 0
+		gray  = 1
+		black = 2
+	)
+	color := make(map[string]int, len(g.Nodes))
+	parent := make(map[string]string, len(g.Nodes))
+
+	var cycle []string
+	var visit func(u string) bool
+	visit = func(u string) bool {
+		color[u] = gray
+		for _, v := range g.Edges[u] {
+			if _, known := g.Nodes[v]; !known {
+				continue
+			}
+			switch color[v] {
+			case white:
+				parent[v] = u
+				if visit(v) {
+					return true
+				}
+			case gray:
+				// Back edge u -> v closes the cycle v -> ... -> u -> v.
+				path := []string{u}
+				for x := u; x != v; x = parent[x] {
+					path = append(path, parent[x])
+				}
+				for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
+					path[i], path[j] = path[j], path[i]
+				}
+				cycle = append(path, v)
+				return true
+			}
+		}
+		color[u] = black
+		return false
+	}
+
+	for node := range g.Nodes {
+		if color[node] == white && visit(node) {
+			return cycle
+		}
+	}
+	return nil
+}
