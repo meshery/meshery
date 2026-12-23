@@ -52,10 +52,11 @@ mesheryctl system start
 
 // (optional) skip opening of MesheryUI in browser.
 mesheryctl system start --skip-browser`,
+	// Args, RunE, and other fields omitted. Keep the existing fields.
 }
 ```
 
-To include a screenshot, add a PNG to `docs/content/en/reference/images/` and set the command's `Annotations` field. The image path is relative to the generated reference page. For example, [design/apply.go](https://github.com/meshery/meshery/blob/master/mesheryctl/internal/cli/root/design/apply.go) uses the following map and command fields.
+To include a screenshot, add a PNG to `docs/content/en/reference/images/` and set the command's `Annotations` field. The image path is relative to the generated reference page. Open that page in the docs preview and confirm that the screenshot loads. For example, [design/apply.go](https://github.com/meshery/meshery/blob/master/mesheryctl/internal/cli/root/design/apply.go) uses the following map and command fields.
 
 ```go
 var linkDocPatternApply = map[string]string{
@@ -74,6 +75,7 @@ mesheryctl design apply -f [file | URL]
 mesheryctl design apply [design-name]
 	`,
 	Annotations: linkDocPatternApply,
+	// Args, RunE, and other fields omitted. Keep the existing fields.
 }
 ```
 
