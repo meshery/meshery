@@ -426,9 +426,16 @@ func TestExportDesignLongHelmArchive(t *testing.T) {
 	utils.TokenFlag = utils.GetToken(t)
 
 	const design = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
-	chartPath, err := chartutil.Save(&chart.Chart{Metadata: &chart.Metadata{
-		APIVersion: "v2", Name: "my-chart", Version: "0.1.0",
-	}}, t.TempDir())
+	// A chart that renders a real resource: a metadata-only chart renders an
+	// empty manifest and the import path rejects it as empty, so this fixture
+	// is what backs the "can be reimported" claim below.
+	chartPath, err := chartutil.Save(&chart.Chart{
+		Metadata: &chart.Metadata{APIVersion: "v2", Name: "my-chart", Version: "0.1.0"},
+		Templates: []*chart.File{{
+			Name: "templates/configmap.yaml",
+			Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: my-config\ndata:\n  key: value\n"),
+		}},
+	}, t.TempDir())
 	require.NoError(t, err)
 	archive, err := os.ReadFile(chartPath)
 	require.NoError(t, err)
@@ -466,6 +473,12 @@ func TestExportDesignLongHelmArchive(t *testing.T) {
 				identified, err := files.IdentifyFile(file)
 				require.NoError(t, err)
 				require.Equal(t, core.HelmChart, identified.Type)
+				// Prove the exported archive is reimportable for real: the
+				// import path renders the chart and rejects an empty manifest,
+				// so assert the export renders at least one resource.
+				manifest, err := files.ConvertHelmChartToKubernetesManifest(identified)
+				require.NoError(t, err)
+				require.Contains(t, manifest, "kind: ConfigMap")
 			}
 		})
 	}
