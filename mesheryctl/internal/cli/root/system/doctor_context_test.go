@@ -15,10 +15,13 @@
 package system
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
 
 func TestDoctorContextSummary(t *testing.T) {
@@ -30,7 +33,7 @@ func TestDoctorContextSummary(t *testing.T) {
 		Provider: "Meshery",
 		Token:    "secret",
 	}
-	got := doctorContextSummary("B", ctx)
+	got := doctorContextSummary("B", ctx, doctorTokenConfigured)
 	for _, want := range []string{
 		"Context  : B",
 		"Platform : kubernetes",
@@ -46,11 +49,48 @@ func TestDoctorContextSummary(t *testing.T) {
 		t.Fatalf("endpoint not normalised:\n%s", got)
 	}
 
-	none := doctorContextSummary("A", &config.Context{Endpoint: "http://a:9081", Platform: "docker"})
+	noToken := &config.Context{Endpoint: "http://a:9081", Platform: "docker"}
+	none := doctorContextSummary("A", noToken, doctorTokenState(noToken, nil))
 	if !strings.Contains(none, "Token    : not set") {
 		t.Fatalf("expected 'Token    : not set':\n%s", none)
 	}
 	if strings.Contains(none, "Provider :") {
 		t.Fatalf("unexpected Provider line:\n%s", none)
+	}
+}
+
+// A context that names a token whose file does not exist must not be reported
+// as configured: the auth check later says the token was not found.
+func TestDoctorTokenState(t *testing.T) {
+	dir := t.TempDir()
+	present := filepath.Join(dir, "present.json")
+	if err := os.WriteFile(present, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing.json")
+	origAuth := utils.AuthConfigFile
+	utils.AuthConfigFile = filepath.Join(dir, "auth.json")
+	t.Cleanup(func() { utils.AuthConfigFile = origAuth })
+
+	tokens := []config.Token{
+		{Name: "present", Location: present},
+		{Name: "missing", Location: missing},
+	}
+	tests := map[string]struct {
+		token string
+		want  string
+	}{
+		"no token":                {"", "not set"},
+		"token file exists":       {"present", "configured"},
+		"token file is missing":   {"missing", "missing not found at " + missing},
+		"token not in meshconfig": {"default", "default not found at " + utils.AuthConfigFile},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := doctorTokenState(&config.Context{Token: tt.token}, tokens)
+			if got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

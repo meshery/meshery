@@ -116,6 +116,7 @@ mesheryctl system doctor --output-format json`,
 		// In structured mode the checks keep logging exactly as in text mode (so
 		// the issue count is identical), but the log output is captured instead
 		// of reaching stdout, which must carry only the result document.
+		tokenState := doctorTokenState(currContext, hc.mctlCfg.Tokens)
 		var logged bytes.Buffer
 		if structured {
 			utils.Log.UpdateLogOutput(&logged)
@@ -124,7 +125,7 @@ mesheryctl system doctor --output-format json`,
 			// Render the whole header from the one effective context (currContext),
 			// which already honours --context and --platform, so the endpoint can never
 			// describe a different context than the platform/provider/token beside it.
-			utils.Log.Info(doctorContextSummary(hc.mctlCfg.GetCurrentContextName(), currContext))
+			utils.Log.Info(doctorContextSummary(hc.mctlCfg.GetCurrentContextName(), currContext, tokenState))
 		}
 
 		// Run the full suite of checks appropriate for the current platform,
@@ -166,7 +167,7 @@ mesheryctl system doctor --output-format json`,
 		}
 
 		if structured {
-			result := buildDoctorResult(hc.mctlCfg.GetCurrentContextName(), currContext, failure, checkErrors, logged.String())
+			result := buildDoctorResult(hc.mctlCfg.GetCurrentContextName(), currContext, tokenState, failure, checkErrors, logged.String())
 			formatter, err := (&display.OutputFormatterFactory[doctorResult]{}).New(format, result)
 			if err != nil {
 				return err
@@ -189,7 +190,7 @@ mesheryctl system doctor --output-format json`,
 // doctorVerdict (logged failures plus returned errors). Messages come from the
 // "!!" lines the checks logged plus the detail lines of returned errors, with
 // cross-source duplicates removed. The token is never included, only tokenConfigured.
-func buildDoctorResult(name string, ctx *config.Context, failures int, checkErrors []error, logged string) doctorResult {
+func buildDoctorResult(name string, ctx *config.Context, tokenState string, failures int, checkErrors []error, logged string) doctorResult {
 	issues := failures + len(checkErrors)
 	status := "ok"
 	if issues > 0 {
@@ -231,7 +232,7 @@ func buildDoctorResult(name string, ctx *config.Context, failures int, checkErro
 		Platform:        ctx.GetPlatform(),
 		Endpoint:        ctx.GetEndpoint(),
 		Provider:        ctx.Provider,
-		TokenConfigured: ctx.Token != "",
+		TokenConfigured: tokenState == doctorTokenConfigured,
 		Status:          status,
 		Issues:          issues,
 		Messages:        messages,
@@ -242,7 +243,7 @@ func buildDoctorResult(name string, ctx *config.Context, failures int, checkErro
 // so the context name, endpoint, platform, provider and token state all describe
 // the same effective context (honouring --context and --platform) instead of
 // mixing the saved and effective contexts.
-func doctorContextSummary(name string, ctx *config.Context) string {
+func doctorContextSummary(name string, ctx *config.Context, tokenState string) string {
 	var b strings.Builder
 	b.WriteString("Meshery Doctor\n--------------")
 	fmt.Fprintf(&b, "\nContext  : %s", name)
@@ -251,12 +252,35 @@ func doctorContextSummary(name string, ctx *config.Context) string {
 	if ctx.Provider != "" {
 		fmt.Fprintf(&b, "\nProvider : %s", ctx.Provider)
 	}
-	if ctx.Token != "" {
-		b.WriteString("\nToken    : configured")
-	} else {
-		b.WriteString("\nToken    : not set")
-	}
+	fmt.Fprintf(&b, "\nToken    : %s", tokenState)
 	return b.String()
+}
+
+const doctorTokenConfigured = "configured"
+
+// doctorTokenState describes the token of ctx without reading it or writing
+// the meshconfig: "not set" when the context names no token, a "not found"
+// message when its file does not exist, and otherwise "configured". A token
+// missing from the meshconfig resolves to auth.json, as it does for requests.
+func doctorTokenState(ctx *config.Context, tokens []config.Token) string {
+	if ctx.Token == "" {
+		return "not set"
+	}
+	token := config.Token{Name: ctx.Token, Location: utils.AuthConfigFile}
+	for _, t := range tokens {
+		if t.Name == ctx.Token {
+			token = t
+			break
+		}
+	}
+	location, err := utils.GetTokenLocation(token)
+	if err != nil {
+		return fmt.Sprintf("%s: %v", ctx.Token, err)
+	}
+	if _, err := os.Stat(location); err != nil {
+		return fmt.Sprintf("%s not found at %s", ctx.Token, location)
+	}
+	return doctorTokenConfigured
 }
 
 // doctorVerdict counts logged failures and returned errors separately so that

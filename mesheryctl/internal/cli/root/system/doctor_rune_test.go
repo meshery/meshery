@@ -91,3 +91,50 @@ func TestDoctorRunEStructuredOutput(t *testing.T) {
 		})
 	}
 }
+
+// A context whose token file does not exist must not be reported as having a
+// configured token.
+func TestDoctorRunEReportsMissingTokenFile(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	cfg := "contexts:\n" +
+		"  local:\n" +
+		"    endpoint: http://127.0.0.1:1\n" +
+		"    platform: docker\n" +
+		"    token: default\n" +
+		"current-context: local\n" +
+		"tokens:\n" +
+		"  - name: default\n" +
+		"    location: " + filepath.Join(dir, "auth.json") + "\n"
+	if err := os.WriteFile(configPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	viper.SetConfigFile(configPath)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	oldCfg, oldPlatform, oldTemp := utils.CfgFile, utils.PlatformFlag, tempContext
+	oldFormat, oldStdout := doctorOutputFormat, doctorStdout
+	utils.CfgFile, utils.PlatformFlag, tempContext = configPath, "", ""
+	var out bytes.Buffer
+	doctorOutputFormat, doctorStdout = "json", &out
+	t.Cleanup(func() {
+		utils.CfgFile, utils.PlatformFlag, tempContext = oldCfg, oldPlatform, oldTemp
+		doctorOutputFormat, doctorStdout = oldFormat, oldStdout
+	})
+
+	utils.SetupMeshkitLoggerTesting(t, false)
+	_ = doctorCmd.RunE(doctorCmd, nil)
+
+	var got doctorResult
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("stdout is not a single JSON document: %v\n%s", err, out.String())
+	}
+	if got.TokenConfigured {
+		t.Fatalf("token file %s does not exist, but tokenConfigured is true", filepath.Join(dir, "auth.json"))
+	}
+}
