@@ -126,6 +126,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install mesheryctl
+        # Keep this version in step with the standalone example above.
         env:
           MESHERY_VERSION: v1.0.88
         run: curl -L https://meshery.io/install | bash -s -- -n
