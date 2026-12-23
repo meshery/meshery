@@ -49,7 +49,7 @@ jobs:
           go test -run '^$' -fuzz "^${TARGET}$" -fuzztime "$FUZZTIME" "$PACKAGE"
       - name: Upload crashers
         if: failure()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-crashers-${{ matrix.name }}
           path: ${{ matrix.package }}/testdata/fuzz/
