@@ -853,6 +853,76 @@ func TestPatternFileHandler_RejectsInvalidBoolQueryParams(t *testing.T) {
 	}
 }
 
+// TestPatternFileHandler_RejectsOversizedPayload verifies that requests
+// exceeding the configured payload limit are rejected with HTTP 413.
+func TestPatternFileHandler_RejectsOversizedPayload(t *testing.T) {
+	log, err := logger.New("design-engine-size-limit-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	h := &Handler{log: log}
+
+	oversizedBody := strings.NewReader(
+		strings.Repeat("a", maxPatternFilePayloadSize+1),
+	)
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/api/pattern/deploy",
+		oversizedBody,
+	)
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+
+	rw := httptest.NewRecorder()
+
+	h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+	if rw.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf(
+			"status = %d, want %d; body: %s",
+			rw.Code,
+			http.StatusRequestEntityTooLarge,
+			rw.Body.String(),
+		)
+	}
+}
+
+// TestPatternFileHandler_AcceptsPayloadAtLimit verifies that a request
+// exactly at the configured payload limit is not rejected with HTTP 413.
+func TestPatternFileHandler_AcceptsPayloadAtLimit(t *testing.T) {
+	log, err := logger.New("design-engine-size-limit-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	h := &Handler{log: log}
+
+	// Exactly maxPatternFilePayloadSize bytes, but intentionally invalid JSON.
+	body := strings.Repeat(" ", maxPatternFilePayloadSize-1) + "{"
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/api/pattern/deploy",
+		strings.NewReader(body),
+	)
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+
+	rw := httptest.NewRecorder()
+
+	h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+	// The body should pass the size check, then fail JSON decoding with 400.
+	if rw.Code != http.StatusBadRequest {
+		t.Fatalf(
+			"status = %d, want %d; body: %s",
+			rw.Code,
+			http.StatusBadRequest,
+			rw.Body.String(),
+		)
+	}
+}
+
 type patternResourceSpyProvider struct {
 	*models.DefaultLocalProvider
 	gotToken     string

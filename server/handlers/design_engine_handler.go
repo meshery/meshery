@@ -41,6 +41,9 @@ import (
 	patternHelpers "github.com/meshery/meshkit/models/patterns"
 )
 
+// maxPatternFilePayloadSize limits pattern deployment and deletion request bodies to 4 MiB.
+const maxPatternFilePayloadSize = 4 << 20
+
 // PatternFileHandler handles the requested related to pattern files
 func (h *Handler) PatternFileHandler(
 	rw http.ResponseWriter,
@@ -49,6 +52,9 @@ func (h *Handler) PatternFileHandler(
 	user *models.User,
 	provider models.Provider,
 ) {
+	defer func() {
+		_ = r.Body.Close()
+	}()
 	userID := user.ID
 	token, ok := r.Context().Value(models.TokenCtxKey).(string)
 	if !ok {
@@ -60,9 +66,16 @@ func (h *Handler) PatternFileHandler(
 	var payload models.MesheryPatternFileDeployPayload
 	var patternFileByte []byte
 
-	// Read the PatternFile
-	body, err := io.ReadAll(r.Body)
+	// Read the PatternFile with a maximum payload size.
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxPatternFilePayloadSize))
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			h.log.Error(ErrRequestBody(err))
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
+
 		h.log.Error(ErrRequestBody(err))
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
