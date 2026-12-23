@@ -329,6 +329,32 @@ describe('label_replace in Grafana dashboards', () => {
   });
 
   it.each([
+    ['$app', '$app'],
+    ['${app}', '${app}'],
+    ['$1', '$1'],
+    ['$$app', '$$app'],
+    ['${app:raw}', 'frontend'],
+    ['${saved:raw}_blue', '${app}_blue'],
+    ['${saved:raw}${suffix:raw}', '${app}_blue'],
+    ['${numbered:raw}${suffix:raw}', '${1}_blue'],
+    ['${escaped:raw}_blue', '$$app_blue'],
+  ])('keeps capture boundaries in a split raw replacement %s', (body, expected) => {
+    const vars = {
+      open: '"',
+      close: '"',
+      app: 'frontend',
+      '1': 'first',
+      saved: '$app',
+      numbered: '$1',
+      escaped: '$$app',
+      suffix: '_blue',
+    };
+    expect(resolveExpr(query('${open:raw}' + body + '${close:raw}'), vars, win)).toBe(
+      query('"' + expected + '"'),
+    );
+  });
+
+  it.each([
     ['$app', '${app}_blue'],
     ['api-$1', 'api-${1}_blue'],
     ['$$app', '$$app_blue'],
@@ -361,12 +387,18 @@ describe('label_replace in Grafana dashboards', () => {
     expect(resolveExpr(query(quote + '$scope' + quote), vars, win)).toBe(
       query(quote + '$app-$$app-' + region + '-${region:csv}' + quote),
     );
-    for (const capture of ['$app', '$1', '${app}', '${1}']) {
+    for (const suffix of ['$app', '$1', '${app}', '${1}', '{app}', '{1}']) {
       for (const values of [vars, { prefix: 'US$' }]) {
-        expect(resolveExpr(query(quote + '${prefix}' + capture + quote), values, win)).toBe(
-          query(quote + 'US$$' + capture + quote),
+        expect(resolveExpr(query(quote + '${prefix}' + suffix + quote), values, win)).toBe(
+          query(quote + 'US$$' + suffix + quote),
         );
       }
+    }
+    for (const prefix of [vars.prefix!, 'US$', 'US$$']) {
+      const split = '${open:raw}${prefix:raw}{app}-${prefix:raw}{1}${close:raw}';
+      expect(resolveExpr(query(split), { open: quote, prefix, close: quote }, win)).toBe(
+        query(quote + 'US$${app}-US$${1}' + quote),
+      );
     }
   });
 });
