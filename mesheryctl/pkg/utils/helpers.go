@@ -329,7 +329,7 @@ var Services = map[string]Service{
 			"EVENT=mesheryLocal",
 			"PORT=9081",
 		},
-		Volumes: []string{"$HOME/.kube:/home/appuser/.kube:ro", "$HOME/.minikube:$HOME/.minikube:ro"},
+		Volumes: []string{"$HOME/.kube:/home/appuser/.kube:ro", "$HOME/.minikube:$HOME/.minikube:ro", "meshery-config:/home/appuser/.meshery/config"},
 		Ports:   []string{"9081:9081"},
 	},
 	"meshery-istio": {
