@@ -23,6 +23,9 @@ const MultiSelectWrapper = (props) => {
   const [selectInput, setSelectInput] = useState('');
   const allOption = { value: '*' };
   const theme = useTheme();
+  const getOptionValue =
+    props.getOptionValue ??
+    ((option) => (option.value === undefined ? (option.label ?? '') : option.value));
 
   const filterOptions = (options, input) =>
     options?.filter(({ label }) => label?.toLowerCase().includes(input.toLowerCase()));
@@ -342,6 +345,7 @@ const MultiSelectWrapper = (props) => {
       inputValue={selectInput}
       onInputChange={onInputChange}
       onKeyDown={onKeyDown}
+      getOptionValue={getOptionValue}
       options={filterOptions(props.options, selectInput)}
       onChange={handleChange}
       components={{
