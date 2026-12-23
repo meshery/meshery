@@ -20,13 +20,17 @@ func NewRegistry() *Registry {
 	}
 }
 
-// Register adds or replaces a provider by its Name().
+// Register adds a provider by its Name(). Duplicate registrations are rejected
+// rather than silently overwriting an existing provider.
 func (r *Registry) Register(p LLMProvider) error {
 	if p == nil || p.Name() == "" {
 		return &ProviderError{Provider: "registry", Sentinel: ErrInvalidConfig, Message: "provider and name must be non-empty"}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, exists := r.providers[p.Name()]; exists {
+		return &ProviderError{Provider: p.Name(), Sentinel: ErrInvalidConfig, Message: fmt.Sprintf("provider %q is already registered", p.Name())}
+	}
 	r.providers[p.Name()] = p
 	return nil
 }

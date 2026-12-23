@@ -5,10 +5,12 @@ import (
 	"time"
 )
 
-// Default timeouts for AI provider operations.
+// Default and maximum timeouts for AI provider operations.
 const (
 	DefaultDiscoveryTimeout  = 10 * time.Second
+	MaxDiscoveryTimeout      = 10 * time.Second
 	DefaultCompletionTimeout = 60 * time.Second
+	MaxCompletionTimeout     = 5 * time.Minute
 	DefaultCacheTTL          = 30 * time.Second
 	MaxResponseBodyBytes     = 4 << 20 // 4 MiB
 )

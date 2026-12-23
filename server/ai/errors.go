@@ -98,13 +98,17 @@ func MapHTTPStatus(provider string, statusCode int) error {
 	}
 }
 
-// MapTransportError maps a Go HTTP client error to a typed sentinel error.
+// MapTransportError maps a Go HTTP client error to a typed sentinel error
+// without embedding raw URLs or transport details.
 func MapTransportError(provider string, err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return &ProviderError{Provider: provider, Sentinel: ErrContextCanceled, Message: err.Error()}
+	if errors.Is(err, context.Canceled) {
+		return &ProviderError{Provider: provider, Sentinel: ErrContextCanceled, Message: "request canceled"}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &ProviderError{Provider: provider, Sentinel: ErrContextCanceled, Message: "request deadline exceeded"}
 	}
 	return &ProviderError{Provider: provider, Sentinel: ErrProviderUnreachable, Message: "request failed"}
 }

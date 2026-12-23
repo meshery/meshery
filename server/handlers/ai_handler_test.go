@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/ai"
@@ -16,8 +17,16 @@ import (
 
 type aiTestProvider struct {
 	models.DefaultLocalProvider
-	conns []*connections.Connection
-	creds map[uuid.UUID]*models.Credential
+	providerType models.ProviderType
+	conns        []*connections.Connection
+	creds        map[uuid.UUID]*models.Credential
+}
+
+func (p *aiTestProvider) GetProviderType() models.ProviderType {
+	if p.providerType != "" {
+		return p.providerType
+	}
+	return models.LocalProviderType
 }
 
 func (p *aiTestProvider) GetConnections(_ *http.Request, _ string, _, _ int, _, _, _ string, _ []string, _, _ []string, _ string) (*connections.ConnectionPage, error) {
@@ -174,5 +183,116 @@ func TestGetAIModelsAllUnconfigured(t *testing.T) {
 	}
 	if resp.Providers["ollama"].Status != ai.StatusUnconfigured || resp.Providers["openai"].Status != ai.StatusUnconfigured {
 		t.Fatalf("expected both providers unconfigured, got %+v", resp.Providers)
+	}
+}
+
+func TestGetAIModelsEnvFallbackGatedToLocalProvider(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-env-dev-only")
+	t.Setenv("OLLAMA_HOST", "")
+
+	h := &Handler{log: newTestLogger(t)}
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	// Remote/hosted deployments must NOT pick up operator env keys.
+	remoteProvider := &aiTestProvider{providerType: models.RemoteProviderType}
+	rec := httptest.NewRecorder()
+	h.GetAIModels(rec, httptest.NewRequest(http.MethodGet, "/api/ai/models", nil), nil, user, remoteProvider)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", rec.Code)
+	}
+	var remoteResp ai.ModelsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &remoteResp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if remoteResp.Providers["openai"].Status != ai.StatusUnconfigured {
+		t.Fatalf("expected openai unconfigured in remote provider mode, got %+v", remoteResp.Providers["openai"])
+	}
+}
+
+func TestGetAIModelsDuplicateConnectionsError(t *testing.T) {
+	t.Setenv("OLLAMA_HOST", "")
+	t.Setenv("OPENAI_API_KEY", "")
+
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	credID := uuid.Must(uuid.NewV4())
+	p := &aiTestProvider{
+		conns: []*connections.Connection{
+			{
+				Kind:           aiConnectionKind,
+				ConnectionType: aiConnectionType,
+				SubType:        "openai",
+				Status:         connections.CONNECTED,
+				CredentialID:   &credID,
+				Metadata:       map[string]interface{}{"baseUrl": srv.URL, "hostingMode": ai.HostingModeCloud},
+			},
+			{
+				Kind:           aiConnectionKind,
+				ConnectionType: aiConnectionType,
+				SubType:        "openai",
+				Status:         connections.CONNECTED,
+				CredentialID:   &credID,
+				Metadata:       map[string]interface{}{"baseUrl": srv.URL, "hostingMode": ai.HostingModeCloud},
+			},
+		},
+		creds: map[uuid.UUID]*models.Credential{
+			credID: {ID: credID, Secret: map[string]interface{}{"apiKey": "sk-test"}},
+		},
+	}
+
+	h := &Handler{log: newTestLogger(t), aiHTTPClient: srv.Client()}
+	rec := httptest.NewRecorder()
+	h.GetAIModels(rec, httptest.NewRequest(http.MethodGet, "/api/ai/models", nil), nil, &models.User{ID: uuid.Must(uuid.NewV4())}, p)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", rec.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected duplicate provider not to be queried, got %d hits", hits.Load())
+	}
+	var resp ai.ModelsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.Providers["openai"].Status != ai.StatusError || resp.Providers["openai"].Code != "duplicate_connection" {
+		t.Fatalf("expected duplicate_connection error status, got %+v", resp.Providers["openai"])
+	}
+}
+
+func TestGetAIModelsTimeoutCappedAndCacheEvictsExpired(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	cfg, err := h.buildProviderConfigFromConnection("", "ollama", &connections.Connection{
+		Metadata: map[string]interface{}{
+			"baseUrl":        "http://localhost:11434",
+			"hostingMode":    ai.HostingModeLocal,
+			"localOnly":      true,
+			"timeoutSeconds": float64(86400),
+		},
+	}, &aiTestProvider{})
+	if err != nil {
+		t.Fatalf("buildProviderConfigFromConnection: %v", err)
+	}
+	if cfg.DiscoveryTimeout != ai.MaxDiscoveryTimeout || cfg.CompletionTimeout != ai.MaxCompletionTimeout {
+		t.Fatalf("expected timeouts capped (%v, %v), got (%v, %v)",
+			ai.MaxDiscoveryTimeout, ai.MaxCompletionTimeout, cfg.DiscoveryTimeout, cfg.CompletionTimeout)
+	}
+
+	var cache aiModelsCache
+	t0 := time.Now()
+	cache.set("user-a", ai.ModelsResponse{}, t0, 10*time.Millisecond)
+	if _, ok := cache.get("user-a", t0.Add(20*time.Millisecond)); ok {
+		t.Fatalf("expected expired entry to miss")
+	}
+	if _, exists := cache.entries["user-a"]; exists {
+		t.Fatalf("expected expired entry to be evicted on get")
+	}
+	cache.set("user-b", ai.ModelsResponse{}, t0, 10*time.Millisecond)
+	cache.set("user-c", ai.ModelsResponse{}, t0.Add(20*time.Millisecond), time.Minute)
+	if _, exists := cache.entries["user-b"]; exists {
+		t.Fatalf("expected expired entry for user-b to be swept on set")
 	}
 }

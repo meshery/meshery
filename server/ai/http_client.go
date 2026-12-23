@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,16 +23,25 @@ type HTTPClient struct {
 	completionTimeout time.Duration
 }
 
-// NewHTTPClient constructs an HTTPClient with safe defaults and TLS verification enabled.
+// NewHTTPClient constructs an HTTPClient with safe defaults, bounded timeouts,
+// redirect blocking, and TLS verification enabled.
 func NewHTTPClient(provider, baseURL, apiKey string, discoveryTimeout, completionTimeout time.Duration, client *http.Client) *HTTPClient {
 	if discoveryTimeout <= 0 {
 		discoveryTimeout = DefaultDiscoveryTimeout
+	} else if discoveryTimeout > MaxDiscoveryTimeout {
+		discoveryTimeout = MaxDiscoveryTimeout
 	}
 	if completionTimeout <= 0 {
 		completionTimeout = DefaultCompletionTimeout
+	} else if completionTimeout > MaxCompletionTimeout {
+		completionTimeout = MaxCompletionTimeout
 	}
 	if client == nil {
-		client = &http.Client{}
+		client = &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errors.New("redirects are not allowed")
+			},
+		}
 	}
 	return &HTTPClient{
 		provider:          provider,
@@ -43,15 +53,15 @@ func NewHTTPClient(provider, baseURL, apiKey string, discoveryTimeout, completio
 	}
 }
 
-// DoJSON sends an HTTP request with optional JSON body, enforces the given
-// timeout (if ctx does not already have an earlier deadline), and decodes a
-// JSON response into out (if out is non-nil).
+// DoJSON sends an HTTP request with optional JSON body, enforces the bounded
+// operation timeout (while still respecting any earlier parent deadline), and
+// decodes a JSON response into out (if out is non-nil).
 func (c *HTTPClient) DoJSON(ctx context.Context, method, path string, isCompletion bool, reqBody any, out any) error {
 	timeout := c.discoveryTimeout
 	if isCompletion {
 		timeout = c.completionTimeout
 	}
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline && timeout > 0 {
+	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()

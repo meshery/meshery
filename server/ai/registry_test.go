@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type stubProvider struct {
@@ -68,6 +71,9 @@ func TestValidateBaseURL(t *testing.T) {
 		{name: "local localhost http allowed", rawURL: "http://localhost:11434", hostingMode: HostingModeLocal, localOnly: true, wantErr: false},
 		{name: "local 127.0.0.1 http allowed", rawURL: "http://127.0.0.1:11434", hostingMode: HostingModeLocal, localOnly: true, wantErr: false},
 		{name: "local ipv6 loopback http allowed", rawURL: "http://[::1]:11434", hostingMode: HostingModeLocal, localOnly: true, wantErr: false},
+		{name: "userinfo rejected", rawURL: "https://user:pass@api.openai.com/v1", hostingMode: HostingModeCloud, localOnly: false, wantErr: true},
+		{name: "query rejected", rawURL: "https://api.openai.com/v1?api_key=secret", hostingMode: HostingModeCloud, localOnly: false, wantErr: true},
+		{name: "fragment rejected", rawURL: "https://api.openai.com/v1#frag", hostingMode: HostingModeCloud, localOnly: false, wantErr: true},
 		{name: "empty url rejected", rawURL: "", hostingMode: HostingModeLocal, localOnly: true, wantErr: true},
 	}
 
@@ -108,5 +114,62 @@ func TestRegistryListAllModelsPartialFailure(t *testing.T) {
 	}
 	if resp.Providers["openai"].Status != StatusError || resp.Providers["openai"].Code != "unauthorized" {
 		t.Fatalf("expected openai unauthorized error status, got %+v", resp.Providers["openai"])
+	}
+}
+
+func TestRegistryRejectsDuplicateProvider(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(&stubProvider{name: "openai"}); err != nil {
+		t.Fatalf("first register: %v", err)
+	}
+	err := reg.Register(&stubProvider{name: "openai"})
+	if !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig on duplicate register, got %v", err)
+	}
+}
+
+func TestHTTPClientTimeoutCapsAndFarDeadlineAndRedirects(t *testing.T) {
+	c := NewHTTPClient("test", "https://example.com", "", 24*time.Hour, 24*time.Hour, nil)
+	if c.discoveryTimeout != MaxDiscoveryTimeout {
+		t.Fatalf("expected discoveryTimeout capped at %v, got %v", MaxDiscoveryTimeout, c.discoveryTimeout)
+	}
+	if c.completionTimeout != MaxCompletionTimeout {
+		t.Fatalf("expected completionTimeout capped at %v, got %v", MaxCompletionTimeout, c.completionTimeout)
+	}
+
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer slowSrv.Close()
+
+	bounded := NewHTTPClient("test", slowSrv.URL, "", 25*time.Millisecond, 25*time.Millisecond, slowSrv.Client())
+	// Caller supplies a far-future deadline; DoJSON must still enforce discoveryTimeout.
+	farCtx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	err := bounded.DoJSON(farCtx, http.MethodGet, "/slow", false, nil, nil)
+	if !errors.Is(err, ErrContextCanceled) {
+		t.Fatalf("expected ErrContextCanceled when far-deadline parent exceeds discoveryTimeout, got %v", err)
+	}
+
+	redirectTargetHits := 0
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectTargetHits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer targetSrv.Close()
+
+	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, targetSrv.URL, http.StatusFound)
+	}))
+	defer redirectSrv.Close()
+
+	noRedirectClient := NewHTTPClient("test", redirectSrv.URL, "", time.Second, time.Second, nil)
+	err = noRedirectClient.DoJSON(context.Background(), http.MethodGet, "/redir", false, nil, nil)
+	if !errors.Is(err, ErrProviderUnreachable) {
+		t.Fatalf("expected ErrProviderUnreachable when redirect is blocked, got %v", err)
+	}
+	if redirectTargetHits != 0 {
+		t.Fatalf("expected redirect target not to be reached, got %d hits", redirectTargetHits)
 	}
 }
