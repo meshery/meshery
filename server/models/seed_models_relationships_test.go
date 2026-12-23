@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,11 +15,10 @@ import (
 // model generator added newer version directories without carrying their
 // relationships forward.
 //
-// The test reads the directories GetModelDirectoryPaths would seed and asserts
+// The test reads the directories GetModelDirectoryPaths would seed, asserts
 // that the newest version of each affected model still carries its
-// relationships. It fails on the pre-fix tree (the newest version directories
-// have no relationships/ directory) and passes once the relationships are
-// present in the seeded version.
+// relationships, and verifies that each relationship file's embedded
+// model.model.version matches the seeded version directory.
 func TestSeededModelsRetainRelationships(t *testing.T) {
 	seededDirs, err := GetModelDirectoryPaths(ModelsPath)
 	if err != nil {
@@ -54,10 +54,33 @@ func TestSeededModelsRetainRelationships(t *testing.T) {
 			continue
 		}
 
+		wantVersion := filepath.Base(filepath.Dir(filepath.Clean(defDir)))
 		got := 0
 		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
-				got++
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			got++
+
+			relPath := filepath.Join(relDir, e.Name())
+			data, err := os.ReadFile(relPath)
+			if err != nil {
+				t.Errorf("model %q: read %q: %v", model, relPath, err)
+				continue
+			}
+			var rel struct {
+				Model struct {
+					Model struct {
+						Version string `json:"version"`
+					} `json:"model"`
+				} `json:"model"`
+			}
+			if err := json.Unmarshal(data, &rel); err != nil {
+				t.Errorf("model %q: parse %q: %v", model, relPath, err)
+				continue
+			}
+			if rel.Model.Model.Version != wantVersion {
+				t.Errorf("model %q: %q has embedded model.model.version %q, want %q", model, relPath, rel.Model.Model.Version, wantVersion)
 			}
 		}
 		if got < want {
