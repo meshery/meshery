@@ -66,6 +66,33 @@ var (
 	contentType        string
 )
 
+func smpFieldValues(mapping yamlv2.MapSlice, name string) []any {
+	var values []any
+	for _, field := range mapping {
+		if key, ok := field.Key.(string); ok && strings.EqualFold(key, name) {
+			values = append(values, field.Value)
+		}
+	}
+	return values
+}
+
+func checkSMPRequestKeys(client yamlv2.MapSlice) error {
+	for _, name := range []string{"headers", "cookies"} {
+		seen := make(map[string]struct{})
+		for _, value := range smpFieldValues(client, name) {
+			options, _ := value.(yamlv2.MapSlice)
+			for _, option := range options {
+				key := fmt.Sprint(option.Key)
+				if _, exists := seen[key]; exists {
+					return fmt.Errorf("duplicate request option %q", key)
+				}
+				seen[key] = struct{}{}
+			}
+		}
+	}
+	return nil
+}
+
 func loadSMPConfigFile(path string) (*servermodels.PerformanceTestConfigFile, []byte, error) {
 	// Read the test configuration file
 	smpConfig, err := os.ReadFile(path)
@@ -73,27 +100,20 @@ func loadSMPConfigFile(path string) (*servermodels.PerformanceTestConfigFile, []
 		return nil, nil, ErrReadFilepath(errors.Wrap(err, "Unable to read test configuration file. \n"))
 	}
 
-	var request struct {
-		Test struct {
-			Clients []struct {
-				Headers yamlv2.MapSlice
-				Cookies yamlv2.MapSlice
-			}
-		}
-	}
-	if err := yamlv2.Unmarshal(smpConfig, &request); err != nil {
+	var document yamlv2.MapSlice
+	if err := yamlv2.Unmarshal(smpConfig, &document); err != nil {
 		return nil, nil, ErrFailUnmarshalFile(err)
 	}
-	if len(request.Test.Clients) > 0 {
-		client := request.Test.Clients[0]
-		for _, options := range []yamlv2.MapSlice{client.Headers, client.Cookies} {
-			seen := make(map[string]struct{}, len(options))
-			for _, option := range options {
-				key := fmt.Sprint(option.Key)
-				if _, exists := seen[key]; exists {
-					return nil, nil, ErrFailUnmarshalFile(fmt.Errorf("duplicate request option %q", key))
-				}
-				seen[key] = struct{}{}
+	for _, value := range smpFieldValues(document, "test") {
+		test, _ := value.(yamlv2.MapSlice)
+		for _, value := range smpFieldValues(test, "clients") {
+			clients, _ := value.([]any)
+			if len(clients) == 0 {
+				continue
+			}
+			client, _ := clients[0].(yamlv2.MapSlice)
+			if err := checkSMPRequestKeys(client); err != nil {
+				return nil, nil, ErrFailUnmarshalFile(err)
 			}
 		}
 	}

@@ -434,6 +434,18 @@ test:
 	assert.Nil(t, calls.saved, "the saved profile must not be changed")
 }
 
+func TestApplyRejectsDuplicateOptionsWithMixedCaseParents(t *testing.T) {
+	for _, config := range []string{
+		`TeSt: {clients: [{headers: {X-Test: first, X-Test: second}}]}`,
+		`test: {CLIENTS: [{cookies: {session: first, session: second}}]}`,
+	} {
+		path := filepath.Join(t.TempDir(), "smp.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+		_, err := parseSMPConfigFile(path)
+		require.ErrorContains(t, err, "Failed to unmarshal configuration file")
+	}
+}
+
 func TestApplyRejectsInvalidFileRequestOptions(t *testing.T) {
 	for _, tc := range []struct {
 		name, options, want string
@@ -441,6 +453,8 @@ func TestApplyRejectsInvalidFileRequestOptions(t *testing.T) {
 		{"header name", `headers: {"X Bad": value}`, "invalid name for file header"},
 		{"identical header", `headers: {Authorization: first, Authorization: second}`, "Failed to unmarshal configuration file"},
 		{"identical cookie", "cookies:\n        session: first\n        session: second", "Failed to unmarshal configuration file"},
+		{"capitalized headers", `Headers: {Authorization: first, Authorization: second}`, "Failed to unmarshal configuration file"},
+		{"capitalized cookies", `Cookies: {session: first, session: second}`, "Failed to unmarshal configuration file"},
 		{"duplicate header", `headers: {X-Test: first, x-test: second}`, "duplicate value for file header"},
 		{"header value", `headers: {X-Test: "a\r\nb"}`, "invalid value for file header"},
 		{"cookie name", `cookies: {"a;b": value}`, "invalid name for file cookie"},
