@@ -44,7 +44,7 @@ to a subject that the Meshery Broker forwards to Meshery Server - how MeshSync r
 deployed alongside Meshery Operator and Broker. For local development, `make run` starts NATS
 before running MeshSync.
 
-**Note:** This target removes any existing Docker container named `nats` before starting
+**Note:** `make run` removes any existing Docker container named `nats` before starting
 a new one. Check that you do not need that container before running the command.
 
 {{< code code=`make run` >}}
