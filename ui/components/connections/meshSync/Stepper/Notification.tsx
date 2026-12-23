@@ -5,11 +5,12 @@ import { alpha, useTheme } from '@/theme';
 interface NotificationProps {
   type: 'success' | 'error';
   message: string;
+  title?: string;
   retry?: boolean;
   onRetry?: () => void;
 }
 
-const Notification: React.FC<NotificationProps> = ({ type, message, retry, onRetry }) => {
+const Notification: React.FC<NotificationProps> = ({ type, message, title, retry, onRetry }) => {
   const theme = useTheme();
   const isSuccess = type === 'success';
 
@@ -27,7 +28,7 @@ const Notification: React.FC<NotificationProps> = ({ type, message, retry, onRet
     >
       <Grid2 sx={{ width: '80%' }}>
         <Typography variant="body2">
-          <b>{isSuccess ? 'Success' : 'Verification Failed'}</b>
+          <b>{title ?? (isSuccess ? 'Success' : 'Verification Failed')}</b>
         </Typography>
         <Typography variant="body2" color="text.secondary">
           {message}
