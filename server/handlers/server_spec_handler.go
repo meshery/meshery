@@ -178,7 +178,11 @@ func refreshLatestRelease(done chan struct{}) {
 	}
 
 	latestReleaseMu.Lock()
-	latestReleaseCache.latest = latest
+	// Keep the last known release when a refresh fails or returns no tags so
+	// later callers still see latest/outdated instead of falling back to a cold cache.
+	if latest != "" {
+		latestReleaseCache.latest = latest
+	}
 	latestReleaseCache.err = err
 	latestReleaseCache.at = time.Now()
 	latestReleaseCache.refreshing = false

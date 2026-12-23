@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -190,6 +191,56 @@ func TestCachedLatestReleaseServesStaleValueWhileRefreshing(t *testing.T) {
 			t.Fatal("refreshed latest release was never served")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestCachedLatestReleaseKeepsLastKnownValueWhenRefreshFails(t *testing.T) {
+	var calls int32
+	resetLatestReleaseForTest(t, func(string, string) ([]string, error) {
+		n := atomic.AddInt32(&calls, 1)
+		if n == 1 {
+			return []string{"v1.0.82"}, nil
+		}
+		return nil, errors.New("release lookup failed")
+	})
+
+	latest, err := cachedLatestRelease(t.Context())
+	if err != nil || latest != "v1.0.82" {
+		t.Fatalf("first lookup = %q, %v; want v1.0.82, nil", latest, err)
+	}
+
+	latestReleaseMu.Lock()
+	latestReleaseCache.at = time.Now().Add(-latestReleaseTTL - time.Minute)
+	latestReleaseMu.Unlock()
+
+	latest, err = cachedLatestRelease(t.Context())
+	if err != nil || latest != "v1.0.82" {
+		t.Fatalf("stale lookup during failed refresh = %q, %v; want the cached v1.0.82, nil", latest, err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if atomic.LoadInt32(&calls) >= 2 {
+			latestReleaseMu.Lock()
+			refreshing := latestReleaseCache.refreshing
+			cached := latestReleaseCache.latest
+			latestReleaseMu.Unlock()
+			if !refreshing {
+				if cached != "v1.0.82" {
+					t.Fatalf("cached latest after failed refresh = %q, want v1.0.82", cached)
+				}
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("failed refresh never finished")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	latest, err = cachedLatestRelease(t.Context())
+	if err != nil || latest != "v1.0.82" {
+		t.Fatalf("lookup after failed refresh = %q, %v; want the preserved v1.0.82, nil", latest, err)
 	}
 }
 
