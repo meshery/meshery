@@ -205,20 +205,54 @@ func TestFilterViewAllRejectsIncompleteExport(t *testing.T) {
 	}
 }
 
-func TestFilterViewAllPreservesNilAndZeroIDsAndSkipsNilEntries(t *testing.T) {
+func TestFilterViewAllPreservesZeroIDAndSkipsNilEntries(t *testing.T) {
 	zero := core.Uuid{}
-	filters := []*models.MesheryFilter{{ID: nil, Name: "nil-id"}, {ID: &zero, Name: "zero-id"}, nil}
-	output, savedPath, _, err := runViewAll(t, []models.MesheryFilterPage{{PageSize: 4, TotalCount: 2, Filters: filters}})
+	filters := []*models.MesheryFilter{{ID: &zero, Name: "zero-id"}, nil}
+	output, savedPath, _, err := runViewAll(t, []models.MesheryFilterPage{{PageSize: 4, TotalCount: 1, Filters: filters}})
 	require.NoError(t, err)
 	saved, readErr := os.ReadFile(savedPath)
 	require.NoError(t, readErr)
 	var got models.MesheryFilterPage
 	require.NoError(t, json.Unmarshal([]byte(output), &got))
-	require.Len(t, got.Filters, 2)
-	require.Nil(t, got.Filters[0].ID)
-	require.NotNil(t, got.Filters[1].ID)
-	require.True(t, got.Filters[1].ID.IsNil())
+	require.Len(t, got.Filters, 1)
+	require.NotNil(t, got.Filters[0].ID)
+	require.True(t, got.Filters[0].ID.IsNil())
 	requireExportedFilters(t, saved, got.Filters)
+}
+
+// A filter without an ID cannot be deduplicated, so --all must reject it rather
+// than count it toward the total.
+func TestFilterViewAllRejectsFiltersWithoutID(t *testing.T) {
+	withoutID := &models.MesheryFilter{Name: "filter-without-id"}
+	tests := []struct {
+		name  string
+		pages []models.MesheryFilterPage
+	}{
+		{
+			// Counting both copies would reach the total with filter-3 missing.
+			name: "repeated across pages",
+			pages: []models.MesheryFilterPage{
+				{PageSize: 2, TotalCount: 4, Filters: append(numberedFilters(1, 1), withoutID)},
+				{PageSize: 2, TotalCount: 4, Filters: append(numberedFilters(2, 2), withoutID)},
+			},
+		},
+		{
+			name: "on an otherwise complete page",
+			pages: []models.MesheryFilterPage{
+				{PageSize: 2, TotalCount: 2, Filters: append(numberedFilters(1, 1), withoutID)},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output, savedPath, _, err := runViewAll(t, tt.pages)
+			require.ErrorContains(t, err, "filter without an ID")
+			require.Equal(t, display.ErrPaginationCode, mkerrors.GetCode(err))
+			require.NotContains(t, output, `"filters"`)
+			require.NoFileExists(t, savedPath)
+		})
+	}
 }
 
 // A filter stored under the zero UUID that repeats across offset pages must be
