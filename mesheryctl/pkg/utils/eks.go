@@ -63,7 +63,8 @@ func loadEKSConfig(ctx context.Context, region string, profile string) (aws.Conf
 	loadOptions := []func(*config.LoadOptions) error{
 		config.WithRegion(region),
 	}
-	if profile != "" {
+	completeEnvironmentCredentials := os.Getenv("AWS_ACCESS_KEY_ID") != "" && os.Getenv("AWS_SECRET_ACCESS_KEY") != ""
+	if profile != "" && !completeEnvironmentCredentials {
 		loadOptions = append(loadOptions, config.WithSharedConfigProfile(profile))
 	}
 
@@ -331,10 +332,7 @@ func mergeEKSKubeConfig(ctx context.Context, path string, eksConfig *clientcmdap
 		existing.CurrentContext = eksConfig.CurrentContext
 	}
 
-	tmpFile, err := os.CreateTemp(
-		filepath.Dir(resolvedPath),
-		".kubeconfig-*.tmp",
-	)
+	tmpFile, err := createPrivateKubeconfigFile(filepath.Dir(resolvedPath))
 	if err != nil {
 		return errors.Wrap(err, "failed to create temporary kubeconfig")
 	}
