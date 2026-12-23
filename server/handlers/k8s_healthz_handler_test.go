@@ -335,6 +335,33 @@ func TestK8sHealthzHandler_GraphQLExtensionWithoutNavigator(t *testing.T) {
 		}
 	})
 
+	t.Run("uses working directory when HOME is empty", func(t *testing.T) {
+		workingDir := t.TempDir()
+		t.Chdir(workingDir)
+		t.Setenv("HOME", "")
+
+		relativeExtensionFile := filepath.Join(
+			".meshery", "provider", "graphql-only-provider", "1.0.0", "graphql", "plugin.so",
+		)
+		if err := os.MkdirAll(filepath.Dir(relativeExtensionFile), 0755); err != nil {
+			t.Fatalf("Failed to create relative extension directory: %v", err)
+		}
+		if err := os.WriteFile(relativeExtensionFile, []byte("dummy"), 0644); err != nil {
+			t.Fatalf("Failed to create relative extension file: %v", err)
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+		newGraphQLOnlyHandler("graphql/plugin.so").K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "[i]extension extension package found") {
+			t.Errorf("a plugin under the working directory should be detected when HOME is empty; response: %s", w.Body.String())
+		}
+	})
+
 	t.Run("detects plugin in first GraphQL entry regardless of later entries", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
 		w := httptest.NewRecorder()
