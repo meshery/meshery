@@ -10,7 +10,9 @@ Tests are instantiated in Makefile with `-run Integration` option, so new tests 
 The kind setup builds a test image from the local `meshery/meshery:latest`
 image with the SQLite CLI. The connection setup runs `VACUUM INTO` inside the
 Meshery pod to include committed WAL data in the standalone database read by
-the Go integration tests.
+the Go integration tests. The export replaces the fixture only after a complete
+snapshot succeeds, so snapshot or transfer failures leave no stale or partial
+fixture.
 
 To test the export locally with Python 3.10 or newer and the `sqlite3` CLI on
 `PATH`, run from the repository root:
