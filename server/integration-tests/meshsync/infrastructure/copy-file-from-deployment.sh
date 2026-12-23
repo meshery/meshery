@@ -11,7 +11,8 @@ set -eu
 # A failed export must leave no fixture from an earlier run.
 rm -f -- "$LOCAL_PATH"
 
-POD=$(kubectl get pods -n "$NAMESPACE" -l app.kubernetes.io/name="$DEPLOYMENT" -o jsonpath="{.items[0].metadata.name}")
+pods=$(kubectl get pods -n "$NAMESPACE" -l app.kubernetes.io/name="$DEPLOYMENT" -o jsonpath="{.items[*].metadata.name}")
+POD=${pods%% *}
 if [ -z "$POD" ]; then
   echo "No pod found for deployment $DEPLOYMENT in namespace $NAMESPACE" >&2
   exit 1

@@ -26,8 +26,16 @@ class SQLiteSnapshotTest(unittest.TestCase):
 set -eu
 case "$1" in
     get)
-        test "$*" = 'get pods -n test -l app.kubernetes.io/name=meshery -o jsonpath={.items[0].metadata.name}'
-        printf '%s' fixture-pod
+        test "$1 $2 $3 $4 $5 $6 $7" = 'get pods -n test -l app.kubernetes.io/name=meshery -o'
+        case "$8" in
+            'jsonpath={.items[0].metadata.name}') printf '%s' fixture-pod ;;
+            'jsonpath={.items[*].metadata.name}')
+                if [ "${NO_PODS:-0}" != 1 ]; then
+                    printf '%s' 'fixture-pod second-pod'
+                fi
+                ;;
+            *) exit 2 ;;
+        esac
         ;;
     cp)
         test "$2" = "test/fixture-pod:$REMOTE_PATH"
@@ -94,6 +102,13 @@ esac
         self.addCleanup(snapshot.close)
         self.assertEqual(snapshot.execute(QUERY).fetchall(), COMMITTED)
         self.assertEqual(snapshot.execute("PRAGMA quick_check").fetchall(), [("ok",)])
+
+    def test_missing_pod_discards_previous_fixture(self):
+        self.fixture.write_bytes(b"old fixture")
+        result = self.export(NO_PODS="1")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("No pod found for deployment meshery in namespace test", result.stderr)
+        self.assertFalse(self.fixture.exists())
 
     def test_snapshot_failure_discards_previous_fixture(self):
         self.fixture.write_bytes(b"old fixture")
