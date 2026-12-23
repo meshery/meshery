@@ -401,11 +401,14 @@ func TestApplySMPFileRequestOptionsBeatSavedProfile(t *testing.T) {
 
 	resetVariables()
 	defer resetVariables()
+	testDuration = ""
 
 	smpFile := filepath.Join(t.TempDir(), "smp-options.yaml")
 	smpYAML := `
 test:
   name: smp-options
+  duration: 10s
+  duration: 45s
   clients:
     - endpointUrls:
         - https://meshery.io
@@ -423,6 +426,7 @@ test:
 	require.NoError(t, applyCmd.RunE(applyCmd, []string{"existing"}))
 
 	require.NotNil(t, calls.run, "the run request was never sent")
+	assert.Equal(t, "45", calls.run.Get("t"))
 	assert.Equal(t, "https://meshery.io", calls.run.Get("url"))
 	assert.JSONEq(t, `{"Authorization":"Bearer from-file"}`, calls.run.Get("headers"))
 	assert.JSONEq(t, `{"session":"from-file","Session":"distinct"}`, calls.run.Get("cookies"))

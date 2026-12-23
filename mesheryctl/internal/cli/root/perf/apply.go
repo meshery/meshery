@@ -39,6 +39,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/net/http/httpguts"
+	yamlv2 "gopkg.in/yaml.v2"
 	"sigs.k8s.io/yaml"
 )
 
@@ -72,9 +73,29 @@ func loadSMPConfigFile(path string) (*servermodels.PerformanceTestConfigFile, []
 		return nil, nil, ErrReadFilepath(errors.Wrap(err, "Unable to read test configuration file. \n"))
 	}
 
-	configJSON, err := yaml.YAMLToJSONStrict(smpConfig)
-	if err != nil {
+	var request struct {
+		Test struct {
+			Clients []struct {
+				Headers yamlv2.MapSlice
+				Cookies yamlv2.MapSlice
+			}
+		}
+	}
+	if err := yamlv2.Unmarshal(smpConfig, &request); err != nil {
 		return nil, nil, ErrFailUnmarshalFile(err)
+	}
+	if len(request.Test.Clients) > 0 {
+		client := request.Test.Clients[0]
+		for _, options := range []yamlv2.MapSlice{client.Headers, client.Cookies} {
+			seen := make(map[string]struct{}, len(options))
+			for _, option := range options {
+				key := fmt.Sprint(option.Key)
+				if _, exists := seen[key]; exists {
+					return nil, nil, ErrFailUnmarshalFile(fmt.Errorf("duplicate request option %q", key))
+				}
+				seen[key] = struct{}{}
+			}
+		}
 	}
 
 	testConfig := servermodels.PerformanceTestConfigFile{}
@@ -87,7 +108,7 @@ func loadSMPConfigFile(path string) (*servermodels.PerformanceTestConfigFile, []
 		return nil, nil, ErrInvalidTestConfigFile()
 	}
 
-	return &testConfig, configJSON, nil
+	return &testConfig, smpConfig, nil
 }
 
 func consolidateSMPConfig(testConfig *servermodels.PerformanceTestConfigFile) {
@@ -924,7 +945,7 @@ func defaultProfileParams() PerformanceTestParams {
 
 // parseSMPConfigFile reads and parses an SMP test configuration file into PerformanceTestParams.
 func parseSMPConfigFile(path string) (PerformanceTestParams, error) {
-	testConfig, configJSON, err := loadSMPConfigFile(path)
+	testConfig, smpConfig, err := loadSMPConfigFile(path)
 	if err != nil {
 		return PerformanceTestParams{}, err
 	}
@@ -939,7 +960,7 @@ func parseSMPConfigFile(path string) (PerformanceTestParams, error) {
 			} `json:"clients"`
 		} `json:"test"`
 	}
-	if err = json.Unmarshal(configJSON, &presence); err != nil {
+	if err = yaml.Unmarshal(smpConfig, &presence); err != nil {
 		return PerformanceTestParams{}, ErrFailUnmarshalFile(err)
 	}
 
