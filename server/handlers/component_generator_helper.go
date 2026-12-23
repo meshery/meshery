@@ -18,7 +18,6 @@ import (
 
 	meshkitFileUtils "github.com/meshery/meshkit/files"
 	"github.com/meshery/meshkit/models/events"
-	"github.com/meshery/meshkit/models/meshmodel/core/policies"
 	"github.com/meshery/meshkit/models/meshmodel/entity"
 	"github.com/meshery/meshkit/models/registration"
 	meshkitutils "github.com/meshery/meshkit/utils"
@@ -141,17 +140,8 @@ func addUnsuccessfulEntry(path string, response *models.RegistryAPIResponse, err
 		if entryMap, ok := entry.(map[string]interface{}); ok {
 			if existingErr, ok := entryMap["error"]; ok && existingErr == err {
 				// Append new filename and entityType to the existing entry
-				if names, ok := entryMap["name"].([]string); ok {
-					entryMap["name"] = append(names, filename)
-				} else {
-					entryMap["name"] = []string{entryMap["name"].(string), filename}
-				}
-
-				if entityTypes, ok := entryMap["entityType"].([]string); ok {
-					entryMap["entityType"] = append(entityTypes, entityType)
-				} else {
-					entryMap["entityType"] = []string{entryMap["entityType"].(string), entityType}
-				}
+				appendStringField(entryMap, "name", filename)
+				appendStringField(entryMap, "entityType", entityType)
 				response.EntityTypeSummary.UnsuccessfulEntityNameWithError[i] = entryMap
 				entryFound = true
 				break
@@ -175,6 +165,17 @@ func addUnsuccessfulEntry(path string, response *models.RegistryAPIResponse, err
 	}
 	if !isDisplayNamePresent(filename) {
 		response.ModelName = append(response.ModelName, filename)
+	}
+}
+
+func appendStringField(entryMap map[string]interface{}, key, val string) {
+	switch existing := entryMap[key].(type) {
+	case []string:
+		entryMap[key] = append(existing, val)
+	case string:
+		entryMap[key] = []string{existing, val}
+	default:
+		entryMap[key] = []string{val}
 	}
 }
 
@@ -277,18 +278,6 @@ func (h *Handler) handleRegistrationAndError(registrationHelper registration.Reg
 			incrementCountersOnSuccess(mu, entity.RelationshipDefinition, &response.EntityCount.CompCount, &response.EntityCount.RelCount, &response.EntityCount.ModelCount)
 			relationshipBytes, _ := json.Marshal(rel)
 			addSuccessfulEntry(relationshipBytes, entity.RelationshipDefinition, response)
-			policies.SyncRelationship.Lock()
-			rego := policies.Rego{}
-
-			// reload the rego instance with latest relationships data
-			r, err := policies.NewRegoInstance(models.PoliciesPath, h.registryManager)
-			if err != nil {
-				h.log.Warn(ErrCreatingOPAInstance(err))
-			} else {
-				rego = *r
-			}
-			h.Rego = &rego
-			policies.SyncRelationship.Unlock()
 		}
 		modelBytes, _ := json.Marshal(registeredModel)
 		incrementCountersOnSuccess(mu, entity.Model, &response.EntityCount.CompCount, &response.EntityCount.RelCount, &response.EntityCount.ModelCount)

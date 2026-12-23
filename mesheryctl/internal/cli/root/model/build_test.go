@@ -484,7 +484,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildMultiVersionNotSupported, "v0.1.0, v0.1.1, v0.1.2")),
 		},
 		{
 			Name:             "given name and two version directories when model build then throw error",
@@ -502,7 +502,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildMultiVersionNotSupported, "v1.0.0, v2.0.0")),
 		},
 		{
 			Name:             "given name, two version directories and .git directory when model build then throw error",
@@ -520,7 +520,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildMultiVersionNotSupported, "v1.0.0, v2.0.0")),
 		},
 		{
 			Name:             "given name, two version directories and docs directory when model build then throw error",
@@ -538,7 +538,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildMultiVersionNotSupported, "v1.0.0, v2.0.0")),
 		},
 		{
 			Name:             "given name and no version directories when model build then throw error",
@@ -561,7 +561,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildNoVersionFound, buildTestNoVersionDir)),
 		},
 		{
 			Name:             "given name and only hidden directory when model build then throw error",
@@ -581,7 +581,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildNoVersionFound, buildTestNoVersionDir)),
 		},
 		{
 			Name:             "given name, docs directory with guide.md and README.md without valid version directory when model build then throw error",
@@ -608,7 +608,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildNoVersionFound, buildTestNoVersionDir)),
 		},
 		{
 			Name:             "given name and only regular files without valid version directory when model build then throw error",
@@ -634,7 +634,7 @@ func TestModelBuild(t *testing.T) {
 				),
 			},
 			IsOutputGolden: false,
-			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, errBuildMultiVersionNotSupported),
+			ExpectedError:  ErrModelBuildFromStrings(errBuildUsage, fmt.Sprintf(errBuildNoVersionFound, buildTestNoVersionDir)),
 		},
 		{
 			Name:             "given folder does not exist when model build then throw error",
@@ -1158,4 +1158,129 @@ func TestModelBuild_Staging_ReadOnlySourceDirectory(t *testing.T) {
 	}
 	assert.True(t, foundReadonlyDir, "readonly-components directory not found in tar layer")
 	assert.True(t, foundStandardDir, "standard-components directory not found in tar layer")
+}
+
+func TestOciRepositoryName(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "spaces in model name",
+			input: "confidential containers",
+			want:  "confidential-containers",
+		},
+		{
+			name:  "spaces and parentheses in model name",
+			input: "container network interface (cni)",
+			want:  "container-network-interface-cni",
+		},
+		{
+			name:  "uppercase and parentheses",
+			input: "Open Policy Agent (OPA)",
+			want:  "open-policy-agent-opa",
+		},
+		{
+			name:  "already valid repository name",
+			input: "already-valid_repo.name",
+			want:  "already-valid_repo.name",
+		},
+		{
+			name:  "too short name gets fallback suffix",
+			input: "a",
+			want:  "a-model",
+		},
+		{
+			name:  "only invalid characters falls back to model",
+			input: "---",
+			want:  "model",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, ociRepositoryName(tt.input))
+		})
+	}
+}
+
+func TestBuildModelCmd_ModelNameWithSpaces(t *testing.T) {
+	origDir, err := os.Getwd()
+	assert.NoError(t, err)
+
+	testCases := []struct {
+		name      string
+		modelName string
+		version   string
+		wantTar   string
+	}{
+		{
+			name:      "spaces only",
+			modelName: "confidential containers",
+			version:   "v0.13.0",
+			wantTar:   "confidential containers-v0-13-0.tar",
+		},
+		{
+			name:      "spaces and parentheses",
+			modelName: "container network interface (cni)",
+			version:   "0.1.4",
+			wantTar:   "container network interface (cni)-0-1-4.tar",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			defer utils.ResetCommandFlags(buildModelCmd, t)
+			workDir, err := os.MkdirTemp("", "model-build-spaces-*")
+			assert.NoError(t, err)
+			assert.NoError(t, os.Chdir(workDir))
+			defer func() {
+				_ = os.Chdir(origDir)
+				_ = os.RemoveAll(workDir)
+			}()
+
+			modelsRoot := filepath.Join(workDir, "models")
+			versionDir := filepath.Join(modelsRoot, tc.modelName, tc.version)
+			assert.NoError(t, os.MkdirAll(versionDir, 0o755))
+
+			modelJSON := fmt.Sprintf(`{"name":%q,"version":%q,"model":{"version":%q}}`, tc.modelName, tc.version, tc.version)
+			assert.NoError(t, os.WriteFile(filepath.Join(versionDir, "model.json"), []byte(modelJSON), 0o644))
+
+			freshBuildCmd := &cobra.Command{
+				Use:     buildModelCmd.Use,
+				Short:   buildModelCmd.Short,
+				Long:    buildModelCmd.Long,
+				Example: buildModelCmd.Example,
+				Args:    buildModelCmd.Args,
+				PreRunE: buildModelCmd.PreRunE,
+				RunE:    buildModelCmd.RunE,
+			}
+			buildModelCmd.Flags().VisitAll(func(flag *pflag.Flag) {
+				freshBuildCmd.Flags().AddFlag(flag)
+			})
+			cmd := &cobra.Command{Use: "model"}
+			mesheryctlflags.InitValidators(freshBuildCmd)
+			cmd.AddCommand(freshBuildCmd)
+
+			cmd.SetArgs([]string{"build", fmt.Sprintf("%s/%s", tc.modelName, tc.version), "--path", modelsRoot})
+			buff := utils.SetupMeshkitLoggerTesting(t, false)
+			cmd.SetOut(buff)
+
+			err = cmd.Execute()
+			assert.NoError(t, err)
+
+			tarPath := filepath.Join(workDir, tc.wantTar)
+			info, err := os.Stat(tarPath)
+			assert.NoError(t, err)
+			assert.False(t, info.IsDir())
+
+			extractDir := t.TempDir()
+			assert.NoError(t, meshkitOci.UnCompressOCIArtifact(tarPath, extractDir))
+
+			extractedModelJSON, err := os.ReadFile(filepath.Join(extractDir, "model.json"))
+			assert.NoError(t, err)
+			assert.Contains(t, string(extractedModelJSON), fmt.Sprintf(`"name":%q`, tc.modelName))
+		})
+	}
 }

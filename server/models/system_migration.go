@@ -1,6 +1,8 @@
 package models
 
 import (
+	"fmt"
+
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/events"
@@ -71,10 +73,28 @@ func AutoMigrateSystemTables(db *database.Handler) error {
 	if err := db.AutoMigrate(SystemDatabaseModels()...); err != nil {
 		return err
 	}
+	if err := migrateConnectionTypeColumn(db); err != nil {
+		return err
+	}
+	if err := migrateMesheryResultsProfileIndex(db); err != nil {
+		return err
+	}
 	if err := migrateEventCorrelationIndex(db); err != nil {
 		return err
 	}
-	return migrateEventQueryIndexes(db)
+	if err := migrateEventQueryIndexes(db); err != nil {
+		return err
+	}
+	return migrateMeshSyncIndexes(db)
+}
+
+// migrateMesheryResultsProfileIndex backs profile-scoped result reads and the
+// correlated result aggregates in GetPerformanceProfiles on boot and reset.
+func migrateMesheryResultsProfileIndex(db *database.Handler) error {
+	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_meshery_results_performance_profile ON meshery_results (performance_profile)").Error; err != nil {
+		return ErrResultsProfileIndex(err)
+	}
+	return nil
 }
 
 // openEventCorrelationIndex is the partial unique index that keeps at most one
@@ -116,6 +136,57 @@ func migrateEventQueryIndexes(db *database.Handler) error {
 	for _, stmt := range eventQueryIndexes {
 		if err := db.Exec(stmt).Error; err != nil {
 			return ErrMigrateEventIndexes(err)
+		}
+	}
+	return nil
+}
+
+// migrateConnectionTypeColumn carries connection types saved before schemas
+// v1.3.152 into the `type` column. The v1beta3 Connection used to map
+// ConnectionType onto `connection_type`; it now maps onto `type`, the column
+// meshkit's registry already wrote, so rows the server saved itself would
+// otherwise read back with no type. The old column is left in place so a
+// downgrade still finds its data. The update only touches rows whose `type`
+// is empty, which makes it safe on every boot and reset.
+func migrateConnectionTypeColumn(db *database.Handler) error {
+	m := db.Migrator()
+	if !m.HasTable("connections") || !m.HasColumn("connections", "connection_type") || !m.HasColumn("connections", "type") {
+		return nil
+	}
+	err := db.Exec(`UPDATE connections SET type = connection_type
+		WHERE (type IS NULL OR type = '') AND connection_type IS NOT NULL AND connection_type <> ''`).Error
+	if err != nil {
+		return ErrMigrateConnectionType(err)
+	}
+	return nil
+}
+
+// meshSyncIndexes back the GraphQL ControlPlane/Addons/DataPlane and MeshSync
+// handler queries. meshsyncmodel types omit composite indexes, so they are created
+// idempotently here after AutoMigrate on every boot and database reset.
+var meshSyncIndexes = []struct {
+	name string
+	ddl  string
+}{
+	{
+		name: "idx_kubernetes_resources_cluster_id_kind",
+		ddl:  "CREATE INDEX IF NOT EXISTS idx_kubernetes_resources_cluster_id_kind ON kubernetes_resources (cluster_id, kind)",
+	},
+	{
+		name: "idx_kubernetes_resource_object_meta_namespace_name",
+		ddl:  "CREATE INDEX IF NOT EXISTS idx_kubernetes_resource_object_meta_namespace_name ON kubernetes_resource_object_meta (namespace, name)",
+	},
+	{
+		name: "idx_kubernetes_key_values_id_kind",
+		ddl:  "CREATE INDEX IF NOT EXISTS idx_kubernetes_key_values_id_kind ON kubernetes_key_values (id, kind)",
+	},
+}
+
+// migrateMeshSyncIndexes creates every index in meshSyncIndexes.
+func migrateMeshSyncIndexes(db *database.Handler) error {
+	for _, idx := range meshSyncIndexes {
+		if err := db.Exec(idx.ddl).Error; err != nil {
+			return ErrMigrateMeshSyncIndexes(fmt.Errorf("creating index %s: %w", idx.name, err))
 		}
 	}
 	return nil

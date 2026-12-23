@@ -72,9 +72,12 @@ func executeRoot(t *testing.T, runErr error, args ...string) (string, string, er
 
 	resetFlags()
 	viper.Reset()
-	// Point --config at a file that does not exist so initConfig never
-	// creates or reads the developer's real meshconfig.
+	// Point --config at an empty file so initConfig never creates or reads
+	// the developer's real meshconfig.
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	RootCmd.SetArgs(append(args, "--config", configPath))
 
 	err := Execute()
