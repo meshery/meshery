@@ -390,3 +390,27 @@ relationships: []
 		})
 	}
 }
+
+func TestPackagedDesignYAMLCollectionAliases(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{"simple collection alias", "metadata: {defaults: &m [one, two]}\nname: *m"},
+		{"nested alias", "metadata: {label: &l example, defaults: &m {label: *l}}\nname: *m"},
+		{"inherited nested alias", "metadata: {label: &l example, defaults: &m {label: *l}}\n<<: {name: *m}"},
+		{"inline collection with nested alias", "metadata: {label: &l example}\nname: [*l]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := tc.input + "\nversion: 1.0.0\n"
+			out, err := packagedDesignYAML([]byte(input))
+			require.NoError(t, err)
+
+			var want, got map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(input), &want))
+			require.NoError(t, yaml.Unmarshal(out, &got))
+			require.Equal(t, want, got)
+			require.True(t, bytes.HasPrefix(out, []byte("version: ")), "scalar identity fields should still move first")
+		})
+	}
+}
