@@ -934,6 +934,16 @@ registry:
           description: (optional) format to display in [md | mdx | js]
           usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o [md | mdx | js]
           example: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o md
+        dry-run:
+          name: --dry-run
+          description: preview models to add, update, and remove without writing or deleting files
+          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --dry-run
+          example: mesheryctl registry publish website "$CRED" "$SHEET_ID" path/to/models path/to/icons -o md --dry-run
+        prune:
+          name: --prune
+          description: delete previously published model pages and icons that are no longer in the source data
+          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --prune
+          example: mesheryctl registry publish website "$CRED" "$SHEET_ID" path/to/models path/to/icons -o md --prune
     update:
       name: update
       description: Update the registry with latest data.
