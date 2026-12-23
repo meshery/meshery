@@ -4936,8 +4936,8 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 
 	l.setProviderPropertiesAndReconcile(providerProperties)
 
-	// Download the package for the user only if they have extension capability
-	if len(providerProperties.Extensions.Navigator) > 0 {
+	// Download the package when the provider exposes Navigator or GraphQL extensions.
+	if len(providerProperties.Extensions.Navigator) > 0 || len(providerProperties.Extensions.GraphQL) > 0 {
 		providerProperties.DownloadProviderExtensionPackage(l.Log)
 	}
 
