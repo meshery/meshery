@@ -21,7 +21,6 @@ export const buildRuntimeClassColumns = ({
     ['id', 'na'],
     ['metadata.name', 'xs'],
     ['apiVersion', 'na'],
-    ['metadata.namespace', 'm'],
     ['cluster_id', 'xs'],
     ['metadata.creationTimestamp', 'l'],
   ],
@@ -70,16 +69,6 @@ export const buildRuntimeClassColumns = ({
               onSort={() => sortColumn(index)}
             />
           );
-        },
-      },
-    },
-    {
-      name: 'metadata.namespace',
-      label: 'Namespace',
-      options: {
-        sort: false,
-        customHeadRender: function CustomHead({ ...column }) {
-          return <DefaultTableCell columnData={column} />;
         },
       },
     },

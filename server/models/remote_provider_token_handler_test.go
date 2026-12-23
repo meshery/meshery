@@ -2,15 +2,21 @@ package models
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/base64"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	meshkitErrors "github.com/meshery/meshkit/errors"
+	"github.com/spf13/viper"
 )
 
 // Fake remote provider: /introspect answers introspectStatus, capabilities 200.
@@ -152,6 +158,59 @@ func TestTokenHandler_AcceptsValidCallback(t *testing.T) {
 	}
 }
 
+func TestTokenHandler_DownloadsPackageForGraphQLExtensionWithoutNavigator(t *testing.T) {
+	setTestHome(t, t.TempDir())
+
+	originalSkip := viper.Get(SKIP_DOWNLOAD_EXTENSIONS_ENV)
+	t.Cleanup(func() {
+		viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, originalSkip)
+	})
+	viper.Set(SKIP_DOWNLOAD_EXTENSIONS_ENV, false)
+
+	var packageRequests atomic.Int64
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/introspect", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	var server *httptest.Server
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/capabilities"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"providerName":"graphql-only-test","packageVersion":"v1","packageUrl":"` + server.URL + `/package.tar.gz","extensions":{"graphql":[{"component":"query","path":"graphql/plugin.so","type":"backend"}]}}`))
+		case r.URL.Path == "/package.tar.gz":
+			packageRequests.Add(1)
+			w.Header().Set("Content-Type", "application/gzip")
+			_, _ = w.Write(makeProviderPackageArchive("graphql-only-package"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	server = httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	provider := newTokenHandlerProvider(t, server)
+	rec := httptest.NewRecorder()
+	req := newTokenHandlerRequest(url.Values{
+		"token":          {"provider-token"},
+		"session_cookie": {"provider-session"},
+		"state":          {"test-state"},
+	}, "test-state")
+
+	provider.TokenHandler(rec, req, false)
+	waitForPostLoginAsync(t, provider)
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("callback status = %d, want %d", rec.Code, http.StatusFound)
+	}
+
+	if got := packageRequests.Load(); got != 1 {
+		t.Fatalf("provider package download requests = %d, want 1 for GraphQL extension without Navigator", got)
+	}
+}
+
 func TestTokenHandler_SetsSecureCookieOverTLS(t *testing.T) {
 	provider := newTokenHandlerProvider(t, newTokenHandlerTestServer(t, http.StatusOK))
 	rec := httptest.NewRecorder()
@@ -260,6 +319,59 @@ func TestVerifyToken_RejectsNonNumericExpiry(t *testing.T) {
 	}
 	if _, err := provider.VerifyToken(signed); err == nil {
 		t.Error("VerifyToken accepted a token with a non-numeric exp claim")
+	}
+}
+
+func TestVerifyToken_Base64URLClaims(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate rsa key: %v", err)
+	}
+
+	provider := newTestRemoteProvider(t, "http://localhost:9876")
+	provider.Keys = []map[string]string{{
+		"kid": "test-key",
+		"n":   base64.RawURLEncoding.EncodeToString(priv.N.Bytes()),
+		"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(priv.E)).Bytes()),
+	}}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"sub": "~~~???",
+		"exp": float64(time.Now().Add(time.Hour).Unix()),
+	})
+	token.Header["kid"] = "test-key"
+	signed, err := token.SignedString(priv)
+	if err != nil {
+		t.Fatalf("sign test token: %v", err)
+	}
+
+	parts := strings.Split(signed, ".")
+	if len(parts) != 3 || !strings.Contains(parts[1], "-") || !strings.Contains(parts[1], "_") {
+		t.Fatalf("expected base64url payload with '-' and '_', got %q", signed)
+	}
+
+	claims, err := provider.VerifyToken(signed)
+	if err != nil {
+		t.Fatalf("VerifyToken rejected valid base64url JWT: %v", err)
+	}
+	if got, _ := (*claims)["sub"].(string); got != "~~~???" {
+		t.Fatalf("sub claim = %q, want %q", got, "~~~???")
+	}
+}
+
+func TestVerifyToken_RejectsInvalidBase64URLClaims(t *testing.T) {
+	provider := newTestRemoteProvider(t, "http://localhost:9876")
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"test-key","typ":"JWT"}`))
+	invalidToken := header + ".not+valid+base64url.sig"
+	_, err := provider.VerifyToken(invalidToken)
+	if err == nil {
+		t.Fatal("VerifyToken accepted a token with invalid base64url claims")
+	}
+	if got := meshkitErrors.GetCode(err); got != ErrPraseUnverifiedCode {
+		t.Fatalf("error code = %q, want %q (err: %v)", got, ErrPraseUnverifiedCode, err)
+	}
+	if !strings.Contains(err.Error(), "illegal base64 data") {
+		t.Fatalf("error = %q, want cause containing %q", err.Error(), "illegal base64 data")
 	}
 }
 

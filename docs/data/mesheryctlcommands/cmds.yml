@@ -447,6 +447,56 @@ system-provider:
           usage: mesheryctl system provider view --all
           example: mesheryctl system provider view --all
 
+system-token:
+  name: system token
+  description: Manage Meshery user tokens and their context assignments in your meshconfig.
+  usage: mesheryctl system token [flags]
+
+  subcommands:
+    create:
+      name: create
+      description: Create a token in your meshconfig
+      usage: mesheryctl system token create <token-name> [flags]
+      example: |
+        mesheryctl system token create my-token
+          mesheryctl system token create my-token -f [token-path] --set
+      flags:
+        filepath:
+          name: --filepath, -f
+          description: Add the token location. Defaults to auth.json
+          usage: mesheryctl system token create <token-name> -f [token-path]
+        set:
+          name: --set, -s
+          description: Set as current token
+          usage: mesheryctl system token create <token-name> --set
+    delete:
+      name: delete
+      description: Delete a token from your meshconfig
+      usage: mesheryctl system token delete <token-name>
+      example: mesheryctl system token delete my-token
+    set:
+      name: set
+      description: Set token for current context or the context given with --context
+      usage: mesheryctl system token set <token-name>
+      example: mesheryctl system token set my-token
+    list:
+      name: list
+      description: List all the tokens in your meshconfig
+      usage: mesheryctl system token list
+      example: mesheryctl system token list
+    view:
+      name: view
+      description: View a specific token, or the token of the current context
+      usage: mesheryctl system token view [token-name] [flags]
+      example: |
+        mesheryctl system token view my-token
+          mesheryctl system token view --all
+      flags:
+        all:
+          name: --all
+          description: View all the tokens
+          usage: mesheryctl system token view --all
+
 perf:
   name: perf
   description: Performance Management and Benchmarking using Meshery CLI
@@ -671,6 +721,39 @@ adapter:
           usage: mesheryctl adapter deploy --token [path to token for authentication]
           example: mesheryctl adapter deploy --token "~/Downloads/auth.json"
 
+dev:
+  name: dev
+  description: Developer workflow commands for contributing to Meshery
+  usage: mesheryctl dev [flags] or mesheryctl dev [command] [flags]
+  example: mesheryctl dev --help
+  subcommands:
+    check:
+      name: check
+      description: Run the required Go CI checks (gofmt, golangci-lint, ORDER BY lint, short unit tests, DCO) locally before pushing
+      usage: mesheryctl dev check [flags]
+      example: mesheryctl dev check
+      flags:
+        base:
+          name: --base
+          description: upstream ref that formatting, lint and DCO compare against (default "origin/master")
+          usage: mesheryctl dev check --base [ref]
+          example: mesheryctl dev check --base upstream/master
+        fix:
+          name: --fix
+          description: auto-apply fixes for checks that support it (gofmt, golangci-lint)
+          usage: mesheryctl dev check --fix
+          example: mesheryctl dev check --only fmt,lint --fix
+        only:
+          name: --only
+          description: 'run only the named checks (comma-separated): fmt, lint, test, dco'
+          usage: mesheryctl dev check --only [checks]
+          example: mesheryctl dev check --only fmt,lint
+        race:
+          name: --race
+          description: run unit tests with the race detector (needs CGO and a C toolchain)
+          usage: mesheryctl dev check --race
+          example: mesheryctl dev check --race
+
 design:
   name: design
   description: Manage cloud native infrastructure using predefined application designs
@@ -712,11 +795,6 @@ design:
           description: Skip saving an application
           usage: mesheryctl design deploy --file [filepath] --skip-save
           example: mesheryctl design deploy -f "bookInfo.yaml" --skip-save
-        source-type:
-          name: --source-type, -s
-          description: Type of source file (ex. manifest / compose / helm)
-          usage: mesheryctl design deploy --file [filepath] --source-type [manifest/compose/helm]
-          example: mesheryctl design deploy -f "bookInfo.yaml" --source-type manifest
     evaluate:
       name: evaluate
       description: Evaluate a design by running relationship evaluation policies
@@ -764,11 +842,6 @@ design:
           description: Path/URL to app file
           usage: mesheryctl design import -f [file/URL]
           example: mesheryctl design import -f "bookInfo.yaml"
-        source-type:
-          name: --source-type, -s
-          description: Type of source file (ex. manifest / compose / helm)
-          usage: mesheryctl design import -f [file/URL] --source-type [manifest/compose/helm]
-          example: mesheryctl design import -f "bookInfo.yaml" --source-type manifest
     list:
       name: list
       description: Displays a list of available design files
@@ -799,8 +872,8 @@ design:
       flags:
         file:
           name: --file, -f
-          description: Undeploy application with an application file
-          usage: mesheryctl design undeploy -f [filepath]
+          description: Undeploy application with an application file or URL
+          usage: mesheryctl design undeploy -f [filepath | URL]
           example: mesheryctl design undeploy -f "bookInfo.yaml"
     view:
       name: view
@@ -1429,3 +1502,6 @@ workspace:
           description: (optional) organization ID to search workspace by name
 
 exp:
+  name: exp
+  description: Preview experimental commands
+  usage: mesheryctl exp [flags]

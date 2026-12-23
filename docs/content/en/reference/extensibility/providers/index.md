@@ -204,11 +204,13 @@ When the `PROVIDER` environment variable is set (e.g., `PROVIDER=Local` or `PROV
 6. The pinned provider is the deployment's only identity system. If it is a remote that is unavailable when users sign in, they cannot sign in until it is back; Meshery offers no other provider in its place. `PROVIDER=Local` likewise unregisters every remote, so no Remote Provider is offered or can be selected. A base URL or host never resolves to Local, even though Local keeps the primary remote's URL to build its package paths.
 7. Changing `PROVIDER` on an existing deployment requires a restart. It is not a build-time flag. Re-login is required; data does not migrate between providers.
 
-Boot-time work is unaffected by the pin. Model seeding, connection seeding, and
-key seeding all run before any user request and are provider-independent, so a
-pinned deployment seeds exactly what an unpinned one does, and the system events
-raised while seeding (the `For registrant ... imported ...` summaries and any
-registration failures) are persisted to the same `events` table either way.
+Provider enforcement is resolved before boot-time seeding. Model seeding,
+connection seeding, and key seeding are provider-independent and run before any
+user request when startup reaches those stages. A valid pin seeds the same
+content as an unpinned startup; an invalid pin fails before seeding begins.
+System events raised while seeding (the `For registrant ... imported ...`
+summaries and any registration failures) are persisted to the same `events`
+table.
 
 {{% alert color="warning" title="Contributing: do not look a provider up by name at boot" %}}
 Because enforcement empties the registration map of everything but the pinned
@@ -283,7 +285,7 @@ Accepted values:
 - Any other registered remote provider name
 - A remote provider's base URL as listed in `PROVIDER_BASE_URLS`
 
-A URL resolves without contacting the provider. A name the provider publishes, such as `Meshery`, resolves only if its capabilities load at startup, from the provider or from [`PROVIDER_CAPABILITIES_FILEPATH`](#provider_capabilities_filepath) when that is set, and the server refuses to start otherwise. Remote providers are registered by host, so when two listed base URLs share a host, only the later one is registered.
+A URL resolves without contacting the provider. A name the provider publishes, such as `Meshery`, resolves only if its capabilities load at startup, from the provider or from [`PROVIDER_CAPABILITIES_FILEPATH`](#provider_capabilities_filepath) when that is set, and the server refuses to start otherwise. Remote providers register by host by default (skipping entries without a scheme or host and normalizing default ports, query strings, fragments, and trailing slashes); when distinct listed base URLs share a host, earlier entries are re-keyed to their normalized URLs so every distinct remote remains registered (while duplicate normalized URLs are skipped), and the host key resolves to the latest distinct entry. Same-hostname remote providers use URL-scoped session and redirect cookies so their logins do not overwrite each other.
 
 A name must identify one remote, and it is matched only among the remotes whose capabilities load when the server starts. When more than one of them publishes the name set in `PROVIDER`, the server refuses to start rather than pin one of them, and its error lists each of their base URLs. This is the case whenever [`PROVIDER_CAPABILITIES_FILEPATH`](#provider_capabilities_filepath) is set and more than one remote is registered from `PROVIDER_BASE_URLS`, because every registered remote then publishes the file's `providerName`. A listed remote that does not answer at startup, with no capabilities file set, is left out of the match: it does not stop the server, and if another listed remote publishes the name, that remote is pinned. A `PROVIDER` that is also `Local`, a listed base URL or a registered host names that one registration instead, because those take precedence over a published name.
 

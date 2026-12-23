@@ -16,6 +16,7 @@ package system
 
 import (
 	"fmt"
+	"sort"
 
 	config "github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 
@@ -53,6 +54,42 @@ func focusedSystemContext(cmd *cobra.Command, defaultContext string) string {
 	return defaultContext
 }
 
+// viewContextDetails prints either all configured contexts or the focused
+// context via formatContext after validating focusedContext, preventing `--all`
+// from reporting a nonexistent `--context` (or invalid current context) as active.
+func viewContextDetails(cmd *cobra.Command, viewAll bool, formatContext func(config.Context, string) string) error {
+	cfg, err := config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		return err
+	}
+
+	focusedContext := focusedSystemContext(cmd, cfg.CurrentContext)
+	if err := cfg.SetCurrentContext(focusedContext); err != nil {
+		return ErrSetCurrentContext(err)
+	}
+
+	if viewAll {
+		keys := make([]string, 0, len(cfg.Contexts))
+		for contextName := range cfg.Contexts {
+			keys = append(keys, contextName)
+		}
+		sort.Strings(keys)
+
+		for _, contextName := range keys {
+			utils.Log.Infof("%s\n", formatContext(cfg.Contexts[contextName], contextName))
+		}
+		utils.Log.Infof("Current Context: %v", focusedContext)
+		return nil
+	}
+
+	currCtx, err := cfg.GetCurrentContext()
+	if err != nil {
+		return ErrGetCurrentContext(err)
+	}
+	utils.Log.Infof("%s\n", formatContext(*currCtx, focusedContext))
+	return nil
+}
+
 // SystemCmd represents Meshery Lifecycle Management cli commands
 var SystemCmd = &cobra.Command{
 	Use:   "system",
@@ -68,8 +105,7 @@ var SystemCmd = &cobra.Command{
 		}
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
-			utils.Log.Error(err)
-			return nil
+			return err
 		}
 		mctlCfg.GetBaseMesheryURL()
 		return nil

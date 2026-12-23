@@ -180,6 +180,46 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         self.assertNotEqual(schema_with_directive, self.schema_text)
         self.assertEqual(check_sync(schema_with_directive, self.doc_text), [])
 
+    def test_ignores_delimiters_in_directive_strings(self) -> None:
+        for field, directive in (
+            (
+                "getPerfResult(id: ID!): MesheryResult",
+                '@deprecated(reason: "Use fetchResults() instead")',
+            ),
+            ("metadata: Map", r'@deprecated(reason: "See \"details\" #1 }")'),
+            ("metadata: Map", '@deprecated(reason: """See \\"""\nand } in #42""")'),
+            ("scalar Time", '@specifiedBy(url: "https://example.org/Time(v2)")'),
+        ):
+            with self.subTest(field=field):
+                schema = self.schema_text.replace(field, f"{field} {directive}", 1)
+                self.assertNotEqual(schema, self.schema_text)
+                self.assertEqual(check_sync(schema, self.doc_text), [])
+
+    def test_multiline_field_description_does_not_hide_type_drift(self) -> None:
+        description = '  """Example from #42:\n  { key: "value" }\n  """\n'
+        schema = self.schema_text.replace(
+            "  metadata: Map\n", description + "  metadata: Map\n", 1
+        )
+        self.assertNotEqual(schema, self.schema_text)
+        self.assertEqual(check_sync(schema, self.doc_text), [])
+
+        changed = schema.replace("  metadata: Map\n", "  metadata: Map!\n", 1)
+        self.assertIn(
+            "PerfProfile.metadata: documented type `Map` != schema `Map!`",
+            check_sync(changed, self.doc_text),
+        )
+
+    def test_directive_string_does_not_hide_type_drift(self) -> None:
+        schema = self.schema_text.replace(
+            "  metadata: Map\n",
+            '  metadata: Map! @deprecated(reason: "Use details()") # old API\n',
+            1,
+        )
+        errors = check_sync(schema, self.doc_text)
+        self.assertIn(
+            "PerfProfile.metadata: documented type `Map` != schema `Map!`", errors
+        )
+
     def test_rejects_argument_default(self) -> None:
         schema_with_default = self.schema_text.replace(
             "profileID: String!): PerfPageResult!",
@@ -189,6 +229,36 @@ class GraphQLDocsSyncTests(unittest.TestCase):
         self.assertNotEqual(schema_with_default, self.schema_text)
         with self.assertRaisesRegex(ValueError, "argument default"):
             check_sync(schema_with_default, self.doc_text)
+
+    def test_rejects_definitions_after_a_closing_brace_on_the_same_line(self) -> None:
+        cases = (
+            ("type PerfProfile", " type Undocumented { value: String }"),
+            ("input PageFilter", ", scalar Extra"),
+            ("enum MeshSyncEventType", "enum Extra { HIDDEN }"),
+        )
+        for declaration, extra in cases:
+            with self.subTest(declaration=declaration):
+                start = self.schema_text.index(declaration + " {")
+                end = self.schema_text.index("}", start) + 1
+                schema = self.schema_text[:end] + extra + self.schema_text[end:]
+                with self.assertRaisesRegex(ValueError, f"after {declaration}"):
+                    check_sync(schema, self.doc_text)
+
+    def test_allows_trailing_comment_after_a_closing_brace(self) -> None:
+        schema = self.schema_text.replace(
+            "}\n", "}, # type Example { value: String }\n", 1
+        )
+        self.assertNotEqual(schema, self.schema_text)
+        self.assertEqual(check_sync(schema, self.doc_text), [])
+
+    def test_ignores_closing_brace_in_a_field_comment(self) -> None:
+        schema = self.schema_text.replace(
+            "  metadata: Map\n",
+            '  metadata: Map @deprecated(reason: "see #42") # } is a comment\n',
+            1,
+        )
+        self.assertNotEqual(schema, self.schema_text)
+        self.assertEqual(check_sync(schema, self.doc_text), [])
 
     def test_rejects_scalar_second_declaration_on_same_line(self) -> None:
         schema_with_two_scalars = self.schema_text.replace(
