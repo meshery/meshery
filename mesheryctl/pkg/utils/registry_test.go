@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 	meshkitUtils "github.com/meshery/meshkit/utils"
 	"github.com/meshery/meshkit/utils/manifests"
@@ -105,4 +106,23 @@ func TestGenerateMDStyleDocs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGenerateMDStyleDocsReturnsMeshKitErrorWithPath(t *testing.T) {
+	tmpRoot := t.TempDir()
+	workDir := filepath.Join(tmpRoot, "workdir")
+	require.NoError(t, os.MkdirAll(workDir, 0o755))
+	t.Chdir(workDir)
+
+	// A file where the models directory should be makes creating the model directory fail.
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpRoot, "out"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpRoot, "out", "models"), []byte("not a directory"), 0o644))
+
+	model := meshkitRegistryUtils.ModelCSV{Model: "Test Model", ModelDisplayName: "Test Model"}
+	err := GenerateMDStyleDocs(model, nil, nil, filepath.Join("out", "models"), filepath.Join("out", "imgs"))
+
+	require.Error(t, err)
+	assert.Equal(t, ErrGenerateModelDocsCode, meshkiterrors.GetCode(err))
+	assert.Contains(t, err.Error(), "creating model directory")
+	assert.Contains(t, err.Error(), "test-model")
 }

@@ -97,6 +97,7 @@ var (
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
 	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
+	ErrGenerateModelDocsCode          = "mesheryctl-1292"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at
@@ -1107,6 +1108,21 @@ func ErrRedirectChangesMethod(method, from string, statusCode int, to string) er
 		[]string{fmt.Sprintf("The server answered %s %s with %d %s, redirecting to %s. Following it would re-send the request as a GET without its body, so it was not followed.", method, from, statusCode, http.StatusText(statusCode), to)},
 		[]string{"The current context's endpoint is not the address Meshery Server answers on directly (for example an http:// endpoint behind a proxy that redirects to https), or the request path is not in the form the server routes (for example it contains a doubled slash)"},
 		[]string{"Set the current context's endpoint to the Meshery server base URL (scheme, host, and port), not the redirected resource path; check it with `mesheryctl system context view`"})
+}
+
+// ErrGenerateModelDocs is returned when generating the Markdown docs of a model fails
+// on a filesystem step. It keeps the failed operation, the path and the underlying cause.
+func ErrGenerateModelDocs(operation, path string, err error) error {
+	errMsg := "unknown error"
+	if err != nil {
+		errMsg = err.Error()
+	}
+	meshErr := errors.New(ErrGenerateModelDocsCode, errors.Alert,
+		[]string{"Failed to generate the model docs"},
+		[]string{fmt.Sprintf("%s %q failed: %s", operation, path, errMsg)},
+		[]string{"The output path may not exist or may not be writable", "The path may not be resolvable from the current working directory"},
+		[]string{"Check the permissions of the output path", "Run the command from the directory the output paths are relative to"})
+	return &meshkitWrappedError{meshErr: meshErr, cause: err}
 }
 
 // meshkitWrappedError pairs a structured MeshKit *errors.Error with the original

@@ -61,4 +61,12 @@ func TestTokenFileMeshKitErrorsUnwrapAndCode(t *testing.T) {
 		assert.Contains(t, err.Error(), "0x1200a9")
 		assert.Contains(t, err.Error(), "0x1f01ff")
 	})
+
+	t.Run("ErrGenerateModelDocs", func(t *testing.T) {
+		err := ErrGenerateModelDocs("creating model directory", "/docs/models/aws", nativeErr)
+		assert.Equal(t, ErrGenerateModelDocsCode, errors.GetCode(err))
+		assert.True(t, stdErrors.Is(err, nativeErr), "errors.Is must identify the underlying native error")
+		assert.Contains(t, err.Error(), "creating model directory")
+		assert.Contains(t, err.Error(), "/docs/models/aws")
+	})
 }
