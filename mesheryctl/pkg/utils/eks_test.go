@@ -330,7 +330,7 @@ func TestLoadEKSConfigUsesSelectedProfile(t *testing.T) {
 	}
 }
 
-func TestLoadEKSConfigEnvironmentCredentialsOverrideProfile(t *testing.T) {
+func TestLoadEKSConfigRejectsEnvironmentCredentials(t *testing.T) {
 	dir := t.TempDir()
 	credentialsPath := filepath.Join(dir, "credentials")
 	credentials := "[team]\naws_access_key_id = TEAM\naws_secret_access_key = team-secret\n"
@@ -351,15 +351,11 @@ func TestLoadEKSConfigEnvironmentCredentialsOverrideProfile(t *testing.T) {
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 
 	cfg, err := loadEKSConfig(t.Context(), testEKSRegion, "team")
-	if err != nil {
-		t.Fatalf("load AWS config: %v", err)
+	if err == nil {
+		t.Fatalf("loadEKSConfig() returned config with access key %q, want environment credential rejection", cfg.Credentials)
 	}
-	got, err := cfg.Credentials.Retrieve(t.Context())
-	if err != nil {
-		t.Fatalf("retrieve environment credentials: %v", err)
-	}
-	if got.AccessKeyID != "ENVIRONMENT" {
-		t.Fatalf("resolved access key ID = %q, want environment credentials", got.AccessKeyID)
+	if !strings.Contains(err.Error(), "cannot be used for EKS provisioning") {
+		t.Fatalf("loadEKSConfig() error = %q, want environment credential rejection", err)
 	}
 }
 
@@ -396,7 +392,7 @@ func TestLoadEKSConfigIncompleteEnvironmentCredentialsUseSelectedProfile(t *test
 	}
 }
 
-func TestLoadEKSConfigEnvironmentSessionTokenCredentialsOverrideProfile(t *testing.T) {
+func TestLoadEKSConfigRejectsEnvironmentSessionTokenCredentials(t *testing.T) {
 	dir := t.TempDir()
 	credentialsPath := filepath.Join(dir, "credentials")
 	credentials := "[team]\naws_access_key_id = TEAM\naws_secret_access_key = team-secret\naws_session_token = team-token\n"
@@ -417,15 +413,11 @@ func TestLoadEKSConfigEnvironmentSessionTokenCredentialsOverrideProfile(t *testi
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 
 	cfg, err := loadEKSConfig(t.Context(), testEKSRegion, "team")
-	if err != nil {
-		t.Fatalf("load AWS config: %v", err)
+	if err == nil {
+		t.Fatalf("loadEKSConfig() returned config with session credentials %q, want environment credential rejection", cfg.Credentials)
 	}
-	got, err := cfg.Credentials.Retrieve(t.Context())
-	if err != nil {
-		t.Fatalf("retrieve environment credentials: %v", err)
-	}
-	if got.AccessKeyID != "ENVIRONMENT" || got.SecretAccessKey != "environment-secret" || got.SessionToken != "environment-session-token" {
-		t.Fatalf("resolved environment credentials = %#v, want access key, secret, and session token from the environment", got)
+	if !strings.Contains(err.Error(), "cannot be used for EKS provisioning") {
+		t.Fatalf("loadEKSConfig() error = %q, want environment credential rejection", err)
 	}
 }
 

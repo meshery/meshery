@@ -64,7 +64,12 @@ func loadEKSConfig(ctx context.Context, region string, profile string) (aws.Conf
 		config.WithRegion(region),
 	}
 	completeEnvironmentCredentials := os.Getenv("AWS_ACCESS_KEY_ID") != "" && os.Getenv("AWS_SECRET_ACCESS_KEY") != ""
-	if profile != "" && !completeEnvironmentCredentials {
+	if completeEnvironmentCredentials {
+		return aws.Config{}, fmt.Errorf(
+			"complete AWS environment credentials cannot be used for EKS provisioning; configure a shared AWS profile with AWS_PROFILE or AWS_DEFAULT_PROFILE",
+		)
+	}
+	if profile != "" {
 		loadOptions = append(loadOptions, config.WithSharedConfigProfile(profile))
 	}
 
