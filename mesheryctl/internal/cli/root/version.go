@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -80,18 +81,23 @@ mesheryctl version --output-format yaml
 			if !strings.EqualFold(versionOutputFormat, "table") {
 				return ErrProcessingConfig(err)
 			}
+			// Recover the config file that failed to load, which is the one
+			// given with --config, not always the default one.
+			cfgPath := viper.ConfigFileUsed()
+			if cfgPath == "" {
+				cfgPath = utils.DefaultConfigPath
+			}
+			// The config types have YAML field names only, so only a YAML file
+			// can be regenerated. Leave any other file as it is, unasked.
+			if ext := filepath.Ext(cfgPath); ext != ".yaml" && ext != ".yml" {
+				return ErrProcessingConfig(fmt.Errorf("%s is not a YAML file, so it cannot be regenerated; fix it by hand, or pass a YAML file with --config: %v", cfgPath, err))
+			}
 			utils.Log.Error(ErrProcessingConfig(err))
 			userResponse, promptErr := utils.AskForConfirmation("Looks like you are using an outdated config file. Do you want to generate a new config file?")
 			if promptErr != nil {
 				return promptErr
 			}
 			if userResponse {
-				// Recover the config file that failed to load, which is the
-				// one given with --config, not always the default one.
-				cfgPath := viper.ConfigFileUsed()
-				if cfgPath == "" {
-					cfgPath = utils.DefaultConfigPath
-				}
 				// This also leaves a new empty file at cfgPath.
 				utils.BackupConfigFile(cfgPath)
 
