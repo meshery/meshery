@@ -382,8 +382,12 @@ func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 	// as it did before the host and port were read from the parsed URL.
 	hasScheme := strings.Contains(currCtx.GetEndpoint(), "://")
 
+	// Only localhost itself and its .localhost subdomains are local; a hostname
+	// that merely ends in "localhost" (notlocalhost) is not.
+	isLocal := host == "localhost" || strings.HasSuffix(host, ".localhost")
+
 	userResponse := false
-	if utils.SilentFlag || (hasScheme && strings.HasSuffix(host, "localhost")) {
+	if utils.SilentFlag || (hasScheme && isLocal) {
 		userResponse = true
 	} else {
 		var err error
@@ -440,6 +444,11 @@ func endpointHostPort(endpoint string) (string, string, error) {
 		if parsed.Scheme == "https" {
 			port = "443"
 		}
+	}
+	// A port outside 1-65535 would otherwise reach the compose port mapping and
+	// fail later with an error that does not name the endpoint.
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return "", "", utils.ErrInvalidArgument(fmt.Errorf("invalid Meshery endpoint %q in the current context: port %q is not between 1 and 65535", endpoint, port))
 	}
 	return parsed.Hostname(), port, nil
 }
