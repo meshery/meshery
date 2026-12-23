@@ -65,10 +65,6 @@ vi.mock('../meshery-mesh-interface/PatternService/CustomTextTooltip', () => ({
   CustomTextTooltip: ({ children }: any) => <div>{children}</div>,
 }));
 
-vi.mock('@/components/meshery-mesh-interface/PatternService/CustomTextTooltip', () => ({
-  CustomTextTooltip: ({ children }: any) => <div>{children}</div>,
-}));
-
 // `utils/utils` re-exports through `pages/_app`, which pulls the whole app in.
 // Only the row-value reader is needed here.
 vi.mock('../../utils/utils', () => ({
@@ -415,8 +411,21 @@ describe('useConnectionColumns info button accessible names', () => {
         )}
       </>,
     );
-    expect(screen.getByRole('button', { name: 'Column information' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Name information' })).toBeInTheDocument();
     header.unmount();
+
+    const kindColumn = columns.find((col) => col.name === 'kind');
+    const kindHeader = render(
+      <>
+        {kindColumn.options.customHeadRender(
+          { index: 1, name: 'kind', label: 'Kind' },
+          () => undefined,
+          { name: 'kind', direction: 'asc' },
+        )}
+      </>,
+    );
+    expect(screen.getByRole('button', { name: 'Kind information' })).toBeInTheDocument();
+    kindHeader.unmount();
 
     render(
       <>
@@ -430,6 +439,7 @@ describe('useConnectionColumns info button accessible names', () => {
         })}
       </>,
     );
+    // This case renders a single Kubernetes row, so the status info button is unique.
     expect(
       screen.getByRole('button', { name: 'Connection status information' }),
     ).toBeInTheDocument();
