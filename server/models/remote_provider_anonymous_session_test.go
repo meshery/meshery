@@ -79,6 +79,9 @@ func TestInterceptAnonymousSession_RejectsInvalidMesheryServerURL(t *testing.T) 
 		{name: "missing"},
 		{name: "empty", value: "", set: true},
 		{name: "wrong type", value: 42, set: true},
+		{name: "malformed", value: "://", set: true},
+		{name: "relative path", value: "/relative", set: true},
+		{name: "unsupported scheme", value: "ftp://example.com", set: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32

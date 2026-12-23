@@ -901,6 +901,11 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 		http.Redirect(res, req, errorUI, http.StatusFound)
 		return
 	}
+	if _, err := parseAbsoluteHTTPURL(serverURL); err != nil {
+		l.Log.Error(ErrUrlParse(err))
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
 
 	credential := make(map[string]interface{}, 0)
 	connectionPayload := connections.BuildMesheryConnectionPayload(serverURL, credential)
