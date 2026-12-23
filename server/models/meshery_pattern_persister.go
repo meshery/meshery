@@ -328,9 +328,9 @@ func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) 
 }
 
 // SaveConvertedMesheryPattern updates the design file of an existing design
-// from a conversion snapshot. It never inserts and only updates the row when
-// its updated_at still matches the snapshot, so a concurrent edit or delete
-// cannot be overwritten or undone.
+// from a conversion snapshot. It never inserts: a design deleted since the
+// conversion read leaves no matching row, so the save fails instead of
+// re-creating it.
 func (mpp *MesheryPatternPersister) SaveConvertedMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
 	return mpp.saveMesheryPattern(pattern, true)
 }
@@ -344,14 +344,12 @@ func (mpp *MesheryPatternPersister) saveMesheryPattern(pattern *MesheryPattern, 
 		return nil, err
 	}
 
-	var snapshotUpdatedAt time.Time
 	isNew := pattern.ID == nil
 	if converted {
-		if isNew || pattern.UpdatedAt == nil {
-			err := ErrDBPut(fmt.Errorf("converted design save requires an existing design snapshot"))
+		if isNew {
+			err := ErrDBPut(fmt.Errorf("converted design save requires an existing design"))
 			return marshalSaveError(err), err
 		}
-		snapshotUpdatedAt = *pattern.UpdatedAt
 	} else if isNew {
 		id, err := uuid.NewV4()
 		if err != nil {
@@ -395,7 +393,7 @@ func (mpp *MesheryPatternPersister) saveMesheryPattern(pattern *MesheryPattern, 
 
 	updated := exists
 	if converted {
-		err = mpp.updateConvertedSavedColumns(pattern, snapshotUpdatedAt)
+		err = mpp.updateConvertedSavedColumns(pattern)
 	} else if exists {
 		err = mpp.updateSavedColumns(pattern)
 	} else {
@@ -542,25 +540,23 @@ func (mpp *MesheryPatternPersister) updateSavedColumns(pattern *MesheryPattern) 
 	return nil
 }
 
-// updateConvertedSavedColumns rewrites only the design file of an existing row
-// when its updated_at still matches the conversion snapshot. A concurrent edit
-// or delete leaves no matching row, so the save fails instead of overwriting
-// newer content or re-inserting a deleted design.
-func (mpp *MesheryPatternPersister) updateConvertedSavedColumns(pattern *MesheryPattern, expectedUpdatedAt time.Time) error {
-	now := time.Now()
+// updateConvertedSavedColumns rewrites only the design file of an existing row.
+// It matches on the primary key alone, so a design deleted since the conversion
+// read is never re-inserted; a concurrent edit is overwritten like any other
+// save.
+func (mpp *MesheryPatternPersister) updateConvertedSavedColumns(pattern *MesheryPattern) error {
 	res := mpp.DB.Model(&MesheryPattern{}).
-		Where("id = ? AND updated_at = ?", *pattern.ID, expectedUpdatedAt).
+		Where("id = ?", *pattern.ID).
 		UpdateColumns(map[string]interface{}{
 			"pattern_file": pattern.PatternFile,
-			"updated_at":   now,
+			"updated_at":   time.Now(),
 		})
 	if res.Error == nil && res.RowsAffected == 0 {
-		res.Error = fmt.Errorf("design %s changed or was deleted while converting", *pattern.ID)
+		res.Error = fmt.Errorf("design %s was deleted while converting", *pattern.ID)
 	}
 	if res.Error != nil {
 		return ErrDBPut(res.Error)
 	}
-	pattern.UpdatedAt = &now
 	return nil
 }
 

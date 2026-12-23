@@ -3,7 +3,6 @@ package models
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gofrs/uuid"
 	meshkiterrors "github.com/meshery/meshkit/errors"
@@ -120,15 +119,12 @@ func TestDefaultLocalProviderSaveMesheryPatternRejectsPublishedResave(t *testing
 }
 
 // convertedSnapshot loads the stored row and returns the snapshot a conversion
-// save must present, including the updated_at the conversion read.
+// save presents.
 func convertedSnapshot(t *testing.T, persister *MesheryPatternPersister, id uuid.UUID) *MesheryPattern {
 	t.Helper()
 	var stored MesheryPattern
 	if err := persister.DB.First(&stored, "id = ?", id).Error; err != nil {
 		t.Fatalf("load conversion snapshot: %v", err)
-	}
-	if stored.UpdatedAt == nil {
-		t.Fatalf("stored design %s has no updated_at", id)
 	}
 	snapshotID := id
 	return &MesheryPattern{
@@ -136,7 +132,6 @@ func convertedSnapshot(t *testing.T, persister *MesheryPatternPersister, id uuid
 		Name:        stored.Name,
 		PatternFile: stored.PatternFile,
 		Visibility:  stored.Visibility,
-		UpdatedAt:   stored.UpdatedAt,
 	}
 }
 
@@ -214,7 +209,7 @@ func TestDefaultLocalProviderSaveConvertedMesheryPatternPreservesStoredVisibilit
 	}
 }
 
-func TestDefaultLocalProviderSaveConvertedMesheryPatternRejectsConcurrentEdit(t *testing.T) {
+func TestDefaultLocalProviderSaveConvertedMesheryPatternAllowsConcurrentConversions(t *testing.T) {
 	db, persister := newPatternPersisterTestDB(t)
 	provider := &DefaultLocalProvider{MesheryPatternPersister: persister}
 
@@ -228,35 +223,31 @@ func TestDefaultLocalProviderSaveConvertedMesheryPatternRejectsConcurrentEdit(t 
 	if _, err := persister.SaveMesheryPattern(seeded); err != nil {
 		t.Fatalf("seed design: %v", err)
 	}
-	snapshot := convertedSnapshot(t, persister, id)
-	snapshot.PatternFile = designWithVersion("0.1.0")
 
-	newerFile := designWithVersion("0.2.0")
-	newerUpdatedAt := snapshot.UpdatedAt.Add(time.Hour)
-	if err := db.Model(&MesheryPattern{}).
-		Where("id = ?", id).
-		UpdateColumns(map[string]interface{}{
-			"pattern_file": newerFile,
-			"updated_at":   newerUpdatedAt,
-		}).Error; err != nil {
-		t.Fatalf("simulate concurrent edit: %v", err)
+	convertedFile := designWithVersion("0.1.0")
+	first := convertedSnapshot(t, persister, id)
+	second := convertedSnapshot(t, persister, id)
+	first.PatternFile = convertedFile
+	second.PatternFile = designWithVersion("0.2.0")
+
+	if _, err := provider.SaveConvertedMesheryPattern(first); err != nil {
+		t.Fatalf("first conversion save: %v", err)
+	}
+	var afterFirst MesheryPattern
+	if err := db.First(&afterFirst, "id = ?", id).Error; err != nil {
+		t.Fatal(err)
 	}
 
-	if _, err := provider.SaveConvertedMesheryPattern(snapshot); err == nil {
-		t.Fatal("expected conversion save over a concurrently edited design to fail")
-	} else if got := meshkiterrors.GetCode(err); got != ErrDBPutCode {
-		t.Fatalf("error code = %q, want %q", got, ErrDBPutCode)
+	if _, err := provider.SaveConvertedMesheryPattern(second); err != nil {
+		t.Fatalf("second conversion save of the same design failed: %v", err)
 	}
 
 	var stored MesheryPattern
 	if err := db.First(&stored, "id = ?", id).Error; err != nil {
 		t.Fatal(err)
 	}
-	if stored.PatternFile != newerFile {
-		t.Fatalf("converted save overwrote a concurrent edit: got %q, want %q", stored.PatternFile, newerFile)
-	}
-	if stored.UpdatedAt == nil || !stored.UpdatedAt.Equal(newerUpdatedAt) {
-		t.Fatalf("updated_at = %v, want %v", stored.UpdatedAt, newerUpdatedAt)
+	if stored.PatternFile == afterFirst.PatternFile {
+		t.Fatal("second conversion save did not persist")
 	}
 }
 
@@ -293,43 +284,6 @@ func TestDefaultLocalProviderSaveConvertedMesheryPatternDoesNotRecreateDeletedDe
 	}
 	if count != 0 {
 		t.Fatalf("converted save recreated a deleted design (%d rows)", count)
-	}
-}
-
-func TestDefaultLocalProviderSaveConvertedMesheryPatternRequiresSnapshotTimestamp(t *testing.T) {
-	db, persister := newPatternPersisterTestDB(t)
-	provider := &DefaultLocalProvider{MesheryPatternPersister: persister}
-
-	id := uuid.Must(uuid.NewV4())
-	seeded := &MesheryPattern{
-		ID:          &id,
-		Name:        "snapshotless-design",
-		PatternFile: persisterTestDesign,
-		Visibility:  Private,
-	}
-	if _, err := persister.SaveMesheryPattern(seeded); err != nil {
-		t.Fatalf("seed design: %v", err)
-	}
-
-	_, err := provider.SaveConvertedMesheryPattern(&MesheryPattern{
-		ID:          &id,
-		Name:        seeded.Name,
-		PatternFile: designWithVersion("0.1.0"),
-		Visibility:  Private,
-	})
-	if err == nil {
-		t.Fatal("expected conversion save without snapshot updated_at to fail")
-	}
-	if got := meshkiterrors.GetCode(err); got != ErrDBPutCode {
-		t.Fatalf("error code = %q, want %q", got, ErrDBPutCode)
-	}
-
-	var stored MesheryPattern
-	if err := db.First(&stored, "id = ?", id).Error; err != nil {
-		t.Fatal(err)
-	}
-	if stored.PatternFile != seeded.PatternFile {
-		t.Fatalf("snapshotless save changed pattern_file: got %q, want %q", stored.PatternFile, seeded.PatternFile)
 	}
 }
 

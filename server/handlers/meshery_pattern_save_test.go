@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/catalog/v1alpha1"
 	"github.com/meshery/meshkit/models/events"
 	"gorm.io/gorm"
@@ -507,6 +509,197 @@ func TestCloneMesheryPatternHandler_ConvertsPublishedLegacyDesign(t *testing.T) 
 	}
 	if clone.ID == nil || *clone.ID == id {
 		t.Errorf("clone ID = %v, want a new ID", clone.ID)
+	}
+}
+
+type failingConvertedSaveProvider struct {
+	*models.DefaultLocalProvider
+	resp []byte
+	err  error
+}
+
+func (p *failingConvertedSaveProvider) SaveConvertedMesheryPattern(_ *models.MesheryPattern) ([]byte, error) {
+	return p.resp, p.err
+}
+
+func seedLegacyDesign(t *testing.T, f patternPOSTFixture) uuid.UUID {
+	t.Helper()
+	id := uuid.Must(uuid.NewV4())
+	if err := f.db.Create(&models.MesheryPattern{
+		ID:          &id,
+		Name:        "legacy",
+		PatternFile: "name: legacy\nversion: 0.0.1\nservices: {}\n",
+		Visibility:  models.Published,
+	}).Error; err != nil {
+		t.Fatalf("seed legacy design: %v", err)
+	}
+	return id
+}
+
+func cloneLegacyDesign(t *testing.T, f patternPOSTFixture, id uuid.UUID, provider models.Provider) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/clone/"+id.String(), strings.NewReader(`{"name":"legacy-copy"}`))
+	req = mux.SetURLVars(req, map[string]string{"id": id.String()})
+	rec := httptest.NewRecorder()
+	f.h.CloneMesheryPatternHandler(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+	return rec
+}
+
+func TestCloneMesheryPatternHandler_PreservesConvertedSaveProviderStatus(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+			id := seedLegacyDesign(t, f)
+
+			upstreamErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("upstream rejected design"))
+			upstreamBody, err := json.Marshal(upstreamErr)
+			if err != nil {
+				t.Fatalf("marshal upstream error: %v", err)
+			}
+			provider := &failingConvertedSaveProvider{
+				DefaultLocalProvider: f.provider,
+				resp:                 upstreamBody,
+				err:                  httputil.WithProviderStatus(upstreamErr, status),
+			}
+
+			rec := cloneLegacyDesign(t, f, id, provider)
+
+			if rec.Code != status {
+				t.Fatalf("status = %d, want %d; body = %s", rec.Code, status, rec.Body.String())
+			}
+			var resp meshkitErrorResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+			}
+			if resp.Code != models.ErrInvalidDesignVersionCode {
+				t.Fatalf("error code = %q, want %q", resp.Code, models.ErrInvalidDesignVersionCode)
+			}
+		})
+	}
+}
+
+func TestCloneMesheryPatternHandler_UntaggedConvertedSaveErrorReturnsInternalServerError(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := seedLegacyDesign(t, f)
+
+	internalErr := models.ErrDBPut(fmt.Errorf("database unavailable"))
+	internalBody, err := json.Marshal(internalErr)
+	if err != nil {
+		t.Fatalf("marshal internal error: %v", err)
+	}
+	provider := &failingConvertedSaveProvider{DefaultLocalProvider: f.provider, resp: internalBody, err: internalErr}
+
+	rec := cloneLegacyDesign(t, f, id, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	var resp meshkitErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrDBPutCode {
+		t.Fatalf("error code = %q, want %q", resp.Code, models.ErrDBPutCode)
+	}
+}
+
+func TestCloneMesheryPatternHandler_ConvertedSaveValidationErrorReturnsBadRequest(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := seedLegacyDesign(t, f)
+
+	validationErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("invalid design version"))
+	validationBody, err := json.Marshal(validationErr)
+	if err != nil {
+		t.Fatalf("marshal validation error: %v", err)
+	}
+	provider := &failingConvertedSaveProvider{DefaultLocalProvider: f.provider, resp: validationBody, err: validationErr}
+
+	rec := cloneLegacyDesign(t, f, id, provider)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	}
+	var resp meshkitErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrInvalidDesignVersionCode {
+		t.Fatalf("error code = %q, want %q", resp.Code, models.ErrInvalidDesignVersionCode)
+	}
+}
+
+// A conversion save failure must surface the same status a user save would:
+// the provider's tagged status verbatim, 500 for an untagged internal failure,
+// and 400 only for a known client-validation code.
+func TestVerifyAndConvertToDesignRendersConvertedSaveStatus(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	h := &Handler{registryManager: rm, log: newTestLogger(t)}
+	ctx := context.WithValue(t.Context(), models.TokenCtxKey, "test-token")
+
+	upstreamErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("upstream rejected design"))
+	upstreamBody, err := json.Marshal(upstreamErr)
+	if err != nil {
+		t.Fatalf("marshal upstream error: %v", err)
+	}
+	internalErr := models.ErrDBPut(fmt.Errorf("database unavailable"))
+	internalBody, err := json.Marshal(internalErr)
+	if err != nil {
+		t.Fatalf("marshal internal error: %v", err)
+	}
+
+	cases := []struct {
+		name       string
+		resp       []byte
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{
+			name:       "tagged provider status",
+			resp:       upstreamBody,
+			err:        httputil.WithProviderStatus(upstreamErr, http.StatusUnauthorized),
+			wantStatus: http.StatusUnauthorized,
+			wantCode:   models.ErrInvalidDesignVersionCode,
+		},
+		{
+			name:       "untagged internal failure",
+			resp:       internalBody,
+			err:        internalErr,
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   models.ErrDBPutCode,
+		},
+		{
+			name:       "untagged validation failure",
+			resp:       upstreamBody,
+			err:        upstreamErr,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   models.ErrInvalidDesignVersionCode,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uuid.Must(uuid.NewV4())
+			snapshot := &models.MesheryPattern{
+				ID:            &id,
+				Name:          "demo.yaml",
+				Type:          sql.NullString{String: string(models.K8sManifest), Valid: true},
+				SourceContent: []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\n"),
+			}
+			provider := &failingConvertedSaveProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}, resp: tc.resp, err: tc.err}
+
+			err := h.VerifyAndConvertToDesign(ctx, snapshot, provider)
+			if err == nil {
+				t.Fatal("expected conversion save failure to be returned")
+			}
+			if got := providerStatusOrInternal(err); got != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", got, tc.wantStatus)
+			}
+			if got := meshkiterrors.GetCode(err); got != tc.wantCode {
+				t.Fatalf("code = %q, want %q", got, tc.wantCode)
+			}
+		})
 	}
 }
 
