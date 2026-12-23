@@ -307,6 +307,6 @@ func (h *Handler) applyEnvProviderFallback(slug, envVal string, seen map[string]
 func writeAIModelsJSON(w http.ResponseWriter, resp ai.ModelsResponse) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
-		http.Error(w, "failed to encode response", http.StatusInternalServerError)
+		writeJSONError(w, "failed to encode response", http.StatusInternalServerError)
 	}
 }
