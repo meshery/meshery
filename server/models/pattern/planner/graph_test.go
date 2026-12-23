@@ -2,6 +2,7 @@ package planner
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/meshery/schemas/models/v1beta2/component"
@@ -185,6 +186,45 @@ func TestGraph_FindCycle(t *testing.T) {
 			t.Errorf("FindCycle() = %v, %q -> %q is not an edge", cycle, cycle[i], cycle[i+1])
 		}
 	}
+
+	// Self-loop: a single component that depends on itself.
+	selfLoop := NewGraph()
+	selfLoop.AddNode("a", component.ComponentDefinition{})
+	selfLoop.AddEdge("a", "a")
+	if got := selfLoop.FindCycle(); len(got) != 2 || got[0] != "a" || got[1] != "a" {
+		t.Fatalf("FindCycle() on a self-loop = %v, want [a a]", got)
+	}
+
+	// A cycle in a component disconnected from an acyclic component exercises the
+	// outer loop over g.Nodes starting a fresh DFS from an unvisited node.
+	disconnected := NewGraph()
+	for _, n := range []string{"x", "y", "p", "q", "r"} {
+		disconnected.AddNode(n, component.ComponentDefinition{})
+	}
+	disconnected.AddEdge("x", "y")
+	disconnected.AddEdge("p", "q").AddEdge("q", "r").AddEdge("r", "p")
+
+	dcycle := disconnected.FindCycle()
+	if dcycle == nil {
+		t.Fatal("FindCycle() on a disconnected cyclic graph = nil, want a cycle")
+	}
+	if dcycle[0] != dcycle[len(dcycle)-1] {
+		t.Fatalf("FindCycle() = %v, want a closed path", dcycle)
+	}
+	members := map[string]bool{}
+	for _, n := range dcycle[:len(dcycle)-1] {
+		members[n] = true
+	}
+	for _, n := range []string{"p", "q", "r"} {
+		if !members[n] {
+			t.Errorf("FindCycle() = %v, missing node %q from the disconnected cycle", dcycle, n)
+		}
+	}
+	for _, n := range []string{"x", "y"} {
+		if members[n] {
+			t.Errorf("FindCycle() = %v, acyclic node %q should not appear in the cycle", dcycle, n)
+		}
+	}
 }
 
 func cycleHasEdge(g *Graph, src, dst string) bool {
@@ -194,4 +234,68 @@ func cycleHasEdge(g *Graph, src, dst string) bool {
 		}
 	}
 	return false
+}
+
+func TestGraph_FindCycleLabels(t *testing.T) {
+	t.Run("maps IDs to display names", func(t *testing.T) {
+		g := NewGraph()
+		ids := []string{
+			"3f2a7c10-0000-0000-0000-000000000001",
+			"9c1b4d20-0000-0000-0000-000000000002",
+			"7e5f6a30-0000-0000-0000-000000000003",
+		}
+		names := []string{"nginx", "redis", "postgres"}
+		for i, id := range ids {
+			g.AddNode(id, component.ComponentDefinition{DisplayName: names[i]})
+		}
+		g.AddEdge(ids[0], ids[1]).AddEdge(ids[1], ids[2]).AddEdge(ids[2], ids[0])
+
+		labels := g.FindCycleLabels()
+		if labels == nil {
+			t.Fatal("FindCycleLabels() = nil, want a cycle")
+		}
+		joined := strings.Join(labels, " -> ")
+		for _, name := range names {
+			if !strings.Contains(joined, name) {
+				t.Errorf("FindCycleLabels() = %q, missing display name %q", joined, name)
+			}
+		}
+		for _, id := range ids {
+			if strings.Contains(joined, id) {
+				t.Errorf("FindCycleLabels() = %q, should not expose raw node ID %q", joined, id)
+			}
+		}
+	})
+
+	t.Run("falls back to the ID when a display name is empty", func(t *testing.T) {
+		g := NewGraph()
+		noName := "aaaaaaaa-0000-0000-0000-000000000000"
+		named := "bbbbbbbb-0000-0000-0000-000000000000"
+		g.AddNode(noName, component.ComponentDefinition{})
+		g.AddNode(named, component.ComponentDefinition{DisplayName: "cache"})
+		g.AddEdge(noName, named).AddEdge(named, noName)
+
+		joined := strings.Join(g.FindCycleLabels(), " -> ")
+		if !strings.Contains(joined, noName) {
+			t.Errorf("FindCycleLabels() = %q, want fallback to ID %q for the empty display name", joined, noName)
+		}
+		if !strings.Contains(joined, "cache") {
+			t.Errorf("FindCycleLabels() = %q, missing display name %q", joined, "cache")
+		}
+	})
+
+	t.Run("disambiguates duplicate display names with a short ID", func(t *testing.T) {
+		g := NewGraph()
+		first := "11111111-0000-0000-0000-000000000000"
+		second := "22222222-0000-0000-0000-000000000000"
+		g.AddNode(first, component.ComponentDefinition{DisplayName: "database"})
+		g.AddNode(second, component.ComponentDefinition{DisplayName: "database"})
+		g.AddEdge(first, second).AddEdge(second, first)
+
+		joined := strings.Join(g.FindCycleLabels(), " -> ")
+		if !strings.Contains(joined, "database ("+first[:8]+")") ||
+			!strings.Contains(joined, "database ("+second[:8]+")") {
+			t.Errorf("FindCycleLabels() = %q, want both shared names suffixed with a short ID", joined)
+		}
+	})
 }

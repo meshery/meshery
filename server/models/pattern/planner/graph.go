@@ -233,3 +233,60 @@ func (g *Graph) FindCycle() []string {
 	}
 	return nil
 }
+
+// FindCycleLabels returns the detected dependency cycle rendered with each
+// component's display name instead of its internal node ID, so the error names
+// what the user sees in the design rather than an opaque UUID. It falls back to
+// the node ID when a component has no display name, and when two components in
+// the cycle share a display name it appends a short node ID so they remain
+// distinguishable. It returns nil when there is no cycle.
+func (g *Graph) FindCycleLabels() []string {
+	cycle := g.FindCycle()
+	if cycle == nil {
+		return nil
+	}
+
+	g.RLock()
+	defer g.RUnlock()
+
+	counts := make(map[string]int, len(cycle))
+	for _, id := range cycle {
+		if name := g.displayName(id); name != "" {
+			counts[name]++
+		}
+	}
+
+	labels := make([]string, len(cycle))
+	for i, id := range cycle {
+		name := g.displayName(id)
+		switch {
+		case name == "":
+			labels[i] = id
+		case counts[name] > 1:
+			labels[i] = fmt.Sprintf("%s (%s)", name, shortID(id))
+		default:
+			labels[i] = name
+		}
+	}
+	return labels
+}
+
+// displayName returns the display name recorded for node id, or an empty string
+// when the node is unknown or carries no display name. Callers must hold at
+// least a read lock on the graph.
+func (g *Graph) displayName(id string) string {
+	if n, ok := g.Nodes[id]; ok {
+		return string(n.Data.DisplayName)
+	}
+	return ""
+}
+
+// shortID returns a short, stable prefix of a node ID, used to tell apart two
+// components in a cycle that share a display name.
+func shortID(id string) string {
+	const n = 8
+	if len(id) > n {
+		return id[:n]
+	}
+	return id
+}
