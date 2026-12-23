@@ -126,6 +126,28 @@ describe('select wrappers', () => {
     expect(onChange).toHaveBeenCalledWith([selectedOption, newOption], []);
   });
 
+  it('removes only the deselected option when selected options have undefined values', () => {
+    const onChange = vi.fn();
+
+    const deselectedOption = { label: 'dev', value: undefined };
+    const remainingOption = { label: 'prod', value: undefined };
+
+    render(
+      <MultiSelectWrapper
+        onChange={onChange}
+        options={[deselectedOption, remainingOption]}
+        value={[deselectedOption, remainingOption]}
+      />,
+    );
+
+    capturedSelectProps.at(-1).onChange([remainingOption], {
+      action: 'deselect-option',
+      option: deselectedOption,
+    });
+
+    expect(onChange).toHaveBeenCalledWith([remainingOption], [deselectedOption]);
+  });
+
   it('uses the theme card background for the menu in dark mode', () => {
     themeMode = 'dark';
     render(<MultiSelectWrapper onChange={vi.fn()} options={[]} value={[]} />);

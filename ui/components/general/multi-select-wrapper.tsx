@@ -16,6 +16,9 @@ export function getMultiSelectOptionHighlight(theme) {
   return alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.28 : 0.12);
 }
 
+const isSameOption = (left, right) =>
+  left.value === right.value && (left.value !== undefined || left.label === right.label);
+
 const MultiSelectWrapper = (props) => {
   const [selectInput, setSelectInput] = useState('');
   const allOption = { value: '*' };
@@ -199,11 +202,7 @@ const MultiSelectWrapper = (props) => {
           ...props.options.filter(
             ({ label, value }) =>
               label?.toLowerCase().includes(selectInput?.toLowerCase()) &&
-              (value !== undefined
-                ? !(props.value ?? []).some((opt) => opt.value === value)
-                : !(props.value ?? []).some(
-                    (opt) => opt.value === undefined && opt.label === label,
-                  )),
+              !(props.value ?? []).some((opt) => isSameOption(opt, { label, value })),
           ),
         ].sort(comparator),
         [],
@@ -214,7 +213,7 @@ const MultiSelectWrapper = (props) => {
       JSON.stringify(selected.sort(comparator)) !== JSON.stringify(filteredOptions.sort(comparator))
     ) {
       let filteredUnselectedOptions = filteredSelectedOptions.filter(
-        (opts) => !selected.some((sel) => sel.value === opts.value),
+        (opts) => !selected.some((sel) => isSameOption(sel, opts)),
       );
       setSelectInput('');
       return props.onChange(selected, filteredUnselectedOptions);
