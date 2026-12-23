@@ -78,11 +78,15 @@ func GetOperator(kubeclient *mesherykube.Client) (string, string, error) {
 		return "", "", ErrMesheryClient(err)
 	}
 
-	version := ""
+	// Match GetControlPlaneState: an untagged or digest-pinned image has no
+	// version tag, so report "unknown" rather than an empty string.
+	version := "unknown"
 	if err == nil {
 		for _, container := range dep.Spec.Template.Spec.Containers {
 			if container.Name == "manager" {
-				version = imageVersion(container.Image)
+				if tag := imageVersion(container.Image); tag != "" {
+					version = tag
+				}
 			}
 		}
 	}
