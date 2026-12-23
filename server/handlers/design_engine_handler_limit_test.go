@@ -70,7 +70,7 @@ func checkPatternBodyStatus(t *testing.T, method string, body []byte, wantTooLar
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
