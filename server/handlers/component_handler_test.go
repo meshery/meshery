@@ -566,3 +566,16 @@ func TestDeleteModel_Success(t *testing.T) {
 	dbHandler.Model(&model.ModelDefinition{}).Where("id = ?", modelID).Count(&count)
 	assert.Equal(t, int64(0), count, "model record must be deleted from database")
 }
+
+func TestExportModelRejectsInvalidBooleanQueryParams(t *testing.T) {
+	h := &Handler{}
+	for _, query := range []string{
+		"name=kubernetes&components=invalid",
+		"name=kubernetes&relationships=notabool",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?"+query, nil)
+		rw := httptest.NewRecorder()
+		h.ExportModel(rw, req)
+		assert.Equal(t, http.StatusBadRequest, rw.Code, "query=%s", query)
+	}
+}
