@@ -21,6 +21,23 @@ class SQLiteSnapshotTest(unittest.TestCase):
         self.source = work / "live's database.sql"
         self.fixture = work / "snapshot file.sql"
         kubectl = work / "kubectl"
+        sqlite3_cli = work / "sqlite3"
+        sqlite3_cli.write_text(
+            """#!/usr/bin/python3
+import sqlite3
+import sys
+
+if len(sys.argv) < 3:
+    sys.exit(1)
+
+database = sys.argv[-2]
+statement = sys.argv[-1]
+connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+connection.execute(statement)
+connection.close()
+"""
+        )
+        sqlite3_cli.chmod(0o755)
         kubectl.write_text(
             """#!/bin/sh
 set -eu
