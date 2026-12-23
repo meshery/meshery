@@ -393,9 +393,8 @@ value is otherwise carried forward unchanged, so an apply that changes nothing
 in the pod template does not roll pods gratuitously. A watch-list change is the
 only thing that forces a restart when the template is otherwise identical.
 
-Meshery applies these version, replica, and watch-list settings only in operator
-mode. For manual configuration, see the [watch-list instructions for embedded
-discovery]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#watch-list-in-embedded-mode" >}}).
+Version, replicas and watch-list are operator-mode only: they live on the
+MeshSync custom resource, which embedded-mode clusters never install.
 
 ### Meshery Broker
 

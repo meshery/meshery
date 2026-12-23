@@ -175,7 +175,7 @@ The Custom Resource is used to configure the [Broker]({{< ref "concepts/architec
 apiVersion: meshery.io/v1alpha1
 kind: MeshSync
 metadata:
-  name: meshery-meshsync
+  name: meshery-MeshSync
   namespace: meshery
   labels:
     app: meshery

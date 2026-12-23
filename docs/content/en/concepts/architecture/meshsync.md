@@ -187,7 +187,37 @@ kubectl -n meshery rollout restart deploy/meshery-meshsync
 
 ## How to configure MeshSync's resource discovery behavior: Can specific, "uninteresting" resources be blacklisted?
 
-Yes. Use the [MeshSync watch-list configuration guide]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#scoping-discovery-with-the-watch-list" >}}) for the resource location, filter examples, and restart instructions.
+Yes. MeshSync reads its discovery filter from the `watch-list` section of the
+`MeshSync` **custom resource** (not the CRD schema) - `meshery-meshsync` in
+the `meshery` namespace. The `whitelist` and `blacklist` keys each hold a
+JSON-encoded list; resources are identified as `<plural>.<version>.<group>`
+(core-group resources end with a trailing dot, e.g. `pods.v1.`).
+
+To ignore specific resource types, edit the custom resource:
+
+```bash
+kubectl -n meshery edit meshsync meshery-meshsync
+```
+
+```yaml
+spec:
+  watch-list:
+    data:
+      blacklist: '["events.v1.","replicasets.v1.apps"]'
+```
+
+Alternatively, a whitelist inverts the behavior - only the listed resources
+(and event types) are watched. Only one of whitelist or blacklist may be set:
+
+```yaml
+spec:
+  watch-list:
+    data:
+      whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["MODIFIED"]}]'
+```
+
+Restart MeshSync (`kubectl -n meshery rollout restart deploy/meshery-meshsync`)
+for the new filter to take effect.
 
 
 {{% alert color="info" title="Still seeing issues?" %}}
