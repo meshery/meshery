@@ -1,6 +1,7 @@
 package system
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -18,6 +19,7 @@ func TestResolveDockerEndpointReturnsDialableHost(t *testing.T) {
 		silent       bool
 		answer       string
 		wantAddress  string
+		wantPort     int32 // 0 means 9081
 		wantEndpoint string
 	}{
 		{
@@ -41,10 +43,39 @@ func TestResolveDockerEndpointReturnsDialableHost(t *testing.T) {
 			wantAddress:  "meshery.example.com",
 			wantEndpoint: "meshery.example.com:9081",
 		},
+		{
+			// A scheme-less endpoint is saved back with http:// added, so even a
+			// localhost one asks first; declining keeps the stored endpoint.
+			name:         "scheme-less localhost endpoint still asks before it is rewritten",
+			endpoint:     "localhost:9081",
+			answer:       "n\n",
+			wantAddress:  "localhost",
+			wantEndpoint: "localhost:9081",
+		},
+		{
+			// TcpCheck dials "<Address>:<Port>", so an IPv6 literal must be bracketed.
+			name:         "ipv6 endpoint with a port is dialable",
+			endpoint:     "http://[::1]:9081",
+			answer:       "n\n",
+			wantAddress:  "[::1]",
+			wantEndpoint: "http://[::1]:9081",
+		},
+		{
+			name:         "ipv6 endpoint with no port uses the scheme default and is dialable",
+			endpoint:     "http://[::1]",
+			answer:       "n\n",
+			wantAddress:  "[::1]",
+			wantPort:     80,
+			wantEndpoint: "http://[::1]",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			wantPort := tt.wantPort
+			if wantPort == 0 {
+				wantPort = 9081
+			}
 			setupContextTestEnv(t)
 			t.Cleanup(BreakupFunc)
 			prevSilent := utils.SilentFlag
@@ -81,11 +112,12 @@ func TestResolveDockerEndpointReturnsDialableHost(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
-			if endpoint.Address != tt.wantAddress || endpoint.Port != 9081 {
-				t.Errorf("expected endpoint %s:9081, got %s:%d", tt.wantAddress, endpoint.Address, endpoint.Port)
+			wantDial := fmt.Sprintf("%s:%d", tt.wantAddress, wantPort)
+			if endpoint.Address != tt.wantAddress || endpoint.Port != wantPort {
+				t.Errorf("expected endpoint %s, got %s:%d", wantDial, endpoint.Address, endpoint.Port)
 			}
-			if !meshkitutils.TcpCheck(&endpoint, &meshkitutils.MockOptions{DesiredEndpoint: tt.wantAddress + ":9081"}) {
-				t.Errorf("expected TcpCheck to dial %s:9081, got %s:%d", tt.wantAddress, endpoint.Address, endpoint.Port)
+			if !meshkitutils.TcpCheck(&endpoint, &meshkitutils.MockOptions{DesiredEndpoint: wantDial}) {
+				t.Errorf("expected TcpCheck to dial %s, got %s:%d", wantDial, endpoint.Address, endpoint.Port)
 			}
 			if got := currCtx.GetEndpoint(); got != tt.wantEndpoint {
 				t.Errorf("expected the context endpoint %s, got %s", tt.wantEndpoint, got)
