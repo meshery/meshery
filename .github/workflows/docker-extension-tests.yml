@@ -11,17 +11,13 @@ on:
     branches:
       - "master"
     paths:
-      - "install/docker-extension/**.go"
-      - "install/docker-extension/go.mod"
-      - "install/docker-extension/go.sum"
+      - "install/docker-extension/**"
       - ".github/workflows/docker-extension-tests.yml"
   pull_request:
     branches:
       - "master"
     paths:
-      - "install/docker-extension/**.go"
-      - "install/docker-extension/go.mod"
-      - "install/docker-extension/go.sum"
+      - "install/docker-extension/**"
       - ".github/workflows/docker-extension-tests.yml"
   workflow_dispatch:
 
