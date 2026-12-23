@@ -473,6 +473,30 @@ describe('buildVarValues', () => {
     expect(selected.filter((value) => specialRe.test(value))).toEqual(selected);
     expect(nearMisses.filter((value) => specialRe.test(value))).toEqual([]);
   });
+
+  it('does not double-escape pre-escaped multi-value variables inside label_replace', () => {
+    const vars = buildVarValues([
+      { name: 'jobs', current: ['a"b', "a'b", 'a\\b', 'a^b', 'a]b', 'c'], multi: true },
+      { name: 'alias', current: ['$jobs'] },
+      { name: 'single', current: ['a"b'] },
+    ]);
+    const expectedDouble = String.raw`a\"b|a'b|a\\\\b|a\\^b|a\\]b|c`;
+    const expectedSingle = String.raw`a"b|a\'b|a\\\\b|a\\^b|a\\]b|c`;
+    const expectedBacktick = String.raw`a"b|a'b|a\\b|a\^b|a\]b|c`;
+    const query = (arg: string) => `label_replace(up, "service", ${arg}, "job", ".*")`;
+
+    expect(resolveExpr(query('"$jobs"'), vars, win)).toBe(query(`"${expectedDouble}"`));
+    expect(resolveExpr(query('"$alias"'), vars, win)).toBe(query(`"${expectedDouble}"`));
+    expect(resolveExpr(query("'$jobs'"), vars, win)).toBe(query(`'${expectedSingle}'`));
+    expect(resolveExpr(query('`$jobs`'), vars, win)).toBe(query('`' + expectedBacktick + '`'));
+    expect(resolveExpr(query('"$single"'), vars, win)).toBe(query(String.raw`"a\"b"`));
+
+    const mutated = Object.assign(
+      buildVarValues([{ name: 'jobs', current: ['a"b', 'c'], multi: true }]),
+      { jobs: 'x"y' },
+    );
+    expect(resolveExpr(query('"$jobs"'), mutated, win)).toBe(query(String.raw`"x\"y"`));
+  });
 });
 
 describe('resolveDatasourceUid', () => {

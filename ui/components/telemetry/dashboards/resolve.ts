@@ -1,5 +1,6 @@
 import {
   interpolate,
+  PRE_ESCAPED_VARS,
   quotedRegexValue,
   variableReferences,
   type RenderCustomAll,
@@ -101,14 +102,22 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
       return { value, regex, pattern };
     };
 
-  return Object.fromEntries(
+  const preEscaped = new Map<string, string>();
+  const result: VariableValues = Object.fromEntries(
     Array.from(variables, ([name, { current, custom }]) => {
       if (custom) return [name, renderCustom(name, custom)];
-      const value =
-        current.length > 1 ? current.map(escapePromqlRegexLiteral).join('|') : current[0];
-      return [name, value ?? '.*'];
+      if (current.length > 1) {
+        const value = current.map(escapePromqlRegexLiteral).join('|');
+        preEscaped.set(name, value);
+        return [name, value];
+      }
+      return [name, current[0] ?? '.*'];
     }),
   );
+  if (preEscaped.size > 0) {
+    Object.defineProperty(result, PRE_ESCAPED_VARS, { value: preEscaped });
+  }
+  return result;
 }
 
 const varName = (ref?: string): string | null => {

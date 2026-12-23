@@ -71,6 +71,12 @@ function escapeStringDelimiter(value: string, quote: string): string {
     const char = value[i];
 
     if (char === '\\') {
+      if (value[i + 1] === '\\') {
+        result += '\\\\\\\\';
+        i++;
+        continue;
+      }
+
       const escape = value
         .slice(i)
         .match(/^\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[0-7]{3})/);
@@ -295,7 +301,10 @@ export type RenderCustomAll = (
     render: (match: RegExpExecArray) => string,
   ) => string,
 ) => { value: string; regex: string; pattern: boolean };
-export type VariableValues = Record<string, string | RenderCustomAll>;
+export const PRE_ESCAPED_VARS = Symbol('preEscapedVars');
+export type VariableValues = Record<string, string | RenderCustomAll> & {
+  [PRE_ESCAPED_VARS]?: ReadonlyMap<string, string>;
+};
 
 export function interpolate<T>(
   source: string,
@@ -468,6 +477,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     interpolate(macrosIn(source), fragments, resolveFragment).join('');
   if (!expr.includes('label_replace')) return resolve(expr);
 
+  const preEscaped = varValues[PRE_ESCAPED_VARS];
   const refs = new RegExp(references.source + '|' + timeMacroReference.source, 'y');
   const replacement = (source: string, captures: Set<string>) => {
     const comment = '#[^\\r\\n]*';
@@ -531,9 +541,14 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
           if (!Object.hasOwn(varValues, key))
             return match[0].startsWith('$__') || match[0].startsWith('${__') ? match[0] : '.*';
           const v = varValues[key]!;
-          return typeof v === 'string'
-            ? body(escapeStringDelimiter(v, quote), [...parents, key])
-            : v(quote, macrosIn, nested).value;
+          if (typeof v !== 'string') return v(quote, macrosIn, nested).value;
+          const text =
+            preEscaped?.get(key) === v
+              ? quote === '"'
+                ? v
+                : escapeStringDelimiter(stringValue('"' + v + '"'), quote)
+              : escapeStringDelimiter(v, quote);
+          return body(text, [...parents, key]);
         }).slice(1, -1);
       return quote + body(literal.slice(1, -1), []) + quote;
     });
