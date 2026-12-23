@@ -199,7 +199,11 @@ const MultiSelectWrapper = (props) => {
           ...props.options.filter(
             ({ label, value }) =>
               label?.toLowerCase().includes(selectInput?.toLowerCase()) &&
-              !(props.value ?? []).some((opt) => opt.value === value),
+              (value !== undefined
+                ? !(props.value ?? []).some((opt) => opt.value === value)
+                : !(props.value ?? []).some(
+                    (opt) => opt.value === undefined && opt.label === label,
+                  )),
           ),
         ].sort(comparator),
         [],

@@ -104,6 +104,28 @@ describe('select wrappers', () => {
     expect(onChange).toHaveBeenCalledWith([firstEnvironment, secondEnvironment], []);
   });
 
+  it('handles options with undefined values without treating all of them as duplicates', () => {
+    const onChange = vi.fn();
+
+    const selectedOption = { label: 'dev', value: undefined };
+    const newOption = { label: 'prod', value: undefined };
+
+    render(
+      <MultiSelectWrapper
+        onChange={onChange}
+        options={[selectedOption, newOption]}
+        value={[selectedOption]}
+      />,
+    );
+
+    capturedSelectProps.at(-1).onChange([selectedOption, newOption], {
+      action: 'select-option',
+      option: newOption,
+    });
+
+    expect(onChange).toHaveBeenCalledWith([selectedOption, newOption], []);
+  });
+
   it('uses the theme card background for the menu in dark mode', () => {
     themeMode = 'dark';
     render(<MultiSelectWrapper onChange={vi.fn()} options={[]} value={[]} />);
