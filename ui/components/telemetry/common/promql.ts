@@ -128,13 +128,12 @@ function expandReplacement(
   const expandedValue = parts.map((part) => part.decoded).join('');
   let offset = 0;
   const body = parts.map(({ text, nameOffset, decoded, expanded }, i) => {
+    native.lastIndex = offset;
     offset += decoded.length;
-    // A trailing literal dollar must not combine with the next part to form a capture.
-    if (decoded === '$' || (expanded && /(?:^|[^$])(?:\$\$)*\$$/.test(decoded))) {
-      native.lastIndex = offset - 1;
-      if ((expanded && expandedValue[offset] === '$') || native.exec(expandedValue)?.[1])
-        return text + '$';
-    }
+    // A literal dollar before a brace must stay literal if expansion forms a capture name.
+    if (expanded && /(?:^|[^$])(?:\$\$)*\$$/.test(decoded) && expandedValue[offset] === '$')
+      return text + '$';
+    if (decoded === '$' && native.exec(expandedValue)?.[1]) return text + '$';
     // Prometheus reads $app_blue as one name. Brace a saved capture before a name suffix.
     if (expanded && render && /^[\p{L}\p{Nd}_]/u.test(expandedValue.slice(offset))) {
       const name = /(?:^|[^$])(?:\$\$)*\$([\p{L}\p{Nd}_]+)$/u.exec(decoded)?.[1];
@@ -451,19 +450,15 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       const argument = source.replace(strings, (s) => (s.startsWith('#') ? '' : s)).trim();
       if (quoted.test(argument)) break;
       const expanded = new Set<string>();
-      source = source.replace(rawRefs, (ref, braced, _f, bracket, _bf, bare, offset) => {
+      source = source.replace(rawRefs, (ref, braced, _f, bracket, _bf, bare) => {
         if (ref.startsWith('#')) return ref;
         const key = braced ?? bracket ?? bare;
         if (!key || seen.has(key)) return ref;
         expanded.add(key);
         const v = varValues[key]!;
-        const raw = typeof v === 'string' ? v : v('', macrosIn, (text) => text).value;
-        if (typeof v !== 'string' && argument === ref && quoted.exec(raw)?.[0] === raw) whole = v;
-        if (
-          /(?:^|[^$])(?:\$\$)*\$$/.test(raw) &&
-          /^\{[\p{L}\p{Nd}_]+\}/u.test(source.slice(offset + ref.length))
-        )
-          return raw + '$';
+        if (typeof v === 'string') return v;
+        const raw = v('', macrosIn, (text) => text).value;
+        if (argument === ref && quoted.exec(raw)?.[0] === raw) whole = v;
         return raw;
       });
       if (!expanded.size) break;
