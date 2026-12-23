@@ -31,15 +31,18 @@ import (
 func readDesignIndex(reader *bufio.Reader, label string, count int) (int, error) {
 	for {
 		fmt.Print(label)
-		response, readErr := reader.ReadString('\n')
-		response = strings.TrimSpace(response)
-		if readErr != nil && response == "" {
+		raw, readErr := reader.ReadString('\n')
+		if readErr != nil && raw == "" {
+			// Nothing was typed before the input ended.
 			return -1, readErr
 		}
+		response := strings.TrimSpace(raw)
 
 		index, err := strconv.Atoi(response)
 		if err != nil || index < 0 || index >= count {
-			utils.Log.Info("Invalid index")
+			// A whitespace-only final answer (no newline) lands here too, so it is
+			// reported as invalid before the read error ends the prompt.
+			utils.Log.Infof("Invalid index: enter a number from 0 to %d", count-1)
 			if readErr != nil {
 				// The answer was the last thing on the input and it was invalid.
 				return -1, readErr

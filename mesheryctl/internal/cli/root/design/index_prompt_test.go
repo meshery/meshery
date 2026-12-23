@@ -49,6 +49,7 @@ func TestReadDesignIndex(t *testing.T) {
 		{name: "closed input returns an error instead of index 0", input: "", count: 3, wantErr: true},
 		{name: "input that ends after an invalid answer returns an error", input: "abc\n", count: 3, wantErr: true},
 		{name: "input that ends after only an invalid answer without a newline returns an error", input: "abc", count: 3, wantErr: true},
+		{name: "a whitespace-only final answer without a newline returns an error", input: "   ", count: 3, wantErr: true},
 	}
 
 	for _, tt := range tests {
@@ -70,4 +71,29 @@ func TestReadDesignIndexReportsTheReadError(t *testing.T) {
 
 	_, err := readDesignIndex(bufio.NewReader(strings.NewReader("")), "", 2)
 	assert.ErrorIs(t, err, io.EOF)
+}
+
+// An invalid answer must tell the user what would be accepted, so the re-prompt
+// is self-correcting.
+func TestReadDesignIndexTellsTheValidRange(t *testing.T) {
+	logs := utils.SetupMeshkitLoggerTesting(t, false)
+
+	got, err := readDesignIndex(bufio.NewReader(strings.NewReader("abc\n1\n")), "", 3)
+
+	assert.NoError(t, err)
+	assert.Equal(t, 1, got)
+	assert.Contains(t, logs.String(), "Invalid index: enter a number from 0 to 2")
+}
+
+// A final answer that is only whitespace and has no newline is still an invalid
+// answer, so it is reported before the read error ends the prompt; it must not
+// select a design.
+func TestReadDesignIndexReportsAWhitespaceOnlyFinalAnswer(t *testing.T) {
+	logs := utils.SetupMeshkitLoggerTesting(t, false)
+
+	got, err := readDesignIndex(bufio.NewReader(strings.NewReader("   ")), "", 3)
+
+	assert.ErrorIs(t, err, io.EOF)
+	assert.Equal(t, -1, got)
+	assert.Contains(t, logs.String(), "Invalid index")
 }
