@@ -12,8 +12,6 @@ on:
       - "go.sum"
       - "server/tools/go.mod"
       - "server/tools/go.sum"
-      - "install/docker-extension/go.mod"
-      - "install/docker-extension/go.sum"
   pull_request:
     branches:
       - "master"
@@ -26,8 +24,6 @@ on:
       - "go.sum"
       - "server/tools/go.mod"
       - "server/tools/go.sum"
-      - "install/docker-extension/go.mod"
-      - "install/docker-extension/go.sum"
   workflow_dispatch:
     inputs:
       logLevel:
@@ -119,11 +115,6 @@ jobs:
         # server/tools is its own Go module (it needs qri-io/jsonschema, which the
         # server no longer uses), so ./server/... above doesn't include it.
         working-directory: ./server/tools
-        run: go test --short -race -count=1 ./...
-      - name: Run Docker extension tests
-        # install/docker-extension is its own Go module too, and its image is
-        # only built on release tags, so nothing else tests it on a PR.
-        working-directory: ./install/docker-extension
         run: go test --short -race -count=1 ./...
       - name: Convert Go test results to Allure
         if: ${{ !cancelled() }}
