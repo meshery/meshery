@@ -447,8 +447,8 @@ func TestQueryRangeValidUIDNoResolution(t *testing.T) {
 	}
 }
 
-// TestQueryRangeUnresolvableSurfacesOriginalError verifies that when the ref
-// can't be resolved, the original 404 is returned rather than masked.
+// TestQueryRangeUnresolvableSurfacesOriginalError verifies that a successful
+// lookup with no matching datasource yields a DatasourceNotFoundError.
 func TestQueryRangeUnresolvableSurfacesOriginalError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/datasources" {
