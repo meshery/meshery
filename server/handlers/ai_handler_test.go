@@ -1,0 +1,178 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/ai"
+	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
+)
+
+type aiTestProvider struct {
+	models.DefaultLocalProvider
+	conns []*connections.Connection
+	creds map[uuid.UUID]*models.Credential
+}
+
+func (p *aiTestProvider) GetConnections(_ *http.Request, _ string, _, _ int, _, _, _ string, _ []string, _, _ []string, _ string) (*connections.ConnectionPage, error) {
+	return &connections.ConnectionPage{
+		Connections: p.conns,
+		TotalCount:  len(p.conns),
+	}, nil
+}
+
+func (p *aiTestProvider) GetCredentialByID(_ string, credentialID uuid.UUID) (*models.Credential, int, error) {
+	cred, ok := p.creds[credentialID]
+	if !ok {
+		return nil, http.StatusNotFound, models.ErrResultNotFound(nil)
+	}
+	return cred, http.StatusOK, nil
+}
+
+func TestGetAIModelsAuthAndProviderGuards(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+	req := httptest.NewRequest(http.MethodGet, "/api/ai/models", nil)
+
+	rec := httptest.NewRecorder()
+	h.GetAIModels(rec, req, nil, nil, &aiTestProvider{})
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for nil user, got %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	h.GetAIModels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, nil)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 for nil provider, got %d", rec.Code)
+	}
+}
+
+func TestGetAIModelsUnconfiguredAndPartialFailureAndCache(t *testing.T) {
+	t.Setenv("OLLAMA_HOST", "")
+	t.Setenv("OPENAI_API_KEY", "")
+
+	var ollamaHits atomic.Int32
+	ollamaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ollamaHits.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"models": []map[string]string{{"name": "llama3.2"}},
+		})
+	}))
+	defer ollamaSrv.Close()
+
+	// Closed TLS server simulates an unreachable OpenAI-compatible endpoint.
+	openaiSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	openaiURL := openaiSrv.URL
+	openaiSrv.Close()
+
+	const sentinelSecret = "sk-secret-never-leak-in-response"
+	credID := uuid.Must(uuid.NewV4())
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	p := &aiTestProvider{
+		conns: []*connections.Connection{
+			{
+				Kind:           aiConnectionKind,
+				ConnectionType: aiConnectionType,
+				SubType:        "ollama",
+				Status:         connections.CONNECTED,
+				Metadata: map[string]interface{}{
+					"baseUrl":     ollamaSrv.URL,
+					"hostingMode": ai.HostingModeLocal,
+					"localOnly":   true,
+				},
+			},
+			{
+				Kind:           aiConnectionKind,
+				ConnectionType: aiConnectionType,
+				SubType:        "openai",
+				Status:         connections.CONNECTED,
+				CredentialID:   &credID,
+				Metadata: map[string]interface{}{
+					"baseUrl":     openaiURL,
+					"hostingMode": ai.HostingModeCloud,
+					"localOnly":   false,
+				},
+			},
+		},
+		creds: map[uuid.UUID]*models.Credential{
+			credID: {
+				ID:     credID,
+				Secret: map[string]interface{}{"apiKey": sentinelSecret},
+			},
+		},
+	}
+
+	h := &Handler{
+		log:          newTestLogger(t),
+		aiHTTPClient: ollamaSrv.Client(),
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/ai/models", nil)
+	rec := httptest.NewRecorder()
+	h.GetAIModels(rec, req, nil, user, p)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on partial failure, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), sentinelSecret) {
+		t.Fatalf("response leaked credential secret")
+	}
+
+	var resp ai.ModelsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(resp.Models) != 1 || resp.Models[0].ID != "llama3.2" {
+		t.Fatalf("unexpected models: %+v", resp.Models)
+	}
+	if resp.Providers["ollama"].Status != ai.StatusOK {
+		t.Fatalf("expected ollama status ok, got %+v", resp.Providers["ollama"])
+	}
+	if resp.Providers["openai"].Status != ai.StatusError || resp.Providers["openai"].Code != "unreachable" {
+		t.Fatalf("expected openai unreachable status, got %+v", resp.Providers["openai"])
+	}
+
+	// Second request should hit the short-lived cache without hitting Ollama again.
+	rec2 := httptest.NewRecorder()
+	h.GetAIModels(rec2, httptest.NewRequest(http.MethodGet, "/api/ai/models", nil), nil, user, p)
+	if ollamaHits.Load() != 1 {
+		t.Fatalf("expected cached response (1 hit), got %d hits", ollamaHits.Load())
+	}
+
+	// ?refresh=true bypasses the cache.
+	rec3 := httptest.NewRecorder()
+	h.GetAIModels(rec3, httptest.NewRequest(http.MethodGet, "/api/ai/models?refresh=true", nil), nil, user, p)
+	if ollamaHits.Load() != 2 {
+		t.Fatalf("expected refresh=true to bypass cache (2 hits), got %d hits", ollamaHits.Load())
+	}
+}
+
+func TestGetAIModelsAllUnconfigured(t *testing.T) {
+	t.Setenv("OLLAMA_HOST", "")
+	t.Setenv("OPENAI_API_KEY", "")
+
+	h := &Handler{log: newTestLogger(t)}
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	rec := httptest.NewRecorder()
+	h.GetAIModels(rec, httptest.NewRequest(http.MethodGet, "/api/ai/models", nil), nil, user, &aiTestProvider{})
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", rec.Code)
+	}
+	var resp ai.ModelsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(resp.Models) != 0 {
+		t.Fatalf("expected 0 models, got %d", len(resp.Models))
+	}
+	if resp.Providers["ollama"].Status != ai.StatusUnconfigured || resp.Providers["openai"].Status != ai.StatusUnconfigured {
+		t.Fatalf("expected both providers unconfigured, got %+v", resp.Providers)
+	}
+}

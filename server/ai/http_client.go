@@ -1,0 +1,108 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// HTTPClient wraps net/http.Client with bounded response reading, JSON helpers,
+// and consistent timeout/error mapping for AI providers.
+type HTTPClient struct {
+	provider          string
+	baseURL           string
+	apiKey            string
+	client            *http.Client
+	discoveryTimeout  time.Duration
+	completionTimeout time.Duration
+}
+
+// NewHTTPClient constructs an HTTPClient with safe defaults and TLS verification enabled.
+func NewHTTPClient(provider, baseURL, apiKey string, discoveryTimeout, completionTimeout time.Duration, client *http.Client) *HTTPClient {
+	if discoveryTimeout <= 0 {
+		discoveryTimeout = DefaultDiscoveryTimeout
+	}
+	if completionTimeout <= 0 {
+		completionTimeout = DefaultCompletionTimeout
+	}
+	if client == nil {
+		client = &http.Client{}
+	}
+	return &HTTPClient{
+		provider:          provider,
+		baseURL:           strings.TrimRight(baseURL, "/"),
+		apiKey:            apiKey,
+		client:            client,
+		discoveryTimeout:  discoveryTimeout,
+		completionTimeout: completionTimeout,
+	}
+}
+
+// DoJSON sends an HTTP request with optional JSON body, enforces the given
+// timeout (if ctx does not already have an earlier deadline), and decodes a
+// JSON response into out (if out is non-nil).
+func (c *HTTPClient) DoJSON(ctx context.Context, method, path string, isCompletion bool, reqBody any, out any) error {
+	timeout := c.discoveryTimeout
+	if isCompletion {
+		timeout = c.completionTimeout
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline && timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	var bodyReader io.Reader
+	if reqBody != nil {
+		payload, err := json.Marshal(reqBody)
+		if err != nil {
+			return &ProviderError{Provider: c.provider, Sentinel: ErrInvalidConfig, Message: "failed to encode request"}
+		}
+		bodyReader = bytes.NewReader(payload)
+	}
+
+	target := c.baseURL + "/" + strings.TrimLeft(path, "/")
+	req, err := http.NewRequestWithContext(ctx, method, target, bodyReader)
+	if err != nil {
+		return &ProviderError{Provider: c.provider, Sentinel: ErrInvalidConfig, Message: "invalid request URL"}
+	}
+	req.Header.Set("Accept", "application/json")
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	}
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return MapTransportError(c.provider, err)
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, MaxResponseBodyBytes))
+		_ = resp.Body.Close()
+	}()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return MapHTTPStatus(c.provider, resp.StatusCode)
+	}
+
+	if out == nil {
+		return nil
+	}
+
+	limited := io.LimitReader(resp.Body, MaxResponseBodyBytes)
+	if err := json.NewDecoder(limited).Decode(out); err != nil {
+		return &ProviderError{
+			Provider: c.provider,
+			Sentinel: ErrProviderUnreachable,
+			Message:  fmt.Sprintf("invalid JSON response: %v", err),
+		}
+	}
+	return nil
+}

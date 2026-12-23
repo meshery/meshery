@@ -1,0 +1,312 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/meshery/meshery/server/ai"
+	"github.com/meshery/meshery/server/ai/providers/ollama"
+	"github.com/meshery/meshery/server/ai/providers/openai"
+	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/schemas/models/core"
+)
+
+const (
+	aiConnectionKind = "aiProvider"
+	aiConnectionType = "ai"
+)
+
+type aiModelsCacheEntry struct {
+	response  ai.ModelsResponse
+	expiresAt time.Time
+}
+
+type aiModelsCache struct {
+	mu      sync.RWMutex
+	entries map[string]aiModelsCacheEntry
+}
+
+func (c *aiModelsCache) get(userID string, now time.Time) (ai.ModelsResponse, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.entries == nil {
+		return ai.ModelsResponse{}, false
+	}
+	entry, ok := c.entries[userID]
+	if !ok || now.After(entry.expiresAt) {
+		return ai.ModelsResponse{}, false
+	}
+	return cloneModelsResponse(entry.response), true
+}
+
+func (c *aiModelsCache) set(userID string, resp ai.ModelsResponse, now time.Time, ttl time.Duration) {
+	if ttl <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]aiModelsCacheEntry)
+	}
+	c.entries[userID] = aiModelsCacheEntry{
+		response:  cloneModelsResponse(resp),
+		expiresAt: now.Add(ttl),
+	}
+}
+
+func cloneModelsResponse(src ai.ModelsResponse) ai.ModelsResponse {
+	modelsCopy := make([]ai.ModelInfo, len(src.Models))
+	for i, m := range src.Models {
+		var caps []string
+		if len(m.Capabilities) > 0 {
+			caps = append([]string(nil), m.Capabilities...)
+		}
+		modelsCopy[i] = ai.ModelInfo{
+			ID:           m.ID,
+			Provider:     m.Provider,
+			Name:         m.Name,
+			Capabilities: caps,
+		}
+	}
+	providersCopy := make(map[string]ai.ProviderStatus, len(src.Providers))
+	for k, v := range src.Providers {
+		providersCopy[k] = v
+	}
+	return ai.ModelsResponse{
+		Models:    modelsCopy,
+		Providers: providersCopy,
+	}
+}
+
+// GetAIModels handles GET /api/ai/models. It discovers available models across
+// the authenticated user's configured AI provider connections (plus local dev
+// environment fallbacks when no connection is configured for a provider),
+// returning partial-failure status per provider rather than failing the whole
+// request when one backend is unreachable or unconfigured.
+func (h *Handler) GetAIModels(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
+	if user == nil {
+		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if isNilProvider(provider) {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
+	userID := user.ID.String()
+	refresh := strings.EqualFold(req.URL.Query().Get("refresh"), "true")
+	now := time.Now()
+	if !refresh {
+		if cached, ok := h.aiModelsCache.get(userID, now); ok {
+			writeAIModelsJSON(w, cached)
+			return
+		}
+	}
+
+	page, err := provider.GetConnections(req, userID, 0, 100, "", "", "", nil, []string{aiConnectionKind}, []string{aiConnectionType}, "")
+	if err != nil {
+		wrappedErr := ErrGetConnections(err)
+		if h.log != nil {
+			h.log.Error(wrappedErr)
+		}
+		writeMeshkitError(w, wrappedErr, http.StatusInternalServerError)
+		return
+	}
+
+	token, _ := req.Context().Value(models.TokenCtxKey).(string)
+	registry := ai.NewRegistry()
+	statusOverrides := make(map[string]ai.ProviderStatus)
+	seenProviders := make(map[string]bool)
+
+	if page != nil {
+		for _, conn := range page.Connections {
+			if conn == nil {
+				continue
+			}
+			if conn.Status == connections.IGNORED || conn.Status == connections.DELETED || conn.Status == connections.DISCONNECTED {
+				continue
+			}
+			slug := strings.ToLower(strings.TrimSpace(conn.SubType))
+			if slug == "" {
+				continue
+			}
+			seenProviders[slug] = true
+
+			cfg, cfgErr := h.buildProviderConfigFromConnection(token, slug, conn, provider)
+			if cfgErr != nil {
+				statusOverrides[slug] = ai.ProviderStatus{
+					Status: ai.StatusError,
+					Code:   ai.ErrorCode(cfgErr),
+					Error:  ai.SanitizedMessage(cfgErr),
+				}
+				continue
+			}
+
+			prov, provErr := h.instantiateProvider(slug, cfg)
+			if provErr != nil {
+				statusOverrides[slug] = ai.ProviderStatus{
+					Status: ai.StatusError,
+					Code:   ai.ErrorCode(provErr),
+					Error:  ai.SanitizedMessage(provErr),
+				}
+				continue
+			}
+			if regErr := registry.Register(prov); regErr != nil {
+				statusOverrides[slug] = ai.ProviderStatus{
+					Status: ai.StatusError,
+					Code:   ai.ErrorCode(regErr),
+					Error:  ai.SanitizedMessage(regErr),
+				}
+			}
+		}
+	}
+
+	// Local dev environment variable fallbacks (never persisted).
+	h.applyEnvProviderFallback(ollama.ProviderName, os.Getenv("OLLAMA_HOST"), seenProviders, registry, statusOverrides)
+	h.applyEnvProviderFallback(openai.ProviderName, os.Getenv("OPENAI_API_KEY"), seenProviders, registry, statusOverrides)
+
+	resp := registry.ListAllModels(req.Context())
+	for k, v := range statusOverrides {
+		if _, exists := resp.Providers[k]; !exists {
+			resp.Providers[k] = v
+		}
+	}
+	for _, slug := range []string{ollama.ProviderName, openai.ProviderName} {
+		if _, exists := resp.Providers[slug]; !exists {
+			resp.Providers[slug] = ai.ProviderStatus{Status: ai.StatusUnconfigured}
+		}
+	}
+
+	h.aiModelsCache.set(userID, resp, now, ai.DefaultCacheTTL)
+	writeAIModelsJSON(w, resp)
+}
+
+func (h *Handler) buildProviderConfigFromConnection(token, slug string, conn *connections.Connection, provider models.Provider) (ai.ProviderConfig, error) {
+	baseURL, _ := conn.Metadata["baseUrl"].(string)
+	defaultModel, _ := conn.Metadata["defaultModel"].(string)
+	hostingMode, _ := conn.Metadata["hostingMode"].(string)
+	localOnly, _ := conn.Metadata["localOnly"].(bool)
+
+	var timeout time.Duration
+	switch v := conn.Metadata["timeoutSeconds"].(type) {
+	case float64:
+		if v > 0 {
+			timeout = time.Duration(v * float64(time.Second))
+		}
+	case int:
+		if v > 0 {
+			timeout = time.Duration(v) * time.Second
+		}
+	}
+
+	apiKey := ""
+	if credID := core.UUIDOrUUIDNil(conn.CredentialID); !credID.IsNil() {
+		cred, _, err := provider.GetCredentialByID(token, credID)
+		if err != nil {
+			return ai.ProviderConfig{}, &ai.ProviderError{
+				Provider: slug,
+				Sentinel: ai.ErrInvalidConfig,
+				Message:  "failed to resolve provider credential",
+			}
+		}
+		if cred != nil {
+			apiKey = resolveAICredentialSecret(cred.Secret)
+		}
+	}
+
+	return ai.ProviderConfig{
+		Name:              slug,
+		BaseURL:           baseURL,
+		APIKey:            apiKey,
+		DefaultModel:      defaultModel,
+		HostingMode:       hostingMode,
+		LocalOnly:         localOnly,
+		DiscoveryTimeout:  timeout,
+		CompletionTimeout: timeout,
+	}, nil
+}
+
+func resolveAICredentialSecret(secret map[string]interface{}) string {
+	if s := models.CredentialAuthSecret(secret); s != "" {
+		return s
+	}
+	payload := models.CredentialPayload(secret)
+	if payload == nil {
+		return ""
+	}
+	if apiKey, ok := payload["apiKey"].(string); ok && apiKey != "" {
+		return apiKey
+	}
+	return ""
+}
+
+func (h *Handler) instantiateProvider(slug string, cfg ai.ProviderConfig) (ai.LLMProvider, error) {
+	switch slug {
+	case ollama.ProviderName:
+		return ollama.New(cfg, h.aiHTTPClient)
+	case openai.ProviderName:
+		return openai.New(cfg, h.aiHTTPClient)
+	default:
+		return nil, &ai.ProviderError{
+			Provider: slug,
+			Sentinel: ai.ErrInvalidConfig,
+			Message:  "unsupported AI provider",
+		}
+	}
+}
+
+func (h *Handler) applyEnvProviderFallback(slug, envVal string, seen map[string]bool, registry *ai.Registry, statusOverrides map[string]ai.ProviderStatus) {
+	if seen[slug] || strings.TrimSpace(envVal) == "" {
+		return
+	}
+	var cfg ai.ProviderConfig
+	switch slug {
+	case ollama.ProviderName:
+		cfg = ai.ProviderConfig{
+			Name:        ollama.ProviderName,
+			BaseURL:     strings.TrimSpace(envVal),
+			HostingMode: ai.HostingModeLocal,
+			LocalOnly:   true,
+		}
+	case openai.ProviderName:
+		cfg = ai.ProviderConfig{
+			Name:        openai.ProviderName,
+			APIKey:      strings.TrimSpace(envVal),
+			HostingMode: ai.HostingModeCloud,
+		}
+	default:
+		return
+	}
+
+	prov, err := h.instantiateProvider(slug, cfg)
+	if err != nil {
+		statusOverrides[slug] = ai.ProviderStatus{
+			Status: ai.StatusError,
+			Code:   ai.ErrorCode(err),
+			Error:  ai.SanitizedMessage(err),
+		}
+		return
+	}
+	if err := registry.Register(prov); err != nil {
+		statusOverrides[slug] = ai.ProviderStatus{
+			Status: ai.StatusError,
+			Code:   ai.ErrorCode(err),
+			Error:  ai.SanitizedMessage(err),
+		}
+	}
+}
+
+func writeAIModelsJSON(w http.ResponseWriter, resp ai.ModelsResponse) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		http.Error(w, "failed to encode response", http.StatusInternalServerError)
+	}
+}
