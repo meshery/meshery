@@ -478,8 +478,7 @@ func (m *mockCloud) resend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, m.state())
 }
 
-// bodies returns the create bodies received so far; the handler may still be
-// finishing a connection the client already saw closed, so read under the lock.
+// rejectsPassword reports whether the mock provider rejects pw.
 func (m *mockCloud) rejectsPassword(pw string) bool {
 	for _, r := range m.rejectPasswords {
 		if r == pw {
@@ -489,6 +488,8 @@ func (m *mockCloud) rejectsPassword(pw string) bool {
 	return false
 }
 
+// bodies returns the create bodies received so far; the handler may still be
+// finishing a connection the client already saw closed, so read under the lock.
 func (m *mockCloud) bodies() [][]byte {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1195,11 +1196,51 @@ func TestSignupProofOfWorkRetriesAreBounded(t *testing.T) {
 	m.powReused = signupMaxCreateTries
 	f, _, _ := newTestFlow(m, &scriptedPrompter{})
 	_, err := f.run(context.Background(), testInput)
-	if err == nil {
-		t.Fatal("expected the run to end after the last allowed attempt")
-	}
+	assertProofOfWorkRefusal(t, err)
 	if len(m.bodies()) != signupMaxCreateTries {
 		t.Errorf("create attempts = %d, want %d", len(m.bodies()), signupMaxCreateTries)
+	}
+}
+
+// A password rejection between proof-of-work failures does not reset the
+// proof-of-work budget: signupMaxCreateTries bounds the total number of
+// unusable challenges in one run, however many passwords are rejected.
+func TestSignupPasswordRejectionDoesNotResetProofOfWorkBudget(t *testing.T) {
+	m := newMockCloud(t)
+	m.powReused = signupMaxCreateTries - 1
+	m.rejectPasswords = []string{testInput.Password}
+	// After the unusable challenges and the rejected password, the next
+	// create gets one more unusable challenge.
+	m.onCreate = func() {
+		if len(m.createBodies) == signupMaxCreateTries+1 {
+			m.powReused = 1
+		}
+	}
+	p := &scriptedPrompter{passwords: []string{"an accepted passphrase", "an accepted passphrase"}}
+	f, _, _ := newTestFlow(m, p)
+	_, err := f.run(context.Background(), testInput)
+	assertProofOfWorkRefusal(t, err)
+	if len(p.passwords) != 0 {
+		t.Errorf("the rejected password was not re-prompted: %d answers left", len(p.passwords))
+	}
+	if got, want := len(m.bodies()), signupMaxCreateTries+1; got != want {
+		t.Errorf("create attempts = %d, want %d", got, want)
+	}
+}
+
+// assertProofOfWorkRefusal checks that err is the sign-up refusal for the
+// provider's proof_of_work_reused answer, so a test proves the run ended
+// because the proof-of-work retry budget ran out.
+func assertProofOfWorkRefusal(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected the run to end with the provider's proof-of-work refusal")
+	}
+	if got := meshkitErrors.GetCode(err); got != ErrSignupRefusedCode {
+		t.Fatalf("code = %q, want %q: %v", got, ErrSignupRefusedCode, err)
+	}
+	if want := string(signupmodel.AccountSignupErrorCodeProofOfWorkReused); !strings.Contains(err.Error(), want) {
+		t.Fatalf("refusal does not name %q: %v", want, err)
 	}
 }
 
