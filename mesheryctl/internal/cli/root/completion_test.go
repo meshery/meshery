@@ -104,7 +104,7 @@ func TestCompletionWritesToConfiguredWriter(t *testing.T) {
 
 			script := out.String()
 			lines := strings.Split(strings.TrimSuffix(script, "\n"), "\n")
-			if len(lines) == 0 || lines[0] != tt.openMarker {
+			if lines[0] != tt.openMarker {
 				t.Fatalf("%s script: expected first line %q, wrote %d bytes", tt.shell, tt.openMarker, len(script))
 			}
 			endLines := len(strings.Split(tt.endMarker, "\n"))
