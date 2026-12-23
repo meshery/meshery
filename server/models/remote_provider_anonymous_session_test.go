@@ -69,7 +69,8 @@ func jwtCookie(rec *httptest.ResponseRecorder) *http.Cookie {
 }
 
 // TestInterceptAnonymousSession_RejectsInvalidMesheryServerURL verifies that
-// missing, empty, and incorrectly typed server URLs are rejected safely.
+// missing, empty, wrong-type, malformed, relative, and non-HTTP(S) server URLs
+// are rejected safely.
 func TestInterceptAnonymousSession_RejectsInvalidMesheryServerURL(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
