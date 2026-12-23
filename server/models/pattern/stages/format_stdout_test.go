@@ -5,13 +5,21 @@ import (
 	"os"
 	"testing"
 
+	component "github.com/meshery/schemas/models/v1beta2/component"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 )
 
 // TestFormatDoesNotWriteToStdout ensures the Format stage stays silent: it runs
 // on every design deploy, so debug output would leak into server logs.
 func TestFormatDoesNotWriteToStdout(t *testing.T) {
-	data := &Data{Pattern: &pattern.PatternFile{}}
+	comp := &component.ComponentDefinition{
+		Configuration: map[string]interface{}{
+			"CA Bundle": "bundle",
+		},
+	}
+	data := &Data{Pattern: &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{comp},
+	}}
 
 	out := captureStdout(t, func() {
 		Format()(data, nil, nil)
@@ -19,6 +27,9 @@ func TestFormatDoesNotWriteToStdout(t *testing.T) {
 
 	if out != "" {
 		t.Fatalf("Format wrote to stdout: %q", out)
+	}
+	if got := comp.Configuration["caBundle"]; got != "bundle" {
+		t.Fatalf("Format configuration = %#v, want de-formatted caBundle", comp.Configuration)
 	}
 }
 
