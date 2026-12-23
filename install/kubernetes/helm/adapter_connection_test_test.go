@@ -76,6 +76,9 @@ func TestAdapterConnectionTestChecksServiceWithoutJoiningIt(t *testing.T) {
 				if len(svc.Spec.Ports) != 1 || len(hook.Spec.Containers) != 1 {
 					t.Fatalf("expected one Service port and one test container, got %v and %d", svc.Spec.Ports, len(hook.Spec.Containers))
 				}
+				if scenario == "overrides" && (svc.Name != "custom-adapter" || svc.Spec.Ports[0].Port != 19081) {
+					t.Fatalf("Service is %s:%d, want the overrides custom-adapter:19081", svc.Name, svc.Spec.Ports[0].Port)
+				}
 				container := hook.Spec.Containers[0]
 				got := slices.Concat(container.Command, container.Args)
 				want := []string{"nc", "-z", "-w", "5", svc.Name, strconv.Itoa(int(svc.Spec.Ports[0].Port))}
