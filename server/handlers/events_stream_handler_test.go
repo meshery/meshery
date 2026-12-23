@@ -414,3 +414,178 @@ func TestSubscribeEventsHandler_RepeatedEventIDsReplay(t *testing.T) {
 	cancel2()
 	<-done2
 }
+
+func TestSubscribeEventsHandler_BatchesBurstInSingleFlush(t *testing.T) {
+	h := newEventsTestHandler(t)
+	userID := uuid.Must(uuid.NewV4())
+	user := &models.User{ID: userID}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/system/events/subscribe", nil).WithContext(ctx)
+
+	writeCh := make(chan struct{}, 16)
+	rec := newSSERecorder(writeCh)
+
+	done := make(chan struct{})
+	go func() {
+		h.SubscribeEventsHandler(rec, req, nil, user, nil)
+		close(done)
+	}()
+
+	select {
+	case <-rec.readyCh:
+	case <-time.After(testTimeout):
+		t.Fatal("timed out waiting for SSE handler subscription")
+	}
+
+	const burst = 10
+	evs := make([]*events.Event, burst)
+	for i := 0; i < burst; i++ {
+		evs[i] = newTestEventWithID(userID, fmt.Sprintf("burst-%d", i))
+		h.config.EventBroadcaster.Publish(userID, evs[i])
+	}
+
+	waitForBodyContains(t, rec, writeCh, fmt.Sprintf("burst-%d", burst-1))
+
+	body := rec.body.String()
+	for i, ev := range evs {
+		wantID := fmt.Sprintf("id: %s:", ev.ID.String())
+		if !strings.Contains(body, wantID) {
+			t.Fatalf("event %d missing cursor framing %q", i, wantID)
+		}
+		if !strings.Contains(body, fmt.Sprintf("burst-%d", i)) {
+			t.Fatalf("event %d missing from body", i)
+		}
+	}
+
+	// 1 header flush + 1 batched flush for the entire burst.
+	if got := rec.flushes.Load(); got != 2 {
+		t.Fatalf("flushes = %d, want 2 (1 header + 1 batch)", got)
+	}
+
+	cancel()
+	<-done
+}
+
+func TestSubscribeEventsHandler_ReplaysBatchInSingleFlush(t *testing.T) {
+	h := newEventsTestHandler(t)
+	userID := uuid.Must(uuid.NewV4())
+	user := &models.User{ID: userID}
+
+	anchor := newTestEventWithID(userID, "anchor")
+	h.config.EventBroadcaster.Publish(userID, anchor)
+	const replayed = 8
+	for i := 0; i < replayed; i++ {
+		h.config.EventBroadcaster.Publish(userID, newTestEventWithID(userID, fmt.Sprintf("replay-%d", i)))
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/system/events/subscribe", nil).WithContext(ctx)
+	req.Header.Set("Last-Event-ID", anchor.ID.String())
+
+	writeCh := make(chan struct{}, 16)
+	rec := newSSERecorder(writeCh)
+
+	done := make(chan struct{})
+	go func() {
+		h.SubscribeEventsHandler(rec, req, nil, user, nil)
+		close(done)
+	}()
+
+	waitForBodyContains(t, rec, writeCh, fmt.Sprintf("replay-%d", replayed-1))
+
+	// 1 header flush + 1 replay batch flush.
+	if got := rec.flushes.Load(); got != 2 {
+		t.Fatalf("flushes = %d, want 2 (1 header + 1 replay batch)", got)
+	}
+
+	cancel()
+	<-done
+}
+
+func TestSubscribeEventsHandler_RespectsMaxBatchSize(t *testing.T) {
+	h := newEventsTestHandler(t)
+	userID := uuid.Must(uuid.NewV4())
+	user := &models.User{ID: userID}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/system/events/subscribe", nil).WithContext(ctx)
+
+	writeCh := make(chan struct{}, 32)
+	rec := newSSERecorder(writeCh)
+
+	done := make(chan struct{})
+	go func() {
+		h.SubscribeEventsHandler(rec, req, nil, user, nil)
+		close(done)
+	}()
+
+	select {
+	case <-rec.readyCh:
+	case <-time.After(testTimeout):
+		t.Fatal("timed out waiting for SSE handler subscription")
+	}
+
+	total := eventStreamMaxBatchSize + 5
+	for i := 0; i < total; i++ {
+		h.config.EventBroadcaster.Publish(userID, newTestEventWithID(userID, fmt.Sprintf("cap-%d", i)))
+	}
+
+	waitForBodyContains(t, rec, writeCh, fmt.Sprintf("cap-%d", total-1))
+
+	// 1 header flush + 2 batch flushes (maxBatchSize + remaining 5).
+	if got := rec.flushes.Load(); got != 3 {
+		t.Fatalf("flushes = %d, want 3 (1 header + 2 batches)", got)
+	}
+
+	cancel()
+	<-done
+}
+
+func TestSubscribeEventsHandler_RespectsMaxBatchBytes(t *testing.T) {
+	h := newEventsTestHandler(t)
+	userID := uuid.Must(uuid.NewV4())
+	user := &models.User{ID: userID}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/system/events/subscribe", nil).WithContext(ctx)
+
+	writeCh := make(chan struct{}, 16)
+	rec := newSSERecorder(writeCh)
+
+	done := make(chan struct{})
+	go func() {
+		h.SubscribeEventsHandler(rec, req, nil, user, nil)
+		close(done)
+	}()
+
+	select {
+	case <-rec.readyCh:
+	case <-time.After(testTimeout):
+		t.Fatal("timed out waiting for SSE handler subscription")
+	}
+
+	largeDesc := strings.Repeat("x", eventStreamMaxBatchBytes/2)
+	for i := 0; i < 3; i++ {
+		h.config.EventBroadcaster.Publish(userID, newTestEventWithID(userID, fmt.Sprintf("big-%d-%s", i, largeDesc)))
+	}
+
+	waitForBodyContains(t, rec, writeCh, "big-2-")
+
+	body := rec.body.String()
+	for i := 0; i < 3; i++ {
+		if !strings.Contains(body, fmt.Sprintf("big-%d-", i)) {
+			t.Fatalf("missing large event %d in SSE output", i)
+		}
+	}
+	if got := rec.flushes.Load(); got < 3 {
+		t.Fatalf("flushes = %d, want >= 3 (header + split byte-cap batches)", got)
+	}
+
+	cancel()
+	<-done
+}
