@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -101,6 +102,23 @@ func staticUUID(seed interface{}) uuid.UUID {
 	return uuid.NewV5(uuid.NamespaceDNS, canonicalSeed(seed))
 }
 
+type compiledRegexEntry struct {
+	re  *regexp.Regexp
+	err error
+}
+
+var regexCache sync.Map
+
+func compileRegexCached(pattern string) (*regexp.Regexp, error) {
+	if cached, ok := regexCache.Load(pattern); ok {
+		entry := cached.(compiledRegexEntry)
+		return entry.re, entry.err
+	}
+	re, err := regexp.Compile(pattern)
+	regexCache.Store(pattern, compiledRegexEntry{re: re, err: err})
+	return re, err
+}
+
 // matchName checks if a component name matches a selector pattern.
 // Supports wildcards ("*"), exact match, and regex match.
 func matchName(name, pattern string) bool {
@@ -110,8 +128,8 @@ func matchName(name, pattern string) bool {
 	if name == pattern {
 		return true
 	}
-	matched, err := regexp.MatchString(pattern, name)
-	return err == nil && matched
+	re, err := compileRegexCached(pattern)
+	return err == nil && re.MatchString(name)
 }
 
 // resolvePath resolves wildcards ("_") in a path against an object.
