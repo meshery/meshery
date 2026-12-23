@@ -880,8 +880,15 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 		return
 	}
 
+	serverURL, ok := req.Context().Value(MesheryServerURL).(string)
+	if !ok || serverURL == "" {
+		l.Log.Error(fmt.Errorf("unable to initiate anonymous session: missing or invalid Meshery server URL"))
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
+
 	credential := make(map[string]interface{}, 0)
-	connectionPayload := connections.BuildMesheryConnectionPayload(req.Context().Value(MesheryServerURL).(string), credential)
+	connectionPayload := connections.BuildMesheryConnectionPayload(serverURL, credential)
 
 	anonnymouseUserEp := providerURL.JoinPath(ep)
 
@@ -1017,7 +1024,12 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 	l.Log.Info(fmt.Sprintf("[AUTH_FLOW] step=InitiateLogin action=start path=%s", r.URL.Path))
 
 	_, supportsAnonymousUserSessions := l.GetProviderProperties().Capabilities.GetEndpointForFeature(PersistAnonymousUser)
-	baseCallbackURL := r.Context().Value(MesheryServerCallbackURL).(string)
+	baseCallbackURL, ok := r.Context().Value(MesheryServerCallbackURL).(string)
+	if !ok || baseCallbackURL == "" {
+		l.Log.Error(fmt.Errorf("unable to initiate login: missing or invalid Meshery server callback URL"))
+		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
+		return
+	}
 
 	// Support for deep-link and redirection to land user on their originally requested page post authentication instead of dropping user on the root (home) page.
 	refURLqueryParam := r.URL.Query().Get("ref")
@@ -4958,20 +4970,25 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// stale value can't override the next login flow.
 	l.clearRefCookie(w)
 
-	l.postLoginWG.Add(1)
-	go func() {
-		defer l.postLoginWG.Done()
-		credential := make(map[string]interface{}, 0)
-		var temp *core.Uuid
-		credential["token"] = temp
+	serverURL, hasServerURL := r.Context().Value(MesheryServerURL).(string)
+	if hasServerURL && serverURL != "" {
+		l.postLoginWG.Add(1)
+		go func() {
+			defer l.postLoginWG.Done()
+			credential := make(map[string]interface{}, 0)
+			var temp *core.Uuid
+			credential["token"] = temp
 
-		connectionPayload := connections.BuildMesheryConnectionPayload(r.Context().Value(MesheryServerURL).(string), credential)
+			connectionPayload := connections.BuildMesheryConnectionPayload(serverURL, credential)
 
-		_, err := l.SaveConnection(connectionPayload, tokenString, true)
-		if err != nil {
-			l.Log.Error(ErrSaveConnection(err))
-		}
-	}()
+			_, err := l.SaveConnection(connectionPayload, tokenString, true)
+			if err != nil {
+				l.Log.Error(ErrSaveConnection(err))
+			}
+		}()
+	} else {
+		l.Log.Error(fmt.Errorf("[TokenHandler] skipping connection persistence: missing or invalid Meshery server URL"))
+	}
 
 	// Pre-warm the per-user capabilities cache so that the first client hit
 	// to /api/provider/capabilities after login doesn't pay for a full
