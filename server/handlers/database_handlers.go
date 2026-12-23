@@ -11,13 +11,25 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/server/models"
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
-	"github.com/meshery/meshkit/utils"
 	system "github.com/meshery/schemas/models/v1beta1/system"
 	"github.com/spf13/viper"
 )
 
 func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if h == nil || h.dbHandler == nil || h.dbHandler.DB == nil {
+		err := ErrObtainDatabaseHandler()
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(w, err, http.StatusInternalServerError)
+		return
+	}
+	if r == nil || r.URL == nil {
+		writeJSONError(w, "request cannot be nil", http.StatusBadRequest)
+		return
+	}
 	var tables []system.SystemDatabaseTable
 	var recordCount int
 	var totalTables int64
@@ -74,7 +86,7 @@ func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *m
 	if err != nil {
 		fmt.Println(err)
 	}
-	if _, err := fmt.Fprint(w, string(val)); err != nil {
+	if _, err := fmt.Fprint(w, string(val)); err != nil && h.log != nil {
 		h.log.Error(err)
 	}
 }
@@ -216,9 +228,13 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		return
 	}
 
-	mesherydbPath := path.Join(utils.GetHome(), ".meshery/config")
-	err := os.Mkdir(path.Join(mesherydbPath, ".archive"), os.ModePerm)
-	if err != nil && os.IsNotExist(err) {
+	mesherydbPath := models.UserDataFolder()
+	archiveDir := path.Join(mesherydbPath, ".archive")
+	if err := os.MkdirAll(archiveDir, 0700); err != nil {
+		writeMeshkitError(w, ErrCreateDatabaseArchiveDir(err), http.StatusInternalServerError)
+		return
+	}
+	if err := os.Chmod(archiveDir, 0700); err != nil {
 		writeMeshkitError(w, ErrCreateDatabaseArchiveDir(err), http.StatusInternalServerError)
 		return
 	}
@@ -238,7 +254,7 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		}
 	}()
 
-	fout, err := os.Create(dst)
+	fout, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		writeMeshkitError(w, ErrCreateDatabaseArchiveFile(err), http.StatusInternalServerError)
 		return
@@ -248,6 +264,10 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 			h.log.Error(err)
 		}
 	}()
+	if err := fout.Chmod(0600); err != nil {
+		writeMeshkitError(w, ErrCreateDatabaseArchiveFile(err), http.StatusInternalServerError)
+		return
+	}
 
 	_, err = io.Copy(fout, fin)
 	if err != nil {
@@ -280,63 +300,73 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 		dbHandler.Lock()
 		defer dbHandler.Unlock()
 
-		tables, err := dbHandler.Migrator().GetTables()
-		if err != nil {
-			writeMeshkitError(w, ErrAccessDatabaseTables(err), http.StatusInternalServerError)
-			return
+		var providers map[string]models.Provider
+		if h.config != nil {
+			providers = h.config.Providers
 		}
+		localProvider := models.LocalProviderForReset(providers, provider)
 
-		for _, table := range tables {
-			// The GraphQL hard reset (resolver/meshsync.go) skips this table
-			// deliberately; this path did not, so the same reset produced
-			// different results depending on the entry point. Nothing re-seeds
-			// events, so dropping it here is unrecoverable data loss.
-			// Re-migrating it below is idempotent.
-			if table == "events" {
-				continue
-			}
-			err = dbHandler.Migrator().DropTable(table)
+		var krh *models.KeysRegistrationHelper
+		err := localProvider.WithExtensionReset(func() error {
+			tables, err := dbHandler.Migrator().GetTables()
 			if err != nil {
-				writeMeshkitError(w, ErrDropDatabaseTable(err), http.StatusInternalServerError)
-				return
+				return ErrAccessDatabaseTables(err)
 			}
-		}
 
-		// Re-migrate the full system-table set after dropping every table.
-		// Sharing models.SystemDatabaseModels with boot and the GraphQL hard
-		// reset is what keeps the reset from re-creating only a stale subset -
-		// previously environments/environment_connection_mappings were never
-		// recreated, so GetConnections (which LEFT JOINs
-		// environment_connection_mappings) returned 500 until a restart.
-		err = models.AutoMigrateSystemTables(dbHandler)
-
-		if err != nil {
-			writeMeshkitError(w, ErrMigrateDatabaseTables(err), http.StatusInternalServerError)
-			return
-		}
-
-		rm, err := registry.NewRegistryManager(dbHandler)
-		if err != nil {
-			writeMeshkitError(w, ErrMigrateDatabaseTables(err), http.StatusInternalServerError)
-			return
-		}
-		h.registryManager = rm
-
-		krh, err := models.NewKeysRegistrationHelper(dbHandler, h.log)
-		if err != nil {
-			writeMeshkitError(w, ErrMigrateDatabaseTables(err), http.StatusInternalServerError)
-			return
-		}
-
-		// Seeded synchronously, before the success response: organizations is
-		// dropped and re-migrated above but was only ever seeded at boot, and
-		// the UI skips its keys query without an org - resolving to no
-		// permissions until a restart.
-		if lp, ok := provider.(*models.DefaultLocalProvider); ok {
-			if err := lp.SeedDefaultOrganization(); err != nil {
-				writeMeshkitError(w, err, http.StatusInternalServerError)
-				return
+			for _, table := range tables {
+				// The GraphQL hard reset (resolver/meshsync.go) skips this table
+				// deliberately; this path did not, so the same reset produced
+				// different results depending on the entry point. Nothing re-seeds
+				// events, so dropping it here is unrecoverable data loss.
+				// Re-migrating it below is idempotent.
+				if table == "events" {
+					continue
+				}
+				if err := dbHandler.Migrator().DropTable(table); err != nil {
+					return ErrDropDatabaseTable(err)
+				}
 			}
+
+			// Re-migrate the full system-table set after dropping every table.
+			// Sharing models.SystemDatabaseModels with boot and the GraphQL hard
+			// reset is what keeps the reset from re-creating only a stale subset -
+			// previously environments/environment_connection_mappings were never
+			// recreated, so GetConnections (which LEFT JOINs
+			// environment_connection_mappings) returned 500 until a restart.
+			if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
+				if mkerrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode {
+					return ErrMigrateDatabaseTables(err)
+				}
+				// This optional lookup index must not prevent reset completion.
+				h.log.Error(err)
+			}
+
+			rm, err := registry.NewRegistryManager(dbHandler)
+			if err != nil {
+				return ErrMigrateDatabaseTables(err)
+			}
+			h.registryManager = rm
+
+			krh, err = models.NewKeysRegistrationHelper(dbHandler, h.log)
+			if err != nil {
+				return ErrMigrateDatabaseTables(err)
+			}
+
+			// Seeded synchronously, before the success response: organizations is
+			// dropped and re-migrated above but was only ever seeded at boot, and
+			// the UI skips its keys query without an org - resolving to no
+			// permissions until a restart.
+			if localProvider != nil {
+				if err := localProvider.SeedDefaultOrganization(); err != nil {
+					return err
+				}
+			}
+
+			return nil
+		})
+		if err != nil {
+			writeMeshkitError(w, err, http.StatusInternalServerError)
+			return
 		}
 
 		seedingStarted = true
@@ -346,8 +376,8 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 				krh.SeedKeys(viper.GetString("KEYS_PATH"))
 			})
 			models.RunSeedStage(h.log, "content", func() {
-				if lp, ok := provider.(*models.DefaultLocalProvider); ok {
-					lp.SeedContent(h.log)
+				if localProvider != nil {
+					localProvider.SeedContent(h.log)
 				}
 			})
 			models.RunSeedStage(h.log, "models", func() {

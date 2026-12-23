@@ -24,6 +24,7 @@ jobs:
   server-integration-test-with-meshsync:
     name: Integration test with meshsync
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
         with:
@@ -35,6 +36,9 @@ jobs:
           sudo rm -rf /usr/local/lib/android
           sudo rm -rf /opt/ghc
           sudo rm -rf /opt/hostedtoolcache
+
+      - name: Test MeshSync SQLite snapshot export
+        run: python3 server/integration-tests/meshsync/infrastructure/test_sqlite_snapshot.py -v
 
       - name: file system info 00
         run: df -h

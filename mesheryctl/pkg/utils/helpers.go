@@ -647,6 +647,11 @@ func ValidateURL(URL string) error {
 	if err != nil {
 		return ErrParsingUrl(err)
 	}
+	// Without "//", a host:port such as localhost:9081 parses as scheme
+	// "localhost" and no host. Host keeps the port, so check Hostname.
+	if ParsedURL.Hostname() == "" {
+		return ErrParsingUrl(fmt.Errorf("%s has no host; start the URL with http:// or https://", URL))
+	}
 	if ParsedURL.Scheme != "http" && ParsedURL.Scheme != "https" {
 		return ErrParsingUrl(fmt.Errorf("%s is not a supported protocol", ParsedURL.Scheme))
 	}
@@ -786,7 +791,7 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 			idList = append(idList, id)
 		}
 
-		if count, ok := parseTotalCount(dat); ok {
+		if count, ok := ParseTotalCount(dat); ok {
 			totalCount, hasTotalCount = count, true
 		}
 		if hasTotalCount {
@@ -810,9 +815,9 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 	return idList, nil
 }
 
-// parseTotalCount reads the total item count from a paginated list response,
+// ParseTotalCount reads the total item count from a paginated list response,
 // accepting both the current "totalCount" field and the legacy "total_count" field.
-func parseTotalCount(dat map[string]interface{}) (int64, bool) {
+func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
 	for _, key := range []string{"totalCount", "total_count"} {
 		if v, ok := dat[key]; ok && v != nil {
 			switch val := v.(type) {
@@ -832,40 +837,191 @@ func parseTotalCount(dat map[string]interface{}) (int64, bool) {
 	return 0, false
 }
 
-// GetName returns a of name:id from meshery server endpoint /api/{configurations}
-func GetName(mesheryServerUrl, configuration string) (map[string]string, error) {
-	url := mesheryServerUrl + "/api/" + configuration + "?page_size=10000"
+// getNameIDs reads every page of the list once. It rejects a list that changes
+// while it is read: a page that reports a different total, or repeats an ID
+// already seen, means the pages do not describe one list.
+//
+// search, when set, is passed to the server, which matches it against item
+// names. A name lookup uses it to re-read only the part of the list that can
+// match the name, instead of transferring every stored item a second time.
+func getNameIDs(mesheryServerUrl, configuration, search string) (map[string][]string, error) {
+	return scanNamePages(mesheryServerUrl, configuration, search, 10000, 50)
+}
+
+// scanNamePages is getNameIDs with explicit page bounds so tests can drive the
+// page-size and page-limit boundaries without a huge fixture.
+func scanNamePages(mesheryServerUrl, configuration, search string, pageSize, maxPages int) (map[string][]string, error) {
 	configType := configuration + "s"
-	nameIdMap := make(map[string]string)
-	req, err := NewRequest("GET", url, nil)
-	if err != nil {
-		return nameIdMap, err
+	nameIdMap := make(map[string][]string)
+	seen := map[string]bool{}
+
+	var (
+		totalCount    int64
+		hasTotalCount bool
+		firstTotal    int64
+		hasFirstTotal bool
+	)
+	// exhausted records that the server confirmed the end of the list with an
+	// empty page, or with a short page after the reported total was reached.
+	exhausted := false
+	// stable records that every page so far described the same list. A page
+	// that changes the reported total, or repeats an ID, breaks that.
+	stable := true
+
+	// maxPages full pages are read, plus one confirmation page: a full page
+	// that reaches totalCount can still hide a row moved by a concurrent
+	// insert, so the next page must confirm the list ended.
+	for page := 0; page <= maxPages; page++ {
+		endpoint := fmt.Sprintf("%s/api/%s?pagesize=%d", mesheryServerUrl, configuration, pageSize)
+		if search != "" {
+			endpoint += "&search=" + url.QueryEscape(search)
+		}
+		if page > 0 {
+			endpoint += fmt.Sprintf("&page=%d", page)
+		}
+
+		req, err := NewRequest("GET", endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+
+		res, err := MakeRequest(req)
+		if err != nil {
+			return nil, err
+		}
+
+		body, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if err != nil {
+			return nil, ErrReadResponseBody(err)
+		}
+
+		var dat map[string]interface{}
+		if err = encoding.Unmarshal(body, &dat); err != nil {
+			return nil, ErrUnmarshal(errors.Wrap(err, "failed to unmarshal response body"))
+		}
+		if dat == nil || dat[configType] == nil {
+			if page == 0 {
+				return nil, ErrNotFound(errors.New("no results found"))
+			}
+			exhausted = true
+			break
+		}
+
+		configs, ok := dat[configType].([]interface{})
+		if !ok {
+			return nil, ErrInvalidAPIResponse(errors.New("expected an array of results"))
+		}
+
+		added := 0
+		for _, config := range configs {
+			m, ok := config.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			// An empty name is a stored value: the import path accepts a
+			// filter whose YAML name is empty. Keep its ID under "" so the
+			// number of IDs still matches the reported total.
+			name, _ := m["name"].(string)
+			id, ok := m["id"].(string)
+			if !ok || id == "" {
+				continue
+			}
+			if seen[id] {
+				// Offset paging cannot repeat an ID unless the list shifted
+				// between requests, so the pages are not one consistent view.
+				stable = false
+				continue
+			}
+			seen[id] = true
+			nameIdMap[name] = append(nameIdMap[name], id)
+			added++
+		}
+
+		if count, ok := ParseTotalCount(dat); ok {
+			if !hasFirstTotal {
+				firstTotal, hasFirstTotal = count, true
+			} else if count != firstTotal {
+				// A changed total means items were added or removed while the
+				// pages were being read.
+				stable = false
+			}
+			totalCount, hasTotalCount = count, true
+		}
+		if len(configs) == 0 {
+			exhausted = true
+			break
+		}
+		if hasTotalCount {
+			// A full page can end at totalCount while a concurrent insert
+			// moved an older row behind the next offset. Only a short page
+			// can end the list once totalCount is reached.
+			if len(configs) < pageSize && int64(len(seen)) >= totalCount {
+				exhausted = true
+				break
+			}
+		} else if len(configs) < pageSize {
+			exhausted = true
+			break
+		}
+		// A page that adds nothing new would repeat forever; stop and let the
+		// checks below report whether the list is known to be incomplete.
+		if added == 0 {
+			break
+		}
 	}
 
-	res, err := MakeRequest(req)
-	if err != nil {
-		return nameIdMap, err
+	if !stable {
+		return nil, ErrIDLookupUnstable(int64(len(seen)))
 	}
-
-	defer func() { _ = res.Body.Close() }()
-	body, err := io.ReadAll(res.Body)
-	if err != nil {
-		return nameIdMap, ErrReadResponseBody(err)
+	// A truncated list cannot prove that a name is unique, so refuse to
+	// resolve from it rather than accepting a match that might have a
+	// same-named sibling on a later page.
+	if hasTotalCount && int64(len(seen)) < totalCount {
+		return nil, ErrIDLookupIncomplete(totalCount, int64(len(seen)))
 	}
-	var dat map[string]interface{}
-	if err = encoding.Unmarshal(body, &dat); err != nil {
-		return nameIdMap, ErrUnmarshal(errors.Wrap(err, "failed to unmarshal response body"))
-	}
-	if dat == nil {
-		return nameIdMap, ErrNotFound(errors.New("no data found"))
-	}
-	if dat[configType] == nil {
-		return nameIdMap, ErrNotFound(errors.New("no results found"))
-	}
-	for _, config := range dat[configType].([]interface{}) {
-		nameIdMap[config.(map[string]interface{})["name"].(string)] = config.(map[string]interface{})["id"].(string)
+	// An unconfirmed final page at the scan limit is refused even when its
+	// count matches the reported total: a full page reaching the total can
+	// hide a row moved by a concurrent write, so only the confirmation page
+	// proves the list ended.
+	if !exhausted && len(seen) >= maxPages*pageSize {
+		return nil, ErrIDLookupPageLimit(int64(len(seen)))
 	}
 	return nameIdMap, nil
+}
+
+// relevantNames keeps only the names a query for args can resolve: the exact
+// name and every longer name sharing it as a prefix.
+func relevantNames(m map[string][]string, args string) map[string][]string {
+	relevant := make(map[string][]string)
+	for name, ids := range m {
+		if name == args || strings.HasPrefix(name, args) {
+			relevant[name] = ids
+		}
+	}
+	return relevant
+}
+
+// searchableName reports whether the server's name search can be trusted to
+// find every literal match of args. The Local provider lowercases stored names
+// in SQL, and SQLite's built-in lower folds ASCII only, so a non-ASCII argument
+// could be folded differently there than in Go and be left out of the results.
+func searchableName(args string) bool {
+	for _, r := range args {
+		if r > unicode.MaxASCII {
+			return false
+		}
+	}
+	return true
+}
+
+// countNameIDs returns the number of IDs across every name.
+func countNameIDs(m map[string][]string) int {
+	n := 0
+	for _, ids := range m {
+		n += len(ids)
+	}
+	return n
 }
 
 // DeleteConfiguration deletes configuration from meshery server endpoint /api/{configurations}/{id}
@@ -919,26 +1075,96 @@ func ValidId(mesheryServerUrl, args string, configuration string) (string, bool,
 	return args, isID, nil
 }
 
-// ValidName - Check if args is a valid name or a valid name prefix and returns the full name and ID
+// resolveName picks the one resource a name query identifies in one view of
+// the list.
+func resolveName(nameIdMap map[string][]string, args string) (string, string, bool, error) {
+	// An exact name is not ambiguous with the prefixes that extend it,
+	// mirroring ValidId's exact-match precedence - but only when exactly one
+	// resource carries it. Duplicate names are allowed, so several IDs for
+	// the exact name are an ambiguity too.
+	if ids := nameIdMap[args]; len(ids) == 1 {
+		return args, ids[0], true, nil
+	} else if len(ids) > 1 {
+		return "", "", false, ErrDuplicateName(args, ids)
+	}
+
+	// A map iteration has no stable order, so collecting every prefix match
+	// and only deciding once the set is known is what keeps a shared prefix
+	// from selecting a different resource on each run.
+	type matchedName struct{ name, id string }
+	var found []matchedName
+	for name, ids := range nameIdMap {
+		if strings.HasPrefix(name, args) {
+			for _, id := range ids {
+				found = append(found, matchedName{name: name, id: id})
+			}
+		}
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].name != found[j].name {
+			return found[i].name < found[j].name
+		}
+		return found[i].id < found[j].id
+	})
+
+	switch len(found) {
+	case 0:
+		return "", "", false, nil
+	case 1:
+		return found[0].name, found[0].id, true, nil
+	default:
+		names := make([]string, len(found))
+		ids := make([]string, len(found))
+		for i, match := range found {
+			names[i] = match.name
+			ids[i] = match.id
+		}
+		return "", "", false, ErrAmbiguousName(args, names, ids)
+	}
+}
+
+// ValidName - Check if args is a valid name or a valid name prefix and returns the full name and ID.
+//
+// Name resolution feeds a destructive command, so a successful answer must
+// describe one consistent list. Offset paging alone cannot prove a name
+// unique: a write between page requests can move an unread item behind an
+// offset already fetched while the reported total stays the same.
 func ValidName(mesheryServerUrl, args string, configuration string) (string, string, bool, error) {
-	isName := false
-	nameIdMap, err := GetName(mesheryServerUrl, configuration)
+	first, err := getNameIDs(mesheryServerUrl, configuration, "")
 	if err != nil {
 		return "", "", false, err
 	}
 
-	fullName := ""
-	ID := ""
-
-	for name := range nameIdMap {
-		if strings.HasPrefix(name, args) {
-			fullName = name
-			ID = nameIdMap[name]
-			isName = true
-		}
+	name, id, ok, err := resolveName(first, args)
+	if err != nil || !ok {
+		// An unresolved query deletes nothing, so it does not pay for the
+		// second read that a resolution uses for confirmation.
+		return name, id, ok, err
 	}
 
-	return fullName, ID, isName, nil
+	// The resolved name is about to delete something, so confirm that a
+	// second read still resolves the query to the same resource. Comparing
+	// the resolution rather than the raw match set keeps a longer name that
+	// appears later from blocking an exact-match delete, while a prefix that
+	// became ambiguous still stops it.
+	search := ""
+	if searchableName(args) {
+		// Asking the server to search keeps the confirmation to the names
+		// that can match instead of transferring the whole list again.
+		search = args
+	}
+	second, err := getNameIDs(mesheryServerUrl, configuration, search)
+	if err != nil {
+		return "", "", false, err
+	}
+	confirmedName, confirmedID, confirmed, confirmErr := resolveName(second, args)
+	if confirmErr != nil {
+		return "", "", false, confirmErr
+	}
+	if !confirmed || confirmedName != name || confirmedID != id {
+		return "", "", false, ErrIDLookupUnstable(int64(countNameIDs(relevantNames(first, args))))
+	}
+	return name, id, true, nil
 }
 
 // AskForInput asks the user for an input and checks if it is in the available values.
@@ -985,7 +1211,11 @@ func ParseURLGithub(URL string) (string, string, error) {
 	if err != nil {
 		return "", "", ErrParsingUrl(fmt.Errorf("failed to retrieve file from URL: %s", URL))
 	}
-	host := parsedURL.Host
+	host := strings.ToLower(parsedURL.Hostname())
+	scheme := strings.ToLower(parsedURL.Scheme)
+	if port := parsedURL.Port(); port != "" && (port != "443" || scheme != "https") {
+		return URL, "", ErrParsingUrl(errors.New("only github urls are supported"))
+	}
 	path := parsedURL.Path
 	path = strings.ReplaceAll(path, "/blob/", "/")
 	paths := strings.Split(path, "/")

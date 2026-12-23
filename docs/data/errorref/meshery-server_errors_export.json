@@ -568,7 +568,7 @@
         "long_description": "",
         "short_description": "invalid load test url: ",
         "probable_cause": "URL for load test could be invalid.",
-        "suggested_remediation": "Please refer to: https://docs.meshery.io/tasks/performance-management"
+        "suggested_remediation": "Please refer to: https://docs.meshery.io/guides/performance-management/performance-management/"
       },
       "1064": {
         "name": "ErrVersionCompareCode",
@@ -954,8 +954,8 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "could not get meshmodel entities",
-        "probable_cause": "Meshmodel entity could not be converted into valid json\ndata in the registry was inconsistent",
-        "suggested_remediation": "make sure correct and consistent data is present inside the registry\ndrop the Meshmodel tables and restart Meshery server"
+        "probable_cause": "The registry datastore could not be read\nMeshmodel entity could not be converted into valid json",
+        "suggested_remediation": "Check that the Meshery datastore is reachable and not locked, then retry\nIf the failure persists, check the Meshery server logs for the underlying database error"
       },
       "1107": {
         "name": "ErrGetUserDetailsCode",
@@ -965,15 +965,6 @@
         "short_description": "could not get user details",
         "probable_cause": "User details could not be fetched from provider\nYour provider may not be reachable\nNo user exists for the provided token",
         "suggested_remediation": "Make sure provider is reachable\nMake sure you are logged in\nMake sure you are using a valid token"
-      },
-      "1108": {
-        "name": "ErrResolvingRelationshipCode",
-        "code": "1108",
-        "severity": "Alert",
-        "long_description": "",
-        "short_description": "could not resolve rego relationship",
-        "probable_cause": "The rego evaluation engine failed to resolve policies\nDesign-File/Application-File is in incorrect format\nThe policy query is invalid\nThe evaluation engine response is unexpected for the code written",
-        "suggested_remediation": "Make sure the design-file/application-file is a valid yaml\nMake sure you're providing correct rego query\nMake sure the server is evaluating the query correctly, add some logs"
       },
       "1109": {
         "name": "ErrGetLatestVersionCode",
@@ -3203,15 +3194,6 @@
         "probable_cause": "The provided file type is wrong",
         "suggested_remediation": "Verify the file type"
       },
-      "1367": {
-        "name": "ErrCreatingOPAInstanceCode",
-        "code": "1367",
-        "severity": "Alert",
-        "long_description": "",
-        "short_description": "Error creating OPA Instance.",
-        "probable_cause": "Unable to create OPA instance, policies will not be evaluated.",
-        "suggested_remediation": "Ensure relationships are registered"
-      },
       "1368": {
         "name": "ErrStatusCodeCode",
         "code": "1368",
@@ -3659,7 +3641,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Relationship policy evaluation timed out",
-        "probable_cause": "The design is large enough that the policy engine needs more than the configured timeout.\nOne of the Rego/Go policies under evaluation is in a slow path or infinite loop.",
+        "probable_cause": "The design is large enough that the policy engine needs more than the configured timeout.\nOne of the relationship policies under evaluation is in a slow path or infinite loop.",
         "suggested_remediation": "Increase the POLICY_EVAL_TIMEOUT setting (default 3m) if the design genuinely needs more time, or retry with a smaller design."
       },
       "1418": {
@@ -4615,6 +4597,69 @@
         "short_description": "Flushing MeshSync data is restricted to administrators",
         "probable_cause": "The signed-in account does not hold a Workspace Admin, Org Admin, or Provider Admin role in any organization",
         "suggested_remediation": "Ask a Workspace Admin, Org Admin, or Provider Admin to flush the MeshSync data, or sign in with an account that holds one of those roles"
+      },
+      "1525": {
+        "name": "ErrInvalidEventIDCode",
+        "code": "1525",
+        "severity": "Alert",
+        "long_description": "An event ID must be a UUID other than the nil UUID",
+        "short_description": "Invalid event ID",
+        "probable_cause": "The provided event ID is not a valid UUID\nThe provided event ID is the nil UUID",
+        "suggested_remediation": "Pass the ID of an existing event"
+      },
+      "1526": {
+        "name": "ErrMigrateConnectionTypeCode",
+        "code": "1526",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not carry saved connection types into the type column",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1527": {
+        "name": "ErrMigrateMeshSyncIndexesCode",
+        "code": "1527",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1528": {
+        "name": "ErrIgnoredDependencyCode",
+        "code": "1528",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "An ignored component depends on a component being removed",
+        "probable_cause": "The component you are removing is still in the dependsOn list of the ignored component",
+        "suggested_remediation": "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+      },
+      "1529": {
+        "name": "ErrResultsProfileIndexCode",
+        "code": "1529",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not index saved performance results by profile",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1530": {
+        "name": "ErrStartingMetricsServerCode",
+        "code": "1530",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Error starting Prometheus metrics server",
+        "probable_cause": "Check if METRICS_PORT is already bound to another process",
+        "suggested_remediation": "Specify an open port for METRICS_PORT or unset it to disable"
+      },
+      "1531": {
+        "name": "ErrWorkspaceDesignMappingIndexCode",
+        "code": "1531",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not index workspace design mappings",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
       }
     }
   }

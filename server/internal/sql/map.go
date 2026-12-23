@@ -21,10 +21,21 @@ func (m Map) Interface() interface{} {
 // Scan implements the sql.Scanner interface.
 // It allows to read the map from the database value.
 func (m *Map) Scan(src interface{}) error {
+	if m == nil {
+		return fmt.Errorf("cannot scan into nil *Map")
+	}
+
 	var b []byte
 
 	switch t := src.(type) {
+	case nil:
+		*m = nil
+		return nil
 	case []byte:
+		if t == nil {
+			*m = nil
+			return nil
+		}
 		b = t
 	case string:
 		b = []byte(t)
@@ -55,6 +66,11 @@ func (m *Map) UnmarshalJSON(b []byte) error {
 		return err
 	}
 
+	if stuff == nil {
+		*m = nil
+		return nil
+	}
+
 	if *m == nil {
 		*m = Map{}
 	}
@@ -68,6 +84,6 @@ func (m *Map) UnmarshalJSON(b []byte) error {
 
 // UnmarshalText will unmarshall text value into
 // the map representation of this value.
-func (m Map) UnmarshalText(text []byte) error {
-	return json.Unmarshal(text, &m)
+func (m *Map) UnmarshalText(text []byte) error {
+	return m.UnmarshalJSON(text)
 }

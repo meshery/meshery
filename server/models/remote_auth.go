@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -613,7 +614,10 @@ func (l *RemoteProvider) VerifyToken(tokenString string) (*jwt.MapClaims, error)
 	}
 
 	var jtk map[string]interface{}
-	t, _ := base64.RawStdEncoding.DecodeString(x[1])
+	t, err := base64.RawURLEncoding.DecodeString(x[1])
+	if err != nil {
+		return nil, ErrPraseUnverified(err)
+	}
 	if err := json.Unmarshal(t, &jtk); err != nil {
 		return nil, ErrPraseUnverified(err)
 	}
@@ -812,8 +816,55 @@ func unsetCookie(w http.ResponseWriter, name string) {
 	})
 }
 
+func isPlainIPv6ZoneKey(s string) bool {
+	if !strings.HasPrefix(s, "[") {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b <= 0x20 || b >= 0x7f || b == '"' || b == ',' || b == ';' || b == '\\' {
+			return false
+		}
+	}
+	if strings.HasSuffix(s, "]") {
+		addr, err := netip.ParseAddr(s[1 : len(s)-1])
+		return err == nil && addr.Is6() && addr.Zone() != ""
+	}
+	addrPort, err := netip.ParseAddrPort(s)
+	return err == nil && addrPort.Addr().Is6() && addrPort.Addr().Zone() != ""
+}
+
+// EncodeProviderCookieValue encodes provider URL keys so characters such as
+// ';' are not dropped by net/http when writing the meshery-provider cookie.
+// Plain host-only keys (including IPv6 zone host keys) are left untouched for
+// backwards compatibility.
+func EncodeProviderCookieValue(provider string) string {
+	if isPlainIPv6ZoneKey(provider) {
+		return provider
+	}
+	if strings.Contains(provider, "://") || strings.Contains(provider, ";") || strings.Contains(provider, "%") {
+		return url.QueryEscape(provider)
+	}
+	return provider
+}
+
+// DecodeProviderCookieValue reverses EncodeProviderCookieValue while leaving
+// legacy plain host-only cookie values (including IPv6 zone host keys)
+// unchanged.
+func DecodeProviderCookieValue(raw string) string {
+	if isPlainIPv6ZoneKey(raw) {
+		return raw
+	}
+	if strings.Contains(raw, "%") {
+		if decoded, err := url.QueryUnescape(raw); err == nil {
+			return decoded
+		}
+	}
+	return raw
+}
+
 func (l *RemoteProvider) SetProviderCookie(w http.ResponseWriter, provider string) {
-	setCookie(w, ProviderCookieName, provider, l.CookieDuration)
+	setCookie(w, ProviderCookieName, EncodeProviderCookieValue(provider), l.CookieDuration)
 }
 
 func (l *RemoteProvider) UnSetProviderCookie(w http.ResponseWriter) {

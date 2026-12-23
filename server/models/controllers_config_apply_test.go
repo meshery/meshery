@@ -525,6 +525,31 @@ func TestApplyControllersConfigBrokerCRSettings(t *testing.T) {
 	}
 }
 
+func TestApplyControllersConfigOmitsEmptyLoadBalancerSourceRanges(t *testing.T) {
+	cluster := newCCFakeCluster(t, ccBrokerCRPath)
+
+	result, err := cluster.apply(&controllersconfig.MesheryControllersConfig{
+		Broker: &controllersconfig.MesheryBrokerConfig{
+			Service: &controllersconfig.MesheryBrokerServiceConfig{
+				Type:                     ccServiceType(controllersconfig.ClusterIP),
+				LoadBalancerSourceRanges: []string{},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !result.BrokerCRPatched {
+		t.Fatalf("result does not report the Broker custom resource as patched: %+v", result)
+	}
+
+	payload := cluster.lastApplied(ccBrokerCRPath)
+	if got := ccAt(t, payload, "spec", "service", "type"); got != "ClusterIP" {
+		t.Errorf("broker.service.type -> spec.service.type = %#v, want ClusterIP", got)
+	}
+	ccAbsent(t, payload, "spec", "service", "loadBalancerSourceRanges")
+}
+
 // TestApplyControllersConfigDeploymentOverlaySettings covers the five MeshSync
 // rows the doc routes to the MeshSync Deployment rather than to its custom
 // resource: three env knobs and two output filters.

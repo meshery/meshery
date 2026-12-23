@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,8 +32,9 @@ type AdaptersTracker struct {
 func NewAdaptersTracker(adapterURLs []string) *AdaptersTracker {
 	initialAdapters := map[string]models.Adapter{}
 	for _, u := range adapterURLs {
-		initialAdapters[u] = models.Adapter{
-			Location: u,
+		loc := NormalizeAdapterLocation(u)
+		initialAdapters[loc] = models.Adapter{
+			Location: loc,
 		}
 	}
 	a := &AdaptersTracker{
@@ -44,16 +47,26 @@ func NewAdaptersTracker(adapterURLs []string) *AdaptersTracker {
 
 // AddAdapter is used to add new adapters to the collection
 func (a *AdaptersTracker) AddAdapter(_ context.Context, adapter models.Adapter) {
+	target, bare := trackerLocations(adapter)
+	adapter.Location = target
 	a.adaptersLock.Lock()
 	defer a.adaptersLock.Unlock()
+	// Replace any bare startup entry with the reachable Docker alias.
+	if bare != "" {
+		delete(a.adapters, bare)
+	}
 	a.adapters[adapter.Location] = adapter
 }
 
 // RemoveAdapter is used to remove existing adapters from the collection
 func (a *AdaptersTracker) RemoveAdapter(_ context.Context, adapter models.Adapter) {
+	target, bare := trackerLocations(adapter)
 	a.adaptersLock.Lock()
 	defer a.adaptersLock.Unlock()
-	delete(a.adapters, adapter.Location)
+	delete(a.adapters, target)
+	if bare != "" {
+		delete(a.adapters, bare)
+	}
 }
 
 // GetAdapters returns the list of existing adapters
@@ -68,13 +81,138 @@ func (a *AdaptersTracker) GetAdapters(_ context.Context) []models.Adapter {
 	return ad
 }
 
+// parseAdapterLocation parses and validates an adapter location such as
+// "meshery-istio:10000", "[::1]:10000", or "http://meshery-istio:10000",
+// returning the canonical "host:port" address and normalized decimal port.
+// Only HTTP and HTTPS schemes are accepted for URL authority extraction;
+// non-HTTP(S) gRPC resolver targets (such as dns://...) are rejected here.
+func parseAdapterLocation(location string) (string, string, error) {
+	loc := strings.TrimSpace(location)
+	if loc == "" {
+		return "", "", fmt.Errorf("adapter location is empty")
+	}
+
+	hostPort := loc
+	if strings.Contains(loc, "://") {
+		u, err := url.Parse(loc)
+		if err != nil || u.Host == "" {
+			return "", "", fmt.Errorf("invalid adapter location %q", location)
+		}
+		if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+			return "", "", fmt.Errorf("unsupported adapter location scheme %q in %q", u.Scheme, location)
+		}
+		hostPort = u.Host
+	}
+
+	host, port, err := net.SplitHostPort(hostPort)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid adapter location %q: %w", location, err)
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return "", "", fmt.Errorf("adapter location %q is missing host", location)
+	}
+	portNum, err := strconv.Atoi(port)
+	if err != nil || portNum < 1 || portNum > 65535 {
+		return "", "", fmt.Errorf("invalid adapter port %q in location %q", port, location)
+	}
+	normalizedPort := strconv.Itoa(portNum)
+	return net.JoinHostPort(host, normalizedPort), normalizedPort, nil
+}
+
+// CanonicalizeAdapterLocation validates and normalizes an adapter location.
+// HTTP/HTTPS URLs and host:port locations are canonicalized to host:port with
+// a validated port (1-65535). Non-HTTP(S) gRPC resolver targets (such as
+// dns://...) are trimmed and preserved verbatim if non-empty.
+func CanonicalizeAdapterLocation(location string) (string, error) {
+	loc := strings.TrimSpace(location)
+	if loc == "" {
+		return "", fmt.Errorf("adapter location is empty")
+	}
+	if strings.Contains(loc, "://") {
+		u, err := url.Parse(loc)
+		if err != nil || u.Host == "" {
+			return "", fmt.Errorf("invalid adapter location %q", location)
+		}
+		if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+			return loc, nil
+		}
+	}
+	canonical, _, err := parseAdapterLocation(loc)
+	if err != nil {
+		return "", err
+	}
+	return canonical, nil
+}
+
+func canonicalBarePort(location string) (string, bool) {
+	port, err := strconv.ParseUint(strings.TrimSpace(location), 10, 16)
+	if err != nil || port == 0 {
+		return "", false
+	}
+	return strconv.FormatUint(port, 10), true
+}
+
+// A bare port alone is not a dialable address. Named Docker adapters use
+// their network alias, while startup entries may not yet have a name.
+func trackerLocations(adapter models.Adapter) (target, bare string) {
+	location := NormalizeAdapterLocation(adapter.Location)
+	name := strings.TrimSpace(adapter.Name)
+	if name != "" {
+		if port, ok := canonicalBarePort(location); ok {
+			return net.JoinHostPort(name, port), port
+		}
+		if host, port, err := net.SplitHostPort(location); err == nil && host == name {
+			if port, ok := canonicalBarePort(port); ok {
+				return location, port
+			}
+		}
+	}
+	return location, ""
+}
+
+// NormalizeAdapterLocation returns the canonical location or bare port when valid,
+// or the whitespace-trimmed input otherwise.
+func NormalizeAdapterLocation(location string) string {
+	if port, ok := canonicalBarePort(location); ok {
+		return port
+	}
+	if canonical, err := CanonicalizeAdapterLocation(location); err == nil {
+		return canonical
+	}
+	return strings.TrimSpace(location)
+}
+
+// parseDockerAdapterLocation also accepts the bare port defaults in models.Adapter.
+// Keep host validation unchanged for other consumers of parseAdapterLocation.
+func parseDockerAdapterLocation(location string) (string, string, error) {
+	if port, ok := canonicalBarePort(location); ok {
+		return port, port, nil
+	}
+	return parseAdapterLocation(location)
+}
+
+func extractAdapterPort(location string) (string, error) {
+	_, port, err := parseDockerAdapterLocation(location)
+	return port, err
+}
+
 // DeployAdapter deploys the adapter on the current platform (Docker or Kubernetes) and then adds it to the collection.
-func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adapter) (err error) {
-	platform := utils.GetPlatform()
+func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adapter) error {
+	return a.deployAdapter(ctx, adapter, utils.GetPlatform())
+}
+
+func (a *AdaptersTracker) deployAdapter(ctx context.Context, adapter models.Adapter, platform string) (err error) {
+	adapter.Location = NormalizeAdapterLocation(adapter.Location)
 
 	// Deploy to current platform
 	switch platform {
 	case "docker":
+		canonicalLoc, portNum, err := parseDockerAdapterLocation(adapter.Location)
+		if err != nil {
+			return ErrDeployingAdapterInDocker(err)
+		}
+		adapter.Location = canonicalLoc
 		cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 		if err != nil {
 			return ErrDeployingAdapterInDocker(err)
@@ -117,6 +255,7 @@ func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adap
 			return ErrDeployingAdapterInDocker(fmt.Errorf("meshery network not found"))
 		}
 
+		deployed := false
 		for netName := range mesheryNetworkSettings.Networks {
 			nets, err := cli.NetworkList(ctx, network.ListOptions{})
 			if err != nil {
@@ -125,7 +264,6 @@ func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adap
 			for _, net := range nets {
 				if net.Name == netName {
 					// Create and start the container
-					portNum := strings.Split(adapter.Location, ":")[1] // eg: for location=meshery-istio:10000, portNum=10000
 					port := nat.Port(portNum + "/tcp")
 					adapterContainerCreatedBody, err := cli.ContainerCreate(ctx, &container.Config{
 						Image: adapterImage,
@@ -162,8 +300,12 @@ func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adap
 					if err := cli.ContainerStart(ctx, adapterContainerCreatedBody.ID, container.StartOptions{}); err != nil {
 						return ErrDeployingAdapterInDocker(err)
 					}
+					deployed = true
 				}
 			}
+		}
+		if !deployed {
+			return ErrDeployingAdapterInDocker(fmt.Errorf("no matching network found for adapter %q", adapter.Location))
 		}
 
 	case "kubernetes":
@@ -221,13 +363,129 @@ func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adap
 	return nil
 }
 
+func hasTCPPublicPort(c container.Summary, portNum string) bool {
+	for _, p := range c.Ports {
+		if strings.EqualFold(p.Type, "tcp") && strconv.Itoa(int(p.PublicPort)) == portNum {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesAdapterIdentity(c container.Summary, adapterName string) bool {
+	name := strings.TrimSpace(adapterName)
+	if name == "" {
+		return false
+	}
+
+	for _, n := range c.Names {
+		trimmed := strings.TrimPrefix(n, "/")
+		if trimmed == name {
+			return true
+		}
+		if suffix, ok := strings.CutPrefix(trimmed, name+"-"); ok && suffix != "" {
+			if _, err := strconv.ParseUint(suffix, 10, 64); err == nil {
+				return true
+			}
+		}
+	}
+
+	repo := c.Image
+	if at := strings.Index(repo, "@"); at != -1 {
+		repo = repo[:at]
+	}
+	if lastSlash := strings.LastIndex(repo, "/"); lastSlash != -1 {
+		if colon := strings.Index(repo[lastSlash+1:], ":"); colon != -1 {
+			repo = repo[:lastSlash+1+colon]
+		}
+	} else if colon := strings.Index(repo, ":"); colon != -1 {
+		repo = repo[:colon]
+	}
+	if repo == "meshery/"+name || strings.HasSuffix(repo, "/meshery/"+name) {
+		return true
+	}
+
+	if c.NetworkSettings != nil && matchesNetworkAliases(c.NetworkSettings.Networks, name) {
+		return true
+	}
+
+	return false
+}
+
+func matchesNetworkAliases(networks map[string]*network.EndpointSettings, adapterName string) bool {
+	name := strings.TrimSpace(adapterName)
+	if name == "" {
+		return false
+	}
+	for _, ep := range networks {
+		if ep == nil {
+			continue
+		}
+		for _, alias := range ep.Aliases {
+			if alias == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func findAdapterContainerID(containers []container.Summary, adapter models.Adapter, portNum string) (string, error) {
+	if strings.TrimSpace(adapter.Name) == "" {
+		return "", fmt.Errorf("adapter name is required to identify container for port %s", portNum)
+	}
+	for _, c := range containers {
+		if matchesAdapterIdentity(c, adapter.Name) && hasTCPPublicPort(c, portNum) {
+			return c.ID, nil
+		}
+	}
+	return "", fmt.Errorf("no container found for adapter %q on TCP port %s", adapter.Name, portNum)
+}
+
+func findAdapterContainerIDWithInspect(
+	ctx context.Context,
+	containers []container.Summary,
+	adapter models.Adapter,
+	portNum string,
+	inspectFn func(context.Context, string) (container.InspectResponse, error),
+) (string, error) {
+	if id, err := findAdapterContainerID(containers, adapter, portNum); err == nil {
+		return id, nil
+	} else if strings.TrimSpace(adapter.Name) == "" {
+		return "", err
+	}
+
+	if inspectFn != nil {
+		for _, c := range containers {
+			if !hasTCPPublicPort(c, portNum) {
+				continue
+			}
+			resp, err := inspectFn(ctx, c.ID)
+			if err != nil || resp.NetworkSettings == nil {
+				continue
+			}
+			if matchesNetworkAliases(resp.NetworkSettings.Networks, adapter.Name) {
+				return c.ID, nil
+			}
+		}
+	}
+
+	return "", fmt.Errorf("no container found for adapter %q on TCP port %s", adapter.Name, portNum)
+}
+
 // UndeployAdapter undeploys the adapter from the current platform (Docker or Kubernetes) and then removes it from the collection.
 func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Adapter) (err error) {
+	adapter.Location = NormalizeAdapterLocation(adapter.Location)
 	platform := utils.GetPlatform()
 
 	// Undeploy from current platform
 	switch platform {
 	case "docker":
+		canonicalLoc, portNum, err := parseDockerAdapterLocation(adapter.Location)
+		if err != nil {
+			return ErrUnDeployingAdapterInDocker(err)
+		}
+		adapter.Location = canonicalLoc
 		cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 		if err != nil {
 			return ErrUnDeployingAdapterInDocker(err)
@@ -242,17 +500,11 @@ func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Ad
 		if err != nil {
 			return ErrUnDeployingAdapterInDocker(err)
 		}
-		var containerID string
-		for _, container := range containers {
-			for _, p := range container.Ports {
-				if strconv.Itoa(int(p.PublicPort)) == strings.Split(adapter.Location, ":")[1] {
-					containerID = container.ID
-					break
-				}
-			}
-		}
-		if containerID == "" {
-			return ErrUnDeployingAdapterInDocker(fmt.Errorf("no container found for port %s", strings.Split(adapter.Location, ":")[1]))
+		containerID, err := findAdapterContainerIDWithInspect(ctx, containers, adapter, portNum, func(ctx context.Context, id string) (container.InspectResponse, error) {
+			return cli.ContainerInspect(ctx, id)
+		})
+		if err != nil {
+			return ErrUnDeployingAdapterInDocker(err)
 		}
 
 		// Stop and remove the container
