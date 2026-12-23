@@ -21,11 +21,14 @@ class MeshSyncBrokerNamespaceTest(unittest.TestCase):
                 args = ["helm", "template", "review", str(CHART), "--namespace", release_ns]
                 if override:
                     args.extend(["--set-string", f"meshery-meshsync.broker.namespace={override}"])
-                documents = yaml.safe_load_all(subprocess.check_output(args, text=True))
-                objects = {doc["kind"]: doc for doc in documents if doc}
-                broker = objects["Broker"]["metadata"]
+                documents = list(yaml.safe_load_all(subprocess.check_output(args, text=True)))
+                brokers = [doc for doc in documents if doc and doc["kind"] == "Broker"]
+                meshsyncs = [doc for doc in documents if doc and doc["kind"] == "MeshSync"]
+                self.assertEqual(len(brokers), 1)
+                self.assertEqual(len(meshsyncs), 1)
+                broker = brokers[0]["metadata"]
                 self.assertEqual(broker["namespace"], release_ns)
-                self.assertEqual(objects["MeshSync"]["spec"]["broker"]["native"], {
+                self.assertEqual(meshsyncs[0]["spec"]["broker"]["native"], {
                     "name": broker["name"],
                     "namespace": override or release_ns,
                 })
