@@ -31,6 +31,8 @@ Use this guide to put a [Design]({{< ref "concepts/logical/designs.md" >}}) onto
 
 Meshery also posts the result to the [Notification Center]({{< ref "guides/infrastructure-management/notification-management/index.md" >}}), so you can come back to it later.
 
+The deploy and undeploy request body is limited to 4 MB, including the JSON wrapper and design content. Meshery accepts a body at the 4 MB boundary and rejects a larger body with HTTP 413 (`Request Entity Too Large`).
+
 ## Understand partial results
 
 Meshery deploys components in the order their `dependsOn` entries describe, and deploys independent components in parallel. When a component fails, Meshery withholds every component that depends on it and reports each one as withheld, along with the failure that caused it. Components that don't depend on the failed one deploy normally. When you select several clusters, Meshery applies each component to every selected cluster. If a component fails on any one cluster, Meshery treats it as failed and withholds its dependents on every cluster, including the clusters where it succeeded. Components outside that dependency chain still deploy on every cluster.
