@@ -98,6 +98,15 @@ pods_with_logs() {
     printf '%s' "$found" | sort -u
 }
 
+# Prints, sorted, one line per pod in the meshery namespace: its name and each
+# container's restart count. Comparing two snapshots shows which pods had a
+# container restart in between.
+container_restart_counts() {
+    local counts
+    counts="$(kubectl -n meshery get pods -o go-template='{{range .items}}{{.metadata.name}}{{range .status.containerStatuses}} {{.name}}={{.restartCount}}{{end}}{{"\n"}}{{end}}')" || return 1
+    sort <<<"$counts"
+}
+
 # Prints, sorted, the pods a Deployment selects with its own label selector.
 # This identifies a component's pods independently of how system logs matches
 # component names. Only matchLabels selectors are supported: an empty selector
@@ -141,10 +150,11 @@ log_source_pods() {
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs prints Meshery logs" {
-    local check_pods=false server_pod expected_pods
+    local check_pods=false server_pod expected_pods restarts_before
     if [[ "$PLATFORM_UNDER_TEST" == "kubernetes" ]] && command -v kubectl >/dev/null 2>&1; then
         check_pods=true
         server_pod="$(deployment_pods meshery)"
+        restarts_before="$(container_restart_counts)" || fail "kubectl could not read the container restart counts in the meshery namespace"
         # Read before system logs runs, so every pod listed already has logs.
         expected_pods="$(pods_with_logs)" || fail "kubectl could not read the logs of the pods in the meshery namespace"
         if [[ "$(grep -c . <<<"$expected_pods")" -lt 2 ]]; then
@@ -158,13 +168,17 @@ log_source_pods() {
     assert_output --partial "Starting Meshery logging..."
 
     if [[ "$check_pods" == true ]]; then
-        local sources missing
+        local sources missing restarts_after restarted
         sources="$(log_source_pods)"
         if ! grep -qxF -- "$server_pod" <<<"$sources"; then
             fail "expected log lines from the Meshery server pod $server_pod, got sources:"$'\n'"$sources"
         fi
         # With no component named, system logs reads every pod in the namespace.
-        missing="$(comm -23 <(printf '%s\n' "$expected_pods") <(printf '%s\n' "$sources"))"
+        # A container that restarted after the expected set was read starts a
+        # new log that may still be empty, so its pod is not required.
+        restarts_after="$(container_restart_counts)" || fail "kubectl could not read the container restart counts in the meshery namespace"
+        restarted="$(comm -13 <(printf '%s\n' "$restarts_before") <(printf '%s\n' "$restarts_after") | cut -d' ' -f1 | sort -u)"
+        missing="$(comm -23 <(printf '%s\n' "$expected_pods") <(printf '%s\n' "$sources") | comm -23 - <(printf '%s\n' "$restarted"))"
         if [[ -n "$missing" ]]; then
             fail "expected log lines from every pod with logs; missing:"$'\n'"$missing"$'\n'"got sources:"$'\n'"$sources"
         fi
@@ -217,8 +231,9 @@ log_source_pods() {
     marker="mesheryctl-e2e-follow-marker-$$-$RANDOM"
 
     # timeout exits with 124 only if the command was still running when the time
-    # ran out. fd 3 is closed so the background command cannot hold bats open.
-    timeout --kill-after=5 40 "$MESHERYCTL_BIN" system logs meshery --follow >"$follow_output" 2>&1 3>&- &
+    # ran out; 45s outlasts the backlog, marker and exec waits below combined.
+    # fd 3 is closed so the background command cannot hold bats open.
+    timeout --kill-after=5 45 "$MESHERYCTL_BIN" system logs meshery --follow >"$follow_output" 2>&1 3>&- &
     FOLLOW_PID=$!
 
     # A backlog line from the server pod means the stream is open, so the marker
@@ -226,8 +241,8 @@ log_source_pods() {
     if ! wait_for_text_in_file "$follow_output" 15 "$server_pod/"; then
         fail "no log line from $server_pod within 15s of starting --follow; output:"$'\n'"$(<"$follow_output")"
     fi
-    kubectl -n meshery exec "$server_pod" -- sh -c 'echo "$1" >/proc/1/fd/1' sh "$marker" ||
-        fail "could not write a marker line to the stdout of $server_pod"
+    timeout --kill-after=5 10 kubectl -n meshery exec "$server_pod" -- sh -c 'echo "$1" >/proc/1/fd/1' sh "$marker" ||
+        fail "could not write a marker line to the stdout of $server_pod within 10s"
     if ! wait_for_text_in_file "$follow_output" 15 "$marker"; then
         fail "--follow did not stream the line written after it started; output:"$'\n'"$(<"$follow_output")"
     fi
