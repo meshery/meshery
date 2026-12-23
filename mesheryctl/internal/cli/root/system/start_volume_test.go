@@ -78,7 +78,7 @@ volumes:
 			utils.ViperCompose.SetConfigFile(composeFile)
 			require.NoError(t, utils.ViperCompose.ReadInConfig())
 
-			_, err := configureDockerServices(&config.Context{
+			_, _, err := configureDockerServices(&config.Context{
 				Endpoint: "http://localhost:9081",
 				Channel:  "stable",
 			}, "latest", "")
