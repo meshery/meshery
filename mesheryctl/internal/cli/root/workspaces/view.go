@@ -84,12 +84,7 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 			query := url.Values{}
 			query.Set("orgId", workspaceViewFlagsProvided.OrgID)
 
-			urlPath = fmt.Sprintf(
-				"%s/%s?%s",
-				workspacesApiPath,
-				url.PathEscape(workspaceNameOrID),
-				query.Encode(),
-			)
+			urlPath = fmt.Sprintf("%s/%s?%s", workspacesApiPath, url.PathEscape(workspaceNameOrID), query.Encode())
 
 			fetchedWorkspace, err := api.Fetch[workspace.AvailableWorkspace](urlPath)
 
@@ -117,8 +112,9 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 			urlPath = fmt.Sprintf("%s?%s", workspacesApiPath, viewUrlValue.Encode())
 
 			displayData = display.DisplayDataAsync{
-				UrlPath:    urlPath,
-				SearchTerm: workspaceNameOrID,
+				UrlPath:        urlPath,
+				SearchTerm:     workspaceNameOrID,
+				ErrNotFoundMsg: fmt.Sprintf("no workspace found for the given name or ID: %s", workspaceNameOrID),
 			}
 
 			err := display.PromptAsyncPagination(
@@ -137,7 +133,8 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 				return err
 			}
 
-			if selectedAvailableWorkspace.ID == uuid.Nil {
+			if selectedAvailableWorkspace.ID == uuid.Nil ||
+				(isUUID && selectedAvailableWorkspace.Name != workspaceNameOrID) {
 				fmt.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
 				return nil
 			}
@@ -145,12 +142,7 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 			query := url.Values{}
 			query.Set("orgId", workspaceViewFlagsProvided.OrgID)
 
-			urlPath = fmt.Sprintf(
-				"%s/%s?%s",
-				workspacesApiPath,
-				url.PathEscape(selectedAvailableWorkspace.ID.String()),
-				query.Encode(),
-			)
+			urlPath = fmt.Sprintf("%s/%s?%s", workspacesApiPath, url.PathEscape(selectedAvailableWorkspace.ID.String()), query.Encode())
 
 			fetchedWorkspace, err := api.Fetch[workspace.AvailableWorkspace](urlPath)
 			if err != nil {
