@@ -57,6 +57,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 `mesheryctl system delete` removes the Meshery containers that Docker Compose created. It applies to Docker deployments only.
 
+On Docker, `stop`, `delete` and `uninstall` keep the `meshery-config` volume, which holds Meshery's database, including stored credentials. To remove that data, run `mesheryctl system uninstall` and then `docker volume rm meshery_meshery-config`.
+
 ## Update and reset Meshery
 
 ### update

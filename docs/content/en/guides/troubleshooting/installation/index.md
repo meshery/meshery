@@ -21,6 +21,13 @@ Before `mesheryctl system start` and other `mesheryctl system` commands deploy a
   rm -f "$DB_DIR/mesherydb.sql" "$DB_DIR/mesherydb.sql-wal" "$DB_DIR/mesherydb.sql-shm"
   ```
 
+  If you run Meshery on Docker with `mesheryctl`, the database is in the `meshery-config` volume instead. Uninstall Meshery, remove the volume, then start Meshery again. This deletes all data Meshery stores locally, including credentials:
+
+  ```bash
+  mesheryctl system uninstall
+  docker volume rm meshery_meshery-config
+  ```
+
 ## Access Meshery UI on kind or Minikube
 
 The Helm chart exposes Meshery Server through a `LoadBalancer` service by default. Minikube and kind clusters usually have no load balancer, so the service never gets an external address. Use one of these methods to reach Meshery UI:
