@@ -54,7 +54,10 @@ mesheryctl relationship search [--kind <kind>] [--page <int>]`,
 		// A blank filter is no filter, and padding would be sent to the
 		// server as part of the value.
 		f := &searchRelationshipFlagsProvided
-		f.Kind, f.SubType, f.Type, f.Model = strings.TrimSpace(f.Kind), strings.TrimSpace(f.SubType), strings.TrimSpace(f.Type), strings.TrimSpace(f.Model)
+		f.Kind = strings.TrimSpace(f.Kind)
+		f.SubType = strings.TrimSpace(f.SubType)
+		f.Type = strings.TrimSpace(f.Type)
+		f.Model = strings.TrimSpace(f.Model)
 
 		err := mesheryctlflags.ValidateCmdFlags(cmd, &searchRelationshipFlagsProvided)
 		if err != nil {
