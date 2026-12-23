@@ -522,12 +522,13 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 			}
 
 			log.Debug("received new data on response channel")
-			if err := writeSSEFrame(bw, flusher, responseController, "", data); err != nil {
+			flushed, err := writeSSEFrame(bw, flusher, responseController, "", data)
+			if err != nil {
 				log.Error(fmt.Errorf("failed to write event stream: %w", err))
 				return
 			}
-			batchCount := 1
-			if bw.Buffered() >= eventStreamMaxBatchBytes {
+			batchCount := nextBatchCount(0, flushed, bw.Buffered())
+			if batchCount == 0 || bw.Buffered() >= eventStreamMaxBatchBytes {
 				if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
 					log.Error(fmt.Errorf("failed to write event stream: %w", err))
 					return
@@ -545,11 +546,15 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 						_ = flushSSEBuffer(bw, flusher, responseController)
 						return
 					}
-					if err := writeSSEFrame(bw, flusher, responseController, "", next); err != nil {
+					flushed, err := writeSSEFrame(bw, flusher, responseController, "", next)
+					if err != nil {
 						log.Error(fmt.Errorf("failed to write event stream: %w", err))
 						return
 					}
-					batchCount++
+					batchCount = nextBatchCount(batchCount, flushed, bw.Buffered())
+					if batchCount == 0 {
+						break drain
+					}
 				case <-batchTimer.C:
 					break drain
 				case <-ctx.Done():

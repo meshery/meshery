@@ -1393,3 +1393,34 @@ func TestWriteEventStream_CancelsDuringBatchWindow(t *testing.T) {
 
 	waitForSignal(t, done, "writeEventStream cancellation during batch window")
 }
+
+func TestWriteEventStream_FlushesOversizedFrameImmediately(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	log := newTestLogger(t)
+	respChan := make(chan []byte, 1)
+	flusher := &testFlusher{flushCh: make(chan struct{}, 2)}
+	body := &safeBuffer{writeCh: make(chan struct{}, 2)}
+	done := make(chan struct{})
+
+	w := &sseRecorder{header: make(http.Header), body: body, testFlusher: flusher}
+	go func() {
+		writeEventStream(ctx, w, respChan, log, flusher, nil)
+		close(done)
+	}()
+
+	oversized := fmt.Sprintf(`{"p":"%s"}`, strings.Repeat("z", eventStreamMaxBatchBytes+1024))
+	respChan <- []byte(oversized)
+
+	waitForSignal(t, flusher.flushCh, "immediate flush for oversized frame")
+	if got := flusher.flushes.Load(); got != 1 {
+		t.Fatalf("flushes = %d, want 1", got)
+	}
+	if !strings.HasSuffix(body.String(), "\n\n") {
+		t.Fatalf("oversized frame missing SSE terminator")
+	}
+
+	cancel()
+	waitForSignal(t, done, "writeEventStream shutdown")
+}

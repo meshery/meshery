@@ -104,10 +104,11 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 		if !ok {
 			continue
 		}
-		if err := writeSSEFrame(bw, flusher, responseController, sseID, payload); err != nil {
+		flushed, err := writeSSEFrame(bw, flusher, responseController, sseID, payload)
+		if err != nil {
 			return
 		}
-		batchCount++
+		batchCount = nextBatchCount(batchCount, flushed, bw.Buffered())
 		if batchCount >= eventStreamMaxBatchSize || bw.Buffered() >= eventStreamMaxBatchBytes {
 			if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
 				return
@@ -139,11 +140,12 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 			if !ok {
 				continue
 			}
-			if err := writeSSEFrame(bw, flusher, responseController, sseID, payload); err != nil {
+			flushed, err := writeSSEFrame(bw, flusher, responseController, sseID, payload)
+			if err != nil {
 				return
 			}
-			batchCount = 1
-			if bw.Buffered() >= eventStreamMaxBatchBytes {
+			batchCount = nextBatchCount(0, flushed, bw.Buffered())
+			if batchCount == 0 || bw.Buffered() >= eventStreamMaxBatchBytes {
 				if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
 					return
 				}
@@ -166,10 +168,14 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 					if !valid {
 						continue
 					}
-					if err := writeSSEFrame(bw, flusher, responseController, nextID, nextPayload); err != nil {
+					flushed, err := writeSSEFrame(bw, flusher, responseController, nextID, nextPayload)
+					if err != nil {
 						return
 					}
-					batchCount++
+					batchCount = nextBatchCount(batchCount, flushed, bw.Buffered())
+					if batchCount == 0 {
+						break drain
+					}
 				case <-batchTimer.C:
 					break drain
 				}
@@ -229,17 +235,30 @@ func (h *Handler) formatEventFrame(data interface{}) (string, []byte, bool) {
 	return sseID, payload, true
 }
 
-func writeSSEFrame(bw *bufio.Writer, flusher http.Flusher, rc *http.ResponseController, sseID string, payload []byte) error {
+func nextBatchCount(current int, flushed bool, buffered int) int {
+	if buffered == 0 {
+		return 0
+	}
+	if flushed {
+		return 1
+	}
+	return current + 1
+}
+
+func writeSSEFrame(bw *bufio.Writer, flusher http.Flusher, rc *http.ResponseController, sseID string, payload []byte) (bool, error) {
 	frameLen := len(payload) + len("data: \n\n")
 	if sseID != "" {
 		frameLen += len("id: \n") + len(sseID)
 	}
+	flushed := false
 	if bw.Buffered() > 0 && bw.Buffered()+frameLen > eventStreamMaxBatchBytes {
 		if err := flushSSEBuffer(bw, flusher, rc); err != nil {
-			return err
+			return false, err
 		}
+		flushed = true
 	}
-	if bw.Available() < frameLen {
+	oversized := bw.Available() < frameLen
+	if oversized {
 		_ = rc.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
 	}
 	var err error
@@ -248,7 +267,19 @@ func writeSSEFrame(bw *bufio.Writer, flusher http.Flusher, rc *http.ResponseCont
 	} else {
 		_, err = fmt.Fprintf(bw, "data: %s\n\n", payload)
 	}
-	return err
+	if err != nil {
+		return flushed, err
+	}
+	if oversized {
+		if err := bw.Flush(); err != nil {
+			return flushed, err
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return true, nil
+	}
+	return flushed, nil
 }
 
 func flushSSEBuffer(bw *bufio.Writer, flusher http.Flusher, rc *http.ResponseController) error {
