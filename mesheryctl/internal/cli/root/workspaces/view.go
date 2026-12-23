@@ -33,6 +33,39 @@ func formatWorkspaceLabel(rows []workspace.AvailableWorkspace) []string {
 	return labels
 }
 
+func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWorkspace, error) {
+	const pageSize = 10
+
+	matches := []workspace.AvailableWorkspace{}
+	for page := 0; ; page++ {
+		query := url.Values{}
+		query.Set("orgId", orgID)
+		query.Set("page", fmt.Sprintf("%d", page))
+		query.Set("pagesize", fmt.Sprintf("%d", pageSize))
+		query.Set("search", name)
+
+		data, err := api.Fetch[workspace.WorkspacePage](fmt.Sprintf("%s?%s", workspacesApiPath, query.Encode()))
+		if err != nil {
+			return nil, err
+		}
+		if data == nil || len(data.Workspaces) == 0 {
+			break
+		}
+
+		for _, candidate := range data.Workspaces {
+			if candidate.Name == name {
+				matches = append(matches, candidate)
+			}
+		}
+
+		if len(data.Workspaces) < pageSize {
+			break
+		}
+	}
+
+	return matches, nil
+}
+
 var viewWorkspaceCmd = &cobra.Command{
 	Use:   "view [workspace-name|workspace-id]",
 	Short: "View a workspace",
@@ -72,7 +105,6 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 		var selectedWorkspace workspace.AvailableWorkspace
 
 		var urlPath string
-		var displayData display.DisplayDataAsync
 
 		viewUrlValue := url.Values{}
 		viewUrlValue.Add("orgId", workspaceViewFlagsProvided.OrgID)
@@ -109,32 +141,60 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 		if shouldSearchByName {
 			selectedAvailableWorkspace := new(workspace.AvailableWorkspace)
 
-			urlPath = fmt.Sprintf("%s?%s", workspacesApiPath, viewUrlValue.Encode())
+			if isUUID {
+				matches, err := findExactWorkspaceNameMatches(workspaceNameOrID, workspaceViewFlagsProvided.OrgID)
+				if err != nil {
+					return err
+				}
 
-			displayData = display.DisplayDataAsync{
-				UrlPath:        urlPath,
-				SearchTerm:     workspaceNameOrID,
-				ErrNotFoundMsg: fmt.Sprintf("no workspace found for the given name or ID: %s", workspaceNameOrID),
-			}
-
-			err := display.PromptAsyncPagination(
-				displayData,
-				formatWorkspaceLabel,
-				func(data *workspace.WorkspacePage) ([]workspace.AvailableWorkspace, int64) {
-					if data == nil {
-						return nil, 0
+				switch len(matches) {
+				case 0:
+					return utils.ErrNotFound(
+						fmt.Errorf("no workspace found for the given name or ID: %s", workspaceNameOrID),
+					)
+				case 1:
+					*selectedAvailableWorkspace = matches[0]
+				default:
+					if !utils.IsInteractiveTerminal() {
+						return display.ErrAmbiguousSelection(int64(len(matches)))
 					}
-					return data.Workspaces, int64(data.TotalCount)
-				},
-				selectedAvailableWorkspace,
-			)
+					selected, _, err := display.SelectFromPagedResults(
+						matches,
+						formatWorkspaceLabel,
+						len(matches),
+						0,
+						int64(len(matches)),
+					)
+					if err != nil {
+						return err
+					}
+					*selectedAvailableWorkspace = selected
+				}
+			} else {
+				urlPath = fmt.Sprintf("%s?%s", workspacesApiPath, viewUrlValue.Encode())
+				displayData := display.DisplayDataAsync{
+					UrlPath:        urlPath,
+					SearchTerm:     workspaceNameOrID,
+					ErrNotFoundMsg: fmt.Sprintf("no workspace found for the given name or ID: %s", workspaceNameOrID),
+				}
 
-			if err != nil {
-				return err
+				err := display.PromptAsyncPagination(
+					displayData,
+					formatWorkspaceLabel,
+					func(data *workspace.WorkspacePage) ([]workspace.AvailableWorkspace, int64) {
+						if data == nil {
+							return nil, 0
+						}
+						return data.Workspaces, int64(data.TotalCount)
+					},
+					selectedAvailableWorkspace,
+				)
+				if err != nil {
+					return err
+				}
 			}
 
-			if selectedAvailableWorkspace.ID == uuid.Nil ||
-				(isUUID && selectedAvailableWorkspace.Name != workspaceNameOrID) {
+			if selectedAvailableWorkspace.ID == uuid.Nil {
 				fmt.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
 				return nil
 			}

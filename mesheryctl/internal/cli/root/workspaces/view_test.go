@@ -1,19 +1,42 @@
 package workspaces
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"testing"
-
 	"strings"
+	"testing"
 
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
+
+type workspaceSearchPageRow struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	OrganizationID string `json:"organizationId"`
+}
+
+func workspaceSearchPageJSON(t *testing.T, rows []workspaceSearchPageRow, totalCount int) string {
+	t.Helper()
+
+	response := struct {
+		Workspaces []workspaceSearchPageRow `json:"workspaces"`
+		TotalCount int                      `json:"total_count"`
+	}{
+		Workspaces: rows,
+		TotalCount: totalCount,
+	}
+	data, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
 
 func expectedViewFlagError(outputFormat string, orgID string) error {
 	fv := mesheryctlflags.GetFlagValidator()
@@ -237,8 +260,19 @@ func TestViewWorkspace_UUIDShapedNameFallsBackToSearch(t *testing.T) {
 				"Time": "0001-01-01T00:00:00Z",
 				"Valid": false
 			}
+		}, {
+			"id": "960e8400-e29b-41d4-a716-446655440000",
+			"name": "prefix-` + uuidName + `-suffix",
+			"organizationId": "` + orgID + `",
+			"description": "partial workspace",
+			"createdAt": "2024-05-01T14:24:26.84361Z",
+			"updatedAt": "2024-05-01T14:24:26.84362Z",
+			"deletedAt": {
+				"Time": "0001-01-01T00:00:00Z",
+				"Valid": false
+			}
 		}],
-		"totalCount": 1
+		"total_count": 2
 	}`
 
 	httpmock.RegisterRegexpResponder(
@@ -405,7 +439,7 @@ func TestViewWorkspace_UUIDShapedNameRejectsPartialMatch(t *testing.T) {
                 "Valid": false
             }
         }],
-        "totalCount": 1
+        "total_count": 1
     }`
 
 	httpmock.RegisterRegexpResponder(
@@ -431,11 +465,181 @@ func TestViewWorkspace_UUIDShapedNameRejectsPartialMatch(t *testing.T) {
 
 	err := WorkSpaceCmd.Execute()
 
-	if err != nil {
-		t.Fatalf("expected partial match to be rejected without an error, got: %v", err)
+	if err == nil {
+		t.Fatal("expected a not-found error for a partial workspace name match")
+	}
+
+	if !strings.Contains(err.Error(), uuidName) {
+		t.Fatalf("expected error to contain %q, got %q", uuidName, err.Error())
 	}
 
 	if detailLookupCalled {
 		t.Fatal("expected partial name match to be rejected before fetching workspace details")
+	}
+}
+
+func TestViewWorkspace_UUIDShapedNameFindsExactMatchOnLaterPage(t *testing.T) {
+	utils.SetupContextEnv(t)
+	defer utils.ResetCommandFlags(WorkSpaceCmd, t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = prevToken }()
+
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	mesheryctlflags.InitValidators(WorkSpaceCmd)
+
+	uuidName := "550e8400-e29b-41d4-a716-446655440000"
+	workspaceID := "0dd47d1a-d1c9-47dc-897c-40bf4a71d96b"
+	orgID := "da154170-4582-46d7-8c0f-ea5f1964776d"
+	var firstPageRequested, secondPageRequested, detailLookupCalled bool
+
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`/`+regexp.QuoteMeta(uuidName)+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			return httpmock.NewStringResponse(http.StatusNotFound, `workspace not found`), nil
+		},
+	)
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			if got := req.URL.Query().Get("search"); got != uuidName {
+				t.Errorf("search = %q, want %q", got, uuidName)
+			}
+			if got := req.URL.Query().Get("pagesize"); got != "10" {
+				t.Errorf("pagesize = %q, want 10", got)
+			}
+
+			switch req.URL.Query().Get("page") {
+			case "0":
+				firstPageRequested = true
+				rows := make([]workspaceSearchPageRow, 10)
+				for i := range rows {
+					rows[i] = workspaceSearchPageRow{
+						ID:             fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1),
+						Name:           "prefix-" + uuidName + "-suffix",
+						OrganizationID: orgID,
+					}
+				}
+				return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, rows, 11)), nil
+			case "1":
+				secondPageRequested = true
+				row := workspaceSearchPageRow{ID: workspaceID, Name: uuidName, OrganizationID: orgID}
+				return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, []workspaceSearchPageRow{row}, 11)), nil
+			default:
+				t.Errorf("unexpected page %q", req.URL.Query().Get("page"))
+				return httpmock.NewStringResponse(http.StatusBadRequest, "unexpected page"), nil
+			}
+		},
+	)
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`/`+regexp.QuoteMeta(workspaceID)+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			detailLookupCalled = true
+			row := workspaceSearchPageRow{ID: workspaceID, Name: uuidName, OrganizationID: orgID}
+			data, _ := json.Marshal(row)
+			return httpmock.NewStringResponse(http.StatusOK, string(data)), nil
+		},
+	)
+
+	WorkSpaceCmd.SetArgs([]string{"view", uuidName, "--orgId", orgID})
+	defer WorkSpaceCmd.SetArgs(nil)
+
+	if err := WorkSpaceCmd.Execute(); err != nil {
+		t.Fatalf("expected exact match on a later page to resolve, got: %v", err)
+	}
+	if !firstPageRequested || !secondPageRequested {
+		t.Fatalf("expected both search pages to be checked, got page 0=%t page 1=%t", firstPageRequested, secondPageRequested)
+	}
+	if !detailLookupCalled {
+		t.Fatal("expected details to be fetched for the exact workspace")
+	}
+}
+
+func TestViewWorkspace_UUIDShapedNameCountsExactMatchesAcrossPages(t *testing.T) {
+	utils.SetupContextEnv(t)
+	defer utils.ResetCommandFlags(WorkSpaceCmd, t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = prevToken }()
+	prevInteractive := utils.IsInteractiveTerminal
+	utils.IsInteractiveTerminal = func() bool { return false }
+	defer func() { utils.IsInteractiveTerminal = prevInteractive }()
+
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	mesheryctlflags.InitValidators(WorkSpaceCmd)
+
+	uuidName := "550e8400-e29b-41d4-a716-446655440000"
+	orgID := "da154170-4582-46d7-8c0f-ea5f1964776d"
+	var detailLookupCalled bool
+
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`/`+regexp.QuoteMeta(uuidName)+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			return httpmock.NewStringResponse(http.StatusNotFound, `workspace not found`), nil
+		},
+	)
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Query().Get("page") {
+			case "0":
+				rows := make([]workspaceSearchPageRow, 10)
+				rows[0] = workspaceSearchPageRow{
+					ID:             "00000000-0000-4000-8000-000000000001",
+					Name:           uuidName,
+					OrganizationID: orgID,
+				}
+				for i := 1; i < len(rows); i++ {
+					rows[i] = workspaceSearchPageRow{
+						ID:             fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1),
+						Name:           "prefix-" + uuidName + "-suffix",
+						OrganizationID: orgID,
+					}
+				}
+				return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, rows, 11)), nil
+			case "1":
+				row := workspaceSearchPageRow{
+					ID:             "00000000-0000-4000-8000-000000000011",
+					Name:           uuidName,
+					OrganizationID: orgID,
+				}
+				return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, []workspaceSearchPageRow{row}, 11)), nil
+			default:
+				t.Errorf("unexpected page %q", req.URL.Query().Get("page"))
+				return httpmock.NewStringResponse(http.StatusBadRequest, "unexpected page"), nil
+			}
+		},
+	)
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`/00000000-0000-4000-8000-000000000001\?`),
+		func(req *http.Request) (*http.Response, error) {
+			detailLookupCalled = true
+			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+		},
+	)
+
+	WorkSpaceCmd.SetArgs([]string{"view", uuidName, "--orgId", orgID})
+	defer WorkSpaceCmd.SetArgs(nil)
+
+	err := WorkSpaceCmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "2 items matched") {
+		t.Fatalf("expected ambiguity across both pages, got: %v", err)
+	}
+	if detailLookupCalled {
+		t.Fatal("expected ambiguous exact matches not to fetch workspace details")
 	}
 }
