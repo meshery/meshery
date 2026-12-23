@@ -1047,7 +1047,7 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 	}
 	parsedCallbackURL, err := parseAbsoluteHTTPURL(baseCallbackURL)
 	if err != nil {
-		l.Log.Error(fmt.Errorf("unable to initiate login: invalid Meshery server callback URL: %v", err))
+		l.Log.Error(ErrUrlParse(err))
 		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
 		return
 	}
