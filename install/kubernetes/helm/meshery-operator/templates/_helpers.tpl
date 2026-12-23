@@ -88,3 +88,8 @@ fullnames that differ only beyond the truncation point. */}}
 {{- printf "%s-%s-%s" $prefix (sha256sum .fullname | trunc 8) .hook -}}
 {{- end -}}
 {{- end -}}
+
+{{/* Both served schemas are field-identical; clear CA injection and the webhook atomically. */}}
+{{- define "meshery-operator.resetConversion" -}}
+{"metadata":{"annotations":{"cert-manager.io/inject-ca-from":null}},"spec":{"conversion":{"strategy":"None","webhook":null}}}
+{{- end -}}

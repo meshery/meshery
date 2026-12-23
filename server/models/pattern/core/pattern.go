@@ -331,6 +331,103 @@ func k8sResourceRef(manifest map[string]interface{}) string {
 // ErrEmptyK8sManifest distinguishes an empty render from resources the registry could not match.
 var ErrEmptyK8sManifest = ErrParseK8sManifest(fmt.Errorf("kubernetes manifest is empty"))
 
+// joinK8sOrigin chains a list position onto the position of the list that
+// contained it, so a nested item reads as the path that reached it.
+func joinK8sOrigin(origin, ref string) string {
+	if origin == "" {
+		return ref
+	}
+	return origin + " > " + ref
+}
+
+// expandedK8sResource is one resource produced by expanding a manifest,
+// carrying the list position it came from (for example "v1 List item 0",
+// chained through nesting) so a conversion failure can name the item
+// instead of only the resource. Origin is empty for a top-level resource
+// that was not a list item.
+type expandedK8sResource struct {
+	manifest map[string]interface{}
+	origin   string
+}
+
+// expandK8sListManifest expands a List or typed List manifest (for example
+// DeploymentList, as emitted by `kubectl get deployments -o yaml`) into one
+// manifest per item. Typed-list items commonly omit kind and apiVersion, so
+// both are filled in from the list: DeploymentList items become
+// apps/v1 Deployments. A typed kind without items is returned unchanged, so
+// a resource whose kind merely ends in "List" still imports as itself.
+// Malformed items and empty lists are reported by reference instead of
+// being silently skipped, so the caller can name them in its error.
+func expandK8sListManifest(manifest map[string]interface{}, origin string) (resources []expandedK8sResource, malformed, empty []string) {
+	kind, _ := mutils.Cast[string](manifest["kind"])
+	itemsValue, hasItems := manifest["items"]
+	isTypedList := hasItems && len(kind) > len("List") && strings.HasSuffix(kind, "List")
+	if kind != "List" && !isTypedList {
+		return []expandedK8sResource{{manifest: manifest, origin: origin}}, nil, nil
+	}
+
+	if itemsValue == nil {
+		// An empty list contributes no resources.
+		return nil, nil, []string{k8sResourceRef(manifest)}
+	}
+	items, ok := itemsValue.([]interface{})
+	if !ok {
+		return nil, []string{joinK8sOrigin(origin, fmt.Sprintf("%s items", k8sResourceRef(manifest)))}, nil
+	}
+	if len(items) == 0 {
+		return nil, nil, []string{k8sResourceRef(manifest)}
+	}
+
+	apiVersion, _ := mutils.Cast[string](manifest["apiVersion"])
+	for i, item := range items {
+		itemOrigin := joinK8sOrigin(origin, fmt.Sprintf("%s item %d", k8sResourceRef(manifest), i))
+		itemMap, ok := item.(map[string]interface{})
+		if !ok || len(itemMap) == 0 {
+			malformed = append(malformed, itemOrigin)
+			continue
+		}
+
+		// A present-but-non-string kind/apiVersion is malformed: filling
+		// in the list defaults would silently turn it into a valid
+		// resource. Only an absent or empty-string field may be filled.
+		malformedItem := false
+		for _, field := range []string{"kind", "apiVersion"} {
+			if value, present := itemMap[field]; present {
+				if _, isString := value.(string); !isString {
+					malformedItem = true
+				}
+			}
+		}
+		if malformedItem {
+			malformed = append(malformed, itemOrigin)
+			continue
+		}
+
+		// Copy before filling in kind/apiVersion so the decoded
+		// manifest is never mutated.
+		resource := make(map[string]interface{}, len(itemMap)+2)
+		for k, v := range itemMap {
+			resource[k] = v
+		}
+		if kind != "List" {
+			if itemKind, _ := mutils.Cast[string](resource["kind"]); itemKind == "" {
+				resource["kind"] = strings.TrimSuffix(kind, "List")
+			}
+			if itemAPIVersion, _ := mutils.Cast[string](resource["apiVersion"]); itemAPIVersion == "" && apiVersion != "" {
+				resource["apiVersion"] = apiVersion
+			}
+		}
+
+		// Items may themselves be lists; expand them the same way.
+		nested, nestedMalformed, nestedEmpty := expandK8sListManifest(resource, itemOrigin)
+		resources = append(resources, nested...)
+		malformed = append(malformed, nestedMalformed...)
+		empty = append(empty, nestedEmpty...)
+	}
+
+	return resources, malformed, empty
+}
+
 func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bool, reg *registry.RegistryManager) (pattern.PatternFile, error) {
 	fileName = DesignNameFromFileName(fileName)
 
@@ -345,6 +442,7 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 	decoder := yaml.NewDecoder(bytes.NewBufferString(data))
 	resourceCount := 0
 	var unmatchedResources []string
+	var emptyLists []string
 
 	for {
 		manifest := map[string]interface{}{}
@@ -369,42 +467,55 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 			return pattern, ErrParseK8sManifest(fmt.Errorf("failed to parse manifest into an internal representation"))
 		}
 
-		// Process regular manifests or List items immediately
-		kind, _ := mutils.Cast[string](manifest["kind"])
-		if kind == "List" {
-			if items, ok := manifest["items"].([]interface{}); ok {
-				for _, item := range items {
-					if itemMap, ok := item.(map[string]interface{}); ok {
-						resourceCount++
-						declaration, err := createPatternDeclarationFromK8s(itemMap, reg, registryCache)
-						if err != nil {
-							if ignoreErrors {
-								unmatchedResources = append(unmatchedResources, k8sResourceRef(itemMap))
-								continue
-							}
-							return pattern, ErrCreatePatternService(fmt.Errorf("failed to create design service from kubernetes component: %s", err))
-						}
-						pattern.Components = append(pattern.Components, &declaration)
-					}
-				}
-			}
-			continue
-		}
-
-		resourceCount++
-		// Process single manifest
-		declaration, err := createPatternDeclarationFromK8s(manifest, reg, registryCache)
-		if err != nil {
+		// Expand List and typed List kinds (e.g. DeploymentList) into
+		// their items; every other manifest is a single resource.
+		resources, malformed, empty := expandK8sListManifest(manifest, "")
+		emptyLists = append(emptyLists, empty...)
+		for _, ref := range malformed {
+			resourceCount++
 			if ignoreErrors {
-				unmatchedResources = append(unmatchedResources, k8sResourceRef(manifest))
+				unmatchedResources = append(unmatchedResources, ref)
 				continue
 			}
-			return pattern, ErrCreatePatternService(fmt.Errorf("failed to create design service from kubernetes component: %s", err))
+			return pattern, ErrCreatePatternService(fmt.Errorf("malformed item in kubernetes list manifest: %s", ref))
 		}
-		pattern.Components = append(pattern.Components, &declaration)
+
+		for _, resource := range resources {
+			resourceCount++
+			declaration, err := createPatternDeclarationFromK8s(resource.manifest, reg, registryCache)
+			if err != nil {
+				if ignoreErrors {
+					// Name the list position the resource came from
+					// when it has one; the resource reference alone
+					// cannot identify an item that lost its kind.
+					ref := resource.origin
+					if ref == "" {
+						ref = k8sResourceRef(resource.manifest)
+					}
+					unmatchedResources = append(unmatchedResources, ref)
+					continue
+				}
+				if resource.origin != "" {
+					return pattern, ErrCreatePatternService(fmt.Errorf("failed to create design service from kubernetes component %s: %s", resource.origin, err))
+				}
+				return pattern, ErrCreatePatternService(fmt.Errorf("failed to create design service from kubernetes component: %s", err))
+			}
+			pattern.Components = append(pattern.Components, &declaration)
+		}
 	}
 
 	if resourceCount == 0 {
+		// A manifest holding only empty lists is still an empty manifest,
+		// but name the list(s) so the user can see what was empty instead
+		// of getting a bare "manifest is empty".
+		if len(emptyLists) > 0 {
+			named := emptyLists
+			if len(emptyLists) > maxUnmatchedResourcesInError {
+				named = append([]string{}, emptyLists[:maxUnmatchedResourcesInError]...)
+				named = append(named, fmt.Sprintf("and %d more", len(emptyLists)-maxUnmatchedResourcesInError))
+			}
+			return pattern, fmt.Errorf("kubernetes manifest contains only empty list(s) with no items: %s: %w", strings.Join(named, ", "), ErrEmptyK8sManifest)
+		}
 		return pattern, ErrEmptyK8sManifest
 	}
 
@@ -512,6 +623,12 @@ func createPatternDeclarationFromK8s(manifest map[string]interface{}, regManager
 }
 
 func assignNamespaceForNamespacedScopedComp(declaration *component.ComponentDefinition, metadata map[string]interface{}, compDef *component.ComponentDefinition) *component.ComponentDefinition {
+	// A resource without metadata (for example a typed-list item carrying
+	// only spec) arrives here with a nil map; writing the default
+	// namespace into it would panic.
+	if metadata == nil {
+		metadata = map[string]interface{}{}
+	}
 	if isNamespacedComponent(compDef) {
 		namespace, _ := mutils.Cast[string](metadata["namespace"])
 		if namespace == "" {
@@ -519,6 +636,9 @@ func assignNamespaceForNamespacedScopedComp(declaration *component.ComponentDefi
 		}
 	}
 
+	if declaration.Configuration == nil {
+		declaration.Configuration = map[string]interface{}{}
+	}
 	declaration.Configuration["metadata"] = metadata
 	return declaration
 }
@@ -526,6 +646,12 @@ func assignNamespaceForNamespacedScopedComp(declaration *component.ComponentDefi
 // Checks whether the component is namespaced scope or not.
 // While determining if an error occurs, the conversion process skips assigning a namespace value. If comp is originally namespaced scope, then k8s automatically assign a "default" namespace.
 func isNamespacedComponent(comp *component.ComponentDefinition) bool {
+	// Registration records the scope in AdditionalProperties, but a
+	// registry round-trip unmarshals it into the typed IsNamespaced
+	// field, so check both.
+	if comp.Metadata.IsNamespaced {
+		return true
+	}
 	isNamespaced, _ := mutils.Cast[bool](comp.Metadata.AdditionalProperties["isNamespaced"])
 	return isNamespaced
 }
