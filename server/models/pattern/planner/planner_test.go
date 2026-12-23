@@ -402,3 +402,113 @@ func TestCreatePlanRejectsCyclicDependencies(t *testing.T) {
 		t.Error("Plan.IsFeasible() = true, want false for a dependency cycle")
 	}
 }
+
+// newDefinition builds the custom resource definition of kind in group.
+func newDefinition(displayName, group, kind string) *component.ComponentDefinition {
+	comp := newComponent(displayName)
+	comp.Component = component.Component{Kind: "CustomResourceDefinition", Version: "apiextensions.k8s.io/v1"}
+	comp.Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{"group": group, "names": map[string]interface{}{"kind": kind}},
+	}
+
+	return comp
+}
+
+func newResource(displayName, apiVersion, kind string) *component.ComponentDefinition {
+	comp := newComponent(displayName)
+	comp.Component = component.Component{Kind: kind, Version: apiVersion}
+
+	return comp
+}
+
+// The cluster refuses a custom resource until it knows its kind, so the order
+// holds without a declared dependency. An undeploy needs the reverse: removing
+// a definition removes its custom resources with it.
+func TestCreatePlanOrdersCustomResourcesBehindTheirDefinition(t *testing.T) {
+	for _, invert := range []bool{false, true} {
+		design := newDesign(
+			"custom-resources",
+			newResource("widget", "example.com/v1", "Widget"),
+			newDefinition("widgets.example.com", "example.com", "Widget"),
+			newResource("old widget", "example.com/v1beta1", "Widget"),
+		)
+
+		plan, err := CreatePlan(design, nil, invert)
+		if err != nil {
+			t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+		}
+
+		run := newExecution()
+		run.run(t, plan, nil)
+
+		order := run.order()
+		want := 0
+		if invert {
+			want = 2
+		}
+		if len(order) != 3 || order[want] != "widgets.example.com" {
+			t.Errorf("invert=%v: dispatched %v, want the definition at position %d", invert, order, want)
+		}
+	}
+}
+
+// Only the custom resources of a definition wait for it. The rest of the design
+// does not, or one refused definition would withhold all of it.
+func TestCreatePlanLeavesOtherComponentsIndependentOfADefinition(t *testing.T) {
+	design := newDesign(
+		"unrelated",
+		newDefinition("widgets.example.com", "example.com", "Widget"),
+		newResource("widget", "example.com/v1", "Widget"),
+		newResource("widget of another group", "example.org/v1", "Widget"),
+		newResource("gadget", "example.com/v1", "Gadget"),
+		newResource("web", "apps/v1", "Deployment"),
+		newResource("config", "v1", "ConfigMap"),
+	)
+
+	plan, err := CreatePlan(design, nil, false)
+	if err != nil {
+		t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+	}
+
+	run := newExecution()
+	run.run(t, plan, map[string]bool{"widgets.example.com": true})
+
+	if len(run.withheld) != 1 || run.withheld["widget"] == "" {
+		t.Errorf("withheld %v, want only \"widget\"", run.withheld)
+	}
+}
+
+// A design may name a definition like another component. A declared dependency
+// on that name is ambiguous, but this one is not declared by name.
+func TestCreatePlanResolvesADefinitionThatSharesItsName(t *testing.T) {
+	design := newDesign(
+		"shared-name",
+		newDefinition("widget", "example.com", "Widget"),
+		newResource("widget", "example.com/v1", "Widget"),
+	)
+
+	plan, err := CreatePlan(design, nil, false)
+	if err != nil {
+		t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+	}
+
+	if from, to := design.Components[0].ID.String(), design.Components[1].ID.String(); len(plan.Edges[from]) != 1 || plan.Edges[from][0] != to {
+		t.Errorf("edges %v, want the resource behind its definition", plan.Edges)
+	}
+}
+
+// A definition that is not filled in yet defines no kind to wait for.
+func TestCreatePlanAcceptsAnIncompleteDefinition(t *testing.T) {
+	empty := newComponent("empty")
+	empty.Component = component.Component{Kind: "CustomResourceDefinition"}
+	design := newDesign("incomplete", empty, newDefinition("no kind", "example.com", ""), newResource("nothing", "", ""))
+
+	plan, err := CreatePlan(design, nil, false)
+	if err != nil {
+		t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+	}
+
+	if len(plan.Edges) != 0 {
+		t.Errorf("edges %v, want none", plan.Edges)
+	}
+}

@@ -2,14 +2,20 @@ package k8s
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	meshkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/v1beta2/component"
 	kubeerror "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -1303,4 +1309,150 @@ func TestDryRun_ExistingObject(t *testing.T) {
 			t.Fatalf("expected the rejected update's Status, got success=%v err=%v st=%v", success, err, st)
 		}
 	})
+}
+
+// crdCluster is a stand-in API server that accepts a custom resource definition and starts to serve its kind only
+// after it has been asked for it a number of times, as a real one does.
+type crdCluster struct {
+	mu       sync.Mutex
+	applied  bool
+	missing  int // how many more requests for the kind are answered with a 404
+	requests int // how many requests for the kind arrived after the definition was applied
+}
+
+func (c *crdCluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	reply := func(code int, body interface{}) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(body)
+	}
+	extensions := metav1.GroupVersionForDiscovery{GroupVersion: "apiextensions.k8s.io/v1", Version: "v1"}
+
+	switch {
+	case r.URL.Path == "/api":
+		reply(http.StatusOK, metav1.APIVersions{TypeMeta: metav1.TypeMeta{Kind: "APIVersions"}, Versions: []string{"v1"}})
+	case r.URL.Path == "/api/v1":
+		reply(http.StatusOK, metav1.APIResourceList{GroupVersion: "v1"})
+	case r.URL.Path == "/apis":
+		reply(http.StatusOK, metav1.APIGroupList{
+			TypeMeta: metav1.TypeMeta{Kind: "APIGroupList", APIVersion: "v1"},
+			Groups:   []metav1.APIGroup{{Name: "apiextensions.k8s.io", Versions: []metav1.GroupVersionForDiscovery{extensions}, PreferredVersion: extensions}},
+		})
+	case r.URL.Path == "/apis/apiextensions.k8s.io/v1":
+		reply(http.StatusOK, metav1.APIResourceList{
+			GroupVersion: "apiextensions.k8s.io/v1",
+			APIResources: []metav1.APIResource{{Name: "customresourcedefinitions", Kind: "CustomResourceDefinition", Verbs: metav1.Verbs{"create", "delete", "get"}}},
+		})
+	case r.URL.Path == "/apis/example.com/v1":
+		if c.applied {
+			c.requests++
+		}
+		if !c.applied || c.missing > 0 {
+			c.missing--
+			reply(http.StatusNotFound, metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: "Failure", Reason: metav1.StatusReasonNotFound, Code: http.StatusNotFound})
+			return
+		}
+		reply(http.StatusOK, metav1.APIResourceList{GroupVersion: "example.com/v1", APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget"}}})
+	case strings.HasPrefix(r.URL.Path, "/apis/apiextensions.k8s.io/v1/customresourcedefinitions"):
+		c.applied = r.Method != http.MethodDelete
+		reply(http.StatusOK, map[string]interface{}{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": map[string]interface{}{"name": "widgets.example.com"}})
+	default:
+		reply(http.StatusOK, map[string]interface{}{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]interface{}{"name": "default"}})
+	}
+}
+
+func (c *crdCluster) client(t *testing.T) *meshkube.Client {
+	t.Helper()
+
+	server := httptest.NewServer(c)
+	t.Cleanup(server.Close)
+
+	client, err := meshkube.New([]byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+current-context: test
+clusters: [{name: test, cluster: {server: %q}}]
+contexts: [{name: test, context: {cluster: test, user: test}}]
+users: [{name: test, user: {}}]
+`, server.URL)))
+	if err != nil {
+		t.Fatalf("no client for the stand-in cluster: %v", err)
+	}
+	return client
+}
+
+func widgetDefinition() component.ComponentDefinition {
+	return component.ComponentDefinition{
+		DisplayName: "widgets.example.com",
+		Component:   component.Component{Kind: "CustomResourceDefinition", Version: "apiextensions.k8s.io/v1"},
+		Configuration: map[string]interface{}{"spec": map[string]interface{}{
+			"group": "example.com",
+			"names": map[string]interface{}{"kind": "Widget", "plural": "widgets"},
+			"versions": []interface{}{
+				map[string]interface{}{"name": "v1alpha1", "served": false},
+				map[string]interface{}{"name": "v1", "served": true},
+			},
+		}},
+	}
+}
+
+// The components that depend on a definition are deployed as soon as Deploy returns, so it returns only once the
+// cluster accepts them.
+func TestDeployWaitsUntilTheClusterServesACustomResourceDefinition(t *testing.T) {
+	cluster := &crdCluster{missing: 2}
+
+	if err := Deploy(context.Background(), cluster.client(t), widgetDefinition(), false); err != nil {
+		t.Fatalf("Deploy: %v", err)
+	}
+	if cluster.requests != 3 {
+		t.Errorf("the cluster was asked %d times for the kind, want 3: two misses and a hit", cluster.requests)
+	}
+}
+
+func TestDeployDoesNotWaitWhenItRemovesACustomResourceDefinition(t *testing.T) {
+	cluster := &crdCluster{applied: true}
+
+	if err := Deploy(context.Background(), cluster.client(t), widgetDefinition(), true); err != nil {
+		t.Fatalf("Deploy: %v", err)
+	}
+	if cluster.applied || cluster.requests != 0 {
+		t.Errorf("applied=%v after %d requests for the kind, want it removed and none", cluster.applied, cluster.requests)
+	}
+}
+
+func TestWaitUntilServedReportsAKindThatIsNeverServed(t *testing.T) {
+	cluster := (&crdCluster{applied: true, missing: 1000}).client(t).KubeClient.Discovery()
+	comp := widgetDefinition()
+
+	err := waitUntilServed(context.Background(), cluster, comp.Configuration, 50*time.Millisecond)
+	if meshkiterrors.GetCode(err) != ErrCRDNotServedCode {
+		t.Fatalf("got %v, want the error %s", err, ErrCRDNotServedCode)
+	}
+	if long := meshkiterrors.GetLDescription(err); !strings.Contains(long, "widgets.example.com") || !strings.Contains(long, "example.com/v1") {
+		t.Errorf("the error does not name the definition and its version: %s", long)
+	}
+}
+
+// The group can be served already, through another definition, before this kind is.
+func TestWaitUntilServedLooksForTheKindAndNotOnlyItsGroup(t *testing.T) {
+	cluster := (&crdCluster{applied: true}).client(t).KubeClient.Discovery()
+	comp := widgetDefinition()
+	comp.Configuration["spec"].(map[string]interface{})["names"] = map[string]interface{}{"kind": "Gadget", "plural": "gadgets"}
+
+	if err := waitUntilServed(context.Background(), cluster, comp.Configuration, 50*time.Millisecond); err == nil {
+		t.Error("gadgets were taken for served, but the group has only widgets")
+	}
+}
+
+func TestWaitUntilServedStopsWhenTheDeploymentIsCancelled(t *testing.T) {
+	cluster := (&crdCluster{applied: true, missing: 1000}).client(t).KubeClient.Discovery()
+	comp := widgetDefinition()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	if err := waitUntilServed(ctx, cluster, comp.Configuration, time.Minute); err != context.DeadlineExceeded {
+		t.Errorf("got %v, want %v", err, context.DeadlineExceeded)
+	}
 }

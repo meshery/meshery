@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/v1beta2/component"
@@ -89,11 +90,40 @@ func DeclaredDependencies(design string, c *component.ComponentDefinition) ([]st
 	}
 }
 
+// customResourceDefinition is the kind that adds a kind of its own to a cluster.
+const customResourceDefinition = "CustomResourceDefinition"
+
+// definedKind returns the group and kind a custom resource definition adds to
+// the cluster, and false for any other component.
+func definedKind(c *component.ComponentDefinition) (string, bool) {
+	if c.Component.Kind != customResourceDefinition {
+		return "", false
+	}
+
+	spec, _ := c.Configuration["spec"].(map[string]interface{})
+	names, _ := spec["names"].(map[string]interface{})
+	group, _ := spec["group"].(string)
+	kind, _ := names["kind"].(string)
+
+	return group + "/" + kind, group != "" && kind != ""
+}
+
+// groupKind returns the group and kind of a component, in the form of definedKind.
+func groupKind(c *component.ComponentDefinition) string {
+	group, _, _ := strings.Cut(c.Component.Version, "/")
+
+	return group + "/" + c.Component.Kind
+}
+
 // CreatePlan takes in the application components and creates a plan of execution for it.
 //
 // A component's "dependsOn" entries name other components of the same design by
 // their name, while the plan is keyed by component id, so each declared
 // dependency is resolved to the id of the component it names.
+//
+// A custom resource also depends on the definition of its kind when the design
+// carries it, whether or not it declares so: the cluster refuses a kind it does
+// not know.
 //
 // annotations carries the components that were set aside before planning: the
 // non-semantic ones and, on undeploy, the ignored ones. They are not acted on,
@@ -103,9 +133,21 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 	g := NewGraph()
 
 	idsByName := map[string][]string{}
+	definitions := map[string][]string{}
 	for _, component := range design.Components {
 		g.AddNode(component.ID.String(), *component)
 		idsByName[component.DisplayName] = append(idsByName[component.DisplayName], component.ID.String())
+		if kind, ok := definedKind(component); ok {
+			definitions[kind] = append(definitions[kind], component.ID.String())
+		}
+	}
+
+	addDependency := func(from, to string) {
+		if invert {
+			from, to = to, from
+		}
+
+		g.AddEdge(from, to)
 	}
 
 	annotationNames := map[string]struct{}{}
@@ -148,14 +190,11 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 				return nil, ErrAmbiguousDependency(design.Name, component.DisplayName, dep, len(ids))
 			}
 
-			from := ids[0]
-			to := component.ID.String()
+			addDependency(ids[0], component.ID.String())
+		}
 
-			if invert {
-				from, to = to, from
-			}
-
-			g.AddEdge(from, to)
+		for _, definition := range definitions[groupKind(component)] {
+			addDependency(definition, component.ID.String())
 		}
 	}
 
