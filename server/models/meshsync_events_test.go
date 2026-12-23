@@ -1328,6 +1328,7 @@ func TestPersistStoreUpdateRepairsRowLeftByRecreate(t *testing.T) {
 	var before meshsyncmodel.KubernetesResourceObjectMeta
 	require.NoError(t, db.First(&before, "id = ?", deleted.ID).Error)
 	require.Equal(t, "uid-red", before.UID, "expected the row #23837 leaves, holding the deleted object's UID")
+	require.Equal(t, "10", before.ResourceVersion, "expected the row #23837 leaves, holding the deleted object's resourceVersion")
 
 	require.NoError(t, handler.persistStoreUpdate(configMap("uid-blue", "12", "blue")))
 
