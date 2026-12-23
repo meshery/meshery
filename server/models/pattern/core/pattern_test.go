@@ -135,12 +135,28 @@ func newEmptyTestRegistry(t testing.TB) *registry.RegistryManager {
 // manifest imports can resolve it the way a seeded server would.
 func seedTestComponent(t *testing.T, reg *registry.RegistryManager, kind, apiVersion string) {
 	t.Helper()
+	seedTestComponentWithNamespaceScope(t, reg, kind, apiVersion, false)
+}
+
+// seedNamespacedTestComponent registers a namespaced component definition,
+// so imports exercise the default-namespace assignment.
+func seedNamespacedTestComponent(t *testing.T, reg *registry.RegistryManager, kind, apiVersion string) {
+	t.Helper()
+	seedTestComponentWithNamespaceScope(t, reg, kind, apiVersion, true)
+}
+
+func seedTestComponentWithNamespaceScope(t *testing.T, reg *registry.RegistryManager, kind, apiVersion string, isNamespaced bool) {
+	t.Helper()
 
 	enabled := componentv1beta3.Enabled
 	comp := componentv1beta3.ComponentDefinition{
 		DisplayName:   kind,
 		SchemaVersion: "core.meshery.io/v1beta1",
 		Status:        &enabled,
+		Metadata: componentv1beta3.ComponentDefinition_Metadata{
+			IsNamespaced:         isNamespaced,
+			AdditionalProperties: map[string]interface{}{"isNamespaced": isNamespaced},
+		},
 		Component: componentv1beta3.Component{
 			Kind:    kind,
 			Version: apiVersion,
@@ -419,6 +435,59 @@ items:
 		if comp.Component.Kind != "Deployment" || comp.Component.Version != "apps/v1" {
 			t.Errorf("component %d: expected apps/v1 Deployment, got %s %s", i, comp.Component.Version, comp.Component.Kind)
 		}
+	}
+}
+
+func TestNewPatternFileFromK8sManifest_MetadataLessListItemGetsDefaultNamespace(t *testing.T) {
+	// Arrange: a typed-list item with no metadata at all, resolving to a
+	// namespaced component. The default-namespace assignment writes into
+	// the metadata map, so a nil map would panic here.
+	reg := newEmptyTestRegistry(t)
+	seedNamespacedTestComponent(t, reg, "Deployment", "apps/v1")
+	manifest := `apiVersion: apps/v1
+kind: DeploymentList
+items:
+- spec:
+    replicas: 1
+`
+
+	// Act
+	design, err := NewPatternFileFromK8sManifest(manifest, "deployments.yaml", false, reg)
+
+	// Assert: the item imports and carries the default namespace.
+	if err != nil {
+		t.Fatalf("expected metadata-less list item import to succeed, got: %v", err)
+	}
+	if len(design.Components) != 1 {
+		t.Fatalf("expected 1 component, got %d", len(design.Components))
+	}
+	metadata, ok := design.Components[0].Configuration["metadata"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected metadata map in configuration, got %T", design.Components[0].Configuration["metadata"])
+	}
+	if metadata["namespace"] != "default" {
+		t.Errorf("expected default namespace, got %v", metadata["namespace"])
+	}
+}
+
+func TestNewPatternFileFromK8sManifest_NonStringKindOrAPIVersionIsMalformed(t *testing.T) {
+	// Arrange: typed-list items whose kind/apiVersion is present but not a
+	// string. Filling in the list defaults would silently turn these
+	// malformed items into valid Deployments.
+	for _, item := range []string{"kind: 123", "apiVersion: false"} {
+		t.Run(item, func(t *testing.T) {
+			reg := newEmptyTestRegistry(t)
+			seedTestComponent(t, reg, "Deployment", "apps/v1")
+			manifest := "apiVersion: apps/v1\nkind: DeploymentList\nitems:\n- " + item + "\n  metadata:\n    name: web\n"
+
+			// Act
+			_, err := NewPatternFileFromK8sManifest(manifest, "deployments.yaml", false, reg)
+
+			// Assert: the item is reported as malformed, by reference.
+			if err == nil || !strings.Contains(err.Error(), "apps/v1 DeploymentList item 0") {
+				t.Errorf("expected error naming the malformed item, got: %v", err)
+			}
+		})
 	}
 }
 

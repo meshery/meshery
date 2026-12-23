@@ -367,6 +367,22 @@ func expandK8sListManifest(manifest map[string]interface{}) (resources []map[str
 			continue
 		}
 
+		// A present-but-non-string kind/apiVersion is malformed: filling
+		// in the list defaults would silently turn it into a valid
+		// resource. Only an absent or empty-string field may be filled.
+		malformedItem := false
+		for _, field := range []string{"kind", "apiVersion"} {
+			if value, present := itemMap[field]; present {
+				if _, isString := value.(string); !isString {
+					malformedItem = true
+				}
+			}
+		}
+		if malformedItem {
+			malformed = append(malformed, fmt.Sprintf("%s item %d", k8sResourceRef(manifest), i))
+			continue
+		}
+
 		// Copy before filling in kind/apiVersion so the decoded
 		// manifest is never mutated.
 		resource := make(map[string]interface{}, len(itemMap)+2)
@@ -577,6 +593,12 @@ func createPatternDeclarationFromK8s(manifest map[string]interface{}, regManager
 }
 
 func assignNamespaceForNamespacedScopedComp(declaration *component.ComponentDefinition, metadata map[string]interface{}, compDef *component.ComponentDefinition) *component.ComponentDefinition {
+	// A resource without metadata (for example a typed-list item carrying
+	// only spec) arrives here with a nil map; writing the default
+	// namespace into it would panic.
+	if metadata == nil {
+		metadata = map[string]interface{}{}
+	}
 	if isNamespacedComponent(compDef) {
 		namespace, _ := mutils.Cast[string](metadata["namespace"])
 		if namespace == "" {
@@ -584,6 +606,9 @@ func assignNamespaceForNamespacedScopedComp(declaration *component.ComponentDefi
 		}
 	}
 
+	if declaration.Configuration == nil {
+		declaration.Configuration = map[string]interface{}{}
+	}
 	declaration.Configuration["metadata"] = metadata
 	return declaration
 }
@@ -591,6 +616,12 @@ func assignNamespaceForNamespacedScopedComp(declaration *component.ComponentDefi
 // Checks whether the component is namespaced scope or not.
 // While determining if an error occurs, the conversion process skips assigning a namespace value. If comp is originally namespaced scope, then k8s automatically assign a "default" namespace.
 func isNamespacedComponent(comp *component.ComponentDefinition) bool {
+	// Registration records the scope in AdditionalProperties, but a
+	// registry round-trip unmarshals it into the typed IsNamespaced
+	// field, so check both.
+	if comp.Metadata.IsNamespaced {
+		return true
+	}
 	isNamespaced, _ := mutils.Cast[bool](comp.Metadata.AdditionalProperties["isNamespaced"])
 	return isNamespaced
 }
