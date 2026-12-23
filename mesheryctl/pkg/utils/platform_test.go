@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -288,11 +289,23 @@ func TestInstallprereqDocker_BodyClosed(t *testing.T) {
 	}
 }
 
+// mesheryOwnedMeta represents the Helm annotations on installed resources.
+func mesheryOwnedMeta(name, namespace string) metav1.ObjectMeta {
+	return metav1.ObjectMeta{
+		Name:      name,
+		Namespace: namespace,
+		Annotations: map[string]string{
+			"meta.helm.sh/release-name":      "meshery",
+			"meta.helm.sh/release-namespace": MesheryNamespace,
+		},
+	}
+}
+
 func newDeploymentClientset(names ...string) *k8sfake.Clientset {
 	objects := make([]k8sruntime.Object, 0, len(names))
 	for _, name := range names {
 		objects = append(objects, &appsv1.Deployment{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: MesheryNamespace},
+			ObjectMeta: mesheryOwnedMeta(name, MesheryNamespace),
 		})
 	}
 	return k8sfake.NewSimpleClientset(objects...)
@@ -317,10 +330,10 @@ func listErrorReactor(resource string) k8stesting.ReactionFunc {
 func TestCleanupCluster(t *testing.T) {
 	t.Run("continues after multiple deletion failures and aggregates them", func(t *testing.T) {
 		client := k8sfake.NewSimpleClientset(
-			&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "meshery-svc", Namespace: MesheryNamespace}},
-			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "meshery-secret", Namespace: MesheryNamespace}},
-			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "meshery-config", Namespace: MesheryNamespace}},
-			&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "meshery-role"}},
+			&corev1.Service{ObjectMeta: mesheryOwnedMeta("meshery-svc", MesheryNamespace)},
+			&corev1.Secret{ObjectMeta: mesheryOwnedMeta("meshery-secret", MesheryNamespace)},
+			&corev1.ConfigMap{ObjectMeta: mesheryOwnedMeta("meshery-config", MesheryNamespace)},
+			&rbacv1.ClusterRole{ObjectMeta: mesheryOwnedMeta("meshery-role", "")},
 			&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "other-role"}},
 		)
 		client.PrependReactor("delete", "services", forbiddenDeleteReactor("", "services"))
@@ -357,8 +370,8 @@ func TestCleanupCluster(t *testing.T) {
 
 	t.Run("a list failure does not prevent later kinds from being cleaned up", func(t *testing.T) {
 		client := k8sfake.NewSimpleClientset(
-			&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "meshery-svc", Namespace: MesheryNamespace}},
-			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "meshery-config", Namespace: MesheryNamespace}},
+			&corev1.Service{ObjectMeta: mesheryOwnedMeta("meshery-svc", MesheryNamespace)},
+			&corev1.ConfigMap{ObjectMeta: mesheryOwnedMeta("meshery-config", MesheryNamespace)},
 		)
 		// Fail only the list performed by cleanupCluster so the assertions below
 		// can still inspect the cluster state.
@@ -396,10 +409,10 @@ func TestCleanupCluster(t *testing.T) {
 
 	t.Run("aggregates multiple list and deletion failures", func(t *testing.T) {
 		client := k8sfake.NewSimpleClientset(
-			&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "meshery-svc", Namespace: MesheryNamespace}},
-			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "meshery-secret", Namespace: MesheryNamespace}},
-			&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "meshery-role", Namespace: MesheryNamespace}},
-			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "meshery-config", Namespace: MesheryNamespace}},
+			&corev1.Service{ObjectMeta: mesheryOwnedMeta("meshery-svc", MesheryNamespace)},
+			&corev1.Secret{ObjectMeta: mesheryOwnedMeta("meshery-secret", MesheryNamespace)},
+			&rbacv1.Role{ObjectMeta: mesheryOwnedMeta("meshery-role", MesheryNamespace)},
+			&corev1.ConfigMap{ObjectMeta: mesheryOwnedMeta("meshery-config", MesheryNamespace)},
 		)
 		client.PrependReactor("list", "services", listErrorReactor("services"))
 		client.PrependReactor("delete", "secrets", forbiddenDeleteReactor("", "secrets"))
@@ -443,7 +456,7 @@ func TestCleanupCluster(t *testing.T) {
 
 	t.Run("ignores resources that are already gone", func(t *testing.T) {
 		client := k8sfake.NewSimpleClientset(
-			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "meshery-config", Namespace: MesheryNamespace}},
+			&corev1.ConfigMap{ObjectMeta: mesheryOwnedMeta("meshery-config", MesheryNamespace)},
 		)
 		client.PrependReactor("delete", "configmaps", func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
 			return true, nil, apierrors.NewNotFound(
@@ -457,14 +470,176 @@ func TestCleanupCluster(t *testing.T) {
 	})
 }
 
+// TestCleanupClusterOwnership covers every resource kind that force cleanup
+// lists. The tracker is inspected after cleanup to verify actual object state.
+func TestCleanupClusterOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		resource schema.GroupVersionResource
+		new      func(metav1.ObjectMeta) k8sruntime.Object
+		scoped   bool
+	}{
+		{
+			resource: appsv1.SchemeGroupVersion.WithResource("deployments"),
+			new: func(m metav1.ObjectMeta) k8sruntime.Object {
+				return &appsv1.Deployment{ObjectMeta: m}
+			},
+			scoped: true,
+		},
+		{
+			resource: corev1.SchemeGroupVersion.WithResource("services"),
+			new: func(m metav1.ObjectMeta) k8sruntime.Object {
+				return &corev1.Service{ObjectMeta: m}
+			},
+			scoped: true,
+		},
+		{
+			resource: appsv1.SchemeGroupVersion.WithResource("statefulsets"),
+			new: func(m metav1.ObjectMeta) k8sruntime.Object {
+				return &appsv1.StatefulSet{ObjectMeta: m}
+			},
+			scoped: true,
+		},
+		{
+			resource: corev1.SchemeGroupVersion.WithResource("serviceaccounts"),
+			new: func(m metav1.ObjectMeta) k8sruntime.Object {
+				return &corev1.ServiceAccount{ObjectMeta: m}
+			},
+			scoped: true,
+		},
+		{
+			resource: corev1.SchemeGroupVersion.WithResource("secrets"),
+			new: func(m metav1.ObjectMeta) k8sruntime.Object {
+				return &corev1.Secret{ObjectMeta: m}
+			},
+			scoped: true,
+		},
+		{
+			resource: corev1.SchemeGroupVersion.WithResource("configmaps"),
+			new: func(m metav1.ObjectMeta) k8sruntime.Object {
+				return &corev1.ConfigMap{ObjectMeta: m}
+			},
+			scoped: true,
+		},
+		{
+			resource: rbacv1.SchemeGroupVersion.WithResource("roles"),
+			new: func(m metav1.ObjectMeta) k8sruntime.Object {
+				return &rbacv1.Role{ObjectMeta: m}
+			},
+			scoped: true,
+		},
+		{
+			resource: rbacv1.SchemeGroupVersion.WithResource("rolebindings"),
+			new: func(m metav1.ObjectMeta) k8sruntime.Object {
+				return &rbacv1.RoleBinding{ObjectMeta: m}
+			},
+			scoped: true,
+		},
+		{
+			resource: rbacv1.SchemeGroupVersion.WithResource("clusterroles"),
+			new: func(m metav1.ObjectMeta) k8sruntime.Object {
+				return &rbacv1.ClusterRole{ObjectMeta: m}
+			},
+			scoped: false,
+		},
+		{
+			resource: rbacv1.SchemeGroupVersion.WithResource("clusterrolebindings"),
+			new: func(m metav1.ObjectMeta) k8sruntime.Object {
+				return &rbacv1.ClusterRoleBinding{ObjectMeta: m}
+			},
+			scoped: false,
+		},
+	} {
+		t.Run(tc.resource.Resource, func(t *testing.T) {
+			namespace := ""
+			if tc.scoped {
+				namespace = MesheryNamespace
+			}
+			owned := mesheryOwnedMeta("owned", namespace)
+			operator := mesheryOwnedMeta("operator-owned", namespace)
+			operator.Annotations["meta.helm.sh/release-name"] = "meshery-operator"
+			foreign := mesheryOwnedMeta("meshery-reporting", namespace)
+			foreign.Annotations["meta.helm.sh/release-name"] = "reports"
+			foreign.Labels = map[string]string{"app.kubernetes.io/instance": "reports"}
+			unowned := metav1.ObjectMeta{Name: "meshery-unowned", Namespace: namespace}
+			otherReleaseNamespace := mesheryOwnedMeta("other-installation", namespace)
+			otherReleaseNamespace.Annotations["meta.helm.sh/release-namespace"] = "other"
+			partial := mesheryOwnedMeta("partial", namespace)
+			delete(partial.Annotations, "meta.helm.sh/release-namespace")
+
+			labelOnly := metav1.ObjectMeta{
+				Name: "label-only", Namespace: namespace,
+				Labels: map[string]string{"app.kubernetes.io/instance": "meshery"},
+			}
+
+			kept := []metav1.ObjectMeta{foreign, unowned, otherReleaseNamespace, partial, labelOnly}
+			objects := []k8sruntime.Object{tc.new(owned), tc.new(operator)}
+			for _, meta := range kept {
+				objects = append(objects, tc.new(meta))
+			}
+			client := k8sfake.NewSimpleClientset(objects...)
+
+			if err := cleanupCluster(client); err != nil {
+				t.Fatal(err)
+			}
+			for _, meta := range []metav1.ObjectMeta{owned, operator} {
+				if _, err := client.Tracker().Get(tc.resource, namespace, meta.Name); !apierrors.IsNotFound(err) {
+					t.Errorf("expected owned resource %s to be deleted, got %v", meta.Name, err)
+				}
+			}
+			for _, meta := range kept {
+				got, err := client.Tracker().Get(tc.resource, namespace, meta.Name)
+				if err != nil || !reflect.DeepEqual(got, tc.new(meta)) {
+					t.Errorf("expected unrelated resource %s to remain unchanged, got %v (%v)", meta.Name, got, err)
+				}
+			}
+
+			if err := cleanupCluster(client); err != nil {
+				t.Fatalf("repeated cleanup failed: %v", err)
+			}
+		})
+	}
+}
+
+func TestCleanupClusterHelmReleaseSecrets(t *testing.T) {
+	revision := func(name, release string, secretType corev1.SecretType) *corev1.Secret {
+		return &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name, Namespace: MesheryNamespace,
+				Labels: map[string]string{"owner": "helm", "name": release},
+			},
+			Type: secretType,
+		}
+	}
+	owned := revision("sh.helm.release.v1.meshery.v1", "meshery", "helm.sh/release.v1")
+	operator := revision("sh.helm.release.v1.meshery-operator.v1", "meshery-operator", "helm.sh/release.v1")
+	foreign := revision("sh.helm.release.v1.reports.v1", "reports", "helm.sh/release.v1")
+	ordinary := revision("ordinary", "meshery", corev1.SecretTypeOpaque)
+	client := k8sfake.NewSimpleClientset(owned, operator, foreign, ordinary)
+
+	if err := cleanupCluster(client); err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []*corev1.Secret{owned, operator} {
+		if _, err := client.CoreV1().Secrets(MesheryNamespace).Get(context.TODO(), secret.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Errorf("expected Meshery revision %s to be deleted, got %v", secret.Name, err)
+		}
+	}
+	for _, secret := range []*corev1.Secret{foreign, ordinary} {
+		got, err := client.CoreV1().Secrets(MesheryNamespace).Get(context.TODO(), secret.Name, metav1.GetOptions{})
+		if err != nil || !reflect.DeepEqual(got, secret) {
+			t.Errorf("expected Secret %s to remain unchanged, got %v (%v)", secret.Name, got, err)
+		}
+	}
+}
+
 // TestForceCleanupClusterWithClient verifies that the client-taking cleanup
 // helper deletes the Meshery resources visible through the supplied client,
 // so callers that resolved their configuration once can clean up without
 // re-reading the kubeconfig.
 func TestForceCleanupClusterWithClient(t *testing.T) {
 	client := k8sfake.NewSimpleClientset(
-		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "meshery", Namespace: MesheryNamespace}},
-		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "meshery", Namespace: MesheryNamespace}},
+		&appsv1.Deployment{ObjectMeta: mesheryOwnedMeta("meshery", MesheryNamespace)},
+		&corev1.Service{ObjectMeta: mesheryOwnedMeta("meshery", MesheryNamespace)},
 	)
 
 	if err := ForceCleanupClusterWithClient(client); err != nil {
@@ -1116,4 +1291,43 @@ spec:
 			t.Errorf("expected invalid channel error, got %v", err)
 		}
 	})
+}
+
+func TestDeleteResourceIgnoresConflict(t *testing.T) {
+	resource := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "meshery",
+			Namespace: MesheryNamespace,
+			UID:       "original-uid",
+			Annotations: map[string]string{
+				"meta.helm.sh/release-name":      "meshery",
+				"meta.helm.sh/release-namespace": MesheryNamespace,
+			},
+		},
+	}
+
+	conflict := apierrors.NewConflict(
+		schema.GroupResource{Resource: "configmaps"},
+		resource.Name,
+		errors.New("object was recreated"),
+	)
+
+	err := deleteResource(
+		context.Background(),
+		"configmap",
+		resource,
+		func(_ context.Context, _ string, options metav1.DeleteOptions) error {
+			if options.Preconditions == nil || options.Preconditions.UID == nil {
+				t.Fatal("expected UID precondition")
+			}
+			if *options.Preconditions.UID != "original-uid" {
+				t.Fatalf("unexpected UID precondition: %s", *options.Preconditions.UID)
+			}
+			return conflict
+		},
+	)
+
+	if err != nil {
+		t.Fatalf("expected conflict to be non-fatal, got: %v", err)
+	}
 }

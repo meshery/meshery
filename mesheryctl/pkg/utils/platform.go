@@ -920,7 +920,7 @@ func cleanupCluster(kube kubernetes.Interface) error {
 		cleanupErrs = append(cleanupErrs, errors.Wrap(err, "cannot list services"))
 	} else {
 		for i := range serviceList.Items {
-			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "service", serviceList.Items[i].GetName(), serviceInterface.Delete))
+			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "service", &serviceList.Items[i], serviceInterface.Delete))
 		}
 	}
 
@@ -930,37 +930,29 @@ func cleanupCluster(kube kubernetes.Interface) error {
 		cleanupErrs = append(cleanupErrs, errors.Wrap(err, "cannot list statefulsets"))
 	} else {
 		for i := range statefulSetList.Items {
-			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "statefulset", statefulSetList.Items[i].GetName(), statefulSetInterface.Delete))
+			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "statefulset", &statefulSetList.Items[i], statefulSetInterface.Delete))
 		}
 	}
 
-	// clusterrolebindings aren't namespaced, so only the Meshery ones are deleted
+	// Cluster-scoped resources must belong to the Meshery Helm release namespace.
 	clusterRoleBindingInterface := kube.RbacV1().ClusterRoleBindings()
 	clusterRoleBindingList, err := clusterRoleBindingInterface.List(context.TODO(), metav1.ListOptions{})
 	if err != nil {
 		cleanupErrs = append(cleanupErrs, errors.Wrap(err, "cannot list clusterrolebindings"))
 	} else {
 		for i := range clusterRoleBindingList.Items {
-			name := clusterRoleBindingList.Items[i].GetName()
-			if !strings.Contains(name, "meshery") {
-				continue
-			}
-			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "clusterrolebinding", name, clusterRoleBindingInterface.Delete))
+			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "clusterrolebinding", &clusterRoleBindingList.Items[i], clusterRoleBindingInterface.Delete))
 		}
 	}
 
-	// clusterroles aren't namespaced, so only the Meshery ones are deleted
+	// Cluster roles use the same ownership check as cluster role bindings.
 	clusterRoleInterface := kube.RbacV1().ClusterRoles()
 	clusterRoleList, err := clusterRoleInterface.List(context.TODO(), metav1.ListOptions{})
 	if err != nil {
 		cleanupErrs = append(cleanupErrs, errors.Wrap(err, "cannot list clusterroles"))
 	} else {
 		for i := range clusterRoleList.Items {
-			name := clusterRoleList.Items[i].GetName()
-			if !strings.Contains(name, "meshery") {
-				continue
-			}
-			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "clusterrole", name, clusterRoleInterface.Delete))
+			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "clusterrole", &clusterRoleList.Items[i], clusterRoleInterface.Delete))
 		}
 	}
 
@@ -970,7 +962,7 @@ func cleanupCluster(kube kubernetes.Interface) error {
 		cleanupErrs = append(cleanupErrs, errors.Wrap(err, "cannot list serviceaccounts"))
 	} else {
 		for i := range serviceAccountList.Items {
-			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "serviceaccount", serviceAccountList.Items[i].GetName(), serviceAccountInterface.Delete))
+			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "serviceaccount", &serviceAccountList.Items[i], serviceAccountInterface.Delete))
 		}
 	}
 
@@ -980,7 +972,7 @@ func cleanupCluster(kube kubernetes.Interface) error {
 		cleanupErrs = append(cleanupErrs, errors.Wrap(err, "cannot list secrets"))
 	} else {
 		for i := range secretsList.Items {
-			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "secret", secretsList.Items[i].GetName(), secretsInterface.Delete))
+			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "secret", &secretsList.Items[i], secretsInterface.Delete))
 		}
 	}
 
@@ -990,7 +982,7 @@ func cleanupCluster(kube kubernetes.Interface) error {
 		cleanupErrs = append(cleanupErrs, errors.Wrap(err, "cannot list configmaps"))
 	} else {
 		for i := range configMapsList.Items {
-			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "configmap", configMapsList.Items[i].GetName(), configMapsInterface.Delete))
+			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "configmap", &configMapsList.Items[i], configMapsInterface.Delete))
 		}
 	}
 
@@ -1000,7 +992,7 @@ func cleanupCluster(kube kubernetes.Interface) error {
 		cleanupErrs = append(cleanupErrs, errors.Wrap(err, "cannot list roles"))
 	} else {
 		for i := range rolesList.Items {
-			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "role", rolesList.Items[i].GetName(), rolesInterface.Delete))
+			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "role", &rolesList.Items[i], rolesInterface.Delete))
 		}
 	}
 
@@ -1010,14 +1002,14 @@ func cleanupCluster(kube kubernetes.Interface) error {
 		cleanupErrs = append(cleanupErrs, errors.Wrap(err, "cannot list rolebindings"))
 	} else {
 		for i := range roleBindingsList.Items {
-			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "rolebinding", roleBindingsList.Items[i].GetName(), roleBindingsInterface.Delete))
+			cleanupErrs = append(cleanupErrs, deleteResource(context.TODO(), "rolebinding", &roleBindingsList.Items[i], roleBindingsInterface.Delete))
 		}
 	}
 
 	return utilerrors.NewAggregate(cleanupErrs)
 }
 
-// deleteDeployments deletes every deployment visible through deployments,
+// deleteDeployments deletes Meshery-owned deployments,
 // ignoring ones that are already gone and aggregating genuine deletion
 // failures (Forbidden, Unauthorized, API errors) per deployment.
 func deleteDeployments(ctx context.Context, deployments typedappsv1.DeploymentInterface) error {
@@ -1028,20 +1020,62 @@ func deleteDeployments(ctx context.Context, deployments typedappsv1.DeploymentIn
 
 	var errs []error
 	for i := range deploymentList.Items {
-		errs = append(errs, deleteResource(ctx, "deployment", deploymentList.Items[i].GetName(), deployments.Delete))
+		errs = append(errs, deleteResource(ctx, "deployment", &deploymentList.Items[i], deployments.Delete))
 	}
 
 	return utilerrors.NewAggregate(errs)
 }
 
-// deleteResource deletes a single resource. A resource that is already gone is
-// not a failure; every other deletion failure is returned so the caller can
-// collect it and keep cleaning up the rest.
-func deleteResource(ctx context.Context, kind, name string, deleteFn func(context.Context, string, metav1.DeleteOptions) error) error {
-	deletePolicy := metav1.DeletePropagationForeground
+// isMesheryRelease identifies the two release names used by mesheryctl.
+func isMesheryRelease(name string) bool {
+	return name == "meshery" || name == "meshery-operator"
+}
 
-	err := deleteFn(ctx, name, metav1.DeleteOptions{PropagationPolicy: &deletePolicy})
-	if err == nil || apierrors.IsNotFound(err) {
+// isMesheryOwned uses Helm's release identity rather than the resource name
+// or namespace alone. The release namespace also matters for cluster-scoped
+// resources. Missing or foreign ownership metadata must not authorize deletion.
+func isMesheryOwned(resource metav1.Object) bool {
+	if ns := resource.GetNamespace(); ns != "" && ns != MesheryNamespace {
+		return false
+	}
+
+	annotations := resource.GetAnnotations()
+	release, hasRelease := annotations["meta.helm.sh/release-name"]
+	namespace, hasNamespace := annotations["meta.helm.sh/release-namespace"]
+	if hasRelease || hasNamespace {
+		return isMesheryRelease(release) && namespace == MesheryNamespace
+	}
+
+	// Helm stores release revisions as Secrets without release annotations.
+	// Only the Helm storage type and exact release labels identify these.
+	if secret, ok := resource.(*v1core.Secret); ok {
+		labels := secret.GetLabels()
+		return secret.Namespace == MesheryNamespace &&
+			secret.Type == "helm.sh/release.v1" &&
+			labels["owner"] == "helm" && isMesheryRelease(labels["name"])
+	}
+
+	return false
+}
+
+// deleteResource deletes a single Meshery-owned resource. A resource that is
+// already gone is not a failure; every other deletion failure is returned so
+// the caller can collect it and keep cleaning up the rest.
+func deleteResource(ctx context.Context, kind string, resource metav1.Object, deleteFn func(context.Context, string, metav1.DeleteOptions) error) error {
+	if !isMesheryOwned(resource) {
+		return nil
+	}
+
+	name := resource.GetName()
+	deletePolicy := metav1.DeletePropagationForeground
+	options := metav1.DeleteOptions{PropagationPolicy: &deletePolicy}
+	// Do not delete a replacement object created after the ownership check.
+	if uid := resource.GetUID(); uid != "" {
+		options.Preconditions = &metav1.Preconditions{UID: &uid}
+	}
+
+	err := deleteFn(ctx, name, options)
+	if err == nil || apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
 		return nil
 	}
 

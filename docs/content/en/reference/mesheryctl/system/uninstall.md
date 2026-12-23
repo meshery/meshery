@@ -26,6 +26,12 @@ uninstallation and forcefully deletes the remaining Meshery resources; use it
 when a normal uninstall fails. A normal uninstall stops at the first failure, so
 a failed run leaves the cluster untouched from that point on. --force instead
 attempts every cleanup stage and reports all the failures it hit.
+
+Forced Kubernetes cleanup deletes only resources owned by the `meshery` or
+`meshery-operator` Helm releases in the Meshery namespace. Resources owned by
+other Helm releases are preserved, even when they share the same namespace.
+Combining `--force` with `--keep-namespace` performs this scoped cleanup without
+deleting the namespace.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
