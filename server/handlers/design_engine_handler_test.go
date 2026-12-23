@@ -864,7 +864,7 @@ func TestPatternFileHandler_RejectsOversizedPayload(t *testing.T) {
 	h := &Handler{log: log}
 
 	oversizedBody := strings.NewReader(
-		strings.Repeat("a", maxPatternFilePayloadSize+1),
+		strings.Repeat("a", (4*1024*1024)+1),
 	)
 
 	req := httptest.NewRequest(
@@ -898,8 +898,8 @@ func TestPatternFileHandler_AcceptsPayloadAtLimit(t *testing.T) {
 
 	h := &Handler{log: log}
 
-	// Exactly maxPatternFilePayloadSize bytes, but intentionally invalid JSON.
-	body := strings.Repeat(" ", maxPatternFilePayloadSize-1) + "{"
+	// Exactly 4 MiB, but intentionally invalid JSON.
+	body := strings.Repeat(" ", (4*1024*1024)-1) + "{"
 
 	req := httptest.NewRequest(
 		http.MethodPost,
@@ -945,19 +945,19 @@ func TestPatternFileHandler_HTTPPayloadLimit(t *testing.T) {
 		{
 			name:       "POST at exactly 4 MiB",
 			method:     http.MethodPost,
-			body:       strings.Repeat(" ", maxPatternFilePayloadSize-1) + "{",
+			body:       strings.Repeat(" ", (4*1024*1024)-1) + "{",
 			wantStatus: http.StatusBadRequest,
 		},
 		{
 			name:       "POST above 4 MiB",
 			method:     http.MethodPost,
-			body:       strings.Repeat("a", maxPatternFilePayloadSize+1),
+			body:       strings.Repeat("a", (4*1024*1024)+1),
 			wantStatus: http.StatusRequestEntityTooLarge,
 		},
 		{
 			name:       "DELETE above 4 MiB",
 			method:     http.MethodDelete,
-			body:       strings.Repeat("a", maxPatternFilePayloadSize+1),
+			body:       strings.Repeat("a", (4*1024*1024)+1),
 			wantStatus: http.StatusRequestEntityTooLarge,
 		},
 	}
