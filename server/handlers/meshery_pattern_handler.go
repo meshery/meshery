@@ -284,7 +284,7 @@ func buildDesignSavedEventMetadata(designFile design.PatternFile, serverURL stri
 // body's MeshKit error is preferred when the provider sent one, and an
 // untagged failure becomes 400 only when its code names a client validation
 // failure.
-func designSaveError(body []byte, err error) (saveErr error, status int) {
+func designSaveError(body []byte, err error) (status int, saveErr error) {
 	saveErr = ErrSavePattern(err)
 	status = providerStatusOrInternal(err)
 
@@ -295,7 +295,7 @@ func designSaveError(body []byte, err error) (saveErr error, status int) {
 			status = http.StatusBadRequest
 		}
 	}
-	return saveErr, status
+	return status, saveErr
 }
 
 func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBuilder *events.EventBuilder, userID core.Uuid, body []byte, err error, provider models.Provider, token string) {
@@ -303,7 +303,7 @@ func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBu
 	if err == nil {
 		err = fmt.Errorf("failed to save design")
 	}
-	saveErr, status := designSaveError(body, err)
+	status, saveErr := designSaveError(body, err)
 
 	if h.log != nil {
 		h.log.Error(saveErr)
@@ -566,7 +566,7 @@ func (h *Handler) VerifyAndConvertToDesign(
 
 		resp, err := saveConvertedDesign(provider, token, mesheryPattern)
 		if err != nil {
-			saveErr, status := designSaveError(resp, err)
+			status, saveErr := designSaveError(resp, err)
 			return httputil.WithProviderStatus(saveErr, status)
 		}
 
@@ -1590,7 +1590,7 @@ func (h *Handler) CloneMesheryPatternHandler(
 		pattern.PatternFile = patternFileStr
 		saveResp, err := saveConvertedDesign(provider, token, pattern)
 		if err != nil {
-			saveErr, status := designSaveError(saveResp, err)
+			status, saveErr := designSaveError(saveResp, err)
 			h.log.Error(saveErr)
 
 			saveEventBuilder := events.NewEvent().ActedUpon(patternUUID).FromOwner(userID).WithCategory("pattern").WithAction("convert").WithSeverity(events.Error).WithMetadata(map[string]interface{}{
@@ -2266,7 +2266,7 @@ func (h *Handler) handlePatternUpdate(
 	}
 	resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
 	if err != nil {
-		errPatternSave, status := designSaveError(resp, err)
+		status, errPatternSave := designSaveError(resp, err)
 		h.log.Error(errPatternSave)
 
 		event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
