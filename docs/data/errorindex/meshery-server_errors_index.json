@@ -8247,6 +8247,80 @@
       "suggestedRemediation": [
         "Make sure Meshery Server can write to its database, then restart Meshery Server"
       ]
+    },
+    {
+      "code": "meshery-server-1532",
+      "moniker": "ErrGuestModeWithLocalProviderCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1532",
+      "severity": "fatal",
+      "shortDescription": "Guest mode cannot run with the Local provider",
+      "longDescription": "GUEST_MODE is on and the Local provider is registered",
+      "probableCause": [
+        "The Local provider never gives a visitor a session token, so guest mode would treat every visitor as a guest and refuse everything a Local deployment serves without sign-in"
+      ],
+      "suggestedRemediation": [
+        "Set PROVIDER to a remote provider so Local is not registered, or turn GUEST_MODE off"
+      ]
+    },
+    {
+      "code": "meshery-server-1533",
+      "moniker": "ErrInvalidGuestModeConfigCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1533",
+      "severity": "fatal",
+      "shortDescription": "Guest mode is configured incorrectly",
+      "longDescription": "Meshery Server could not set up guest mode, so it stopped at start",
+      "probableCause": [
+        "GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes",
+        "A rule in the guest allowlist built into the server is malformed"
+      ],
+      "suggestedRemediation": [
+        "Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)",
+        "A malformed allowlist rule is a defect in the server build: report it, and turn GUEST_MODE off until a fixed build is available"
+      ]
+    },
+    {
+      "code": "meshery-server-1534",
+      "moniker": "ErrGuestNotAllowedCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1534",
+      "severity": "alert",
+      "shortDescription": "This action needs you to sign in",
+      "longDescription": "Guest mode only permits a fixed set of requests, and this one is not among them",
+      "probableCause": [
+        "The request was made without signing in"
+      ],
+      "suggestedRemediation": [
+        "Sign in to use this feature"
+      ]
+    },
+    {
+      "code": "meshery-server-1535",
+      "moniker": "ErrGuestSessionCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1535",
+      "severity": "alert",
+      "shortDescription": "Could not start a guest session",
+      "longDescription": "Meshery Server could not create a signed guest session for this request",
+      "probableCause": [
+        "The server could not read from the system's secure random source"
+      ],
+      "suggestedRemediation": [
+        "Retry the request; if it keeps failing, check the host's entropy source"
+      ]
     }
   ],
   "schemaVersion": 2

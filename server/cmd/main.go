@@ -24,6 +24,7 @@ import (
 	"github.com/meshery/meshery/server/helpers"
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/internal/graphql"
+	"github.com/meshery/meshery/server/internal/guest"
 	"github.com/meshery/meshery/server/internal/metrics"
 	"github.com/meshery/meshery/server/internal/store"
 	"github.com/meshery/meshery/server/machines"
@@ -146,6 +147,7 @@ func run() int {
 	viper.SetDefault("SKIP_DOWNLOAD_EXTENSIONS", false)
 	viper.SetDefault("SKIP_COMP_GEN", false)
 	viper.SetDefault("PLAYGROUND", false)
+	viper.SetDefault("GUEST_MODE", false)
 	viper.SetDefault("MESHSYNC_DEFAULT_DEPLOYMENT_MODE", connections.MeshsyncDeploymentModeDefault)
 	store.Initialize()
 
@@ -331,6 +333,27 @@ func run() int {
 		log.Warn(err)
 	}
 
+	guestSigner, guestKeyGenerated, err := guest.Config{
+		Enabled: viper.GetBool("GUEST_MODE"),
+		Secret:  viper.GetString("GUEST_COOKIE_SECRET"),
+	}.NewSigner()
+	if err != nil {
+		log.Error(ErrInvalidGuestModeConfig(err))
+		return 1
+	}
+	var guestAllowlist *guest.Allowlist
+	if guestSigner != nil {
+		guestAllowlist, err = handlers.NewGuestAllowlist()
+		if err != nil {
+			log.Error(ErrInvalidGuestModeConfig(err))
+			return 1
+		}
+		log.Info("Guest mode is on")
+		if guestKeyGenerated {
+			log.Warnf("GUEST_COOKIE_SECRET is not set: guest sessions use a key generated at start, so they end when the server restarts and are not shared between replicas")
+		}
+	}
+
 	hc := &models.HandlerConfig{
 		Providers:              provs,
 		ProviderCookieName:     "meshery-provider",
@@ -340,6 +363,8 @@ func run() int {
 		// `provs` map. The handlers must not access it before that
 		// assignment, but every route is registered after.
 		PlaygroundBuild: viper.GetBool("PLAYGROUND"),
+		GuestSigner:     guestSigner,
+		GuestAllowlist:  guestAllowlist,
 		AdapterTracker:  adapterTracker,
 
 		KubeConfigFolder: viper.GetString("KUBECONFIG_FOLDER"),
@@ -393,6 +418,13 @@ func run() int {
 		providerEnvVar = resolvedProviderKey
 		log.Infof("PROVIDER is pinned to %q; unregistering every other provider (including Local)", providerEnvVar)
 		models.RestrictToEnforcedProvider(provs, providerEnvVar)
+	}
+
+	if guestSigner != nil {
+		if err := checkGuestModeProviders(provs); err != nil {
+			log.Error(err)
+			return 1
+		}
 	}
 
 	// Seed the local meshmodel components after synchronous boot checks pass.

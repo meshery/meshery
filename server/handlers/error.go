@@ -251,6 +251,8 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
+	ErrGuestNotAllowedCode        = "meshery-server-1534"
+	ErrGuestSessionCode           = "meshery-server-1535"
 )
 
 var (
@@ -1379,5 +1381,27 @@ func ErrInvalidBoolQueryParam(param, value string) error {
 		[]string{fmt.Sprintf("query parameter %q must be a boolean, got %q", param, value)},
 		[]string{"The value is not a recognized boolean literal"},
 		[]string{"Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"},
+	)
+}
+
+func ErrGuestNotAllowed() error {
+	return errors.New(
+		ErrGuestNotAllowedCode,
+		errors.Alert,
+		[]string{"This action needs you to sign in"},
+		[]string{"Guest mode only permits a fixed set of requests, and this one is not among them"},
+		[]string{"The request was made without signing in"},
+		[]string{"Sign in to use this feature"},
+	)
+}
+
+func ErrGuestSession(err error) error {
+	return errors.New(
+		ErrGuestSessionCode,
+		errors.Alert,
+		[]string{"Could not start a guest session"},
+		[]string{"Meshery Server could not create a signed guest session for this request", " " + err.Error()},
+		[]string{"The server could not read from the system's secure random source"},
+		[]string{"Retry the request; if it keeps failing, check the host's entropy source"},
 	)
 }

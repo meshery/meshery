@@ -20,6 +20,8 @@ const (
 	ErrInitializingRegistryManagerCode            = "meshery-server-1012"
 	ErrInitializingKeysRegistrationCode           = "meshery-server-1013"
 	ErrStartingMetricsServerCode                  = "meshery-server-1530"
+	ErrInvalidGuestModeConfigCode                 = "meshery-server-1533"
+	ErrGuestModeWithLocalProviderCode             = "meshery-server-1532"
 )
 
 func ErrStartingMetricsServer(err error) error {
@@ -76,4 +78,26 @@ func ErrClosingDatabaseInstance(err error) error {
 
 func ErrInitializingKeysRegistration(err error) error {
 	return errors.New(ErrInitializingKeysRegistrationCode, errors.Fatal, []string{"could not initialize keys registry manager"}, []string{err.Error()}, []string{"could not migrate tables into the database"}, []string{"make sure the database instance passed is not nil"})
+}
+
+func ErrInvalidGuestModeConfig(err error) error {
+	return errors.New(
+		ErrInvalidGuestModeConfigCode,
+		errors.Fatal,
+		[]string{"Guest mode is configured incorrectly"},
+		[]string{"Meshery Server could not set up guest mode, so it stopped at start", " " + err.Error()},
+		[]string{"GUEST_MODE is on and GUEST_COOKIE_SECRET is set to a value shorter than 32 bytes", "A rule in the guest allowlist built into the server is malformed"},
+		[]string{"Set GUEST_COOKIE_SECRET to a random value of at least 32 bytes, or leave it unset to use a key generated at start (guest sessions then end when the server restarts and are not shared between replicas)", "A malformed allowlist rule is a defect in the server build: report it, and turn GUEST_MODE off until a fixed build is available"},
+	)
+}
+
+func ErrGuestModeWithLocalProvider() error {
+	return errors.New(
+		ErrGuestModeWithLocalProviderCode,
+		errors.Fatal,
+		[]string{"Guest mode cannot run with the Local provider"},
+		[]string{"GUEST_MODE is on and the Local provider is registered"},
+		[]string{"The Local provider never gives a visitor a session token, so guest mode would treat every visitor as a guest and refuse everything a Local deployment serves without sign-in"},
+		[]string{"Set PROVIDER to a remote provider so Local is not registered, or turn GUEST_MODE off"},
+	)
 }
