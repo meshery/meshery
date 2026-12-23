@@ -1557,8 +1557,8 @@ func NewOperatorTracker(disabled bool) *OperatorTracker {
 }
 
 // Undeployed records whether the user explicitly removed the operator for a
-// connection. ctxID is the K8sContext's ConnectionID, not its ID.
-func (ot *OperatorTracker) Undeployed(ctxID string, undeployed bool) {
+// connection.
+func (ot *OperatorTracker) Undeployed(connectionID string, undeployed bool) {
 	if ot.DisableOperator { //no-op when operator is disabled
 		return
 	}
@@ -1567,18 +1567,18 @@ func (ot *OperatorTracker) Undeployed(ctxID string, undeployed bool) {
 	if ot.ctxIDtoDeploymentStatus == nil {
 		ot.ctxIDtoDeploymentStatus = make(map[string]bool)
 	}
-	ot.ctxIDtoDeploymentStatus[ctxID] = undeployed
+	ot.ctxIDtoDeploymentStatus[connectionID] = undeployed
 }
 
 // IsUndeployed reports whether the user explicitly removed the operator for a
-// connection. ctxID is the K8sContext's ConnectionID, not its ID.
-func (ot *OperatorTracker) IsUndeployed(ctxID string) bool {
+// connection.
+func (ot *OperatorTracker) IsUndeployed(connectionID string) bool {
 	if ot.DisableOperator { //Return true everytime so that operators stay in undeployed state across all contexts
 		return true
 	}
 	ot.mx.Lock()
 	defer ot.mx.Unlock()
-	return ot.ctxIDtoDeploymentStatus[ctxID]
+	return ot.ctxIDtoDeploymentStatus[connectionID]
 }
 
 // attachedOperatorHandler returns the Meshery Operator controller handler for
