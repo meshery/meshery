@@ -129,7 +129,7 @@ describe('ObjectFieldTemplate', () => {
     expect(screen.getByTestId('add-icon')).toBeInTheDocument();
   });
 
-  it('names the add-property button', () => {
+  it('names the add button after the field title', () => {
     render(
       <ObjectFieldTemplate
         {...(baseProps as any)}
@@ -137,15 +137,15 @@ describe('ObjectFieldTemplate', () => {
         onAddProperty={vi.fn(() => vi.fn())}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Add property' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Settings' })).toBeInTheDocument();
   });
 
-  it('names the expand toggle after its state and reports aria-expanded', () => {
+  it('names the expand toggle after its state and title and reports aria-expanded', () => {
     render(<ObjectFieldTemplate {...(baseProps as any)} />);
-    const toggle = screen.getByRole('button', { name: 'Expand section' });
+    const toggle = screen.getByRole('button', { name: 'Expand Settings' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
-    const collapse = screen.getByRole('button', { name: 'Collapse section' });
+    const collapse = screen.getByRole('button', { name: 'Collapse Settings' });
     expect(collapse).toHaveAttribute('aria-expanded', 'true');
   });
 
