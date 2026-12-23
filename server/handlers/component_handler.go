@@ -1452,9 +1452,13 @@ func isSafePathComponent(s string) bool {
 }
 
 func parseOptionalBoolQueryParam(r *http.Request, key string, defaultVal bool) (bool, error) {
-	raw := r.URL.Query().Get(key)
-	if raw == "" {
+	values, ok := r.URL.Query()[key]
+	if !ok {
 		return defaultVal, nil
+	}
+	raw := ""
+	if len(values) > 0 {
+		raw = values[0]
 	}
 	parsed, err := strconv.ParseBool(raw)
 	if err != nil {
@@ -1486,13 +1490,13 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	}
 	hasComponents, err := parseOptionalBoolQueryParam(r, "components", true)
 	if err != nil {
-		http.Error(rw, err.Error(), http.StatusBadRequest)
+		writeMeshkitError(rw, err, http.StatusBadRequest)
 		return
 	}
 
 	hasRelationships, err := parseOptionalBoolQueryParam(r, "relationships", true)
 	if err != nil {
-		http.Error(rw, err.Error(), http.StatusBadRequest)
+		writeMeshkitError(rw, err, http.StatusBadRequest)
 		return
 	}
 
