@@ -48,19 +48,19 @@ If any changed path falls outside those, the PR is not exempt and needs a green 
 | Workflow | File | Runs when | Checks |
 | --- | --- | --- | --- |
 | Require no-mistakes | `no-mistakes-required.yml` | every PR; `merge_group` | PR went through the no-mistakes gate (or is exempt) |
-| Golang Unit and Integration Tests | `go-testing-ci.yml` | PR touching `**.go`, `go.mod`, `go.sum`, or `.github/.golangci.yml` | `go test` for the server and `mesheryctl`, plus `golangci-lint` |
-| Meshery Build And Test | `build-and-test.yml` | PR (skips `docs/**`, `mesheryctl/**`, `*.md`, and inert `.github/` paths; changes under `.github/workflows/`, `.github/actions/`, `.github/scripts/` still build) | server and UI build |
+| Golang Unit and Integration Tests | `go-testing-ci.yml` | PR touching `**.go`, `**.golden`, `go.mod`, `go.sum`, `server/tools/go.mod`, `server/tools/go.sum`, `.github/.golangci.yml`, or the workflow file itself | `go test` for the server and `mesheryctl`, plus `golangci-lint` |
+| Meshery Build And Test | `build-and-test.yml` | PR (skips `docs/**`, `mesheryctl/**`, `*.md`, `Makefile`, and inert `.github/` paths; changes under `.github/workflows/`, `.github/actions/`, `.github/scripts/` still build) | server and UI build |
 | E2E tests for K8s components | `e2etest.yaml` | every PR (the `pull_request` trigger has no path filter; the `paths-ignore` list applies only to `push`) | end-to-end tests against Kubernetes components |
 | eslint-check | `eslint-gh.yml` | PR touching `ui/**` or `provider-ui/**` | ESLint for the UI and provider UI |
-| MeshKit Error Codes Utility | `error-codes-updater.yaml` | PR touching `**.go` | regenerates the error export and runs MeshKit error-code analysis |
+| MeshKit Error Codes Utility | `error-codes-updater.yaml` | PR touching `**.go` or the workflow file itself | regenerates the error export and runs MeshKit error-code analysis |
 | Go Vulnerability Check | `govulncheck.yml` | PR touching Go files, `go.mod`/`go.sum`; also scheduled | `govulncheck` against known vulnerabilities |
 | Install Artifacts Drift Check | `check-install.yml` | PR touching `install/**` and related generated files | generated install artifacts match their sources |
 | Release Charts | `helm-chart-releaser.yml` | PR touching `install/kubernetes/**` | Helm chart lint and tests |
 | GraphQL Docs Sync Check | `graphql-docs-sync-check.yml` | PR touching the GraphQL schema or its docs | GraphQL reference docs match `schema.graphql` |
-| Build Docs Preview | `build-docs-preview.yml` | PR touching `docs/**` or `mesheryctl/doc/**` | docs site builds; preview is posted back |
+| Build Docs Preview | `build-docs-preview.yml` | PR touching `docs/**` (except `docs/meetings/**`) or `mesheryctl/doc/**` | docs site builds; preview is posted back |
 | Docs clipboard / regression tests | `docs-clipboard-test.yml`, `docs-regression-tests.yml` | PR touching the relevant `docs/**` assets | docs behavior and rendering |
 | Pull Request Labeler | `labeler.yml` | `pull_request_target` | applies labels from changed paths |
-| Trivy Container Image Scan | `image-scan.yml` | `pull_request_target`; `push` | container image vulnerability scan |
+| Trivy Container Image Scan | `image-scan.yml` | `pull_request_target` (skips `docs/**`, `mesheryctl/**`, `*.md`, `.github/**`, `Makefile`); `push` | container image vulnerability scan |
 
 ## Fork pull requests
 
@@ -68,7 +68,7 @@ If you contribute from a fork (the usual flow), keep these in mind:
 
 - **Secrets are not available** to `pull_request` jobs from a fork. Workflows or steps that need a token or credential are limited or skipped on fork PRs by design.
 - Several jobs are guarded with `if: github.repository == 'meshery/meshery'` so they do not run on a fork's own branch pushes; they still run for the `pull_request` event, which executes in the base-repository context.
-- `pull_request_target` workflows such as **Pull Request Labeler**, **Label Commenter**, and **Trivy Container Image Scan** run so that labeling, commenting, and scanning work even for fork PRs. Seeing **Pull Request Labeler** report a `startup_failure` on a fork PR is a known, non-blocking condition.
+- `pull_request_target` workflows such as **Pull Request Labeler**, **Label Commenter**, and **Trivy Container Image Scan** run so that labeling, commenting, and scanning work even for fork PRs. **Trivy** skips a PR whose changes are only under `docs/**`, `mesheryctl/**`, `*.md`, `.github/**`, or the root `Makefile`. Seeing **Pull Request Labeler** report a `startup_failure` on a fork PR is a known, non-blocking condition.
 
 ## Reproduce a check locally
 
@@ -84,11 +84,15 @@ go test --short -race ./mesheryctl/...
 (cd server/tools && go test --short -race ./...)
 ```
 
-**Go lint** - the same `golangci-lint` version and config CI uses (v2.12.2):
+**Go lint** - CI runs the same `golangci-lint` version and config (v2.12.2) in three modules:
 
 ```bash
-# from the server/ directory
-golangci-lint run --config=../.github/.golangci.yml --timeout=10m
+# server
+(cd server && golangci-lint run --config=../.github/.golangci.yml --timeout=10m)
+# server/tools (its own module)
+(cd server/tools && golangci-lint run --config=../../.github/.golangci.yml --timeout=10m)
+# mesheryctl
+(cd mesheryctl && golangci-lint run --config=../.github/.golangci.yml --timeout=10m)
 ```
 
 **UI / provider-UI lint** (the `eslint-check` workflow):
@@ -101,21 +105,30 @@ golangci-lint run --config=../.github/.golangci.yml --timeout=10m
 **Go vulnerability check** (the `govulncheck` workflow):
 
 ```bash
-# CI pins this version and scans every Go module in the repo, including the
-# WASM policy module under server/policies/wasm with GOOS=js GOARCH=wasm.
+# CI pins this version and scans every Go module in the repo (each directory
+# with a go.mod), running govulncheck from that directory. To reproduce a
+# specific failure, run it from the module that failed.
 go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
-govulncheck ./...
+govulncheck ./...                                  # e.g. the root module
+# the WASM policy module only builds under js/wasm:
+(cd server/policies/wasm && GOOS=js GOARCH=wasm govulncheck ./...)
 ```
 
 **Error codes** (the `MeshKit Error Codes Utility` workflow) - CI builds the MeshKit `errorutil` and regenerates the error export; if your change adds or edits an error, regenerate and commit it. See [Contributing to Error Handling]({{< ref "project/contributing/contributing-error.md" >}}) for the full workflow.
 
-**Docs site** (the docs build and preview workflows):
+**Docs site** (the docs build and preview workflows).
+
+Local dev preview (starts a foreground server, so run it on its own):
 
 ```bash
-# from the docs/ directory: local dev preview
+# from the docs/ directory
 make site
+```
 
-# the production build CI runs (reproduces build:production failures)
+The production build CI runs (reproduces `build:production` failures):
+
+```bash
+# from the docs/ directory
 npm ci && npm run build:production
 ```
 
