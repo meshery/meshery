@@ -133,12 +133,12 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 	g := NewGraph()
 
 	idsByName := map[string][]string{}
-	definitions := map[string][]string{}
+	definitions := map[string][]*component.ComponentDefinition{}
 	for _, component := range design.Components {
 		g.AddNode(component.ID.String(), *component)
 		idsByName[component.DisplayName] = append(idsByName[component.DisplayName], component.ID.String())
 		if kind, ok := definedKind(component); ok {
-			definitions[kind] = append(definitions[kind], component.ID.String())
+			definitions[kind] = append(definitions[kind], component)
 		}
 	}
 
@@ -167,6 +167,11 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 				return nil, ErrIgnoredDependency(design.Name, annotation.DisplayName, name)
 			}
 		}
+		// Removing a definition removes every custom resource of its kind, so
+		// an ignored one needs it as if it had declared the dependency.
+		for _, definition := range definitions[groupKind(annotation)] {
+			return nil, ErrIgnoredDependency(design.Name, annotation.DisplayName, definition.DisplayName)
+		}
 	}
 
 	for _, component := range design.Components {
@@ -194,7 +199,7 @@ func CreatePlan(design pattern.PatternFile, annotations []*component.ComponentDe
 		}
 
 		for _, definition := range definitions[groupKind(component)] {
-			addDependency(definition, component.ID.String())
+			addDependency(definition.ID.String(), component.ID.String())
 		}
 	}
 

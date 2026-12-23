@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest/fake"
 )
 
@@ -1443,6 +1444,39 @@ func TestWaitUntilServedLooksForTheKindAndNotOnlyItsGroup(t *testing.T) {
 
 	if err := waitUntilServed(context.Background(), cluster, comp.Configuration, 50*time.Millisecond); err == nil {
 		t.Error("gadgets were taken for served, but the group has only widgets")
+	}
+}
+
+// slowDiscovery serves example.com/v1 only after a delay, and no other version at all.
+type slowDiscovery struct {
+	discovery.ServerResourcesInterface
+	servedAt time.Time
+}
+
+func (d slowDiscovery) ServerResourcesForGroupVersion(groupVersion string) (*metav1.APIResourceList, error) {
+	if groupVersion != "example.com/v1" || time.Now().Before(d.servedAt) {
+		return nil, kubeerror.NewNotFound(schema.GroupResource{Group: "example.com"}, "widgets")
+	}
+	return &metav1.APIResourceList{APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget"}}}, nil
+}
+
+// A version that is served late leaves less time for the next one, so a definition with many versions does not
+// block the deployment for longer than one with a single version.
+func TestWaitUntilServedSharesOneTimeLimitBetweenVersions(t *testing.T) {
+	const timeout = time.Second
+	comp := widgetDefinition()
+	comp.Configuration["spec"].(map[string]interface{})["versions"] = []interface{}{
+		map[string]interface{}{"name": "v1", "served": true},
+		map[string]interface{}{"name": "v2", "served": true},
+	}
+
+	start := time.Now()
+	err := waitUntilServed(context.Background(), slowDiscovery{servedAt: start.Add(timeout * 7 / 10)}, comp.Configuration, timeout)
+	if took := time.Since(start); took > timeout*3/2 {
+		t.Errorf("waited %s, want about %s for both versions together", took, timeout)
+	}
+	if meshkiterrors.GetCode(err) != ErrCRDNotServedCode || !strings.Contains(meshkiterrors.GetLDescription(err), "example.com/v2") {
+		t.Errorf("got %v, want the error %s for example.com/v2", err, ErrCRDNotServedCode)
 	}
 }
 

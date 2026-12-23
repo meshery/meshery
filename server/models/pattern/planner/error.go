@@ -104,7 +104,7 @@ func ErrIgnoredDependency(design, ignored, dependency string) error {
 		errors.Alert,
 		[]string{"An ignored component depends on a component being removed"},
 		[]string{fmt.Sprintf("Meshery left design %q in place. The ignored component %q depends on %q, which would be removed.", design, ignored, dependency)},
-		[]string{"The component you are removing is still in the dependsOn list of the ignored component"},
-		[]string{"If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."},
+		[]string{"The component you are removing is still in the dependsOn list of the ignored component", "The component you are removing is the CustomResourceDefinition of the ignored component"},
+		[]string{"If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own.", "If you want to keep an ignored custom resource, ignore its CustomResourceDefinition too."},
 	)
 }

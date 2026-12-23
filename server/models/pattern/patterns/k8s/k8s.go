@@ -62,6 +62,7 @@ const (
 
 // waitUntilServed waits until the cluster serves every served version of the given custom resource definition. The
 // API server accepts a definition before it serves the kind, and refuses a custom resource of that kind until then.
+// timeout is the limit for all versions together.
 func waitUntilServed(ctx context.Context, cluster discovery.ServerResourcesInterface, crd map[string]interface{}, timeout time.Duration) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -71,6 +72,9 @@ func waitUntilServed(ctx context.Context, cluster discovery.ServerResourcesInter
 	spec, _ := crd["spec"].(map[string]interface{})
 	versions, _ := spec["versions"].([]interface{})
 
+	deadline, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	for _, v := range versions {
 		version, _ := v.(map[string]interface{})
 		if served, _ := version["served"].(bool); !served {
@@ -79,7 +83,7 @@ func waitUntilServed(ctx context.Context, cluster discovery.ServerResourcesInter
 		groupVersion := fmt.Sprintf("%s/%v", group, version["name"])
 
 		var lastErr error
-		err := wait.PollUntilContextTimeout(ctx, crdServedInterval, timeout, true, func(context.Context) (bool, error) {
+		err := wait.PollUntilContextCancel(deadline, crdServedInterval, true, func(context.Context) (bool, error) {
 			var resources *metav1.APIResourceList
 			resources, lastErr = cluster.ServerResourcesForGroupVersion(groupVersion)
 			if lastErr != nil {

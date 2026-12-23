@@ -497,6 +497,50 @@ func TestCreatePlanResolvesADefinitionThatSharesItsName(t *testing.T) {
 	}
 }
 
+// Removing a definition also removes the custom resources that the undeploy was
+// told to leave alone.
+func TestCreatePlanKeepsTheDefinitionOfAnIgnoredCustomResource(t *testing.T) {
+	ignored := component.Ignored
+	definition := newDefinition("widgets.example.com", "example.com", "Widget")
+
+	for _, tc := range []struct {
+		name     string
+		resource *component.ComponentDefinition
+		note     bool
+		invert   bool
+		rejected bool
+	}{
+		{name: "undeploy", resource: newResource("widget", "example.com/v1", "Widget"), invert: true, rejected: true},
+		{name: "deploy", resource: newResource("widget", "example.com/v1", "Widget")},
+		{name: "undeploy, resource of another kind", resource: newResource("gadget", "example.com/v1", "Gadget"), invert: true},
+		{name: "undeploy, annotation", resource: newResource("widget", "example.com/v1", "Widget"), note: true, invert: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.resource.Status = &ignored
+			tc.resource.Metadata.IsAnnotation = tc.note
+
+			_, err := CreatePlan(newDesign("ignored", definition), []*component.ComponentDefinition{tc.resource}, tc.invert)
+			if !tc.rejected {
+				if err != nil {
+					t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+				}
+				return
+			}
+			if got := errorCode(t, err); got != ErrIgnoredDependencyCode {
+				t.Errorf("CreatePlan() error code = %s, want %s", got, ErrIgnoredDependencyCode)
+			}
+		})
+	}
+
+	// With the definition ignored as well, nothing removes it.
+	definition.Status = &ignored
+	set := []*component.ComponentDefinition{newResource("widget", "example.com/v1", "Widget"), definition}
+	set[0].Status = &ignored
+	if _, err := CreatePlan(newDesign("both ignored", newComponent("web")), set, true); err != nil {
+		t.Errorf("CreatePlan() returned an unexpected error: %v", err)
+	}
+}
+
 // A definition that is not filled in yet defines no kind to wait for.
 func TestCreatePlanAcceptsAnIncompleteDefinition(t *testing.T) {
 	empty := newComponent("empty")
