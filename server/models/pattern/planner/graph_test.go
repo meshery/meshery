@@ -254,12 +254,29 @@ func TestGraph_FindCycleLabels(t *testing.T) {
 		if labels == nil {
 			t.Fatal("FindCycleLabels() = nil, want a cycle")
 		}
-		joined := strings.Join(labels, " -> ")
+		// Closed path: the first node is repeated at the end.
+		if len(labels) != 4 || labels[0] != labels[len(labels)-1] {
+			t.Fatalf("FindCycleLabels() = %v, want a closed 4-element path", labels)
+		}
+		// Every display name is unique here, so each must render verbatim with no
+		// short-ID suffix.
+		seen := map[string]bool{}
+		for _, l := range labels[:len(labels)-1] {
+			if strings.ContainsAny(l, "()") {
+				t.Errorf("FindCycleLabels() = %v, unique names must not carry a short ID", labels)
+			}
+			seen[l] = true
+		}
+		if len(seen) != len(names) {
+			t.Errorf("FindCycleLabels() distinct labels = %v, want one per display name %v", seen, names)
+		}
 		for _, name := range names {
-			if !strings.Contains(joined, name) {
-				t.Errorf("FindCycleLabels() = %q, missing display name %q", joined, name)
+			if !seen[name] {
+				t.Errorf("FindCycleLabels() = %v, missing label %q", labels, name)
 			}
 		}
+		// Raw UUIDs must never leak into the message.
+		joined := strings.Join(labels, " -> ")
 		for _, id := range ids {
 			if strings.Contains(joined, id) {
 				t.Errorf("FindCycleLabels() = %q, should not expose raw node ID %q", joined, id)

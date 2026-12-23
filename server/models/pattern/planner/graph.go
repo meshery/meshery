@@ -249,8 +249,11 @@ func (g *Graph) FindCycleLabels() []string {
 	g.RLock()
 	defer g.RUnlock()
 
+	// The cycle is a closed path with the first node repeated at the end;
+	// count each distinct node once so a unique starting name is not treated
+	// as a duplicate and wrongly given a short-ID suffix.
 	counts := make(map[string]int, len(cycle))
-	for _, id := range cycle {
+	for _, id := range cycle[:len(cycle)-1] {
 		if name := g.displayName(id); name != "" {
 			counts[name]++
 		}
