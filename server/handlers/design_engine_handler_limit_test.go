@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,16 +32,19 @@ func TestPatternFileHandlerBodyLimit(t *testing.T) {
 		t.Fatalf("got boundary payload length %d, want %d", len(atLimit), fixedFourMiB)
 	}
 
-	t.Run("at limit", func(t *testing.T) {
-		checkDeployBodyStatus(t, atLimit, false)
-	})
-	t.Run("over limit", func(t *testing.T) {
-		overLimit := append(validPayload, []byte(strings.Repeat(" ", fixedFourMiB-len(validPayload)+1))...)
-		checkDeployBodyStatus(t, overLimit, true)
-	})
+	for _, method := range []string{http.MethodPost, http.MethodDelete} {
+		method := method
+		t.Run(method+" at limit", func(t *testing.T) {
+			checkPatternBodyStatus(t, method, atLimit, false)
+		})
+		t.Run(method+" over limit", func(t *testing.T) {
+			overLimit := append(validPayload, []byte(strings.Repeat(" ", fixedFourMiB-len(validPayload)+1))...)
+			checkPatternBodyStatus(t, method, overLimit, true)
+		})
+	}
 }
 
-func checkDeployBodyStatus(t *testing.T, body []byte, wantTooLarge bool) {
+func checkPatternBodyStatus(t *testing.T, method string, body []byte, wantTooLarge bool) {
 	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
 	if err != nil {
 		t.Fatal(err)
@@ -51,19 +56,33 @@ func checkDeployBodyStatus(t *testing.T, body []byte, wantTooLarge bool) {
 		config:   &models.HandlerConfig{EventBroadcaster: models.NewBroadcaster("test")},
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy?dryRun=invalid", strings.NewReader(string(body)))
-	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "token"))
-	rw := httptest.NewRecorder()
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "token"))
+		h.PatternFileHandler(rw, req, nil, &models.User{}, nil)
+	}))
+	defer srv.Close()
 
-	h.PatternFileHandler(rw, req, nil, &models.User{}, nil)
+	req, err := http.NewRequest(method, srv.URL+"/api/pattern/deploy?dryRun=invalid", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if wantTooLarge {
-		if rw.Code != http.StatusRequestEntityTooLarge {
-			t.Fatalf("got status %d, want 413", rw.Code)
+		if resp.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Fatalf("got status %d, want 413", resp.StatusCode)
 		}
 		return
 	}
-	if rw.Code != http.StatusBadRequest || !strings.Contains(rw.Body.String(), ErrInvalidBoolQueryParamCode) {
-		t.Fatalf("got status %d body %s, want 400 with the dryRun error", rw.Code, rw.Body.String())
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(respBody), ErrInvalidBoolQueryParamCode) {
+		t.Fatalf("got status %d body %s, want 400 with the dryRun error", resp.StatusCode, respBody)
 	}
 }
