@@ -1777,3 +1777,27 @@ func TestParseURLGithub(t *testing.T) {
 		})
 	}
 }
+
+// TestTrimKnownExtension checks that only a listed file suffix is removed, so a
+// display name that merely contains a dot is not cut.
+func TestTrimKnownExtension(t *testing.T) {
+	exts := []string{".yaml", ".yml", ".json"}
+	tests := []struct{ in, want string }{
+		{"nginx.yaml", "nginx"},
+		{"nginx.yml", "nginx"},
+		{"design.json", "design"},
+		{"Design.YAML", "Design"},
+		{"istio-1.20", "istio-1.20"},
+		{"app.v2", "app.v2"},
+		{"my.design", "my.design"},
+		{"archive.tar.yaml", "archive.tar"},
+		{"no-extension", "no-extension"},
+		{".yaml", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := TrimKnownExtension(tt.in, exts...); got != tt.want {
+			t.Errorf("TrimKnownExtension(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
