@@ -24,6 +24,7 @@ import (
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
@@ -50,7 +51,7 @@ var listCmd = &cobra.Command{
 	Long: `Display list of all available filter files.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/filter/list`,
 	Example: `
-// List all WASM filter files present (maximum 25 filters)
+// List all WASM filter files present
 mesheryctl filter list
 
 // Search for filter
@@ -64,7 +65,9 @@ mesheryctl filter list 'Test Filter'
 	},
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) > 1 {
-			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", listUsageMsg))
+			return utils.ErrInvalidArgument(
+				fmt.Errorf("too many arguments specified\n\n%s", listUsageMsg),
+			)
 		}
 		return nil
 	},
@@ -73,16 +76,23 @@ mesheryctl filter list 'Test Filter'
 		if err != nil {
 			return err
 		}
+
 		var searchString string
 		if len(args) > 0 {
 			searchString = strings.ReplaceAll(args[0], " ", "%20")
 		}
 
-		response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), searchString, filterListFlagsProvided.PageSize, filterListFlagsProvided.Page-1)
+		response, err := fetchFilters(
+			mctlCfg.GetBaseMesheryURL(),
+			searchString,
+			filterListFlagsProvided.PageSize,
+			filterListFlagsProvided.Page-1,
+		)
 		if err != nil {
 			if meshkiterrors.GetCode(err) == utils.ErrUnauthenticatedCode {
 				return err
 			}
+
 			utils.Log.Error(err)
 			return ErrFetchFilter(err)
 		}
@@ -93,9 +103,14 @@ mesheryctl filter list 'Test Filter'
 		}
 
 		if len(args) > 0 && len(response.Filters) == 0 {
-			utils.Log.Info("No WASM Filter to display with name :", strings.Join(args, " "))
+			utils.Log.Info(
+				"No WASM Filter to display with name :",
+				strings.Join(args, " "),
+			)
 			return nil
-		} else if len(response.Filters) == 0 {
+		}
+
+		if len(args) == 0 && len(response.Filters) == 0 {
 			utils.Log.Info("No WASM Filter to display")
 			return nil
 		}
@@ -107,32 +122,66 @@ mesheryctl filter list 'Test Filter'
 			}
 			return utils.ErrReadToken(err)
 		}
-		provider := tokenObj["meshery-provider"]
-		header, data, footer := processFilterData(response, filterListFlagsProvided.Verbose, utils.IsLocalProvider(provider))
 
+		isLocal := utils.IsLocalProvider(tokenObj["meshery-provider"])
+		header, data, footer := processFilterData(
+			response,
+			filterListFlagsProvided.Verbose,
+			isLocal,
+		)
+
+		// Explicit --page prints only the requested page.
 		if cmd.Flags().Changed("page") {
 			utils.PrintToTable(header, data, footer)
 			return nil
 		}
-		err = utils.HandlePagination(filterListFlagsProvided.PageSize, "filter", int64(response.TotalCount), data, header, footer)
+
+		// Print the first page already fetched above.
+		utils.PrintToTable(header, data, footer)
+
+		// Fetch subsequent pages from the server instead of paginating
+		// through the first page already held in memory.
+		err = display.ListAsyncPagination(
+			display.DisplayDataAsync{
+				UrlPath:    mctlCfg.GetBaseMesheryURL() + "/api/filter",
+				PageSize:   filterListFlagsProvided.PageSize,
+				Page:       filterListFlagsProvided.Page + 1,
+				DataType:   "filter",
+				Header:     header,
+				IsPage:     false,
+				SearchTerm: searchString,
+			},
+			func(page *models.FiltersAPIResponse) ([][]string, int64) {
+				_, rows, _ := processFilterData(
+					page,
+					filterListFlagsProvided.Verbose,
+					isLocal,
+				)
+				return rows, int64(page.TotalCount)
+			},
+		)
 		if err != nil {
 			return utils.ErrHandlePagination(err)
 		}
+
 		return nil
 	},
 }
 
-// Pagination(making multiple requests) to retrieve filter Data in batches
-func fetchFilters(baseURL, searchString string, pageSize, pageNumber int) (*models.FiltersAPIResponse, error) {
-	// Decode into a value, not a pointer: a response body of null leaves a value as
-	// an empty page, but would leave a pointer nil for the callers to crash on.
+// fetchFilters retrieves one page of filters from the Meshery server.
+func fetchFilters(
+	baseURL string,
+	searchString string,
+	pageSize int,
+	pageNumber int,
+) (*models.FiltersAPIResponse, error) {
 	var response models.FiltersAPIResponse
 
 	url := baseURL + "/api/filter"
-
 	url = fmt.Sprintf("%s?pagesize=%d&page=%d", url, pageSize, pageNumber)
+
 	if searchString != "" {
-		url = url + "&search=" + searchString
+		url += "&search=" + searchString
 	}
 
 	req, err := utils.NewRequest("GET", url, nil)
@@ -148,48 +197,94 @@ func fetchFilters(baseURL, searchString string, pageSize, pageNumber int) (*mode
 		return nil, utils.ErrRequestResponse(err)
 	}
 
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, errors.Wrap(err, utils.FilterListError("failed to read response body"))
+		return nil, errors.Wrap(
+			err,
+			utils.FilterListError("failed to read response body"),
+		)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, errors.New("Server returned with status code: " + fmt.Sprint(resp.StatusCode) + "\n" + "Response: " + string(body))
+		return nil, errors.New(
+			"Server returned with status code: " +
+				fmt.Sprint(resp.StatusCode) +
+				"\nResponse: " +
+				string(body),
+		)
 	}
 
-	err = json.Unmarshal(body, &response)
-	if err != nil {
+	if err := json.Unmarshal(body, &response); err != nil {
 		return nil, utils.ErrUnmarshal(err)
 	}
+
 	return &response, nil
 }
 
 func init() {
-	listCmd.Flags().BoolVarP(&filterListFlagsProvided.Count, "count", "c", false, "(optional) Display count only")
-	listCmd.Flags().IntVarP(&filterListFlagsProvided.Page, "page", "p", 1, "(optional) List next set of filters with --page (default = 1)")
-	listCmd.Flags().IntVarP(&filterListFlagsProvided.PageSize, "pagesize", "s", 25, "(optional) List next set of filters with --pagesize (default = 25)")
-	listCmd.Flags().BoolVarP(&filterListFlagsProvided.Verbose, "verbose", "v", false, "Display full length user and filter file identifiers")
+	listCmd.Flags().BoolVarP(
+		&filterListFlagsProvided.Count,
+		"count",
+		"c",
+		false,
+		"(optional) Display count only",
+	)
+
+	listCmd.Flags().IntVarP(
+		&filterListFlagsProvided.Page,
+		"page",
+		"p",
+		1,
+		"(optional) List next set of filters with --page (default = 1)",
+	)
+
+	listCmd.Flags().IntVarP(
+		&filterListFlagsProvided.PageSize,
+		"pagesize",
+		"s",
+		25,
+		"(optional) List next set of filters with --pagesize (default = 25)",
+	)
+
+	listCmd.Flags().BoolVarP(
+		&filterListFlagsProvided.Verbose,
+		"verbose",
+		"v",
+		false,
+		"Display full length user and filter file identifiers",
+	)
 }
 
-func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal bool) ([]string, [][]string, []string) {
+func processFilterData(
+	response *models.FiltersAPIResponse,
+	isVerbose bool,
+	isLocal bool,
+) ([]string, [][]string, []string) {
 	if response == nil {
 		return nil, nil, nil
 	}
 
 	var data [][]string
+
 	for _, v := range response.Filters {
 		filterID := utils.FormatUUID(v.ID, "N/A")
 		if !isVerbose {
 			filterID = utils.TruncateID(filterID)
 		}
+
 		filterName := utils.TrimFileExtension(v.Name)
 		createdAt := formatFilterTime(v.CreatedAt, isVerbose)
 		updatedAt := formatFilterTime(v.UpdatedAt, isVerbose)
 
 		if isLocal {
-			data = append(data, []string{filterID, filterName, createdAt, updatedAt})
+			data = append(
+				data,
+				[]string{filterID, filterName, createdAt, updatedAt},
+			)
 			continue
 		}
 
@@ -200,17 +295,33 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 				owner = utils.TruncateID(owner)
 			}
 		}
-		data = append(data, []string{filterID, owner, filterName, createdAt, updatedAt})
+
+		data = append(
+			data,
+			[]string{filterID, owner, filterName, createdAt, updatedAt},
+		)
 	}
 
 	if isLocal {
 		header := []string{"FILTER ID", "NAME", "CREATED", "UPDATED"}
-		footer := []string{"Total", fmt.Sprintf("%d", response.TotalCount), "", ""}
+		footer := []string{
+			"Total",
+			fmt.Sprintf("%d", response.TotalCount),
+			"",
+			"",
+		}
 		return header, data, footer
 	}
 
 	header := []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"}
-	footer := []string{"Total", fmt.Sprintf("%d", response.TotalCount), "", "", ""}
+	footer := []string{
+		"Total",
+		fmt.Sprintf("%d", response.TotalCount),
+		"",
+		"",
+		"",
+	}
+
 	return header, data, footer
 }
 
@@ -218,8 +329,23 @@ func formatFilterTime(t *time.Time, isVerbose bool) string {
 	if t == nil {
 		return "N/A"
 	}
+
 	if isVerbose {
-		return fmt.Sprintf("%d-%d-%d %d:%d:%d", int(t.Month()), t.Day(), t.Year(), t.Hour(), t.Minute(), t.Second())
+		return fmt.Sprintf(
+			"%d-%d-%d %d:%d:%d",
+			int(t.Month()),
+			t.Day(),
+			t.Year(),
+			t.Hour(),
+			t.Minute(),
+			t.Second(),
+		)
 	}
-	return fmt.Sprintf("%d-%d-%d", int(t.Month()), t.Day(), t.Year())
+
+	return fmt.Sprintf(
+		"%d-%d-%d",
+		int(t.Month()),
+		t.Day(),
+		t.Year(),
+	)
 }

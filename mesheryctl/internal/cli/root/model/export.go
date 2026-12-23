@@ -103,7 +103,7 @@ mesheryctl model export meshery-core --version 0.7.2
 
 		exportedModelPath = filepath.Join(output.Path, buildModelCompileImageName(modelName, exportModelFlagsProvided.Version, extension))
 
-		err = os.WriteFile(exportedModelPath, exportedModelData, 0o644)
+		err = writeExportAtomically(exportedModelPath, exportedModelData)
 		if err != nil {
 			return utils.ErrCreateFile(exportedModelPath, err)
 		}
@@ -112,6 +112,35 @@ mesheryctl model export meshery-core --version 0.7.2
 
 		return nil
 	},
+}
+
+// writeExportAtomically writes the export beside the destination and replaces
+// the destination only after the complete archive has been written. This keeps
+// a previous export intact when a write (or close) fails partway through.
+func writeExportAtomically(path string, data []byte) (err error) {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".meshery-model-export-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		_ = os.Remove(tmpPath)
+	}()
+
+	if err = tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err = tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+
+	return os.Rename(tmpPath, path)
 }
 
 func init() {

@@ -28,9 +28,7 @@ import (
 
 var (
 	availableSubcommands = []*cobra.Command{}
-	// flag to change the current context to a temporary context
-	tempContext = ""
-	// token path
+	tempContext          = ""
 )
 
 const (
@@ -95,7 +93,7 @@ var SystemCmd = &cobra.Command{
 	Use:   "system",
 	Short: "Configure, deploy, and operate Meshery deployments",
 	Long: `Manage the state and configuration of Meshery server, components, and client.
-	Find more information at: https://docs.meshery.io/reference/mesheryctl/system`,
+Find more information at: https://docs.meshery.io/reference/mesheryctl/system`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
 			return cmd.Help()
@@ -105,8 +103,7 @@ var SystemCmd = &cobra.Command{
 		}
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
-			utils.Log.Error(err)
-			return nil
+			return err
 		}
 		mctlCfg.GetBaseMesheryURL()
 		return nil
@@ -136,7 +133,7 @@ func init() {
 		deleteCmd,
 		uninstallCmd,
 	}
-	// --context flag to temporarily change context. This is global to all system commands
+
 	SystemCmd.PersistentFlags().StringVarP(&tempContext, "context", "c", "", "(optional) temporarily change the current context.")
 	SystemCmd.PersistentFlags().BoolVarP(&utils.SilentFlag, "yes", "y", false, "(optional) assume yes for user interactive prompts.")
 	SystemCmd.AddCommand(availableSubcommands...)
