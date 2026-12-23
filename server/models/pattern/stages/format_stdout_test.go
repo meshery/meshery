@@ -31,7 +31,11 @@ func captureStdout(t *testing.T, fn func()) string {
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
 	}
-	defer r.Close()
+	defer func() {
+		if err := r.Close(); err != nil {
+			t.Errorf("close pipe reader: %v", err)
+		}
+	}()
 	os.Stdout = w
 	defer func() { os.Stdout = old }()
 
