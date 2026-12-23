@@ -98,10 +98,10 @@ func (p *Provider) ListModels(ctx context.Context) ([]ai.ModelInfo, error) {
 			continue
 		}
 		models = append(models, ai.ModelInfo{
-			ID:           id,
-			Provider:     p.name,
-			Name:         id,
-			Capabilities: []string{"chat"},
+			ID:       id,
+			Provider: p.name,
+			Name:     id,
+			// Capabilities are omitted: /api/tags does not report model capabilities.
 		})
 	}
 

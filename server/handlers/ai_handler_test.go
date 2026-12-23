@@ -29,9 +29,23 @@ func (p *aiTestProvider) GetProviderType() models.ProviderType {
 	return models.LocalProviderType
 }
 
-func (p *aiTestProvider) GetConnections(_ *http.Request, _ string, _, _ int, _, _, _ string, _ []string, _, _ []string, _ string) (*connections.ConnectionPage, error) {
+func (p *aiTestProvider) GetConnections(_ *http.Request, _ string, page, pageSize int, _, _, _ string, _ []string, _, _ []string, _ string) (*connections.ConnectionPage, error) {
+	if pageSize <= 0 {
+		pageSize = len(p.conns)
+	}
+	start := page * pageSize
+	if start >= len(p.conns) {
+		return &connections.ConnectionPage{
+			Connections: nil,
+			TotalCount:  len(p.conns),
+		}, nil
+	}
+	end := start + pageSize
+	if end > len(p.conns) {
+		end = len(p.conns)
+	}
 	return &connections.ConnectionPage{
-		Connections: p.conns,
+		Connections: p.conns[start:end],
 		TotalCount:  len(p.conns),
 	}, nil
 }
@@ -112,6 +126,7 @@ func TestGetAIModelsUnconfiguredAndPartialFailureAndCache(t *testing.T) {
 		creds: map[uuid.UUID]*models.Credential{
 			credID: {
 				ID:     credID,
+				UserId: user.ID,
 				Secret: map[string]interface{}{"apiKey": sentinelSecret},
 			},
 		},
@@ -220,6 +235,7 @@ func TestGetAIModelsDuplicateConnectionsError(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
 	credID := uuid.Must(uuid.NewV4())
 	p := &aiTestProvider{
 		conns: []*connections.Connection{
@@ -241,13 +257,13 @@ func TestGetAIModelsDuplicateConnectionsError(t *testing.T) {
 			},
 		},
 		creds: map[uuid.UUID]*models.Credential{
-			credID: {ID: credID, Secret: map[string]interface{}{"apiKey": "sk-test"}},
+			credID: {ID: credID, UserId: user.ID, Secret: map[string]interface{}{"apiKey": "sk-test"}},
 		},
 	}
 
 	h := &Handler{log: newTestLogger(t), aiHTTPClient: srv.Client()}
 	rec := httptest.NewRecorder()
-	h.GetAIModels(rec, httptest.NewRequest(http.MethodGet, "/api/ai/models", nil), nil, &models.User{ID: uuid.Must(uuid.NewV4())}, p)
+	h.GetAIModels(rec, httptest.NewRequest(http.MethodGet, "/api/ai/models", nil), nil, user, p)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d", rec.Code)
 	}
@@ -265,7 +281,8 @@ func TestGetAIModelsDuplicateConnectionsError(t *testing.T) {
 
 func TestGetAIModelsTimeoutCappedAndCacheEvictsExpired(t *testing.T) {
 	h := &Handler{log: newTestLogger(t)}
-	cfg, err := h.buildProviderConfigFromConnection("", "ollama", &connections.Connection{
+	userID := uuid.Must(uuid.NewV4())
+	cfg, err := h.buildProviderConfigFromConnection("", userID, "ollama", &connections.Connection{
 		Metadata: map[string]interface{}{
 			"baseUrl":        "http://localhost:11434",
 			"hostingMode":    ai.HostingModeLocal,
@@ -294,5 +311,93 @@ func TestGetAIModelsTimeoutCappedAndCacheEvictsExpired(t *testing.T) {
 	cache.set("user-c", ai.ModelsResponse{}, t0.Add(20*time.Millisecond), time.Minute)
 	if _, exists := cache.entries["user-b"]; exists {
 		t.Fatalf("expected expired entry for user-b to be swept on set")
+	}
+
+	tNew := t0.Add(30 * time.Millisecond)
+	tOld := t0.Add(25 * time.Millisecond)
+	cache.set("user-race", ai.ModelsResponse{Models: []ai.ModelInfo{{ID: "newer"}}}, tNew, time.Minute)
+	cache.set("user-race", ai.ModelsResponse{Models: []ai.ModelInfo{{ID: "older"}}}, tOld, time.Minute)
+	got, ok := cache.get("user-race", tNew.Add(time.Millisecond))
+	if !ok || len(got.Models) != 1 || got.Models[0].ID != "newer" {
+		t.Fatalf("expected newer cache entry to be preserved, got %+v (ok=%v)", got, ok)
+	}
+}
+
+func TestGetAIModelsRejectsForeignCredentialOwnership(t *testing.T) {
+	t.Setenv("OLLAMA_HOST", "")
+	t.Setenv("OPENAI_API_KEY", "")
+
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	caller := &models.User{ID: uuid.Must(uuid.NewV4())}
+	foreignOwner := uuid.Must(uuid.NewV4())
+	credID := uuid.Must(uuid.NewV4())
+	p := &aiTestProvider{
+		conns: []*connections.Connection{
+			{
+				Kind:           aiConnectionKind,
+				ConnectionType: aiConnectionType,
+				SubType:        "openai",
+				Status:         connections.CONNECTED,
+				CredentialID:   &credID,
+				Metadata:       map[string]interface{}{"baseUrl": srv.URL, "hostingMode": ai.HostingModeCloud},
+			},
+		},
+		creds: map[uuid.UUID]*models.Credential{
+			credID: {ID: credID, UserId: foreignOwner, Secret: map[string]interface{}{"apiKey": "sk-foreign-secret"}},
+		},
+	}
+
+	h := &Handler{log: newTestLogger(t), aiHTTPClient: srv.Client()}
+	rec := httptest.NewRecorder()
+	h.GetAIModels(rec, httptest.NewRequest(http.MethodGet, "/api/ai/models", nil), nil, caller, p)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", rec.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected foreign credential not to be sent to upstream, got %d hits", hits.Load())
+	}
+	var resp ai.ModelsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.Providers["openai"].Status != ai.StatusError || resp.Providers["openai"].Code != "unauthorized" {
+		t.Fatalf("expected unauthorized status for foreign credential, got %+v", resp.Providers["openai"])
+	}
+}
+
+func TestGetAIModelsDisconnectedConnectionBlocksEnvFallback(t *testing.T) {
+	t.Setenv("OLLAMA_HOST", "")
+	t.Setenv("OPENAI_API_KEY", "sk-env-should-not-be-used")
+
+	caller := &models.User{ID: uuid.Must(uuid.NewV4())}
+	p := &aiTestProvider{
+		conns: []*connections.Connection{
+			{
+				Kind:           aiConnectionKind,
+				ConnectionType: aiConnectionType,
+				SubType:        "openai",
+				Status:         connections.DISCONNECTED,
+			},
+		},
+	}
+
+	h := &Handler{log: newTestLogger(t)}
+	rec := httptest.NewRecorder()
+	h.GetAIModels(rec, httptest.NewRequest(http.MethodGet, "/api/ai/models", nil), nil, caller, p)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", rec.Code)
+	}
+	var resp ai.ModelsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.Providers["openai"].Status != ai.StatusUnconfigured {
+		t.Fatalf("expected disconnected openai not to fall back to env, got %+v", resp.Providers["openai"])
 	}
 }

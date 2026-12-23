@@ -107,11 +107,25 @@ func (c *HTTPClient) DoJSON(ctx context.Context, method, path string, isCompleti
 	}
 
 	limited := io.LimitReader(resp.Body, MaxResponseBodyBytes)
-	if err := json.NewDecoder(limited).Decode(out); err != nil {
+	dec := json.NewDecoder(limited)
+	if err := dec.Decode(out); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return MapTransportError(c.provider, err)
+		}
 		return &ProviderError{
 			Provider: c.provider,
 			Sentinel: ErrProviderUnreachable,
 			Message:  fmt.Sprintf("invalid JSON response: %v", err),
+		}
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return MapTransportError(c.provider, err)
+		}
+		return &ProviderError{
+			Provider: c.provider,
+			Sentinel: ErrProviderUnreachable,
+			Message:  "invalid JSON response: unexpected trailing data",
 		}
 	}
 	return nil

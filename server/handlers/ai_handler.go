@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/ai"
 	"github.com/meshery/meshery/server/ai/providers/ollama"
 	"github.com/meshery/meshery/server/ai/providers/openai"
@@ -23,6 +24,7 @@ const (
 
 type aiModelsCacheEntry struct {
 	response  ai.ModelsResponse
+	storedAt  time.Time
 	expiresAt time.Time
 }
 
@@ -62,8 +64,12 @@ func (c *aiModelsCache) set(userID string, resp ai.ModelsResponse, now time.Time
 			delete(c.entries, k)
 		}
 	}
+	if prev, ok := c.entries[userID]; ok && prev.storedAt.After(now) {
+		return
+	}
 	c.entries[userID] = aiModelsCacheEntry{
 		response:  cloneModelsResponse(resp),
+		storedAt:  now,
 		expiresAt: now.Add(ttl),
 	}
 }
@@ -120,7 +126,7 @@ func (h *Handler) GetAIModels(w http.ResponseWriter, req *http.Request, _ *model
 		}
 	}
 
-	page, err := provider.GetConnections(req, userID, 0, 100, "", "", "", nil, []string{aiConnectionKind}, []string{aiConnectionType}, "")
+	allConns, err := getAllAIConnections(req, provider, userID)
 	if err != nil {
 		wrappedErr := ErrGetConnections(err)
 		if h.log != nil {
@@ -134,53 +140,58 @@ func (h *Handler) GetAIModels(w http.ResponseWriter, req *http.Request, _ *model
 	registry := ai.NewRegistry()
 	pendingProviders := make(map[string]ai.LLMProvider)
 	statusOverrides := make(map[string]ai.ProviderStatus)
+	configuredProviders := make(map[string]bool)
 	seenProviders := make(map[string]bool)
 
-	if page != nil {
-		for _, conn := range page.Connections {
-			if conn == nil {
-				continue
-			}
-			if conn.Status == connections.IGNORED || conn.Status == connections.DELETED || conn.Status == connections.DISCONNECTED {
-				continue
-			}
-			slug := strings.ToLower(strings.TrimSpace(conn.SubType))
-			if slug == "" {
-				continue
-			}
-			// Slice 1 keys providers by slug (one active connection per provider).
-			if seenProviders[slug] {
-				delete(pendingProviders, slug)
-				statusOverrides[slug] = ai.ProviderStatus{
-					Status: ai.StatusError,
-					Code:   "duplicate_connection",
-					Error:  "multiple active connections configured for provider; expected at most one",
-				}
-				continue
-			}
-			seenProviders[slug] = true
-
-			cfg, cfgErr := h.buildProviderConfigFromConnection(token, slug, conn, provider)
-			if cfgErr != nil {
-				statusOverrides[slug] = ai.ProviderStatus{
-					Status: ai.StatusError,
-					Code:   ai.ErrorCode(cfgErr),
-					Error:  ai.SanitizedMessage(cfgErr),
-				}
-				continue
-			}
-
-			prov, provErr := h.instantiateProvider(slug, cfg)
-			if provErr != nil {
-				statusOverrides[slug] = ai.ProviderStatus{
-					Status: ai.StatusError,
-					Code:   ai.ErrorCode(provErr),
-					Error:  ai.SanitizedMessage(provErr),
-				}
-				continue
-			}
-			pendingProviders[slug] = prov
+	for _, conn := range allConns {
+		if conn == nil {
+			continue
 		}
+		if conn.Status == connections.DELETED {
+			continue
+		}
+		slug := strings.ToLower(strings.TrimSpace(conn.SubType))
+		if slug == "" {
+			continue
+		}
+		// Record non-deleted configured slugs (including IGNORED/DISCONNECTED)
+		// so environment fallbacks do not re-enable an inactive provider.
+		configuredProviders[slug] = true
+		if conn.Status == connections.IGNORED || conn.Status == connections.DISCONNECTED {
+			continue
+		}
+		// Slice 1 keys providers by slug (one active connection per provider).
+		if seenProviders[slug] {
+			delete(pendingProviders, slug)
+			statusOverrides[slug] = ai.ProviderStatus{
+				Status: ai.StatusError,
+				Code:   "duplicate_connection",
+				Error:  "multiple active connections configured for provider; expected at most one",
+			}
+			continue
+		}
+		seenProviders[slug] = true
+
+		cfg, cfgErr := h.buildProviderConfigFromConnection(token, user.ID, slug, conn, provider)
+		if cfgErr != nil {
+			statusOverrides[slug] = ai.ProviderStatus{
+				Status: ai.StatusError,
+				Code:   ai.ErrorCode(cfgErr),
+				Error:  ai.SanitizedMessage(cfgErr),
+			}
+			continue
+		}
+
+		prov, provErr := h.instantiateProvider(slug, cfg)
+		if provErr != nil {
+			statusOverrides[slug] = ai.ProviderStatus{
+				Status: ai.StatusError,
+				Code:   ai.ErrorCode(provErr),
+				Error:  ai.SanitizedMessage(provErr),
+			}
+			continue
+		}
+		pendingProviders[slug] = prov
 	}
 
 	for slug, prov := range pendingProviders {
@@ -195,8 +206,8 @@ func (h *Handler) GetAIModels(w http.ResponseWriter, req *http.Request, _ *model
 
 	// Local dev environment variable fallbacks (local provider only, never persisted).
 	if provider.GetProviderType() == models.LocalProviderType {
-		h.applyEnvProviderFallback(ollama.ProviderName, os.Getenv("OLLAMA_HOST"), seenProviders, registry, statusOverrides)
-		h.applyEnvProviderFallback(openai.ProviderName, os.Getenv("OPENAI_API_KEY"), seenProviders, registry, statusOverrides)
+		h.applyEnvProviderFallback(ollama.ProviderName, os.Getenv("OLLAMA_HOST"), configuredProviders, registry, statusOverrides)
+		h.applyEnvProviderFallback(openai.ProviderName, os.Getenv("OPENAI_API_KEY"), configuredProviders, registry, statusOverrides)
 	}
 
 	resp := registry.ListAllModels(req.Context())
@@ -213,7 +224,26 @@ func (h *Handler) GetAIModels(w http.ResponseWriter, req *http.Request, _ *model
 	writeAIModelsJSON(w, resp)
 }
 
-func (h *Handler) buildProviderConfigFromConnection(token, slug string, conn *connections.Connection, provider models.Provider) (ai.ProviderConfig, error) {
+func getAllAIConnections(req *http.Request, provider models.Provider, userID string) ([]*connections.Connection, error) {
+	const pageSize = 100
+	var all []*connections.Connection
+	for pageNum := 0; ; pageNum++ {
+		page, err := provider.GetConnections(req, userID, pageNum, pageSize, "", "", "", nil, []string{aiConnectionKind}, []string{aiConnectionType}, "")
+		if err != nil {
+			return nil, err
+		}
+		if page == nil || len(page.Connections) == 0 {
+			break
+		}
+		all = append(all, page.Connections...)
+		if len(all) >= page.TotalCount || len(page.Connections) < pageSize {
+			break
+		}
+	}
+	return all, nil
+}
+
+func (h *Handler) buildProviderConfigFromConnection(token string, userID uuid.UUID, slug string, conn *connections.Connection, provider models.Provider) (ai.ProviderConfig, error) {
 	baseURL, _ := conn.Metadata["baseUrl"].(string)
 	defaultModel, _ := conn.Metadata["defaultModel"].(string)
 	hostingMode, _ := conn.Metadata["hostingMode"].(string)
@@ -249,9 +279,14 @@ func (h *Handler) buildProviderConfigFromConnection(token, slug string, conn *co
 				Message:  "failed to resolve provider credential",
 			}
 		}
-		if cred != nil {
-			apiKey = resolveAICredentialSecret(cred.Secret)
+		if cred == nil || cred.UserId == uuid.Nil || cred.UserId != userID {
+			return ai.ProviderConfig{}, &ai.ProviderError{
+				Provider: slug,
+				Sentinel: ai.ErrUnauthorized,
+				Message:  "credential does not belong to the authenticated user",
+			}
 		}
+		apiKey = resolveAICredentialSecret(cred.Secret)
 	}
 
 	return ai.ProviderConfig{

@@ -22,6 +22,7 @@ func TestProviderHealthListModelsAndComplete(t *testing.T) {
 				"models": []map[string]string{
 					{"name": "qwen2.5:latest"},
 					{"name": "llama3.2:latest"},
+					{"name": "nomic-embed-text:latest"},
 				},
 			})
 		case "/api/chat":
@@ -62,8 +63,13 @@ func TestProviderHealthListModelsAndComplete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListModels(): %v", err)
 	}
-	if len(models) != 2 || models[0].ID != "llama3.2:latest" || models[1].ID != "qwen2.5:latest" {
+	if len(models) != 3 || models[0].ID != "llama3.2:latest" || models[1].ID != "nomic-embed-text:latest" || models[2].ID != "qwen2.5:latest" {
 		t.Fatalf("unexpected sorted models: %+v", models)
+	}
+	for _, m := range models {
+		if len(m.Capabilities) != 0 {
+			t.Fatalf("expected omitted capabilities for %s, got %v", m.ID, m.Capabilities)
+		}
 	}
 
 	resp, err := p.Complete(context.Background(), ai.CompletionRequest{

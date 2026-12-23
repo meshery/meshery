@@ -39,6 +39,13 @@ func New(cfg ai.ProviderConfig, httpClient *http.Client) (*Provider, error) {
 
 	baseURL := cfg.BaseURL
 	if baseURL == "" {
+		if cfg.LocalOnly {
+			return nil, &ai.ProviderError{
+				Provider: name,
+				Sentinel: ai.ErrInvalidConfig,
+				Message:  "localOnly provider requires an explicit baseUrl",
+			}
+		}
 		baseURL = DefaultBaseURL
 	}
 	hostingMode := cfg.HostingMode
@@ -92,10 +99,10 @@ func (p *Provider) ListModels(ctx context.Context) ([]ai.ModelInfo, error) {
 			continue
 		}
 		models = append(models, ai.ModelInfo{
-			ID:           m.ID,
-			Provider:     p.name,
-			Name:         m.ID,
-			Capabilities: []string{"chat"},
+			ID:       m.ID,
+			Provider: p.name,
+			Name:     m.ID,
+			// Capabilities are omitted: /models does not report model capabilities.
 		})
 	}
 
@@ -157,13 +164,16 @@ func (p *Provider) Complete(ctx context.Context, req ai.CompletionRequest) (*ai.
 	if err := p.client.DoJSON(ctx, http.MethodPost, "/chat/completions", true, payload, &out); err != nil {
 		return nil, err
 	}
-
-	content := ""
-	finishReason := ""
-	if len(out.Choices) > 0 {
-		content = out.Choices[0].Message.Content
-		finishReason = out.Choices[0].FinishReason
+	if len(out.Choices) == 0 {
+		return nil, &ai.ProviderError{
+			Provider: p.name,
+			Sentinel: ai.ErrProviderUnreachable,
+			Message:  "provider returned no completion choices",
+		}
 	}
+
+	content := out.Choices[0].Message.Content
+	finishReason := out.Choices[0].FinishReason
 	respModel := out.Model
 	if respModel == "" {
 		respModel = model
