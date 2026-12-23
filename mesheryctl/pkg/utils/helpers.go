@@ -1037,6 +1037,9 @@ func DeleteConfiguration(mesheryServerUrl, id, configuration string) error {
 		return err
 	}
 	defer SafeClose(res.Body)
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return ErrResponseStatus(res.StatusCode)
+	}
 	return nil
 }
 
