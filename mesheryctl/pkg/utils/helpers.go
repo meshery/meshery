@@ -1771,6 +1771,19 @@ func TrimFileExtension(name string) string {
 	return strings.TrimSuffix(name, filepath.Ext(name))
 }
 
+// TrimKnownExtension removes the final extension from name only when it is one
+// of exts (compared case-insensitively). Display names such as "istio-1.20" or
+// "app.v2" contain dots that are not file extensions and are left unchanged.
+func TrimKnownExtension(name string, exts ...string) string {
+	ext := filepath.Ext(name)
+	for _, known := range exts {
+		if ext != "" && strings.EqualFold(ext, known) {
+			return strings.TrimSuffix(name, ext)
+		}
+	}
+	return name
+}
+
 var fileNameSanitizer = strings.NewReplacer(
 	"/", "_",
 	"\\", "_",
