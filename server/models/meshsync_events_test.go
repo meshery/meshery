@@ -1158,6 +1158,7 @@ func TestPersistStoreUpdateFreshness(t *testing.T) {
 	for _, tt := range []struct {
 		name, liveVersion, snapshotVersion               string
 		missingRow, otherCluster, otherUID, wantSnapshot bool
+		emptyStoredUID, emptySnapshotUID                 bool
 	}{
 		{name: "stale snapshot after live update", liveVersion: "101", snapshotVersion: "100"},
 		{name: "newer snapshot repairs cached row", liveVersion: "99", snapshotVersion: "100", wantSnapshot: true},
@@ -1167,7 +1168,15 @@ func TestPersistStoreUpdateFreshness(t *testing.T) {
 		{name: "missing live version", snapshotVersion: "100"},
 		{name: "missing snapshot version", liveVersion: "101"},
 		{name: "newer version exceeds uint64", liveVersion: "18446744073709551615", snapshotVersion: "18446744073709551616", wantSnapshot: true},
-		{name: "different UID with the same row ID", liveVersion: "99", snapshotVersion: "100", otherUID: true},
+		{name: "different UID and newer version replaces the object", liveVersion: "99", snapshotVersion: "100", otherUID: true, wantSnapshot: true},
+		{name: "different UID and older version", liveVersion: "101", snapshotVersion: "100", otherUID: true},
+		{name: "different UID and equal version", liveVersion: "100", snapshotVersion: "100", otherUID: true},
+		{name: "different UID and opaque live version", liveVersion: "opaque", snapshotVersion: "100", otherUID: true},
+		{name: "different UID and opaque snapshot version", liveVersion: "101", snapshotVersion: "opaque", otherUID: true},
+		{name: "different UID and missing live version", snapshotVersion: "100", otherUID: true},
+		{name: "different UID and missing snapshot version", liveVersion: "101", otherUID: true},
+		{name: "empty stored UID and newer version", liveVersion: "99", snapshotVersion: "100", emptyStoredUID: true},
+		{name: "empty snapshot UID and newer version", liveVersion: "99", snapshotVersion: "100", emptySnapshotUID: true},
 		{name: "same name and UID in another cluster", liveVersion: "101", snapshotVersion: "100", otherCluster: true, wantSnapshot: true},
 		{name: "seed missing row with opaque version", snapshotVersion: "opaque", missingRow: true, wantSnapshot: true},
 	} {
@@ -1229,28 +1238,119 @@ func TestPersistStoreUpdateFreshness(t *testing.T) {
 			if tt.otherUID {
 				snapshot.KubernetesResourceMeta.UID = "uid-b"
 			}
+			if tt.emptySnapshotUID {
+				snapshot.KubernetesResourceMeta.UID = ""
+			}
+			storedUID := "uid-a"
+			if tt.emptyStoredUID {
+				storedUID = ""
+			}
 			var cachedID string
 			if !tt.missingRow {
 				cached := resource(tt.snapshotVersion, "cached", blob)
+				cached.KubernetesResourceMeta.UID = storedUID
 				require.NoError(t, db.Create(cached).Error)
 				cachedID = cached.ID
 				live := resource(tt.liveVersion, "live", "")
+				live.KubernetesResourceMeta.UID = storedUID
+				// Set only on the stored object: an update keeps a field the snapshot
+				// leaves empty, so this shows whether a replacement kept anything of it.
+				live.Immutable = "true"
 				require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{
 					EventType: meshkitBroker.Update,
 					Object:    live,
 				}))
-				checkStored(cachedID, "uid-a", tt.liveVersion, "live", "")
+				checkStored(cachedID, storedUID, tt.liveVersion, "live", "")
 			}
 
 			require.NoError(t, handler.persistStoreUpdate(snapshot))
 			if tt.wantSnapshot {
 				checkStored(snapshot.ID, snapshot.KubernetesResourceMeta.UID, tt.snapshotVersion, "snapshot", blob)
 			}
+			if tt.otherUID {
+				var stored meshsyncmodel.KubernetesResource
+				require.NoError(t, db.First(&stored, "id = ?", cachedID).Error)
+				if tt.wantSnapshot {
+					assert.Empty(t, stored.Immutable, "a field of the deleted object survived its replacement")
+				} else {
+					assert.Equal(t, "true", stored.Immutable)
+				}
+			}
 			if !tt.wantSnapshot || tt.otherCluster {
-				checkStored(cachedID, "uid-a", tt.liveVersion, "live", "")
+				checkStored(cachedID, storedUID, tt.liveVersion, "live", "")
 			}
 		})
 	}
+}
+
+// TestPersistStoreUpdateRepairsRowLeftByRecreate covers the rows #23837 leaves:
+// a live DELETED event keeps the object's child rows, so the ADDED event of the
+// object created again under the same name keeps the deleted object's metadata,
+// labels and annotations. The next snapshot, with the new UID and a newer version,
+// replaces all of it.
+func TestPersistStoreUpdateRepairsRowLeftByRecreate(t *testing.T) {
+	db := newMeshSyncTestDB(t)
+	sqlDB, err := db.DB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	log, err := logger.New("test", logger.Options{})
+	require.NoError(t, err)
+	handler := &MeshsyncDataHandler{dbHandler: *db, log: log}
+
+	configMap := func(uid, version, value string) *meshsyncmodel.KubernetesResource {
+		return &meshsyncmodel.KubernetesResource{
+			APIVersion: "v1", Kind: "ConfigMap", ClusterID: "cluster-a",
+			Data: `{"color":"` + value + `"}`,
+			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+				Name: "web", Namespace: "default", UID: uid, ResourceVersion: version,
+				Labels: []*meshsyncmodel.KubernetesKeyValue{
+					{Kind: meshsyncmodel.KindLabel, Key: "color", Value: value},
+				},
+				Annotations: []*meshsyncmodel.KubernetesKeyValue{
+					{Kind: meshsyncmodel.KindAnnotation, Key: "color", Value: value},
+				},
+			},
+			Spec:   &meshsyncmodel.KubernetesResourceSpec{Attribute: value},
+			Status: &meshsyncmodel.KubernetesResourceStatus{Attribute: value},
+		}
+	}
+	send := func(eventType meshkitBroker.EventType, obj *meshsyncmodel.KubernetesResource) {
+		t.Helper()
+		require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{EventType: eventType, Object: obj}))
+	}
+
+	deleted := configMap("uid-red", "10", "red")
+	meshsyncmodel.SetID(deleted)
+	send(meshkitBroker.Add, deleted)
+	send(meshkitBroker.Delete, configMap("uid-red", "10", "red"))
+	send(meshkitBroker.Add, configMap("uid-blue", "12", "blue"))
+
+	var before meshsyncmodel.KubernetesResourceObjectMeta
+	require.NoError(t, db.First(&before, "id = ?", deleted.ID).Error)
+	require.Equal(t, "uid-red", before.UID, "expected the row #23837 leaves, holding the deleted object's UID")
+
+	require.NoError(t, handler.persistStoreUpdate(configMap("uid-blue", "12", "blue")))
+
+	var stored meshsyncmodel.KubernetesResource
+	require.NoError(t, db.Preload("KubernetesResourceMeta").Preload("Spec").Preload("Status").
+		First(&stored, "id = ?", deleted.ID).Error)
+	require.NotNil(t, stored.KubernetesResourceMeta)
+	assert.Equal(t, "uid-blue", stored.KubernetesResourceMeta.UID)
+	assert.Equal(t, "12", stored.KubernetesResourceMeta.ResourceVersion)
+	assert.Equal(t, `{"color":"blue"}`, stored.Data)
+	require.NotNil(t, stored.Spec)
+	require.NotNil(t, stored.Status)
+	assert.Equal(t, "blue", stored.Spec.Attribute)
+	assert.Equal(t, "blue", stored.Status.Attribute)
+
+	var metadata []meshsyncmodel.KubernetesKeyValue
+	require.NoError(t, db.Where("id = ?", deleted.ID).Find(&metadata).Error)
+	got := make(map[string]string)
+	for _, entry := range metadata {
+		got[entry.Kind+"/"+entry.Key] = entry.Value
+	}
+	assert.Len(t, metadata, 2)
+	assert.Equal(t, map[string]string{"label/color": "blue", "annotation/color": "blue"}, got)
 }
 
 func TestPersistStoreUpdateRecoversMissingRegistryMetadata(t *testing.T) {

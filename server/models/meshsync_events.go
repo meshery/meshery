@@ -332,22 +332,34 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 		return ErrDBRead(result.Error)
 	}
 	exists := result.RowsAffected != 0
+	recreated := false
 	if exists {
 		stored := cached.KubernetesResourceMeta
-		// The row ID omits the UID. Require the same object incarnation before
-		// comparing versions so a replay cannot overwrite a recreated object.
-		if stored == nil || incoming.UID == "" || incoming.UID != stored.UID ||
+		if stored == nil || incoming.UID == "" || stored.UID == "" ||
 			object.ClusterID == "" || object.ClusterID != cached.ClusterID ||
 			object.APIVersion != cached.APIVersion || object.Kind != cached.Kind ||
 			incoming.Namespace != stored.Namespace || incoming.Name != stored.Name {
 			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: identity mismatch", object.Kind, incoming.Namespace, incoming.Name)
 			return nil
 		}
+		// The row ID omits the UID, so an object deleted and created again under
+		// the same name maps to the stored row. Its replacement always has a higher
+		// resource version than any copy of the deleted object, so a newer snapshot
+		// replaces the row, and a replay of the deleted object is dropped.
+		recreated = incoming.UID != stored.UID
 
 		order, err := resourceversion.CompareResourceVersion(incoming.ResourceVersion, stored.ResourceVersion)
 		// Store replies carry no request correlation or freshness marker.
 		if err != nil {
+			if recreated {
+				mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: different UID and resource versions not comparable", object.Kind, incoming.Namespace, incoming.Name)
+				return nil
+			}
 			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: incomparable resource version", object.Kind, incoming.Namespace, incoming.Name)
+			return nil
+		}
+		if recreated && order <= 0 {
+			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: different UID and older or equal resource version", object.Kind, incoming.Namespace, incoming.Name)
 			return nil
 		}
 		if order < 0 {
@@ -364,7 +376,12 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 	object.Model = model
 
 	action := "Added"
-	if exists {
+	if recreated {
+		if err := mh.recreateMeshsyncResource(object); err != nil {
+			return ErrDBPut(err)
+		}
+		action = "Replaced"
+	} else if exists {
 		if err := mh.replaceMeshsyncResource(object); err != nil {
 			return ErrDBPut(err)
 		}
@@ -445,6 +462,28 @@ func (mh *MeshsyncDataHandler) replaceMeshsyncResource(obj *meshsyncmodel.Kubern
 			}
 		}
 		return tx.Session(&gorm.Session{FullSaveAssociations: true}).Updates(obj).Error
+	})
+}
+
+// recreateMeshsyncResource replaces the stored resource with obj, a different
+// object stored under the same row ID, in one transaction. It deletes the row and
+// every child row before creating obj: replaceMeshsyncResource would keep any
+// field obj leaves empty, so the deleted object's values could survive.
+func (mh *MeshsyncDataHandler) recreateMeshsyncResource(obj *meshsyncmodel.KubernetesResource) error {
+	meshsyncmodel.SetID(obj)
+	if obj.ID == "" || obj.KubernetesResourceMeta == nil {
+		return fmt.Errorf("cannot replace MeshSync resource without an identity and metadata")
+	}
+	return mh.dbHandler.Transaction(func(tx *gorm.DB) error {
+		for _, child := range meshSyncResourceChildModels() {
+			if err := tx.Where("id = ?", obj.ID).Delete(child).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("id = ?", obj.ID).Delete(&meshsyncmodel.KubernetesResource{}).Error; err != nil {
+			return err
+		}
+		return tx.Create(obj).Error
 	})
 }
 
