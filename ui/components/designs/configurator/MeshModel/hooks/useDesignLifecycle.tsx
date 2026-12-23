@@ -12,6 +12,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isValidDesignYaml(yamlData: string): boolean {
+  try {
+    return isPlainObject(jsYaml.load(yamlData));
+  } catch {
+    return false;
+  }
+}
+
 const INITIAL_DESIGN_JSON = {
   name: 'Untitled Design',
   components: [],
@@ -19,7 +27,7 @@ const INITIAL_DESIGN_JSON = {
 };
 
 export default function useDesignLifecycle() {
-const [designId, setDesignId] = useState();
+  const [designId, setDesignId] = useState();
   const [designJson, setDesignJson] = useState(INITIAL_DESIGN_JSON);
   const [savedDesignJson, setSavedDesignJson] = useState(INITIAL_DESIGN_JSON);
   const [designYaml, setDesignyaml] = useState(() => jsYaml.dump(INITIAL_DESIGN_JSON));
@@ -118,8 +126,15 @@ const [designId, setDesignId] = useState();
   function onDelete() {}
 
   async function designSave(): Promise<boolean> {
+    if (!isValidDesignYaml(designYaml)) {
+      notify({
+        message: `cannot save: design YAML is invalid`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+      return false;
+    }
     const submittedDesign = designJson;
-    const submittedYaml = designYaml;
+    const submittedYaml = jsYaml.dump(submittedDesign);
     const submittedId = designId;
     try {
       const data = await updatePatternFile({
@@ -133,6 +148,7 @@ const [designId, setDesignId] = useState();
         setDesignId(data[0].id);
         setSavedDesignJson(submittedDesign);
         setSavedDesignYaml(submittedYaml);
+        setDesignyaml(submittedYaml);
       }
       notify({
         message: `"${submittedDesign.name}" saved`,
@@ -150,8 +166,15 @@ const [designId, setDesignId] = useState();
   }
 
   async function designUpdate(): Promise<boolean> {
+    if (!isValidDesignYaml(designYaml)) {
+      notify({
+        message: `cannot update: design YAML is invalid`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+      return false;
+    }
     const submittedDesign = designJson;
-    const submittedYaml = designYaml;
+    const submittedYaml = jsYaml.dump(submittedDesign);
     const submittedId = designId;
     try {
       await updatePatternFile({
@@ -164,6 +187,7 @@ const [designId, setDesignId] = useState();
       if (activeDesignIdRef.current === submittedId) {
         setSavedDesignJson(submittedDesign);
         setSavedDesignYaml(submittedYaml);
+        setDesignyaml(submittedYaml);
       }
       notify({
         message: `"${submittedDesign.name}" updated`,

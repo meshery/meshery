@@ -84,3 +84,5 @@ const UnsavedChangesModal: FC<UnsavedChangesModalProps> = ({
     </Modal>
   );
 };
+
+export default UnsavedChangesModal;

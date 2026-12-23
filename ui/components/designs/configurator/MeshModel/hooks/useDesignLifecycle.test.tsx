@@ -142,6 +142,51 @@ describe('useDesignLifecycle onSettingsChange', () => {
     expect(result.current.designJson).not.toEqual(result.current.savedDesignJson);
   });
 
+  it('does not save or clear invalid YAML', async () => {
+    const { result } = renderHook(() => useDesignLifecycle());
+    act(() => {
+      result.current.updateDesignData({ yamlData: 'name: Untitled Design\ncomponents: [' });
+    });
+
+    let saved = true;
+    await act(async () => {
+      saved = await result.current.designSave();
+    });
+
+    expect(saved).toBe(false);
+    expect(mockUpdatePatternFile).not.toHaveBeenCalled();
+    expect(result.current.hasUnsavedYamlChanges).toBe(true);
+  });
+
+  it('does not update or clear invalid YAML', async () => {
+    mockUpdatePatternFile.mockReturnValue({
+      unwrap: vi.fn().mockResolvedValue([{ id: 'design-1' }]),
+    });
+    mockFetchDesign.mockReturnValue({
+      unwrap: vi.fn().mockResolvedValue({
+        patternFile: 'name: Loaded Design\ncomponents: []\nschemaVersion: designs.meshery.io/v1beta1\n',
+      }),
+    });
+
+    const { result } = renderHook(() => useDesignLifecycle());
+    await act(async () => {
+      await result.current.loadDesign('design-1');
+    });
+    act(() => {
+      result.current.updateDesignData({ yamlData: 'name: Loaded Design\ncomponents: [' });
+    });
+    mockUpdatePatternFile.mockClear();
+
+    let updated = true;
+    await act(async () => {
+      updated = await result.current.designUpdate();
+    });
+
+    expect(updated).toBe(false);
+    expect(mockUpdatePatternFile).not.toHaveBeenCalled();
+    expect(result.current.hasUnsavedYamlChanges).toBe(true);
+  });
+
   it('resets to clean after load, update, and delete', async () => {
     mockFetchDesign.mockReturnValue({
       unwrap: vi.fn().mockResolvedValue({
