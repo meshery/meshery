@@ -28,7 +28,7 @@ Before `mesheryctl system start` and other `mesheryctl system` commands deploy a
   docker volume rm meshery_meshery-config
   ```
 
-  `mesheryctl` names the volume `meshery_meshery-config`. If you ran the Compose file directly, the prefix is your Compose project name instead. To find the volume, run `docker volume ls --filter name=meshery-config`.
+  `mesheryctl` names the volume `meshery_meshery-config`. If you ran the Compose file directly, run `docker compose down` for that project instead of `mesheryctl system uninstall`. The volume prefix is then your Compose project name. To find the volume, run `docker volume ls --filter name=meshery-config`.
 
 ## Access Meshery UI on kind or Minikube
 
