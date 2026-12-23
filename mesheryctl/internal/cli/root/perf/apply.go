@@ -567,6 +567,17 @@ func isValidCookieValue(v string) bool {
 	return true
 }
 
+func parseOptionalIntFlag(name, raw string) (int, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	val, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, utils.ErrInvalidArgument(fmt.Errorf("invalid %s %q: %w", name, raw, err))
+	}
+	return val, nil
+}
+
 // createPerformanceProfile creates a new performance profile on the Meshery server
 // using resolved and validated parameters.
 func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig) (string, string, error) {
@@ -582,8 +593,14 @@ func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig) (string, string,
 	}
 	params.ApplyToGlobals()
 
-	convReq, _ := strconv.Atoi(concurrentRequests)
-	convQPS, _ := strconv.Atoi(qps)
+	convReq, err := parseOptionalIntFlag("concurrent-requests", concurrentRequests)
+	if err != nil {
+		return "", "", err
+	}
+	convQPS, err := parseOptionalIntFlag("qps", qps)
+	if err != nil {
+		return "", "", err
+	}
 
 	values := map[string]interface{}{
 		"concurrentRequest": convReq,
