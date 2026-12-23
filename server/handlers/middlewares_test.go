@@ -421,7 +421,7 @@ func TestAuthMiddlewareTypedNilProvider(t *testing.T) {
 	if rec.Code != http.StatusFound {
 		t.Fatalf("expected status %d, got %d", http.StatusFound, rec.Code)
 	}
-	if loc := rec.Header().Get("Location"); loc != "/provider" && !strings.HasPrefix(loc, "/provider?") {
+	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/provider?") {
 		t.Fatalf("expected redirect to provider selection, got %q", loc)
 	}
 }
