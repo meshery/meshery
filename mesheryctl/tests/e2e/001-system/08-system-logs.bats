@@ -13,6 +13,14 @@ setup() {
     fi
 }
 
+teardown() {
+    # Stops a --follow run that a failed assertion left in the background.
+    if [[ -n "${FOLLOW_PID:-}" ]]; then
+        kill "$FOLLOW_PID" 2>/dev/null || true
+        wait "$FOLLOW_PID" 2>/dev/null || true
+    fi
+}
+
 # Pod log lines and component errors are Kubernetes-specific; Docker deployments
 # print docker compose logs instead. The expected pods come from kubectl, so it
 # is required too.
@@ -33,13 +41,16 @@ skip_unless_kubernetes() {
 # reads fine. Pods still Pending at the deadline are not a failure here: the
 # test then runs and reports whatever system logs does. A failed kubectl call
 # never counts as "nothing is Pending"; if the last call before the deadline
-# failed, the helper returns non-zero.
+# failed, the helper returns non-zero. Each kubectl call is capped at the time
+# left, so an unresponsive API server cannot stretch the wait past the deadline.
 wait_for_meshery_pods_started() {
     command -v kubectl >/dev/null 2>&1 || return 0
-    local deadline=$((SECONDS + 180)) pending listed
+    local deadline=$((SECONDS + 180)) pending listed remaining
     while true; do
         listed=false
-        if pending="$(kubectl -n meshery get pods --field-selector=status.phase=Pending -o name)"; then
+        remaining=$((deadline - SECONDS))
+        ((remaining > 0)) || remaining=1
+        if pending="$(kubectl --request-timeout="${remaining}s" -n meshery get pods --field-selector=status.phase=Pending -o name)"; then
             listed=true
             if [[ -z "$pending" ]]; then
                 return 0
@@ -111,6 +122,15 @@ namespace_pods_matching() {
     local pods
     pods="$(meshery_namespace_pods)" || return 1
     grep -F -- "$1" <<<"$pods" | sort -u
+}
+
+# Waits up to $2 seconds for file $1 to contain the fixed string $3.
+wait_for_text_in_file() {
+    local deadline=$((SECONDS + $2))
+    until grep -qF -- "$3" "$1" 2>/dev/null; do
+        ((SECONDS < deadline)) || return 1
+        sleep 1
+    done
 }
 
 # Prints, sorted, the distinct pods that the log lines in $output came from.
@@ -189,14 +209,36 @@ log_source_pods() {
 @test "[cut=System][tg=System Management] mesheryctl system logs --follow keeps streaming until stopped" {
     skip_unless_kubernetes
 
-    local expected
-    expected="$(deployment_pods meshery)"
+    local server_pod marker follow_output="$BATS_TEST_TMPDIR/follow.out" follow_status=0
+    server_pod="$(deployment_pods meshery)"
+    if [[ "$(grep -c . <<<"$server_pod")" -ne 1 ]]; then
+        fail "expected one meshery pod, found:"$'\n'"$server_pod"
+    fi
+    marker="mesheryctl-e2e-follow-marker-$$-$RANDOM"
 
-    # timeout exits with 124 only if the command was still running when the time ran out.
-    run timeout --kill-after=5 20 "$MESHERYCTL_BIN" system logs meshery --follow
-    assert_equal "$status" 124
+    # timeout exits with 124 only if the command was still running when the time
+    # ran out. fd 3 is closed so the background command cannot hold bats open.
+    timeout --kill-after=5 40 "$MESHERYCTL_BIN" system logs meshery --follow >"$follow_output" 2>&1 3>&- &
+    FOLLOW_PID=$!
 
-    assert_equal "$(log_source_pods)" "$expected"
+    # A backlog line from the server pod means the stream is open, so the marker
+    # written next can only arrive as a new line streamed after follow started.
+    if ! wait_for_text_in_file "$follow_output" 15 "$server_pod/"; then
+        fail "no log line from $server_pod within 15s of starting --follow; output:"$'\n'"$(<"$follow_output")"
+    fi
+    kubectl -n meshery exec "$server_pod" -- sh -c 'echo "$1" >/proc/1/fd/1' sh "$marker" ||
+        fail "could not write a marker line to the stdout of $server_pod"
+    if ! wait_for_text_in_file "$follow_output" 15 "$marker"; then
+        fail "--follow did not stream the line written after it started; output:"$'\n'"$(<"$follow_output")"
+    fi
+
+    wait "$FOLLOW_PID" || follow_status=$?
+    FOLLOW_PID=""
+    assert_equal "$follow_status" 124
+
+    output="$(<"$follow_output")"
+    assert_equal "$(grep -F -- "$marker" <<<"$output" | cut -d/ -f1)" "$server_pod"
+    assert_equal "$(log_source_pods)" "$server_pod"
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs rejects a nonexistent component" {
