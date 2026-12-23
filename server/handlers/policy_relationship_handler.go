@@ -575,6 +575,10 @@ func (h *Handler) EvaluateDesign(
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return pattern.EvaluationResponse{}, err
+	}
+
 	return lastEvaluationResponse, nil
 }
 

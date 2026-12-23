@@ -153,12 +153,20 @@ func (e *GoEngine) evaluate(ctx context.Context, design *pattern.PatternFile, re
 	phaseActions, errs = dropUnholdableEnvelopeUpdates(designWithIdentified, phaseActions)
 	e.logPatchErrors(errs)
 
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+
 	allActions = append(allActions, identifyActions...)
 	allActions = append(allActions, inventoryActions...)
 	allActions = append(allActions, phaseActions...)
 
 	finalDesign, errs := applyActionsToDesign(designWithIdentified, phaseActions)
 	e.logPatchErrors(errs)
+
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 
 	e.log.Info("evaluation complete: ", len(finalDesign.Relationships), " relationships, ", len(allActions), " actions")
 
