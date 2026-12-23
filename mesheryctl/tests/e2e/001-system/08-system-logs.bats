@@ -107,6 +107,11 @@ container_restart_counts() {
     sort <<<"$counts"
 }
 
+# Prints, sorted, the pods whose restart counts differ between snapshots $1 and $2.
+pods_restarted_between() {
+    comm -13 <(printf '%s\n' "$1") <(printf '%s\n' "$2") | cut -d' ' -f1 | sort -u
+}
+
 # Prints, sorted, the pods a Deployment selects with its own label selector.
 # This identifies a component's pods independently of how system logs matches
 # component names. Only matchLabels selectors are supported: an empty selector
@@ -150,13 +155,24 @@ log_source_pods() {
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs prints Meshery logs" {
-    local check_pods=false server_pod expected_pods restarts_before
+    local check_pods=false server_pod expected_pods restarts_before restarts_observed attempt
     if [[ "$PLATFORM_UNDER_TEST" == "kubernetes" ]] && command -v kubectl >/dev/null 2>&1; then
         check_pods=true
         server_pod="$(deployment_pods meshery)"
-        restarts_before="$(container_restart_counts)" || fail "kubectl could not read the container restart counts in the meshery namespace"
         # Read before system logs runs, so every pod listed already has logs.
-        expected_pods="$(pods_with_logs)" || fail "kubectl could not read the logs of the pods in the meshery namespace"
+        # Restart counts taken on both sides of the read tie each pod to the
+        # container instances whose logs were seen; a restart during the read
+        # repeats it.
+        for attempt in 1 2 3; do
+            restarts_before="$(container_restart_counts)" || fail "kubectl could not read the container restart counts in the meshery namespace"
+            expected_pods="$(pods_with_logs)" || fail "kubectl could not read the logs of the pods in the meshery namespace"
+            restarts_observed="$(container_restart_counts)" || fail "kubectl could not read the container restart counts in the meshery namespace"
+            if [[ "$restarts_before" == "$restarts_observed" ]]; then
+                break
+            fi
+        done
+        # A pod that restarted during every attempt cannot be tied to one log, so it is not required.
+        expected_pods="$(comm -23 <(printf '%s\n' "$expected_pods") <(pods_restarted_between "$restarts_before" "$restarts_observed"))"
         if [[ "$(grep -c . <<<"$expected_pods")" -lt 2 ]]; then
             fail "precondition: expected at least two pods with logs in the meshery namespace, found:"$'\n'"$expected_pods"
         fi
@@ -174,10 +190,10 @@ log_source_pods() {
             fail "expected log lines from the Meshery server pod $server_pod, got sources:"$'\n'"$sources"
         fi
         # With no component named, system logs reads every pod in the namespace.
-        # A container that restarted after the expected set was read starts a
-        # new log that may still be empty, so its pod is not required.
+        # A container that restarted after its logs were seen starts a new log
+        # that may still be empty, so its pod is not required.
         restarts_after="$(container_restart_counts)" || fail "kubectl could not read the container restart counts in the meshery namespace"
-        restarted="$(comm -13 <(printf '%s\n' "$restarts_before") <(printf '%s\n' "$restarts_after") | cut -d' ' -f1 | sort -u)"
+        restarted="$(pods_restarted_between "$restarts_observed" "$restarts_after")"
         missing="$(comm -23 <(printf '%s\n' "$expected_pods") <(printf '%s\n' "$sources") | comm -23 - <(printf '%s\n' "$restarted"))"
         if [[ -n "$missing" ]]; then
             fail "expected log lines from every pod with logs; missing:"$'\n'"$missing"$'\n'"got sources:"$'\n'"$sources"
