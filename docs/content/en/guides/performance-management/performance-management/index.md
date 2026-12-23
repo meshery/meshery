@@ -56,14 +56,14 @@ Open a profile's results, select two or more runs, and click **Compare selected*
 
 ## Run a test from mesheryctl
 
-`mesheryctl perf apply` takes a profile name. If the profile exists, Meshery runs it. If it doesn't, Meshery creates it from your flags, and `--url` is required unless a [test configuration file](#use-a-test-configuration-file) sets the URL:
+`mesheryctl perf apply` takes a profile name. If the profile exists, overrides apply only to the current run. Otherwise, Meshery saves the settings from your flags and [test configuration file](#use-a-test-configuration-file) in a new profile. For a new profile, supply `--url` unless the file sets the URL.
 
 ```bash
 mesheryctl perf apply "istio soak test" --url http://localhost:2323/productpage \
   --concurrent-requests 2 --qps 10 --duration 15s --mesh istio
 ```
 
-For an existing profile, flags override saved settings for the current run only. Supplying `--header` replaces all saved headers, and supplying `--cookie` replaces all saved cookies. Repeat each flag for every entry you want to send. Omit either flag to keep its saved set.
+Repeat `--header` or `--cookie` for each entry you want to send. Each flag replaces the entire corresponding set. For example, passing only `--header` replaces all headers but keeps the cookies from the file or saved profile.
 
 Pass extra fortio options with `--options` as a JSON string or a file, a request body with `--body`, its media type with `--content-type`, and a CA certificate with `--cert-path`.
 
@@ -80,6 +80,11 @@ test:
       protocol: http
       connections: 2
       rps: 10
+      headers:
+        Accept: application/json
+      cookies:
+        locale: en
+      contentType: application/json
       endpointUrls:
         - http://localhost:2323/productpage
   duration: 30m
@@ -96,6 +101,10 @@ Pass the file with a profile name. Flags override the values in the file. A sett
 mesheryctl perf apply istio-perf -f perf-config.yaml
 mesheryctl perf apply istio-perf -f perf-config.yaml --url "http://localhost:2323/productpage?u=test" --qps 5
 ```
+
+Meshery selects headers, cookies, and content type independently. Empty `headers` and `cookies` maps leave the saved sets in effect. Use unique names in each set. Header names are case-insensitive and cookie names are case-sensitive.
+
+A blank or whitespace-only `--content-type` falls back to the file's `contentType`, then to the saved profile if the file value is also blank or missing. A nonblank value selected from the flag or file must be a valid media type with both a type and subtype, such as `application/json`.
 
 ### List profiles and results
 
