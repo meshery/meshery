@@ -94,7 +94,7 @@ The combination of `kind`, `type`, and `subType` uniquely determines the visual 
 | `edge` | `non-binding` | `alias` | Named stand-in, not nested ownership |
 | `edge` | `non-binding` | `inventory` | Rare peer index; prefer hierarchical parent inventory for containment |
 | `hierarchical` | `parent` | `inventory` | Parent contains/scopes children; the parent's identity is patched onto each child (Namespace onto namespaced resources) |
-| `hierarchical` | `parent` | `wallet` | Child configuration is patched into the parent (WASMFilter → EnvoyFilter) |
+| `hierarchical` | `parent` | `wallet` | Configuration is copied between child and parent according to `mutatorRef` and `mutatedRef` (for example, WASMFilter → EnvoyFilter or Service → EndpointSlice) |
 | `hierarchical` | `parent` | `alias` | Child is a nested object inside the parent (Container → Pod) |
 | `hierarchical` | `sibling` | `matchlabels` | In-tree tagsets encoding (shared labels). Schema also allows `kind: sibling`. |
 
@@ -190,7 +190,7 @@ Logical or declarative links between components where one component refers to an
 
 ### 6. Hierarchical - Parent - Wallet
 
-A wallet relationship copies part of a child component's configuration into its parent.
+A wallet relationship copies part of a component's configuration to another component. The relationship definition determines the source and destination with `mutatorRef` and `mutatedRef`.
 
 <details>
 <summary>Example: Meshery WASMFilter → Istio EnvoyFilter</summary>
@@ -200,6 +200,8 @@ The child is a Meshery `WASMFilter`, and the parent is an Istio `EnvoyFilter`. T
 See the [relationship selector example]({{< ref "project/contributing/models/relationships.md#actions-mutatorref-and-mutatedref" >}}) for the source and destination paths.
 
 </details>
+
+For Kubernetes `Service` → `EndpointSlice` relationships, the Service's `configuration.metadata.name` is the source and the EndpointSlice's `configuration.metadata.labels["kubernetes.io/service-name"]` is the destination. This keeps the Service name as the source of truth when the EndpointSlice label would otherwise diverge.
 
 ### 7. Hierarchical - Parent - Inventory
 
@@ -249,7 +251,7 @@ When a relationship is semantic, matching components can copy values from one to
 - The two sequences must be the same length. Index `i` of `mutatorRef` is copied onto index `i` of `mutatedRef`.
 - `patchStrategy` controls how the copy is applied (`merge`, `strategic`, `add`, `remove`, `replace`, `copy`, `move`, `test`). The in-tree corpus uses `replace` exclusively.
 
-For hierarchical relationships, `from` is the child and `to` is the parent. Inventory patches parent identity onto the child. Alias and wallet patch child configuration into the parent.
+For hierarchical relationships, `from` is the child and `to` is the parent. Inventory patches parent identity onto the child. Alias and wallet patch direction is definition-specific: `mutatorRef` is the source and `mutatedRef` is the destination.
 
 See [Contributing to Relationships]({{< ref "project/contributing/models/relationships" >}}) for path rules and examples.
 
