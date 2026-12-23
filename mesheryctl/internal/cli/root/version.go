@@ -86,28 +86,30 @@ mesheryctl version --output-format yaml
 				return promptErr
 			}
 			if userResponse {
-				utils.BackupConfigFile(utils.DefaultConfigPath)
-				// Create config file if not present in meshery folder
-				err = utils.CreateConfigFile()
-				if err != nil {
-					return ErrCreatingConfigFile
+				// Recover the config file that failed to load, which is the
+				// one given with --config, not always the default one.
+				cfgPath := viper.ConfigFileUsed()
+				if cfgPath == "" {
+					cfgPath = utils.DefaultConfigPath
 				}
+				// This also leaves a new empty file at cfgPath.
+				utils.BackupConfigFile(cfgPath)
 
 				// Add Token to context file
-				err = config.AddTokenToConfig(utils.TemplateToken, utils.DefaultConfigPath)
+				err = config.AddTokenToConfig(utils.TemplateToken, cfgPath)
 				if err != nil {
 					return ErrAddingTokenToConfig
 				}
 
 				// Add Context to context file
-				err = config.AddContextToConfig("local", utils.TemplateContext, utils.DefaultConfigPath, true, false)
+				err = config.AddContextToConfig("local", utils.TemplateContext, cfgPath, true, false)
 				if err != nil {
 					return ErrAddingContextToConfig
 				}
 
 				utils.Log.Info(
-					fmt.Sprintf("Default config file created at %s",
-						utils.DefaultConfigPath,
+					fmt.Sprintf("Config file created at %s",
+						cfgPath,
 					))
 
 				mctlCfg, err = config.GetMesheryCtl(viper.GetViper())

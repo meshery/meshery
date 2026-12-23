@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ghodss/yaml"
@@ -277,4 +278,55 @@ func TestVersionStructuredOutputRejectsInvalidConfigWithoutPrompt(t *testing.T) 
 	require.Equal(t, ErrProcessingConfigCode, meshkiterrors.GetCode(preRunErr))
 	require.NotContains(t, stdout, "[y/n]", "structured output must not prompt for input")
 	require.Zero(t, httpmock.GetTotalCallCount())
+}
+
+// TestVersionRecoversTheConfigFileInUse pins that answering "y" to the
+// "generate a new config file" prompt resets the file that failed to load
+// (the one given with --config) and leaves the default config alone.
+func TestVersionRecoversTheConfigFileInUse(t *testing.T) {
+	setupVersionTest(t)
+	defer utils.ResetCommandFlags(versionCmd, t)
+
+	defaultPath := utils.DefaultConfigPath
+	defaultBefore, err := os.ReadFile(defaultPath)
+	require.NoError(t, err)
+
+	// A config file that viper reads but config.GetMesheryCtl cannot unmarshal.
+	custom := filepath.Join(t.TempDir(), "old-format.yaml")
+	oldContent := "contexts: not-a-map\n"
+	require.NoError(t, os.WriteFile(custom, []byte(oldContent), 0o600))
+	viper.SetConfigFile(custom)
+	require.NoError(t, viper.ReadInConfig())
+
+	origStdin := os.Stdin
+	stdinReader, stdinWriter, err := os.Pipe()
+	require.NoError(t, err)
+	_, err = stdinWriter.WriteString("y\n")
+	require.NoError(t, err)
+	require.NoError(t, stdinWriter.Close())
+	os.Stdin = stdinReader
+	defer func() {
+		os.Stdin = origStdin
+		_ = stdinReader.Close()
+	}()
+
+	var preRunErr error
+	captureVersionStdout(t, func() {
+		preRunErr = versionCmd.PreRunE(versionCmd, nil)
+	})
+	require.NoError(t, preRunErr)
+
+	// The default config is untouched and got no backup file.
+	defaultAfter, err := os.ReadFile(defaultPath)
+	require.NoError(t, err)
+	require.Equal(t, string(defaultBefore), string(defaultAfter))
+	require.NoFileExists(t, strings.TrimSuffix(defaultPath, filepath.Ext(defaultPath))+".bak.yaml")
+
+	// The file that failed to load was backed up and regenerated.
+	backup, err := os.ReadFile(strings.TrimSuffix(custom, filepath.Ext(custom)) + ".bak.yaml")
+	require.NoError(t, err)
+	require.Equal(t, oldContent, string(backup))
+	regenerated, err := os.ReadFile(custom)
+	require.NoError(t, err)
+	require.Contains(t, string(regenerated), "local")
 }
