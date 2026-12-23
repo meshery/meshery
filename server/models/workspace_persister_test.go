@@ -39,6 +39,70 @@ func newWorkspaceTestDB(t *testing.T) *database.Handler {
 	return &database.Handler{DB: db}
 }
 
+func TestWorkspaceDesignMappingIndexPreservesListings(t *testing.T) {
+	db := newWorkspaceTestDB(t)
+	if err := db.AutoMigrate(&MesheryPattern{}, &workspace.WorkspacesDesignsMapping{}); err != nil {
+		t.Fatal(err)
+	}
+	ws, otherWS := mustUUID(t), mustUUID(t)
+	type mapping struct {
+		workspace uuid.UUID
+		deleted   interface{}
+	}
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		id := mustUUID(t)
+		if err := db.Create(&MesheryPattern{ID: &id, Name: name}).Error; err != nil {
+			t.Fatal(err)
+		}
+		var mappings []mapping
+		switch name {
+		case "alpha":
+			mappings = []mapping{{ws, nil}, {ws, nil}}
+		case "beta":
+			mappings = []mapping{{ws, "2026-01-01 00:00:00"}}
+		case "gamma":
+			mappings = []mapping{{otherWS, nil}}
+		}
+		for _, mapping := range mappings {
+			if err := db.Exec("INSERT INTO workspaces_designs_mappings (id, workspace_id, design_id, deleted_at) VALUES (?, ?, ?, ?)",
+				mustUUID(t), mapping.workspace, id, mapping.deleted).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	wp := &WorkspacePersister{DB: db}
+	list := func() []string {
+		t.Helper()
+		var pages []string
+		for _, filter := range []string{`{"assigned":true}`, `{"assigned":false}`} {
+			for _, search := range []string{"", "beta"} {
+				for _, page := range []string{"0", "1"} {
+					raw, err := wp.GetWorkspaceDesigns(ws, search, "name asc", page, "1", filter, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					pages = append(pages, string(raw))
+				}
+			}
+		}
+		return pages
+	}
+	before := list()
+	if err := migrateWorkspaceDesignMappingIndex(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"indexed", "analyzed"} {
+		if step == "analyzed" {
+			if err := db.Exec("ANALYZE").Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if after := list(); !reflect.DeepEqual(after, before) {
+			t.Fatalf("workspace design pages changed (%s):\nbefore: %v\nafter: %v", step, before, after)
+		}
+	}
+}
+
 func TestSchemasWorkspaceAutoMigrateAndPersistMetadata(t *testing.T) {
 	dbHandler := newWorkspaceTestDB(t)
 	if err := dbHandler.AutoMigrate(&workspace.Workspace{}); err != nil {
