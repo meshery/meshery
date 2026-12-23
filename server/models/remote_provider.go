@@ -66,6 +66,15 @@ func statusOf(resp *http.Response) int {
 	return resp.StatusCode
 }
 
+// withRetryAfterFrom adds the delay a rate-limiting provider asked for to
+// err, so a handler can answer the 429 with the provider's own Retry-After.
+func withRetryAfterFrom(err error, resp *http.Response) error {
+	if resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		return err
+	}
+	return httputil.WithProviderRetryAfter(err, resp.Header.Get("Retry-After"))
+}
+
 func parseAbsoluteHTTPURL(rawURL string) (*url.URL, error) {
 	parsedURL, err := url.Parse(rawURL)
 	if err != nil {
@@ -2346,7 +2355,7 @@ func (l *RemoteProvider) GetEvents(token string, eventsFilter *events.EventsFilt
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		return nil, ErrFetch(err, "Events", resp.StatusCode)
 	}
@@ -2355,11 +2364,12 @@ func (l *RemoteProvider) GetEvents(token string, eventsFilter *events.EventsFilt
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Events")
+		// A refusal whose body is cut off is still a refusal: keep its status.
+		return nil, withRetryAfterFrom(httputil.WithProviderStatus(ErrDataRead(err, "Events"), resp.StatusCode), resp)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		err = ErrFetch(fmt.Errorf("unable to fetch events"), fmt.Sprint(string(bdr)), resp.StatusCode)
+		err = withRetryAfterFrom(ErrFetch(fmt.Errorf("unable to fetch events"), fmt.Sprint(string(bdr)), resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -2422,7 +2432,7 @@ func (l *RemoteProvider) GetEventTypes(token string, userID core.Uuid, sysID cor
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return eventTypes, ErrFetch(err, "Events", statusOf(resp))
+		return eventTypes, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Events", statusOf(resp)), err)
 	}
 
 	defer func() {
@@ -2431,11 +2441,11 @@ func (l *RemoteProvider) GetEventTypes(token string, userID core.Uuid, sysID cor
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return eventTypes, ErrDataRead(err, "Events")
+		return eventTypes, withRetryAfterFrom(httputil.WithProviderStatus(ErrDataRead(err, "Events"), resp.StatusCode), resp)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		err = ErrFetch(fmt.Errorf("unable to fetch event types"), fmt.Sprint(string(bdr)), resp.StatusCode)
+		err = withRetryAfterFrom(ErrFetch(fmt.Errorf("unable to fetch event types"), fmt.Sprint(string(bdr)), resp.StatusCode), resp)
 		l.Log.Error(err)
 		return eventTypes, err
 	}
@@ -2488,12 +2498,12 @@ func (l *RemoteProvider) UpdateEventStatus(token string, eventID core.Uuid, stat
 	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bytes.NewBuffer(data))
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return ErrUnreachableRemoteProvider(err)
+		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", resp.StatusCode)
+		return withRetryAfterFrom(ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", resp.StatusCode), resp)
 	}
 
 	l.Log.Info("Event status updated successfully in remote provider.")
@@ -2523,12 +2533,12 @@ func (l *RemoteProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uu
 	cReq.Header.Set("Content-Type", "application/json")
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return ErrUnreachableRemoteProvider(err)
+		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode)
+		return withRetryAfterFrom(ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode), resp)
 	}
 
 	l.Log.Info("Bulk event status updated successfully in remote provider.")
@@ -2589,12 +2599,12 @@ func (l *RemoteProvider) DeleteEvent(token string, eventID core.Uuid) error {
 	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return ErrUnreachableRemoteProvider(err)
+		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error deleting event with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error deleting event status with the remote provider"), "event status", resp.StatusCode)
+		return withRetryAfterFrom(ErrPost(fmt.Errorf("error deleting event status with the remote provider"), "event status", resp.StatusCode), resp)
 	}
 
 	l.Log.Info("Event deleted in remote provider.")
@@ -2622,12 +2632,12 @@ func (l *RemoteProvider) BulkDeleteEvent(token string, eventIDs []*core.Uuid) er
 	cReq.Header.Set("Content-Type", "application/json")
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return ErrUnreachableRemoteProvider(err)
+		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error bulk delete events with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error bulk deleting events with the remote provider"), "event status", resp.StatusCode)
+		return withRetryAfterFrom(ErrPost(fmt.Errorf("error bulk deleting events with the remote provider"), "event status", resp.StatusCode), resp)
 	}
 
 	l.Log.Info("Bulk events deleted successfully in remote provider.")
