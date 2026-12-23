@@ -1,0 +1,64 @@
+﻿=== RUN   TestSolveProofOfWorkStopsOnCancel
+--- PASS: TestSolveProofOfWorkStopsOnCancel (0.00s)
+=== RUN   TestSignupProvisioningStopEndsWithTimeout
+--- PASS: TestSignupProvisioningStopEndsWithTimeout (0.01s)
+=== RUN   TestStopCmdArgs
+=== RUN   TestStopCmdArgs/valid_with_no_positional_arguments
+=== RUN   TestStopCmdArgs/invalid_with_unexpected_positional_argument
+=== RUN   TestStopCmdArgs/invalid_with_multiple_unexpected_positional_arguments
+--- PASS: TestStopCmdArgs (0.00s)
+    --- PASS: TestStopCmdArgs/valid_with_no_positional_arguments (0.00s)
+    --- PASS: TestStopCmdArgs/invalid_with_unexpected_positional_argument (0.00s)
+    --- PASS: TestStopCmdArgs/invalid_with_multiple_unexpected_positional_arguments (0.00s)
+=== RUN   TestStopKubernetesDeletesHonorContext
+=== RUN   TestStopKubernetesDeletesHonorContext/live_context_reaches_the_API_server
+=== RUN   TestStopKubernetesDeletesHonorContext/canceled_context_stops_every_delete_before_it_is_sent
+=== RUN   TestStopKubernetesDeletesHonorContext/forced_stop_honors_cancellation
+--- PASS: TestStopKubernetesDeletesHonorContext (0.00s)
+    --- PASS: TestStopKubernetesDeletesHonorContext/live_context_reaches_the_API_server (0.00s)
+    --- PASS: TestStopKubernetesDeletesHonorContext/canceled_context_stops_every_delete_before_it_is_sent (0.00s)
+    --- PASS: TestStopKubernetesDeletesHonorContext/forced_stop_honors_cancellation (0.00s)
+=== RUN   TestStopCmdCancelsInFlightKubernetesDelete
+=== RUN   TestStopCmdCancelsInFlightKubernetesDelete/canceled_before_checking_Kubernetes
+=== RUN   TestStopCmdCancelsInFlightKubernetesDelete/canceled_while_waiting_for_confirmation
+--- PASS: TestStopCmdCancelsInFlightKubernetesDelete (0.04s)
+    --- PASS: TestStopCmdCancelsInFlightKubernetesDelete/canceled_before_checking_Kubernetes (0.00s)
+    --- PASS: TestStopCmdCancelsInFlightKubernetesDelete/canceled_while_waiting_for_confirmation (0.03s)
+=== RUN   TestStopResetWhenMesheryIsNotRunning
+=== RUN   TestStopResetWhenMesheryIsNotRunning/with_--reset_the_meshconfig_is_reset
+=== RUN   TestStopResetWhenMesheryIsNotRunning/without_--reset_the_meshconfig_is_unchanged
+=== RUN   TestStopResetWhenMesheryIsNotRunning/with_--force_--reset_the_meshconfig_is_reset
+--- PASS: TestStopResetWhenMesheryIsNotRunning (0.11s)
+    --- PASS: TestStopResetWhenMesheryIsNotRunning/with_--reset_the_meshconfig_is_reset (0.06s)
+    --- PASS: TestStopResetWhenMesheryIsNotRunning/without_--reset_the_meshconfig_is_unchanged (0.01s)
+    --- PASS: TestStopResetWhenMesheryIsNotRunning/with_--force_--reset_the_meshconfig_is_reset (0.03s)
+=== RUN   TestInvokeDeleteCRDsWith
+=== RUN   TestInvokeDeleteCRDsWith/config_error_without_force_returns_error
+=== RUN   TestInvokeDeleteCRDsWith/config_error_with_force_returns_nil
+=== RUN   TestInvokeDeleteCRDsWith/client_error_without_force_returns_error
+=== RUN   TestInvokeDeleteCRDsWith/client_error_with_force_returns_nil_without_nil-pointer_panic
+=== RUN   TestInvokeDeleteCRDsWith/nil_config_without_error_and_without_force_returns_error
+=== RUN   TestInvokeDeleteCRDsWith/nil_config_without_error_and_with_force_returns_nil
+=== RUN   TestInvokeDeleteCRDsWith/nil_client_without_error_and_without_force_returns_error
+=== RUN   TestInvokeDeleteCRDsWith/nil_client_without_error_and_with_force_returns_nil
+=== RUN   TestInvokeDeleteCRDsWith/already-absent_CRDs_succeed_idempotently
+=== RUN   TestInvokeDeleteCRDsWith/delete_CRD_error_without_force_returns_error
+=== RUN   TestInvokeDeleteCRDsWith/delete_CRD_error_with_force_continues_to_delete_remaining_CRD
+=== RUN   TestInvokeDeleteCRDsWith/deletes_both_broker_and_meshsync_CRDs
+--- PASS: TestInvokeDeleteCRDsWith (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/config_error_without_force_returns_error (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/config_error_with_force_returns_nil (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/client_error_without_force_returns_error (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/client_error_with_force_returns_nil_without_nil-pointer_panic (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/nil_config_without_error_and_without_force_returns_error (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/nil_config_without_error_and_with_force_returns_nil (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/nil_client_without_error_and_without_force_returns_error (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/nil_client_without_error_and_with_force_returns_nil (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/already-absent_CRDs_succeed_idempotently (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/delete_CRD_error_without_force_returns_error (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/delete_CRD_error_with_force_continues_to_delete_remaining_CRD (0.00s)
+    --- PASS: TestInvokeDeleteCRDsWith/deletes_both_broker_and_meshsync_CRDs (0.00s)
+=== RUN   TestDeleteCRDNilClient
+--- PASS: TestDeleteCRDNilClient (0.00s)
+PASS
+ok  	github.com/meshery/meshery/mesheryctl/internal/cli/root/system	2.156s
