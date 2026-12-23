@@ -1,10 +1,10 @@
 ---
 title: CI Workflows & Checks
-description: A contributor's reference to Meshery's GitHub Actions — which checks run on a pull request, what each one is triggered by, how fork pull requests behave, and how to reproduce a check locally.
+description: A contributor's reference to Meshery's GitHub Actions - which checks run on a pull request, what each one is triggered by, how fork pull requests behave, and how to reproduce a check locally.
 categories: [contributing]
 ---
 
-Meshery's continuous integration runs as a set of [GitHub Actions](https://docs.github.com/en/actions) workflows under [`.github/workflows/`](https://github.com/meshery/meshery/tree/master/.github/workflows). Most are not documented individually, so when a check runs — or fails — it can be hard to tell why, or how to reproduce it on your own machine.
+Meshery's continuous integration runs as a set of [GitHub Actions](https://docs.github.com/en/actions) workflows under [`.github/workflows/`](https://github.com/meshery/meshery/tree/master/.github/workflows). Most are not documented individually, so when a check runs - or fails - it can be hard to tell why, or how to reproduce it on your own machine.
 
 This page is a contributor-facing map of that CI: the checks you are likely to see on a pull request, what triggers each of them, how pull requests from forks are treated, and the exact command to reproduce a check locally. It is a companion to [Build &amp; Release (CI)]({{< ref "project/contributing/build-and-release.md" >}}), which covers the build and release pipeline, and to the workflow-restructure effort tracked in [meshery/meshery#18795](https://github.com/meshery/meshery/issues/18795).
 
@@ -16,22 +16,22 @@ Triggers and path filters change over time. The tables below are a starting poin
 
 Meshery's CI is **event-driven**, not scheduled. A workflow declares the events it listens to in its `on:` block, and most PR-facing workflows narrow that further with a `paths:` filter so they only run when relevant files change. The events you will encounter most often are:
 
-- `pull_request` — runs against a merge of your branch with the base branch. For pull requests opened from a fork, the job runs in the base repository's context but **without access to repository secrets**.
-- `pull_request_target` — runs in the base repository's context with the base branch's workflow definition. It is used for jobs that must label or comment on a PR (including from forks). The Actions policy that governs when these start is documented in [Build &amp; Release (CI)]({{< ref "project/contributing/build-and-release.md" >}}).
-- `push` — runs when commits land on a branch (typically `master`).
-- `workflow_run` — runs after another workflow completes (used to comment results back onto a PR safely).
-- `schedule` / `workflow_dispatch` / `workflow_call` — cron, manual, and reusable-workflow triggers; these are generally not part of your PR feedback loop.
+- `pull_request` - runs against a merge of your branch with the base branch. For pull requests opened from a fork, the job runs in the base repository's context but **without access to repository secrets**.
+- `pull_request_target` - runs in the base repository's context with the base branch's workflow definition. It is used for jobs that must label or comment on a PR (including from forks). The Actions policy that governs when these start is documented in [Build &amp; Release (CI)]({{< ref "project/contributing/build-and-release.md" >}}).
+- `push` - runs when commits land on a branch (typically `master`).
+- `workflow_run` - runs after another workflow completes (used to comment results back onto a PR safely).
+- `schedule` / `workflow_dispatch` / `workflow_call` - cron, manual, and reusable-workflow triggers; these are generally not part of your PR feedback loop.
 
 ## What gates a merge
 
 Two checks gate a merge today:
 
-1. **DCO** — every commit must be signed off (`git commit -s`). See [the contribution flow]({{< ref "project/contributing/_index.md" >}}) for how to sign off on commits.
+1. **DCO** - every commit must be signed off (`git commit -s`). See [the contribution flow]({{< ref "project/contributing/_index.md" >}}) for how to sign off on commits.
 2. **PR must be raised via no-mistakes** ([`no-mistakes-required.yml`](https://github.com/meshery/meshery/blob/master/.github/workflows/no-mistakes-required.yml)).
 
 The remaining workflows below run to give you and reviewers signal and to catch regressions; branch protection is the source of truth for exactly which checks are enforced.
 
-Once a PR is approved and its checks are green, it merges through the **GitHub merge queue** in order. The queue re-runs the gate under a `merge_group` event, so you do not need to manually rebase onto `master` to stay up to date.
+Once a PR is approved and its checks are green, it merges through the **GitHub merge queue** in order, so you do not need to manually rebase onto `master` to stay up to date. On a `merge_group` event the no-mistakes check reports success through a pass-through step rather than re-running the full gate: a PR can only enter the queue after that check was already green on its head.
 
 ### The no-mistakes gate and its exemptions
 
@@ -49,10 +49,10 @@ If any changed path falls outside those, the PR is not exempt and needs a green 
 | --- | --- | --- | --- |
 | Require no-mistakes | `no-mistakes-required.yml` | every PR; `merge_group` | PR went through the no-mistakes gate (or is exempt) |
 | Golang Unit and Integration Tests | `go-testing-ci.yml` | PR touching `**.go`, `go.mod`, `go.sum`, or `.github/.golangci.yml` | `go test` for the server and `mesheryctl`, plus `golangci-lint` |
-| Meshery Build And Test | `build-and-test.yml` | PR (skips docs-, markdown-, and CI-only changes) | server and UI build |
-| E2E tests for K8s components | `e2etest.yaml` | PR (skips `*.md`, `docs/**`, `ui/**`, `provider-ui/**`, `.github/**`) | end-to-end tests against Kubernetes components |
+| Meshery Build And Test | `build-and-test.yml` | PR (skips `docs/**`, `mesheryctl/**`, `*.md`, and inert `.github/` paths; changes under `.github/workflows/`, `.github/actions/`, `.github/scripts/` still build) | server and UI build |
+| E2E tests for K8s components | `e2etest.yaml` | every PR (the `pull_request` trigger has no path filter; the `paths-ignore` list applies only to `push`) | end-to-end tests against Kubernetes components |
 | eslint-check | `eslint-gh.yml` | PR touching `ui/**` or `provider-ui/**` | ESLint for the UI and provider UI |
-| MeshKit Error Codes Utility | `error-codes-updater.yaml` | PR touching `**.go` | generated error-code export is in sync |
+| MeshKit Error Codes Utility | `error-codes-updater.yaml` | PR touching `**.go` | regenerates the error export and runs MeshKit error-code analysis |
 | Go Vulnerability Check | `govulncheck.yml` | PR touching Go files, `go.mod`/`go.sum`; also scheduled | `govulncheck` against known vulnerabilities |
 | Install Artifacts Drift Check | `check-install.yml` | PR touching `install/**` and related generated files | generated install artifacts match their sources |
 | Release Charts | `helm-chart-releaser.yml` | PR touching `install/kubernetes/**` | Helm chart lint and tests |
@@ -80,9 +80,11 @@ Running the same command CI runs is the fastest way to turn a red check green be
 # from the repository root
 go test --short -race ./server/...
 go test --short -race ./mesheryctl/...
+# server/tools is its own Go module, tested separately in CI
+(cd server/tools && go test --short -race ./...)
 ```
 
-**Go lint** — the same `golangci-lint` version and config CI uses (v2.12.2):
+**Go lint** - the same `golangci-lint` version and config CI uses (v2.12.2):
 
 ```bash
 # from the server/ directory
@@ -92,27 +94,33 @@ golangci-lint run --config=../.github/.golangci.yml --timeout=10m
 **UI / provider-UI lint** (the `eslint-check` workflow):
 
 ```bash
-cd ui && npm ci && npm run lint
-cd provider-ui && npm ci && npm run lint
+(cd ui && npm ci && npm run lint)
+(cd provider-ui && npm ci && npm run lint)
 ```
 
 **Go vulnerability check** (the `govulncheck` workflow):
 
 ```bash
-go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+# CI pins this version and scans every Go module in the repo, including the
+# WASM policy module under server/policies/wasm with GOOS=js GOARCH=wasm.
+go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+govulncheck ./...
 ```
 
-**Error codes** (the `MeshKit Error Codes Utility` workflow) — CI builds the MeshKit `errorutil` and regenerates the error export; if your change adds or edits an error, regenerate and commit it. See [Contributing to Error Handling]({{< ref "project/contributing/contributing-error.md" >}}) for the full workflow.
+**Error codes** (the `MeshKit Error Codes Utility` workflow) - CI builds the MeshKit `errorutil` and regenerates the error export; if your change adds or edits an error, regenerate and commit it. See [Contributing to Error Handling]({{< ref "project/contributing/contributing-error.md" >}}) for the full workflow.
 
 **Docs site** (the docs build and preview workflows):
 
 ```bash
-# from the docs/ directory
+# from the docs/ directory: local dev preview
 make site
+
+# the production build CI runs (reproduces build:production failures)
+npm ci && npm run build:production
 ```
 
 For end-to-end tests, see the [`mesheryctl` tests]({{< ref "project/contributing/cli/tests/index.md" >}}) and the Meshery Test Plan referenced in [Build &amp; Release (CI)]({{< ref "project/contributing/build-and-release.md" >}}).
 
 ## Automation and scheduled workflows
 
-Many workflows under `.github/workflows/` are not part of a pull request's feedback loop — they build and release artifacts, deploy the CNCF playground, update generated data on a schedule, or run security baselines. They are triggered by `push` to `master`, `release`, `schedule`, `workflow_dispatch`, or `workflow_call` rather than by your PR. If you see one of these in the repository and are unsure whether it affects your change, check its `on:` block: if it has no `pull_request` trigger, it will not run on your PR.
+Many workflows under `.github/workflows/` are not part of a pull request's feedback loop - they build and release artifacts, deploy the CNCF playground, update generated data on a schedule, or run security baselines. They are triggered by `push` to `master`, `release`, `schedule`, `workflow_dispatch`, or `workflow_call` rather than by your PR. If you see one of these in the repository and are unsure whether it affects your change, check its `on:` block. Note that `pull_request_target` (used by the labeler) and `workflow_run` (used to post results back onto a PR) also fire in the context of a PR even though they are not the `pull_request` event.
