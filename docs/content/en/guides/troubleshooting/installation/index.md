@@ -28,6 +28,8 @@ Before `mesheryctl system start` and other `mesheryctl system` commands deploy a
   docker volume rm meshery_meshery-config
   ```
 
+  `mesheryctl` names the volume `meshery_meshery-config`. If you ran the Compose file directly, the prefix is your Compose project name instead. To find the volume, run `docker volume ls --filter name=meshery-config`.
+
 ## Access Meshery UI on kind or Minikube
 
 The Helm chart exposes Meshery Server through a `LoadBalancer` service by default. Minikube and kind clusters usually have no load balancer, so the service never gets an external address. Use one of these methods to reach Meshery UI:
