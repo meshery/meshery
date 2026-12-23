@@ -34,10 +34,10 @@
     "update:pkg:hugo": "npm install --save-dev --save-exact hugo-extended@latest"
   },
   "devDependencies": {
-    "autoprefixer": "^10.4.27",
-    "hugo-extended": "0.158.0",
-    "markdownlint-cli2": "^0.18.1",
-    "postcss": "^8.5.12",
-    "postcss-cli": "^11.0.1"
+    "autoprefixer": "^10.7.1",
+    "hugo-extended": "0.172.2",
+    "markdownlint-cli2": "^0.25.0",
+    "postcss": "^8.5.35",
+    "postcss-cli": "^12.0.0"
   }
 }
