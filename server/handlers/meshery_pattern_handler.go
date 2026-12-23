@@ -2545,27 +2545,28 @@ func mapModelRelatedData(reg *meshmodel.RegistryManager, patternFile *design.Pat
 
 			// Update the component kind to reflect the current registry.
 			// Eg: The Connection component for k8s, had "kind" updated to "KuberntesConnection",hence any designs which has model k8s and kind "Connection" will fail, to ensure it gets converted, update the kind
+			fallbackKind := comp.Component.Kind
 			if comp.Model.Name == "kubernetes" && comp.Component.Kind == "Connection" {
-				comp.Component.Kind = "KubernetesConnection"
+				fallbackKind = "KubernetesConnection"
 			} else if comp.Model.Name == "aws" || comp.Model.Name == "gcp" {
-				comp.Component.Kind = fmt.Sprintf("%s %s", strings.ToUpper(comp.Model.Name), comp.Component.Kind)
+				fallbackKind = fmt.Sprintf("%s %s", strings.ToUpper(comp.Model.Name), comp.Component.Kind)
 			} else if !slices.Contains(m, comp.Model.Name) {
 				return err
 			}
 
-			entities, _, _, regErr := reg.GetEntities(&regv1beta1.ComponentFilter{
-				Name:       comp.Component.Kind,
+			entities, _, _, lookupErr := reg.GetEntities(&regv1beta1.ComponentFilter{
+				Name:       fallbackKind,
 				APIVersion: comp.Component.Version,
 			})
-			if regErr != nil {
-				return regErr
+			if lookupErr != nil {
+				return fmt.Errorf("failed to look up component with name: %s, apiVersion: %s: %w (initial lookup: %v)", fallbackKind, comp.Component.Version, lookupErr, err)
 			}
-			comp, found := selector.FindCompDefinitionWithVersion(entities, comp.Model.Model.Version)
-
-			if !found {
-				return err
+			fallbackComp, found := selector.FindCompDefinitionWithVersion(entities, comp.Model.Model.Version)
+			if !found || fallbackComp == nil || fallbackComp.Model == nil {
+				continue
 			}
-			wc = *comp
+			comp.Component.Kind = fallbackKind
+			wc = *fallbackComp
 		}
 
 		comp.Model = wc.Model
