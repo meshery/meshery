@@ -292,6 +292,31 @@ describe('label_replace in Grafana dashboards', () => {
   const query = (arg: string, pattern = '"(?P<app>.+)"') =>
     `label_replace(up, "service", ${arg}, "job", ${pattern})`;
 
+  it.each([
+    { quote: '"', value: '"', expected: String.raw`\"` },
+    { quote: '"', value: 'a"b', expected: String.raw`a\"b` },
+    { quote: "'", value: "'", expected: String.raw`\'` },
+    { quote: "'", value: "a'b", expected: String.raw`a\'b` },
+    { quote: '"', value: "'", expected: "'" },
+    { quote: "'", value: '"', expected: '"' },
+    { quote: '"', value: String.raw`a\"b`, expected: String.raw`a\\\"b` },
+    { quote: '"', value: String.raw`a\\"b`, expected: String.raw`a\\\\\"b` },
+    { quote: '`', value: '"', expected: '"' },
+  ])(
+    'preserves string delimiter semantics for $value inside $quote strings',
+    ({ quote, value, expected }) => {
+      const vars = { q: value };
+      expect(resolveExpr(query(`${quote}$q$1${quote}`), vars, win)).toBe(
+        query(`${quote}${expected}$1${quote}`),
+      );
+    },
+  );
+
+  it('escapes nested ordinary aliases once and preserves named and numbered captures', () => {
+    const vars = { inner: 'a"b', middle: '$inner', outer: '$middle' };
+    expect(resolveExpr(query('"$outer$1$app"'), vars, win)).toBe(query(String.raw`"a\"b$1$app"`));
+  });
+
   it('matches dashboard names at source boundaries around native references', () => {
     const vars = { '.alias': 'worker', 'region-name': 'east', env: 'prod' };
     expect(

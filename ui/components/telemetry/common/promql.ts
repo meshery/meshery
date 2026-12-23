@@ -62,6 +62,37 @@ function stringValue(literal: string, offsets?: number[]): string {
   return value;
 }
 
+function escapeStringDelimiter(value: string, quote: string): string {
+  // Backtick strings are raw and cannot represent an embedded backtick.
+  if (quote !== '"' && quote !== "'") return value;
+
+  let result = '';
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i];
+
+    if (char === '\\') {
+      const escape = value
+        .slice(i)
+        .match(/^\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[0-7]{3})/);
+
+      if (escape) {
+        result += escape[0];
+        i += escape[0].length - 1;
+        continue;
+      }
+
+      result += '\\\\';
+      continue;
+    } else if (char === quote) {
+      result += '\\';
+    }
+
+    result += char;
+  }
+
+  return result;
+}
+
 function captureNames(literal: string): Set<string> {
   const pattern = stringValue(literal);
   const names = new Set<string>();
@@ -501,7 +532,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
             return match[0].startsWith('$__') || match[0].startsWith('${__') ? match[0] : '.*';
           const v = varValues[key]!;
           return typeof v === 'string'
-            ? body(v, [...parents, key])
+            ? body(escapeStringDelimiter(v, quote), [...parents, key])
             : v(quote, macrosIn, nested).value;
         }).slice(1, -1);
       return quote + body(literal.slice(1, -1), []) + quote;
