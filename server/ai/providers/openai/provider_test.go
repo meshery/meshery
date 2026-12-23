@@ -16,6 +16,30 @@ func TestNewRequiresAPIKey(t *testing.T) {
 	if !errors.Is(err, ai.ErrInvalidConfig) {
 		t.Fatalf("expected ErrInvalidConfig when APIKey is missing, got %v", err)
 	}
+
+	_, err = New(ai.ProviderConfig{APIKey: "sk-test", LocalOnly: true}, nil)
+	if !errors.Is(err, ai.ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig when LocalOnly is true without BaseURL, got %v", err)
+	}
+}
+
+func TestCompleteEmptyChoicesReturnsError(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "chatcmpl-empty", "choices": []any{}})
+	}))
+	defer srv.Close()
+
+	p, err := New(ai.ProviderConfig{BaseURL: srv.URL, APIKey: "sk-test", HostingMode: ai.HostingModeCloud}, srv.Client())
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	_, err = p.Complete(context.Background(), ai.CompletionRequest{
+		Model:    "gpt-4o",
+		Messages: []ai.Message{{Role: "user", Content: "hi"}},
+	})
+	if !errors.Is(err, ai.ErrProviderUnreachable) {
+		t.Fatalf("expected ErrProviderUnreachable on empty choices, got %v", err)
+	}
 }
 
 func TestProviderListModelsAndComplete(t *testing.T) {
@@ -31,6 +55,7 @@ func TestProviderListModelsAndComplete(t *testing.T) {
 				"data": []map[string]string{
 					{"id": "gpt-4o-mini"},
 					{"id": "gpt-4o"},
+					{"id": "text-embedding-3-small"},
 				},
 			})
 		case "/chat/completions":
@@ -72,8 +97,13 @@ func TestProviderListModelsAndComplete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListModels(): %v", err)
 	}
-	if len(models) != 2 || models[0].ID != "gpt-4o" || models[1].ID != "gpt-4o-mini" {
+	if len(models) != 3 || models[0].ID != "gpt-4o" || models[1].ID != "gpt-4o-mini" || models[2].ID != "text-embedding-3-small" {
 		t.Fatalf("unexpected models: %+v", models)
+	}
+	for _, m := range models {
+		if len(m.Capabilities) != 0 {
+			t.Fatalf("expected omitted capabilities for %s, got %v", m.ID, m.Capabilities)
+		}
 	}
 
 	resp, err := p.Complete(context.Background(), ai.CompletionRequest{
@@ -120,5 +150,26 @@ func TestProviderHTTPStatusMapping(t *testing.T) {
 				t.Fatalf("expected %v, got %v", tc.wantErr, err)
 			}
 		})
+	}
+}
+
+func TestListModelsRejectsTrailingJSONData(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4o"}]} trailing`))
+	}))
+	defer srv.Close()
+
+	p, err := New(ai.ProviderConfig{
+		BaseURL:     srv.URL,
+		APIKey:      "sk-test",
+		HostingMode: ai.HostingModeCloud,
+	}, srv.Client())
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+
+	_, err = p.ListModels(context.Background())
+	if !errors.Is(err, ai.ErrProviderUnreachable) {
+		t.Fatalf("expected ErrProviderUnreachable for trailing JSON data, got %v", err)
 	}
 }

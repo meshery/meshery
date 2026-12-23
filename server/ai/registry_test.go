@@ -73,6 +73,7 @@ func TestValidateBaseURL(t *testing.T) {
 		{name: "local ipv6 loopback http allowed", rawURL: "http://[::1]:11434", hostingMode: HostingModeLocal, localOnly: true, wantErr: false},
 		{name: "userinfo rejected", rawURL: "https://user:pass@api.openai.com/v1", hostingMode: HostingModeCloud, localOnly: false, wantErr: true},
 		{name: "query rejected", rawURL: "https://api.openai.com/v1?api_key=secret", hostingMode: HostingModeCloud, localOnly: false, wantErr: true},
+		{name: "trailing question mark rejected", rawURL: "https://api.openai.com/v1?", hostingMode: HostingModeCloud, localOnly: false, wantErr: true},
 		{name: "fragment rejected", rawURL: "https://api.openai.com/v1#frag", hostingMode: HostingModeCloud, localOnly: false, wantErr: true},
 		{name: "empty url rejected", rawURL: "", hostingMode: HostingModeLocal, localOnly: true, wantErr: true},
 	}

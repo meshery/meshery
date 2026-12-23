@@ -41,7 +41,7 @@ func ValidateBaseURL(rawURL, hostingMode string, localOnly bool) (*url.URL, erro
 			Message:  "baseUrl must be an absolute URL with a host",
 		}
 	}
-	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.RawFragment != "" {
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || parsed.RawFragment != "" {
 		return nil, &ProviderError{
 			Provider: hostingMode,
 			Sentinel: ErrInvalidConfig,
