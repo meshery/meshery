@@ -252,7 +252,7 @@ const (
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
 	ErrGuestNotAllowedCode        = "meshery-server-1534"
-	ErrGuestSessionCode           = "meshery-server-1531"
+	ErrGuestSessionCode           = "meshery-server-1535"
 )
 
 var (
