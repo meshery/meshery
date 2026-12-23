@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -38,8 +39,9 @@ func (fakeAdapter) SupportedOperations(context.Context, *SupportedOperationsRequ
 	}, nil
 }
 
-func (fakeAdapter) Provision(context.Context, *ProvisionRequest) (*ProvisionResponse, error) {
-	return &ProvisionResponse{Message: "provisioned"}, nil
+func (fakeAdapter) Provision(_ context.Context, req *ProvisionRequest) (*ProvisionResponse, error) {
+	// Echo the username so the test can confirm request fields arrive.
+	return &ProvisionResponse{Message: "provisioned:" + req.GetUsername()}, nil
 }
 
 func (fakeAdapter) ComponentInfo(context.Context, *ComponentInfoRequest) (*ComponentInfoResponse, error) {
@@ -117,8 +119,8 @@ func TestConformance_MeshVersions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MeshVersions: %v", err)
 	}
-	if got := len(resp.GetVersion()); got != 2 {
-		t.Fatalf("versions len = %d, want 2", got)
+	if want := []string{"v1.0.0", "v1.1.0"}; !slices.Equal(resp.GetVersion(), want) {
+		t.Errorf("versions = %v, want %v", resp.GetVersion(), want)
 	}
 }
 
@@ -140,7 +142,7 @@ func TestConformance_SupportedOperations(t *testing.T) {
 		t.Fatalf("SupportedOperations: %v", err)
 	}
 	ops := resp.GetOps()
-	if len(ops) != 1 || ops[0].GetKey() != "install" || ops[0].GetCategory() != OpCategory_INSTALL {
+	if len(ops) != 1 || ops[0].GetKey() != "install" || ops[0].GetValue() != "Install" || ops[0].GetCategory() != OpCategory_INSTALL {
 		t.Errorf("unexpected ops: %+v", ops)
 	}
 }
@@ -151,8 +153,8 @@ func TestConformance_Provision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
-	if got := resp.GetMessage(); got != "provisioned" {
-		t.Errorf("message = %q, want %q", got, "provisioned")
+	if got := resp.GetMessage(); got != "provisioned:alice" {
+		t.Errorf("message = %q, want %q", got, "provisioned:alice")
 	}
 }
 
@@ -162,7 +164,8 @@ func TestConformance_ComponentInfo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ComponentInfo: %v", err)
 	}
-	if resp.GetType() != "adapter" || resp.GetName() != "fake" {
+	if resp.GetType() != "adapter" || resp.GetName() != "fake" ||
+		resp.GetVersion() != "v0.1.0" || resp.GetGitSha() != "deadbeef" {
 		t.Errorf("unexpected component info: %+v", resp)
 	}
 }
@@ -187,7 +190,10 @@ func TestConformance_StreamEvents(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("received %d events, want 2", len(got))
 	}
-	if got[0].GetEventType() != EventType_INFO || got[1].GetEventType() != EventType_ERROR {
-		t.Errorf("event types = %v, %v; want INFO, ERROR", got[0].GetEventType(), got[1].GetEventType())
+	if got[0].GetEventType() != EventType_INFO || got[0].GetSummary() != "started" {
+		t.Errorf("event[0] = %+v; want INFO/started", got[0])
+	}
+	if got[1].GetEventType() != EventType_ERROR || got[1].GetSummary() != "failed" || got[1].GetErrorCode() != "ERR123" {
+		t.Errorf("event[1] = %+v; want ERROR/failed/ERR123", got[1])
 	}
 }
