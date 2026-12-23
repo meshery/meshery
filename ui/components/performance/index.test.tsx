@@ -2,19 +2,39 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getUserPrefQuerySpy, getMeshQuerySpy, canSpy, notifySpy, USER_PREF_RESULT, MESH_RESULT } =
-  vi.hoisted(() => ({
-    getUserPrefQuerySpy: vi.fn(),
-    getMeshQuerySpy: vi.fn(),
-    canSpy: vi.fn(() => true),
-    notifySpy: vi.fn(),
-    USER_PREF_RESULT: { data: {}, isSuccess: true },
-    MESH_RESULT: { data: [], isSuccess: true, isError: false, error: undefined },
-  }));
+type K8sContextFixture = {
+  id: string;
+  name: string;
+  kubernetesServerId?: string;
+  connectionId?: string;
+};
+
+const {
+  getUserPrefQuerySpy,
+  canSpy,
+  notifySpy,
+  fetchControlPlanesSpy,
+  performanceFormSpy,
+  USER_PREF_RESULT,
+  REDUX_STATE,
+} = vi.hoisted(() => ({
+  getUserPrefQuerySpy: vi.fn(),
+  canSpy: vi.fn(() => true),
+  notifySpy: vi.fn(),
+  fetchControlPlanesSpy: vi.fn(() => ({ subscribe: vi.fn() })),
+  performanceFormSpy: vi.fn(),
+  USER_PREF_RESULT: { data: {}, isSuccess: true },
+  REDUX_STATE: {
+    ui: {
+      selectedK8sContexts: ['all'] as string[],
+      k8sConfig: [] as K8sContextFixture[],
+    },
+  },
+}));
 
 vi.mock('react-redux', () => ({
   useDispatch: () => vi.fn(),
-  useSelector: (fn: any) => fn({ ui: { selectedK8sContexts: [], k8sConfig: {} } }),
+  useSelector: (fn: any) => fn(REDUX_STATE),
 }));
 
 vi.mock('@/store/slices/mesheryUi', () => ({ updateProgress: vi.fn() }));
@@ -22,6 +42,10 @@ vi.mock('@/store/slices/prefTest', () => ({ updateLoadTest: vi.fn() }));
 
 vi.mock('../../utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify: notifySpy }),
+}));
+
+vi.mock('@/graphql/queries/ControlPlanesQuery', () => ({
+  default: fetchControlPlanesSpy,
 }));
 
 vi.mock('@/rtk-query/user', () => ({
@@ -33,13 +57,6 @@ vi.mock('@/rtk-query/user', () => ({
 
 vi.mock('@/rtk-query/performance-profile', () => ({
   useSavePerformanceProfileMutation: () => [vi.fn()],
-}));
-
-vi.mock('@/rtk-query/mesh', () => ({
-  useGetMeshQuery: (args: unknown, options: unknown) => {
-    getMeshQuerySpy(args, options);
-    return MESH_RESULT;
-  },
 }));
 
 vi.mock('@/api/meshmodel', () => ({
@@ -62,7 +79,12 @@ vi.mock('@sistent/sistent', () => ({
   NoSsr: ({ children }: any) => <>{children}</>,
 }));
 
-vi.mock('./PerformanceForm', () => ({ default: () => null }));
+vi.mock('./PerformanceForm', () => ({
+  default: (props: any) => {
+    performanceFormSpy(props);
+    return null;
+  },
+}));
 vi.mock('./PerformanceFormActions', () => ({
   default: (props: any) => (
     <>
@@ -125,10 +147,15 @@ class FakeEventSource {
 describe('MesheryPerformanceComponent permission and query skipping', () => {
   beforeEach(() => {
     canSpy.mockReturnValue(true);
+    REDUX_STATE.ui.k8sConfig = [];
+    REDUX_STATE.ui.selectedK8sContexts = ['all'];
     getUserPrefQuerySpy.mockClear();
-    getMeshQuerySpy.mockClear();
     notifySpy.mockClear();
+    fetchControlPlanesSpy.mockReset();
+    fetchControlPlanesSpy.mockReturnValue({ subscribe: vi.fn() });
+    performanceFormSpy.mockClear();
     vi.mocked(getMeshModels).mockClear();
+    vi.mocked(getMeshModels).mockResolvedValue({ models: [] });
     eventSources.length = 0;
     (globalThis as any).EventSource = FakeEventSource;
   });
@@ -142,26 +169,23 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       expect.anything(),
       expect.objectContaining({ skip: true }),
     );
-    expect(getMeshQuerySpy).toHaveBeenCalledWith(
-      undefined,
-      expect.objectContaining({ skip: true }),
-    );
     expect(getMeshModels).not.toHaveBeenCalled();
   });
 
-  it('executes queries without skip when permission is granted', () => {
+  it('executes queries without skip when permission is granted', async () => {
     canSpy.mockReturnValue(true);
     render(<MesheryPerformanceComponent />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     expect(getUserPrefQuerySpy).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ skip: false }),
     );
-    expect(getMeshQuerySpy).toHaveBeenCalledWith(
-      undefined,
-      expect.objectContaining({ skip: false }),
-    );
     expect(getMeshModels).toHaveBeenCalled();
+    expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
   });
 
   it('accumulates every success event from a run and finalizes silently when the stream ends', async () => {
@@ -414,5 +438,102 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       .filter(([arg]: any[]) => arg?.event_type?.type === 'error')
       .map(([arg]: any[]) => arg?.message);
     expect(errorMessages).toEqual(['Load test did not run with msg: context A failed']);
+  });
+
+  it('populates selectedMesh from control planes and meshModels from meshmodel API', async () => {
+    REDUX_STATE.ui.k8sConfig = [
+      { id: 'ctx-1', name: 'kind-cluster', kubernetesServerId: 'srv-1', connectionId: 'conn-1' },
+    ];
+    fetchControlPlanesSpy.mockReturnValueOnce({
+      subscribe: ({ next }: { next: (res: any) => void }) => {
+        next({
+          controlPlanesState: [{ name: 'istio', members: [{ name: 'istiod' }] }],
+        });
+      },
+    });
+    vi.mocked(getMeshModels).mockResolvedValueOnce({
+      models: [{ displayName: 'Istio' }, { displayName: 'Linkerd' }],
+    });
+
+    render(<MesheryPerformanceComponent />);
+
+    await waitFor(() => {
+      expect(fetchControlPlanesSpy).toHaveBeenCalledWith({
+        type: 'ALL_MESH',
+        k8sClusterIDs: ['srv-1'],
+      });
+      expect(performanceFormSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedMesh: 'istio',
+          meshModels: ['Istio', 'Linkerd'],
+        }),
+      );
+    });
+  });
+
+  it('re-scans for meshes when k8sConfig becomes configured after mount', async () => {
+    const unsubscribeSpy = vi.fn();
+    const { rerender, unmount } = render(<MesheryPerformanceComponent />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
+
+    REDUX_STATE.ui.k8sConfig = [
+      { id: 'ctx-2', name: 'prod-cluster', kubernetesServerId: 'srv-2', connectionId: 'conn-2' },
+    ];
+    fetchControlPlanesSpy.mockReturnValueOnce({
+      subscribe: ({ next }: { next: (res: any) => void }) => {
+        next({
+          controlPlanesState: [{ name: 'linkerd', members: [{ name: 'linkerd-controller' }] }],
+        });
+        return { unsubscribe: unsubscribeSpy };
+      },
+    });
+
+    rerender(<MesheryPerformanceComponent />);
+
+    await waitFor(() => {
+      expect(fetchControlPlanesSpy).toHaveBeenCalledTimes(1);
+      expect(fetchControlPlanesSpy).toHaveBeenCalledWith({
+        type: 'ALL_MESH',
+        k8sClusterIDs: ['srv-2'],
+      });
+      expect(performanceFormSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedMesh: 'linkerd',
+        }),
+      );
+    });
+
+    unmount();
+    expect(unsubscribeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('respects selectedK8sContexts when resolving cluster IDs for scanForMeshes', async () => {
+    REDUX_STATE.ui.k8sConfig = [
+      { id: 'ctx-1', name: 'kind-cluster', kubernetesServerId: 'srv-1', connectionId: 'conn-1' },
+      { id: 'ctx-2', name: 'prod-cluster', kubernetesServerId: 'srv-2', connectionId: 'conn-2' },
+    ];
+    REDUX_STATE.ui.selectedK8sContexts = [];
+
+    const { rerender } = render(<MesheryPerformanceComponent />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetchControlPlanesSpy).not.toHaveBeenCalled();
+
+    REDUX_STATE.ui.selectedK8sContexts = ['ctx-2'];
+    rerender(<MesheryPerformanceComponent />);
+
+    await waitFor(() => {
+      expect(fetchControlPlanesSpy).toHaveBeenCalledTimes(1);
+      expect(fetchControlPlanesSpy).toHaveBeenCalledWith({
+        type: 'ALL_MESH',
+        k8sClusterIDs: ['srv-2'],
+      });
+    });
   });
 });

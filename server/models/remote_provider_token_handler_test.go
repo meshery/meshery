@@ -130,6 +130,107 @@ func TestTokenHandler_RejectsInvalidToken(t *testing.T) {
 	assertRejected(t, rec, http.StatusUnauthorized)
 }
 
+func TestTokenHandler_PostLoginHandlesInvalidMesheryServerURL(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+		set   bool
+	}{
+		{name: "missing"},
+		{name: "empty", value: "", set: true},
+		{name: "wrong type", value: 42, set: true},
+		{name: "invalid derived URL", value: "://", set: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var connectionPosts atomic.Int32
+			mux := http.NewServeMux()
+			mux.HandleFunc("/introspect", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			})
+			mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/capabilities") {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"capabilities":[{"feature":"persist-connection","endpoint":"/api/integrations/connections"}]}`))
+					return
+				}
+				if r.Method == http.MethodPost && r.URL.Path == "/api/integrations/connections" {
+					connectionPosts.Add(1)
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			})
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+			provider := newTokenHandlerProvider(t, srv)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/user/token?token=provider-token&state=test-state", nil)
+			ctx := context.WithValue(req.Context(), MesheryServerCallbackURL, "http://localhost:9081/api/user/token")
+			if tc.set {
+				ctx = context.WithValue(ctx, MesheryServerURL, tc.value)
+			}
+			req = req.WithContext(ctx)
+			req.AddCookie(&http.Cookie{Name: LoginStateCookieName, Value: "test-state"})
+
+			provider.TokenHandler(rec, req, false)
+			waitForPostLoginAsync(t, provider)
+
+			if !provider.GetProviderProperties().Capabilities.IsSupported(PersistConnection) {
+				t.Fatal("test provider did not load the PersistConnection capability")
+			}
+			if got := connectionPosts.Load(); got != 0 {
+				t.Errorf("connection persistence requests = %d, want 0 for invalid Meshery server URL", got)
+			}
+			if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+				t.Fatalf("status/location = %d/%q, want 302 /", rec.Code, rec.Header().Get("Location"))
+			}
+			if findResponseCookie(rec, TokenCookieName) == nil {
+				t.Error("valid callback did not set token cookie")
+			}
+			if ck := findResponseCookie(rec, LoginStateCookieName); ck == nil || ck.MaxAge != -1 {
+				t.Errorf("login state cookie was not redeemed: %v", ck)
+			}
+		})
+	}
+}
+
+func TestInitiateLogin_RejectsInvalidCallbackURL(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+		set   bool
+	}{
+		{name: "missing"},
+		{name: "empty", value: "", set: true},
+		{name: "wrong type", value: 42, set: true},
+		{name: "malformed", value: "http://[::1", set: true},
+		{name: "relative path", value: "/callback", set: true},
+		{name: "scheme-less host", value: "example.com:8080", set: true},
+		{name: "missing host", value: "https:///callback", set: true},
+		{name: "unsupported scheme", value: "ftp://example.com/callback", set: true},
+		{name: "scheme without authority", value: "http:example.com/callback", set: true},
+		{name: "empty hostname", value: "http://:8080/callback", set: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := newTestRemoteProvider(t, "http://localhost:9876")
+			req := httptest.NewRequest(http.MethodGet, "http://localhost:9081/user/login", nil)
+			if tc.set {
+				req = req.WithContext(context.WithValue(req.Context(), MesheryServerCallbackURL, tc.value))
+			}
+			rec := httptest.NewRecorder()
+
+			provider.InitiateLogin(rec, req, false)
+
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+			}
+			if got := rec.Header().Get("Content-Type"); !strings.Contains(got, "application/json") {
+				t.Errorf("Content-Type = %q, want application/json", got)
+			}
+		})
+	}
+}
+
 func TestTokenHandler_AcceptsValidCallback(t *testing.T) {
 	provider := newTokenHandlerProvider(t, newTokenHandlerTestServer(t, http.StatusOK))
 	rec := httptest.NewRecorder()
