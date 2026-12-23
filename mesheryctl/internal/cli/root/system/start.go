@@ -254,7 +254,7 @@ func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		return ErrUnmarshalDockerCompose(err, utils.DockerComposeFile)
 	}
 
-	userPort, err := configureDockerServices(currCtx, mesheryImageVersion, callbackURL)
+	host, port, err := configureDockerServices(currCtx, mesheryImageVersion, callbackURL)
 	if err != nil {
 		return err
 	}
@@ -265,7 +265,7 @@ func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		return ErrUpdateContainers(err)
 	}
 
-	endpoint, err := resolveDockerEndpoint(mctlCfg, currCtx, userPort)
+	endpoint, err := resolveDockerEndpoint(mctlCfg, currCtx, host, port)
 	if err != nil {
 		return err
 	}
@@ -287,25 +287,28 @@ func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 	return nil
 }
 
-func configureDockerServices(currCtx *config.Context, mesheryImageVersion, callbackURL string) ([]string, error) {
-	userPort := strings.Split(currCtx.GetEndpoint(), ":")
+func configureDockerServices(currCtx *config.Context, mesheryImageVersion, callbackURL string) (string, string, error) {
+	host, port, err := endpointHostPort(currCtx.GetEndpoint())
+	if err != nil {
+		return "", "", err
+	}
 	containerPort := strings.Split(utils.Services["meshery"].Ports[0], ":")
-	userPortMapping := userPort[len(userPort)-1] + ":" + containerPort[len(containerPort)-1]
+	userPortMapping := port + ":" + containerPort[len(containerPort)-1]
 	utils.Services["meshery"].Ports[0] = userPortMapping
 
 	allowedServices, err := buildAllowedDockerServices(currCtx, mesheryImageVersion, callbackURL)
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
 
 	for name, service := range allowedServices {
 		utils.ViperCompose.Set(fmt.Sprintf("services.%s", name), service)
 		if err := utils.ViperCompose.WriteConfig(); err != nil {
-			return nil, ErrWriteConfig(err)
+			return "", "", ErrWriteConfig(err)
 		}
 	}
 
-	return userPort, nil
+	return host, port, nil
 }
 
 func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, callbackURL string) (map[string]utils.Service, error) {
@@ -371,11 +374,11 @@ func upsertServiceEnvVar(environment []string, key, value string) []string {
 	return environment
 }
 
-func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, userPort []string) (meshkitutils.HostPort, error) {
+func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, host, port string) (meshkitutils.HostPort, error) {
 	var endpoint meshkitutils.HostPort
 
 	userResponse := false
-	if utils.SilentFlag || strings.HasSuffix(userPort[1], "localhost") {
+	if utils.SilentFlag || strings.HasSuffix(host, "localhost") {
 		userResponse = true
 	} else {
 		var err error
@@ -389,19 +392,15 @@ func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 	// the host only. The endpoint saved in the context keeps its scheme.
 	if userResponse {
 		endpoint.Address = "localhost"
-		currCtx.SetEndpoint(utils.EndpointProtocol + "://localhost:" + userPort[len(userPort)-1])
+		currCtx.SetEndpoint(utils.EndpointProtocol + "://localhost:" + port)
 		if err := config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName()); err != nil {
 			return endpoint, err
 		}
 	} else {
-		host, err := endpointHost(currCtx.GetEndpoint())
-		if err != nil {
-			return endpoint, err
-		}
 		endpoint.Address = host
 	}
 
-	tempPort, err := strconv.Atoi(userPort[len(userPort)-1])
+	tempPort, err := strconv.Atoi(port)
 	if err != nil {
 		return endpoint, err
 	}
@@ -410,10 +409,12 @@ func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 	return endpoint, nil
 }
 
-// endpointHost returns the host of a Meshery endpoint. Contexts normally store
-// a URL with a scheme, such as "http://meshery.example.com:9081", but an
-// endpoint saved as "meshery.example.com:9081" is accepted too.
-func endpointHost(endpoint string) (string, error) {
+// endpointHostPort returns the host and port of a Meshery endpoint. Contexts
+// normally store a scheme (http://localhost:9081) but may omit it
+// (meshery.example.com:9081). A missing port falls back to the scheme default,
+// 443 for https and 80 otherwise, so an endpoint such as http://localhost does
+// not yield a bogus port from a text split on ":".
+func endpointHostPort(endpoint string) (string, string, error) {
 	raw := endpoint
 	if !strings.Contains(raw, "://") {
 		// Without "//", url.Parse reads the host as the scheme.
@@ -421,9 +422,16 @@ func endpointHost(endpoint string) (string, error) {
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Hostname() == "" {
-		return "", utils.ErrInvalidArgument(fmt.Errorf("invalid Meshery endpoint %q in the current context", endpoint))
+		return "", "", utils.ErrInvalidArgument(fmt.Errorf("invalid Meshery endpoint %q in the current context", endpoint))
 	}
-	return parsed.Hostname(), nil
+	port := parsed.Port()
+	if port == "" {
+		port = "80"
+		if parsed.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return parsed.Hostname(), port, nil
 }
 
 func startDockerCompose(composeClient *utils.ComposeClient) error {
