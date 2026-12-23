@@ -2402,15 +2402,26 @@ func packagedDesignYAML(data []byte) ([]byte, error) {
 		for i < len(fields) && designScalar(fields[i]).Value != key {
 			i += 2
 		}
+		var k, v *yaml.Node
 		if i == len(fields) {
 			value, ok := effective[key]
 			if !ok {
 				continue
 			}
 			value.Anchor = ""
-			fields = append(fields, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &value)
+			k = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}
+			v = designScalar(&value)
+		} else {
+			k, v = designScalar(fields[i]), designScalar(fields[i+1])
 		}
-		k, v := designScalar(fields[i]), designScalar(fields[i+1])
+		// Moving a collection can place nested aliases before their anchors.
+		// Leave it in its original position or inherit it through the merge.
+		if v.Kind != yaml.ScalarNode {
+			continue
+		}
+		if i == len(fields) {
+			fields = append(fields, k, v)
+		}
 		copy(fields[next+2:i+2], fields[next:i])
 		fields[next], fields[next+1] = k, v
 		next += 2
@@ -2430,7 +2441,7 @@ func packagedDesignYAML(data []byte) ([]byte, error) {
 }
 
 func designScalar(node *yaml.Node) *yaml.Node {
-	if node.Kind == yaml.AliasNode {
+	if node.Kind == yaml.AliasNode && node.Alias.Kind == yaml.ScalarNode {
 		value := *node.Alias
 		value.Anchor = ""
 		return &value
