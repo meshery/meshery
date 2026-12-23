@@ -53,6 +53,24 @@ func TestResolveDockerEndpointReturnsDialableHost(t *testing.T) {
 			wantEndpoint: "localhost:9081",
 		},
 		{
+			// Only localhost and *.localhost are local; a hostname that merely ends
+			// in "localhost" must still ask before it is rewritten.
+			name:         "a hostname that only ends in localhost still asks",
+			endpoint:     "http://notlocalhost:9081",
+			answer:       "n\n",
+			wantAddress:  "notlocalhost",
+			wantEndpoint: "http://notlocalhost:9081",
+		},
+		{
+			// If this were wrongly treated as needing a prompt, the declining answer
+			// would keep the stored endpoint and the case would fail.
+			name:         "a .localhost subdomain is local and is rewritten without asking",
+			endpoint:     "http://app.localhost:9081",
+			answer:       "n\n",
+			wantAddress:  "localhost",
+			wantEndpoint: "http://localhost:9081",
+		},
+		{
 			// TcpCheck dials "<Address>:<Port>", so an IPv6 literal must be bracketed.
 			name:         "ipv6 endpoint with a port is dialable",
 			endpoint:     "http://[::1]:9081",
@@ -146,6 +164,11 @@ func TestEndpointHostPort(t *testing.T) {
 		{name: "path with no port", endpoint: "http://localhost/ui", host: "localhost", port: "80"},
 		{name: "ipv6 host with a port", endpoint: "http://[::1]:9081", host: "::1", port: "9081"},
 		{name: "empty endpoint is rejected", endpoint: "", wantErr: true},
+		{name: "the lowest valid port is accepted", endpoint: "http://localhost:1", host: "localhost", port: "1"},
+		{name: "the highest valid port is accepted", endpoint: "http://localhost:65535", host: "localhost", port: "65535"},
+		{name: "port 0 is rejected", endpoint: "http://localhost:0", wantErr: true},
+		{name: "port 65536 is rejected", endpoint: "http://localhost:65536", wantErr: true},
+		{name: "a five digit port above the range is rejected", endpoint: "http://localhost:99999", wantErr: true},
 	}
 
 	for _, tt := range tests {
