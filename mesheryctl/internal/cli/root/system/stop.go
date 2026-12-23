@@ -191,7 +191,7 @@ func stopContext(ctx context.Context) error {
 			return err
 		}
 		if client == nil {
-			return errors.New("client is nil")
+			return ErrStopMeshery(errors.New("client is nil"))
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -305,7 +305,7 @@ func resetMeshconfigIfRequested() error {
 // invokeDeleteCRs is a wrapper of deleteCR to delete CR instances (brokers and meshsyncs)
 func invokeDeleteCRs(ctx context.Context, client *meshkitkube.Client) error {
 	if client == nil {
-		return errors.New("client is nil")
+		return ErrStopMeshery(errors.New("client is nil"))
 	}
 	const (
 		brokerResourceName   = "brokers"
@@ -377,7 +377,8 @@ func invokeDeleteCRDsWith(
 		if !forceDelete {
 			return err
 		}
-		utils.Log.Debug(err)
+		// The CRDs stay in the cluster, so make the skipped cleanup visible.
+		utils.Log.Warn(err)
 		return ctx.Err()
 	}
 
@@ -425,7 +426,7 @@ func deleteCRD(ctx context.Context, name string, client apiextension.Interface) 
 
 func deleteNs(ctx context.Context, ns string, client *kubernetes.Clientset) error {
 	if client == nil {
-		return errors.New("client is nil")
+		return ErrStopMeshery(errors.New("client is nil"))
 	}
 	return client.CoreV1().Namespaces().Delete(ctx, ns, metav1.DeleteOptions{})
 }

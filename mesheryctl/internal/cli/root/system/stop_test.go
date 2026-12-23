@@ -31,6 +31,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -655,4 +656,22 @@ func TestDeleteCRDNilClient(t *testing.T) {
 	err := deleteCRD(context.Background(), "brokers.meshery.io", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "apiextensions client is nil")
+}
+
+func TestNilClientErrorsCarryMeshKitCode(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func() error
+	}{
+		{"invokeDeleteCRs", func() error { return invokeDeleteCRs(context.Background(), nil) }},
+		{"deleteNs", func() error { return deleteNs(context.Background(), "meshery", nil) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.run()
+			require.Error(t, err)
+			assert.Equal(t, ErrStopMesheryCode, meshkiterrors.GetCode(err))
+			assert.Contains(t, err.Error(), "client is nil")
+		})
+	}
 }
