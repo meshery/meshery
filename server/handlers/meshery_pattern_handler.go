@@ -2553,16 +2553,19 @@ func mapModelRelatedData(reg *meshmodel.RegistryManager, patternFile *design.Pat
 				return err
 			}
 
-			entities, _, _, _ := reg.GetEntities(&regv1beta1.ComponentFilter{
+			entities, _, _, regErr := reg.GetEntities(&regv1beta1.ComponentFilter{
 				Name:       comp.Component.Kind,
 				APIVersion: comp.Component.Version,
 			})
+			if regErr != nil {
+				return regErr
+			}
 			comp, found := selector.FindCompDefinitionWithVersion(entities, comp.Model.Model.Version)
 
-			if found {
-				wc = *comp
+			if !found {
+				return err
 			}
-
+			wc = *comp
 		}
 
 		comp.Model = wc.Model
