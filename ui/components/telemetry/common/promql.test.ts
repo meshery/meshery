@@ -358,6 +358,12 @@ describe('label_replace in Grafana dashboards', () => {
       { name: 'prefix', type: 'query', current: ['$__all'], allValue: 'US$' },
     ]);
     const region = quote === '`' ? 'us\\.east' : 'us\\\\.east';
+    const split = '${open:raw}${prefix:raw}{app}-${prefix:raw}{1}-$app-$1${close:raw}';
+    for (const prefix of [vars.prefix!, 'US$', 'US$$']) {
+      expect(resolveExpr(query(split), { open: quote, prefix, close: quote }, win)).toBe(
+        query(quote + 'US$${app}-US$${1}-$app-$1' + quote),
+      );
+    }
     expect(resolveExpr(query(quote + '$scope' + quote), vars, win)).toBe(
       query(quote + '$app-$$app-' + region + '-${region:csv}' + quote),
     );

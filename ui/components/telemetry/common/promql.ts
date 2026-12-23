@@ -451,15 +451,19 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       const argument = source.replace(strings, (s) => (s.startsWith('#') ? '' : s)).trim();
       if (quoted.test(argument)) break;
       const expanded = new Set<string>();
-      source = source.replace(rawRefs, (ref, braced, _f, bracket, _bf, bare) => {
+      source = source.replace(rawRefs, (ref, braced, _f, bracket, _bf, bare, offset) => {
         if (ref.startsWith('#')) return ref;
         const key = braced ?? bracket ?? bare;
         if (!key || seen.has(key)) return ref;
         expanded.add(key);
         const v = varValues[key]!;
-        if (typeof v === 'string') return v;
-        const raw = v('', macrosIn, (text) => text).value;
-        if (argument === ref && quoted.exec(raw)?.[0] === raw) whole = v;
+        const raw = typeof v === 'string' ? v : v('', macrosIn, (text) => text).value;
+        if (typeof v !== 'string' && argument === ref && quoted.exec(raw)?.[0] === raw) whole = v;
+        if (
+          /(?:^|[^$])(?:\$\$)*\$$/.test(raw) &&
+          /^\{[\p{L}\p{Nd}_]+\}/u.test(source.slice(offset + ref.length))
+        )
+          return raw + '$';
         return raw;
       });
       if (!expanded.size) break;
