@@ -46,6 +46,16 @@ func TestWorkspaces(t *testing.T) {
 			IsOutputGolden:   false,
 			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Please provide required options from [create, list, view]. Use 'mesheryctl workspace --help' to display usage guide", "invalidCommand")),
 		},
+		{
+			Name:             "Given invalid subcommand name with extra arguments trigger an invalid subcommand error",
+			Args:             []string{"invalidCommand", "extra"},
+			URL:              "",
+			Fixture:          "list.workspace.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Please provide required options from [create, list, view]. Use 'mesheryctl workspace --help' to display usage guide", "invalidCommand")),
+		},
 	}
 
 	utils.InvokeMesheryctlTestListCommand(t, update, WorkSpaceCmd, tests, currentDirectory, "workspace")

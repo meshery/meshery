@@ -47,7 +47,9 @@ mesheryctl workspace view [workspace-id] --orgId [orgId]
 mesheryctl workspace view [workspace-name] --orgId [orgId]
 	`,
 	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) == 0 || len(args) > 1 {
+		// Extra arguments after an unknown subcommand are reported in RunE,
+		// which names the subcommand instead of saying none was given.
+		if len(args) == 0 {
 			return returnInvalidArgumentProvidedError()
 		}
 		return nil
