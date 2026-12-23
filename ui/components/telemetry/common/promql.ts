@@ -443,7 +443,9 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     const strings = new RegExp(stringLiteral + '|' + comment, 'g');
     const rawRefs = new RegExp(comment + '|' + references.source, 'g');
     const keyOf = (m: RegExpExecArray) => m[1] ?? m[3] ?? m[5] ?? m[0];
-    const seen = new Set<string>();
+    // Sharing a variable across delimiters is valid. Only revisiting it on the same side is a cycle.
+    const seenOpen = new Set<string>();
+    const seenClose = new Set<string>();
     const quoted = new RegExp('^(?:' + stringLiteral + ')$');
     let whole: RenderCustomAll | undefined;
     for (;;) {
@@ -453,23 +455,24 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       if (quoted.test(argument)) break;
       const start = masked.length - masked.trimStart().length;
       const end = start + argument.length;
-      const expanded = new Set<string>();
+      let expanded = false;
       source = source.replace(rawRefs, (ref, braced, _f, bracket, _bf, bare, offset) => {
         if (ref.startsWith('#')) return ref;
         // Resolve the delimiters first. Keep interior references and their boundaries
         // intact for expandReplacement once the quote style is known.
         if (offset !== start && offset + ref.length !== end) return ref;
         const key = braced ?? bracket ?? bare;
+        const seen = offset === start ? seenOpen : seenClose;
         if (!key || seen.has(key)) return ref;
-        expanded.add(key);
+        seen.add(key);
+        expanded = true;
         const v = varValues[key]!;
         if (typeof v === 'string') return v;
         const raw = v('', macrosIn, (text) => text).value;
         if (argument === ref && quoted.test(raw)) whole = v;
         return raw;
       });
-      if (!expanded.size) break;
-      expanded.forEach((key) => seen.add(key));
+      if (!expanded) break;
     }
     return source.replace(strings, (literal) => {
       if (literal.startsWith('#')) return literal;

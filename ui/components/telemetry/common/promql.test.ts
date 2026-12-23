@@ -377,6 +377,24 @@ describe('label_replace in Grafana dashboards', () => {
     expect(resolveExpr(query('$appQuote$app${close:raw}'), vars, win)).toBe(query('"$app"'));
   });
 
+  it.each([
+    ['${close:raw}', '"'],
+    ['"', '${open:raw}'],
+    ['${alias:raw}', '${quote:raw}'],
+  ])('resolves shared delimiter aliases with open=%s and close=%s', (open, close) => {
+    const vars = { open, close, alias: '${quote:raw}', quote: '"', app: 'frontend', saved: '$1' };
+    expect(resolveExpr(query('${open:raw}$app${close:raw}'), vars, win)).toBe(query('"$app"'));
+    expect(resolveExpr(query('${open:raw}${saved:raw}_blue${close:raw}'), vars, win)).toBe(
+      query('"${1}_blue"'),
+    );
+  });
+
+  it('stops circular delimiter aliases without expanding the capture', () => {
+    const vars = { open: '${close:raw}', close: '${open:raw}', app: 'frontend' };
+    const expr = query('${open:raw}$app${close:raw}');
+    expect(resolveExpr(expr, vars, win)).toBe(expr);
+  });
+
   it('escapes a quote in a nested glob once at the PromQL string boundary', () => {
     const vars = buildVarValues([
       { name: 'inner', current: ['a"b', 'c'] },
