@@ -16,7 +16,9 @@ package design
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -32,8 +34,10 @@ func readDesignIndex(reader *bufio.Reader, label string, count int) (int, error)
 	for {
 		fmt.Print(label)
 		raw, readErr := reader.ReadString('\n')
-		if readErr != nil && raw == "" {
-			// Nothing was typed before the input ended.
+		if readErr != nil && (raw == "" || !errors.Is(readErr, io.EOF)) {
+			// Either nothing was typed before the input ended, or the read failed
+			// for a reason other than a clean end of input. In the second case the
+			// bytes read so far are a partial answer and must not select a design.
 			return -1, readErr
 		}
 		response := strings.TrimSpace(raw)

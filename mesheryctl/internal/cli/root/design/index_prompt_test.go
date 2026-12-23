@@ -16,9 +16,11 @@ package design
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/stretchr/testify/assert"
@@ -96,4 +98,18 @@ func TestReadDesignIndexReportsAWhitespaceOnlyFinalAnswer(t *testing.T) {
 	assert.ErrorIs(t, err, io.EOF)
 	assert.Equal(t, -1, got)
 	assert.Contains(t, logs.String(), "Invalid index")
+}
+
+// A read that fails with something other than a clean end of input hands back the
+// bytes read so far. Those bytes are a partial answer, so even when they happen to
+// be a valid index they must not select a design.
+func TestReadDesignIndexRejectsAPartialAnswerOnAReadFailure(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	readFailure := errors.New("connection reset")
+	reader := io.MultiReader(strings.NewReader("1"), iotest.ErrReader(readFailure))
+
+	got, err := readDesignIndex(bufio.NewReader(reader), "", 3)
+
+	assert.ErrorIs(t, err, readFailure)
+	assert.Equal(t, -1, got, "a partial answer from a failed read must not select a design")
 }
