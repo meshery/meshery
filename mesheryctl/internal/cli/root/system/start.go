@@ -377,8 +377,13 @@ func upsertServiceEnvVar(environment []string, key, value string) []string {
 func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, host, port string) (meshkitutils.HostPort, error) {
 	var endpoint meshkitutils.HostPort
 
+	// A localhost endpoint that already has a scheme is rewritten without asking.
+	// A scheme-less one is saved back with http:// added, so it still asks first,
+	// as it did before the host and port were read from the parsed URL.
+	hasScheme := strings.Contains(currCtx.GetEndpoint(), "://")
+
 	userResponse := false
-	if utils.SilentFlag || strings.HasSuffix(host, "localhost") {
+	if utils.SilentFlag || (hasScheme && strings.HasSuffix(host, "localhost")) {
 		userResponse = true
 	} else {
 		var err error
@@ -398,6 +403,11 @@ func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		}
 	} else {
 		endpoint.Address = host
+		// TcpCheck dials "<Address>:<Port>", so an IPv6 literal needs its brackets
+		// or http://[::1] would be dialed as the invalid ::1:80.
+		if strings.Contains(host, ":") {
+			endpoint.Address = "[" + host + "]"
+		}
 	}
 
 	tempPort, err := strconv.Atoi(port)
