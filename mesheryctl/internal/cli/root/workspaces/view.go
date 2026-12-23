@@ -12,6 +12,7 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/viewoutput"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta3/workspace"
 	"github.com/spf13/cobra"
 )
@@ -65,6 +66,7 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 
 		return nil
 	},
+
 	RunE: func(cmd *cobra.Command, args []string) error {
 		workspaceNameOrID := strings.TrimSpace(args[0])
 		var selectedWorkspace workspace.AvailableWorkspace
@@ -74,26 +76,46 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 
 		viewUrlValue := url.Values{}
 		viewUrlValue.Add("orgId", workspaceViewFlagsProvided.OrgID)
-		if utils.IsUUID(workspaceNameOrID) {
+
+		isUUID := utils.IsUUID(workspaceNameOrID)
+		shouldSearchByName := !isUUID
+
+		if isUUID {
 			query := url.Values{}
 			query.Set("orgId", workspaceViewFlagsProvided.OrgID)
-			urlPath = fmt.Sprintf("%s/%s?%s", workspacesApiPath, url.PathEscape(workspaceNameOrID), query.Encode())
+
+			urlPath = fmt.Sprintf(
+				"%s/%s?%s",
+				workspacesApiPath,
+				url.PathEscape(workspaceNameOrID),
+				query.Encode(),
+			)
+
 			fetchedWorkspace, err := api.Fetch[workspace.AvailableWorkspace](urlPath)
+
 			if err != nil {
-				return err
+				if errors.GetCode(err) == utils.ErrNotFoundCode {
+					shouldSearchByName = true
+				} else {
+					return err
+				}
 			}
 
-			if fetchedWorkspace == nil {
-				fmt.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
-				return nil
-			}
+			if err == nil {
+				if fetchedWorkspace == nil {
+					fmt.Println("No workspace(s) found for the given name or ID:", workspaceNameOrID)
+					return nil
+				}
 
-			selectedWorkspace = *fetchedWorkspace
-		} else {
+				selectedWorkspace = *fetchedWorkspace
+			}
+		}
+
+		if shouldSearchByName {
 			selectedAvailableWorkspace := new(workspace.AvailableWorkspace)
-			viewUrlValue.Add("search", workspaceNameOrID)
 
 			urlPath = fmt.Sprintf("%s?%s", workspacesApiPath, viewUrlValue.Encode())
+
 			displayData = display.DisplayDataAsync{
 				UrlPath:    urlPath,
 				SearchTerm: workspaceNameOrID,
@@ -110,6 +132,7 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 				},
 				selectedAvailableWorkspace,
 			)
+
 			if err != nil {
 				return err
 			}
@@ -121,7 +144,14 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 
 			query := url.Values{}
 			query.Set("orgId", workspaceViewFlagsProvided.OrgID)
-			urlPath = fmt.Sprintf("%s/%s?%s", workspacesApiPath, url.PathEscape(selectedAvailableWorkspace.ID.String()), query.Encode())
+
+			urlPath = fmt.Sprintf(
+				"%s/%s?%s",
+				workspacesApiPath,
+				url.PathEscape(selectedAvailableWorkspace.ID.String()),
+				query.Encode(),
+			)
+
 			fetchedWorkspace, err := api.Fetch[workspace.AvailableWorkspace](urlPath)
 			if err != nil {
 				return err

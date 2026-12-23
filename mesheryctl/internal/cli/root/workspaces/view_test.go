@@ -155,6 +155,13 @@ func TestFormatWorkspaceLabel_Empty(t *testing.T) {
 
 func TestViewWorkspace_TrimsNameSearchQuery(t *testing.T) {
 	utils.SetupContextEnv(t)
+	defer utils.ResetCommandFlags(WorkSpaceCmd, t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = prevToken }()
+
 	utils.StartMockery(t)
 	defer utils.StopMockery(t)
 
@@ -173,5 +180,113 @@ func TestViewWorkspace_TrimsNameSearchQuery(t *testing.T) {
 	}
 	if capturedSearch != "my-workspace" {
 		t.Fatalf("expected trimmed search query %q, got %q", "my-workspace", capturedSearch)
+	}
+}
+
+func TestViewWorkspace_UUIDShapedNameFallsBackToSearch(t *testing.T) {
+	utils.SetupContextEnv(t)
+	defer utils.ResetCommandFlags(WorkSpaceCmd, t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = prevToken }()
+
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	mesheryctlflags.InitValidators(WorkSpaceCmd)
+
+	uuidName := "550e8400-e29b-41d4-a716-446655440000"
+	workspaceID := "0dd47d1a-d1c9-47dc-897c-40bf4a71d96b"
+	orgID := "da154170-4582-46d7-8c0f-ea5f1964776d"
+
+	var idLookupCalled bool
+	var nameSearchCalled bool
+	var detailLookupCalled bool
+
+	// 1. Initial ID lookup: the UUID-shaped name is not an actual ID.
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`/`+regexp.QuoteMeta(uuidName)+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			idLookupCalled = true
+			return httpmock.NewStringResponse(http.StatusNotFound, `workspace not found`), nil
+		},
+	)
+
+	// 2. Name search: return the workspace whose name matches the input.
+	searchResponse := `{
+		"workspaces": [{
+			"id": "` + workspaceID + `",
+			"name": "` + uuidName + `",
+			"organizationId": "` + orgID + `",
+			"description": "test workspace",
+			"createdAt": "2024-05-01T14:24:26.84361Z",
+			"updatedAt": "2024-05-01T14:24:26.84362Z",
+			"deletedAt": {
+				"Time": "0001-01-01T00:00:00Z",
+				"Valid": false
+			}
+		}],
+		"totalCount": 1
+	}`
+
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			nameSearchCalled = true
+
+			if got := req.URL.Query().Get("search"); got != uuidName {
+				t.Errorf("expected search query %q, got %q", uuidName, got)
+			}
+
+			return httpmock.NewStringResponse(http.StatusOK, searchResponse), nil
+		},
+	)
+
+	// 3. Fetch the selected workspace using its actual ID.
+	detailResponse := `{
+		"id": "` + workspaceID + `",
+		"name": "` + uuidName + `",
+		"organizationId": "` + orgID + `",
+		"description": "test workspace",
+		"createdAt": "2024-05-01T14:24:26.84361Z",
+		"updatedAt": "2024-05-01T14:24:26.84362Z",
+		"deletedAt": {
+			"Time": "0001-01-01T00:00:00Z",
+			"Valid": false
+		}
+	}`
+
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`/`+regexp.QuoteMeta(workspaceID)+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			detailLookupCalled = true
+			return httpmock.NewStringResponse(http.StatusOK, detailResponse), nil
+		},
+	)
+
+	WorkSpaceCmd.SetArgs([]string{"view", uuidName, "--orgId", orgID})
+	defer WorkSpaceCmd.SetArgs(nil)
+
+	err := WorkSpaceCmd.Execute()
+
+	if err != nil {
+		t.Fatalf("expected UUID-shaped workspace name to be resolved, got error: %v", err)
+	}
+
+	if !idLookupCalled {
+		t.Fatal("expected initial ID lookup")
+	}
+
+	if !nameSearchCalled {
+		t.Fatal("expected name search after ID lookup returned 404")
+	}
+
+	if !detailLookupCalled {
+		t.Fatal("expected workspace details to be fetched using the actual workspace ID")
 	}
 }
