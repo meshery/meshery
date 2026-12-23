@@ -55,6 +55,20 @@ describe('recursiveCleanObjectExceptEmptyArray', () => {
     expect(obj.tags).toEqual([]);
     expect(obj.nested.empty).toBeUndefined();
   });
+
+  it('prunes empty objects inside arrays while keeping empty arrays', () => {
+    const obj: any = {
+      rules: [{}, { value: 'x', nested: {} }, { nested: {} }],
+      tags: [],
+      nested: { keep: 'me', empty: {} },
+    };
+    recursiveCleanObjectExceptEmptyArray(obj);
+    expect(obj).toEqual({
+      rules: [{ value: 'x' }],
+      tags: [],
+      nested: { keep: 'me' },
+    });
+  });
 });
 
 describe('createPatternFromConfig', () => {
@@ -83,6 +97,17 @@ describe('createPatternFromConfig', () => {
     const config = { ServiceB: { settings: { tags: [] } } };
     const pattern = createPatternFromConfig(config, 'ns', true);
     expect(pattern.services.ServiceB.settings.tags).toEqual([]);
+  });
+
+  it('prunes empty objects inside arrays while preserving empty arrays in partial cleaning', () => {
+    const config = {
+      ServiceC: { settings: { ports: [], rules: [{}, { value: 'x' }] } },
+    };
+    const pattern = createPatternFromConfig(config, 'ns', true);
+    expect(pattern.services.ServiceC.settings).toEqual({
+      ports: [],
+      rules: [{ value: 'x' }],
+    });
   });
 });
 
@@ -1097,6 +1122,96 @@ describe('sanitizeNumericArrayItems', () => {
         { name: 'a', ports: [70] },
         { name: 'a', ports: [null, 90] },
       ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('preserves untouched arrays on an existing row whose name and another array changed', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+              codes: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [{ name: 'old', ports: [null, 80], codes: [1] }],
+    };
+    const value = {
+      items: [{ name: 'new', ports: [null, 80], codes: [''] }],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ name: 'new', ports: [null, 80], codes: [] }],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('preserves untouched arrays while sanitizing a cleared array when previous rows are ambiguous', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+              codes: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'x', ports: [null, 1], codes: [1] },
+        { name: 'x', ports: [null, 2], codes: [2] },
+      ],
+    };
+    const value = {
+      items: [{ name: 'x', ports: [null, 2], codes: [''] }],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ name: 'x', ports: [null, 2], codes: [] }],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('sanitizes newly cleared slots after an earlier clear was propagated', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = { items: [{ ports: [] }, { ports: [90] }] };
+    const value = { items: [{ ports: [''] }, { ports: [''] }] };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ ports: [] }, { ports: [] }],
     });
     expect(value).toEqual(snapshot);
   });

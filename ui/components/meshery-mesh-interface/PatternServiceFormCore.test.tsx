@@ -284,6 +284,60 @@ describe('PatternServiceFormCore', () => {
     expect(setSettings).toHaveBeenLastCalledWith({ name: 'renamed', ports: [9090] });
   });
 
+  it('sanitizes both cleared ports after sequential clears propagate', () => {
+    const schemaSet = {
+      workload: {
+        _internal: { patternAttributeName: 'attr-name' },
+        type: 'object',
+        properties: {
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                ports: { type: 'array', items: { type: 'integer' } },
+              },
+            },
+          },
+        },
+      },
+      type: 'workload',
+    };
+    const loadedSettings = { items: [{ ports: [80] }, { ports: [90] }] };
+    const { setSettings } = mockStoredSettings(loadedSettings);
+    const children = vi.fn((SettingsForm) => (
+      <div data-testid="child">
+        <SettingsForm />
+      </div>
+    ));
+
+    render(
+      <PatternServiceFormCore
+        formData={{ settings: loadedSettings }}
+        schemaSet={schemaSet}
+        onSubmit={vi.fn()}
+        onDelete={vi.fn()}
+        namespace="default"
+      >
+        {children}
+      </PatternServiceFormCore>,
+    );
+
+    act(() => {
+      patternServiceProps.current.onChange({ items: [{ ports: [''] }, { ports: [90] }] });
+    });
+    expect(setSettings).toHaveBeenLastCalledWith({
+      items: [{ ports: [] }, { ports: [90] }],
+    });
+
+    act(() => {
+      patternServiceProps.current.onChange({ items: [{ ports: [''] }, { ports: [''] }] });
+    });
+    expect(setSettings).toHaveBeenLastCalledWith({
+      items: [{ ports: [] }, { ports: [] }],
+    });
+  });
+
   it('keeps empty arrays in submit and delete payloads, including imperative handlers', () => {
     const { getSettingsRefValue } = mockStoredSettings({ ports: [] });
     const onSubmit = vi.fn();
