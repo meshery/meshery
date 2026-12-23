@@ -71,8 +71,9 @@ func (h *Handler) PatternFileHandler(
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
-			h.log.Error(ErrRequestBody(err))
-			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			sizeErr := ErrRequestTooLarge(maxPatternFilePayloadSize)
+			h.log.Error(sizeErr)
+			writeMeshkitError(rw, sizeErr, http.StatusRequestEntityTooLarge)
 			return
 		}
 

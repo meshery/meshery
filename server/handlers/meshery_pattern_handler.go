@@ -1848,10 +1848,11 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if stderrors.As(err, &maxBytesErr) {
+			sizeErr := ErrRequestTooLarge(maxPatternDeletePayloadSize)
 			if h != nil && h.log != nil {
-				h.log.Error(ErrRequestBody(err))
+				h.log.Error(sizeErr)
 			}
-			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			writeMeshkitError(rw, sizeErr, http.StatusRequestEntityTooLarge)
 			return
 		}
 		if h != nil && h.log != nil {
