@@ -128,12 +128,11 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 			}
 			version := "unknown"
 			if len(objspec.Containers) > 0 {
-				if imgParts := strings.Split(objspec.Containers[0].Image, ":"); len(imgParts) > 1 {
-					version = imgParts[1]
+				if tag := imageVersion(objspec.Containers[0].Image); tag != "" {
+					version = tag
 				}
 			}
 			component := strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0]
-			trimmedVersion := strings.Split(version, "@")[0]
 			for _, meshType := range nsToMeshTypes[obj.KubernetesResourceMeta.Namespace] {
 				if len(controlPlaneImageOrgs[meshType]) != 0 && !haveCommonElements(controlPlaneImageOrgs[meshType], imageOrgs) {
 					continue
@@ -141,7 +140,7 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 				clusterBuckets[meshType] = append(clusterBuckets[meshType], &ControlPlaneMember{
 					Name:      obj.KubernetesResourceMeta.Name,
 					Component: component,
-					Version:   trimmedVersion,
+					Version:   version,
 					Namespace: obj.KubernetesResourceMeta.Namespace,
 				})
 			}
@@ -162,6 +161,20 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 	}
 
 	return resultMap, nil
+}
+
+// imageVersion returns the tag of an image reference, or "" when the image
+// carries no tag (for example, a digest-pinned image). A registry port is part
+// of the path, not the tag, so only a colon after the last "/" counts.
+func imageVersion(image string) string {
+	if i := strings.Index(image, "@"); i >= 0 {
+		image = image[:i]
+	}
+	colon := strings.LastIndex(image, ":")
+	if colon <= strings.LastIndex(image, "/") {
+		return ""
+	}
+	return image[colon+1:]
 }
 
 // imageOrg returns the first repository component after an optional registry.
