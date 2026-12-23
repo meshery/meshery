@@ -177,7 +177,7 @@ describe('useDeletePattern', () => {
     });
   });
 
-  it('handleBulkWorkspaceDesignDeleteModal reports failed unassignments and only success for the rest', async () => {
+  it('handleBulkWorkspaceDesignDeleteModal reports one message with the removed and failed counts when some unassignments fail', async () => {
     unassignDesignFromWorkspaceMock
       .mockReturnValueOnce(wrap({}))
       .mockReturnValueOnce(reject({ data: { error: 'boom' } }));
@@ -193,8 +193,30 @@ describe('useDeletePattern', () => {
       );
     });
 
+    expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith({
-      message: 'Failed to remove 1 of 2 designs from workspace "wsName"',
+      message: 'Removed 1 of 2 designs from workspace "wsName"; 1 could not be removed',
+      event_type: 'ERROR',
+    });
+  });
+
+  it('handleBulkWorkspaceDesignDeleteModal reports a single failure message when every unassignment fails', async () => {
+    unassignDesignFromWorkspaceMock.mockReturnValue(reject({ data: { error: 'boom' } }));
+    const modalRef = { current: { show: vi.fn().mockResolvedValue('Delete') } };
+
+    const { result } = renderHook(() => useDeletePattern());
+    await act(async () => {
+      await result.current.handleBulkWorkspaceDesignDeleteModal(
+        [{ id: 'd-1' }, { id: 'd-2' }],
+        modalRef,
+        'wsName',
+        'ws-1',
+      );
+    });
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith({
+      message: 'Failed to remove 2 of 2 designs from workspace "wsName"',
       event_type: 'ERROR',
     });
   });

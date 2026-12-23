@@ -47,7 +47,7 @@ export const useDeletePattern = () => {
   };
 
   const handleWorkspaceDesignDeleteModal = (designId, workspaceId) => {
-    unassignDesignFromWorkspace({
+    return unassignDesignFromWorkspace({
       workspaceId,
       designId: designId,
     })
@@ -95,15 +95,17 @@ export const useDeletePattern = () => {
           unassignDesignFromWorkspace({
             workspaceId,
             designId: design.id,
-          })
-            .unwrap()
-            .catch((err) => ({ error: err })),
+          }).unwrap(),
         ),
       );
-      const failed = results.filter((result) => result.value?.error).length;
+      const failed = results.filter((result) => result.status === 'rejected').length;
       if (failed > 0) {
+        const removed = patterns.length - failed;
         notify({
-          message: `Failed to remove ${failed} of ${patterns.length} designs from workspace "${workspaceName}"`,
+          message:
+            removed > 0
+              ? `Removed ${removed} of ${patterns.length} designs from workspace "${workspaceName}"; ${failed} could not be removed`
+              : `Failed to remove ${failed} of ${patterns.length} designs from workspace "${workspaceName}"`,
           event_type: EVENT_TYPES.ERROR,
         });
       }
