@@ -1,6 +1,8 @@
 package selector
 
 import (
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,4 +46,40 @@ func TestGetDefinitionSurfacesRegistryErrors(t *testing.T) {
 	if !strings.Contains(err.Error(), "database is closed") {
 		t.Fatalf("registry error was lost; got: %v", err)
 	}
+}
+
+// TestGetDefinitionDoesNotWriteToStdout ensures component lookups stay silent:
+// this runs for every component in every design, so debug output would flood
+// server logs. An empty model name returns before the registry is consulted.
+func TestGetDefinitionDoesNotWriteToStdout(t *testing.T) {
+	s := New(nil)
+
+	out := captureSelectorStdout(t, func() {
+		_, _ = s.GetDefinition("Pod", "v1.32.0", "", "v1", false)
+	})
+
+	if out != "" {
+		t.Fatalf("GetDefinition wrote to stdout: %q", out)
+	}
+}
+
+func captureSelectorStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+
+	fn()
+	if err := w.Close(); err != nil {
+		t.Fatalf("close pipe: %v", err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read pipe: %v", err)
+	}
+	return string(out)
 }
