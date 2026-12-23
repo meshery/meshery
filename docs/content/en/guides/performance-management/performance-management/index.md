@@ -56,7 +56,7 @@ Open a profile's results, select two or more runs, and click **Compare selected*
 
 ## Run a test from mesheryctl
 
-`mesheryctl perf apply` takes a profile name. If the profile exists, overrides apply only to the current run. Otherwise, Meshery saves the settings from your flags and [test configuration file](#use-a-test-configuration-file) in a new profile. For a new profile, supply `--url` unless the file sets the URL.
+`mesheryctl perf apply` takes a profile name. If the profile exists, overrides apply only to the current run, except `--options` and `--cert-path`, which Meshery saves to the profile. Otherwise, Meshery saves the settings from your flags and [test configuration file](#use-a-test-configuration-file) in a new profile. For a new profile, supply `--url` unless the file sets the URL.
 
 ```bash
 mesheryctl perf apply "istio soak test" --url http://localhost:2323/productpage \
