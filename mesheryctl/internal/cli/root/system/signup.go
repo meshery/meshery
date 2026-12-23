@@ -1072,7 +1072,7 @@ func (terminalSignupPrompter) Text(label string, validate func(string) error) (s
 	}
 	v, err := p.Run()
 	if err != nil {
-		return "", utils.ErrPromptCancelled()
+		return "", signupPromptError(err)
 	}
 	return strings.TrimSpace(v), nil
 }
@@ -1080,9 +1080,18 @@ func (terminalSignupPrompter) Text(label string, validate func(string) error) (s
 func (terminalSignupPrompter) Password(label string) (string, error) {
 	v, err := (&promptui.Prompt{Label: label, Mask: '*'}).Run()
 	if err != nil {
-		return "", utils.ErrPromptCancelled()
+		return "", signupPromptError(err)
 	}
 	return v, nil
+}
+
+// signupPromptError reports Ctrl+C as a cancelled prompt and keeps the cause
+// of any other prompt failure, such as input that is not a terminal.
+func signupPromptError(err error) error {
+	if stderrors.Is(err, promptui.ErrInterrupt) {
+		return utils.ErrPromptCancelled()
+	}
+	return ErrSignupPrompt(err)
 }
 
 func addSignupIdentityFlags(cmd *cobra.Command, flags *cmdSystemSignupFlags) {

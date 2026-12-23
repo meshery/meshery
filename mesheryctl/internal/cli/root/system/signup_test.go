@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/manifoldco/promptui"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitErrors "github.com/meshery/meshkit/errors"
@@ -96,7 +97,7 @@ type mockCloud struct {
 	sawAuthHeader bool
 
 	emailInUse       bool
-	rejectPasswords  []string // first create attempts answer password_rejected with these
+	rejectPasswords  []string // create answers password_rejected for any of these
 	provisioningPoll int      // verify answers 202 this many times before 201
 	rateLimitCreate  bool
 	expireCode       bool // the first verify answers verification_code_expired
@@ -319,7 +320,7 @@ func (m *mockCloud) create(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid password " + p.Password})
 		return
 	}
-	if m.rejectAllPasswords || (len(m.rejectPasswords) > 0 && p.Password == m.rejectPasswords[0]) {
+	if m.rejectAllPasswords || m.rejectsPassword(p.Password) {
 		msg := "weak"
 		reasons := []string{"password is too common"}
 		if m.echoRejectedPassword {
@@ -479,6 +480,15 @@ func (m *mockCloud) resend(w http.ResponseWriter, r *http.Request) {
 
 // bodies returns the create bodies received so far; the handler may still be
 // finishing a connection the client already saw closed, so read under the lock.
+func (m *mockCloud) rejectsPassword(pw string) bool {
+	for _, r := range m.rejectPasswords {
+		if r == pw {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *mockCloud) bodies() [][]byte {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1126,21 +1136,86 @@ func TestSignupCmdEndToEnd(t *testing.T) {
 
 // ---------------------------------------------------------------- second review
 
-func TestSignupThreePasswordRejectionsEndWithoutExtraPrompts(t *testing.T) {
+// A rejected password is the user correcting input, not a retry: sign-up
+// keeps asking for a new password, keeping the email and name, past
+// signupMaxCreateTries rejections.
+func TestSignupPasswordRejectionsDoNotEndTheRun(t *testing.T) {
+	m := newMockCloud(t)
+	m.rejectPasswords = []string{testInput.Password, "rejected password 1", "rejected password 2", "rejected password 3"}
+	p := &scriptedPrompter{
+		texts: []string{"123456"},
+		passwords: []string{
+			"rejected password 1", "rejected password 1",
+			"rejected password 2", "rejected password 2",
+			"rejected password 3", "rejected password 3",
+			"an accepted passphrase", "an accepted passphrase",
+		},
+	}
+	f, _, _ := newTestFlow(m, p)
+	if _, err := f.run(context.Background(), testInput); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(p.passwords) != 0 || len(p.texts) != 0 {
+		t.Errorf("unused answers left: passwords=%d texts=%d", len(p.passwords), len(p.texts))
+	}
+	bodies := m.bodies()
+	if len(bodies) != 5 {
+		t.Fatalf("create attempts = %d, want 5", len(bodies))
+	}
+	var last signupmodel.AccountSignupPayload
+	if err := json.Unmarshal(bodies[len(bodies)-1], &last); err != nil {
+		t.Fatal(err)
+	}
+	if string(last.Email) != strings.TrimSpace(testInput.Email) || last.FirstName != testInput.FirstName || last.LastName != testInput.LastName {
+		t.Errorf("entered details were not kept: email=%q first=%q last=%q", last.Email, last.FirstName, last.LastName)
+	}
+	if last.Password != "an accepted passphrase" {
+		t.Errorf("last create sent the wrong password")
+	}
+}
+
+// When the user stops answering the password prompt, its error ends the run
+// instead of a password refusal.
+func TestSignupPasswordRejectionEndsWhenThePromptFails(t *testing.T) {
 	m := newMockCloud(t)
 	m.rejectAllPasswords = true
-	// Two re-prompts (password + confirm each) are possible; the third rejection must not prompt again.
-	p := &scriptedPrompter{passwords: []string{"another password 1", "another password 1", "another password 2", "another password 2"}}
-	f, _, _ := newTestFlow(m, p)
+	f, _, _ := newTestFlow(m, &scriptedPrompter{})
 	_, err := f.run(context.Background(), testInput)
-	if meshkitErrors.GetCode(err) != ErrSignupRefusedCode || !strings.Contains(meshkitErrors.GetLDescription(err), "password") {
+	if err == nil || !strings.Contains(err.Error(), "unexpected password prompt") {
 		t.Fatalf("err = %v", err)
 	}
-	if len(p.passwords) != 0 {
-		t.Errorf("unused passwords left: %d", len(p.passwords))
+	if len(m.bodies()) != 1 {
+		t.Errorf("create attempts = %d, want 1", len(m.bodies()))
 	}
-	if len(m.bodies()) != 3 {
-		t.Errorf("create attempts = %d, want 3", len(m.bodies()))
+}
+
+// An unusable proof-of-work challenge still counts toward signupMaxCreateTries.
+func TestSignupProofOfWorkRetriesAreBounded(t *testing.T) {
+	m := newMockCloud(t)
+	m.powReused = signupMaxCreateTries
+	f, _, _ := newTestFlow(m, &scriptedPrompter{})
+	_, err := f.run(context.Background(), testInput)
+	if err == nil {
+		t.Fatal("expected the run to end after the last allowed attempt")
+	}
+	if len(m.bodies()) != signupMaxCreateTries {
+		t.Errorf("create attempts = %d, want %d", len(m.bodies()), signupMaxCreateTries)
+	}
+}
+
+// Only Ctrl+C is a cancelled prompt; any other prompt failure keeps its cause.
+func TestSignupPromptErrorKeepsTheCause(t *testing.T) {
+	if got := meshkitErrors.GetCode(signupPromptError(promptui.ErrInterrupt)); got != utils.ErrPromptCancelledCode {
+		t.Errorf("Ctrl+C: code = %q, want %q", got, utils.ErrPromptCancelledCode)
+	}
+	for _, cause := range []error{io.EOF, promptui.ErrEOF, stderrors.New("read /dev/stdin: bad file descriptor")} {
+		err := signupPromptError(cause)
+		if got := meshkitErrors.GetCode(err); got != ErrSignupPromptCode {
+			t.Errorf("%v: code = %q, want %q", cause, got, ErrSignupPromptCode)
+		}
+		if !strings.Contains(meshkitErrors.GetLDescription(err), cause.Error()) {
+			t.Errorf("%v: cause missing from %q", cause, meshkitErrors.GetLDescription(err))
+		}
 	}
 }
 
