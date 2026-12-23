@@ -105,6 +105,8 @@ type HandlerInterface interface {
 	GrafanaTelemetryQueryRangeBatchHandler(w http.ResponseWriter, req *http.Request, prefObj *Preference, user *User, provider Provider)
 	GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req *http.Request, prefObj *Preference, user *User, provider Provider)
 
+	GetAIModels(w http.ResponseWriter, req *http.Request, prefObj *Preference, user *User, provider Provider)
+
 	PrometheusTelemetryPingHandler(w http.ResponseWriter, req *http.Request, prefObj *Preference, user *User, provider Provider)
 	PrometheusTelemetryMetricsHandler(w http.ResponseWriter, req *http.Request, prefObj *Preference, user *User, provider Provider)
 	PrometheusTelemetryLabelsHandler(w http.ResponseWriter, req *http.Request, prefObj *Preference, user *User, provider Provider)

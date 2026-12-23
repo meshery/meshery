@@ -266,6 +266,10 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	gMux.Handle("/api/telemetry/grafana/{connectionID}/pinned", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.GrafanaTelemetryPinnedBoardsHandler), models.ProviderAuth))).
 		Methods("GET", "POST")
 
+	// AI Adapter - model discovery across configured LLM providers.
+	gMux.Handle("/api/ai/models", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.GetAIModels), models.ProviderAuth))).
+		Methods("GET")
+
 	// Telemetry (v2) - clean, connection-driven Prometheus-native metric browsing & rendering.
 	gMux.Handle("/api/telemetry/prometheus/{connectionID}/ping", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.PrometheusTelemetryPingHandler), models.ProviderAuth))).
 		Methods("GET")
