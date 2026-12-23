@@ -304,6 +304,14 @@ describe('label_replace in Grafana dashboards', () => {
     expect(resolveExpr('up{window="$__interval_bucket"}', {}, win)).toBe('up{window="15s_bucket"}');
   });
 
+  it('ignores quoted text in comments before a raw replacement argument', () => {
+    const comment = '# use "saved" for $env\n  ';
+    const vars = { replacement: '"fixed"', env: 'prod' };
+    expect(resolveExpr(query(comment + '${replacement:raw}'), vars, win)).toBe(
+      query(comment + '"fixed"'),
+    );
+  });
+
   it('resolves complete arguments and saved aliases before capture classification', () => {
     const vars = {
       app: 'frontend',

@@ -438,21 +438,27 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
 
   const refs = new RegExp(references.source + '|' + timeMacroReference.source, 'y');
   const replacement = (source: string, captures: Set<string>) => {
-    const strings = new RegExp(stringLiteral + '|#[^\\r\\n]*', 'g');
+    const comment = '#[^\\r\\n]*';
+    const strings = new RegExp(stringLiteral + '|' + comment, 'g');
+    const rawRefs = new RegExp(comment + '|' + references.source, 'g');
     const keyOf = (m: RegExpExecArray) => m[1] ?? m[3] ?? m[5] ?? m[0];
     const seen = new Set<string>();
     const quoted = new RegExp(stringLiteral);
     let whole: RenderCustomAll | undefined;
-    while (!quoted.test(source)) {
+    for (;;) {
+      // Only a string outside a comment can supply the replacement argument.
+      const argument = source.replace(strings, (s) => (s.startsWith('#') ? '' : s)).trim();
+      if (quoted.test(argument)) break;
       const expanded = new Set<string>();
-      source = source.replace(references, (ref, braced, _f, bracket, _bf, bare) => {
+      source = source.replace(rawRefs, (ref, braced, _f, bracket, _bf, bare) => {
+        if (ref.startsWith('#')) return ref;
         const key = braced ?? bracket ?? bare;
         if (!key || seen.has(key)) return ref;
         expanded.add(key);
         const v = varValues[key]!;
         if (typeof v === 'string') return v;
         const raw = v('', macrosIn, (text) => text).value;
-        if (source.trim() === ref && quoted.exec(raw)?.[0] === raw) whole = v;
+        if (argument === ref && quoted.exec(raw)?.[0] === raw) whole = v;
         return raw;
       });
       if (!expanded.size) break;
