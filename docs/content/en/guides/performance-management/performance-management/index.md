@@ -102,7 +102,7 @@ mesheryctl perf apply istio-perf -f perf-config.yaml
 mesheryctl perf apply istio-perf -f perf-config.yaml --url "http://localhost:2323/productpage?u=test" --qps 5
 ```
 
-Meshery selects headers, cookies, and content type independently. Empty `headers` and `cookies` maps leave the saved sets in effect. Use unique names in each set. Header names are case-insensitive and cookie names are case-sensitive.
+Meshery selects headers, cookies, and content type independently. Empty `headers` and `cookies` maps leave the saved sets in effect. Use unique names in each set. Header names are case-insensitive and cookie names are case-sensitive. Passing `--url` overrides the endpoint from the file, but the file's headers, cookies, and content type still apply unless the matching flags replace them.
 
 A blank or whitespace-only `--content-type` falls back to the file's `contentType`, then to the saved profile if the file value is also blank or missing. A nonblank value selected from the flag or file must be a valid media type with both a type and subtype, such as `application/json`.
 

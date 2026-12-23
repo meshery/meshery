@@ -40,6 +40,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/net/http/httpguts"
+	yamlv2 "gopkg.in/yaml.v2"
 	yamlv3 "gopkg.in/yaml.v3"
 )
 
@@ -141,26 +142,52 @@ func smpAllMergeSources(node *yamlv3.Node, visited map[*yamlv3.Node]struct{}) []
 	return sources
 }
 
+// smpOptionKey formats an option key the way the final YAML decoder resolves
+// it, so keys that collide after resolution (such as 1 and 01) are compared as
+// one name.
+func smpOptionKey(node *yamlv3.Node) string {
+	node = resolveSMPNode(node)
+	if node == nil || node.Kind != yamlv3.ScalarNode {
+		if node == nil {
+			return ""
+		}
+		return node.Value
+	}
+	if node.Tag == "!!str" {
+		return node.Value
+	}
+	var value any
+	if err := yamlv2.Unmarshal([]byte(node.Value), &value); err == nil {
+		return fmt.Sprint(value)
+	}
+	return node.Value
+}
+
 // checkSMPOptionMapping rejects duplicate keys in a headers or cookies mapping,
 // including duplicates inside YAML merge sources. An explicit key overriding an
 // inherited key, and precedence between merge sources, stay valid because only
 // duplicates within the same mapping are rejected.
-func checkSMPOptionMapping(node *yamlv3.Node, seen map[string]struct{}) error {
+func checkSMPOptionMapping(node *yamlv3.Node, seen map[string]struct{}, visiting map[*yamlv3.Node]struct{}) error {
 	node = resolveSMPNode(node)
 	if node == nil || node.Kind != yamlv3.MappingNode {
 		return nil
 	}
+	if _, cycle := visiting[node]; cycle {
+		return fmt.Errorf("cyclic YAML merge in request options")
+	}
+	visiting[node] = struct{}{}
+	defer delete(visiting, node)
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key := node.Content[i]
 		if isSMPMergeKey(key) {
 			for _, source := range smpMergeValueSources(node.Content[i+1]) {
-				if err := checkSMPOptionMapping(source, make(map[string]struct{})); err != nil {
+				if err := checkSMPOptionMapping(source, make(map[string]struct{}), visiting); err != nil {
 					return err
 				}
 			}
 			continue
 		}
-		name := key.Value
+		name := smpOptionKey(key)
 		if _, exists := seen[name]; exists {
 			return fmt.Errorf("duplicate request option %q", name)
 		}
@@ -177,7 +204,7 @@ func checkSMPRequestKeys(client *yamlv3.Node) error {
 	for _, name := range []string{"headers", "cookies"} {
 		seen := make(map[string]struct{})
 		for _, value := range smpFieldNodes(client, name) {
-			if err := checkSMPOptionMapping(value, seen); err != nil {
+			if err := checkSMPOptionMapping(value, seen, make(map[*yamlv3.Node]struct{})); err != nil {
 				return err
 			}
 		}
@@ -185,7 +212,7 @@ func checkSMPRequestKeys(client *yamlv3.Node) error {
 		// decoded client omits them, so check those mappings here as well.
 		for _, source := range smpAllMergeSources(client, map[*yamlv3.Node]struct{}{}) {
 			for _, value := range smpFieldNodes(source, name) {
-				if err := checkSMPOptionMapping(value, make(map[string]struct{})); err != nil {
+				if err := checkSMPOptionMapping(value, make(map[string]struct{}), make(map[*yamlv3.Node]struct{})); err != nil {
 					return err
 				}
 			}
@@ -644,7 +671,7 @@ func parseLoadTestEvents(data []byte) (hasSuccess bool, errMsgs []string) {
 }
 
 func init() {
-	applyCmd.Flags().StringVar(&testURL, "url", "", "(optional) Endpoint URL to test (required when creating a new profile, unless the --file configuration sets one)")
+	applyCmd.Flags().StringVar(&testURL, "url", "", "(optional) Endpoint URL to test (required when creating a new profile, unless the --file configuration sets one; file headers, cookies and content type still apply unless the matching flags replace them)")
 	applyCmd.Flags().StringVar(&testName, "name", "", "(optional) Name of the Test")
 	applyCmd.Flags().StringVar(&testMesh, "mesh", "", "(optional) Name of the infrastructure")
 	applyCmd.Flags().StringVar(&qps, "qps", "", "(optional) Queries per second")

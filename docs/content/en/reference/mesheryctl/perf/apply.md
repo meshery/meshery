@@ -167,7 +167,7 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
       --name string                  (optional) Name of the Test
       --options string               (optional) Additional options to be passed to the load generator. Can be a json string or a filepath containing json
       --qps string                   (optional) Queries per second
-      --url string                   (optional) Endpoint URL to test (required when creating a new profile, unless the --file configuration sets one)
+      --url string                   (optional) Endpoint URL to test (required when creating a new profile, unless the --file configuration sets one; file headers, cookies and content type still apply unless the matching flags replace them)
 
 </div>
 </pre>

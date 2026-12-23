@@ -546,6 +546,33 @@ test:
 `,
 			want: `duplicate request option "X-Test"`,
 		},
+		{
+			name: "cyclic header merge",
+			config: `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: &h {<<: *h}
+`,
+			want: `cyclic YAML merge in request options`,
+		},
+		{
+			name: "numeric key collision",
+			config: `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {1: first, 01: second}
+`,
+			want: `duplicate request option "1"`,
+		},
+		{
+			name: "boolean key collision",
+			config: `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {true: first, True: second}
+`,
+			want: `duplicate request option "true"`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parse(t, tc.config)
@@ -565,6 +592,18 @@ test:
 		headers := cfg.Config.Clients[0].Headers
 		assert.Equal(t, "explicit", headers["X-Test"])
 		assert.Equal(t, "application/json", headers["Accept"])
+	})
+
+	t.Run("quoted numeric keys stay distinct", func(t *testing.T) {
+		cfg, err := parse(t, `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {"01": first, 1: second}
+`)
+		require.NoError(t, err)
+		headers := cfg.Config.Clients[0].Headers
+		assert.Equal(t, "first", headers["01"])
+		assert.Equal(t, "second", headers["1"])
 	})
 
 	t.Run("merge source precedence", func(t *testing.T) {
