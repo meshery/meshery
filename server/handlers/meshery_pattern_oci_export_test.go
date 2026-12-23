@@ -538,6 +538,57 @@ func TestDesignFileAsYAML_TabLedMultilineStrings(t *testing.T) {
 	}
 }
 
+// TestDesignFileAsYAML_TabLedSchemaStrings covers strings that start with a tab
+// and span lines in fields the design type itself encodes, next to strings the
+// export must still write so that they read back unchanged.
+func TestDesignFileAsYAML_TabLedSchemaStrings(t *testing.T) {
+	const value = "\t#!/bin/sh\necho"
+	others := map[string]any{
+		"script":                 "#!/bin/sh\necho one\n",
+		"indented":               "  two\n\tthree  \n\n",
+		"crlf":                   "a\r\nb",
+		"flowChars":              "[a, {b: c}] # d",
+		"long":                   strings.Repeat("word ", 60) + "\tend ",
+		"looksLike":              []any{"true", "null", "01234", "<<", "", " padded "},
+		"empty":                  map[string]any{},
+		"none":                   []any{},
+		strings.Repeat("k", 200): "long key",
+	}
+	configuration := map[string]any{"run.sh": value, value: "key"}
+	for key, other := range others {
+		configuration[key] = other
+	}
+	designFile, err := json.Marshal(map[string]any{
+		"name":          value,
+		"schemaVersion": "designs.meshery.io/v1beta1",
+		"components": []any{map[string]any{
+			"displayName":   "web",
+			"configuration": configuration,
+			"model":         map[string]any{"metadata": map[string]any{"svgColor": value}},
+		}},
+		"relationships": []any{},
+	})
+	require.NoError(t, err)
+
+	out, err := designFileAsYAML(string(designFile))
+	require.NoError(t, err)
+
+	var got struct {
+		Name       string `yaml:"name"`
+		Components []struct {
+			Configuration map[string]any `yaml:"configuration"`
+			Model         struct {
+				Metadata map[string]any `yaml:"metadata"`
+			} `yaml:"model"`
+		} `yaml:"components"`
+	}
+	require.NoError(t, yaml.Unmarshal(out, &got), string(out))
+	assert.Equal(t, value, got.Name, string(out))
+	require.Len(t, got.Components, 1)
+	assert.Equal(t, configuration, got.Components[0].Configuration, string(out))
+	assert.Equal(t, value, got.Components[0].Model.Metadata["svgColor"], string(out))
+}
+
 // TestDesignFileAsYAML_UnusedValuesAreNotCopied covers values the export does
 // not restore, at the root and inside a component, that cannot be copied: an
 // anchor that holds an alias to itself. The design decodes without them, so the

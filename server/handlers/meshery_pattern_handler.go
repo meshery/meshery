@@ -950,7 +950,9 @@ func designFileAsYAML(designFile string) ([]byte, error) {
 		return nil, err
 	}
 	var doc yaml.Node
-	if err := doc.Encode(designPattern); err != nil {
+	if err := doc.Encode(struct {
+		Design design.PatternFile `yaml:"design,flow"`
+	}{designPattern}); err != nil {
 		return nil, err
 	}
 	parsed, err := designFileAsYAMLNode(designFile)
@@ -966,7 +968,7 @@ func designFileAsYAML(designFile string) ([]byte, error) {
 		stored = stored.Content[0]
 	}
 
-	root := &doc
+	root := yamlValue(&doc, "design")
 	restoreKey(root, stored, "metadata")
 	for list, keys := range map[string][]string{
 		"components":    {"metadata", "configuration", "model", "styles"},
@@ -982,7 +984,26 @@ func designFileAsYAML(designFile string) ([]byte, error) {
 			}
 		}
 	}
-	return yaml.Marshal(&doc)
+	setBlockStyle(root)
+	return yaml.Marshal(root)
+}
+
+// setBlockStyle lays out in block style a tree parsed from flow style. A
+// multi-line string is written as a literal block, except one that starts with
+// a tab, which a literal block cannot hold.
+func setBlockStyle(node *yaml.Node) {
+	switch {
+	case node.Kind != yaml.ScalarNode:
+		node.Style = 0
+	case strings.Contains(node.Value, "\n"):
+		node.Style = 0
+		if strings.HasPrefix(node.Value, "\t") {
+			node.Style = yaml.DoubleQuotedStyle
+		}
+	}
+	for _, child := range node.Content {
+		setBlockStyle(child)
+	}
 }
 
 // yamlValue returns the value stored under key in a mapping node, or nil.
@@ -1151,11 +1172,6 @@ func (c *yamlNodeCopier) copy(node *yaml.Node, pick *yamlPick) (*yaml.Node, erro
 		return nil, stderrors.New("design: aliases expand to more than the design holds")
 	}
 	out := &yaml.Node{Kind: node.Kind, Tag: node.Tag, Value: node.Value}
-	// The encoder writes a multi-line string as a literal block, which cannot
-	// be read back when the string starts with a tab.
-	if out.Tag == "!!str" && strings.HasPrefix(out.Value, "\t") {
-		out.Style = yaml.DoubleQuotedStyle
-	}
 	add := func(child *yaml.Node, childPick *yamlPick) error {
 		childCopy, err := c.copy(child, childPick)
 		if err == nil {
