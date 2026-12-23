@@ -143,8 +143,9 @@ func smpAllMergeSources(node *yamlv3.Node, visited map[*yamlv3.Node]struct{}) []
 }
 
 // smpOptionKey formats an option key the way the final YAML decoder resolves
-// it. Quoted and explicitly tagged string keys stay verbatim; other scalars are
-// resolved with YAML 1.1 (yaml.v2) semantics and formatted like ghodss/yaml.
+// it. Quoted keys stay verbatim unless they carry an explicit non-string tag.
+// Explicitly tagged string keys also stay verbatim. Other scalars are resolved
+// with YAML 1.1 (yaml.v2) semantics and formatted like ghodss/yaml.
 func smpOptionKey(node *yamlv3.Node) string {
 	node = resolveSMPNode(node)
 	if node == nil {
@@ -153,18 +154,25 @@ func smpOptionKey(node *yamlv3.Node) string {
 	if node.Kind != yamlv3.ScalarNode {
 		return node.Value
 	}
-	const quoteStyles = yamlv3.DoubleQuotedStyle | yamlv3.SingleQuotedStyle | yamlv3.LiteralStyle | yamlv3.FoldedStyle
-	if node.Style&quoteStyles != 0 {
+	explicitTag := node.Style&yamlv3.TaggedStyle != 0
+	if explicitTag && node.Tag == "!!str" {
 		return node.Value
 	}
-	if node.Style&yamlv3.TaggedStyle != 0 && node.Tag == "!!str" {
+	const quoteStyles = yamlv3.DoubleQuotedStyle | yamlv3.SingleQuotedStyle | yamlv3.LiteralStyle | yamlv3.FoldedStyle
+	if !explicitTag && node.Style&quoteStyles != 0 {
 		return node.Value
+	}
+	src := node.Value
+	if explicitTag && node.Tag != "" {
+		// Quoted tagged keys keep the quotes out of node.Value, so resolve
+		// with the explicit tag rather than the bare scalar text.
+		src = node.Tag + " " + node.Value
 	}
 	var value any
-	if err := yamlv2.Unmarshal([]byte(node.Value), &value); err != nil {
+	if err := yamlv2.Unmarshal([]byte(src), &value); err != nil {
 		return node.Value
 	}
-	if node.Style&yamlv3.TaggedStyle != 0 && node.Tag == "!!float" {
+	if explicitTag && node.Tag == "!!float" {
 		switch typed := value.(type) {
 		case int:
 			value = float64(typed)

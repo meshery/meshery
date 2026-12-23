@@ -603,6 +603,33 @@ test:
 			want: `duplicate request option "1"`,
 		},
 		{
+			name: "quoted explicit float key collision",
+			config: `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {!!float "1.2345678901": first, "1.2345679": second}
+`,
+			want: `duplicate request option "1.2345679"`,
+		},
+		{
+			name: "quoted explicit int key collision",
+			config: `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {!!int "01": first, "1": second}
+`,
+			want: `duplicate request option "1"`,
+		},
+		{
+			name: "quoted explicit bool key collision",
+			config: `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {!!bool "yes": first, "true": second}
+`,
+			want: `duplicate request option "true"`,
+		},
+		{
 			name: "merged test and clients",
 			config: `base: &b {test: {clients: [{endpointUrls: [https://meshery.io], headers: {X-Test: first, X-Test: second}}]}}
 <<: *b
@@ -664,6 +691,30 @@ test:
 		headers := cfg.Config.Clients[0].Headers
 		assert.Equal(t, "first", headers["1.2345679"])
 		assert.Equal(t, "second", headers["1.2345678901"])
+	})
+
+	t.Run("quoted explicit float stays distinct from quoted string", func(t *testing.T) {
+		cfg, err := parse(t, `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {!!float "1.2345678901": first, "1.2345678901": second}
+`)
+		require.NoError(t, err)
+		headers := cfg.Config.Clients[0].Headers
+		assert.Equal(t, "first", headers["1.2345679"])
+		assert.Equal(t, "second", headers["1.2345678901"])
+	})
+
+	t.Run("quoted explicit string tag stays verbatim", func(t *testing.T) {
+		cfg, err := parse(t, `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {!!str "yes": first, yes: second}
+`)
+		require.NoError(t, err)
+		headers := cfg.Config.Clients[0].Headers
+		assert.Equal(t, "first", headers["yes"])
+		assert.Equal(t, "second", headers["true"])
 	})
 
 	t.Run("explicit test hides merged duplicate", func(t *testing.T) {
