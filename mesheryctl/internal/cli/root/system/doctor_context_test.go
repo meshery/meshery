@@ -50,7 +50,8 @@ func TestDoctorContextSummary(t *testing.T) {
 	}
 
 	noToken := &config.Context{Endpoint: "http://a:9081", Platform: "docker"}
-	none := doctorContextSummary("A", noToken, doctorTokenState(noToken, nil))
+	noTokenCfg := &config.MesheryCtlConfig{Contexts: map[string]config.Context{"A": *noToken}}
+	none := doctorContextSummary("A", noToken, doctorTokenState(noTokenCfg, "A"))
 	if !strings.Contains(none, "Token    : not set") {
 		t.Fatalf("expected 'Token    : not set':\n%s", none)
 	}
@@ -69,15 +70,16 @@ func TestDoctorTokenState(t *testing.T) {
 	}
 	missing := filepath.Join(dir, "missing.json")
 	underFile := filepath.Join(present, "auth.json")
-	origAuth := utils.AuthConfigFile
-	utils.AuthConfigFile = filepath.Join(dir, "auth.json")
-	t.Cleanup(func() { utils.AuthConfigFile = origAuth })
+	origAuth, origFolder := utils.AuthConfigFile, utils.MesheryFolder
+	utils.AuthConfigFile, utils.MesheryFolder = filepath.Join(dir, "auth.json"), dir
+	t.Cleanup(func() { utils.AuthConfigFile, utils.MesheryFolder = origAuth, origFolder })
 
 	tokens := []config.Token{
 		{Name: "present", Location: present},
 		{Name: "missing", Location: missing},
 		{Name: "directory", Location: dir},
 		{Name: "under-file", Location: underFile},
+		{Name: "no-location"},
 	}
 	tests := map[string]struct {
 		token string
@@ -87,15 +89,24 @@ func TestDoctorTokenState(t *testing.T) {
 		"token file exists":         {"present", "configured"},
 		"token file is missing":     {"missing", "missing not found at " + missing},
 		"token not in meshconfig":   {"default", "default not found at " + utils.AuthConfigFile},
-		"token path is a directory": {"directory", "directory at " + dir + " is a directory, not a token file"},
+		"token path is a directory": {"directory", "directory at " + dir + " is not a regular file"},
+		// Requests read an entry with no location as the Meshery folder
+		// itself, which is not a token file either.
+		"token entry without location": {"no-location", "no-location at " + dir + " is not a regular file"},
 		// A path below a regular file fails with "not a directory", not
 		// "does not exist", so its reason is shown.
 		"token path cannot be checked": {"under-file", "under-file cannot be checked at " + underFile + ": "},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			got := doctorTokenState(&config.Context{Token: tt.token}, tokens)
-			if got != tt.want && !(strings.HasSuffix(tt.want, ": ") && strings.HasPrefix(got, tt.want)) {
+			cfg := &config.MesheryCtlConfig{
+				Contexts: map[string]config.Context{"local": {Token: tt.token}},
+				Tokens:   tokens,
+			}
+			got := doctorTokenState(cfg, "local")
+			// A want ending in ": " is a prefix; the OS error follows it.
+			prefixMatch := strings.HasSuffix(tt.want, ": ") && strings.HasPrefix(got, tt.want)
+			if got != tt.want && !prefixMatch {
 				t.Fatalf("got %q, want %q", got, tt.want)
 			}
 		})

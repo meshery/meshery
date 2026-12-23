@@ -65,11 +65,12 @@ var doctorCmd = &cobra.Command{
 	Use:   "doctor",
 	Short: "Diagnose the health of your Meshery setup",
 	Long: `Doctor prints the active Meshery context (endpoint, platform, provider and
-whether a token is configured) and then runs the full set of platform-appropriate
+whether its token file exists) and then runs the full set of platform-appropriate
 health checks - Docker or Kubernetes, component, version and operator checks - in a
 single command, finishing with a consolidated verdict. It exits non-zero if any
 check reports an issue. Unsupported platforms are rejected. Use --output-format
-json or yaml to get the result in a machine-readable form.`,
+json or yaml to get the result in a machine-readable form; there,
+tokenConfigured is true only when the token file exists.`,
 	Example: `
 // Diagnose the current Meshery setup
 mesheryctl system doctor
@@ -118,7 +119,7 @@ mesheryctl system doctor --output-format json`,
 		// In structured mode the checks keep logging exactly as in text mode (so
 		// the issue count is identical), but the log output is captured instead
 		// of reaching stdout, which must carry only the result document.
-		tokenState := doctorTokenState(currContext, hc.mctlCfg.Tokens)
+		tokenState := doctorTokenState(hc.mctlCfg, hc.mctlCfg.GetCurrentContextName())
 		var logged bytes.Buffer
 		if structured {
 			utils.Log.UpdateLogOutput(&logged)
@@ -260,34 +261,30 @@ func doctorContextSummary(name string, ctx *config.Context, tokenState string) s
 
 const doctorTokenConfigured = "configured"
 
-// doctorTokenState describes the token of ctx without reading it or writing
-// the meshconfig: "not set" when the context names no token, a "not found"
-// message when its file does not exist, the reason when the file cannot be
-// checked or is a directory, and otherwise "configured". A token
-// missing from the meshconfig resolves to auth.json, as it does for requests.
-func doctorTokenState(ctx *config.Context, tokens []config.Token) string {
-	if ctx.Token == "" {
+// doctorTokenState describes the token of the named context without reading
+// it or writing the meshconfig: "not set" when the context names no token, a
+// "not found" message when its file does not exist, the reason when the path
+// cannot be checked or is not a regular file, and otherwise "configured". The
+// token is resolved as requests resolve it (utils.EnsureContextToken), so one
+// missing from the meshconfig means auth.json.
+func doctorTokenState(mctlCfg *config.MesheryCtlConfig, contextName string) string {
+	token, err := mctlCfg.GetTokenForContext(contextName)
+	if token.Name == "" {
 		return "not set"
 	}
-	token := config.Token{Name: ctx.Token, Location: utils.AuthConfigFile}
-	for _, t := range tokens {
-		if t.Name == ctx.Token {
-			token = t
-			break
-		}
-	}
-	location, err := utils.GetTokenLocation(token)
 	if err != nil {
-		return fmt.Sprintf("%s: %v", ctx.Token, err)
+		token.Location = utils.AuthConfigFile
 	}
+	// GetTokenLocation does not fail; it only builds the path.
+	location, _ := utils.GetTokenLocation(token)
 	info, err := os.Stat(location)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return fmt.Sprintf("%s not found at %s", ctx.Token, location)
+		return fmt.Sprintf("%s not found at %s", token.Name, location)
 	case err != nil:
-		return fmt.Sprintf("%s cannot be checked at %s: %v", ctx.Token, location, err)
-	case info.IsDir():
-		return fmt.Sprintf("%s at %s is a directory, not a token file", ctx.Token, location)
+		return fmt.Sprintf("%s cannot be checked at %s: %v", token.Name, location, err)
+	case !info.Mode().IsRegular():
+		return fmt.Sprintf("%s at %s is not a regular file", token.Name, location)
 	}
 	return doctorTokenConfigured
 }

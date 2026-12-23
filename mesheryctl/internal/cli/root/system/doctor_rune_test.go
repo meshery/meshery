@@ -137,4 +137,13 @@ func TestDoctorRunEReportsMissingTokenFile(t *testing.T) {
 	if got.TokenConfigured {
 		t.Fatalf("token file %s does not exist, but tokenConfigured is true", filepath.Join(dir, "auth.json"))
 	}
+
+	// The text header names the missing file.
+	doctorOutputFormat = "text"
+	logs := utils.SetupMeshkitLoggerTesting(t, false)
+	_ = doctorCmd.RunE(doctorCmd, nil)
+	want := "Token    : default not found at " + filepath.Join(dir, "auth.json")
+	if !strings.Contains(logs.String(), want) {
+		t.Fatalf("text output does not contain %q:\n%s", want, logs.String())
+	}
 }
