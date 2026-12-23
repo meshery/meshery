@@ -1,12 +1,14 @@
 package models
 
 import (
+	"context"
 	stderrors "errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/httputil"
@@ -266,6 +268,98 @@ func TestRemoteProviderEventWritesDrainAndCloseTheResponseBody(t *testing.T) {
 				}
 				if got := closed.Load(); got != 1 {
 					t.Errorf("response body was closed %d times, want 1", got)
+				}
+			})
+		}
+	}
+}
+
+// stalledBody is the body of an answer that never ends: a read waits until the
+// request is given up, and reports what ended it.
+type stalledBody struct {
+	ctx   context.Context
+	ended chan<- error
+}
+
+func (b stalledBody) Read([]byte) (int, error) {
+	<-b.ctx.Done()
+	select {
+	case b.ended <- b.ctx.Err():
+	default:
+	}
+	return 0, b.ctx.Err()
+}
+
+func (stalledBody) Close() error { return nil }
+
+// A provider that answers one of these calls and then stalls, or never
+// answers, must not hold the call for good: the request has a deadline, and
+// draining the body ends with it. A stalled body does not change what the
+// call returns. The provider here is a transport, not a server, so nothing
+// has to arrive before the short deadline and the test cannot fail by timing.
+func TestRemoteProviderEventWritesGiveUpOnAStalledProvider(t *testing.T) {
+	old := providerEventWriteTimeout
+	providerEventWriteTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { providerEventWriteTimeout = old })
+
+	answers := []struct {
+		name       string
+		status     int // 0: the provider never answers
+		retryAfter string
+	}{
+		{"429 whose body never ends", http.StatusTooManyRequests, "23"},
+		{"no answer", 0, ""},
+	}
+
+	for _, call := range remoteEventCalls() {
+		if call.name == "GetEvents" || call.name == "GetEventTypes" {
+			continue
+		}
+		for _, answer := range answers {
+			t.Run(call.name+"/"+answer.name, func(t *testing.T) {
+				readEnded := make(chan error, 1)
+				provider := newTestRemoteProvider(t, "http://provider.invalid")
+				provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+				provider.requestHTTPClient = &http.Client{
+					Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+						if answer.status == 0 {
+							<-req.Context().Done()
+							return nil, req.Context().Err()
+						}
+						return &http.Response{
+							StatusCode: answer.status,
+							Header:     http.Header{"Retry-After": []string{answer.retryAfter}},
+							Body:       stalledBody{ctx: req.Context(), ended: readEnded},
+							Request:    req,
+						}, nil
+					}),
+				}
+
+				done := make(chan error, 1)
+				go func() { done <- call.call(provider, "test-user-jwt") }()
+
+				select {
+				case err := <-done:
+					if answer.status == 0 {
+						var unreachable *mkerrors.Error
+						if !stderrors.As(err, &unreachable) || unreachable.Code != ErrUnreachableRemoteProviderCode {
+							t.Fatalf("error = %v, want the unreachable provider error %s", err, ErrUnreachableRemoteProviderCode)
+						}
+						return
+					}
+					assertProviderStatusAndRetryAfter(t, err, answer.status, answer.retryAfter)
+					// The body was drained, and the deadline is what ended that: a
+					// request cancelled before the drain would end the read at once.
+					select {
+					case ended := <-readEnded:
+						if !stderrors.Is(ended, context.DeadlineExceeded) {
+							t.Errorf("the read of the stalled body ended with %v, want %v", ended, context.DeadlineExceeded)
+						}
+					default:
+						t.Error("the stalled body was never read: the call did not drain it")
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("call did not give up on a stalled provider; its handler would hang")
 				}
 			})
 		}
