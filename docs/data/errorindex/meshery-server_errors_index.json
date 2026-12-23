@@ -1018,7 +1018,7 @@
         "URL for load test could be invalid."
       ],
       "suggestedRemediation": [
-        "Please refer to: https://docs.meshery.io/tasks/performance-management"
+        "Please refer to: https://docs.meshery.io/guides/performance-management/performance-management/"
       ]
     },
     {
@@ -1724,12 +1724,12 @@
       "severity": "alert",
       "shortDescription": "could not get meshmodel entities",
       "probableCause": [
-        "Meshmodel entity could not be converted into valid json",
-        "data in the registry was inconsistent"
+        "The registry datastore could not be read",
+        "Meshmodel entity could not be converted into valid json"
       ],
       "suggestedRemediation": [
-        "make sure correct and consistent data is present inside the registry",
-        "drop the Meshmodel tables and restart Meshery server"
+        "Check that the Meshery datastore is reachable and not locked, then retry",
+        "If the failure persists, check the Meshery server logs for the underlying database error"
       ]
     },
     {
@@ -8156,6 +8156,91 @@
       "numericCode": "1526",
       "severity": "alert",
       "shortDescription": "Meshery Server could not carry saved connection types into the type column",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1527",
+      "moniker": "ErrMigrateMeshSyncIndexesCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1527",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1528",
+      "moniker": "ErrIgnoredDependencyCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1528",
+      "severity": "alert",
+      "shortDescription": "An ignored component depends on a component being removed",
+      "probableCause": [
+        "The component you are removing is still in the dependsOn list of the ignored component"
+      ],
+      "suggestedRemediation": [
+        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+      ]
+    },
+    {
+      "code": "meshery-server-1529",
+      "moniker": "ErrResultsProfileIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1529",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index saved performance results by profile",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1530",
+      "moniker": "ErrStartingMetricsServerCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1530",
+      "severity": "alert",
+      "shortDescription": "Error starting Prometheus metrics server",
+      "probableCause": [
+        "Check if METRICS_PORT is already bound to another process"
+      ],
+      "suggestedRemediation": [
+        "Specify an open port for METRICS_PORT or unset it to disable"
+      ]
+    },
+    {
+      "code": "meshery-server-1531",
+      "moniker": "ErrWorkspaceDesignMappingIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1531",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index workspace design mappings",
       "probableCause": [
         "The database is read-only, locked by another process or not reachable"
       ],

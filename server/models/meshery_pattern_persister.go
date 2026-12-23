@@ -228,10 +228,11 @@ func (mpp *MesheryPatternPersister) CloneMesheryPattern(patternID string, cloneP
 	if err != nil {
 		return nil, err
 	}
-	pf.ID = id
-	pf.Name = clonePatternRequest.Name
 	patterns.AssignVersion(pf)
-	patternFile, err := yaml.Marshal(pf)
+	// Splice the copy's id, name and first version into the source file
+	// instead of re-marshalling the parsed design, which drops unmodelled
+	// data (design metadata, component styles, metadata.dependsOn).
+	patternFile, err := savedPatternFile(mesheryPattern.PatternFile, pf.Version, &id, &clonePatternRequest.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +244,7 @@ func (mpp *MesheryPatternPersister) CloneMesheryPattern(patternID string, cloneP
 	clone := MesheryPattern{
 		ID:            &id,
 		Name:          clonePatternRequest.Name,
-		PatternFile:   string(patternFile),
+		PatternFile:   patternFile,
 		Location:      mesheryPattern.Location,
 		Visibility:    Private,
 		Type:          mesheryPattern.Type,
@@ -338,12 +339,28 @@ func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) 
 		pattern.ID = &id
 	}
 
+	// An ID may also be supplied for a new row (for example by a client or
+	// catalog seeding); only an existing row is an update.
+	exists := false
+	if !isNew {
+		var count int64
+		if err := mpp.DB.Model(&MesheryPattern{}).Where("id = ?", *pattern.ID).Count(&count).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
+		exists = count > 0
+	}
+
 	// A save stores the file with the version it assigned, so a design created
 	// or imported without one reports 0.0.1 instead of no version at all.
 	if err := setSavedVersion(pf, isNew); err != nil {
 		return marshalSaveError(err), err
 	}
-	stored, err := savedPatternFile(pattern.PatternFile, pf.Version)
+	var newID *core.Uuid
+	if !exists && pattern.Visibility != Published {
+		newID = pattern.ID
+	}
+	submittedFile := pattern.PatternFile
+	stored, err := savedPatternFile(submittedFile, pf.Version, newID, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -353,17 +370,6 @@ func (mpp *MesheryPatternPersister) SaveMesheryPattern(pattern *MesheryPattern) 
 	// owner contract as the GET paths. UserID/User are gorm:"-", so this is
 	// response shaping only - nothing extra is persisted.
 	stampLocalProviderOwner(pattern)
-
-	// An ID does not mean the row exists: clone and seeding save new rows
-	// under IDs they minted themselves.
-	exists := false
-	if !isNew {
-		var count int64
-		if err := mpp.DB.Model(&MesheryPattern{}).Where("id = ?", *pattern.ID).Count(&count).Error; err != nil {
-			return nil, ErrDBRead(err)
-		}
-		exists = count > 0
-	}
 
 	updated := exists
 	if exists {
@@ -422,8 +428,10 @@ func setSavedVersion(pf *design.PatternFile, isNew bool) error {
 	return nil
 }
 
-// savedPatternFile stamps the version into the submitted file instead of
-// re-marshalling the parsed design: yaml.Marshal drops keys the schema leaves
+// savedPatternFile stamps the version and, for a new local user design, its ID
+// (and, for a clone, its name)
+// into the submitted file instead of re-marshalling the parsed design:
+// yaml.Marshal drops keys the schema leaves
 // unmodelled (PatternFile_Metadata.AdditionalProperties is yaml:"-"), so the
 // save would lose submitted metadata it does not know.
 //
@@ -432,7 +440,7 @@ func setSavedVersion(pf *design.PatternFile, isNew bool) error {
 // into float64, so a buildId above 2^53 was stored as 9.007199254740992e+15.
 // The stored file stays JSON; readers parse with meshkit encoding.Unmarshal,
 // which accepts JSON and YAML.
-func savedPatternFile(patternFile, version string) (string, error) {
+func savedPatternFile(patternFile, version string, newID *core.Uuid, newName *string) (string, error) {
 	if json.Valid([]byte(patternFile)) {
 		var doc map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(patternFile), &doc); err != nil {
@@ -446,6 +454,20 @@ func savedPatternFile(patternFile, version string) (string, error) {
 			return "", err
 		}
 		doc["version"] = bytv
+		if newID != nil {
+			id, err := json.Marshal(newID)
+			if err != nil {
+				return "", err
+			}
+			doc["id"] = id
+		}
+		if newName != nil {
+			name, err := json.Marshal(*newName)
+			if err != nil {
+				return "", err
+			}
+			doc["name"] = name
+		}
 		byt, err := json.Marshal(doc)
 		if err != nil {
 			return "", err
@@ -460,6 +482,12 @@ func savedPatternFile(patternFile, version string) (string, error) {
 		doc = map[string]interface{}{}
 	}
 	doc["version"] = version
+	if newID != nil {
+		doc["id"] = newID.String()
+	}
+	if newName != nil {
+		doc["name"] = *newName
+	}
 	byt, err := yaml.Marshal(doc)
 	if err != nil {
 		return "", err
@@ -515,7 +543,11 @@ func (mpp *MesheryPatternPersister) SaveMesheryPatterns(mesheryPatterns []Mesher
 		if err := setSavedVersion(pf, isNew); err != nil {
 			return marshalSaveError(err), err
 		}
-		stored, err := savedPatternFile(pattern.PatternFile, pf.Version)
+		var newID *core.Uuid
+		if pattern.Visibility != Published {
+			newID = pattern.ID
+		}
+		stored, err := savedPatternFile(pattern.PatternFile, pf.Version, newID, nil)
 		if err != nil {
 			return nil, err
 		}

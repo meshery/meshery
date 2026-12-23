@@ -38,10 +38,11 @@ const (
 	ErrDesignInvalidApiResponseCode   = "mesheryctl-1199"
 	ErrEvaluateDesignCode             = "mesheryctl-1247"
 	ErrEvaluateDesignResponseCode     = "mesheryctl-1248"
+	ErrDesignInvalidSelectionCode     = "mesheryctl-1282"
 )
 
 const (
-	errUndeployMsg = `Usage: mesheryctl design undeploy -f [filepath]
+	errUndeployMsg = `Usage: mesheryctl design undeploy -f [file | URL]
 Example: mesheryctl design undeploy -f ./pattern.yml
 Description: Undeploy design`
 	errInvalidPathMsg = "file path %s is invalid. Enter a valid path"
@@ -106,7 +107,7 @@ func ErrUndeployDesign(err error) error {
 		[]string{"Undeploying design failed"},
 		[]string{"Unable to undeploy design due to empty path"},
 		[]string{"File path or design name not provided."},
-		[]string{"Provide a file path/design name.", `Usage: mesheryctl design undeploy -f [filepath]
+		[]string{"Provide a file path/design name.", `Usage: mesheryctl design undeploy -f [file | URL]
 Example: mesheryctl design undeploy -f ./pattern.yml
 Description: Undeploy design`})
 
@@ -155,6 +156,17 @@ func ErrDesignNameOrIDNotSpecified() error {
 		[]string{"No design name or ID was provided"},
 		[]string{"Command requires a design name or ID as argument"},
 		[]string{"Provide a design name or ID, or use '-a' flag to view all designs.\nRun 'mesheryctl design view --help' for usage details"})
+}
+
+// ErrDesignInvalidSelection reports a selection outside the designs that were
+// offered. The prompt keeps its index within range, so this guards a prompt
+// implementation that does not.
+func ErrDesignInvalidSelection(index, offered int) error {
+	return errors.New(ErrDesignInvalidSelectionCode, errors.Alert,
+		[]string{"Invalid design selection"},
+		[]string{fmt.Sprintf("Selection index %d is outside the %d designs offered", index, offered)},
+		[]string{"The selection prompt returned a design that was not offered"},
+		[]string{"Please run the command again and select one of the listed designs"})
 }
 
 func ErrDesignInvalidApiResponse(message string) error {

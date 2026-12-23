@@ -129,8 +129,190 @@ describe('buildUiSchema', () => {
     expect(uiSchema.items['ui:label']).toBe(false);
   });
 
+  it('sets ui:emptyValue on plain string array items', () => {
+    // A cleared item otherwise emits undefined, which ArrayField keeps as an
+    // empty slot and the design serialises as `null`.
+    const schema = {
+      type: 'object',
+      properties: { userGroups: { type: 'array', items: { type: 'string' } } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.userGroups.items['ui:emptyValue']).toBe('');
+  });
+
+  it('leaves enum array items alone so select widgets keep their own empty value', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        modes: { type: 'array', items: { type: 'string', enum: ['a', 'b'] } },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.modes.items).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves an empty enum array item alone, like any other enum', () => {
+    // An empty enum is still enum-constrained: the select widget resolves its
+    // own empty value, so the scalar empty value must not be applied.
+    const schema = {
+      type: 'object',
+      properties: { modes: { type: 'array', items: { type: 'string', enum: [] } } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.modes.items).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('sets ui:emptyValue on nullable string array items', () => {
+    // Nullability is spelled `nullable: true` beside `type: 'string'`, not as a
+    // type array, so the plain string check still matches it.
+    const schema = {
+      type: 'object',
+      properties: {
+        groups: { type: 'array', items: { type: 'string', nullable: true } },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.groups.items['ui:emptyValue']).toBe('');
+  });
+
+  it('sets ui:emptyValue on string array items that union formats via oneOf', () => {
+    // A scalar union still declares `type: 'string'`, so it keeps the empty
+    // string rather than serialising a cleared item as `null`.
+    const schema = {
+      type: 'object',
+      properties: {
+        peers: {
+          type: 'array',
+          items: {
+            type: 'string',
+            oneOf: [{ format: 'ipv4' }, { format: 'ipv6' }],
+          },
+        },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.peers.items['ui:emptyValue']).toBe('');
+  });
+
+  it('leaves object unions that only declare oneOf alone', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        rules: {
+          type: 'array',
+          items: {
+            oneOf: [{ required: ['value'] }, { required: ['valueFrom'] }],
+            properties: { value: { type: 'string' } },
+          },
+        },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.rules.items).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves object array items alone', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        rules: {
+          type: 'array',
+          items: { type: 'object', properties: { host: { type: 'string' } } },
+        },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.rules.items).not.toHaveProperty('ui:emptyValue');
+    // Descending still happens, and the nested string is unaffected.
+    expect(uiSchema.rules.items.host).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves tuple array items alone', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        pair: { type: 'array', items: [{ type: 'string' }, { type: 'string' }] },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.pair.items).not.toHaveProperty('ui:emptyValue');
+  });
+
   it('returns sane uiSchema when given an empty schema', () => {
     const uiSchema = buildUiSchema({});
     expect(uiSchema['ui:order']).toBeDefined();
+  });
+
+  it('sets ui:emptyValue on string fields that carry a non-empty default', () => {
+    const schema = {
+      type: 'object',
+      properties: { namespace: { type: 'string', default: 'default' } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.namespace['ui:emptyValue']).toBe('');
+  });
+
+  it('sets ui:emptyValue on numeric fields that carry a non-empty default', () => {
+    // 7,326 numeric fields across the model catalog have defaults and hit the
+    // same restore bug.
+    const schema = {
+      type: 'object',
+      properties: {
+        replicas: { type: 'integer', default: 4096 },
+        ratio: { type: 'number', default: 0.5 },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.replicas['ui:emptyValue']).toBe('');
+    expect(uiSchema.ratio['ui:emptyValue']).toBe('');
+  });
+
+  it('leaves numeric fields without a default alone', () => {
+    const schema = {
+      type: 'object',
+      properties: { count: { type: 'integer' } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.count).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves string fields without a default alone', () => {
+    const schema = {
+      type: 'object',
+      properties: { plain: { type: 'string' } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.plain).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves string fields with an empty-string default alone', () => {
+    // These already clear correctly; adding ui:emptyValue would turn an
+    // omitted key into `field: ""` in the design.
+    const schema = {
+      type: 'object',
+      properties: { provisioner: { type: 'string', default: '' } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.provisioner).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves enum fields alone so select widgets keep their own empty value', () => {
+    const schema = {
+      type: 'object',
+      properties: { mode: { type: 'string', enum: ['a', 'b'], default: 'a' } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.mode).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('translates x-rjsf-placeholder into ui:placeholder', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        name: { type: 'string', 'x-rjsf-placeholder': '<Name of the Component>' },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.name['ui:placeholder']).toBe('<Name of the Component>');
   });
 });

@@ -30,7 +30,7 @@ const ComponentTree = ({
 }: ComponentTreeProps) => {
   return (
     <SimpleTreeView
-      aria-label="controlled"
+      aria-label="Components"
       slots={{ collapseIcon: MinusSquare, expandIcon: PlusSquare, endIcon: DotSquare }}
       onExpandedItemsChange={handleToggle}
       onSelectedItemsChange={handleSelect}

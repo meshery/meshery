@@ -21,8 +21,12 @@ imagePullSecrets: []
 nameOverride: ""
 # By default, this is provided by the top-level chart as "meshery-xxxx"
 fullnameOverride: ""
-# By default, this is provided by the top-level chart as "meshery-server"
+# Use an existing ServiceAccount in place of the serviceAccount settings below.
 serviceAccountNameOverride: ""
+
+exports:
+  bundled:
+    _bundledWithMeshery: true
 
 serviceAccount:
   # Specifies whether a service account should be created
@@ -60,7 +64,8 @@ ingress:
 
   hosts:
     - host: chart-example.local
-      paths: []
+      paths:
+        - /
   tls: []
   #  - secretName: chart-example-tls
   #    hosts:

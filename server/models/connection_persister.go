@@ -13,6 +13,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/models/environments"
 	"github.com/meshery/meshkit/database"
+	mkerrors "github.com/meshery/meshkit/errors"
 	schemasConnection "github.com/meshery/schemas/models/v1beta3/connection"
 	schemasEnv "github.com/meshery/schemas/models/v1beta3/environment"
 	"gorm.io/gorm"
@@ -124,7 +125,10 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 	}
 	statusSummary, err := cp.getConnectionsStatusSummary()
 	if err != nil {
-		return nil, err
+		if code := mkerrors.GetCode(err); code != "" && code != "None" {
+			return nil, err
+		}
+		return nil, ErrDBRead(err)
 	}
 
 	connectionsPage := &connections.ConnectionPage{
@@ -317,23 +321,47 @@ func (cp *ConnectionPersister) UpdateConnectionStatusIf(connectionID core.Uuid, 
 }
 
 // UpdateConnectionByID persists updates to an existing connection while
-// preserving its original created_at timestamp, and returns the stored row.
+// preserving its original created_at timestamp (and stored owner when omitted),
+// returning ErrResultNotFound if no matching row exists.
 func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Connection) (*connections.Connection, error) {
-	res := cp.DB.Model(connection).Select("*").Omit("created_at").Updates(connection)
-	if res.Error != nil {
-		return nil, ErrDBPut(res.Error)
+	if cp == nil || cp.DB == nil {
+		return nil, ErrDBConnection
 	}
-	if res.RowsAffected == 0 {
-		if err := cp.DB.Save(connection).Error; err != nil {
-			return nil, ErrDBPut(err)
-		}
+	if connection == nil {
+		return nil, ErrDBPut(errors.New("connection cannot be nil"))
+	}
+	if connection.ID == uuid.Nil {
+		return nil, ErrResultNotFound(gorm.ErrRecordNotFound)
 	}
 
 	updatedConnection := connections.Connection{}
-	err := cp.DB.Model(&updatedConnection).Where("id = ?", connection.ID).First(&updatedConnection).Error
+	err := cp.DB.Transaction(func(tx *gorm.DB) error {
+		// Issue the UPDATE first so SQLite WAL takes a write lock immediately
+		// without upgrading an earlier read snapshot, reject soft-deleted rows,
+		// and omit owner when nil so direct callers cannot clear stored ownership.
+		omitCols := []string{"created_at", "deleted_at"}
+		if connection.Owner == nil {
+			omitCols = append(omitCols, "owner")
+		}
+		if err := tx.Model(connection).Where("id = ? AND deleted_at IS NULL", connection.ID).Select("*").Omit(omitCols...).Updates(connection).Error; err != nil {
+			return ErrDBPut(err)
+		}
+
+		if err := tx.Model(&updatedConnection).Where("id = ? AND deleted_at IS NULL", connection.ID).First(&updatedConnection).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrResultNotFound(err)
+			}
+			return ErrDBRead(err)
+		}
+		return nil
+	})
 	if err != nil {
+		if code := mkerrors.GetCode(err); code != "" && code != "None" {
+			return nil, err
+		}
 		return nil, ErrDBRead(err)
 	}
+
 	*connection = updatedConnection
 	return connection, nil
 }
