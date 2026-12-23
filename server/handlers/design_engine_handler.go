@@ -76,7 +76,7 @@ func (h *Handler) PatternFileHandler(
 
 	patternFileByte = []byte(payload.PatternFile)
 
-	queryParams, err := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade")
+	queryParams, err := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade", "wait")
 	if err != nil {
 		h.log.Error(err)
 		writeMeshkitError(rw, err, http.StatusBadRequest)
@@ -86,6 +86,15 @@ func (h *Handler) PatternFileHandler(
 	skipCRDAndOperator := queryParams["skipCRD"]
 	validate := queryParams["verify"]
 	upgradeExistingRelease := queryParams["upgrade"]
+	// wait is opt-in and off by default: without it deploy/undeploy succeed
+	// when the API server accepts each component, as before.
+	waitForReady := queryParams["wait"]
+	waitTimeout, err := extractWaitTimeout(r)
+	if err != nil {
+		h.log.Error(err)
+		writeMeshkitError(rw, err, http.StatusBadRequest)
+		return
+	}
 
 	isDelete := r.Method == http.MethodDelete
 	action := "deploy"
@@ -163,6 +172,8 @@ func (h *Handler) PatternFileHandler(
 		DryRun:                 isDryRun,
 		SkipCRDAndOperator:     skipCRDAndOperator,
 		UpgradeExistingRelease: upgradeExistingRelease,
+		WaitForReady:           waitForReady,
+		WaitTimeout:            waitTimeout,
 		SkipPrintLogs:          viper.GetBool("DEBUG"),
 		Registry:               h.registryManager,
 		EventBroadcaster:       h.config.EventBroadcaster,
@@ -254,6 +265,8 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			skipPrintLogs:          opts.SkipPrintLogs,
 			skipCrdAndOperator:     opts.SkipCRDAndOperator,
 			upgradeExistingRelease: opts.UpgradeExistingRelease,
+			waitForReady:           opts.WaitForReady,
+			waitTimeout:            opts.WaitTimeout,
 			ctxTokubeconfig:        ctxToconfig,
 			accumulatedMsgs:        []string{},
 			err:                    nil,
@@ -347,6 +360,8 @@ type serviceActionProvider struct {
 	// kubecontext     *models.K8sContext
 	skipCrdAndOperator     bool
 	upgradeExistingRelease bool
+	waitForReady           bool
+	waitTimeout            time.Duration
 	skipPrintLogs          bool
 	accumulatedMsgs        []string
 	err                    error
@@ -615,7 +630,7 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 			if ctx == nil {
 				ctx = context.TODO()
 			}
-			resp, err := patterns.Process(
+			resp, err := patterns.ProcessWithOptions(
 				ctx,
 				kconfigs,
 				[]component.ComponentDefinition{ccp.Component},
@@ -627,10 +642,16 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 				host,
 				sap.skipCrdAndOperator,
 				sap.upgradeExistingRelease,
+				k8s.DeployOptions{WaitForReady: sap.waitForReady, WaitTimeout: sap.waitTimeout},
 			)
 			return resp, err
 		}
 
+		if sap.waitForReady {
+			// Adapters apply through gRPC and cannot report readiness, so
+			// waiting there would silently not wait. Fail explicitly instead.
+			return nil, fmt.Errorf("wait-for-ready is not supported for adapter-provisioned component %s", ccp.Component.DisplayName)
+		}
 		hostName, err := utils.Cast[string](host.Metadata["host_name"])
 		if err != nil {
 			return nil, fmt.Errorf("error execute operation on %v: %v", host, err)
@@ -738,3 +759,18 @@ func (sap *serviceActionProvider) provisionOnAdapter(ctx context.Context, hostNa
 // 		svc.ID.String(),
 // 	)
 // }
+
+// extractWaitTimeout reads the optional waitTimeout query parameter (a Go
+// duration such as "90s" or "2m") bounding a wait-for-ready deploy. Absent
+// means the deploy default; it is only meaningful together with wait=true.
+func extractWaitTimeout(r *http.Request) (time.Duration, error) {
+	raw := r.URL.Query().Get("waitTimeout")
+	if raw == "" {
+		return 0, nil
+	}
+	timeout, err := time.ParseDuration(raw)
+	if err != nil || timeout <= 0 {
+		return 0, ErrInvalidWaitTimeout(raw)
+	}
+	return timeout, nil
+}

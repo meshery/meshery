@@ -981,3 +981,31 @@ func TestServiceInfoProviderGetMesheryPatternResource(t *testing.T) {
 		}
 	})
 }
+
+func TestExtractWaitTimeout(t *testing.T) {
+	cases := []struct {
+		name    string
+		url     string
+		want    string
+		wantErr bool
+	}{
+		{"absent means default", "/api/pattern/deploy?wait=true", "0s", false},
+		{"seconds", "/api/pattern/deploy?wait=true&waitTimeout=90s", "1m30s", false},
+		{"invalid", "/api/pattern/deploy?wait=true&waitTimeout=soon", "", true},
+		{"non-positive", "/api/pattern/deploy?wait=true&waitTimeout=-5s", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := extractWaitTimeout(httptest.NewRequest(http.MethodPost, tc.url, nil))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("extractWaitTimeout(%s) error = nil, want error", tc.url)
+				}
+				return
+			}
+			if err != nil || got.String() != tc.want {
+				t.Fatalf("extractWaitTimeout(%s) = (%v, %v), want (%s, nil)", tc.url, got, err, tc.want)
+			}
+		})
+	}
+}

@@ -251,6 +251,7 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
+	ErrInvalidWaitTimeoutCode     = "meshery-server-1533"
 )
 
 var (
@@ -1379,5 +1380,18 @@ func ErrInvalidBoolQueryParam(param, value string) error {
 		[]string{fmt.Sprintf("query parameter %q must be a boolean, got %q", param, value)},
 		[]string{"The value is not a recognized boolean literal"},
 		[]string{"Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"},
+	)
+}
+
+// ErrInvalidWaitTimeout is returned when waitTimeout is present but is not a
+// positive duration.
+func ErrInvalidWaitTimeout(value string) error {
+	return errors.New(
+		ErrInvalidWaitTimeoutCode,
+		errors.Alert,
+		[]string{"Invalid waitTimeout query parameter"},
+		[]string{fmt.Sprintf("query parameter %q must be a positive duration, got %q", "waitTimeout", value)},
+		[]string{"The value is not a recognized positive duration"},
+		[]string{"Use a duration such as 90s or 2m, or omit the parameter"},
 	)
 }
