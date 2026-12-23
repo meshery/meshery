@@ -2,11 +2,13 @@ package perf
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -573,6 +575,40 @@ test:
 `,
 			want: `duplicate request option "true"`,
 		},
+		{
+			name: "plain yes and true key collision",
+			config: `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {yes: first, true: second}
+`,
+			want: `duplicate request option "true"`,
+		},
+		{
+			name: "float key collision",
+			config: `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {1.2345678901: first, "1.2345679": second}
+`,
+			want: `duplicate request option "1.2345679"`,
+		},
+		{
+			name: "explicit float key collision",
+			config: `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {!!float 1: first, 1: second}
+`,
+			want: `duplicate request option "1"`,
+		},
+		{
+			name: "merged test and clients",
+			config: `base: &b {test: {clients: [{endpointUrls: [https://meshery.io], headers: {X-Test: first, X-Test: second}}]}}
+<<: *b
+`,
+			want: `duplicate request option "X-Test"`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parse(t, tc.config)
@@ -604,6 +640,65 @@ test:
 		headers := cfg.Config.Clients[0].Headers
 		assert.Equal(t, "first", headers["01"])
 		assert.Equal(t, "second", headers["1"])
+	})
+
+	t.Run("quoted yes stays distinct from plain yes", func(t *testing.T) {
+		cfg, err := parse(t, `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {"yes": first, yes: second}
+`)
+		require.NoError(t, err)
+		headers := cfg.Config.Clients[0].Headers
+		assert.Equal(t, "first", headers["yes"])
+		assert.Equal(t, "second", headers["true"])
+	})
+
+	t.Run("float key uses decoder formatting", func(t *testing.T) {
+		cfg, err := parse(t, `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {1.2345678901: first, "1.2345678901": second}
+`)
+		require.NoError(t, err)
+		headers := cfg.Config.Clients[0].Headers
+		assert.Equal(t, "first", headers["1.2345679"])
+		assert.Equal(t, "second", headers["1.2345678901"])
+	})
+
+	t.Run("explicit test hides merged duplicate", func(t *testing.T) {
+		cfg, err := parse(t, `base: &b {test: {clients: [{endpointUrls: [https://meshery.io], headers: {X-Test: first, X-Test: second}}]}}
+<<: *b
+test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {X-Test: ok}
+`)
+		require.NoError(t, err)
+		assert.Equal(t, "ok", cfg.Config.Clients[0].Headers["X-Test"])
+	})
+
+	mergeDAG := func(levels int) string {
+		var b strings.Builder
+		b.WriteString("a0: &a0 {X: v}\n")
+		for i := 1; i <= levels; i++ {
+			fmt.Fprintf(&b, "a%d: &a%d {<<: [*a%d, *a%d]}\n", i, i, i-1, i-1)
+		}
+		fmt.Fprintf(&b, "test:\n  clients:\n    - endpointUrls: [https://meshery.io]\n      headers: {<<: *a%d}\n", levels)
+		return b.String()
+	}
+
+	t.Run("shared merge DAG validates", func(t *testing.T) {
+		cfg, err := parse(t, mergeDAG(8))
+		require.NoError(t, err)
+		assert.Equal(t, "v", cfg.Config.Clients[0].Headers["X"])
+	})
+
+	t.Run("deep shared merge DAG does not hang", func(t *testing.T) {
+		// The final decoder rejects this as excessive aliasing; validation must
+		// finish without walking the 2^30 paths first.
+		_, err := parse(t, mergeDAG(30))
+		require.ErrorContains(t, err, "excessive aliasing")
 	})
 
 	t.Run("merge source precedence", func(t *testing.T) {

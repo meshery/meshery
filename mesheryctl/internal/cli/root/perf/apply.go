@@ -143,33 +143,79 @@ func smpAllMergeSources(node *yamlv3.Node, visited map[*yamlv3.Node]struct{}) []
 }
 
 // smpOptionKey formats an option key the way the final YAML decoder resolves
-// it, so keys that collide after resolution (such as 1 and 01) are compared as
-// one name.
+// it. Quoted and explicitly tagged string keys stay verbatim; other scalars are
+// resolved with YAML 1.1 (yaml.v2) semantics and formatted like ghodss/yaml.
 func smpOptionKey(node *yamlv3.Node) string {
 	node = resolveSMPNode(node)
-	if node == nil || node.Kind != yamlv3.ScalarNode {
-		if node == nil {
-			return ""
-		}
+	if node == nil {
+		return ""
+	}
+	if node.Kind != yamlv3.ScalarNode {
 		return node.Value
 	}
-	if node.Tag == "!!str" {
+	const quoteStyles = yamlv3.DoubleQuotedStyle | yamlv3.SingleQuotedStyle | yamlv3.LiteralStyle | yamlv3.FoldedStyle
+	if node.Style&quoteStyles != 0 {
+		return node.Value
+	}
+	if node.Style&yamlv3.TaggedStyle != 0 && node.Tag == "!!str" {
 		return node.Value
 	}
 	var value any
-	if err := yamlv2.Unmarshal([]byte(node.Value), &value); err == nil {
-		return fmt.Sprint(value)
+	if err := yamlv2.Unmarshal([]byte(node.Value), &value); err != nil {
+		return node.Value
 	}
-	return node.Value
+	if node.Style&yamlv3.TaggedStyle != 0 && node.Tag == "!!float" {
+		switch typed := value.(type) {
+		case int:
+			value = float64(typed)
+		case int64:
+			value = float64(typed)
+		}
+	}
+	return smpFormatOptionKey(value)
+}
+
+// smpFormatOptionKey mirrors ghodss/yaml's conversion of resolved YAML map keys
+// to JSON object names.
+func smpFormatOptionKey(value any) string {
+	switch typed := value.(type) {
+	case string:
+		return typed
+	case int:
+		return strconv.Itoa(typed)
+	case int64:
+		return strconv.FormatInt(typed, 10)
+	case float64:
+		s := strconv.FormatFloat(typed, 'g', -1, 32)
+		switch s {
+		case "+Inf":
+			return ".inf"
+		case "-Inf":
+			return "-.inf"
+		case "NaN":
+			return ".nan"
+		}
+		return s
+	case bool:
+		if typed {
+			return "true"
+		}
+		return "false"
+	}
+	return fmt.Sprint(value)
 }
 
 // checkSMPOptionMapping rejects duplicate keys in a headers or cookies mapping,
 // including duplicates inside YAML merge sources. An explicit key overriding an
 // inherited key, and precedence between merge sources, stay valid because only
-// duplicates within the same mapping are rejected.
-func checkSMPOptionMapping(node *yamlv3.Node, seen map[string]struct{}, visiting map[*yamlv3.Node]struct{}) error {
+// duplicates within the same mapping are rejected. visiting detects cyclic
+// merges; done skips mappings already validated in this traversal.
+func checkSMPOptionMapping(node *yamlv3.Node, seen map[string]struct{}, visiting, done map[*yamlv3.Node]struct{}) error {
 	node = resolveSMPNode(node)
 	if node == nil || node.Kind != yamlv3.MappingNode {
+		return nil
+	}
+	if _, complete := done[node]; complete {
 		return nil
 	}
 	if _, cycle := visiting[node]; cycle {
@@ -181,7 +227,7 @@ func checkSMPOptionMapping(node *yamlv3.Node, seen map[string]struct{}, visiting
 		key := node.Content[i]
 		if isSMPMergeKey(key) {
 			for _, source := range smpMergeValueSources(node.Content[i+1]) {
-				if err := checkSMPOptionMapping(source, make(map[string]struct{}), visiting); err != nil {
+				if err := checkSMPOptionMapping(source, make(map[string]struct{}), visiting, done); err != nil {
 					return err
 				}
 			}
@@ -192,6 +238,30 @@ func checkSMPOptionMapping(node *yamlv3.Node, seen map[string]struct{}, visiting
 			return fmt.Errorf("duplicate request option %q", name)
 		}
 		seen[name] = struct{}{}
+	}
+	done[node] = struct{}{}
+	return nil
+}
+
+// smpEffectiveFieldNodes returns the direct values for name when present, or
+// else the values inherited through YAML merge keys. An explicit key hides
+// merged ones and earlier merge sources take precedence over later ones.
+func smpEffectiveFieldNodes(mapping *yamlv3.Node, name string, visited map[*yamlv3.Node]struct{}) []*yamlv3.Node {
+	mapping = resolveSMPNode(mapping)
+	if mapping == nil || mapping.Kind != yamlv3.MappingNode {
+		return nil
+	}
+	if _, seen := visited[mapping]; seen {
+		return nil
+	}
+	visited[mapping] = struct{}{}
+	if values := smpFieldNodes(mapping, name); len(values) > 0 {
+		return values
+	}
+	for _, source := range smpMergeSources(mapping) {
+		if values := smpEffectiveFieldNodes(source, name, visited); len(values) > 0 {
+			return values
+		}
 	}
 	return nil
 }
@@ -204,7 +274,7 @@ func checkSMPRequestKeys(client *yamlv3.Node) error {
 	for _, name := range []string{"headers", "cookies"} {
 		seen := make(map[string]struct{})
 		for _, value := range smpFieldNodes(client, name) {
-			if err := checkSMPOptionMapping(value, seen, make(map[*yamlv3.Node]struct{})); err != nil {
+			if err := checkSMPOptionMapping(value, seen, make(map[*yamlv3.Node]struct{}), make(map[*yamlv3.Node]struct{})); err != nil {
 				return err
 			}
 		}
@@ -212,7 +282,7 @@ func checkSMPRequestKeys(client *yamlv3.Node) error {
 		// decoded client omits them, so check those mappings here as well.
 		for _, source := range smpAllMergeSources(client, map[*yamlv3.Node]struct{}{}) {
 			for _, value := range smpFieldNodes(source, name) {
-				if err := checkSMPOptionMapping(value, make(map[string]struct{}), make(map[*yamlv3.Node]struct{})); err != nil {
+				if err := checkSMPOptionMapping(value, make(map[string]struct{}), make(map[*yamlv3.Node]struct{}), make(map[*yamlv3.Node]struct{})); err != nil {
 					return err
 				}
 			}
@@ -236,8 +306,8 @@ func loadSMPConfigFile(path string) (*servermodels.PerformanceTestConfigFile, []
 	if root != nil && root.Kind == yamlv3.DocumentNode && len(root.Content) > 0 {
 		root = resolveSMPNode(root.Content[0])
 	}
-	for _, value := range smpFieldNodes(root, "test") {
-		for _, value := range smpFieldNodes(value, "clients") {
+	for _, value := range smpEffectiveFieldNodes(root, "test", map[*yamlv3.Node]struct{}{}) {
+		for _, value := range smpEffectiveFieldNodes(value, "clients", map[*yamlv3.Node]struct{}{}) {
 			clients := resolveSMPNode(value)
 			if clients == nil || clients.Kind != yamlv3.SequenceNode || len(clients.Content) == 0 {
 				continue
