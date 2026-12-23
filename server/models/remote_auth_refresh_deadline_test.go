@@ -74,7 +74,7 @@ func secondBodyPendingTestClient(reading chan struct{}) *http.Client {
 	readingOnce := &sync.Once{}
 	never := make(chan struct{})
 	return &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		var body io.ReadCloser = io.NopCloser(strings.NewReader("unauthorized"))
+		body := io.NopCloser(strings.NewReader("unauthorized"))
 		if requests.Add(1) == 2 {
 			body = pendingBody{ctx: req.Context(), reading: reading, once: readingOnce, release: never}
 		}
@@ -323,7 +323,7 @@ func TestRemoteProviderDoRequestKeepsUnauthorizedWhenContextEndsBeforeRefresh(t 
 
 		// Let the refresh finish, so that the first caller is not left running.
 		release()
-		awaitDoRequestFailure(t, first)
+		_ = awaitDoRequestFailure(t, first)
 	})
 }
 
