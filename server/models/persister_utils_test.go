@@ -2,7 +2,9 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -53,6 +55,35 @@ func TestPaginateHugePageReturnsNoRows(t *testing.T) {
 			}
 			if len(rows) != tc.want {
 				t.Fatalf("page %d size %d returned %d rows, want %d", tc.page, tc.pageSize, len(rows), tc.want)
+			}
+		})
+	}
+}
+
+// gorm treats a negative limit as no limit, so the rows returned for a huge
+// page size look the same whether or not the limit was clamped. Check the
+// generated statement to prove the limit is a real, positive bound.
+func TestPaginateClampsTheLimit(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DryRun: true})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+
+	tests := []struct {
+		name     string
+		pageSize uint
+		wantSQL  string
+	}{
+		{"page size above math.MaxInt", math.MaxUint, fmt.Sprintf("LIMIT %d", math.MaxInt)},
+		{"page size of math.MaxInt", uint(math.MaxInt), fmt.Sprintf("LIMIT %d", math.MaxInt)},
+		{"ordinary page size", 25, "LIMIT 25"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var rows []paginateRow
+			stmt := db.Model(&paginateRow{}).Scopes(Paginate(0, tc.pageSize)).Find(&rows).Statement
+			if sql := stmt.SQL.String(); !strings.Contains(sql, tc.wantSQL) {
+				t.Fatalf("statement %q does not contain %q", sql, tc.wantSQL)
 			}
 		})
 	}
