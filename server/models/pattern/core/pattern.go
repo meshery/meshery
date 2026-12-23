@@ -337,23 +337,26 @@ var ErrEmptyK8sManifest = ErrParseK8sManifest(fmt.Errorf("kubernetes manifest is
 // both are filled in from the list: DeploymentList items become
 // apps/v1 Deployments. A typed kind without items is returned unchanged, so
 // a resource whose kind merely ends in "List" still imports as itself.
-// Malformed items are reported by reference instead of being silently
-// skipped, so the caller can name them in its error.
-func expandK8sListManifest(manifest map[string]interface{}) (resources []map[string]interface{}, malformed []string) {
+// Malformed items and empty lists are reported by reference instead of
+// being silently skipped, so the caller can name them in its error.
+func expandK8sListManifest(manifest map[string]interface{}) (resources []map[string]interface{}, malformed, empty []string) {
 	kind, _ := mutils.Cast[string](manifest["kind"])
 	itemsValue, hasItems := manifest["items"]
 	isTypedList := hasItems && len(kind) > len("List") && strings.HasSuffix(kind, "List")
 	if kind != "List" && !isTypedList {
-		return []map[string]interface{}{manifest}, nil
+		return []map[string]interface{}{manifest}, nil, nil
 	}
 
 	if itemsValue == nil {
 		// An empty list contributes no resources.
-		return nil, nil
+		return nil, nil, []string{k8sResourceRef(manifest)}
 	}
 	items, ok := itemsValue.([]interface{})
 	if !ok {
-		return nil, []string{fmt.Sprintf("%s items", k8sResourceRef(manifest))}
+		return nil, []string{fmt.Sprintf("%s items", k8sResourceRef(manifest))}, nil
+	}
+	if len(items) == 0 {
+		return nil, nil, []string{k8sResourceRef(manifest)}
 	}
 
 	apiVersion, _ := mutils.Cast[string](manifest["apiVersion"])
@@ -380,12 +383,13 @@ func expandK8sListManifest(manifest map[string]interface{}) (resources []map[str
 		}
 
 		// Items may themselves be lists; expand them the same way.
-		nested, nestedMalformed := expandK8sListManifest(resource)
+		nested, nestedMalformed, nestedEmpty := expandK8sListManifest(resource)
 		resources = append(resources, nested...)
 		malformed = append(malformed, nestedMalformed...)
+		empty = append(empty, nestedEmpty...)
 	}
 
-	return resources, malformed
+	return resources, malformed, empty
 }
 
 func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bool, reg *registry.RegistryManager) (pattern.PatternFile, error) {
@@ -402,6 +406,7 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 	decoder := yaml.NewDecoder(bytes.NewBufferString(data))
 	resourceCount := 0
 	var unmatchedResources []string
+	var emptyLists []string
 
 	for {
 		manifest := map[string]interface{}{}
@@ -428,7 +433,8 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 
 		// Expand List and typed List kinds (e.g. DeploymentList) into
 		// their items; every other manifest is a single resource.
-		resources, malformed := expandK8sListManifest(manifest)
+		resources, malformed, empty := expandK8sListManifest(manifest)
+		emptyLists = append(emptyLists, empty...)
 		for _, ref := range malformed {
 			resourceCount++
 			if ignoreErrors {
@@ -453,6 +459,17 @@ func NewPatternFileFromK8sManifest(data string, fileName string, ignoreErrors bo
 	}
 
 	if resourceCount == 0 {
+		// A manifest holding only empty lists is still an empty manifest,
+		// but name the list(s) so the user can see what was empty instead
+		// of getting a bare "manifest is empty".
+		if len(emptyLists) > 0 {
+			named := emptyLists
+			if len(emptyLists) > maxUnmatchedResourcesInError {
+				named = append([]string{}, emptyLists[:maxUnmatchedResourcesInError]...)
+				named = append(named, fmt.Sprintf("and %d more", len(emptyLists)-maxUnmatchedResourcesInError))
+			}
+			return pattern, fmt.Errorf("kubernetes manifest contains only empty list(s) with no items: %s: %w", strings.Join(named, ", "), ErrEmptyK8sManifest)
+		}
 		return pattern, ErrEmptyK8sManifest
 	}
 

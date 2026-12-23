@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -251,6 +252,173 @@ metadata:
 	// away into an empty manifest.
 	if err == nil || !strings.Contains(err.Error(), "apps/v1 DeploymentList") {
 		t.Errorf("expected error naming the unmatched DeploymentList, got: %v", err)
+	}
+}
+
+func TestNewPatternFileFromK8sManifest_EmptyTypedListIsNamedInError(t *testing.T) {
+	// Arrange: a typed list with no items, as `kubectl get deployments -o
+	// yaml` emits for an empty namespace, in both spellings.
+	for _, items := range []string{"items: []", "items: null"} {
+		t.Run(items, func(t *testing.T) {
+			reg := newEmptyTestRegistry(t)
+			manifest := "apiVersion: apps/v1\nkind: DeploymentList\n" + items + "\n"
+
+			// Act
+			design, err := NewPatternFileFromK8sManifest(manifest, "deployments.yaml", true, reg)
+
+			// Assert: still the empty-manifest error, but it names the
+			// empty list instead of only saying the manifest is empty.
+			if !errors.Is(err, ErrEmptyK8sManifest) {
+				t.Fatalf("expected ErrEmptyK8sManifest, got: %v", err)
+			}
+			for _, want := range []string{"empty list", "apps/v1 DeploymentList"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("expected error to contain %q, got: %v", want, err)
+				}
+			}
+			if len(design.Components) != 0 {
+				t.Errorf("expected 0 components, got %d", len(design.Components))
+			}
+		})
+	}
+}
+
+func TestNewPatternFileFromK8sManifest_EmptyListAlongsideResourceImports(t *testing.T) {
+	// Arrange: an empty typed list next to a real resource.
+	reg := newEmptyTestRegistry(t)
+	seedTestComponent(t, reg, "Deployment", "apps/v1")
+	manifest := `apiVersion: apps/v1
+kind: DeploymentList
+items: []
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+`
+
+	// Act
+	design, err := NewPatternFileFromK8sManifest(manifest, "deployments.yaml", true, reg)
+
+	// Assert: the empty list contributes nothing and does not fail the
+	// import of the resource that is there.
+	if err != nil {
+		t.Fatalf("expected import to succeed, got: %v", err)
+	}
+	if len(design.Components) != 1 || design.Components[0].DisplayName != "web" {
+		t.Errorf("expected only the web component, got %d components", len(design.Components))
+	}
+}
+
+func TestNewPatternFileFromK8sManifest_GenericListExpandsIntoItems(t *testing.T) {
+	// Arrange: a generic List, whose items carry their own kind and
+	// apiVersion and may mix kinds.
+	reg := newEmptyTestRegistry(t)
+	seedTestComponent(t, reg, "Deployment", "apps/v1")
+	seedTestComponent(t, reg, "Service", "v1")
+	manifest := `apiVersion: v1
+kind: List
+items:
+- apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: web
+- apiVersion: v1
+  kind: Service
+  metadata:
+    name: web
+`
+
+	// Act
+	design, err := NewPatternFileFromK8sManifest(manifest, "web.yaml", false, reg)
+
+	// Assert: one component per item, each keeping its own kind/version.
+	if err != nil {
+		t.Fatalf("expected generic list import to succeed, got: %v", err)
+	}
+	if len(design.Components) != 2 {
+		t.Fatalf("expected 2 components, got %d", len(design.Components))
+	}
+	want := []struct{ kind, version string }{{"Deployment", "apps/v1"}, {"Service", "v1"}}
+	for i, w := range want {
+		comp := design.Components[i]
+		if comp.Component.Kind != w.kind || comp.Component.Version != w.version {
+			t.Errorf("component %d: expected %s %s, got %s %s", i, w.version, w.kind, comp.Component.Version, comp.Component.Kind)
+		}
+	}
+}
+
+func TestNewPatternFileFromK8sManifest_MalformedListItemWithIgnoreErrors(t *testing.T) {
+	// Arrange: a typed list with one valid item and one malformed item.
+	reg := newEmptyTestRegistry(t)
+	seedTestComponent(t, reg, "Deployment", "apps/v1")
+	manifest := `apiVersion: apps/v1
+kind: DeploymentList
+items:
+- metadata:
+    name: web
+- not-a-resource
+`
+
+	// Act
+	design, err := NewPatternFileFromK8sManifest(manifest, "deployments.yaml", true, reg)
+
+	// Assert: with ignoreErrors the malformed item is dropped and the
+	// valid item still imports.
+	if err != nil {
+		t.Fatalf("expected import to succeed with ignoreErrors, got: %v", err)
+	}
+	if len(design.Components) != 1 || design.Components[0].DisplayName != "web" {
+		t.Fatalf("expected only the web component, got %d components", len(design.Components))
+	}
+
+	// A list whose only item is malformed must still fail loudly and name
+	// the item, rather than returning an empty design.
+	onlyMalformed := `apiVersion: apps/v1
+kind: DeploymentList
+items:
+- not-a-resource
+`
+	_, err = NewPatternFileFromK8sManifest(onlyMalformed, "deployments.yaml", true, reg)
+	if err == nil || !strings.Contains(err.Error(), "apps/v1 DeploymentList item 0") {
+		t.Errorf("expected error naming the malformed item, got: %v", err)
+	}
+}
+
+func TestNewPatternFileFromK8sManifest_NestedTypedListExpandsIntoItems(t *testing.T) {
+	// Arrange: a typed list nested inside another typed list; the inner
+	// items omit kind and apiVersion.
+	reg := newEmptyTestRegistry(t)
+	seedTestComponent(t, reg, "Deployment", "apps/v1")
+	manifest := `apiVersion: apps/v1
+kind: DeploymentList
+items:
+- kind: DeploymentList
+  items:
+  - metadata:
+      name: web
+  - metadata:
+      name: api
+`
+
+	// Act
+	design, err := NewPatternFileFromK8sManifest(manifest, "deployments.yaml", false, reg)
+
+	// Assert: the inner list expands the same way as the outer one.
+	if err != nil {
+		t.Fatalf("expected nested list import to succeed, got: %v", err)
+	}
+	if len(design.Components) != 2 {
+		t.Fatalf("expected 2 components, got %d", len(design.Components))
+	}
+	for i, wantName := range []string{"web", "api"} {
+		comp := design.Components[i]
+		if comp.DisplayName != wantName {
+			t.Errorf("component %d: expected name %q, got %q", i, wantName, comp.DisplayName)
+		}
+		if comp.Component.Kind != "Deployment" || comp.Component.Version != "apps/v1" {
+			t.Errorf("component %d: expected apps/v1 Deployment, got %s %s", i, comp.Component.Version, comp.Component.Kind)
+		}
 	}
 }
 
