@@ -114,6 +114,25 @@ describe('MeshSync stepper error feedback', () => {
     expect(notify.mock.calls[0][0]).toMatchObject({ event_type: expect.anything() });
     expect(notify.mock.calls[0][0].message).toContain('boom');
     expect(handleNext).not.toHaveBeenCalled();
+    expect(screen.getByText('Registration Failed')).toBeDefined();
+  });
+
+  it('retries starting the registration for the same kind', async () => {
+    processConnectionRegistration
+      .mockReturnValueOnce(rejectWith({}))
+      .mockReturnValueOnce(resolveWith({ connection: {}, credential: {} }));
+    const handleNext = vi.fn();
+    render(<SelectConnection setSharedData={vi.fn()} handleNext={handleNext} />);
+
+    fireEvent.click(screen.getByText('pick-prometheus'));
+    fireEvent.click(await screen.findByText('Retry'));
+
+    await waitFor(() => expect(handleNext).toHaveBeenCalledTimes(1));
+    expect(processConnectionRegistration.mock.calls.map(([arg]) => arg.body)).toEqual([
+      { kind: 'Prometheus', status: 'initialize' },
+      { kind: 'Prometheus', status: 'initialize' },
+    ]);
+    expect(screen.queryByText('Registration Failed')).toBeNull();
   });
 
   it('notifies and offers a verification retry when verification fails', async () => {
@@ -157,9 +176,48 @@ describe('MeshSync stepper error feedback', () => {
     expect(screen.getByText('Connection Failed')).toBeDefined();
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify.mock.calls[0][0].message).toContain('Unable to connect to prometheus');
+    // The credential was verified for this registration; it must not change
+    // before the connect retry, and the button says what it will do.
+    expect(screen.getByText('Retry Connect')).toBeDefined();
+    expect((document.getElementById('bypass_verification') as HTMLInputElement).disabled).toBe(
+      true,
+    );
 
     fireEvent.click(screen.getByText('Retry'));
     await screen.findByText('Credential for prometheus created');
     expect(statusesSent()).toEqual(['register', 'connect', 'connect']);
+  });
+
+  it('shows success only after connect finishes and ignores clicks while it is in flight', async () => {
+    let finishConnect: (value: unknown) => void = () => {};
+    processConnectionRegistration.mockReturnValueOnce(resolveWith()).mockReturnValueOnce({
+      unwrap: () =>
+        new Promise((resolve) => {
+          finishConnect = resolve;
+        }),
+    });
+    const handleNext = vi.fn();
+    render(
+      <CredentialDetails
+        sharedData={sharedData}
+        handleNext={handleNext}
+        handleRegistrationComplete={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('fill-credential'));
+    const button = screen.getByText('Verify Connection');
+    fireEvent.click(button);
+    await waitFor(() => expect(statusesSent()).toEqual(['register', 'connect']));
+
+    fireEvent.click(button);
+    expect(statusesSent()).toEqual(['register', 'connect']);
+    expect(screen.queryByText('Credential for prometheus created')).toBeNull();
+    expect(screen.queryByText('Next')).toBeNull();
+
+    finishConnect({});
+    await screen.findByText('Credential for prometheus created');
+    expect(screen.getByText('Next')).toBeDefined();
+    expect(handleNext).not.toHaveBeenCalled();
   });
 });
