@@ -112,6 +112,8 @@ func ConvertMapInterfaceMapString(v interface{}, prettify bool, isSchema bool) i
 	return v
 }
 
+// deFormatReadableString is used instead of manifests.DeFormatReadableString,
+// which writes to stdout for its dictionary words; design processing must stay silent.
 func deFormatReadableString(input string) string {
 	if input == "CA Bundle" {
 		return "caBundle"
