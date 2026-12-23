@@ -67,7 +67,7 @@ type updateFixture struct {
 func (f *updateFixture) install(t *testing.T) {
 	t.Helper()
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	meshconfig := "contexts:\n  local:\n    platform: kubernetes\n    channel: stable\n    version: v1.0.80\ncurrent-context: local\n"
+	meshconfig := "contexts:\n  local:\n    platform: kubernetes\n    channel: stable\n    version: v1.0.80\n    endpoint: " + pinnedEndpoint + "\ncurrent-context: local\n"
 	if err := os.WriteFile(configPath, []byte(meshconfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -95,22 +95,37 @@ func (f *updateFixture) install(t *testing.T) {
 		f.calls = append(f.calls, "upgrade "+version)
 		return nil
 	}
-	// start reads the version to deploy from the meshconfig.
+	// start reads the version to deploy from the meshconfig, and saves the
+	// endpoint that it finds for Meshery Server.
 	startFn = func() error {
-		f.calls = append(f.calls, "start "+savedVersion(t))
+		f.calls = append(f.calls, "start "+savedSetting(t, "version"))
+		cfg, err := config.GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := cfg.Contexts["local"]
+		ctx.SetEndpoint(startedEndpoint)
+		if err := config.UpdateContextInConfig(&ctx, "local"); err != nil {
+			t.Fatal(err)
+		}
 		return f.startErr
 	}
 }
 
-// savedVersion returns the version in the meshconfig file.
-func savedVersion(t *testing.T) string {
+const (
+	pinnedEndpoint  = "http://localhost:9081"
+	startedEndpoint = "http://10.0.0.7:30081"
+)
+
+// savedSetting returns a setting of the context in the meshconfig file.
+func savedSetting(t *testing.T, key string) string {
 	t.Helper()
 	v := viper.New()
 	v.SetConfigFile(viper.ConfigFileUsed())
 	if err := v.ReadInConfig(); err != nil {
 		t.Fatal(err)
 	}
-	return v.GetString("contexts.local.version")
+	return v.GetString("contexts.local." + key)
 }
 
 // TestUpdateKubernetesDeployment verifies that system update starts Meshery when
@@ -123,13 +138,14 @@ func TestUpdateKubernetesDeployment(t *testing.T) {
 		deployed  bool
 		skipReset bool
 		want      []string
+		endpoint  string
 	}{
-		{"running", true, true, false, []string{"upgrade latest"}},
-		{"running with --skip-reset", true, true, true, nil},
-		{"not installed", false, false, false, []string{"start latest"}},
-		{"not installed with --skip-reset", false, false, true, []string{"start latest"}},
-		{"deployments deleted", false, true, false, []string{"upgrade latest"}},
-		{"deployments deleted with --skip-reset", false, true, true, []string{"upgrade latest"}},
+		{"running", true, true, false, []string{"upgrade latest"}, pinnedEndpoint},
+		{"running with --skip-reset", true, true, true, nil, pinnedEndpoint},
+		{"not installed", false, false, false, []string{"start latest"}, startedEndpoint},
+		{"not installed with --skip-reset", false, false, true, []string{"start latest"}, startedEndpoint},
+		{"deployments deleted", false, true, false, []string{"upgrade latest"}, pinnedEndpoint},
+		{"deployments deleted with --skip-reset", false, true, true, []string{"upgrade latest"}, pinnedEndpoint},
 	}
 
 	for _, tt := range tests {
@@ -144,6 +160,12 @@ func TestUpdateKubernetesDeployment(t *testing.T) {
 			}
 			if !slices.Equal(f.calls, tt.want) {
 				t.Errorf("expected calls %q, got %q", tt.want, f.calls)
+			}
+			if got := savedSetting(t, "version"); got != "latest" {
+				t.Errorf("expected the meshconfig to have latest, got %q", got)
+			}
+			if got := savedSetting(t, "endpoint"); got != tt.endpoint {
+				t.Errorf("expected the meshconfig to have endpoint %q, got %q", tt.endpoint, got)
 			}
 		})
 	}
@@ -166,8 +188,11 @@ func TestUpdateKubernetesDeploymentStartFails(t *testing.T) {
 	if want := []string{"start latest"}; !slices.Equal(f.calls, want) {
 		t.Errorf("expected calls %q, got %q", want, f.calls)
 	}
-	if got := savedVersion(t); got != "v1.0.80" {
+	if got := savedSetting(t, "version"); got != "v1.0.80" {
 		t.Errorf("expected the meshconfig to keep v1.0.80, got %q", got)
+	}
+	if got := savedSetting(t, "endpoint"); got != startedEndpoint {
+		t.Errorf("expected the meshconfig to have endpoint %q, got %q", startedEndpoint, got)
 	}
 }
 
@@ -184,7 +209,7 @@ func TestUpdateKubernetesDeploymentRunningCheckFails(t *testing.T) {
 	if len(f.calls) != 0 {
 		t.Errorf("expected no calls, got %q", f.calls)
 	}
-	if got := savedVersion(t); got != "v1.0.80" {
+	if got := savedSetting(t, "version"); got != "v1.0.80" {
 		t.Errorf("expected the meshconfig to keep v1.0.80, got %q", got)
 	}
 }
