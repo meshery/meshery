@@ -60,13 +60,20 @@ mesheryctl workspace view [workspace-name] --orgId [orgId]
 			return utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Please provide required options from [%s]. Use 'mesheryctl workspace --help' to display usage guide", args[0], utils.SubcommandNames(availableSubcommands)))
 		}
 
-		return nil
+		// A known subcommand only gets here after "--", which stops cobra
+		// from running it, so the arguments were not used.
+		return errUnusedArguments(args)
 	},
 }
 
+const workspaceUsageMsg = "Usage: mesheryctl workspace [subcommand]\nRun 'mesheryctl workspace --help' to see detailed help message"
+
 func returnInvalidArgumentProvidedError() error {
-	errMsg := "Usage: mesheryctl workspace [subcommand]\nRun 'mesheryctl workspace --help' to see detailed help message"
-	return utils.ErrInvalidArgument(fmt.Errorf("no subcommand specified. %s", errMsg))
+	return utils.ErrInvalidArgument(fmt.Errorf("no subcommand specified. %s", workspaceUsageMsg))
+}
+
+func errUnusedArguments(args []string) error {
+	return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s) %q. %s", args, workspaceUsageMsg))
 }
 
 func init() {
