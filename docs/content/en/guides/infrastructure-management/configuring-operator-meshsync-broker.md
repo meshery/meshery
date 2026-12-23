@@ -149,7 +149,7 @@ kubectl -n "$release_ns" rollout restart "deploy/$meshsync"
 
 Behavioral details worth knowing:
 
-- **Exactly one list must contain entries.** Two populated lists, two empty or omitted lists, and malformed JSON are configuration errors. MeshSync logs a warning and falls back to its default pipelines. Check the running MeshSync logs after changing the watch-list.
+- **Exactly one list must contain entries.** Two populated lists, two empty or omitted lists, and malformed JSON are configuration errors. With both lists populated, MeshSync v1.0.3 logs a conflict on startup and can fail to initialize discovery with `gvr not found` even when the Deployment becomes ready. Correct the watch-list, restart the running Deployment, and verify event delivery to its Broker.
 - **An explicit whitelist is authoritative.** If a whitelist matches nothing, MeshSync watches nothing; it does not silently fall back to defaults.
 - **Custom resources are handled dynamically.** Independent of the watch-list, MeshSync watches the cluster's CustomResourceDefinitions and rebuilds its discovery pipeline when a CRD is added or removed, so newly installed CRD-backed resource types begin to be tracked without a restart.
 - **The default watch list covers common types** such as namespaces, pods, deployments, services, nodes, secrets, configmaps, persistent volumes, and more. When no `meshery-meshsync` custom resource exists at all (standalone and typical embedded-mode runs), MeshSync uses this built-in default list.
@@ -184,7 +184,7 @@ Meshery Operator reconciles the MeshSync Deployment with Server-Side Apply. Fiel
 
 MeshSync watches `secrets.v1.` by default, and Secret objects are published to the Broker and persisted in Meshery's database with their payloads intact. In security-sensitive environments you have two options:
 
-1. **Do not discover Secrets at all**: remove `secrets.v1.` from the existing whitelist on `meshery/meshery-meshsync`. If that removes the last entry, replace the whitelist with `blacklist: '["secrets.v1."]'` under `spec.watch-list.data`. If you already use a blacklist, add `secrets.v1.` to it. Keep exactly one list populated, then [restart the running agent](#scoping-discovery-with-the-watch-list).
+1. **Exclude Secrets from discovery.** Remove `secrets.v1.` from the existing whitelist on `meshery/meshery-meshsync`. If that was its only entry, populate the whitelist with the non-Secret resource types and events you intend to discover. Use a populated whitelist of those types and events if you are switching from a blacklist, and clear the blacklist in the same edit. On MeshSync v1.0.3, a blacklist containing only `secrets.v1.` can stall discovery with `gvr not found` even when the Deployment becomes ready. [Restart the running agent](#scoping-discovery-with-the-watch-list), wait for the rollout, and create a test object of an allowed type. For example, create a ConfigMap if the whitelist includes `configmaps.v1.` with `ADDED`. Verify that the event reaches the Broker used by that Deployment.
 2. **Discover Secrets but redact their values**: set `MESHSYNC_REDACT_SECRETS=true` on the MeshSync Deployment. Set `release_ns` and `meshsync` to the namespace and name of that Deployment.
 
 ```bash
