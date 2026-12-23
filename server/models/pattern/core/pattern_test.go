@@ -491,6 +491,35 @@ func TestNewPatternFileFromK8sManifest_NonStringKindOrAPIVersionIsMalformed(t *t
 	}
 }
 
+func TestNewPatternFileFromK8sManifest_ListItemConversionFailureNamesPosition(t *testing.T) {
+	// Arrange: a generic List nested in a typed list whose item has no
+	// kind, so it only fails when conversion runs, after expansion. The
+	// error must still identify which list item failed.
+	manifest := `apiVersion: apps/v1
+kind: DeploymentList
+items:
+- apiVersion: v1
+  kind: List
+  items:
+  - apiVersion: apps/v1
+    metadata:
+      name: web
+`
+
+	for _, ignoreErrors := range []bool{false, true} {
+		reg := newEmptyTestRegistry(t)
+		seedTestComponent(t, reg, "Deployment", "apps/v1")
+
+		// Act
+		_, err := NewPatternFileFromK8sManifest(manifest, "deployments.yaml", ignoreErrors, reg)
+
+		// Assert: both error paths name the item's list position.
+		if err == nil || !strings.Contains(err.Error(), "v1 List item 0") {
+			t.Errorf("ignoreErrors=%v: expected error naming the list item position, got: %v", ignoreErrors, err)
+		}
+	}
+}
+
 func TestNewPatternFileFromK8sManifest_AllResourcesUnmatched(t *testing.T) {
 	// Arrange: a valid two-resource manifest and an empty registry
 	reg := newEmptyTestRegistry(t)
