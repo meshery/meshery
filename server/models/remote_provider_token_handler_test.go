@@ -203,6 +203,12 @@ func TestInitiateLogin_RejectsInvalidCallbackURL(t *testing.T) {
 		{name: "empty", value: "", set: true},
 		{name: "wrong type", value: 42, set: true},
 		{name: "malformed", value: "http://[::1", set: true},
+		{name: "relative path", value: "/callback", set: true},
+		{name: "scheme-less host", value: "example.com:8080", set: true},
+		{name: "missing host", value: "https:///callback", set: true},
+		{name: "unsupported scheme", value: "ftp://example.com/callback", set: true},
+		{name: "scheme without authority", value: "http:example.com/callback", set: true},
+		{name: "empty hostname", value: "http://:8080/callback", set: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := newTestRemoteProvider(t, "http://localhost:9876")

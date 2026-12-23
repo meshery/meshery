@@ -66,6 +66,21 @@ func statusOf(resp *http.Response) int {
 	return resp.StatusCode
 }
 
+func parseAbsoluteHTTPURL(rawURL string) (*url.URL, error) {
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
+
+	if !parsedURL.IsAbs() ||
+		(!strings.EqualFold(parsedURL.Scheme, "http") && !strings.EqualFold(parsedURL.Scheme, "https")) ||
+		parsedURL.Hostname() == "" {
+		return nil, errors.New("URL must be an absolute HTTP(S) URL with a hostname")
+	}
+
+	return parsedURL, nil
+}
+
 func shouldPropagateProviderVersion(version string) bool {
 	normalized := strings.TrimSpace(version)
 	if normalized == "" {
@@ -1030,7 +1045,7 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
 		return
 	}
-	parsedCallbackURL, err := url.Parse(baseCallbackURL)
+	parsedCallbackURL, err := parseAbsoluteHTTPURL(baseCallbackURL)
 	if err != nil {
 		l.Log.Error(fmt.Errorf("unable to initiate login: invalid Meshery server callback URL: %v", err))
 		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
