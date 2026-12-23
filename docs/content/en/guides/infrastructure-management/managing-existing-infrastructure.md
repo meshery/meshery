@@ -90,7 +90,7 @@ The full set of scoping and deployment knobs, and where each is configured, is c
 
 MeshSync's default watch list includes `secrets.v1.`, and Secret **values are published to Meshery unredacted by default**. On a brownfield cluster this means credentials that predate Meshery flow into its inventory the moment discovery starts. Decide your posture before connecting, not after:
 
-- **Redact or exclude**: follow the [MeshSync Secret handling instructions]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#redacting-secret-contents" >}}) to hide Secret values or keep Secrets out of discovery.
+- **Redact or exclude (operator mode)**: follow the [MeshSync Secret handling instructions]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#redacting-secret-contents" >}}) to hide Secret values or keep Secrets out of discovery.
 - **Deny by RBAC**: in embedded mode, upload an identity that has no `get`/`list`/`watch` on Secrets. What cannot be read cannot be published. In operator mode MeshSync's chart role can list Secrets (it covers every type), so use redaction or exclusion there.
 
 ### Multi-cluster and multi-user realities
