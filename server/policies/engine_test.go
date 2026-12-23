@@ -743,6 +743,21 @@ type cancellingPolicy struct {
 	calls  *int
 }
 
+type cancelOnErrContext struct {
+	context.Context
+	cancel   context.CancelFunc
+	errCalls int
+	cancelAt int
+}
+
+func (c *cancelOnErrContext) Err() error {
+	c.errCalls++
+	if c.errCalls == c.cancelAt {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
 func (p *cancellingPolicy) Identifier() string { return "cancelling-test-policy" }
 
 func (p *cancellingPolicy) IsImplicatedBy(*relationship.RelationshipDefinition) bool {
@@ -825,5 +840,25 @@ func TestGoEngineEvaluateDesignContextCancelledMidPass(t *testing.T) {
 	}
 	if secondCalls != 0 {
 		t.Fatalf("expected second policy not to run after cancellation, got %d", secondCalls)
+	}
+}
+
+func TestGoEngineEvaluateDesignContextCancelledDuringResponseAssembly(t *testing.T) {
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New failed: %v", err)
+	}
+
+	baseCtx, cancel := context.WithCancel(context.Background())
+	ctx := &cancelOnErrContext{
+		Context:  baseCtx,
+		cancel:   cancel,
+		cancelAt: 5,
+	}
+	engine := &GoEngine{log: log}
+
+	_, evalErr := engine.EvaluateDesign(ctx, pattern.PatternFile{}, nil)
+	if !errors.Is(evalErr, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", evalErr)
 	}
 }

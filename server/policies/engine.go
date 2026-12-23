@@ -96,6 +96,10 @@ func (e *GoEngine) EvaluateDesign(
 
 	resp.Trace = buildTrace(allActions, &design, resultDesign)
 
+	if err := ctx.Err(); err != nil {
+		return pattern.EvaluationResponse{}, err
+	}
+
 	return resp, nil
 }
 
