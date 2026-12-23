@@ -235,7 +235,7 @@ function FiltersGrid({
           </GridNoContainerStyles>
         </GridNoPapperStyles>
       )}
-      {filters.length ? (
+      {filters.length || selectedPage > 0 ? (
         <GridPaginationStyles>
           <Pagination
             count={pages}

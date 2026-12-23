@@ -215,6 +215,16 @@ describe('FiltersGrid', () => {
     expect(screen.getByTestId('pagination')).toBeInTheDocument();
   });
 
+  // Deleting the last item on the last page (or opening a stale URL) leaves an
+  // empty page past the end; pagination must stay so the user can go back.
+  it('keeps pagination when an empty page is beyond the first page', async () => {
+    const user = userEvent.setup();
+    renderComponent({ filters: [], pages: 2, selectedPage: 2 });
+    expect(screen.getByTestId('no-text')).toHaveTextContent('No Filters Found');
+    await user.click(screen.getByTestId('pagination-next'));
+    expect(setPage).toHaveBeenCalled();
+  });
+
   it('calls setPage when pagination changes', async () => {
     const user = userEvent.setup();
     renderComponent();
