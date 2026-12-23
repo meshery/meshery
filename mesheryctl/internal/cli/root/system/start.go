@@ -301,6 +301,14 @@ func configureDockerServices(currCtx *config.Context, mesheryImageVersion, callb
 		return "", "", err
 	}
 
+	// The compose file declares meshery-config without options. Viper drops such
+	// empty keys when it writes the file, and compose then rejects the mount as
+	// an undefined volume, so set the (default) driver explicitly. A volume that
+	// already has a driver or is external keeps its own settings.
+	if utils.ViperCompose.GetString("volumes.meshery-config.driver") == "" && !utils.ViperCompose.GetBool("volumes.meshery-config.external") {
+		utils.ViperCompose.Set("volumes.meshery-config.driver", "local")
+	}
+
 	for name, service := range allowedServices {
 		utils.ViperCompose.Set(fmt.Sprintf("services.%s", name), service)
 		if err := utils.ViperCompose.WriteConfig(); err != nil {
