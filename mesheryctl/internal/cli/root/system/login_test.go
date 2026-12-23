@@ -244,6 +244,24 @@ func assertLoginRejected(t *testing.T, loginErr error, authPath string, logs *by
 	}
 }
 
+// TestLoginReturnsStructuredErrorWithoutLoggingIt checks that a MeshKit error
+// from the login flow is returned for the root command to print, and is not
+// also logged, which printed it twice.
+func TestLoginReturnsStructuredErrorWithoutLoggingIt(t *testing.T) {
+	valid := respond(http.StatusOK, "application/json", `{"meshery-provider":"Local","token":""}`)
+	authPath, logs, redirectHits := setupLoginEnv(t, valid, existingAuth, 0o600)
+	errLogs := &bytes.Buffer{}
+	utils.Log.UpdateErrorLogOutput(errLogs)
+	t.Cleanup(func() { utils.Log.UpdateErrorLogOutput(os.Stderr) })
+
+	SystemCmd.SetArgs([]string{"login", "-p", "Bogus"})
+	err := SystemCmd.Execute()
+
+	assertLoginRejected(t, err, authPath, logs, redirectHits)
+	assert.Equal(t, utils.ErrProviderNotFoundCode, meshkiterrors.GetCode(err))
+	assert.NotContains(t, errLogs.String(), "is not offered by this Meshery Server")
+}
+
 // TestLoginDoesNotReportSuccessWhenTokenCannotBeWritten checks that a valid
 // response whose token cannot be persisted fails without claiming success.
 func TestLoginDoesNotReportSuccessWhenTokenCannotBeWritten(t *testing.T) {
