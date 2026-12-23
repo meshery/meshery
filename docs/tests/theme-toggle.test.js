@@ -166,17 +166,18 @@ test('navbar toggle click, system preference changes, and cross-tab storage keep
     assert.equal(h.bodyClasses.has('dark-mode'), true);
     assert.equal(h.buttonAttrs.get('aria-pressed'), 'true');
 
-    // Clearing storage falls back to current system preference (true).
+    // Clearing storage falls back to current system preference (false), forcing a real theme change.
+    h.mediaQuery.matches = false;
     h.storage.clear();
     h.emitStorage(null, null);
-    assert.equal(h.bodyClasses.has('dark-mode'), true);
-    assert.equal(h.buttonAttrs.get('aria-pressed'), 'true');
-
-    // Clicking again switches back to light mode.
-    h.button.dispatchEvent(new Event('click'));
-    assert.equal(h.storage.get('mode'), 'light-mode');
     assert.equal(h.bodyClasses.has('dark-mode'), false);
     assert.equal(h.buttonAttrs.get('aria-pressed'), 'false');
+
+    // Clicking again switches back to dark mode.
+    h.button.dispatchEvent(new Event('click'));
+    assert.equal(h.storage.get('mode'), 'dark-mode');
+    assert.equal(h.bodyClasses.has('dark-mode'), true);
+    assert.equal(h.buttonAttrs.get('aria-pressed'), 'true');
 });
 
 test('navbar fallback updates aria-pressed when window.applyDocsTheme is absent', () => {
