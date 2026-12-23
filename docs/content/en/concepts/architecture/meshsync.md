@@ -36,10 +36,15 @@ The resources that are present inside the cluster are discovered efficiently wit
 
 ### Greenfield: Tracking newly created resources
 
-Resources created through Meshery - by deploying a [Design]({{< ref "concepts/logical/designs.md" >}}) - are applied to the cluster carrying exactly the metadata their design declares, and MeshSync discovers them through the same watch pipeline as every other resource.
+Resources created through Meshery by deploying a [Design]({{< ref "concepts/logical/designs.md" >}}) are stamped with identifying metadata before they are applied, and MeshSync discovers them through the same watch pipeline as every other resource.
 
-{{% alert color="warning" title="Earmarking: not yet implemented" %}}
-Automatically earmarking Meshery-created resources - tagging them with an identifying label or annotation (for example, a design identifier) so that they can be positively attributed to the design that created them - is a design goal, not current behavior. Meshery Server does not currently inject identifying labels or annotations into the resources it deploys.
+{{% alert color="info" title="Earmarking: current behavior and limits" %}}
+During deployment, Meshery Server calls `orchestration.EnrichComponentWithMesheryMetadata` (`server/models/pattern/stages/provision.go`) to add the `design.meshery.io/id` label along with the `design.meshery.io/version` and `component.meshery.io/id` annotations to each top-level resource's `metadata`. MeshSync parses `design.meshery.io/id` into `KubernetesResource.PatternResource`.
+
+Three limits apply today:
+- Controller-created child resources (`ReplicaSet` and `Pod`) do not receive the `design.meshery.io/id` label (though `ReplicaSet` keeps the annotations copied by the Deployment controller, and `EndpointSlice` mirrors labels from its `Service`).
+- Dependent Helm charts installed through `HandleDependents` do not receive Meshery labels or annotations.
+- Until `meshery/meshery` bumps past `meshery/meshsync#649` (awaiting a release in `meshery/meshsync#806`), `model.ParseList` returns the nil UUID for valid `design.meshery.io/id` labels. Remove this bullet when that bump merges.
 {{% /alert %}}
 
 ## Identifying Infrastructure under Management

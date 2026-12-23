@@ -64,7 +64,26 @@ module.exports = {
     'relay-runtime': require('relay-runtime'),
     '@mui/icons-material/LibraryAdd': require('@mui/icons-material/LibraryAdd'),
     '@mui/icons-material/DoneAll': require('@mui/icons-material/DoneAll'),
-    '@mui/icons-material': require('@mui/icons-material'),
+    // Kanvas (remote component) imports these icons from the package root, so the
+    // root key must exist. Never map it to require('@mui/icons-material'): that
+    // bundles every MUI icon. Keep this list in sync with Kanvas; see #26052 and
+    // __tests__/architecture/remote-icons-entry.test.ts.
+    // TODO(#26052): the bundle only shrinks once @sistent/mui-datatables and
+    // @sistent/sistent are bumped to releases containing
+    // https://github.com/layer5io/mui-datatables/pull/93 and
+    // https://github.com/layer5io/sistent/pull/1841.
+    '@mui/icons-material': {
+      Cancel: require('@mui/icons-material/Cancel').default,
+      CloudOff: require('@mui/icons-material/CloudOff').default,
+      FindInPage: require('@mui/icons-material/FindInPage').default,
+      GetApp: require('@mui/icons-material/GetApp').default,
+      GitHub: require('@mui/icons-material/GitHub').default,
+      HelpOutlined: require('@mui/icons-material/HelpOutlined').default,
+      History: require('@mui/icons-material/History').default,
+      Security: require('@mui/icons-material/Security').default,
+      Send: require('@mui/icons-material/Send').default,
+      Settings: require('@mui/icons-material/Settings').default,
+    },
     '@mui/icons-material/KeyboardArrowDownRounded': require('@mui/icons-material/KeyboardArrowDownRounded'),
     '@mui/icons-material/InsertChart': require('@mui/icons-material/InsertChart'),
     '@mui/icons-material/TouchApp': require('@mui/icons-material/TouchApp'),

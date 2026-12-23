@@ -2,6 +2,7 @@ package design
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -67,6 +68,94 @@ func TestSaveEvaluatedDesignKeepsAdditionalProperties(t *testing.T) {
 			t.Errorf("format %q: yaml output differs from json output\nyaml: %v\njson: %v", format, got, want)
 		}
 	}
+}
+
+// TestPrintDeleteActionsShowWhatWasRemoved checks that the removed component or
+// relationship is named in the summary. The server sends value.component and
+// value.relationship as objects (policies.PolicyAction.toPatternAction), and only
+// "id" when the item can no longer be found in the design.
+func TestPrintDeleteActionsShowWhatWasRemoved(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	tests := []struct {
+		name  string
+		print func(pattern.Action)
+		value string
+		want  string
+	}{
+		{
+			name:  "component with kind and name",
+			print: printDeleteComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5","component":{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5","displayName":"nginx-container","component":{"kind":"Container","version":"core/v1"}}}`,
+			want:  "  - Container \"nginx-container\" (id: 7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5)\n",
+		},
+		{
+			name:  "component with kind and no name",
+			print: printDeleteComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5","component":{"component":{"kind":"Container"}}}`,
+			want:  "  - Container (id: 7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5)\n",
+		},
+		{
+			name:  "component not found in design",
+			print: printDeleteComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5"}`,
+			want:  "  - component (id: 7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5)\n",
+		},
+		{
+			name:  "relationship with kind, subType and selectors",
+			print: printDeleteRelationshipAction,
+			value: `{"id":"5b1a5c56-1111-4a2b-9c3d-222233334444","relationship":{"id":"5b1a5c56-1111-4a2b-9c3d-222233334444","kind":"hierarchical","type":"parent","subType":"alias","selectors":[{"allow":{"from":[{"kind":"Container"}],"to":[{"kind":"Deployment"}]}}]}}`,
+			want:  "  - hierarchical-alias relationship from Container to Deployment (id: 5b1a5c56-1111-4a2b-9c3d-222233334444)\n",
+		},
+		{
+			name:  "relationship with kind and no subType",
+			print: printDeleteRelationshipAction,
+			value: `{"id":"5b1a5c56-1111-4a2b-9c3d-222233334444","relationship":{"kind":"edge","selectors":[{"allow":{"from":[{"kind":"Service"}],"to":[{"kind":"Deployment"}]}}]}}`,
+			want:  "  - edge relationship from Service to Deployment (id: 5b1a5c56-1111-4a2b-9c3d-222233334444)\n",
+		},
+		{
+			name:  "relationship without details",
+			print: printDeleteRelationshipAction,
+			value: `{"id":"5b1a5c56-1111-4a2b-9c3d-222233334444"}`,
+			want:  "  - relationship (id: 5b1a5c56-1111-4a2b-9c3d-222233334444)\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var value map[string]interface{}
+			if err := json.Unmarshal([]byte(tt.value), &value); err != nil {
+				t.Fatal(err)
+			}
+			got := captureStdout(t, func() { tt.print(pattern.Action{Value: value}) })
+			if got != tt.want {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// captureStdout returns what fn writes to os.Stdout.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = orig }()
+
+	fn()
+
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
 
 // decodeGeneric reads a file into a generic map, normalised through JSON so YAML and

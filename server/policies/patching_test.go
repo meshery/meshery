@@ -1,14 +1,15 @@
 package policies
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshkit/logger"
-	"github.com/meshery/schemas/models/v1beta2/relationship"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 // TestWalletPatching verifies that wallet relationships patch the child component's
@@ -195,7 +196,7 @@ func TestWalletPatchingFullPipeline(t *testing.T) {
 
 	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
 	engine := NewGoEngine(log)
-	resp, err := engine.EvaluateDesign(*design, nil)
+	resp, err := engine.EvaluateDesign(context.Background(), *design, nil)
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
@@ -527,7 +528,7 @@ func TestBindingIdentification(t *testing.T) {
 			Allow: relationship.Selector{
 				From: []relationship.SelectorItem{
 					{
-						Kind: strPtr("Role"),
+						Kind:  strPtr("Role"),
 						Model: &modelv1beta1.ModelReference{Name: "kubernetes"},
 						Match: &relationship.MatchSelector{
 							From: &fromMatchFrom,
@@ -537,7 +538,7 @@ func TestBindingIdentification(t *testing.T) {
 				},
 				To: []relationship.SelectorItem{
 					{
-						Kind: strPtr("ServiceAccount"),
+						Kind:  strPtr("ServiceAccount"),
 						Model: &modelv1beta1.ModelReference{Name: "kubernetes"},
 						Match: &relationship.MatchSelector{
 							From: &toMatchFrom,
@@ -731,7 +732,7 @@ func TestBindingIdentificationFullPipeline(t *testing.T) {
 	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
 	engine := NewGoEngine(log)
 	regRels := []*relationship.RelationshipDefinition{relDef}
-	resp, err := engine.EvaluateDesign(*design, regRels)
+	resp, err := engine.EvaluateDesign(context.Background(), *design, regRels)
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
@@ -804,15 +805,15 @@ func TestInventoryNamespaceIdentification(t *testing.T) {
 			Allow: relationship.Selector{
 				From: []relationship.SelectorItem{
 					{
-						Kind:  strPtr("*"),
-						Model: &modelv1beta1.ModelReference{Name: "*"},
+						Kind:                                 strPtr("*"),
+						Model:                                &modelv1beta1.ModelReference{Name: "*"},
 						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{MutatedRef: &mutatedRef},
 					},
 				},
 				To: []relationship.SelectorItem{
 					{
-						Kind:  strPtr("Namespace"),
-						Model: &modelv1beta1.ModelReference{Name: "kubernetes"},
+						Kind:                                 strPtr("Namespace"),
+						Model:                                &modelv1beta1.ModelReference{Name: "kubernetes"},
 						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{MutatorRef: &mutatorRef},
 					},
 				},
@@ -909,7 +910,7 @@ func TestInventoryPatchingFullPipeline(t *testing.T) {
 
 	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
 	engine := NewGoEngine(log)
-	resp, err := engine.EvaluateDesign(*design, nil)
+	resp, err := engine.EvaluateDesign(context.Background(), *design, nil)
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
@@ -1198,7 +1199,7 @@ func TestWalletCleanupOnDeleteFullPipeline(t *testing.T) {
 
 	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
 	engine := NewGoEngine(log)
-	resp, err := engine.EvaluateDesign(*design, nil)
+	resp, err := engine.EvaluateDesign(context.Background(), *design, nil)
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
@@ -1677,7 +1678,7 @@ func TestCleanupConcurrentRelationshipsSameField(t *testing.T) {
 
 	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
 	engine := NewGoEngine(log)
-	resp, err := engine.EvaluateDesign(*design, nil)
+	resp, err := engine.EvaluateDesign(context.Background(), *design, nil)
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
@@ -1803,7 +1804,7 @@ func TestCleanupOnDeleteDottedKeysFullPipeline(t *testing.T) {
 			)
 
 			log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
-			resp, err := NewGoEngine(log).EvaluateDesign(*design, nil)
+			resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), *design, nil)
 			if err != nil {
 				t.Fatalf("EvaluateDesign failed: %v", err)
 			}
@@ -2499,4 +2500,3 @@ func TestApplyConfigRemoves_DedupKeyUnambiguous(t *testing.T) {
 		t.Errorf("Expected 'keep' to remain untouched, got %v", result["keep"])
 	}
 }
-

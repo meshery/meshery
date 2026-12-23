@@ -46,24 +46,73 @@ func formatScalar(val interface{}) string {
 	}
 }
 
-// Filler - filler stage processes the pattern to subsitute Pattern
+// Filler resolves references for deployment.
 func Filler(skipPrintLogs bool) ChainStageFunction {
+	return FillerFor(nil, skipPrintLogs)
+}
+
+// Undeploy may need an ignored component's values and dependencies.
+// Only active components are validated and sent to the cluster.
+func FillerFor(prov ServiceInfoProvider, skipPrintLogs bool) ChainStageFunction {
 	return func(data *Data, err error, next ChainStageNextFunction) {
 		if err != nil {
 			next(data, err)
 			return
 		}
-		// Flatten the service map to perform queries
+		isDelete := prov != nil && prov.IsDelete()
+		lookup := referenceable(data, isDelete)
 		flattenedComponent := map[string]interface{}{}
-		utils.FlattenMap("", utils.ToMapStringInterface(data.Pattern), flattenedComponent)
-		if !skipPrintLogs {
+		utils.FlattenMap("", utils.ToMapStringInterface(lookup), flattenedComponent)
+		// Never print the contents of ignored declarations.
+		if !skipPrintLogs && lookup == data.Pattern {
 			fmt.Printf("%+#v\n", flattenedComponent)
+		}
+		// Only dependsOn can keep us from removing an ignored component's
+		// prerequisites. Leave its other references alone.
+		if isDelete && len(data.Pattern.Components) > 0 {
+			for _, c := range ignoredComponents(data.declared) {
+				if c.Metadata.IsAnnotation {
+					continue
+				}
+				if err := fillDependsOn(data.Pattern.Name, c, flattenedComponent); err != nil {
+					next(data, resolveReferenceError(err))
+					return
+				}
+			}
 		}
 		err = fill(data.Pattern, flattenedComponent)
 		if next != nil {
 			next(data, err)
 		}
 	}
+}
+
+// Keep the original indexes. Deployment leaves a gap at every ignored
+// component. Cleanup can still need its declared value, e.g. a namespace.
+func referenceable(data *Data, isDelete bool) *pattern.PatternFile {
+	if data.declared == nil || len(data.declared) == len(data.Pattern.Components) {
+		return data.Pattern
+	}
+
+	design := *data.Pattern
+	if isDelete {
+		design.Components = data.declared
+		return &design
+	}
+
+	active := make(map[*component.ComponentDefinition]bool, len(data.Pattern.Components))
+	for _, c := range data.Pattern.Components {
+		active[c] = true
+	}
+
+	design.Components = make([]*component.ComponentDefinition, len(data.declared))
+	for i, c := range data.declared {
+		if active[c] {
+			design.Components[i] = c
+		}
+	}
+
+	return &design
 }
 
 // fill resolves references across all components within the design pattern file.

@@ -449,6 +449,26 @@ func TestValidateURL(t *testing.T) {
 			wantErr: ErrParsingUrl(fmt.Errorf("mqtt is not a supported protocol")),
 		},
 		{
+			name:    "host and port without a scheme",
+			url:     "localhost:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("localhost:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "scheme without a host",
+			url:     "http:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("http:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "port without a host",
+			url:     "http://:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("http://:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "scheme-relative URL",
+			url:     "//localhost:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("//localhost:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
 			name:    "invalid URL",
 			url:     "meshery.io",
 			wantErr: ErrParsingUrl(fmt.Errorf("parse \"meshery.io\": invalid URI for request")),
@@ -457,7 +477,11 @@ func TestValidateURL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := ValidateURL(tt.url)
-			if err != nil {
+			if tt.wantErr == nil {
+				assert.NoError(t, err)
+				return
+			}
+			if assert.Error(t, err) {
 				AssertMeshkitErrorsEqual(t, err, tt.wantErr)
 			}
 		})
@@ -1688,4 +1712,92 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		}
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
+}
+
+func TestParseURLGithub(t *testing.T) {
+	tests := []struct {
+		name         string
+		url          string
+		wantRepoURL  string
+		wantFilePath string
+		wantErr      bool
+	}{
+		{
+			name:         "standard github blob URL",
+			url:          "https://github.com/meshery/meshery/blob/master/design.yaml",
+			wantRepoURL:  "https://github.com/meshery/meshery/master",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:         "github blob URL with explicit default HTTPS port 443",
+			url:          "https://github.com:443/meshery/meshery/blob/master/design.yaml",
+			wantRepoURL:  "https://github.com/meshery/meshery/master",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:         "raw github URL",
+			url:          "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantFilePath: "",
+		},
+		{
+			name:         "raw github URL with explicit default HTTPS port 443",
+			url:          "https://raw.githubusercontent.com:443/meshery/meshery/master/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantFilePath: "",
+		},
+		{
+			name:    "github URL with non-default port is rejected",
+			url:     "https://github.com:8443/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+		{
+			name:    "http github URL with port 443 is rejected",
+			url:     "http://github.com:443/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+		{
+			name:    "non-github URL is rejected",
+			url:     "https://example.com/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repoURL, filePath, err := ParseURLGithub(tt.url)
+			if tt.wantErr {
+				assert.Error(t, err)
+				assert.Contains(t, err.Error(), "only github urls are supported")
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.wantRepoURL, repoURL)
+			assert.Equal(t, tt.wantFilePath, filePath)
+		})
+	}
+}
+
+// TestTrimKnownExtension checks that only a listed file suffix is removed, so a
+// display name that merely contains a dot is not cut.
+func TestTrimKnownExtension(t *testing.T) {
+	exts := []string{".yaml", ".yml", ".json"}
+	tests := []struct{ in, want string }{
+		{"nginx.yaml", "nginx"},
+		{"nginx.yml", "nginx"},
+		{"design.json", "design"},
+		{"Design.YAML", "Design"},
+		{"istio-1.20", "istio-1.20"},
+		{"app.v2", "app.v2"},
+		{"my.design", "my.design"},
+		{"archive.tar.yaml", "archive.tar"},
+		{"no-extension", "no-extension"},
+		{".yaml", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := TrimKnownExtension(tt.in, exts...); got != tt.want {
+			t.Errorf("TrimKnownExtension(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
 }
