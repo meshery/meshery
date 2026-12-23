@@ -10,6 +10,7 @@ import type {
   TestCase,
   TestResult,
 } from '@playwright/test/reporter';
+import { evaluateSkips, type SkippedTest } from './skipGate';
 
 interface TestTableRow {
   provider: string;
@@ -47,6 +48,7 @@ class MyReporter implements Reporter {
   testTableData: TestTableRow[] = [];
   failedTestDetails: FailedTestDetail[] = [];
   relationshipTestData: RelationshipTestData[] = [];
+  skippedTests: SkippedTest[] = [];
   seenRelationships = new Set<string>();
   passed = 0;
   failed = 0;
@@ -71,6 +73,9 @@ class MyReporter implements Reporter {
 
   onTestEnd(test: TestCase, result: TestResult): void {
     const status = test.outcome();
+    if (status === 'skipped') {
+      this.skippedTests.push({ title: test.title, tags: test.tags });
+    }
     const project = test.parent?.project()?.name ?? 'Unknown';
     const projectUse = test.parent?.project()?.use as { provider?: string } | undefined;
     const provider = projectUse?.provider || 'Unknown';
@@ -195,6 +200,27 @@ ${failedTest.snippet ? `**Code Snippet:**\n\`\`\`\n${failedTest.snippet}\n\`\`\`
       writeFileSync('test-report.md', message);
     } catch (e) {
       console.log('Cannot write test reporter ', e);
+    }
+
+    // Skip-budget gate (#26628): in CI, a required-in-CI test that skipped
+    // or any skip outside the explicit allowlist fails the run, so green
+    // cannot mean "the core flows never ran". The report above is written
+    // first so the artifact still shows the run that the gate rejected.
+    // process.exit, not throwing or exitCode: Playwright logs a reporter
+    // throw as "Error in reporter" and overwrites exitCode, exiting 0
+    // either way, which would leave this gate decorative. This reporter is
+    // listed last in playwright.config.ts so the Allure and HTML reporters
+    // finish their onEnd before this can exit. A non-zero exit fails the
+    // Playwright step, which the workflow's outcome gate then turns into a
+    // failed job. Local runs keep self-skipping freely.
+    if (process.env.CI) {
+      const violations = evaluateSkips(this.skippedTests);
+      if (violations.length > 0) {
+        console.error(
+          `E2E skip-budget gate failed:\n${violations.map((v) => `- ${v}`).join('\n')}`,
+        );
+        process.exit(1);
+      }
     }
   }
 
