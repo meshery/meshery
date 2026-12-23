@@ -283,9 +283,13 @@ After a successful connection, reconnection is handled by the NATS client automa
 If MeshSync stays not-ready, check the injected Broker address and its reachability:
 
 ```bash
-kubectl -n meshery get deploy meshery-meshsync \
+release_ns=observability
+meshsync=meshery-meshsync
+kubectl -n "$release_ns" get deploy meshery-meshsync \
   -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BROKER_URL")].value}{"\n"}'
-kubectl -n meshery get broker meshery-broker -o jsonpath='{.status.endpoint}{"\n"}'
+broker_ns=$(kubectl -n "$release_ns" get meshsync "$meshsync" -o jsonpath='{.spec.broker.native.namespace}')
+broker_name=$(kubectl -n "$release_ns" get meshsync "$meshsync" -o jsonpath='{.spec.broker.native.name}')
+kubectl -n "$broker_ns" get broker "$broker_name" -o jsonpath='{.status.endpoint}{"\n"}'
 ```
 
 ## Configuring Meshery Broker
