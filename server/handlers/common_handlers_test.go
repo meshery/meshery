@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -91,6 +92,71 @@ func TestLogoutHandler_NilProvider(t *testing.T) {
 
 	assert.NotPanics(t, func() {
 		h.LogoutHandler(rec, req, nil, nil)
+	})
+
+	resp := rec.Result()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	assert.Equal(t, "/provider", resp.Header.Get("Location"))
+}
+
+// refusedSessionProvider refuses the user lookup, as a remote provider does for
+// an expired or revoked session, and counts the logouts it is asked for.
+type refusedSessionProvider struct {
+	models.DefaultLocalProvider
+	logoutCalls int
+}
+
+func (p *refusedSessionProvider) GetUserDetails(_ *http.Request) (*models.User, error) {
+	return nil, models.ErrFetch(fmt.Errorf("status 401"), "User Data", http.StatusUnauthorized)
+}
+
+func (p *refusedSessionProvider) Logout(_ http.ResponseWriter, _ *http.Request) error {
+	p.logoutCalls++
+	return nil
+}
+
+// A refused session is the usual reason to log out, so /user/logout still
+// clears the cookies, logs out at the provider and redirects.
+func TestUserLogoutHandler_RefusedSession(t *testing.T) {
+	provider := &refusedSessionProvider{}
+	provider.Initialize()
+	h := newTestHandler(t, map[string]models.Provider{provider.Name(): provider}, "")
+
+	req := httptest.NewRequest(http.MethodGet, "/user/logout", nil)
+	req = req.WithContext(context.WithValue(req.Context(), models.ProviderCtxKey, models.Provider(provider)))
+	rec := httptest.NewRecorder()
+
+	h.UserLogoutHandler(rec, req)
+
+	resp := rec.Result()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	assert.Equal(t, "/provider", resp.Header.Get("Location"))
+	assert.Equal(t, 1, provider.logoutCalls)
+	cookies := resp.Cookies()
+	require.NotEmpty(t, cookies)
+	for _, c := range cookies {
+		assert.Equal(t, -1, c.MaxAge, "cookie %s", c.Name)
+	}
+}
+
+func TestUserLogoutHandler_NilProvider(t *testing.T) {
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+
+	var typedNil *refusedSessionProvider
+	req := httptest.NewRequest(http.MethodGet, "/user/logout", nil)
+	req = req.WithContext(context.WithValue(req.Context(), models.ProviderCtxKey, models.Provider(typedNil)))
+	rec := httptest.NewRecorder()
+
+	assert.NotPanics(t, func() {
+		h.UserLogoutHandler(rec, req)
 	})
 
 	resp := rec.Result()
