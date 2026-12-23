@@ -25,7 +25,7 @@ func TestPatternFileHandlerBodyLimit(t *testing.T) {
 	if len(validPayload) > fixedFourMiB {
 		t.Fatalf("valid payload exceeds fixed boundary: %d bytes", len(validPayload))
 	}
-	atLimit := append(validPayload, []byte(strings.Repeat(" ", fixedFourMiB-len(validPayload)))...)
+	atLimit := append([]byte(strings.Repeat(" ", fixedFourMiB-len(validPayload))), validPayload...)
 	if len(atLimit) != fixedFourMiB {
 		t.Fatalf("got boundary payload length %d, want %d", len(atLimit), fixedFourMiB)
 	}
@@ -51,7 +51,7 @@ func checkDeployBodyStatus(t *testing.T, body []byte, wantTooLarge bool) {
 		config:   &models.HandlerConfig{EventBroadcaster: models.NewBroadcaster("test")},
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", strings.NewReader(string(body)))
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy?dryRun=invalid", strings.NewReader(string(body)))
 	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "token"))
 	rw := httptest.NewRecorder()
 
@@ -63,7 +63,7 @@ func checkDeployBodyStatus(t *testing.T, body []byte, wantTooLarge bool) {
 		}
 		return
 	}
-	if rw.Code == http.StatusRequestEntityTooLarge {
-		t.Fatal("valid payload at exactly 4 MiB got 413")
+	if rw.Code != http.StatusBadRequest || !strings.Contains(rw.Body.String(), ErrInvalidBoolQueryParamCode) {
+		t.Fatalf("got status %d body %s, want 400 with the dryRun error", rw.Code, rw.Body.String())
 	}
 }
