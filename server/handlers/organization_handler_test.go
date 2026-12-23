@@ -109,6 +109,7 @@ func TestGetOrganizations_InvalidPaginationIsBadRequest(t *testing.T) {
 		{name: "non-numeric page size", query: "?pageSize=abc", wantCode: models.ErrPageSizeCode},
 		{name: "negative page size", query: "?pageSize=-5", wantCode: models.ErrPageSizeCode},
 		{name: "page size beyond 32 bits", query: "?pageSize=99999999999", wantCode: models.ErrPageSizeCode},
+		{name: "non-numeric legacy page size", query: "?pagesize=abc", wantCode: models.ErrPageSizeCode},
 	}
 
 	for _, tc := range cases {
