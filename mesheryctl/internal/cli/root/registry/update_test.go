@@ -159,7 +159,9 @@ func TestUpdateCmd_RejectsUnexpectedArguments(t *testing.T) {
 			}
 			require.Error(t, err)
 			assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
-			assert.Contains(t, err.Error(), tt.args[0], "the error must name the unexpected argument")
+			for _, arg := range tt.args {
+				assert.Contains(t, err.Error(), arg, "the error must name the unexpected argument %q", arg)
+			}
 			assert.Contains(t, err.Error(), "--model", "the error must point at the flag that selects a model")
 		})
 	}
