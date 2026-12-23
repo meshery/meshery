@@ -361,10 +361,10 @@ describe('label_replace in Grafana dashboards', () => {
     expect(resolveExpr(query(quote + '$scope' + quote), vars, win)).toBe(
       query(quote + '$app-$$app-' + region + '-${region:csv}' + quote),
     );
-    for (const capture of ['$app', '$1', '${app}', '${1}']) {
+    for (const suffix of ['$app', '$1', '${app}', '${1}', '{app}', '{1}']) {
       for (const values of [vars, { prefix: 'US$' }]) {
-        expect(resolveExpr(query(quote + '${prefix}' + capture + quote), values, win)).toBe(
-          query(quote + 'US$$' + capture + quote),
+        expect(resolveExpr(query(quote + '${prefix}' + suffix + quote), values, win)).toBe(
+          query(quote + 'US$$' + suffix + quote),
         );
       }
     }

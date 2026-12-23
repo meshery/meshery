@@ -128,12 +128,13 @@ function expandReplacement(
   const expandedValue = parts.map((part) => part.decoded).join('');
   let offset = 0;
   const body = parts.map(({ text, nameOffset, decoded, expanded }, i) => {
-    native.lastIndex = offset;
     offset += decoded.length;
-    // A literal dollar before a brace must stay literal if expansion forms a capture name.
-    if (expanded && /(?:^|[^$])(?:\$\$)*\$$/.test(decoded) && expandedValue[offset] === '$')
-      return text + '$';
-    if (decoded === '$' && native.exec(expandedValue)?.[1]) return text + '$';
+    // A trailing literal dollar must not combine with the next part to form a capture.
+    if (decoded === '$' || (expanded && /(?:^|[^$])(?:\$\$)*\$$/.test(decoded))) {
+      native.lastIndex = offset - 1;
+      if ((expanded && expandedValue[offset] === '$') || native.exec(expandedValue)?.[1])
+        return text + '$';
+    }
     // Prometheus reads $app_blue as one name. Brace a saved capture before a name suffix.
     if (expanded && render && /^[\p{L}\p{Nd}_]/u.test(expandedValue.slice(offset))) {
       const name = /(?:^|[^$])(?:\$\$)*\$([\p{L}\p{Nd}_]+)$/u.exec(decoded)?.[1];
