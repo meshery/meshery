@@ -54,6 +54,7 @@ import {
   useUpdateUserPrefWithContextMutation,
   isPreferenceSavedLocallyError,
 } from '@/rtk-query/user';
+import { PREFERENCE_SAVED_LOCALLY_WARNING } from '@/rtk-query/preferenceSyncError';
 import { ThemeTogglerCore } from '@/theme/hooks';
 import { SecondaryTab, SecondaryTabs } from '../dashboard/style';
 import { useDispatch, useSelector } from 'react-redux';
@@ -61,9 +62,6 @@ import { toggleCatalogContent, updateProgress } from '@/store/slices/mesheryUi';
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '../general/error-404/index';
 import { CATALOG_CONTENT_PREFERENCE_KEY } from '@/utils/hooks/useSyncCatalogContentPreference';
-
-const PREFERENCE_SAVED_LOCALLY_WARNING =
-  'Your preference was saved locally, but remote synchronization was not queued.';
 
 interface ThemeTogglerProps {
   handleUpdateUserPref: (_theme: string) => void;
