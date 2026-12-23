@@ -106,7 +106,7 @@ MeshSync's discovery never creates, modifies, or deletes anything in your cluste
 
 ### Scoping discovery with the watch-list
 
-The watch-list is MeshSync's primary discovery-scope control. It lives under `spec.watch-list` on the `MeshSync` custom resource (`meshery-meshsync`), and the MeshSync agent reads it at startup. The Operator deploys MeshSync and leaves watch-list handling to the agent, so changes require a pod restart. For a standalone Helm install, use the release namespace in the commands below.
+MeshSync v1.0.3 reads `spec.watch-list` at startup from the `MeshSync` named `meshery-meshsync` in the `meshery` namespace. For a standalone Helm release in another namespace, editing that release's resource and restarting the agent will not apply its watch-list. The Broker namespace setting controls where MeshSync publishes and does not change this lookup. The examples below assume the agent is deployed in `meshery`.
 
 The watch-list holds exactly one of two keys:
 
