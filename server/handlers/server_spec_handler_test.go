@@ -1,6 +1,15 @@
 package handlers
 
-import "testing"
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/spf13/viper"
+)
 
 func TestIsCoreVersionOutdated(t *testing.T) {
 	tests := []struct {
@@ -85,4 +94,126 @@ func TestIsCoreVersionOutdated(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestServerVersionHandlerDoesNotWaitForStalledReleaseLookup(t *testing.T) {
+	block := make(chan struct{})
+	started := make(chan struct{}, 1)
+	var calls int32
+	resetLatestReleaseForTest(t, func(string, string) ([]string, error) {
+		atomic.AddInt32(&calls, 1)
+		started <- struct{}{}
+		<-block
+		return []string{"v1.0.82", "v1.0.99"}, nil
+	})
+
+	viper.Set("BUILD", "v1.0.80")
+	t.Cleanup(func() { viper.Set("BUILD", "") })
+
+	h := &Handler{log: newTestLogger(t)}
+
+	began := time.Now()
+	rec := httptest.NewRecorder()
+	h.ServerVersionHandler(rec, httptest.NewRequest(http.MethodGet, "/api/system/version", nil))
+	elapsed := time.Since(began)
+
+	if elapsed > latestReleaseWait+time.Second {
+		t.Fatalf("handler waited %v for a stalled release lookup", elapsed)
+	}
+	<-started
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if body := decodeVersionResponse(t, rec); body["latest"] != nil {
+		t.Fatalf("latest should be absent while the lookup is stalled, got %v", body["latest"])
+	}
+
+	close(block)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		rec = httptest.NewRecorder()
+		h.ServerVersionHandler(rec, httptest.NewRequest(http.MethodGet, "/api/system/version", nil))
+		if body := decodeVersionResponse(t, rec); body["latest"] == "v1.0.99" {
+			if got := atomic.LoadInt32(&calls); got != 1 {
+				t.Fatalf("release lookup ran %d times, want 1", got)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("cached latest release was never served")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestCachedLatestReleaseServesStaleValueWhileRefreshing(t *testing.T) {
+	block := make(chan struct{})
+	started := make(chan struct{}, 1)
+	var calls int32
+	resetLatestReleaseForTest(t, func(string, string) ([]string, error) {
+		atomic.AddInt32(&calls, 1)
+		if atomic.LoadInt32(&calls) == 1 {
+			return []string{"v1.0.82"}, nil
+		}
+		started <- struct{}{}
+		<-block
+		return []string{"v1.0.99"}, nil
+	})
+
+	latest, err := cachedLatestRelease(t.Context())
+	if err != nil || latest != "v1.0.82" {
+		t.Fatalf("first lookup = %q, %v; want v1.0.82, nil", latest, err)
+	}
+
+	// Expire the cached entry, then make the refresh block.
+	latestReleaseMu.Lock()
+	latestReleaseCache.at = time.Now().Add(-latestReleaseTTL - time.Minute)
+	latestReleaseMu.Unlock()
+
+	latest, err = cachedLatestRelease(t.Context())
+	if err != nil || latest != "v1.0.82" {
+		t.Fatalf("stale lookup = %q, %v; want the cached v1.0.82, nil", latest, err)
+	}
+	<-started
+	if got := atomic.LoadInt32(&calls); got != 2 {
+		t.Fatalf("refresh ran %d lookups, want 2", got)
+	}
+	close(block)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if latest, err = cachedLatestRelease(t.Context()); err == nil && latest == "v1.0.99" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("refreshed latest release was never served")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func decodeVersionResponse(t *testing.T, rec *httptest.ResponseRecorder) map[string]interface{} {
+	t.Helper()
+	var body map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response %q: %v", rec.Body.String(), err)
+	}
+	return body
+}
+
+func resetLatestReleaseForTest(t *testing.T, lookup func(string, string) ([]string, error)) {
+	t.Helper()
+	latestReleaseMu.Lock()
+	old := latestReleaseLookup
+	latestReleaseCache = latestReleaseState{}
+	latestReleaseLookup = lookup
+	latestReleaseMu.Unlock()
+
+	t.Cleanup(func() {
+		latestReleaseMu.Lock()
+		latestReleaseCache = latestReleaseState{}
+		latestReleaseLookup = old
+		latestReleaseMu.Unlock()
+	})
 }
