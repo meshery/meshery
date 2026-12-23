@@ -7,6 +7,8 @@ description: Validate, dry-run, deploy, and undeploy a Meshery Design on the Kub
 
 Use this guide to put a [Design]({{< ref "concepts/logical/designs.md" >}}) onto one or more of your Kubernetes clusters, check what happened, and remove it again. Meshery deploys a design to the clusters you pick from your [Environments]({{< ref "concepts/logical/environments.md" >}}), so you can deploy the same design to a staging cluster and a production cluster in one pass.
 
+Deploy and undeploy request bodies are limited to 4 MiB. Meshery rejects a larger request with HTTP 413 (`Request Entity Too Large`).
+
 ## Before you begin
 
 - A design in Meshery. Create one with the [Design Configurator]({{< ref "guides/configuration-management/creating-a-meshery-design/index.md" >}}) or [import]({{< ref "guides/configuration-management/import-export-designs.md" >}}) your Kubernetes manifests, Helm chart, Docker Compose file, or Kustomize package.

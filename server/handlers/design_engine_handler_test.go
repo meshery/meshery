@@ -923,6 +923,68 @@ func TestPatternFileHandler_AcceptsPayloadAtLimit(t *testing.T) {
 	}
 }
 
+func TestPatternFileHandler_HTTPPayloadLimit(t *testing.T) {
+	log, err := logger.New("design-engine-http-size-limit-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	h := &Handler{log: log}
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+	}))
+	t.Cleanup(server.Close)
+
+	tests := []struct {
+		name       string
+		method     string
+		body       string
+		wantStatus int
+	}{
+		{
+			name:       "POST at exactly 4 MiB",
+			method:     http.MethodPost,
+			body:       strings.Repeat(" ", maxPatternFilePayloadSize-1) + "{",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "POST above 4 MiB",
+			method:     http.MethodPost,
+			body:       strings.Repeat("a", maxPatternFilePayloadSize+1),
+			wantStatus: http.StatusRequestEntityTooLarge,
+		},
+		{
+			name:       "DELETE above 4 MiB",
+			method:     http.MethodDelete,
+			body:       strings.Repeat("a", maxPatternFilePayloadSize+1),
+			wantStatus: http.StatusRequestEntityTooLarge,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest(tt.method, server.URL+"/api/pattern/deploy", strings.NewReader(tt.body))
+			if err != nil {
+				t.Fatalf("create request: %v", err)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("send request: %v", err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("read response: %v", err)
+			}
+			t.Logf("status=%d body=%s", resp.StatusCode, body)
+			if resp.StatusCode != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", resp.StatusCode, tt.wantStatus, body)
+			}
+		})
+	}
+}
+
 type patternResourceSpyProvider struct {
 	*models.DefaultLocalProvider
 	gotToken     string
