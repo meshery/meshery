@@ -425,7 +425,7 @@ func TestNamedPerfProfileOutput(t *testing.T) {
 			"totalCount":1
 		}`, []string{"profile", "my-profile", "--view"})
 
-		assert.Contains(t, output, "Endpoint: https://a.example.com, https://b.example.com\n")
+		assert.Contains(t, output, "Endpoints: https://a.example.com, https://b.example.com\n")
 		assert.Contains(t, output, "Load Generators: fortio, wrk2\n")
 	})
 
@@ -440,7 +440,7 @@ func TestNamedPerfProfileOutput(t *testing.T) {
 			"totalCount":1
 		}`, []string{"profile", "my-profile", "--view"})
 
-		assert.Contains(t, output, "Endpoint: \n")
+		assert.Contains(t, output, "Endpoints: \n")
 		assert.Contains(t, output, "Load Generators: \n")
 	})
 
