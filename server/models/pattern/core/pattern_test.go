@@ -26,6 +26,7 @@ func captureCoreStdout(t *testing.T, fn func()) string {
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
 	}
+	defer r.Close()
 	os.Stdout = w
 	defer func() { os.Stdout = old }()
 
@@ -57,26 +58,79 @@ func TestDePrettifyNilMapIsSilentAndReturnsEmptyMap(t *testing.T) {
 }
 
 func TestDePrettifyLegacyDictionaryKeysIsSilent(t *testing.T) {
-	var got map[string]interface{}
-	out := captureCoreStdout(t, func() {
-		got = Format.DePrettify(map[string]interface{}{
-			"CA Bundle":            "a",
-			"MeshSync":             "b",
-			"additionalProperties": "c",
-			"mTLS":                 "d",
-		}, false)
-	})
-	if out != "" {
-		t.Fatalf("DePrettify wrote to stdout: %q", out)
+	tests := []struct {
+		name     string
+		input    map[string]interface{}
+		isSchema bool
+		want     map[string]interface{}
+	}{
+		{
+			name: "flat dictionary keys",
+			input: map[string]interface{}{
+				"CA Bundle":            "a",
+				"MeshSync":             "b",
+				"additionalProperties": "c",
+				"mTLS":                 "d",
+			},
+			want: map[string]interface{}{
+				"caBundle":             "a",
+				"MeshSync":             "b",
+				"additionalProperties": "c",
+				"mTLS":                 "d",
+			},
+		},
+		{
+			name: "nested map keys",
+			input: map[string]interface{}{
+				"TLS Settings": map[string]interface{}{
+					"CA Bundle": "bundle",
+					"mTLS":      "on",
+				},
+			},
+			want: map[string]interface{}{
+				"TLSSettings": map[string]interface{}{
+					"caBundle": "bundle",
+					"mTLS":     "on",
+				},
+			},
+		},
+		{
+			name:     "schema string values and special keys",
+			isSchema: true,
+			input: map[string]interface{}{
+				"Display Name": "CA Bundle",
+				"anyOf": []interface{}{
+					map[string]interface{}{
+						"Field Name": "Mesh Sync",
+					},
+				},
+				"enum": []interface{}{"CA Bundle", "Mesh Sync"},
+			},
+			want: map[string]interface{}{
+				"DisplayName": "caBundle",
+				"anyOf": []interface{}{
+					map[string]interface{}{
+						"FieldName": "MeshSync",
+					},
+				},
+				"enum": []interface{}{"CA Bundle", "Mesh Sync"},
+			},
+		},
 	}
-	want := map[string]interface{}{
-		"caBundle":             "a",
-		"MeshSync":             "b",
-		"additionalProperties": "c",
-		"mTLS":                 "d",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("DePrettify() = %#v, want %#v", got, want)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got map[string]interface{}
+			out := captureCoreStdout(t, func() {
+				got = Format.DePrettify(tt.input, tt.isSchema)
+			})
+			if out != "" {
+				t.Fatalf("DePrettify wrote to stdout: %q", out)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("DePrettify() = %#v, want %#v", got, tt.want)
+			}
+		})
 	}
 }
 
