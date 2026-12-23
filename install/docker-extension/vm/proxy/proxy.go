@@ -266,9 +266,10 @@ func (p *Proxy) ServeHTTP(wr http.ResponseWriter, req *http.Request) {
 		// Send the handshake before starting the listener, so the client sees
 		// it before the queued auth state.
 		err = ws.WriteMessage(1, []byte(InitiationSuccessful))
-		log.Println("Sent message to ws client: ", InitiationSuccessful)
 		if err != nil {
 			log.Println(err)
+		} else {
+			log.Println("Sent message to ws client: ", InitiationSuccessful)
 		}
 		go func() {
 			for res := range authWsChan {
