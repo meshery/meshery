@@ -107,15 +107,25 @@ type compiledRegexEntry struct {
 	err error
 }
 
-var regexCache sync.Map
+const regexCacheMaxEntries = 256
+
+var (
+	regexCacheMu sync.Mutex
+	regexCache   = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+)
 
 func compileRegexCached(pattern string) (*regexp.Regexp, error) {
-	if cached, ok := regexCache.Load(pattern); ok {
-		entry := cached.(compiledRegexEntry)
+	regexCacheMu.Lock()
+	defer regexCacheMu.Unlock()
+
+	if entry, ok := regexCache[pattern]; ok {
 		return entry.re, entry.err
 	}
 	re, err := regexp.Compile(pattern)
-	regexCache.Store(pattern, compiledRegexEntry{re: re, err: err})
+	if len(regexCache) == regexCacheMaxEntries {
+		regexCache = make(map[string]compiledRegexEntry, regexCacheMaxEntries)
+	}
+	regexCache[pattern] = compiledRegexEntry{re: re, err: err}
 	return re, err
 }
 
