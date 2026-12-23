@@ -22,6 +22,8 @@ func TestFormatDoesNotWriteToStdout(t *testing.T) {
 	}
 }
 
+// captureStdout replaces the process-wide os.Stdout. Tests that use it must
+// not call t.Parallel, or the capture can pick up unrelated output.
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
 	old := os.Stdout

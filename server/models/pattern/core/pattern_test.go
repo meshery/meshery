@@ -2,6 +2,8 @@ package core
 
 import (
 	"errors"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +15,45 @@ import (
 	"github.com/meshery/schemas/models/v1beta2/model"
 	componentv1beta3 "github.com/meshery/schemas/models/v1beta3/component"
 )
+
+// captureCoreStdout replaces the process-wide os.Stdout. Tests that use it must
+// not call t.Parallel, or the capture can pick up unrelated output.
+func captureCoreStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+
+	fn()
+	if err := w.Close(); err != nil {
+		t.Fatalf("close pipe: %v", err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read pipe: %v", err)
+	}
+	return string(out)
+}
+
+func TestDePrettifyNilMapIsSilentAndReturnsEmptyMap(t *testing.T) {
+	var got map[string]interface{}
+	out := captureCoreStdout(t, func() {
+		got = Format.DePrettify(nil, false)
+	})
+	if out != "" {
+		t.Fatalf("DePrettify wrote to stdout: %q", out)
+	}
+	if got == nil {
+		t.Fatal("DePrettify(nil, false) returned nil, want an empty map")
+	}
+	if len(got) != 0 {
+		t.Fatalf("DePrettify(nil, false) = %#v, want an empty map", got)
+	}
+}
 
 func TestDesignNameFromFileName(t *testing.T) {
 	tests := []struct {

@@ -63,6 +63,8 @@ func TestGetDefinitionDoesNotWriteToStdout(t *testing.T) {
 	}
 }
 
+// captureSelectorStdout replaces the process-wide os.Stdout. Tests that use it
+// must not call t.Parallel, or the capture can pick up unrelated output.
 func captureSelectorStdout(t *testing.T, fn func()) string {
 	t.Helper()
 	old := os.Stdout
