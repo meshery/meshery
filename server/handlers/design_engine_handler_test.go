@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -923,6 +924,35 @@ func TestPatternFileHandler_AcceptsPayloadAtLimit(t *testing.T) {
 	}
 }
 
+type failingPatternBody struct{}
+
+func (failingPatternBody) Read([]byte) (int, error) {
+	return 0, errors.New("simulated body read failure")
+}
+
+func (failingPatternBody) Close() error {
+	return nil
+}
+
+func TestPatternFileHandler_BodyReadFailureReturnsBadRequest(t *testing.T) {
+	log, err := logger.New("design-engine-body-read-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	h := &Handler{log: log}
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", nil)
+	req.Body = failingPatternBody{}
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+
+	rw := httptest.NewRecorder()
+	h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{}, nil)
+
+	if rw.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body: %s", rw.Code, http.StatusBadRequest, rw.Body.String())
+	}
+}
+
 func TestPatternFileHandler_HTTPPayloadLimit(t *testing.T) {
 	log, err := logger.New("design-engine-http-size-limit-test", logger.Options{})
 	if err != nil {
@@ -945,6 +975,12 @@ func TestPatternFileHandler_HTTPPayloadLimit(t *testing.T) {
 		{
 			name:       "POST at exactly 4 MiB",
 			method:     http.MethodPost,
+			body:       strings.Repeat(" ", (4*1024*1024)-1) + "{",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "DELETE at exactly 4 MiB",
+			method:     http.MethodDelete,
 			body:       strings.Repeat(" ", (4*1024*1024)-1) + "{",
 			wantStatus: http.StatusBadRequest,
 		},
