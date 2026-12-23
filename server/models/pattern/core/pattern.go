@@ -69,7 +69,7 @@ func ConvertMapInterfaceMapString(v interface{}, prettify bool, isSchema bool) i
 				} else if prettify {
 					m[manifests.FormatToReadableString(k2)] = newmap
 				} else {
-					m[manifests.DeFormatReadableString(k2)] = newmap
+					m[deFormatReadableString(k2)] = newmap
 				}
 			default:
 				m[fmt.Sprint(k)] = ConvertMapInterfaceMapString(v2, prettify, isSchema)
@@ -97,7 +97,7 @@ func ConvertMapInterfaceMapString(v interface{}, prettify bool, isSchema bool) i
 			} else if prettify {
 				m[manifests.FormatToReadableString(k)] = newmap
 			} else {
-				m[manifests.DeFormatReadableString(k)] = newmap
+				m[deFormatReadableString(k)] = newmap
 			}
 		}
 		return m
@@ -106,10 +106,17 @@ func ConvertMapInterfaceMapString(v interface{}, prettify bool, isSchema bool) i
 			if prettify {
 				return manifests.FormatToReadableString(x) //Whitespace formatting should be done at the time of prettification only
 			}
-			return manifests.DeFormatReadableString(x)
+			return deFormatReadableString(x)
 		}
 	}
 	return v
+}
+
+func deFormatReadableString(input string) string {
+	if input == "CA Bundle" {
+		return "caBundle"
+	}
+	return strings.ReplaceAll(input, " ", "")
 }
 
 // These keys should not be prettified to "any Of", "all Of" and "one Of"

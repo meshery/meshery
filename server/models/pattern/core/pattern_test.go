@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -52,6 +53,30 @@ func TestDePrettifyNilMapIsSilentAndReturnsEmptyMap(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Fatalf("DePrettify(nil, false) = %#v, want an empty map", got)
+	}
+}
+
+func TestDePrettifyLegacyDictionaryKeysIsSilent(t *testing.T) {
+	var got map[string]interface{}
+	out := captureCoreStdout(t, func() {
+		got = Format.DePrettify(map[string]interface{}{
+			"CA Bundle":            "a",
+			"MeshSync":             "b",
+			"additionalProperties": "c",
+			"mTLS":                 "d",
+		}, false)
+	})
+	if out != "" {
+		t.Fatalf("DePrettify wrote to stdout: %q", out)
+	}
+	want := map[string]interface{}{
+		"caBundle":             "a",
+		"MeshSync":             "b",
+		"additionalProperties": "c",
+		"mTLS":                 "d",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("DePrettify() = %#v, want %#v", got, want)
 	}
 }
 
