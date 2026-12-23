@@ -349,6 +349,9 @@ make ui-build
 # Commit with sign-off (DCO)
 git commit -s -m "[Component] Description"
 
+# Run CI's required Go checks on your commits (gofmt, lint, short tests, DCO)
+make verify
+
 # Push and create PR
 git push origin feature/my-contribution
 ```
@@ -376,13 +379,16 @@ git push origin feature/my-contribution
 # Go linting
 make golangci
 (cd mesheryctl && make lint)
+(cd server/tools && golangci-lint run --config=../../.github/.golangci.yml --timeout=10m)
 
 # UI linting
 (cd ui && npm run lint)
 
 # Run tests
 # server/ and mesheryctl/ share the root go.mod, so Go tests run from the root (as in CI).
+# server/tools has its own go.mod, so ./server/... does not reach it.
 go test --short ./server/...
+(cd server/tools && go test --short -count=1 ./...)
 go test --short ./mesheryctl/...
 (cd ui && npm test)
 ```
@@ -562,9 +568,10 @@ make docker-build        # Build container
 
 ### Test Commands
 ```bash
-go test --short ./server/...        # Server tests
-go test --short ./mesheryctl/...    # CLI tests
-(cd ui && npm test)                 # UI tests
+go test --short ./server/...                          # Server tests
+(cd server/tools && go test --short -count=1 ./...)   # server/tools tests (separate module)
+go test --short ./mesheryctl/...                      # CLI tests
+(cd ui && npm test)                                   # UI tests
 ```
 
 ### Lint Commands
@@ -572,6 +579,7 @@ go test --short ./mesheryctl/...    # CLI tests
 make golangci                       # Go linting
 (cd mesheryctl && make lint)        # CLI linting
 (cd ui && npm run lint)             # UI linting
+make verify                         # All required Go checks, after committing
 ```
 
 ### Important URLs
