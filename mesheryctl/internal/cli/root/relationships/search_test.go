@@ -37,6 +37,12 @@ func TestSearch_WithoutFlags(t *testing.T) {
 			ExpectError:   true,
 			ExpectedError: expectedSearchMissingFlagsError(),
 		},
+		{
+			Name:          "Search with only blank filters",
+			Args:          []string{"search", "--kind", "   ", "--model", " "},
+			ExpectError:   true,
+			ExpectedError: expectedSearchMissingFlagsError(),
+		},
 	}
 
 	// run tests
@@ -91,6 +97,15 @@ func TestSearch_WithFlags(t *testing.T) {
 			URL:              "/api/registry/models/kubernetes/relationships",
 			Fixture:          "search.relationship.api.response.no.matching.result.golden",
 			ExpectedResponse: "search.relationship.output.no.matching.result.golden",
+			ExpectError:      false,
+			IsOutputGolden:   true,
+		},
+		{
+			Name:             "Search registered relationships with a padded --model",
+			Args:             []string{"search", "--model", " kubernetes "},
+			URL:              "/api/registry/models/kubernetes/relationships",
+			Fixture:          "search.relationship.api.response.matching.result.golden",
+			ExpectedResponse: "search.relationship.output.matching.result.golden",
 			ExpectError:      false,
 			IsOutputGolden:   true,
 		},
