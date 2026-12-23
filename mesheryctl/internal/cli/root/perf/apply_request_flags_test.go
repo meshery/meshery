@@ -11,6 +11,7 @@ import (
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	servermodels "github.com/meshery/meshery/server/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -477,4 +478,106 @@ func TestApplyRejectsInvalidFileRequestOptions(t *testing.T) {
 			assert.Zero(t, httpmock.GetTotalCallCount())
 		})
 	}
+}
+
+// TestSMPRequestOptionDuplicatesInYAMLMergeSources verifies that duplicate
+// headers or cookies inside YAML merge sources are rejected, while explicit
+// overrides and precedence between merge sources remain valid.
+func TestSMPRequestOptionDuplicatesInYAMLMergeSources(t *testing.T) {
+	parse := func(t *testing.T, config string) (*servermodels.PerformanceTestConfigFile, error) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "smp.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+		cfg, _, err := loadSMPConfigFile(path)
+		return cfg, err
+	}
+
+	for _, tc := range []struct {
+		name, config, want string
+	}{
+		{
+			name: "header alias",
+			config: `defaults: &d {X-Test: first, X-Test: second}
+test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {<<: *d}
+`,
+			want: `duplicate request option "X-Test"`,
+		},
+		{
+			name: "inline cookie merge",
+			config: `test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      cookies: {<<: {session: first, session: second}}
+`,
+			want: `duplicate request option "session"`,
+		},
+		{
+			name: "nested merge source",
+			config: `base: &base {X-Test: first, X-Test: second}
+defaults: &d {<<: *base}
+test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {<<: *d}
+`,
+			want: `duplicate request option "X-Test"`,
+		},
+		{
+			name: "client-level merge",
+			config: `defaults: &client
+  headers: {X-Test: first, X-Test: second}
+test:
+  clients:
+    - <<: *client
+      endpointUrls: [https://meshery.io]
+`,
+			want: `duplicate request option "X-Test"`,
+		},
+		{
+			name: "mixed-case merged field",
+			config: `defaults: &d {X-Test: first, X-Test: second}
+test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      Headers: {<<: *d}
+`,
+			want: `duplicate request option "X-Test"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parse(t, tc.config)
+			require.ErrorContains(t, err, "Failed to unmarshal configuration file")
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+
+	t.Run("explicit key overrides merge source", func(t *testing.T) {
+		cfg, err := parse(t, `defaults: &d {X-Test: inherited, Accept: application/json}
+test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {<<: *d, X-Test: explicit}
+`)
+		require.NoError(t, err)
+		headers := cfg.Config.Clients[0].Headers
+		assert.Equal(t, "explicit", headers["X-Test"])
+		assert.Equal(t, "application/json", headers["Accept"])
+	})
+
+	t.Run("merge source precedence", func(t *testing.T) {
+		cfg, err := parse(t, `first: &first {X-Test: from-first}
+second: &second {X-Test: from-second, X-Other: other}
+test:
+  clients:
+    - endpointUrls: [https://meshery.io]
+      headers: {<<: [*first, *second]}
+`)
+		require.NoError(t, err)
+		headers := cfg.Config.Clients[0].Headers
+		assert.Equal(t, "from-first", headers["X-Test"])
+		assert.Equal(t, "other", headers["X-Other"])
+	})
 }

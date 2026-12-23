@@ -40,7 +40,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/net/http/httpguts"
-	yamlv2 "gopkg.in/yaml.v2"
+	yamlv3 "gopkg.in/yaml.v3"
 )
 
 var (
@@ -66,27 +66,128 @@ var (
 	contentType        string
 )
 
-func smpFieldValues(mapping yamlv2.MapSlice, name string) []any {
-	var values []any
-	for _, field := range mapping {
-		if key, ok := field.Key.(string); ok && strings.EqualFold(key, name) {
-			values = append(values, field.Value)
+func resolveSMPNode(node *yamlv3.Node) *yamlv3.Node {
+	for node != nil && node.Kind == yamlv3.AliasNode {
+		node = node.Alias
+	}
+	return node
+}
+
+func smpFieldNodes(mapping *yamlv3.Node, name string) []*yamlv3.Node {
+	mapping = resolveSMPNode(mapping)
+	if mapping == nil || mapping.Kind != yamlv3.MappingNode {
+		return nil
+	}
+	var values []*yamlv3.Node
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		key := mapping.Content[i]
+		if key.Kind == yamlv3.ScalarNode && strings.EqualFold(key.Value, name) {
+			values = append(values, mapping.Content[i+1])
 		}
 	}
 	return values
 }
 
-func checkSMPRequestKeys(client yamlv2.MapSlice) error {
+func isSMPMergeKey(node *yamlv3.Node) bool {
+	return node.Kind == yamlv3.ScalarNode && node.Tag == "!!merge"
+}
+
+func smpMergeValueSources(value *yamlv3.Node) []*yamlv3.Node {
+	value = resolveSMPNode(value)
+	if value == nil {
+		return nil
+	}
+	switch value.Kind {
+	case yamlv3.MappingNode:
+		return []*yamlv3.Node{value}
+	case yamlv3.SequenceNode:
+		var sources []*yamlv3.Node
+		for _, item := range value.Content {
+			if source := resolveSMPNode(item); source != nil && source.Kind == yamlv3.MappingNode {
+				sources = append(sources, source)
+			}
+		}
+		return sources
+	}
+	return nil
+}
+
+func smpMergeSources(node *yamlv3.Node) []*yamlv3.Node {
+	node = resolveSMPNode(node)
+	if node == nil || node.Kind != yamlv3.MappingNode {
+		return nil
+	}
+	var sources []*yamlv3.Node
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if isSMPMergeKey(node.Content[i]) {
+			sources = append(sources, smpMergeValueSources(node.Content[i+1])...)
+		}
+	}
+	return sources
+}
+
+// smpAllMergeSources returns every mapping reachable through YAML merge keys,
+// including nested merges.
+func smpAllMergeSources(node *yamlv3.Node, visited map[*yamlv3.Node]struct{}) []*yamlv3.Node {
+	var sources []*yamlv3.Node
+	for _, source := range smpMergeSources(node) {
+		if _, seen := visited[source]; seen {
+			continue
+		}
+		visited[source] = struct{}{}
+		sources = append(sources, source)
+		sources = append(sources, smpAllMergeSources(source, visited)...)
+	}
+	return sources
+}
+
+// checkSMPOptionMapping rejects duplicate keys in a headers or cookies mapping,
+// including duplicates inside YAML merge sources. An explicit key overriding an
+// inherited key, and precedence between merge sources, stay valid because only
+// duplicates within the same mapping are rejected.
+func checkSMPOptionMapping(node *yamlv3.Node, seen map[string]struct{}) error {
+	node = resolveSMPNode(node)
+	if node == nil || node.Kind != yamlv3.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key := node.Content[i]
+		if isSMPMergeKey(key) {
+			for _, source := range smpMergeValueSources(node.Content[i+1]) {
+				if err := checkSMPOptionMapping(source, make(map[string]struct{})); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		name := key.Value
+		if _, exists := seen[name]; exists {
+			return fmt.Errorf("duplicate request option %q", name)
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
+}
+
+func checkSMPRequestKeys(client *yamlv3.Node) error {
+	client = resolveSMPNode(client)
+	if client == nil || client.Kind != yamlv3.MappingNode {
+		return nil
+	}
 	for _, name := range []string{"headers", "cookies"} {
 		seen := make(map[string]struct{})
-		for _, value := range smpFieldValues(client, name) {
-			options, _ := value.(yamlv2.MapSlice)
-			for _, option := range options {
-				key := fmt.Sprint(option.Key)
-				if _, exists := seen[key]; exists {
-					return fmt.Errorf("duplicate request option %q", key)
+		for _, value := range smpFieldNodes(client, name) {
+			if err := checkSMPOptionMapping(value, seen); err != nil {
+				return err
+			}
+		}
+		// A client may inherit headers or cookies through a YAML merge key; the
+		// decoded client omits them, so check those mappings here as well.
+		for _, source := range smpAllMergeSources(client, map[*yamlv3.Node]struct{}{}) {
+			for _, value := range smpFieldNodes(source, name) {
+				if err := checkSMPOptionMapping(value, make(map[string]struct{})); err != nil {
+					return err
 				}
-				seen[key] = struct{}{}
 			}
 		}
 	}
@@ -100,19 +201,21 @@ func loadSMPConfigFile(path string) (*servermodels.PerformanceTestConfigFile, []
 		return nil, nil, ErrReadFilepath(errors.Wrap(err, "Unable to read test configuration file. \n"))
 	}
 
-	var document yamlv2.MapSlice
-	if err := yamlv2.Unmarshal(smpConfig, &document); err != nil {
+	var document yamlv3.Node
+	if err := yamlv3.Unmarshal(smpConfig, &document); err != nil {
 		return nil, nil, ErrFailUnmarshalFile(err)
 	}
-	for _, value := range smpFieldValues(document, "test") {
-		test, _ := value.(yamlv2.MapSlice)
-		for _, value := range smpFieldValues(test, "clients") {
-			clients, _ := value.([]any)
-			if len(clients) == 0 {
+	root := resolveSMPNode(&document)
+	if root != nil && root.Kind == yamlv3.DocumentNode && len(root.Content) > 0 {
+		root = resolveSMPNode(root.Content[0])
+	}
+	for _, value := range smpFieldNodes(root, "test") {
+		for _, value := range smpFieldNodes(value, "clients") {
+			clients := resolveSMPNode(value)
+			if clients == nil || clients.Kind != yamlv3.SequenceNode || len(clients.Content) == 0 {
 				continue
 			}
-			client, _ := clients[0].(yamlv2.MapSlice)
-			if err := checkSMPRequestKeys(client); err != nil {
+			if err := checkSMPRequestKeys(clients.Content[0]); err != nil {
 				return nil, nil, ErrFailUnmarshalFile(err)
 			}
 		}
