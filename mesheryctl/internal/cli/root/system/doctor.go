@@ -16,8 +16,10 @@ package system
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -260,7 +262,8 @@ const doctorTokenConfigured = "configured"
 
 // doctorTokenState describes the token of ctx without reading it or writing
 // the meshconfig: "not set" when the context names no token, a "not found"
-// message when its file does not exist, and otherwise "configured". A token
+// message when its file does not exist, the reason when the file cannot be
+// checked or is a directory, and otherwise "configured". A token
 // missing from the meshconfig resolves to auth.json, as it does for requests.
 func doctorTokenState(ctx *config.Context, tokens []config.Token) string {
 	if ctx.Token == "" {
@@ -277,8 +280,14 @@ func doctorTokenState(ctx *config.Context, tokens []config.Token) string {
 	if err != nil {
 		return fmt.Sprintf("%s: %v", ctx.Token, err)
 	}
-	if _, err := os.Stat(location); err != nil {
+	info, err := os.Stat(location)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Sprintf("%s not found at %s", ctx.Token, location)
+	case err != nil:
+		return fmt.Sprintf("%s cannot be checked at %s: %v", ctx.Token, location, err)
+	case info.IsDir():
+		return fmt.Sprintf("%s at %s is a directory, not a token file", ctx.Token, location)
 	}
 	return doctorTokenConfigured
 }

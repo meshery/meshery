@@ -68,6 +68,7 @@ func TestDoctorTokenState(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := filepath.Join(dir, "missing.json")
+	underFile := filepath.Join(present, "auth.json")
 	origAuth := utils.AuthConfigFile
 	utils.AuthConfigFile = filepath.Join(dir, "auth.json")
 	t.Cleanup(func() { utils.AuthConfigFile = origAuth })
@@ -75,20 +76,26 @@ func TestDoctorTokenState(t *testing.T) {
 	tokens := []config.Token{
 		{Name: "present", Location: present},
 		{Name: "missing", Location: missing},
+		{Name: "directory", Location: dir},
+		{Name: "under-file", Location: underFile},
 	}
 	tests := map[string]struct {
 		token string
 		want  string
 	}{
-		"no token":                {"", "not set"},
-		"token file exists":       {"present", "configured"},
-		"token file is missing":   {"missing", "missing not found at " + missing},
-		"token not in meshconfig": {"default", "default not found at " + utils.AuthConfigFile},
+		"no token":                  {"", "not set"},
+		"token file exists":         {"present", "configured"},
+		"token file is missing":     {"missing", "missing not found at " + missing},
+		"token not in meshconfig":   {"default", "default not found at " + utils.AuthConfigFile},
+		"token path is a directory": {"directory", "directory at " + dir + " is a directory, not a token file"},
+		// A path below a regular file fails with "not a directory", not
+		// "does not exist", so its reason is shown.
+		"token path cannot be checked": {"under-file", "under-file cannot be checked at " + underFile + ": "},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			got := doctorTokenState(&config.Context{Token: tt.token}, tokens)
-			if got != tt.want {
+			if got != tt.want && !(strings.HasSuffix(tt.want, ": ") && strings.HasPrefix(got, tt.want)) {
 				t.Fatalf("got %q, want %q", got, tt.want)
 			}
 		})
