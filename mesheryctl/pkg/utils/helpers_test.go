@@ -1721,6 +1721,7 @@ func TestParseURLGithub(t *testing.T) {
 		wantRepoURL  string
 		wantFilePath string
 		wantErr      bool
+		wantErrMsg   string // defaults to "only github urls are supported"
 	}{
 		{
 			name:         "standard github blob URL",
@@ -1747,6 +1748,42 @@ func TestParseURLGithub(t *testing.T) {
 			wantFilePath: "",
 		},
 		{
+			name:         "github blob URL keeps a directory named blob in the file path",
+			url:          "https://github.com/org/repo/blob/main/blob/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "blob/design.yaml",
+		},
+		{
+			name:         "github raw link form drops only the raw marker",
+			url:          "https://github.com/org/repo/raw/main/designs/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "designs/design.yaml",
+		},
+		{
+			name:         "github raw link form keeps a deeper directory named blob",
+			url:          "https://github.com/org/repo/raw/main/blob/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "blob/design.yaml",
+		},
+		{
+			name:         "github URL with a raw ref and a root file keeps raw as the ref",
+			url:          "https://github.com/org/repo/raw/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/raw",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:       "github blob URL with no file after the ref is rejected",
+			url:        "https://github.com/org/repo/blob/main",
+			wantErr:    true,
+			wantErrMsg: "failed to retrieve file from URL",
+		},
+		{
+			name:         "raw github URL keeps a directory named blob",
+			url:          "https://raw.githubusercontent.com/org/repo/main/blob/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/org/repo/main/blob/design.yaml",
+			wantFilePath: "",
+		},
+		{
 			name:    "github URL with non-default port is rejected",
 			url:     "https://github.com:8443/meshery/meshery/blob/master/design.yaml",
 			wantErr: true,
@@ -1768,7 +1805,11 @@ func TestParseURLGithub(t *testing.T) {
 			repoURL, filePath, err := ParseURLGithub(tt.url)
 			if tt.wantErr {
 				assert.Error(t, err)
-				assert.Contains(t, err.Error(), "only github urls are supported")
+				wantErrMsg := tt.wantErrMsg
+				if wantErrMsg == "" {
+					wantErrMsg = "only github urls are supported"
+				}
+				assert.Contains(t, err.Error(), wantErrMsg)
 				return
 			}
 			assert.NoError(t, err)

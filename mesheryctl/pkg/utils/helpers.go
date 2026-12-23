@@ -1217,10 +1217,18 @@ func ParseURLGithub(URL string) (string, string, error) {
 		return URL, "", ErrParsingUrl(errors.New("only github urls are supported"))
 	}
 	path := parsedURL.Path
-	path = strings.ReplaceAll(path, "/blob/", "/")
-	paths := strings.Split(path, "/")
+	paths := strings.Split(path, "/") // "", owner, repo, ...
 	switch host {
 	case "github.com":
+		// owner/repo/{blob|raw}/ref/file: drop only the marker that follows
+		// owner/repo. A directory named blob further down the path is part of the
+		// file path and must be kept. blob is always a marker, so
+		// owner/repo/blob/main (no file) still fails the length check below. raw
+		// is a marker only when a ref and a file follow it; otherwise, as before,
+		// owner/repo/raw/file.yaml means ref "raw" and file file.yaml.
+		if len(paths) > 3 && (paths[3] == "blob" || (paths[3] == "raw" && len(paths) >= 6)) {
+			paths = append(paths[:3:3], paths[4:]...)
+		}
 		if len(paths) < 5 {
 			return "", "", ErrParsingUrl(fmt.Errorf("failed to retrieve file from URL: %s", URL))
 		}
