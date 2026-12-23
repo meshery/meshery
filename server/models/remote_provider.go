@@ -1100,10 +1100,10 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-// isTransientProviderStatus reports whether a remote provider status means "try
+// IsTransientProviderStatus reports whether a remote provider status means "try
 // again later" (a 5xx, 408 Request Timeout or 429 Too Many Requests) rather than
 // a refusal of the request.
-func isTransientProviderStatus(status int) bool {
+func IsTransientProviderStatus(status int) bool {
 	return status >= http.StatusInternalServerError || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 }
 
@@ -1128,7 +1128,7 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 			// revoked refresh token) ends the session; only a failure to get an
 			// answer at all, or a "try again later" status, means the provider is
 			// unreachable.
-			if status, ok := httputil.ProviderStatusCode(err); ok && status >= http.StatusBadRequest && !isTransientProviderStatus(status) {
+			if status, ok := httputil.ProviderStatusCode(err); ok && status >= http.StatusBadRequest && !IsTransientProviderStatus(status) {
 				return nil, ErrFetch(err, "User Data", status)
 			}
 			return nil, ErrUnreachableRemoteProvider(err)
@@ -1146,7 +1146,7 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 		// session being bad, so it is reported as unreachable and the user is not
 		// logged out.
 		statusErr := fmt.Errorf("remote provider answered the user profile request with status %d", resp.StatusCode)
-		if isTransientProviderStatus(resp.StatusCode) {
+		if IsTransientProviderStatus(resp.StatusCode) {
 			return nil, ErrUnreachableRemoteProvider(statusErr)
 		}
 		return nil, ErrFetch(statusErr, "User Data", resp.StatusCode)
@@ -1455,8 +1455,11 @@ func (l *RemoteProvider) Logout(w http.ResponseWriter, req *http.Request) error 
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, "/logout"))
 	l.Log.Debug("constructed url: ", remoteProviderURL.String())
 
-	// make http.Request type variable with the constructed URL
-	cReq, _ := http.NewRequest(req.Method, remoteProviderURL.String(), req.Body)
+	// The provider's logout is a GET with no payload, as LogoutHandler (GET
+	// only) sends it. req is not always a logout request: SessionInjectorMiddleware
+	// logs out on the request the provider just refused, for example a
+	// kubeconfig upload, so none of its method or body is passed on.
+	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		err = ErrLogout(err)

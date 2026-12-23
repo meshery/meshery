@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -276,6 +277,8 @@ func TestIsTransientProviderError(t *testing.T) {
 		{"Could not reach remote provider is transient", fmt.Errorf("Could not reach remote provider: dial tcp: i/o timeout"), true},
 		{"ErrUnreachableRemoteProvider is transient", models.ErrUnreachableRemoteProvider(fmt.Errorf("status 503")), true},
 		{"ErrFetch for a refused profile request is not transient", models.ErrFetch(fmt.Errorf("status 401"), "User Data", 401), false},
+		{"refused refresh is not transient whatever its body says", models.ErrFetch(fmt.Errorf("failed to refresh token. status code 400: Could not reach remote provider (meshery-server-1301)"), "User Data", 400), false},
+		{"a 429 answer stays transient", httputil.WithProviderStatus(models.ErrUnreachableRemoteProvider(fmt.Errorf("status 429")), http.StatusTooManyRequests), true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

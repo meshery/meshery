@@ -19,6 +19,7 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
@@ -34,6 +35,12 @@ import (
 // remote provider has a transient outage.
 func isTransientProviderError(err error) bool {
 	if err == nil {
+		return false
+	}
+	// A refusal the provider answered with a 4xx status is not transient, even
+	// when the provider's answer, which the error text includes, happens to
+	// contain the words matched below.
+	if status, ok := httputil.ProviderStatusCode(err); ok && status >= http.StatusBadRequest && !models.IsTransientProviderStatus(status) {
 		return false
 	}
 	errMsg := err.Error()
