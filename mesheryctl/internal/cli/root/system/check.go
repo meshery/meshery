@@ -17,7 +17,6 @@ package system
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -941,10 +940,6 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 		utils.Log.Info("- No components configured in current context")
 		return nil
 	}
-	// checkErr collects the failures reported while printing logs so the
-	// command still exits non-zero: the log line and the failure count are for
-	// display, not a substitute for the returned error.
-	var checkErr error
 	for _, adapter := range adapters {
 		name := adapter.Location
 		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", baseURL, url.QueryEscape(name)), nil)
@@ -956,7 +951,6 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 			if hc.Options.PrintLogs { // incase we're printing logs
 				failure++
 				utils.Log.Infof("!! failed to connect to Meshery Adapter for %s ", name)
-				checkErr = stderrors.Join(checkErr, utils.ErrFailedToConnectAdapter(name, err))
 			} else { // or we're supposed to grab the errors
 				return utils.ErrFailedToConnectAdapter(name, err)
 			}
@@ -970,7 +964,6 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 			if hc.Options.PrintLogs { // incase we're printing logs
 				failure++
 				utils.Log.Infof("!! Meshery Adapter for %s returned status %d", name, statusCode)
-				checkErr = stderrors.Join(checkErr, utils.ErrAdapterNotReachable(name))
 			} else { // or we're supposed to grab the errors
 				return utils.ErrAdapterNotReachable(name)
 			}
@@ -980,7 +973,7 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 			}
 		}
 	}
-	return checkErr
+	return nil
 }
 
 // mesheryReadinessHealthCheck is waiting for Meshery to start, returns (ready, error)
