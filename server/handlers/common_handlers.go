@@ -66,11 +66,11 @@ func (h *Handler) LogoutHandler(w http.ResponseWriter, req *http.Request, user *
 // UserLogoutHandler serves /user/logout. A session the provider refuses is the
 // usual reason to log out, so a failed user lookup does not stop the logout the
 // way SessionInjectorMiddleware stops other requests; LogoutHandler copes with
-// a nil user.
+// a nil user. Without a provider it still clears the session cookies.
 func (h *Handler) UserLogoutHandler(w http.ResponseWriter, req *http.Request) {
 	provider, ok := req.Context().Value(models.ProviderCtxKey).(models.Provider)
 	if !ok || isNilProvider(provider) {
-		http.Redirect(w, req, "/provider", http.StatusFound)
+		h.LogoutHandler(w, req, nil, nil)
 		return
 	}
 	user, err := provider.GetUserDetails(req)

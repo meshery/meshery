@@ -662,7 +662,7 @@ func (l *RemoteProvider) VerifyToken(tokenString string) (*jwt.MapClaims, error)
 	return nil, ErrTokenClaims
 }
 
-func (l *RemoteProvider) revokeToken(tokenString string) error {
+func (l *RemoteProvider) revokeToken(ctx context.Context, tokenString string) error {
 	jsonData := make(map[string]string)
 	token, err := l.DecodeTokenData(tokenString)
 
@@ -683,7 +683,12 @@ func (l *RemoteProvider) revokeToken(tokenString string) error {
 		l.Log.Error(ErrUrlParse(err))
 		return err
 	}
-	r, err := http.Post(remoteURL.String(), "application/json", bytes.NewReader(body))
+	revokeReq, err := http.NewRequestWithContext(ctx, http.MethodPost, remoteURL.String(), bytes.NewReader(body))
+	if err != nil {
+		return ErrTokenRevoke(err)
+	}
+	revokeReq.Header.Set("Content-Type", "application/json")
+	r, err := http.DefaultClient.Do(revokeReq)
 
 	if err != nil {
 		err = ErrTokenRevoke(err)

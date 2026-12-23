@@ -94,6 +94,7 @@ type RemoteProvider struct {
 	TokenStoreMut            sync.Mutex
 	refreshCalls             map[[32]byte]*tokenRefreshCall
 	refreshTombstoneDuration time.Duration // Optional retention override for tests.
+	logoutTimeout            time.Duration // Optional override of providerLogoutTimeout for tests.
 	refreshHTTPClient        *http.Client
 	requestHTTPClient        *http.Client  // Optional HTTP client override for tests.
 	introspectTimeout        time.Duration // Optional introspection timeout override for tests.
@@ -1447,6 +1448,9 @@ func (l *RemoteProvider) GetProviderToken(req *http.Request) (string, error) {
 	return tokenVal, nil
 }
 
+// providerLogoutTimeout bounds the provider calls Logout makes: /logout, then /revoke.
+const providerLogoutTimeout = 30 * time.Second
+
 // Logout - logout from provider backend
 //
 // It is assumed that every remote provider will support this feature
@@ -1459,7 +1463,16 @@ func (l *RemoteProvider) Logout(w http.ResponseWriter, req *http.Request) error 
 	// only) sends it. req is not always a logout request: SessionInjectorMiddleware
 	// logs out on the request the provider just refused, for example a
 	// kubeconfig upload, so none of its method or body is passed on.
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	// The calls to the provider (/logout, then /revoke) share one deadline, so
+	// a provider that never answers cannot hold that request open; it also
+	// covers reading the answer below.
+	timeout := l.logoutTimeout
+	if timeout <= 0 {
+		timeout = providerLogoutTimeout
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), timeout)
+	defer cancel()
+	cReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, remoteProviderURL.String(), nil)
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		err = ErrLogout(err)
@@ -1509,7 +1522,7 @@ func (l *RemoteProvider) Logout(w http.ResponseWriter, req *http.Request) error 
 		// gets the token from the request headers
 		ck, err := req.Cookie(TokenCookieName)
 		if err == nil {
-			err = l.revokeToken(ck.Value)
+			err = l.revokeToken(ctx, ck.Value)
 		}
 		if err != nil {
 			l.Log.Error(ErrLogout(fmt.Errorf("token cannot be revoked:%v", err)))
@@ -5837,7 +5850,7 @@ func (l *RemoteProvider) LogoutMesheryServer() error {
 	}
 	defer l.clearMostRecentToken()
 
-	if err := l.revokeToken(token); err != nil {
+	if err := l.revokeToken(context.Background(), token); err != nil {
 		return ErrLogout(err)
 	}
 	return nil

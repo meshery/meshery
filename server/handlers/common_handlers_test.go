@@ -140,10 +140,22 @@ func TestUserLogoutHandler_RefusedSession(t *testing.T) {
 	require.Equal(t, http.StatusFound, resp.StatusCode)
 	assert.Equal(t, "/provider", resp.Header.Get("Location"))
 	assert.Equal(t, 1, provider.logoutCalls)
-	cookies := resp.Cookies()
-	require.NotEmpty(t, cookies)
-	for _, c := range cookies {
-		assert.Equal(t, -1, c.MaxAge, "cookie %s", c.Name)
+	assertSessionCookiesExpired(t, resp)
+}
+
+// assertSessionCookiesExpired checks that the response expires each cookie that
+// holds the session: the provider choice, the token and the provider session.
+func assertSessionCookiesExpired(t *testing.T, resp *http.Response) {
+	t.Helper()
+	maxAge := map[string]int{}
+	for _, c := range resp.Cookies() {
+		maxAge[c.Name] = c.MaxAge
+	}
+	for _, name := range []string{"meshery-provider", models.TokenCookieName, models.ProviderSessionCookieName} {
+		got, ok := maxAge[name]
+		if assert.True(t, ok, "cookie %s is not set", name) {
+			assert.Equal(t, -1, got, "cookie %s", name)
+		}
 	}
 }
 
@@ -166,6 +178,7 @@ func TestUserLogoutHandler_NilProvider(t *testing.T) {
 
 	require.Equal(t, http.StatusFound, resp.StatusCode)
 	assert.Equal(t, "/provider", resp.Header.Get("Location"))
+	assertSessionCookiesExpired(t, resp)
 }
 
 func TestLogoutHandler_MethodNotAllowed(t *testing.T) {
