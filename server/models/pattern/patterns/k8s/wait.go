@@ -61,23 +61,48 @@ func waitForReady(ctx context.Context, get objectGetter, kind, name string, isDe
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	deadline := time.Now().Add(opts.timeout())
 	action := "become ready"
 	if isDelete {
 		action = "be deleted"
 	}
+	// The deadline bounds the whole wait, including a single get and the
+	// sleep between polls, not just the gap between iterations.
+	waitCtx, cancel := context.WithTimeout(ctx, opts.timeout())
+	defer cancel()
+	timeoutErr := func() error {
+		return ErrWaitForReady(
+			fmt.Errorf("timed out after %s waiting for %s %q to %s", opts.timeout(), kind, name, action),
+			fmt.Sprintf("%s %q", kind, name),
+		)
+	}
+	// expired reports why the wait can no longer succeed: the caller's
+	// cancellation, kept distinct from the wait's own timeout.
+	expired := func() error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if waitCtx.Err() != nil {
+			return timeoutErr()
+		}
+		return nil
+	}
 
 	for {
-		obj, err := get(ctx)
+		obj, err := get(waitCtx)
 		switch {
 		case kubeerror.IsNotFound(err):
 			if isDelete {
+				// A get that only returns after the deadline does not
+				// count as completing inside it.
+				if err := expired(); err != nil {
+					return err
+				}
 				return nil
 			}
 			// Not visible yet right after apply; keep polling.
 		case err != nil:
-			if ctx.Err() != nil {
-				return ctx.Err()
+			if err := expired(); err != nil {
+				return err
 			}
 			return ErrWaitForReady(err, fmt.Sprintf("%s %q", kind, name))
 		case isDelete:
@@ -88,20 +113,19 @@ func waitForReady(ctx context.Context, get objectGetter, kind, name string, isDe
 				return ErrWaitForReady(fmt.Errorf("%s", failure), fmt.Sprintf("%s %q", kind, name))
 			}
 			if ready {
+				if err := expired(); err != nil {
+					return err
+				}
 				return nil
 			}
 		}
 
-		if time.Now().After(deadline) {
-			return ErrWaitForReady(
-				fmt.Errorf("timed out after %s waiting for %s %q to %s", opts.timeout(), kind, name, action),
-				fmt.Sprintf("%s %q", kind, name),
-			)
-		}
+		timer := time.NewTimer(opts.pollInterval())
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(opts.pollInterval()):
+		case <-waitCtx.Done():
+			timer.Stop()
+			return expired()
+		case <-timer.C:
 		}
 	}
 }
@@ -112,26 +136,40 @@ func waitForReady(ctx context.Context, get objectGetter, kind, name string, isDe
 func readiness(obj *unstructured.Unstructured) (ready bool, failure string) {
 	switch obj.GetKind() {
 	case "Deployment":
-		if cond := findCondition(obj, "Progressing"); cond != nil &&
-			cond["status"] == "False" && cond["reason"] == "ProgressDeadlineExceeded" {
-			return false, fmt.Sprintf("deployment %q exceeded its progress deadline", obj.GetName())
-		}
-		if cond := findCondition(obj, "ReplicaFailure"); cond != nil && cond["status"] == "True" {
-			return false, fmt.Sprintf("deployment %q has a replica failure: %v", obj.GetName(), cond["message"])
+		// Failure conditions from a previous generation describe the spec
+		// the user just replaced, not this rollout: only act on them once
+		// status reflects the current generation.
+		if observedCurrent(obj) {
+			if cond := findCondition(obj, "Progressing"); cond != nil &&
+				cond["status"] == "False" && cond["reason"] == "ProgressDeadlineExceeded" {
+				return false, fmt.Sprintf("deployment %q exceeded its progress deadline", obj.GetName())
+			}
+			if cond := findCondition(obj, "ReplicaFailure"); cond != nil && cond["status"] == "True" {
+				return false, fmt.Sprintf("deployment %q has a replica failure: %v", obj.GetName(), cond["message"])
+			}
 		}
 		desired := specReplicas(obj)
+		updated := statusInt(obj, "updatedReplicas")
+		// status.replicas counts old and new pods together, so ready and
+		// available counts can be supplied by old pods mid-rollout. The
+		// rollout is only complete once no old replicas remain
+		// (replicas <= updatedReplicas) on top of the desired counts.
 		return observedCurrent(obj) &&
-			statusInt(obj, "updatedReplicas") >= desired &&
+			updated >= desired &&
+			statusInt(obj, "replicas") <= updated &&
 			statusInt(obj, "readyReplicas") >= desired &&
 			statusInt(obj, "availableReplicas") >= desired, ""
 	case "StatefulSet":
 		desired := specReplicas(obj)
 		return observedCurrent(obj) &&
 			statusInt(obj, "readyReplicas") >= desired &&
-			statusInt(obj, "updatedReplicas") >= desired, ""
+			statusInt(obj, "updatedReplicas") >= statefulSetRequiredUpdated(obj, desired), ""
 	case "DaemonSet":
+		// desiredNumberScheduled can legitimately be zero when the node
+		// selector matches no current node; an observed DaemonSet with
+		// nothing to schedule is complete, not stuck.
 		desired := statusInt(obj, "desiredNumberScheduled")
-		return observedCurrent(obj) && desired > 0 &&
+		return observedCurrent(obj) &&
 			statusInt(obj, "numberReady") >= desired &&
 			statusInt(obj, "updatedNumberScheduled") >= desired, ""
 	case "Job":
@@ -164,6 +202,21 @@ func specReplicas(obj *unstructured.Unstructured) int64 {
 		return 1
 	}
 	return replicas
+}
+
+// statefulSetRequiredUpdated is how many replicas a rolling update must
+// have updated for the rollout to be complete. A partition holds back the
+// replicas below it, so a completed partitioned rollout legitimately has
+// fewer updated replicas than desired.
+func statefulSetRequiredUpdated(obj *unstructured.Unstructured, desired int64) int64 {
+	partition, found, err := unstructured.NestedInt64(obj.Object, "spec", "updateStrategy", "rollingUpdate", "partition")
+	if err != nil || !found || partition <= 0 {
+		return desired
+	}
+	if partition >= desired {
+		return 0
+	}
+	return desired - partition
 }
 
 func statusInt(obj *unstructured.Unstructured, field string) int64 {

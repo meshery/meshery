@@ -30,6 +30,7 @@ func obj(kind string, status map[string]interface{}, spec map[string]interface{}
 func deployment(ready int64, conditions []interface{}) *unstructured.Unstructured {
 	status := map[string]interface{}{
 		"observedGeneration": int64(1),
+		"replicas":           ready,
 		"updatedReplicas":    ready,
 		"readyReplicas":      ready,
 		"availableReplicas":  ready,
@@ -105,6 +106,55 @@ func TestWaitForReady_ContextCancelled(t *testing.T) {
 	}
 }
 
+func TestWaitForReady_DeadlineBoundsSlowGet(t *testing.T) {
+	opts := DeployOptions{WaitForReady: true, WaitTimeout: 20 * time.Millisecond, WaitPollInterval: time.Millisecond}
+	// A get that respects its context is cut off by the wait deadline and
+	// reported as a timeout, not as caller cancellation.
+	get := func(ctx context.Context) (*unstructured.Unstructured, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	start := time.Now()
+	err := waitForReady(context.Background(), get, "Deployment", "web", false, opts)
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("waitForReady error = %v, want timeout", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		t.Fatalf("waitForReady error = %v, must not look like caller cancellation", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("waitForReady took %s, want it bounded by the deadline", elapsed)
+	}
+}
+
+func TestWaitForReady_ReadyAfterDeadlineDoesNotSucceed(t *testing.T) {
+	opts := DeployOptions{WaitForReady: true, WaitTimeout: 20 * time.Millisecond, WaitPollInterval: time.Millisecond}
+	// A get that ignores its context and only returns ready after the
+	// deadline must not turn the wait into a success.
+	get := func(ctx context.Context) (*unstructured.Unstructured, error) {
+		time.Sleep(80 * time.Millisecond)
+		return deployment(2, nil), nil
+	}
+	err := waitForReady(context.Background(), get, "Deployment", "web", false, opts)
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("waitForReady error = %v, want timeout", err)
+	}
+}
+
+func TestWaitForReady_StaleFailureConditionDoesNotFailNewRollout(t *testing.T) {
+	cond := []interface{}{map[string]interface{}{
+		"type": "Progressing", "status": "False", "reason": "ProgressDeadlineExceeded",
+	}}
+	stale := deployment(0, cond)
+	stale.SetGeneration(2) // status still describes generation 1
+	current := deployment(2, nil)
+	current.SetGeneration(2)
+	current.Object["status"].(map[string]interface{})["observedGeneration"] = int64(2)
+	if err := waitForReady(context.Background(), sequence(stale, current), "Deployment", "web", false, fastOpts); err != nil {
+		t.Fatalf("waitForReady: %v, want the stale failure condition ignored", err)
+	}
+}
+
 func TestReadiness_Kinds(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -121,6 +171,24 @@ func TestReadiness_Kinds(t *testing.T) {
 		{"pod failed", obj("Pod", map[string]interface{}{"phase": "Failed"}, nil), false, true},
 		{"configmap exists", obj("ConfigMap", nil, nil), true, false},
 		{"stale generation", obj("Deployment", map[string]interface{}{"observedGeneration": int64(0), "updatedReplicas": int64(1), "readyReplicas": int64(1), "availableReplicas": int64(1)}, nil), false, false},
+		{"deployment old replicas remain", obj("Deployment", map[string]interface{}{"observedGeneration": int64(1), "replicas": int64(3), "updatedReplicas": int64(2), "readyReplicas": int64(2), "availableReplicas": int64(2)}, map[string]interface{}{"replicas": int64(2)}), false, false},
+		{"deployment rollout complete", obj("Deployment", map[string]interface{}{"observedGeneration": int64(1), "replicas": int64(2), "updatedReplicas": int64(2), "readyReplicas": int64(2), "availableReplicas": int64(2)}, map[string]interface{}{"replicas": int64(2)}), true, false},
+		{"deployment stale progress deadline ignored", func() *unstructured.Unstructured {
+			u := deployment(0, []interface{}{map[string]interface{}{"type": "Progressing", "status": "False", "reason": "ProgressDeadlineExceeded"}})
+			u.SetGeneration(2)
+			return u
+		}(), false, false},
+		{"deployment stale replica failure ignored", func() *unstructured.Unstructured {
+			u := deployment(0, []interface{}{map[string]interface{}{"type": "ReplicaFailure", "status": "True", "message": "quota"}})
+			u.SetGeneration(2)
+			return u
+		}(), false, false},
+		{"deployment current replica failure", deployment(0, []interface{}{map[string]interface{}{"type": "ReplicaFailure", "status": "True", "message": "quota"}}), false, true},
+		{"statefulset partitioned rollout complete", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(1), "readyReplicas": int64(3), "updatedReplicas": int64(1)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "RollingUpdate", "rollingUpdate": map[string]interface{}{"partition": int64(2)}}}), true, false},
+		{"statefulset partitioned rollout pending", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(1), "readyReplicas": int64(3), "updatedReplicas": int64(0)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "RollingUpdate", "rollingUpdate": map[string]interface{}{"partition": int64(2)}}}), false, false},
+		{"statefulset partition holds all replicas", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(1), "readyReplicas": int64(3), "updatedReplicas": int64(0)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "RollingUpdate", "rollingUpdate": map[string]interface{}{"partition": int64(3)}}}), true, false},
+		{"daemonset zero desired", obj("DaemonSet", map[string]interface{}{"observedGeneration": int64(1), "desiredNumberScheduled": int64(0), "numberReady": int64(0), "updatedNumberScheduled": int64(0)}, nil), true, false},
+		{"daemonset zero desired unobserved", obj("DaemonSet", map[string]interface{}{"observedGeneration": int64(0), "desiredNumberScheduled": int64(0), "numberReady": int64(0), "updatedNumberScheduled": int64(0)}, nil), false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

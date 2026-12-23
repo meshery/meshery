@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -764,7 +765,23 @@ func (sap *serviceActionProvider) provisionOnAdapter(ctx context.Context, hostNa
 // duration such as "90s" or "2m") bounding a wait-for-ready deploy. Absent
 // means the deploy default; it is only meaningful together with wait=true.
 func extractWaitTimeout(r *http.Request) (time.Duration, error) {
-	raw := r.URL.Query().Get("waitTimeout")
+	// Parse the pair directly: URL.Query() silently drops a pair whose
+	// percent-encoding is malformed (waitTimeout=%zz), which would fall
+	// back to the default timeout instead of rejecting the invalid value.
+	raw := ""
+	for _, pair := range strings.Split(r.URL.RawQuery, "&") {
+		rawName, rawValue, _ := strings.Cut(pair, "=")
+		name, err := url.QueryUnescape(rawName)
+		if err != nil || name != "waitTimeout" {
+			continue
+		}
+		value, err := url.QueryUnescape(rawValue)
+		if err != nil {
+			return 0, ErrInvalidWaitTimeout(rawValue)
+		}
+		raw = value
+		break
+	}
 	if raw == "" {
 		return 0, nil
 	}

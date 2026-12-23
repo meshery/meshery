@@ -993,6 +993,9 @@ func TestExtractWaitTimeout(t *testing.T) {
 		{"seconds", "/api/pattern/deploy?wait=true&waitTimeout=90s", "1m30s", false},
 		{"invalid", "/api/pattern/deploy?wait=true&waitTimeout=soon", "", true},
 		{"non-positive", "/api/pattern/deploy?wait=true&waitTimeout=-5s", "", true},
+		{"malformed encoding", "/api/pattern/deploy?wait=true&waitTimeout=%zz", "", true},
+		{"empty means default", "/api/pattern/deploy?wait=true&waitTimeout=", "0s", false},
+		{"unrelated malformed pair ignored", "/api/pattern/deploy?wait=true&page=%zz&waitTimeout=90s", "1m30s", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
