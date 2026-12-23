@@ -582,3 +582,37 @@ func TestIsNotFoundError(t *testing.T) {
 		})
 	}
 }
+
+// TestEnvironmentHandlers_MalformedBody_ReturnsBadRequest asserts that a
+// request body that is not valid JSON is answered with 400, not 500: the
+// failure is the client's, and the workspace and connection handlers already
+// answer it that way.
+func TestEnvironmentHandlers_MalformedBody_ReturnsBadRequest(t *testing.T) {
+	const malformed = `{"name": "prod",`
+	const envID = "22222222-2222-2222-2222-222222222222"
+
+	cases := []struct {
+		name string
+		call func(h *Handler, rec *httptest.ResponseRecorder, p models.Provider)
+	}{
+		{"save", func(h *Handler, rec *httptest.ResponseRecorder, p models.Provider) {
+			req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader(malformed))
+			h.SaveEnvironment(rec, req, nil, nil, p)
+		}},
+		{"update", func(h *Handler, rec *httptest.ResponseRecorder, p models.Provider) {
+			req := httptest.NewRequest(http.MethodPut, "/api/environments/"+envID, strings.NewReader(malformed))
+			req = mux.SetURLVars(req, map[string]string{"id": envID})
+			h.UpdateEnvironmentHandler(rec, req, nil, nil, p)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			rec := httptest.NewRecorder()
+			tc.call(h, rec, newEnvironmentFailingProvider(errors.New("must not be reached")))
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+		})
+	}
+}
