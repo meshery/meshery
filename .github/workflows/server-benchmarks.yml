@@ -14,6 +14,8 @@ on:
       - "master"
     paths:
       - "server/**.go"
+      - "go.mod"
+      - "go.sum"
       - ".github/workflows/server-benchmarks.yml"
   workflow_dispatch:
 
@@ -31,6 +33,10 @@ jobs:
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Job-level continue-on-error keeps the whole job non-blocking, not just the
+    # benchmark step: a slow checkout, setup-go, or artifact upload can never red
+    # a PR. This workflow only reports performance data; it must not gate merges.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -39,8 +45,12 @@ jobs:
       - name: Run Go benchmarks (warn-only)
         # -run=^$ skips unit tests so only benchmarks execute. continue-on-error
         # keeps this non-blocking: the job reports performance data, it does not
-        # gate merges.
+        # gate merges. timeout-minutes is a hard wall below the 30-min job
+        # deadline: Go's -timeout flag does not reliably bound benchmarks, so
+        # this guarantees the always() upload step still runs and publishes
+        # partial results instead of the job being hard-cancelled.
         continue-on-error: true
+        timeout-minutes: 25
         run: |
           set -o pipefail
           go test -run='^$' -bench=. -benchmem -timeout=25m ./server/... | tee benchmark-results.txt
