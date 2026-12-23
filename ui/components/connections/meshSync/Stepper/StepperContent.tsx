@@ -44,11 +44,16 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
   // Kind whose registration failed to start. Re-picking the same kind fires no
   // change event, so Retry is the only way back without closing the wizard.
   const [failedKind, setFailedKind] = useState<string | null>(null);
+  // While `initialize` is in flight the picker is disabled, so a second pick
+  // cannot be dropped silently or race the first one.
+  const [isPending, setIsPending] = useState(false);
   const pendingRef = useRef(false);
 
   const handleRegisterConnection = async (componentName: string) => {
     if (pendingRef.current) return;
     pendingRef.current = true;
+    setIsPending(true);
+    setFailedKind(null);
     try {
       // `initialize` returns the registration bootstrap: the kind's connection
       // (and credential) registry component definitions plus the tracker id.
@@ -87,6 +92,7 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
       });
     } finally {
       pendingRef.current = false;
+      setIsPending(false);
     }
   };
 
@@ -112,6 +118,7 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
         jsonSchema={schema}
         liveValidate={false}
         formRef={formRef}
+        disabled={isPending}
         onChange={handleChange}
       />
       {failedKind && (

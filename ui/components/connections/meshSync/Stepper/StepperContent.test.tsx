@@ -47,8 +47,9 @@ vi.mock('./Notification', () => ({
 }));
 
 vi.mock('../../../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
-  default: ({ onChange }) => (
+  default: ({ onChange, disabled }) => (
     <>
+      <span>{disabled ? 'form-disabled' : 'form-enabled'}</span>
       <button
         type="button"
         onClick={() => onChange({ selectedConnectionType: 'Prometheus Connection' })}
@@ -133,6 +134,30 @@ describe('MeshSync stepper error feedback', () => {
       { kind: 'Prometheus', status: 'initialize' },
     ]);
     expect(screen.queryByText('Registration Failed')).toBeNull();
+  });
+
+  it('disables the kind picker while registration is starting and clears a stale error on retry', async () => {
+    let finishInit: (value: unknown) => void = () => {};
+    processConnectionRegistration.mockReturnValueOnce(rejectWith({})).mockReturnValueOnce({
+      unwrap: () =>
+        new Promise((resolve) => {
+          finishInit = resolve;
+        }),
+    });
+    const handleNext = vi.fn();
+    render(<SelectConnection setSharedData={vi.fn()} handleNext={handleNext} />);
+
+    fireEvent.click(screen.getByText('pick-prometheus'));
+    fireEvent.click(await screen.findByText('Retry'));
+
+    expect(await screen.findByText('form-disabled')).toBeDefined();
+    expect(screen.queryByText('Registration Failed')).toBeNull();
+    fireEvent.click(screen.getByText('pick-prometheus'));
+    expect(processConnectionRegistration).toHaveBeenCalledTimes(2);
+
+    finishInit({ connection: {}, credential: {} });
+    await waitFor(() => expect(handleNext).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('form-enabled')).toBeDefined();
   });
 
   it('notifies and offers a verification retry when verification fails', async () => {
