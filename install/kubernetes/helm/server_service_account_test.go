@@ -118,14 +118,19 @@ func TestServerAccountDefaultsToMesheryServer(t *testing.T) {
 }
 
 // meshery/meshery#26568: create=false must use an existing account, not create it again.
+// The string form comes from `--set-string` or a quoted value in a values file.
 func TestServerAccountCreateFalseUsesExistingAccount(t *testing.T) {
-	got, err := renderServerAccountChart(t, "meshery", map[string]any{
-		"serviceAccount": map[string]any{"create": false, "name": "my-existing-sa"},
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
+	for name, create := range map[string]any{"bool": false, "string": "false"} {
+		t.Run(name, func(t *testing.T) {
+			got, err := renderServerAccountChart(t, "meshery", map[string]any{
+				"serviceAccount": map[string]any{"create": create, "name": "my-existing-sa"},
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertServerAccount(t, got, "my-existing-sa", false)
+		})
 	}
-	assertServerAccount(t, got, "my-existing-sa", false)
 }
 
 // meshery/meshery#26568: an empty name is generated from the release, never the

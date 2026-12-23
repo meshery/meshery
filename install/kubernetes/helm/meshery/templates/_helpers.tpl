@@ -53,11 +53,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{/*
 Whether the release creates the Server's ServiceAccount. Only an explicit false
-turns creation off: `helm upgrade --reuse-values` renders with the previous
-chart's defaults, which have no serviceAccount.create, and must keep the account.
+(a boolean, or the string from --set-string) turns creation off: `helm upgrade
+--reuse-values` renders with the previous chart's defaults, which have no
+serviceAccount.create, and must keep the account.
 */}}
 {{- define "meshery.createServiceAccount" -}}
-{{- if ne (toJson .Values.serviceAccount.create) "false" -}}
+{{- if ne (toString .Values.serviceAccount.create) "false" -}}
 true
 {{- end -}}
 {{- end -}}
