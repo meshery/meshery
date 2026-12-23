@@ -2357,7 +2357,7 @@ func (l *RemoteProvider) GetEvents(token string, eventsFilter *events.EventsFilt
 		if resp == nil {
 			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
-		return nil, ErrFetch(err, "Events", resp.StatusCode)
+		return nil, withRetryAfterFrom(httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Events", resp.StatusCode), err), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -2500,6 +2500,10 @@ func (l *RemoteProvider) UpdateEventStatus(token string, eventID core.Uuid, stat
 	if err != nil {
 		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", resp.StatusCode))
@@ -2535,6 +2539,10 @@ func (l *RemoteProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uu
 	if err != nil {
 		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode))
@@ -2601,6 +2609,10 @@ func (l *RemoteProvider) DeleteEvent(token string, eventID core.Uuid) error {
 	if err != nil {
 		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error deleting event with the remote provider"), "event status", resp.StatusCode))
@@ -2634,6 +2646,10 @@ func (l *RemoteProvider) BulkDeleteEvent(token string, eventIDs []*core.Uuid) er
 	if err != nil {
 		return httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error bulk delete events with the remote provider"), "event status", resp.StatusCode))

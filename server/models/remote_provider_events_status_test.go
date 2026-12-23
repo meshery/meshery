@@ -2,8 +2,10 @@ package models
 
 import (
 	stderrors "errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -186,6 +188,85 @@ func TestRemoteProviderEventReadsKeepStatusWhenBodyIsCutOff(t *testing.T) {
 					t.Fatalf("error = %v, want the body read error %s", err, ErrDataReadCode)
 				}
 				assertProviderStatusAndRetryAfter(t, err, answer.wantStatus, answer.wantRetryAfter)
+			})
+		}
+	}
+}
+
+// eofTrackingBody records whether the response body was read to its end.
+type eofTrackingBody struct {
+	io.ReadCloser
+	sawEOF *atomic.Bool
+}
+
+func (b eofTrackingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.sawEOF.Store(true)
+	}
+	return n, err
+}
+
+// The four calls that change events never read the provider's answer. They
+// must still read its body to the end and close it, whatever the provider
+// answered: the transport only keeps a connection whose body was drained.
+func TestRemoteProviderEventWritesDrainAndCloseTheResponseBody(t *testing.T) {
+	answers := []struct {
+		name   string
+		status int
+	}{
+		{"200", http.StatusOK},
+		{"403", http.StatusForbidden},
+	}
+
+	for _, call := range remoteEventCalls() {
+		if call.name == "GetEvents" || call.name == "GetEventTypes" {
+			continue
+		}
+		for _, answer := range answers {
+			t.Run(call.name+"/"+answer.name, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(answer.status)
+					_, _ = w.Write([]byte(`{"message":"an answer these calls never read"}`))
+				}))
+				defer server.Close()
+
+				var sawEOF atomic.Bool
+				var closed, responses atomic.Int32
+				provider := newTestRemoteProvider(t, server.URL)
+				provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+				provider.requestHTTPClient = &http.Client{
+					Transport: closeTrackingTransport{
+						base: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+							resp, err := http.DefaultTransport.RoundTrip(req)
+							if err == nil {
+								resp.Body = eofTrackingBody{ReadCloser: resp.Body, sawEOF: &sawEOF}
+							}
+							return resp, err
+						}),
+						closed:    &closed,
+						responses: &responses,
+					},
+				}
+
+				err := call.call(provider, "test-user-jwt")
+				if answer.status == http.StatusOK {
+					if err != nil {
+						t.Fatalf("call returned %v, want nil", err)
+					}
+				} else {
+					assertProviderStatusAndRetryAfter(t, err, answer.status, "")
+				}
+
+				if got := responses.Load(); got != 1 {
+					t.Fatalf("provider answered %d requests, want 1", got)
+				}
+				if !sawEOF.Load() {
+					t.Error("response body was not read to its end")
+				}
+				if got := closed.Load(); got != 1 {
+					t.Errorf("response body was closed %d times, want 1", got)
+				}
 			})
 		}
 	}
