@@ -35,7 +35,7 @@ The first and most consequential choice is *where MeshSync runs*. Meshery suppor
 | Cluster permissions needed | Enough to install the Operator and its RBAC | Read access via the connection's kubeconfig |
 | Transport | NATS, via Meshery Broker | In-process channels inside Meshery Server |
 | Network requirement | Meshery Server must be able to reach the Broker endpoint (see [Broker service networking](#broker-service-networking)) | Meshery Server must be able to reach the Kubernetes API server |
-| Discovery scope configuration | `MeshSync` custom resource `watch-list` | Built-in default watch list, unless the MeshSync CRD and custom resource exist in the cluster (see [note below](#watch-list-in-embedded-mode)) |
+| Discovery scope configuration | [MeshSync watch-list](#scoping-discovery-with-the-watch-list) | [MeshSync watch-list](#watch-list-in-embedded-mode) in the target cluster, or the built-in default if the resource is absent |
 | Resource cost | Paid by the managed cluster | Paid by the Meshery Server host; each embedded connection adds informer caches to the server process |
 | Survives Meshery Server restarts | In-cluster discovery keeps running; the server re-subscribes on reconnect | Discovery restarts with the server |
 
@@ -90,7 +90,7 @@ MeshSync's configuration spans three mechanisms: fields on the `MeshSync` custom
 
 | Setting | Mechanism | Default | Takes effect |
 | --- | --- | --- | --- |
-| Watched resource types and event types | `MeshSync` CR `spec.watch-list` (`whitelist` or `blacklist`) | Built-in watch list of common resource types | After a MeshSync pod restart |
+| Watched resource types and event types | [`spec.watch-list`](#scoping-discovery-with-the-watch-list) on `meshery/meshery-meshsync` (`whitelist` or `blacklist`) | Built-in watch list of common resource types | At MeshSync startup |
 | Namespaces included in output | `--outputNamespaces` CLI flag | All namespaces | Rollout (args change restarts pods) |
 | Resource types included in output | `--outputResources` CLI flag | All watched types | Rollout (args change restarts pods) |
 | Secret value redaction | `MESHSYNC_REDACT_SECRETS` env var | Off | Rollout (env change restarts pods) |
@@ -137,7 +137,7 @@ spec:
       whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"deployments.v1.apps","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["MODIFIED"]}]'
 ```
 
-Then restart MeshSync for the new scope to take effect:
+Then restart the MeshSync Deployment in the namespace where it runs. This example uses `meshery`:
 
 ```bash
 kubectl -n meshery rollout restart deploy/meshery-meshsync
@@ -148,12 +148,12 @@ Behavioral details worth knowing:
 - **Whitelist and blacklist are mutually exclusive.** Setting both, or supplying a list that fails to parse, is a configuration error: MeshSync logs a warning and runs with its full built-in pipeline set - it watches *more*, not less, when the watch-list is invalid. Check MeshSync's logs after changing the watch-list.
 - **An explicit whitelist is authoritative.** If a whitelist matches nothing, MeshSync watches nothing; it does not silently fall back to defaults.
 - **Custom resources are handled dynamically.** Independent of the watch-list, MeshSync watches the cluster's CustomResourceDefinitions and rebuilds its discovery pipeline when a CRD is added or removed, so newly installed CRD-backed resource types begin to be tracked without a restart.
-- **The default watch list covers common types** such as namespaces, pods, deployments, services, nodes, secrets, configmaps, persistent volumes, and more. When no `meshery-meshsync` custom resource exists at all (standalone and typical embedded-mode runs), MeshSync uses this built-in default list.
+- **The default watch list covers common types** such as namespaces, pods, deployments, services, nodes, secrets, configmaps, persistent volumes, and more. MeshSync uses this list if the `meshery-meshsync` custom resource is absent from the `meshery` namespace.
 - **Secrets are watched by default** in every configuration path. See [Redacting Secret contents](#redacting-secret-contents).
 
 <a id="watch-list-in-embedded-mode"></a>
 {{% alert color="info" title="Watch-list in embedded mode" %}}
-MeshSync looks for its watch-list in the <code>meshery-meshsync</code> custom resource of the target cluster, in <em>any</em> deployment mode. In embedded mode against a cluster that has never run Meshery Operator, that custom resource (and its CRD) does not exist, so MeshSync uses its built-in default watch list. To customize discovery scope for an embedded-mode connection, install the MeshSync CRD and create the <code>meshery-meshsync</code> resource in the target cluster.
+Embedded MeshSync v1.0.3 uses the same startup lookup in the connection's target cluster. To customize discovery, ensure the MeshSync CRD is installed and set <code>spec.watch-list</code> on the <code>meshery-meshsync</code> resource in the <code>meshery</code> namespace. Restart Meshery Server to reload the watch-list for embedded discovery.
 {{% /alert %}}
 
 ### Filtering output by namespace or resource type
@@ -180,7 +180,7 @@ Meshery Operator reconciles the MeshSync Deployment with Server-Side Apply. Fiel
 
 MeshSync watches `secrets.v1.` by default, and Secret objects are published to the Broker and persisted in Meshery's database with their payloads intact. In security-sensitive environments you have two options:
 
-1. **Do not discover Secrets at all**: blacklist `secrets.v1.` in the [watch-list](#scoping-discovery-with-the-watch-list).
+1. **Exclude Secrets from discovery** by blacklisting `secrets.v1.` in `spec.watch-list` on `meshery/meshery-meshsync`, then [restart MeshSync](#what-applies-live-and-what-needs-a-restart).
 2. **Discover Secrets but redact their values**: set `MESHSYNC_REDACT_SECRETS=true` on the MeshSync Deployment.
 
 ```bash
@@ -350,7 +350,7 @@ Meshery UI exposes this configuration surface in the connection wizard, on the C
 
 - **Server-wide defaults in Settings** - the **Operator, MeshSync & Broker** tab on the Settings page, alongside Overview, Adapters, Registry, and Reset, holds the default configuration applied to every managed cluster that does not override it: deployment mode, Operator version, MeshSync version, replicas, watch-list, output filters, secret redaction, content deduplication, and debug logging, plus Broker version, replicas, and service networking. **Save defaults** stores them and re-applies the configuration to connected Kubernetes clusters.
 - **Per-connection overrides on the Connections page** - the **Configure Controllers** action on each Kubernetes connection opens the **Operator, MeshSync & Broker Configuration** modal. Each field can stay on **Inherit** or be overridden, and a chip beside it shows where its value comes from: **Override**, **Server default**, or **Built-in default**. **Save & Apply** stores the override and applies it to that cluster.
-- **Precedence and apply behavior** - each field resolves as connection override, else server-wide default, else built-in default (except `LoadBalancer`-only Broker service fields, which are dropped rather than inherited when a connection overrides `broker.service.type` away from `LoadBalancer`); the deployment mode follows the order in [Where the mode is set, and precedence](#where-the-mode-is-set-and-precedence), and `DISABLE_OPERATOR` is still honored. On a connection running in embedded mode, the settings that configure in-cluster objects are shown as inert. Applying a watch-list change restarts MeshSync pods automatically.
+- **Precedence and apply behavior** - each field resolves as connection override, else server-wide default, else built-in default (except `LoadBalancer`-only Broker service fields, which are dropped rather than inherited when a connection overrides `broker.service.type` away from `LoadBalancer`); the deployment mode follows the order in [Where the mode is set, and precedence](#where-the-mode-is-set-and-precedence), and `DISABLE_OPERATOR` is still honored. On a connection running in embedded mode, the settings that configure in-cluster objects are shown as inert. For server-managed Operator installs, applying a watch-list change updates `meshery/meshery-meshsync` and restarts MeshSync pods automatically.
 
 The `kubectl` mechanisms in this guide still work, but Meshery writes the settings saved in Meshery UI to the cluster with server-side apply under the `meshery-server` field manager. It re-applies them on the next save or reconnect, replacing a manual `kubectl` edit of the same field.
 
@@ -358,7 +358,7 @@ The `kubectl` mechanisms in this guide still work, but Meshery writes the settin
 
 On large or busy clusters, tune in this order:
 
-1. **Narrow the watch-list.** This is the biggest lever: it reduces informer count, API server watch load, MeshSync memory, Broker traffic, and database size all at once. Blacklist high-churn types you do not need (`events.v1.` is a common first cut), or invert to a whitelist of exactly what you care about.
+1. **Narrow the [watch-list](#scoping-discovery-with-the-watch-list).** A smaller watch-list reduces informer count, API server watch load, MeshSync memory, Broker traffic, and database size. Blacklist high-churn types you do not need (`events.v1.` is a common first cut), or whitelist the types you want to discover.
 2. **Mind CRD churn.** MeshSync rebuilds its discovery pipeline when a CRD is added or removed - not on every CRD modification - so ordinary controllers that update CRD metadata (for example, cert-manager's CA injector refreshing `caBundle`) do not trigger re-discovery. Installing or uninstalling many CRDs at once, however, causes repeated rebuilds; schedule bulk CRD changes accordingly.
 3. **Use the output flags where the watch-list is not available.** `--outputResources` skips informer registration for excluded types entirely, making it a watch-side lever like a whitelist; `--outputNamespaces` trims publish volume (Broker traffic, database size) for namespaced objects while informers keep watching cluster-wide. Both shine in snapshot and standalone runs.
 4. **Enable content deduplication** (`MESHSYNC_BROKER_CONTENT_DEDUP=true`) on clusters where controllers rewrite objects without content changes, once you have weighed the [resync trade-off](#deduplicating-broker-traffic).
@@ -373,7 +373,7 @@ On large or busy clusters, tune in this order:
 | `Broker` `spec.service.*` (type, annotations, override) | Live; Service updated in place, endpoint re-derived, MeshSync reconnected |
 | `Broker` `spec.size`, `spec.version` | Operator-driven StatefulSet rollout |
 | `MeshSync` `spec.version`, `spec.size`, `spec.broker` | Operator-driven Deployment update/rollout |
-| `MeshSync` `spec.watch-list` | Requires a MeshSync pod restart (`kubectl -n meshery rollout restart deploy/meshery-meshsync`) |
+| `spec.watch-list` on `meshery/meshery-meshsync` | Restart the MeshSync Deployment in its own namespace. For [embedded discovery](#watch-list-in-embedded-mode), restart Meshery Server. |
 | Env vars (`DEBUG`, `MESHSYNC_REDACT_SECRETS`, `MESHSYNC_BROKER_CONTENT_DEDUP`) | Setting them on the Deployment triggers an automatic rollout |
 | CRDs added/removed in the cluster | Live; MeshSync rebuilds its pipeline automatically |
 | Deployment mode (operator/embedded) | Meshery Server tears down and re-establishes MeshSync for that connection; the cluster's shared Operator stays installed |
