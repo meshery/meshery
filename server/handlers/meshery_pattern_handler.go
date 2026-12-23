@@ -2366,7 +2366,16 @@ func resolveImageArchiveMember(members map[string]*tar.Header, name string) stri
 		switch header.Typeflag {
 		case tar.TypeLink, tar.TypeSymlink:
 			seen[name] = struct{}{}
-			name = path.Join(filepath.Dir(name), path.Clean(header.Linkname))
+			if header.Typeflag == tar.TypeLink {
+				// A tar hard link stores its target as an archive-root-relative
+				// path, so resolve it from the root. Joining it with the link's
+				// own directory would double the prefix for a link nested in a
+				// subdirectory (e.g. the OCI blobs/sha256/ layout) and lose it.
+				name = path.Clean(header.Linkname)
+			} else {
+				// A symlink's target is relative to the link's own directory.
+				name = path.Join(filepath.Dir(name), path.Clean(header.Linkname))
+			}
 		default:
 			for link := range seen {
 				members[link] = header

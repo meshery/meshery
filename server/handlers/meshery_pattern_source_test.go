@@ -268,3 +268,33 @@ func TestGetMesheryPatternSourceHandler_Success_OriginalDesign(t *testing.T) {
 		})
 	}
 }
+
+// TestResolveImageArchiveMember_HardLinkResolvesFromArchiveRoot pins the tar
+// link-resolution contract: a hard link (tar.TypeLink) stores its target as an
+// archive-root-relative path, whereas a symlink (tar.TypeSymlink) stores it
+// relative to the link's own directory (POSIX tar / OCI image-layout). The
+// resolver previously joined every link target with the link's directory, so a
+// hard link nested in a subdirectory (the real OCI blobs/sha256/ layout)
+// resolved to a doubled prefix and was lost. Oracle: the tar format spec, not
+// the code under test.
+func TestResolveImageArchiveMember_HardLinkResolvesFromArchiveRoot(t *testing.T) {
+	// Hard link nested in a subdirectory, with a root-relative target.
+	hardLink := map[string]*tar.Header{
+		"blobs/sha256/link":   {Name: "blobs/sha256/link", Typeflag: tar.TypeLink, Linkname: "blobs/sha256/target"},
+		"blobs/sha256/target": {Name: "blobs/sha256/target", Typeflag: tar.TypeReg},
+	}
+	if got := resolveImageArchiveMember(hardLink, "blobs/sha256/link"); got != "blobs/sha256/target" {
+		// Before the fix this returned "" because the target resolved to
+		// blobs/sha256/blobs/sha256/target, which is absent from the archive.
+		t.Errorf("hard link in subdirectory: got %q, want %q", got, "blobs/sha256/target")
+	}
+
+	// Symlink behavior must be preserved: its target is directory-relative.
+	symLink := map[string]*tar.Header{
+		"blobs/sha256/link": {Name: "blobs/sha256/link", Typeflag: tar.TypeSymlink, Linkname: "../../members/target"},
+		"members/target":    {Name: "members/target", Typeflag: tar.TypeReg},
+	}
+	if got := resolveImageArchiveMember(symLink, "blobs/sha256/link"); got != "members/target" {
+		t.Errorf("symlink resolution regressed: got %q, want %q", got, "members/target")
+	}
+}
