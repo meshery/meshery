@@ -1030,15 +1030,17 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
 		return
 	}
+	parsedCallbackURL, err := url.Parse(baseCallbackURL)
+	if err != nil {
+		l.Log.Error(fmt.Errorf("unable to initiate login: invalid Meshery server callback URL: %v", err))
+		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
+		return
+	}
 
 	// Support for deep-link and redirection to land user on their originally requested page post authentication instead of dropping user on the root (home) page.
 	refURLqueryParam := r.URL.Query().Get("ref")
 
 	mesheryVersion := viper.GetString("BUILD")
-
-	callbackURL, _ := url.Parse(baseCallbackURL)
-	callbackURL = callbackURL.JoinPath(r.URL.EscapedPath())
-	callbackURL.RawQuery = r.URL.RawQuery
 
 	ck, err := r.Cookie(TokenCookieName)
 	if err != nil || ck.Value == "" {
@@ -1070,13 +1072,10 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 			httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
 			return
 		}
-		stateCallbackURL := baseCallbackURL
-		if callbackURLWithState, err := url.Parse(baseCallbackURL); err == nil {
-			q := callbackURLWithState.Query()
-			q.Set(LoginStateQueryParam, state)
-			callbackURLWithState.RawQuery = q.Encode()
-			stateCallbackURL = callbackURLWithState.String()
-		}
+		q := parsedCallbackURL.Query()
+		q.Set(LoginStateQueryParam, state)
+		parsedCallbackURL.RawQuery = q.Encode()
+		stateCallbackURL := parsedCallbackURL.String()
 		queryParams := url.Values{
 			"source": []string{base64.RawURLEncoding.EncodeToString([]byte(stateCallbackURL))},
 		}

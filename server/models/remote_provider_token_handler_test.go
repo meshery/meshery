@@ -202,6 +202,7 @@ func TestInitiateLogin_RejectsInvalidCallbackURL(t *testing.T) {
 		{name: "missing"},
 		{name: "empty", value: "", set: true},
 		{name: "wrong type", value: 42, set: true},
+		{name: "malformed", value: "http://[::1", set: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := newTestRemoteProvider(t, "http://localhost:9876")
