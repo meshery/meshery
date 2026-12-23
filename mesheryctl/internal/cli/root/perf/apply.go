@@ -263,15 +263,13 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		if err != nil {
 			return err
 		}
-		// A content type set by flag must be a valid media type, so it is
-		// rejected here rather than sent as given. A saved profile's value is
-		// left as the server stored it.
-		if contentType != "" {
-			// ParseMediaType accepts a bare token such as "application", so the
-			// type/subtype slash is required separately.
-			if mediaType, _, err := mime.ParseMediaType(contentType); err != nil || !strings.Contains(mediaType, "/") {
-				return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --content-type %q: a media type needs a type and a subtype, such as application/json", contentType))
-			}
+		// A content type set by flag or file must be a valid media type, so it
+		// is rejected here rather than sent as given. A saved profile's value is
+		// left as the server stored it. Whitespace-only flags are treated as unset
+		// so a file or saved profile can still supply the value.
+		contentType = strings.TrimSpace(contentType)
+		if err := validatePerfContentType(contentType, "--content-type"); err != nil {
+			return err
 		}
 
 		// Validate SMP configuration file early if provided. Its request
@@ -305,7 +303,10 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 				requestCookies = string(encoded)
 			}
 			if contentType == "" {
-				contentType = fileParams.ContentType
+				contentType = strings.TrimSpace(fileParams.ContentType)
+				if err := validatePerfContentType(contentType, "file contentType"); err != nil {
+					return err
+				}
 			}
 			return nil
 		}
@@ -510,6 +511,20 @@ func init() {
 	applyCmd.Flags().StringArrayVar(&requestHeaderFlags, "header", nil, "(optional) Request header to send during the test, as \"Name: value\". Can be used more than once")
 	applyCmd.Flags().StringArrayVar(&requestCookieFlags, "cookie", nil, "(optional) Request cookie to send during the test, as \"name=value\". Can be used more than once")
 	applyCmd.Flags().StringVar(&contentType, "content-type", "", "(optional) Content type of the load test body")
+}
+
+// validatePerfContentType rejects a content type that is not a type/subtype
+// media type. An empty value is allowed so callers can fall back to another source.
+func validatePerfContentType(value, source string) error {
+	if value == "" {
+		return nil
+	}
+	// ParseMediaType accepts a bare token such as "application", so the
+	// type/subtype slash is required separately.
+	if mediaType, _, err := mime.ParseMediaType(value); err != nil || !strings.Contains(mediaType, "/") {
+		return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for %s %q: a media type needs a type and a subtype, such as application/json", source, value))
+	}
+	return nil
 }
 
 // flagValuesToJSON encodes repeated name and value flags as the JSON object the

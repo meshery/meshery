@@ -219,6 +219,73 @@ func TestApplyRejectsInvalidContentType(t *testing.T) {
 	assert.Zero(t, httpmock.GetTotalCallCount(), "nothing may be sent for an invalid content type")
 }
 
+// TestApplyRejectsInvalidFileContentType verifies that a file-supplied content
+// type is checked with the same media-type rule as --content-type.
+func TestApplyRejectsInvalidFileContentType(t *testing.T) {
+	_ = utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	resetVariables()
+	defer resetVariables()
+
+	smpFile := filepath.Join(t.TempDir(), "smp-bad-content-type.yaml")
+	smpYAML := `
+test:
+  name: smp-bad-content-type
+  clients:
+    - endpointUrls:
+        - https://meshery.io
+      contentType: application
+`
+	require.NoError(t, os.WriteFile(smpFile, []byte(smpYAML), 0o644))
+	require.NoError(t, applyCmd.Flags().Set("file", smpFile))
+
+	err := applyCmd.RunE(applyCmd, []string{"smp-bad-content-type"})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "file contentType")
+	assert.Zero(t, httpmock.GetTotalCallCount(), "nothing may be sent for an invalid file content type")
+}
+
+// TestApplyWhitespaceContentTypeFallsBackToFile verifies that a whitespace-only
+// --content-type is treated as unset so the file value is used.
+func TestApplyWhitespaceContentTypeFallsBackToFile(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	calls := mockRequestFlagServer(t, testContext.BaseURL, `{"profiles":[],"totalCount":0}`)
+
+	resetVariables()
+	defer resetVariables()
+	origSilent := utils.SilentFlag
+	utils.SilentFlag = true
+	defer func() { utils.SilentFlag = origSilent }()
+
+	smpFile := filepath.Join(t.TempDir(), "smp-options.yaml")
+	smpYAML := `
+test:
+  name: smp-options
+  duration: 30s
+  clients:
+    - endpointUrls:
+        - https://meshery.io
+      rps: 10
+      connections: 1
+      loadGenerator: fortio
+      contentType: application/json
+`
+	require.NoError(t, os.WriteFile(smpFile, []byte(smpYAML), 0o644))
+	require.NoError(t, applyCmd.Flags().Set("file", smpFile))
+	require.NoError(t, applyCmd.Flags().Set("content-type", "   "))
+
+	require.NoError(t, applyCmd.RunE(applyCmd, []string{"smp-options"}))
+
+	require.NotNil(t, calls.run, "the run request was never sent")
+	assert.Equal(t, "application/json", calls.run.Get("contentType"))
+}
+
 // TestApplyRequestFlagsSentWithSMPFile verifies that the request flags are still
 // sent on the run request when the test is driven from an SMP config file (-f).
 func TestApplyRequestFlagsSentWithSMPFile(t *testing.T) {
