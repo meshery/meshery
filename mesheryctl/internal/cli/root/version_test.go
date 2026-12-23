@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ghodss/yaml"
@@ -277,4 +278,122 @@ func TestVersionStructuredOutputRejectsInvalidConfigWithoutPrompt(t *testing.T) 
 	require.Equal(t, ErrProcessingConfigCode, meshkiterrors.GetCode(preRunErr))
 	require.NotContains(t, stdout, "[y/n]", "structured output must not prompt for input")
 	require.Zero(t, httpmock.GetTotalCallCount())
+}
+
+// The prompt for an outdated config must regenerate the config file the
+// command loaded: the --config file when one is given, otherwise the default.
+// A valid default config must be left alone when --config names another file.
+func TestVersionRegeneratesTheActiveConfigFile(t *testing.T) {
+	const outdatedConfig = `contexts:
+  - name: staging
+    endpoint: http://staging.example:9081
+current-context: staging
+`
+	const validDefaultConfig = `contexts:
+    local:
+        endpoint: http://localhost:9081
+        token: default
+        platform: kubernetes
+        channel: stable
+        version: latest
+    production:
+        endpoint: https://meshery.prod.example:9081
+        token: default
+        platform: kubernetes
+        channel: stable
+        version: latest
+current-context: production
+tokens:
+    - name: default
+      location: auth.json
+`
+
+	tests := []struct {
+		name           string
+		withConfigFlag bool
+	}{
+		{
+			name:           "given --config names an outdated file when the user accepts then that file is regenerated and the default config is untouched",
+			withConfigFlag: true,
+		},
+		{
+			name:           "given the default config is outdated when the user accepts then the default config is regenerated",
+			withConfigFlag: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			origDefaultConfigPath := utils.DefaultConfigPath
+			origCfgFile := utils.CfgFile
+			origStdin := os.Stdin
+			origMctlCfg := mctlCfg
+			origOutputFormat := versionOutputFormat
+			t.Cleanup(func() {
+				utils.DefaultConfigPath = origDefaultConfigPath
+				utils.CfgFile = origCfgFile
+				os.Stdin = origStdin
+				mctlCfg = origMctlCfg
+				versionOutputFormat = origOutputFormat
+				viper.Reset()
+			})
+			utils.SetupMeshkitLoggerTesting(t, false)
+
+			defaultPath := filepath.Join(t.TempDir(), "config.yaml")
+			activePath := defaultPath
+			if tt.withConfigFlag {
+				require.NoError(t, os.WriteFile(defaultPath, []byte(validDefaultConfig), 0o600))
+				activePath = filepath.Join(t.TempDir(), "old-format.yaml")
+			}
+			require.NoError(t, os.WriteFile(activePath, []byte(outdatedConfig), 0o600))
+
+			// What the root command does for `mesheryctl --config <activePath>`.
+			utils.DefaultConfigPath = defaultPath
+			utils.CfgFile = activePath
+			viper.Reset()
+			viper.SetConfigFile(activePath)
+			require.NoError(t, viper.ReadInConfig())
+			versionOutputFormat = "table"
+
+			// Answer "y" to the prompt.
+			stdinReader, stdinWriter, err := os.Pipe()
+			require.NoError(t, err)
+			_, err = stdinWriter.WriteString("y\n")
+			require.NoError(t, err)
+			require.NoError(t, stdinWriter.Close())
+			os.Stdin = stdinReader
+			t.Cleanup(func() { _ = stdinReader.Close() })
+
+			var preRunErr error
+			_ = captureVersionStdout(t, func() {
+				preRunErr = versionCmd.PreRunE(versionCmd, nil)
+			})
+			require.NoError(t, preRunErr)
+
+			// The active file now holds a valid default config.
+			regenerated := viper.New()
+			regenerated.SetConfigFile(activePath)
+			require.NoError(t, regenerated.ReadInConfig())
+			regeneratedCfg, err := config.GetMesheryCtl(regenerated)
+			require.NoError(t, err)
+			assert.Equal(t, "local", regeneratedCfg.CurrentContext)
+			assert.Contains(t, regeneratedCfg.Contexts, "local")
+			require.NotNil(t, mctlCfg)
+			assert.Equal(t, "local", mctlCfg.CurrentContext)
+
+			// The outdated content is kept next to it.
+			backupPath := strings.TrimSuffix(activePath, filepath.Ext(activePath)) + ".bak.yaml"
+			backup, err := os.ReadFile(backupPath)
+			require.NoError(t, err)
+			assert.Equal(t, outdatedConfig, string(backup))
+
+			if tt.withConfigFlag {
+				defaultConfig, err := os.ReadFile(defaultPath)
+				require.NoError(t, err)
+				assert.Equal(t, validDefaultConfig, string(defaultConfig), "the default config must not change when --config names another file")
+				_, err = os.Stat(strings.TrimSuffix(defaultPath, filepath.Ext(defaultPath)) + ".bak.yaml")
+				assert.True(t, os.IsNotExist(err), "the default config must not be backed up when --config names another file")
+			}
+		})
+	}
 }
