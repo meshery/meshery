@@ -36,7 +36,7 @@ func formatWorkspaceLabel(rows []workspace.AvailableWorkspace) []string {
 var viewWorkspaceCmd = &cobra.Command{
 	Use:   "view [workspace-name|workspace-id]",
 	Short: "View a workspace",
-	Long: `View a workspace by its ID or name.
+	Long: `View a workspace by its ID or name. UUID-shaped names are searched as names if an ID lookup returns not found.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/workspace/view`,
 	Example: `
 // View details of a specific workspace by ID
