@@ -29,6 +29,7 @@ func TestSeededModelsRetainRelationships(t *testing.T) {
 	// relationship files in its seeded (newest) version directory.
 	wantRelationships := map[string]int{
 		"cert-manager": 3,
+		"chaos-mesh":   48,
 		"dapr":         1,
 	}
 
