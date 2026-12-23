@@ -483,7 +483,7 @@ func TestChangeOperatorStatus_EmptyCtxIDUsesResolvedContextID(t *testing.T) {
 		wantSubscribed bool
 	}{
 		{
-			name:           "disable marks resolved context undeployed",
+			name:           "disable marks resolved connection undeployed",
 			targetStatus:   model.StatusDisabled,
 			wantDeploy:     false,
 			wantUndeployed: true,
@@ -515,7 +515,7 @@ func TestChangeOperatorStatus_EmptyCtxIDUsesResolvedContextID(t *testing.T) {
 
 			opTracker := models.NewOperatorTracker(false)
 			if tc.targetStatus == model.StatusEnabled {
-				opTracker.Undeployed(k8sCtx.ID, true)
+				opTracker.Undeployed(k8sCtx.ConnectionID, true)
 			}
 
 			r := &Resolver{
@@ -583,8 +583,8 @@ func TestChangeOperatorStatus_EmptyCtxIDUsesResolvedContextID(t *testing.T) {
 			if deployedCtxID != k8sCtx.ID || deployArg != tc.wantDeploy {
 				t.Fatalf("setOperatorDeploymentFn called with ctxID=%q deploy=%v, want ctxID=%q deploy=%v", deployedCtxID, deployArg, k8sCtx.ID, tc.wantDeploy)
 			}
-			if opTracker.IsUndeployed(k8sCtx.ID) != tc.wantUndeployed {
-				t.Fatalf("OperatorTracker.IsUndeployed(%q) = %v, want %v", k8sCtx.ID, opTracker.IsUndeployed(k8sCtx.ID), tc.wantUndeployed)
+			if opTracker.IsUndeployed(k8sCtx.ConnectionID) != tc.wantUndeployed {
+				t.Fatalf("OperatorTracker.IsUndeployed(connection ID %q) = %v, want %v", k8sCtx.ConnectionID, opTracker.IsUndeployed(k8sCtx.ConnectionID), tc.wantUndeployed)
 			}
 			if opTracker.IsUndeployed("") {
 				t.Fatal("expected OperatorTracker.IsUndeployed(\"\") to remain false")
