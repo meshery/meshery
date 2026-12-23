@@ -76,11 +76,18 @@ setup() {
   # per-test home carrying the suite's config and auth file, then assert on
   # the written file instead of the "Data saved to file" console line.
   local save_home="$BATS_TEST_TMPDIR/home"
+  # os.UserHomeDir() reads $HOME on Unix but %USERPROFILE% on Windows, so a
+  # native mesheryctl under Git Bash ignores HOME unless USERPROFILE is
+  # redirected too - and it needs a native path, not the POSIX one.
+  local save_home_win="$save_home"
+  if command -v cygpath >/dev/null 2>&1; then
+    save_home_win="$(cygpath -w "$save_home")"
+  fi
   mkdir -p "$save_home/.meshery"
   run cp "$MESHERY_CONFIG_FILE_PATH" "$MESHERY_AUTH_FILE" "$save_home/.meshery/"
   assert_success
 
-  run bash -c "printf '\n' | HOME='$save_home' '$MESHERYCTL_BIN' model view amd-gpu -o json --save"
+  run bash -c "printf '\n' | HOME='$save_home' USERPROFILE='$save_home_win' '$MESHERYCTL_BIN' model view amd-gpu -o json --save"
   assert_success
 
   shopt -s nullglob
