@@ -145,6 +145,83 @@ describe('TelemetryMetrics', () => {
     );
   });
 
+  it.each([
+    ['HTTP 500', () => Response.json({ error: 'Write failed' }, { status: 500 }), 'Write failed'],
+    [
+      'network failure',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+      'Try the Remove panel action again after the saved panels reload.',
+    ],
+    ['HTTP 200 error body', () => Response.json({ error: 'Invalid save' }), 'Invalid save'],
+  ] as const)(
+    'reports a failed panel removal (%s) and clears it after retry',
+    async (_, fail, detail) => {
+      const prod = new PanelServer([cpu, memory]);
+      prod.post.mockImplementationOnce(async () => fail());
+      renderMetrics({ prod });
+
+      await screen.findByText('CPU');
+      const removeCPU = () => screen.getAllByRole('button', { name: 'Remove panel' })[0]!;
+      const reload = deferNext(prod.get);
+      fireEvent.click(removeCPU());
+      await expectPost(prod, 1, [memory]);
+      await screen.findByLabelText('Loading saved panels');
+      expect(prod.get).toHaveBeenCalledTimes(2);
+      reload([cpu, memory]);
+
+      await waitFor(() => expect(removeCPU()).toBeEnabled());
+      expect(screen.getByText('CPU')).toBeInTheDocument();
+      expect(screen.getByText('Memory')).toBeInTheDocument();
+      const alert = screen.queryByRole('alert');
+      expect(alert).toHaveTextContent('Could not save panel removal');
+      expect(alert).toHaveTextContent(detail);
+
+      fireEvent.click(removeCPU());
+      await expectPost(prod, 2, [memory]);
+      await waitFor(() => expect(screen.queryByText('CPU')).not.toBeInTheDocument());
+      expect(screen.getByText('Memory')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(prod.get).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it('keeps a successful panel removal free of error feedback', async () => {
+    const prod = new PanelServer([cpu]);
+    renderMetrics({ prod });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove panel' }));
+    await expectPost(prod, 1, []);
+    await screen.findByText('No panels yet');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(prod.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('discards a pending panel removal error when the connection changes', async () => {
+    const prod = new PanelServer([cpu]);
+    const staging = new PanelServer([memory]);
+    const fail = deferNext(prod.post);
+    renderMetrics({ prod, staging });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove panel' }));
+    await expectPost(prod, 1, []);
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /Prometheus connection/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'staging' }));
+    await screen.findByText('Memory');
+
+    await act(async () => {
+      fail({ error: 'Prod save failed' }, 500);
+      await Promise.all(store.dispatch(api.util.getRunningMutationsThunk()));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /Prometheus connection/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'prod' }));
+    await screen.findByText('CPU');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it.each([false, true])('isolates connection writes (staging pending: %s)', async (pending) => {
     const staging = new PanelServer([cpu]);
     const survivor = { ...cpu, title: 'Prod CPU' };

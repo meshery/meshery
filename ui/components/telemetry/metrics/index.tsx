@@ -121,11 +121,18 @@ const TelemetryMetrics: React.FC = () => {
   const [refreshMs, setRefreshMs] = useState(0);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [editor, setEditor] = useState<PanelEditor | null>(null);
+  const [updatePanels] = useUpdatePrometheusPanelsMutation();
+  const [removePanels, { error: removeError, reset: resetRemoval }] =
+    useUpdatePrometheusPanelsMutation();
 
-  const setConnectionID = useCallback((id: string) => {
-    setActiveConnection(id);
-    setEditor(null);
-  }, []);
+  const setConnectionID = useCallback(
+    (id: string) => {
+      setActiveConnection(id);
+      setEditor(null);
+      resetRemoval();
+    },
+    [resetRemoval],
+  );
 
   useEffect(() => {
     if (connections.length === 0) {
@@ -144,7 +151,6 @@ const TelemetryMetrics: React.FC = () => {
     { skip: !canViewMetrics || !connectionID, refetchOnMountOrArgChange: true },
   );
   const panels = read.isFetching || read.error ? undefined : read.currentData;
-  const [updatePanels] = useUpdatePrometheusPanelsMutation();
 
   // Fresh absolute window whenever range or refresh signal changes.
   const timeWindow = useMemo(() => resolveWindow(durationSec), [durationSec, refreshSignal]);
@@ -157,11 +163,11 @@ const TelemetryMetrics: React.FC = () => {
     if (selectPanels(store.getState()).isSuccess) setEditor({ id: newId(), saving: false });
   };
 
-  const persist = (edit: (current: MetricPanel[]) => MetricPanel[]) => {
+  const persist = (edit: (current: MetricPanel[]) => MetricPanel[], save = updatePanels) => {
     const state = store.getState();
     const current = selectPanels(state);
     if (!current.isSuccess || state.panelWrites[connectionID]) return;
-    return updatePanels({ connectionID, panels: edit(current.data) });
+    return save({ connectionID, panels: edit(current.data) });
   };
 
   const handleAdd = async (draft: Omit<MetricPanel, 'id' | 'gridPos'>) => {
@@ -184,7 +190,7 @@ const TelemetryMetrics: React.FC = () => {
   };
 
   const handleRemove = (panel: MetricPanel) =>
-    persist((list) => list.filter((p) => p.id !== panel.id));
+    persist((list) => list.filter((p) => p.id !== panel.id), removePanels);
 
   if (!canViewMetrics) {
     return <DefaultError permissionKey={Keys.MesherySystemViewMetrics} />;
@@ -275,6 +281,15 @@ const TelemetryMetrics: React.FC = () => {
         />
       </Toolbar>
 
+      {removeError !== undefined && (
+        <Box sx={{ px: 2, py: 1 }}>
+          <TelemetryError
+            error={removeError}
+            title="Could not save panel removal"
+            fallback="Try the Remove panel action again after the saved panels reload."
+          />
+        </Box>
+      )}
       {!editor && panelListRetry && <Centered>{panelListRetry}</Centered>}
       {!panels ? (
         !panelListRetry && (
