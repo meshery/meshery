@@ -32,13 +32,17 @@ type aiModelsCache struct {
 }
 
 func (c *aiModelsCache) get(userID string, now time.Time) (ai.ModelsResponse, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.entries == nil {
 		return ai.ModelsResponse{}, false
 	}
 	entry, ok := c.entries[userID]
-	if !ok || now.After(entry.expiresAt) {
+	if !ok {
+		return ai.ModelsResponse{}, false
+	}
+	if now.After(entry.expiresAt) {
+		delete(c.entries, userID)
 		return ai.ModelsResponse{}, false
 	}
 	return cloneModelsResponse(entry.response), true
@@ -52,6 +56,11 @@ func (c *aiModelsCache) set(userID string, resp ai.ModelsResponse, now time.Time
 	defer c.mu.Unlock()
 	if c.entries == nil {
 		c.entries = make(map[string]aiModelsCacheEntry)
+	}
+	for k, v := range c.entries {
+		if now.After(v.expiresAt) {
+			delete(c.entries, k)
+		}
 	}
 	c.entries[userID] = aiModelsCacheEntry{
 		response:  cloneModelsResponse(resp),
@@ -123,6 +132,7 @@ func (h *Handler) GetAIModels(w http.ResponseWriter, req *http.Request, _ *model
 
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	registry := ai.NewRegistry()
+	pendingProviders := make(map[string]ai.LLMProvider)
 	statusOverrides := make(map[string]ai.ProviderStatus)
 	seenProviders := make(map[string]bool)
 
@@ -136,6 +146,16 @@ func (h *Handler) GetAIModels(w http.ResponseWriter, req *http.Request, _ *model
 			}
 			slug := strings.ToLower(strings.TrimSpace(conn.SubType))
 			if slug == "" {
+				continue
+			}
+			// Slice 1 keys providers by slug (one active connection per provider).
+			if seenProviders[slug] {
+				delete(pendingProviders, slug)
+				statusOverrides[slug] = ai.ProviderStatus{
+					Status: ai.StatusError,
+					Code:   "duplicate_connection",
+					Error:  "multiple active connections configured for provider; expected at most one",
+				}
 				continue
 			}
 			seenProviders[slug] = true
@@ -159,25 +179,29 @@ func (h *Handler) GetAIModels(w http.ResponseWriter, req *http.Request, _ *model
 				}
 				continue
 			}
-			if regErr := registry.Register(prov); regErr != nil {
-				statusOverrides[slug] = ai.ProviderStatus{
-					Status: ai.StatusError,
-					Code:   ai.ErrorCode(regErr),
-					Error:  ai.SanitizedMessage(regErr),
-				}
+			pendingProviders[slug] = prov
+		}
+	}
+
+	for slug, prov := range pendingProviders {
+		if regErr := registry.Register(prov); regErr != nil {
+			statusOverrides[slug] = ai.ProviderStatus{
+				Status: ai.StatusError,
+				Code:   ai.ErrorCode(regErr),
+				Error:  ai.SanitizedMessage(regErr),
 			}
 		}
 	}
 
-	// Local dev environment variable fallbacks (never persisted).
-	h.applyEnvProviderFallback(ollama.ProviderName, os.Getenv("OLLAMA_HOST"), seenProviders, registry, statusOverrides)
-	h.applyEnvProviderFallback(openai.ProviderName, os.Getenv("OPENAI_API_KEY"), seenProviders, registry, statusOverrides)
+	// Local dev environment variable fallbacks (local provider only, never persisted).
+	if provider.GetProviderType() == models.LocalProviderType {
+		h.applyEnvProviderFallback(ollama.ProviderName, os.Getenv("OLLAMA_HOST"), seenProviders, registry, statusOverrides)
+		h.applyEnvProviderFallback(openai.ProviderName, os.Getenv("OPENAI_API_KEY"), seenProviders, registry, statusOverrides)
+	}
 
 	resp := registry.ListAllModels(req.Context())
 	for k, v := range statusOverrides {
-		if _, exists := resp.Providers[k]; !exists {
-			resp.Providers[k] = v
-		}
+		resp.Providers[k] = v
 	}
 	for _, slug := range []string{ollama.ProviderName, openai.ProviderName} {
 		if _, exists := resp.Providers[slug]; !exists {
@@ -206,6 +230,14 @@ func (h *Handler) buildProviderConfigFromConnection(token, slug string, conn *co
 			timeout = time.Duration(v) * time.Second
 		}
 	}
+	discoveryTimeout := timeout
+	if discoveryTimeout > ai.MaxDiscoveryTimeout {
+		discoveryTimeout = ai.MaxDiscoveryTimeout
+	}
+	completionTimeout := timeout
+	if completionTimeout > ai.MaxCompletionTimeout {
+		completionTimeout = ai.MaxCompletionTimeout
+	}
 
 	apiKey := ""
 	if credID := core.UUIDOrUUIDNil(conn.CredentialID); !credID.IsNil() {
@@ -229,8 +261,8 @@ func (h *Handler) buildProviderConfigFromConnection(token, slug string, conn *co
 		DefaultModel:      defaultModel,
 		HostingMode:       hostingMode,
 		LocalOnly:         localOnly,
-		DiscoveryTimeout:  timeout,
-		CompletionTimeout: timeout,
+		DiscoveryTimeout:  discoveryTimeout,
+		CompletionTimeout: completionTimeout,
 	}, nil
 }
 
