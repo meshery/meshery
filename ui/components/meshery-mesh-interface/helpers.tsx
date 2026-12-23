@@ -36,12 +36,27 @@ export function recursiveCleanObject(obj) {
  * @param {*} obj object that needs to be cleaned
  */
 export function recursiveCleanObjectExceptEmptyArray(obj) {
+  if (Array.isArray(obj)) {
+    for (let i = obj.length - 1; i >= 0; i--) {
+      const item = obj[i];
+      if (!item || typeof item !== 'object') continue;
+
+      recursiveCleanObjectExceptEmptyArray(item);
+
+      if (!Array.isArray(item) && Object.keys(item).length === 0) {
+        obj.splice(i, 1);
+      }
+    }
+    return;
+  }
+
   for (const k in obj) {
-    if (!obj[k] || typeof obj[k] !== 'object' || Array.isArray(obj[k])) continue;
+    const value = obj[k];
+    if (!value || typeof value !== 'object') continue;
 
-    recursiveCleanObjectExceptEmptyArray(obj[k]);
+    recursiveCleanObjectExceptEmptyArray(value);
 
-    if (Object.keys(obj[k]).length === 0) delete obj[k];
+    if (!Array.isArray(value) && Object.keys(value).length === 0) delete obj[k];
   }
 }
 
@@ -121,7 +136,6 @@ function deepEqual(left, right) {
   return false;
 }
 
-const UNKNOWN_PREVIOUS = Symbol('unknownPrevious');
 const IGNORED_VALUE = Symbol('ignoredValue');
 
 function isNumericArraySchema(schema) {
@@ -177,11 +191,11 @@ function projectNumericArrays(value, schema) {
   return IGNORED_VALUE;
 }
 
-function uniqueCandidates(previousValue, used) {
+function uniqueCandidates(previousItems, used) {
   const candidates = [];
-  previousValue.forEach((candidate, index) => {
+  previousItems.forEach((candidate, index) => {
     if (used[index]) return;
-    if (candidates.some((candidateIndex) => deepEqual(previousValue[candidateIndex], candidate))) {
+    if (candidates.some((candidateIndex) => deepEqual(previousItems[candidateIndex], candidate))) {
       return;
     }
     candidates.push(index);
@@ -189,23 +203,23 @@ function uniqueCandidates(previousValue, used) {
   return candidates;
 }
 
-function alignPreviousItems(value, previousValue, itemSchema) {
-  const aligned = value.map(() => undefined);
-  if (!Array.isArray(previousValue) || previousValue.length === 0) return aligned;
-  const used = previousValue.map(() => false);
+function alignPreviousItems(value, previousItems, itemSchema) {
+  const aligned = value.map(() => []);
+  if (!Array.isArray(previousItems) || previousItems.length === 0) return aligned;
+  const used = previousItems.map(() => false);
   const resolved = value.map(() => false);
 
   // Exact-match pass. A greedy match is unsafe when several new rows are
   // identical to the same previous row (or one new row matches several
-  // previous rows): we cannot tell which row is the edited one, so preserve
-  // every row involved instead of guessing and sanitizing an untouched row.
+  // previous rows): we cannot tell which row is the edited one, so keep every
+  // exact candidate and let per-array comparison preserve untouched arrays.
   const exactCandidates = value.map((item) =>
-    previousValue.reduce((indices, candidate, candidateIndex) => {
+    previousItems.reduce((indices, candidate, candidateIndex) => {
       if (deepEqual(item, candidate)) indices.push(candidateIndex);
       return indices;
     }, []),
   );
-  const claimCounts = previousValue.map(() => 0);
+  const claimCounts = previousItems.map(() => 0);
   exactCandidates.forEach((indices) => {
     indices.forEach((candidateIndex) => {
       claimCounts[candidateIndex] += 1;
@@ -219,19 +233,19 @@ function alignPreviousItems(value, previousValue, itemSchema) {
       const matchIndex = candidates[0];
       used[matchIndex] = true;
       resolved[index] = true;
-      aligned[index] = previousValue[matchIndex];
+      aligned[index] = [previousItems[matchIndex]];
       return;
     }
     resolved[index] = true;
-    aligned[index] = UNKNOWN_PREVIOUS;
+    aligned[index] = candidates.map((candidateIndex) => previousItems[candidateIndex]);
   });
 
   value.forEach((item, index) => {
     if (resolved[index]) return;
     const changedCandidates = [];
     const unchangedCandidates = [];
-    uniqueCandidates(previousValue, used).forEach((candidateIndex) => {
-      const candidate = previousValue[candidateIndex];
+    uniqueCandidates(previousItems, used).forEach((candidateIndex) => {
+      const candidate = previousItems[candidateIndex];
       if (
         deepEqual(stripNumericArrays(item, itemSchema), stripNumericArrays(candidate, itemSchema))
       ) {
@@ -246,18 +260,19 @@ function alignPreviousItems(value, previousValue, itemSchema) {
         unchangedCandidates.push(candidateIndex);
       }
     });
-    if (changedCandidates.length === 0 && unchangedCandidates.length === 0) return;
-    if (changedCandidates.length >= 1 && unchangedCandidates.length === 0) {
-      used[changedCandidates[0]] = true;
-      aligned[index] = previousValue[changedCandidates[0]];
+    const matchedCandidates = Array.from(new Set([...changedCandidates, ...unchangedCandidates]));
+    if (matchedCandidates.length > 0) {
+      aligned[index] = matchedCandidates.map((candidateIndex) => previousItems[candidateIndex]);
       return;
     }
-    if (unchangedCandidates.length === 1 && changedCandidates.length === 0) {
-      used[unchangedCandidates[0]] = true;
-      aligned[index] = previousValue[unchangedCandidates[0]];
-      return;
+    // No matching strategy identified a previous item. An item at an existing
+    // position is an edited row whose non-numeric and numeric content both
+    // changed; keep its previous item so untouched arrays can still be
+    // recognized per array. Items beyond the previous length are genuinely new.
+    if (index < previousItems.length && !used[index]) {
+      used[index] = true;
+      aligned[index] = [previousItems[index]];
     }
-    aligned[index] = UNKNOWN_PREVIOUS;
   });
 
   return aligned;
@@ -331,8 +346,7 @@ function getPropertySchema(schema, key, value) {
   return undefined;
 }
 
-function sanitizeValueWithSchema(value, schema, previousValue) {
-  if (previousValue === UNKNOWN_PREVIOUS) return value;
+function sanitizeValueWithSchema(value, schema, previousValues) {
   if (!isPlainObject(schema)) return value;
 
   if (schema.type === 'array') {
@@ -343,8 +357,12 @@ function sanitizeValueWithSchema(value, schema, previousValue) {
     if (isNumericSchema(items)) {
       if (!Array.isArray(value)) return value;
       // Only clean arrays whose value changed since the previous settings, so
-      // pre-existing items in untouched arrays are not silently dropped.
-      if (sameArrayValue(value, previousValue)) return value;
+      // pre-existing items in untouched arrays are not silently dropped. When
+      // several previous rows are candidates, an array matching any of them is
+      // untouched.
+      if (previousValues.some((previousValue) => sameArrayValue(value, previousValue))) {
+        return value;
+      }
       const nullable = isNullableSchema(items);
       const cleaned = value.filter(
         (item) => item !== '' && item !== undefined && (nullable || item !== null),
@@ -353,10 +371,13 @@ function sanitizeValueWithSchema(value, schema, previousValue) {
     }
 
     if (!Array.isArray(value) || !isPlainObject(items)) return value;
+    const previousItems = previousValues
+      .filter((previousValue) => Array.isArray(previousValue))
+      .flat();
+    const previousItemCandidates = alignPreviousItems(value, previousItems, items);
     let changed = false;
-    const previousItems = alignPreviousItems(value, previousValue, items);
     const cleaned = value.map((item, index) => {
-      const nextItem = sanitizeValueWithSchema(item, items, previousItems[index]);
+      const nextItem = sanitizeValueWithSchema(item, items, previousItemCandidates[index]);
       if (nextItem !== item) changed = true;
       return nextItem;
     });
@@ -369,12 +390,14 @@ function sanitizeValueWithSchema(value, schema, previousValue) {
   const cleaned = {};
   for (const [key, childValue] of Object.entries(value)) {
     const childSchema = getPropertySchema(schema, key, value);
-    const previousChildValue =
-      isPlainObject(previousValue) && Object.prototype.hasOwnProperty.call(previousValue, key)
-        ? previousValue[key]
-        : undefined;
+    const previousChildValues = previousValues
+      .filter(
+        (previousValue) =>
+          isPlainObject(previousValue) && Object.prototype.hasOwnProperty.call(previousValue, key),
+      )
+      .map((previousValue) => previousValue[key]);
     const nextChild = childSchema
-      ? sanitizeValueWithSchema(childValue, childSchema, previousChildValue)
+      ? sanitizeValueWithSchema(childValue, childSchema, previousChildValues)
       : childValue;
     if (nextChild !== childValue) changed = true;
     cleaned[key] = nextChild;
@@ -396,7 +419,7 @@ function sanitizeValueWithSchema(value, schema, previousValue) {
  * @returns {*} Sanitized form data
  */
 export function sanitizeNumericArrayItems(value, schema, previousValue) {
-  return sanitizeValueWithSchema(value, schema, previousValue);
+  return sanitizeValueWithSchema(value, schema, previousValue === undefined ? [] : [previousValue]);
 }
 
 /**
