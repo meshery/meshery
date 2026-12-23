@@ -72,9 +72,9 @@ func TestCompletionWritesToConfiguredWriter(t *testing.T) {
 		openMarker string
 		endMarker  string
 	}{
-		{"bash", "# bash completion for mesheryctl", "# ex: ts=4 sw=4 et filetype=sh"},
+		{"bash", "# bash completion for mesheryctl                           -*- shell-script -*-", "# ex: ts=4 sw=4 et filetype=sh"},
 		{"zsh", "#compdef mesheryctl", "    _mesheryctl\nfi"},
-		{"fish", "# fish completion for mesheryctl", "complete -k -c mesheryctl -n '__mesheryctl_requires_order_preservation && __mesheryctl_prepare_completions' -f -a '$__mesheryctl_comp_results'"},
+		{"fish", "# fish completion for mesheryctl                           -*- shell-script -*-", "complete -k -c mesheryctl -n '__mesheryctl_requires_order_preservation && __mesheryctl_prepare_completions' -f -a '$__mesheryctl_comp_results'"},
 	} {
 		t.Run(tt.shell, func(t *testing.T) {
 			resetFlags()
@@ -103,11 +103,13 @@ func TestCompletionWritesToConfiguredWriter(t *testing.T) {
 			}
 
 			script := out.String()
-			if !strings.HasPrefix(script, tt.openMarker) {
-				t.Fatalf("%s script does not start with %q; wrote %d bytes", tt.shell, tt.openMarker, len(script))
+			lines := strings.Split(strings.TrimSuffix(script, "\n"), "\n")
+			if len(lines) == 0 || lines[0] != tt.openMarker {
+				t.Fatalf("%s script: expected first line %q, wrote %d bytes", tt.shell, tt.openMarker, len(script))
 			}
-			if !strings.HasSuffix(strings.TrimRight(script, "\n"), tt.endMarker) {
-				t.Fatalf("%s script is truncated: missing final marker %q; wrote %d bytes", tt.shell, tt.endMarker, len(script))
+			endLines := len(strings.Split(tt.endMarker, "\n"))
+			if len(lines) < endLines || strings.Join(lines[len(lines)-endLines:], "\n") != tt.endMarker {
+				t.Fatalf("%s script: expected ending %q, wrote %d bytes", tt.shell, tt.endMarker, len(script))
 			}
 			if errOut.Len() != 0 {
 				t.Fatalf("completion script leaked to the error stream: %s", errOut.String())
