@@ -68,7 +68,7 @@ Meshery Operator itself has little to configure by design: it is a controller wh
 | --- | --- | --- | --- |
 | Deploy or do not deploy | Per-connection deployment mode; the GraphQL `changeOperatorStatus` mutation; `DISABLE_OPERATOR=true` on the server | Deployed once per cluster when any connection to it uses operator mode | Without the Operator, no Broker or MeshSync runs in-cluster; embedded mode (or no discovery) applies. Uninstalling affects every connection to the cluster |
 | Operator version | Tracks the Meshery Server release via the `meshery-operator` Helm chart, or `operator.version` on the connection | The published chart for your server release | Upgrading Meshery Server upgrades the Operator; manual operator upgrades on server-managed clusters are reverted by the server's reconciliation |
-| Namespace | Fixed | `meshery` | Operator, Broker, and MeshSync objects live in the `meshery` namespace |
+| Namespace | Fixed for Meshery Server-managed installs | `meshery` | Meshery Server deploys the Operator, Broker, and MeshSync in this namespace |
 
 Meshery Server installs the Operator from the `meshery-operator` Helm chart at [meshery.io/charts](https://meshery.io/charts), always at a version the repository publishes. To upgrade the Operator, upgrade Meshery Server; for how the version is chosen, when it is substituted, and how to pin one yourself, see [How Meshery Server manages Meshery Operator]({{< ref "installation/upgrades/index.md#how-meshery-server-manages-meshery-operator" >}}).
 
@@ -98,7 +98,7 @@ MeshSync's configuration spans three mechanisms: fields on the `MeshSync` custom
 | Log verbosity | `DEBUG` env var | Info level | Rollout (env change restarts pods) |
 | Image version | `MeshSync` CR `spec.version` | `1.0.3` - the pinned MeshSync release the Operator ships with | Operator rolls the Deployment |
 | Replica count | `MeshSync` CR `spec.size` (1-10) | `1` | Operator scales the Deployment |
-| Broker to publish to | `MeshSync` CR `spec.broker.native` or `spec.broker.custom.url` | The cluster's `meshery-broker` | Operator re-reconciles `BROKER_URL` |
+| Broker to publish to | `MeshSync` CR `spec.broker.native` or `spec.broker.custom.url` | Bundled `meshery-broker` | Operator re-reconciles `BROKER_URL` |
 
 {{% alert color="dark" title="Discovery is read-only; exec and log streaming are not" %}}
 MeshSync's discovery never creates, modifies, or deletes anything in your cluster - it only lists and watches. Two <em>on-request</em> operations served over the Broker go further: pod log streaming (reads <code>pods/log</code>) and interactive exec sessions (opens a shell in a target container via <code>pods/exec</code>). These power Meshery's log viewer and interactive terminal, run only when a client requests them, and are never part of discovery (file/snapshot mode does not start them at all). In operator mode MeshSync reads through the chart's read-only <code>meshery-meshsync-role</code>, which grants <code>get</code> on <code>pods/log</code> but not <code>create</code> on <code>pods/exec</code>; add that rule with the chart value <code>meshsync.rbac.extraRules</code> to enable the terminal.
@@ -234,6 +234,8 @@ spec:
 - **`spec.size`** sets Deployment replicas, validated to the range 1-10, defaulting to 1. MeshSync replicas do not coordinate: there is no leader election or work sharding, so every replica watches the entire cluster and publishes its own copy of every event, multiplying API server watch load, Broker traffic, and Meshery Server's ingest and database write load without adding discovery capacity. Keep `size: 1` for normal operation; the [work-queue design](#what-is-coming) is the roadmap direction for scaling discovery throughput.
 - **`spec.broker`** selects where MeshSync publishes: `native` points at a `Broker` resource by name and namespace (the Operator resolves its endpoint and injects `BROKER_URL`), while `custom.url` points MeshSync at an externally managed NATS verbatim.
 
+When you install the `meshery-operator` chart directly with Helm, MeshSync uses the bundled Broker in the release namespace by default. To reference a Broker in another namespace, set `meshery-meshsync.broker.namespace` to that namespace in the Helm values. This changes the reference in `spec.broker.native` and leaves the bundled Broker in the release namespace.
+
 The `MeshSync` resource's `status` reports where MeshSync is publishing (`publishing-to`) and reconciliation `conditions`. MeshSync deliberately does not write its running version back into `spec.version`: the spec is your (and the Operator's) declaration of desired state, and the running version is advertised over the Broker instead.
 
 ### Health endpoints and probes
@@ -281,7 +283,7 @@ kubectl -n meshery get broker meshery-broker -o jsonpath='{.status.endpoint}{"\n
 
 ## Configuring Meshery Broker
 
-Meshery Broker is NATS, deployed by the Operator from the `Broker` custom resource (`meshery-broker` in the `meshery` namespace). Clients authenticate with a token the Operator generates into the `meshery-nats-auth` Secret; MeshSync's `BROKER_URL` receives it automatically.
+Meshery Broker is NATS, deployed by the Operator from the `Broker` custom resource (`meshery-broker`). Clients authenticate with a token the Operator generates into the `meshery-nats-auth` Secret; MeshSync's `BROKER_URL` receives it automatically.
 
 | Setting | Mechanism | Default | Behavioral impact |
 | --- | --- | --- | --- |
