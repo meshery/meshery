@@ -609,7 +609,7 @@ const Extensions = () => {
   });
   const dispatch = useDispatch();
   const theme = useTheme();
-  const { data: userData } = useGetUserPrefQuery(undefined, {
+  const { data: userData, isFetching: isPrefFetching } = useGetUserPrefQuery(undefined, {
     skip: !hasPermission,
   });
 
@@ -629,8 +629,9 @@ const Extensions = () => {
   }, [serverCatalogContent]);
 
   const handleToggle = () => {
-    // A second toggle while a save is pending would rebase on an unconfirmed value.
-    if (isSaving) {
+    // A toggle before the saved preference is known would capture the default as the
+    // rollback value, and a second one during a save would rebase on an unconfirmed value.
+    if (isSaving || isPrefFetching) {
       return;
     }
     const savedCatalogContent = lastSavedCatalogContent.current ?? serverCatalogContent ?? true;
@@ -693,7 +694,7 @@ const Extensions = () => {
           <CatalogCard
             catalogContent={catalogContent}
             handleToggle={handleToggle}
-            isSaving={isSaving}
+            isSaving={isSaving || !!isPrefFetching}
             theme={theme}
           />
           <Adapters />

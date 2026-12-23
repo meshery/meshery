@@ -230,4 +230,25 @@ describe('Catalog Content toggle on the Extensions page', () => {
     expect(updateUserPref).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
   });
+
+  it('keeps the switch disabled and ignores toggles until the saved preference has loaded', async () => {
+    useGetUserPrefQuery.mockReturnValue({ data: undefined, isLoading: true, isFetching: true });
+
+    const { rerender } = render(<Extensions />);
+    expect(catalogSwitch()).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(catalogSwitch());
+    });
+    expect(updateUserPref).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+
+    useGetUserPrefQuery.mockReturnValue({
+      data: { usersExtensionPreferences: { catalogContent: false } },
+      isLoading: false,
+      isFetching: false,
+    });
+    rerender(<Extensions />);
+    expect(catalogSwitch()).toBeEnabled();
+    expect(catalogSwitch()).not.toBeChecked();
+  });
 });
