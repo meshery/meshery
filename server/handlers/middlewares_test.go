@@ -274,6 +274,8 @@ func TestIsTransientProviderError(t *testing.T) {
 		{"nil is not transient", nil, false},
 		{"generic auth failure is not transient", fmt.Errorf("token expired"), false},
 		{"Could not reach remote provider is transient", fmt.Errorf("Could not reach remote provider: dial tcp: i/o timeout"), true},
+		{"ErrUnreachableRemoteProvider is transient", models.ErrUnreachableRemoteProvider(fmt.Errorf("status 503")), true},
+		{"ErrFetch for a refused profile request is not transient", models.ErrFetch(fmt.Errorf("status 401"), "User Data", 401), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

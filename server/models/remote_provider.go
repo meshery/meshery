@@ -1100,6 +1100,13 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
+// isTransientProviderStatus reports whether a remote provider status means "try
+// again later" (a 5xx, 408 Request Timeout or 429 Too Many Requests) rather than
+// a refusal of the request.
+func isTransientProviderStatus(status int) bool {
+	return status >= http.StatusInternalServerError || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
+}
+
 // GetUserDetails - returns the user details
 func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 	ep, exists := l.endpointForFeature(UsersProfile)
@@ -1117,6 +1124,13 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
 		if resp == nil {
+			// A token refresh the provider refused (for example 401, or 400 for a
+			// revoked refresh token) ends the session; only a failure to get an
+			// answer at all, or a "try again later" status, means the provider is
+			// unreachable.
+			if status, ok := httputil.ProviderStatusCode(err); ok && status >= http.StatusBadRequest && !isTransientProviderStatus(status) {
+				return nil, ErrFetch(err, "User Data", status)
+			}
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
 		return nil, ErrFetch(err, "User Data", http.StatusUnauthorized)
@@ -1124,6 +1138,19 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 	defer func() {
 		_ = resp.Body.Close()
 	}()
+	if resp.StatusCode != http.StatusOK {
+		// An error body such as {"error": "..."} decodes without complaint into a
+		// user with no ID, which would pass for a signed-in user and make
+		// SessionInjectorMiddleware keep a session the provider just refused.
+		// A "try again later" status is the provider being busy or down, not the
+		// session being bad, so it is reported as unreachable and the user is not
+		// logged out.
+		statusErr := fmt.Errorf("remote provider answered the user profile request with status %d", resp.StatusCode)
+		if isTransientProviderStatus(resp.StatusCode) {
+			return nil, ErrUnreachableRemoteProvider(statusErr)
+		}
+		return nil, ErrFetch(statusErr, "User Data", resp.StatusCode)
+	}
 	bd, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, ErrDataRead(err, "User Data")
