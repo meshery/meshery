@@ -301,7 +301,7 @@ func executionPlan(data *Data, isDelete bool) (*planner.Plan, error) {
 		return nil, err
 	}
 	if !feasible {
-		return nil, planner.ErrCyclicDependency(data.Pattern.Name, isDelete)
+		return nil, planner.ErrCyclicDependency(data.Pattern.Name, isDelete, plan.FindCycleLabels())
 	}
 	return plan, nil
 }
