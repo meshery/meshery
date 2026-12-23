@@ -11,8 +11,10 @@ on:
       - "docs/tests/test_section_pages.py"
       - "docs/layouts/partials/section-children.html"
       - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar.html"
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/tests/sidebar-section-toggle.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/static/js/main.js"
       - "docs/layouts/partials/pagination.html"
@@ -34,8 +36,10 @@ on:
       - "docs/tests/test_section_pages.py"
       - "docs/layouts/partials/section-children.html"
       - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar.html"
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/tests/sidebar-section-toggle.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/static/js/main.js"
       - "docs/layouts/partials/pagination.html"
@@ -90,6 +94,9 @@ jobs:
 
       - name: Test the docs sidebar toggle
         run: node --test docs/tests/sidebar-toggle.test.js
+
+      - name: Test docs sidebar section toggles
+        run: node --test docs/tests/sidebar-section-toggle.test.js
 
       - name: Install Hugo Extended
         uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3

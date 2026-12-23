@@ -39,6 +39,13 @@
       $nav.find("#" + activeId + "-li").children("ul").children("li").addClass("show");
     }
 
+    function isSectionClosed(ul) {
+      var childLis = ul.querySelectorAll(":scope > li");
+      return childLis.length > 0 &&
+        childLis[0].classList.contains("collapse") &&
+        !childLis[0].classList.contains("show");
+    }
+
     function injectToggleButton(li, icon, extraClass) {
       // Only sections that actually have children get a toggle.
       var ul = li.querySelector(":scope > ul");
@@ -46,16 +53,26 @@
       if (!a || !ul) return;
       if (li.querySelector(":scope > .sidebar-section-flex-wrapper")) return;
 
+      if (!ul.id && a.id) {
+        ul.id = a.id + "-sub";
+      }
+
+      var labelText = (a.textContent || "").trim();
       var btn = document.createElement("button");
+      btn.type = "button";
       btn.className = "sidebar-section-toggle " + (extraClass || "");
-      btn.setAttribute("aria-label", "Toggle section");
+      btn.setAttribute("aria-label", labelText ? "Toggle " + labelText + " section" : "Toggle section");
+      btn.setAttribute("aria-expanded", String(!isSectionClosed(ul)));
+      if (ul.id) {
+        btn.setAttribute("aria-controls", ul.id);
+      }
       btn.innerHTML = icon;
       btn.onclick = function (e) {
         e.preventDefault();
 
         var $ul = $(ul);
         var childLis = ul.querySelectorAll(":scope > li");
-        var isClosed = childLis.length > 0 && !childLis[0].classList.contains("show");
+        var isClosed = isSectionClosed(ul);
 
         if (isClosed) {
           $ul.hide();
@@ -64,12 +81,18 @@
           });
         }
 
+        btn.setAttribute("aria-expanded", String(isClosed));
+
         $ul.slideToggle(400, function () {
           if ($ul.css("display") === "none") {
             childLis.forEach(function (childLi) {
+              childLi.classList.add("collapse");
               childLi.classList.remove("show");
             });
             $ul.css("display", "");
+            btn.setAttribute("aria-expanded", "false");
+          } else {
+            btn.setAttribute("aria-expanded", "true");
           }
         });
 
