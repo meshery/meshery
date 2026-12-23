@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/rest/fake"
 )
 
@@ -1424,7 +1425,7 @@ func TestDeployDoesNotWaitWhenItRemovesACustomResourceDefinition(t *testing.T) {
 }
 
 func TestWaitUntilServedReportsAKindThatIsNeverServed(t *testing.T) {
-	cluster := (&crdCluster{applied: true, missing: 1000}).client(t).KubeClient.Discovery()
+	cluster := (&crdCluster{applied: true, missing: 1000}).client(t).KubeClient.Discovery().RESTClient()
 	comp := widgetDefinition()
 
 	err := waitUntilServed(context.Background(), cluster, comp.Configuration, 50*time.Millisecond)
@@ -1438,7 +1439,7 @@ func TestWaitUntilServedReportsAKindThatIsNeverServed(t *testing.T) {
 
 // The group can be served already, through another definition, before this kind is.
 func TestWaitUntilServedLooksForTheKindAndNotOnlyItsGroup(t *testing.T) {
-	cluster := (&crdCluster{applied: true}).client(t).KubeClient.Discovery()
+	cluster := (&crdCluster{applied: true}).client(t).KubeClient.Discovery().RESTClient()
 	comp := widgetDefinition()
 	comp.Configuration["spec"].(map[string]interface{})["names"] = map[string]interface{}{"kind": "Gadget", "plural": "gadgets"}
 
@@ -1447,17 +1448,18 @@ func TestWaitUntilServedLooksForTheKindAndNotOnlyItsGroup(t *testing.T) {
 	}
 }
 
-// slowDiscovery serves example.com/v1 only after a delay, and no other version at all.
-type slowDiscovery struct {
-	discovery.ServerResourcesInterface
-	servedAt time.Time
-}
+// discoveryOf returns a client for a stand-in API server that answers discovery requests with handler.
+func discoveryOf(t *testing.T, handler http.HandlerFunc) rest.Interface {
+	t.Helper()
 
-func (d slowDiscovery) ServerResourcesForGroupVersion(groupVersion string) (*metav1.APIResourceList, error) {
-	if groupVersion != "example.com/v1" || time.Now().Before(d.servedAt) {
-		return nil, kubeerror.NewNotFound(schema.GroupResource{Group: "example.com"}, "widgets")
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	client, err := discovery.NewDiscoveryClientForConfig(&rest.Config{Host: server.URL})
+	if err != nil {
+		t.Fatalf("no client for the stand-in cluster: %v", err)
 	}
-	return &metav1.APIResourceList{APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget"}}}, nil
+	return client.RESTClient()
 }
 
 // A version that is served late leaves less time for the next one, so a definition with many versions does not
@@ -1471,7 +1473,15 @@ func TestWaitUntilServedSharesOneTimeLimitBetweenVersions(t *testing.T) {
 	}
 
 	start := time.Now()
-	err := waitUntilServed(context.Background(), slowDiscovery{servedAt: start.Add(timeout * 7 / 10)}, comp.Configuration, timeout)
+	cluster := discoveryOf(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/apis/example.com/v1" || time.Since(start) < timeout*7/10 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(metav1.APIResourceList{APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget"}}})
+	})
+	err := waitUntilServed(context.Background(), cluster, comp.Configuration, timeout)
 	if took := time.Since(start); took > timeout*3/2 {
 		t.Errorf("waited %s, want about %s for both versions together", took, timeout)
 	}
@@ -1480,8 +1490,28 @@ func TestWaitUntilServedSharesOneTimeLimitBetweenVersions(t *testing.T) {
 	}
 }
 
+// A request that the API server never answers does not hold up the deployment past the limit.
+func TestWaitUntilServedStopsARequestThatHangs(t *testing.T) {
+	cluster := discoveryOf(t, func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	})
+	comp := widgetDefinition()
+
+	start := time.Now()
+	err := waitUntilServed(context.Background(), cluster, comp.Configuration, 100*time.Millisecond)
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("waited %s, want about 100ms", took)
+	}
+	if meshkiterrors.GetCode(err) != ErrCRDNotServedCode {
+		t.Errorf("got %v, want the error %s", err, ErrCRDNotServedCode)
+	}
+}
+
 func TestWaitUntilServedStopsWhenTheDeploymentIsCancelled(t *testing.T) {
-	cluster := (&crdCluster{applied: true, missing: 1000}).client(t).KubeClient.Discovery()
+	cluster := (&crdCluster{applied: true, missing: 1000}).client(t).KubeClient.Discovery().RESTClient()
 	comp := widgetDefinition()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()

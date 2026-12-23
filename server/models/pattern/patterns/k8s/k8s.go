@@ -22,7 +22,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
 )
 
@@ -50,7 +49,7 @@ func Deploy(ctx context.Context, kubeClient *meshkube.Client, comp component.Com
 		return meshkube.ErrApplyManifest(err)
 	}
 	if !isDel && comp.Component.Kind == "CustomResourceDefinition" {
-		return waitUntilServed(ctx, kubeClient.KubeClient.Discovery(), resource, crdServedTimeout)
+		return waitUntilServed(ctx, kubeClient.KubeClient.Discovery().RESTClient(), resource, crdServedTimeout)
 	}
 	return nil
 }
@@ -63,7 +62,7 @@ const (
 // waitUntilServed waits until the cluster serves every served version of the given custom resource definition. The
 // API server accepts a definition before it serves the kind, and refuses a custom resource of that kind until then.
 // timeout is the limit for all versions together.
-func waitUntilServed(ctx context.Context, cluster discovery.ServerResourcesInterface, crd map[string]interface{}, timeout time.Duration) error {
+func waitUntilServed(ctx context.Context, cluster rest.Interface, crd map[string]interface{}, timeout time.Duration) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -83,13 +82,14 @@ func waitUntilServed(ctx context.Context, cluster discovery.ServerResourcesInter
 		groupVersion := fmt.Sprintf("%s/%v", group, version["name"])
 
 		var lastErr error
-		err := wait.PollUntilContextCancel(deadline, crdServedInterval, true, func(context.Context) (bool, error) {
-			var resources *metav1.APIResourceList
-			resources, lastErr = cluster.ServerResourcesForGroupVersion(groupVersion)
-			if lastErr != nil {
-				return false, nil
+		err := wait.PollUntilContextCancel(deadline, crdServedInterval, true, func(ctx context.Context) (bool, error) {
+			// The discovery client takes no context, so a request that hangs would outlast the limit.
+			resources := &metav1.APIResourceList{}
+			err := cluster.Get().AbsPath("/apis/" + groupVersion).Do(ctx).Into(resources)
+			if err == nil || ctx.Err() == nil {
+				lastErr = err
 			}
-			return slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool { return r.Name == plural }), nil
+			return err == nil && slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool { return r.Name == plural }), nil
 		})
 		if ctx.Err() != nil {
 			return ctx.Err()

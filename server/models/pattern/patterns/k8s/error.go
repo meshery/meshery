@@ -17,16 +17,16 @@ func ErrDryRun(err error, obj string) error {
 
 // ErrCRDNotServed reports a custom resource definition that was applied, but whose kind the cluster does not serve.
 func ErrCRDNotServed(crd, groupVersion string, err error) error {
-	long := fmt.Sprintf("%q was applied, but the cluster does not serve it in %q", crd, groupVersion)
+	missing := fmt.Sprintf("Definition %q, version %q.", crd, groupVersion)
 	if err != nil {
-		long += ": " + err.Error()
+		missing += " " + err.Error()
 	}
 	return errors.New(
 		ErrCRDNotServedCode,
 		errors.Alert,
 		[]string{"Custom resource definition is not served by the cluster"},
-		[]string{long},
+		[]string{"The definition was applied, but the cluster does not serve its kind.", missing},
 		[]string{"The names in the definition are already used by another custom resource definition.", "The API server is overloaded."},
-		[]string{fmt.Sprintf("Run `kubectl describe crd %s` and check its conditions.", crd), "Deploy the design again."},
+		[]string{"Run `kubectl describe crd` for the definition and check its conditions.", "Deploy the design again."},
 	)
 }
