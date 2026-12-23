@@ -1383,15 +1383,15 @@ func ErrInvalidBoolQueryParam(param, value string) error {
 	)
 }
 
-// ErrInvalidWaitTimeout is returned when waitTimeout is present but is not a
-// positive duration.
+// ErrInvalidWaitTimeout is returned when waitTimeout is present with
+// wait=true but is not a positive duration within the maximum wait.
 func ErrInvalidWaitTimeout(value string) error {
 	return errors.New(
 		ErrInvalidWaitTimeoutCode,
 		errors.Alert,
 		[]string{"Invalid waitTimeout query parameter"},
-		[]string{fmt.Sprintf("query parameter %q must be a positive duration, got %q", "waitTimeout", value)},
-		[]string{"The value is not a recognized positive duration"},
-		[]string{"Use a duration such as 90s or 2m, or omit the parameter"},
+		[]string{fmt.Sprintf("query parameter %q must be a positive duration of at most 30m, got %q", "waitTimeout", value)},
+		[]string{"The value is not a recognized positive duration within the maximum wait"},
+		[]string{"Use a duration such as 90s or 2m, up to 30m, or omit the parameter"},
 	)
 }

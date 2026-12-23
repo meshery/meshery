@@ -62,6 +62,44 @@ func TestWaitForReady_DeploymentBecomesReady(t *testing.T) {
 	}
 }
 
+// A single transient read error (throttling, a briefly unreachable API
+// server) must not fail the wait: polling continues and the ready object
+// on the next read completes it.
+func TestWaitForReady_TransientReadErrorThenReady(t *testing.T) {
+	calls := 0
+	get := func(ctx context.Context) (*unstructured.Unstructured, error) {
+		calls++
+		if calls == 1 {
+			return nil, errors.New("the server is currently unable to handle the request")
+		}
+		return deployment(2, nil), nil
+	}
+	if err := waitForReady(context.Background(), get, "Deployment", "web", false, fastOpts); err != nil {
+		t.Fatalf("waitForReady: %v, want the transient read error retried", err)
+	}
+	if calls < 2 {
+		t.Fatalf("waitForReady returned after %d read(s), want it to poll again after the error", calls)
+	}
+}
+
+// Read errors that never clear are retried until the deadline, and the
+// timeout then reports the last one instead of a bare timeout.
+func TestWaitForReady_PersistentReadErrorReportsLastErrorAtDeadline(t *testing.T) {
+	opts := DeployOptions{WaitForReady: true, WaitTimeout: 30 * time.Millisecond, WaitPollInterval: time.Millisecond}
+	calls := 0
+	get := func(ctx context.Context) (*unstructured.Unstructured, error) {
+		calls++
+		return nil, errors.New("connection refused")
+	}
+	err := waitForReady(context.Background(), get, "Deployment", "web", false, opts)
+	if err == nil || !strings.Contains(err.Error(), "timed out") || !strings.Contains(err.Error(), "connection refused") {
+		t.Fatalf("waitForReady error = %v, want a timeout reporting the last read error", err)
+	}
+	if calls < 2 {
+		t.Fatalf("waitForReady gave up after %d read(s), want retries until the deadline", calls)
+	}
+}
+
 func TestWaitForReady_ProgressDeadlineFailsFast(t *testing.T) {
 	cond := []interface{}{map[string]interface{}{
 		"type": "Progressing", "status": "False", "reason": "ProgressDeadlineExceeded",

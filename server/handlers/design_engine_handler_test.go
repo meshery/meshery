@@ -986,20 +986,30 @@ func TestExtractWaitTimeout(t *testing.T) {
 	cases := []struct {
 		name    string
 		url     string
+		wait    bool
 		want    string
 		wantErr bool
 	}{
-		{"absent means default", "/api/pattern/deploy?wait=true", "0s", false},
-		{"seconds", "/api/pattern/deploy?wait=true&waitTimeout=90s", "1m30s", false},
-		{"invalid", "/api/pattern/deploy?wait=true&waitTimeout=soon", "", true},
-		{"non-positive", "/api/pattern/deploy?wait=true&waitTimeout=-5s", "", true},
-		{"malformed encoding", "/api/pattern/deploy?wait=true&waitTimeout=%zz", "", true},
-		{"empty means default", "/api/pattern/deploy?wait=true&waitTimeout=", "0s", false},
-		{"unrelated malformed pair ignored", "/api/pattern/deploy?wait=true&page=%zz&waitTimeout=90s", "1m30s", false},
+		{"absent means default", "/api/pattern/deploy?wait=true", true, "0s", false},
+		{"seconds", "/api/pattern/deploy?wait=true&waitTimeout=90s", true, "1m30s", false},
+		{"invalid", "/api/pattern/deploy?wait=true&waitTimeout=soon", true, "", true},
+		{"non-positive", "/api/pattern/deploy?wait=true&waitTimeout=-5s", true, "", true},
+		{"malformed encoding", "/api/pattern/deploy?wait=true&waitTimeout=%zz", true, "", true},
+		{"empty means default", "/api/pattern/deploy?wait=true&waitTimeout=", true, "0s", false},
+		{"unrelated malformed pair ignored", "/api/pattern/deploy?wait=true&page=%zz&waitTimeout=90s", true, "1m30s", false},
+		{"maximum accepted", "/api/pattern/deploy?wait=true&waitTimeout=30m", true, "30m0s", false},
+		{"over maximum rejected", "/api/pattern/deploy?wait=true&waitTimeout=30m1s", true, "", true},
+		{"far over maximum rejected", "/api/pattern/deploy?wait=true&waitTimeout=24h", true, "", true},
+		// Without wait=true the parameter is not validated at all: a stray
+		// waitTimeout must not fail a deploy that is not waiting.
+		{"invalid ignored without wait", "/api/pattern/deploy?waitTimeout=soon", false, "0s", false},
+		{"over maximum ignored without wait", "/api/pattern/deploy?wait=false&waitTimeout=24h", false, "0s", false},
+		{"malformed encoding ignored without wait", "/api/pattern/deploy?waitTimeout=%zz", false, "0s", false},
+		{"valid ignored without wait", "/api/pattern/deploy?waitTimeout=90s", false, "0s", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := extractWaitTimeout(httptest.NewRequest(http.MethodPost, tc.url, nil))
+			got, err := extractWaitTimeout(httptest.NewRequest(http.MethodPost, tc.url, nil), tc.wait)
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("extractWaitTimeout(%s) error = nil, want error", tc.url)

@@ -90,7 +90,7 @@ func (h *Handler) PatternFileHandler(
 	// wait is opt-in and off by default: without it deploy/undeploy succeed
 	// when the API server accepts each component, as before.
 	waitForReady := queryParams["wait"]
-	waitTimeout, err := extractWaitTimeout(r)
+	waitTimeout, err := extractWaitTimeout(r, waitForReady)
 	if err != nil {
 		h.log.Error(err)
 		writeMeshkitError(rw, err, http.StatusBadRequest)
@@ -291,6 +291,12 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			chain.Add(stages.DryRun(sip, sap))
 		}
 		if !opts.DryRun {
+			if opts.WaitForReady {
+				// Reject adapter-provisioned components before anything
+				// is provisioned, not when the plan reaches them after
+				// earlier components have already been applied.
+				chain.Add(sap.rejectAdapterComponentsForWaitStage())
+			}
 			chain.
 				Add(stages.Provision(sip, sap, sap.log))
 			// Removed Persist stage
@@ -599,6 +605,58 @@ func getComponentFieldPathFromK8sFieldPath(path string) (newpath string) {
 	return fmt.Sprintf("%s.%s", "settings", path)
 }
 
+// rejectAdapterComponentsForWaitStage is the chain stage between validation
+// and provisioning that rejects a wait-for-ready design containing
+// adapter-provisioned components. It runs after the Validator stage, which
+// resolves every component's definition, and before the Provision stage, so
+// no component of the design has been applied yet when it fails.
+func (sap *serviceActionProvider) rejectAdapterComponentsForWaitStage() stages.ChainStageFunction {
+	return func(data *stages.Data, err error, next stages.ChainStageNextFunction) {
+		if err != nil {
+			sap.Terminate(err)
+			return
+		}
+		if err := sap.rejectAdapterComponentsForWait(data); err != nil {
+			sap.Terminate(err)
+			return
+		}
+		if next != nil {
+			next(data, nil)
+		}
+	}
+}
+
+// rejectAdapterComponentsForWait names every component of the design that
+// would be provisioned through an adapter, which cannot report readiness.
+// A component is adapter-provisioned exactly when the host the Provision
+// stage would dispatch it to carries a port, mirroring how Provision itself
+// tells the two fulfillment paths apart.
+func (sap *serviceActionProvider) rejectAdapterComponentsForWait(data *stages.Data) error {
+	if sap.registry == nil {
+		return fmt.Errorf("wait-for-ready cannot be checked for adapter-provisioned components without the registry")
+	}
+	var adapterComponents []string
+	for _, comp := range data.Pattern.Components {
+		if comp == nil {
+			continue
+		}
+		definition, ok := data.DeclartionToDefinitionMapping[comp.ID]
+		if !ok {
+			definition = *comp
+		}
+		for _, host := range stages.GenerateHosts(definition, sap.registry) {
+			if _, isAdapter := host.Metadata["port"]; isAdapter {
+				adapterComponents = append(adapterComponents, comp.DisplayName)
+				break
+			}
+		}
+	}
+	if len(adapterComponents) > 0 {
+		return fmt.Errorf("wait-for-ready is not supported for adapter-provisioned components: %s", strings.Join(adapterComponents, ", "))
+	}
+	return nil
+}
+
 func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patterns.DeploymentMessagePerContext, error) { // Marshal the component
 	// jsonComp, err := json.Marshal(ccp.Component)
 	// if err != nil {
@@ -611,6 +669,21 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 	// if err != nil {
 	// 	return nil, fmt.Errorf("failed to serialize the data: %s", err)
 	// }
+
+	if sap.waitForReady {
+		// Adapters apply through gRPC and cannot report readiness, so
+		// waiting there would silently not wait. Fail explicitly instead,
+		// checking every host before provisioning on any of them: a local
+		// host listed first must not apply the component (and return)
+		// before an adapter host is seen. The design-wide check in
+		// rejectAdapterComponentsForWaitStage normally catches this
+		// before provisioning starts; this keeps direct callers honest.
+		for _, host := range ccp.Hosts {
+			if _, isAdapter := host.Metadata["port"]; isAdapter {
+				return nil, fmt.Errorf("wait-for-ready is not supported for adapter-provisioned component %s", ccp.Component.DisplayName)
+			}
+		}
+	}
 
 	msgs := []patterns.DeploymentMessagePerContext{}
 	for _, host := range ccp.Hosts {
@@ -648,11 +721,6 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 			return resp, err
 		}
 
-		if sap.waitForReady {
-			// Adapters apply through gRPC and cannot report readiness, so
-			// waiting there would silently not wait. Fail explicitly instead.
-			return nil, fmt.Errorf("wait-for-ready is not supported for adapter-provisioned component %s", ccp.Component.DisplayName)
-		}
 		hostName, err := utils.Cast[string](host.Metadata["host_name"])
 		if err != nil {
 			return nil, fmt.Errorf("error execute operation on %v: %v", host, err)
@@ -761,10 +829,20 @@ func (sap *serviceActionProvider) provisionOnAdapter(ctx context.Context, hostNa
 // 	)
 // }
 
+// maxWaitTimeout caps a caller-supplied waitTimeout. The wait holds the
+// deploy request open, so an unbounded value (waitTimeout=24h) would pin
+// it far past any rollout worth waiting for.
+const maxWaitTimeout = 30 * time.Minute
+
 // extractWaitTimeout reads the optional waitTimeout query parameter (a Go
 // duration such as "90s" or "2m") bounding a wait-for-ready deploy. Absent
-// means the deploy default; it is only meaningful together with wait=true.
-func extractWaitTimeout(r *http.Request) (time.Duration, error) {
+// means the deploy default. It is only meaningful together with wait=true,
+// so without wait the parameter is ignored entirely rather than validated:
+// a stray or stale waitTimeout must not fail a deploy that is not waiting.
+func extractWaitTimeout(r *http.Request, waitForReady bool) (time.Duration, error) {
+	if !waitForReady {
+		return 0, nil
+	}
 	// Parse the pair directly: URL.Query() silently drops a pair whose
 	// percent-encoding is malformed (waitTimeout=%zz), which would fall
 	// back to the default timeout instead of rejecting the invalid value.
@@ -786,7 +864,7 @@ func extractWaitTimeout(r *http.Request) (time.Duration, error) {
 		return 0, nil
 	}
 	timeout, err := time.ParseDuration(raw)
-	if err != nil || timeout <= 0 {
+	if err != nil || timeout <= 0 || timeout > maxWaitTimeout {
 		return 0, ErrInvalidWaitTimeout(raw)
 	}
 	return timeout, nil

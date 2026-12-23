@@ -100,7 +100,7 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 			}
 
 			// Generate hosts list
-			ccp.Hosts = generateHosts(
+			ccp.Hosts = GenerateHosts(
 				data.DeclartionToDefinitionMapping[component.ID],
 				act.GetRegistry(),
 			)
@@ -337,7 +337,12 @@ func ignoredComponents(declared []*component.ComponentDefinition) []*component.C
 	return ignored
 }
 
-func generateHosts(cd component.ComponentDefinition, reg *meshmodel.RegistryManager) []connection.Connection {
+// GenerateHosts resolves the hosts a component definition would be
+// provisioned through. It is exported so a caller can tell, before
+// provisioning starts, whether a component would be dispatched locally or
+// through an adapter (a host carrying a port), using the same resolution
+// the Provision stage itself dispatches with.
+func GenerateHosts(cd component.ComponentDefinition, reg *meshmodel.RegistryManager) []connection.Connection {
 	// registry.GetRegistrant expects an entity.Entity; v1beta3/component is
 	// the canonical-casing version that implements that interface. Bridge
 	// just for the registry lookup — the enclosing pattern continues to

@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -69,7 +70,19 @@ func waitForReady(ctx context.Context, get objectGetter, kind, name string, isDe
 	// sleep between polls, not just the gap between iterations.
 	waitCtx, cancel := context.WithTimeout(ctx, opts.timeout())
 	defer cancel()
+	// A read error other than NotFound may be transient (a throttled or
+	// briefly unreachable API server), so it does not fail the wait on the
+	// spot: polling continues until the deadline, and only then is the
+	// last such error reported. A successful read clears it, so a timeout
+	// after recovery does not blame a stale error.
+	var lastReadErr error
 	timeoutErr := func() error {
+		if lastReadErr != nil {
+			return ErrWaitForReady(
+				fmt.Errorf("timed out after %s waiting for %s %q to %s: last read error: %w", opts.timeout(), kind, name, action, lastReadErr),
+				fmt.Sprintf("%s %q", kind, name),
+			)
+		}
 		return ErrWaitForReady(
 			fmt.Errorf("timed out after %s waiting for %s %q to %s", opts.timeout(), kind, name, action),
 			fmt.Sprintf("%s %q", kind, name),
@@ -91,6 +104,7 @@ func waitForReady(ctx context.Context, get objectGetter, kind, name string, isDe
 		obj, err := get(waitCtx)
 		switch {
 		case kubeerror.IsNotFound(err):
+			lastReadErr = nil
 			if isDelete {
 				// A get that only returns after the deadline does not
 				// count as completing inside it.
@@ -101,13 +115,23 @@ func waitForReady(ctx context.Context, get objectGetter, kind, name string, isDe
 			}
 			// Not visible yet right after apply; keep polling.
 		case err != nil:
+			// Keep polling until the deadline (see lastReadErr above).
+			// The deadline/cancellation error a get returns because the
+			// wait itself expired is not a read error worth reporting
+			// over the timeout, so only record errors seen while the
+			// wait could still succeed, plus a genuine read error that
+			// a get ignoring its context returns after the deadline.
+			if expired() == nil || (ctx.Err() == nil && waitCtx.Err() != nil && !isContextErr(err)) {
+				lastReadErr = err
+			}
 			if err := expired(); err != nil {
 				return err
 			}
-			return ErrWaitForReady(err, fmt.Sprintf("%s %q", kind, name))
 		case isDelete:
+			lastReadErr = nil
 			// Still present; keep polling until NotFound.
 		default:
+			lastReadErr = nil
 			ready, failure := readiness(obj)
 			if failure != "" {
 				return ErrWaitForReady(fmt.Errorf("%s", failure), fmt.Sprintf("%s %q", kind, name))
@@ -128,6 +152,12 @@ func waitForReady(ctx context.Context, get objectGetter, kind, name string, isDe
 		case <-timer.C:
 		}
 	}
+}
+
+// isContextErr reports whether err is a context ending rather than a read
+// failure of its own.
+func isContextErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // readiness reports whether obj is ready, and a terminal failure reason when
