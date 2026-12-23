@@ -27,11 +27,12 @@ import (
 )
 
 type searchRelationshipFlags struct {
-	Kind    string `json:"kind"     validate:"omitempty"`
-	SubType string `json:"subtype"  validate:"omitempty"`
-	Model   string `json:"model"    validate:"omitempty"`
-	Type    string `json:"type"     validate:"omitempty"`
-	Page    int    `json:"page"     validate:"gte=1"`
+	Kind     string `json:"kind"     validate:"omitempty"`
+	SubType  string `json:"subtype"  validate:"omitempty"`
+	Model    string `json:"model"    validate:"omitempty"`
+	Type     string `json:"type"     validate:"omitempty"`
+	Page     int    `json:"page"     validate:"gte=1"`
+	PageSize int    `json:"pagesize" validate:"gte=1"`
 }
 
 var (
@@ -49,7 +50,10 @@ var searchCmd = &cobra.Command{
 mesheryctl relationship search [--kind <kind>] [--type <type>] [--subtype <subtype>] [--model <model>]
 
 // Search a relationship for a specified page
-mesheryctl relationship search [--kind <kind>] [--page <int>]`,
+mesheryctl relationship search [--kind <kind>] [--page <int>]
+
+// Search relationships with a custom page size
+mesheryctl relationship search [--kind <kind>] [--pagesize <int>]`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		err := mesheryctlflags.ValidateCmdFlags(cmd, &searchRelationshipFlagsProvided)
 		if err != nil {
@@ -84,7 +88,7 @@ mesheryctl relationship search [--kind <kind>] [--page <int>]`,
 			DataType:         "relationship",
 			Header:           []string{"ID", "Kind", "API Version", "Model Name", "Sub Type", "Type"},
 			Page:             searchRelationshipFlagsProvided.Page,
-			PageSize:         10,
+			PageSize:         searchRelationshipFlagsProvided.PageSize,
 			DisplayCountOnly: false,
 			IsPage:           cmd.Flags().Changed("page"),
 		}
@@ -102,6 +106,7 @@ func init() {
 	searchCmd.Flags().StringVarP(&searchRelationshipFlagsProvided.Model, "model", "m", "", "(optional) Search relationships of a particular model name")
 	searchCmd.Flags().StringVarP(&searchRelationshipFlagsProvided.Type, "type", "t", "", "(optional) Search relationships of a particular type")
 	searchCmd.Flags().IntVarP(&searchRelationshipFlagsProvided.Page, "page", "p", 1, "(optional) Page number of results to fetch (default = 1)")
+	searchCmd.Flags().IntVar(&searchRelationshipFlagsProvided.PageSize, "pagesize", 10, "(optional) Number of results per page (default = 10)")
 
 }
 
