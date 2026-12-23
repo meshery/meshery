@@ -79,6 +79,8 @@ mesheryctl filter view --all --output-format json --save
 ```
 
 `--output-format` accepts `yaml` (the default) or `json`. `--save` writes the output to a file.
+
+`--all` fetches every page of filters. If the server stops returning filters before the total it reported is reached, the command fails without printing or saving a partial export. Run it again.
 {{% /tab %}}
 {{< /tabpane >}}
 
