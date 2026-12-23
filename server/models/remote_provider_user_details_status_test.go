@@ -26,6 +26,7 @@ func TestGetUserDetailsReportsNon200Status(t *testing.T) {
 	}{
 		{"token refused", http.StatusUnauthorized, ErrFetchCode, http.StatusUnauthorized, true},
 		{"forbidden", http.StatusForbidden, ErrFetchCode, http.StatusForbidden, true},
+		{"profile not found", http.StatusNotFound, ErrFetchCode, http.StatusNotFound, true},
 		{"provider down", http.StatusServiceUnavailable, ErrUnreachableRemoteProviderCode, 0, false},
 		{"provider failing", http.StatusInternalServerError, ErrUnreachableRemoteProviderCode, 0, false},
 		{"rate limited", http.StatusTooManyRequests, ErrUnreachableRemoteProviderCode, 0, false},
