@@ -184,7 +184,8 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 		if !isVerbose {
 			filterID = utils.TruncateID(filterID)
 		}
-		filterName := utils.TrimFileExtension(v.Name)
+		// Hide only a filter-file suffix; other dots belong to the name.
+		filterName := utils.TrimKnownExtension(v.Name, ".wasm", ".yaml", ".yml", ".json")
 		createdAt := formatFilterTime(v.CreatedAt, isVerbose)
 		updatedAt := formatFilterTime(v.UpdatedAt, isVerbose)
 

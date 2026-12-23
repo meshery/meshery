@@ -144,7 +144,10 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 				designFile = matches[0].PatternFile
 			} else {
 				// Multiple patterns with same name
-				index = multiplePatternsConfirmation(matches)
+				index, err = multiplePatternsConfirmation(matches)
+				if err != nil {
+					return utils.ErrInvalidArgument(fmt.Errorf("no design selected: %w", err))
+				}
 				designFile = matches[index].PatternFile
 			}
 		} else {
@@ -223,7 +226,7 @@ func requestDesignDeployment(req *http.Request, spinner applySpinner) ([]byte, i
 	return body, res.StatusCode, nil
 }
 
-func multiplePatternsConfirmation(profiles []models.MesheryPattern) int {
+func multiplePatternsConfirmation(profiles []models.MesheryPattern) (int, error) {
 	reader := bufio.NewReader(os.Stdin)
 
 	for index, a := range profiles {
@@ -235,23 +238,7 @@ func multiplePatternsConfirmation(profiles []models.MesheryPattern) int {
 		fmt.Println("---------------------")
 	}
 
-	for {
-		fmt.Printf("Enter the index of profile: ")
-		response, err := reader.ReadString('\n')
-		if err != nil {
-			utils.Log.Warn(err)
-		}
-		response = strings.ToLower(strings.TrimSpace(response))
-		index, err := strconv.Atoi(response)
-		if err != nil {
-			utils.Log.Info(err)
-		}
-		if index < 0 || index >= len(profiles) {
-			utils.Log.Info("Invalid index")
-		} else {
-			return index
-		}
-	}
+	return readDesignIndex(reader, "Enter the index of profile: ", len(profiles))
 }
 
 func init() {

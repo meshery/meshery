@@ -1,3 +1,4 @@
+import { buildVarValues } from '../dashboards/resolve';
 import { describe, expect, it } from 'vitest';
 import { expandTimeMacros, resolveExpr } from './promql';
 import type { TimeWindow } from './types';
@@ -249,5 +250,191 @@ describe('resolveExpr', () => {
     expect(resolveExpr('m{container != "", container != "POD"}', { pod: '.*' }, win)).toBe(
       'm{container != "", container != "POD"}',
     );
+  });
+});
+
+describe('label_replace in Grafana dashboards', () => {
+  it('scopes captures to the replacement and still expands neighboring variables', () => {
+    const vars = { app: 'frontend', env: 'prod' };
+    const label = (source: string, value: string, pattern: string) =>
+      `label_replace(${source}, "service", "${value}", "job", "${pattern}")`;
+    const inner = label('up{app="$app"}', '${app}-$env', '(?P<app>.*)');
+    const expected = label('up{app="frontend"}', '${app}-prod', '(?P<app>.*)');
+    expect(resolveExpr(label(inner, '$app-$env', '(?P<env>.*)'), vars, win)).toBe(
+      label(expected, 'frontend-$env', '(?P<env>.*)'),
+    );
+  });
+
+  it('distinguishes macro-shaped captures, numbered groups and escaped dollars', () => {
+    const query = (replacement: string) =>
+      `label_replace(up, "service", "${replacement}", "job", "(?P<__interval>.*)")`;
+    expect(resolveExpr(query('$__interval-$1$__range_s-$$app'), {}, win)).toBe(
+      query('$__interval-${1}3600-$$app'),
+    );
+  });
+
+  it('retains Grafana formatting and legacy references alongside a native capture', () => {
+    const query = (replacement: string) =>
+      `label_replace(up, "service", "${replacement}", "job", "(?<app>.*)")`;
+    expect(resolveExpr(query('$app-${env:regex}-[[env]]'), { env: 'prod' }, win)).toBe(
+      query('$app-prod-prod'),
+    );
+  });
+
+  it('uses the resolved pattern to identify captures and keeps multi-value selectors', () => {
+    const expr = 'label_replace(up{job="$jobs"}, "service", "$app", "job", "$pattern")';
+    const vars = { jobs: 'api|web', pattern: '(?P<app>.+)' };
+    expect(resolveExpr(expr, vars, win)).toBe(
+      'label_replace(up{job=~"api|web"}, "service", "$app", "job", "(?P<app>.+)")',
+    );
+  });
+
+  const query = (arg: string, pattern = '"(?P<app>.+)"') =>
+    `label_replace(up, "service", ${arg}, "job", ${pattern})`;
+
+  it('matches dashboard names at source boundaries around native references', () => {
+    const vars = { '.alias': 'worker', 'region-name': 'east', env: 'prod' };
+    expect(
+      resolveExpr(
+        query(String.raw`"[[$app]]-$.alias-$region-name-$env\x5fblue-$__interval_bucket"`),
+        vars,
+        win,
+      ),
+    ).toBe(query(String.raw`"[[$app]]-worker-east-prod\x5fblue-15s_bucket"`));
+    expect(resolveExpr('up{window="$__interval_bucket"}', {}, win)).toBe('up{window="15s_bucket"}');
+  });
+
+  it('ignores quoted text in comments before a raw replacement argument', () => {
+    const comment = '# use "saved" for $env\n  ';
+    const vars = { replacement: '"fixed"', env: 'prod' };
+    expect(resolveExpr(query(comment + '${replacement:raw}'), vars, win)).toBe(
+      query(comment + '"fixed"'),
+    );
+  });
+
+  it('resolves complete arguments and saved aliases before capture classification', () => {
+    const vars = {
+      app: 'frontend',
+      alias: '$replacement',
+      replacement: '"$app"',
+      pattern: '"(?P<app>.+)"',
+      start: '"$app',
+      end: '-$env"',
+      env: 'prod',
+      saved: '$app',
+    };
+    expect(resolveExpr(query('${alias:raw}', '${pattern:raw}'), vars, win)).toBe(query('"$app"'));
+    expect(resolveExpr(query('"${saved:raw}"'), vars, win)).toBe(query('"$app"'));
+    expect(resolveExpr(query('${start:raw}${end:raw}'), vars, win)).toBe(query('"$app-prod"'));
+  });
+
+  it.each([
+    ["'$app'", "'$app'"],
+    ['$app', '$app'],
+    ['${app}', '${app}'],
+    ['$1', '$1'],
+    ['$$app', '$$app'],
+    ['${app:raw}', 'frontend'],
+    ['${saved:raw}_blue', '${app}_blue'],
+    ['${saved:raw}${suffix:raw}', '${app}_blue'],
+    ['${numbered:raw}${suffix:raw}', '${1}_blue'],
+    ['${escaped:raw}_blue', '$$app_blue'],
+  ])('keeps capture boundaries in a split raw replacement %s', (body, expected) => {
+    const vars = {
+      open: '"',
+      close: '"',
+      app: 'frontend',
+      '1': 'first',
+      saved: '$app',
+      numbered: '$1',
+      escaped: '$$app',
+      suffix: '_blue',
+    };
+    expect(resolveExpr(query('${open:raw}' + body + '${close:raw}'), vars, win)).toBe(
+      query('"' + expected + '"'),
+    );
+  });
+
+  it.each([
+    ['$app', '${app}_blue'],
+    ['api-$1', 'api-${1}_blue'],
+    ['$$app', '$$app_blue'],
+    ['${app}', '${app}_blue'],
+    [String.raw`\x24app`, String.raw`\x24{app}_blue`],
+  ])('keeps the suffix separate from a saved replacement %s', (saved, expected) => {
+    const vars = buildVarValues([
+      { name: 'saved', current: [saved] },
+      { name: 'scope', current: ['$__all'], allValue: '$saved' },
+      { name: 'nested', current: ['$__all'], allValue: '${scope}_blue' },
+    ]);
+    for (const arg of ['${saved:raw}_blue', '${scope}_blue', '$nested']) {
+      expect(resolveExpr(query(`"${arg}"`), vars, win)).toBe(query(`"${expected}"`));
+    }
+  });
+
+  it('keeps a capture sharing the opening delimiter variable prefix', () => {
+    const vars = { appQuote: '"', close: '"', app: 'frontend' };
+    expect(resolveExpr(query('$appQuote$app${close:raw}'), vars, win)).toBe(query('"$app"'));
+  });
+
+  it.each([
+    ['${close:raw}', '"'],
+    ['"', '${open:raw}'],
+    ['${alias:raw}', '${quote:raw}'],
+  ])('resolves shared delimiter aliases with open=%s and close=%s', (open, close) => {
+    const vars = { open, close, alias: '${quote:raw}', quote: '"', app: 'frontend', saved: '$1' };
+    expect(resolveExpr(query('${open:raw}$app${close:raw}'), vars, win)).toBe(query('"$app"'));
+    expect(resolveExpr(query('${open:raw}${saved:raw}_blue${close:raw}'), vars, win)).toBe(
+      query('"${1}_blue"'),
+    );
+  });
+
+  it('stops circular delimiter aliases without expanding the capture', () => {
+    const vars = { open: '${close:raw}', close: '${open:raw}', app: 'frontend' };
+    const expr = query('${open:raw}$app${close:raw}');
+    expect(resolveExpr(expr, vars, win)).toBe(expr);
+  });
+
+  it('escapes a quote in a nested glob once at the PromQL string boundary', () => {
+    const vars = buildVarValues([
+      { name: 'inner', current: ['a"b', 'c'] },
+      { name: 'outer', current: ['$inner', 'other'] },
+      { name: 'scope', current: ['$__all'], allValue: '$outer' },
+      { name: 'whole', current: ['$__all'], allValue: '"$outer"' },
+    ]);
+    for (const arg of ['"$scope"', '${whole:raw}']) {
+      expect(resolveExpr(query(arg), vars, win)).toBe(query(String.raw`"{{a\"b,c},other}"`));
+    }
+  });
+
+  it.each(['"', "'", '`'])('renders custom selections inside %s quotes once', (quote) => {
+    const vars = buildVarValues([
+      { name: 'app', type: 'query', current: ['frontend'] },
+      { name: 'region', type: 'query', current: ['us.east'] },
+      {
+        name: 'scope',
+        type: 'query',
+        current: ['$__all'],
+        allValue: '$app-$$app-${region:regex}-${region:csv}',
+      },
+      { name: 'prefix', type: 'query', current: ['$__all'], allValue: 'US$' },
+    ]);
+    const region = quote === '`' ? 'us\\.east' : 'us\\\\.east';
+    expect(resolveExpr(query(quote + '$scope' + quote), vars, win)).toBe(
+      query(quote + '$app-$$app-' + region + '-${region:csv}' + quote),
+    );
+    for (const suffix of ['$app', '$1', '${app}', '${1}', '{app}', '{1}']) {
+      for (const values of [vars, { prefix: 'US$' }]) {
+        expect(resolveExpr(query(quote + '${prefix}' + suffix + quote), values, win)).toBe(
+          query(quote + 'US$$' + suffix + quote),
+        );
+      }
+    }
+    for (const prefix of [vars.prefix!, 'US$', 'US$$']) {
+      const split = '${open:raw}${prefix:raw}{app}-${prefix:raw}{1}${close:raw}';
+      expect(resolveExpr(query(split), { open: quote, prefix, close: quote }, win)).toBe(
+        query(quote + 'US$${app}-US$${1}' + quote),
+      );
+    }
   });
 });
