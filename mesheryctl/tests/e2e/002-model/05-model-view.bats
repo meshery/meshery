@@ -87,7 +87,7 @@ setup() {
   run cp "$MESHERY_CONFIG_FILE_PATH" "$MESHERY_AUTH_FILE" "$save_home/.meshery/"
   assert_success
 
-  run bash -c "printf '\n' | HOME='$save_home' USERPROFILE='$save_home_win' '$MESHERYCTL_BIN' model view amd-gpu -o json --save"
+  run bash -c 'printf "\n" | HOME="$1" USERPROFILE="$2" "$3" model view amd-gpu -o json --save' _ "$save_home" "$save_home_win" "$MESHERYCTL_BIN"
   assert_success
 
   shopt -s nullglob
