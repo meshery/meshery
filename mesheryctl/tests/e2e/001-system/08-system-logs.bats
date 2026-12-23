@@ -5,6 +5,12 @@ setup() {
     _load_bats_libraries
 
     PLATFORM_UNDER_TEST="${MESHERY_PLATFORM:-kubernetes}"
+
+    # Every Kubernetes test waits on its own, so none depends on running after
+    # another one, including in a filtered run.
+    if [[ "$PLATFORM_UNDER_TEST" == "kubernetes" ]]; then
+        wait_for_meshery_pods_started || fail "kubectl could not list the pods in the meshery namespace"
+    fi
 }
 
 # Pod log lines and component errors are Kubernetes-specific; Docker deployments
@@ -18,9 +24,9 @@ skip_unless_kubernetes() {
 }
 
 # Waits up to three minutes until no pod in the meshery namespace is Pending.
-# With no component named, system logs reads every pod and fails on a container
-# that has never been created ("waiting to start"), and the operator creates
-# the MeshSync and NATS pods shortly after it starts. Pending is the right
+# system logs fails on a selected container that has never been created
+# ("waiting to start"), and the operator creates the MeshSync and NATS pods
+# shortly after it starts. Pending is the right
 # condition: a pod leaves it only once all of its containers exist, and from
 # then on each container has logs, including a crash-looping one's last run.
 # Waiting for Ready instead would block on an unready pod whose logs system logs
@@ -55,15 +61,24 @@ meshery_namespace_pods() {
 # Prints, sorted, the pods in the meshery namespace that have log output in at
 # least one container. Logs only grow, so each of these must be a source of a
 # later system logs run; a container that has written nothing yet produces no
-# log line, so it is not expected.
+# log line, so it is not expected. A container that has never started has no
+# logs either: kubelet answers "is waiting to start" for exactly that case,
+# which counts as no logs. Any other kubectl error fails.
 pods_with_logs() {
     local pods pod containers container found=""
+    local first_byte="$BATS_TEST_TMPDIR/first-log-byte" log_error="$BATS_TEST_TMPDIR/log-error"
     pods="$(meshery_namespace_pods)" || return 1
     for pod in $pods; do
         containers="$(kubectl -n meshery get pod "$pod" -o jsonpath='{.spec.containers[*].name}')" || return 1
         for container in $containers; do
-            kubectl -n meshery logs "$pod" -c "$container" --limit-bytes=1 >"$BATS_TEST_TMPDIR/first-log-byte" || return 1
-            if [[ -s "$BATS_TEST_TMPDIR/first-log-byte" ]]; then
+            if ! kubectl -n meshery logs "$pod" -c "$container" --limit-bytes=1 >"$first_byte" 2>"$log_error"; then
+                if grep -q 'is waiting to start' "$log_error"; then
+                    continue
+                fi
+                cat "$log_error" >&2
+                return 1
+            fi
+            if [[ -s "$first_byte" ]]; then
                 found+="$pod"$'\n'
                 break
             fi
@@ -74,11 +89,18 @@ pods_with_logs() {
 
 # Prints, sorted, the pods a Deployment selects with its own label selector.
 # This identifies a component's pods independently of how system logs matches
-# component names.
+# component names. Only matchLabels selectors are supported: an empty selector
+# would match every pod in the namespace, and ignoring matchExpressions would
+# widen the set, so either one fails instead.
 deployment_pods() {
-    local selector pods
+    local selector expressions pods
     selector="$(kubectl -n meshery get deployment "$1" \
         -o go-template='{{range $k, $v := .spec.selector.matchLabels}}{{$k}}={{$v}},{{end}}')" || return 1
+    expressions="$(kubectl -n meshery get deployment "$1" -o jsonpath='{.spec.selector.matchExpressions}')" || return 1
+    if [[ -z "$selector" || -n "$expressions" ]]; then
+        echo "deployment/$1 must select its pods with matchLabels only (matchLabels: \"${selector%,}\", matchExpressions: \"$expressions\")" >&2
+        return 1
+    fi
     pods="$(kubectl -n meshery get pods -l "${selector%,}" \
         -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}')" || return 1
     sort -u <<<"$pods"
@@ -99,10 +121,6 @@ log_source_pods() {
 }
 
 @test "[cut=System][tg=System Management] mesheryctl system logs prints Meshery logs" {
-    if [[ "$PLATFORM_UNDER_TEST" == "kubernetes" ]]; then
-        wait_for_meshery_pods_started || fail "kubectl could not list the pods in the meshery namespace"
-    fi
-
     local check_pods=false server_pod expected_pods
     if [[ "$PLATFORM_UNDER_TEST" == "kubernetes" ]] && command -v kubectl >/dev/null 2>&1; then
         check_pods=true
