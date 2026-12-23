@@ -68,7 +68,9 @@ type JWK map[string]string
 var errTokenRefreshOutcomeUnknown = errors.New("token refresh failed after it may have reached the provider; outcome is unknown")
 
 // errTokenRefreshNotSent marks a refresh that was given up before a provider
-// call was started or joined, because the caller's context had already ended.
+// call was started or joined, because the caller's context had already ended,
+// while no refresh under way for the same token had been refused with a
+// client error.
 var errTokenRefreshNotSent = errors.New("token refresh not sent")
 
 const tokenRefreshTombstoneRetention = time.Hour
@@ -198,7 +200,10 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return "", fmt.Errorf("%w: %w", errTokenRefreshNotSent, err)
+		l.TokenStoreMut.Lock()
+		err = l.refreshNotJoinedError(err, tokenString)
+		l.TokenStoreMut.Unlock()
+		return "", err
 	}
 
 	l.TokenStoreMut.Lock()
@@ -206,8 +211,9 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 	// The caller may have been canceled while waiting for TokenStoreMut.
 	// Do not start a detached refresh on behalf of an already-canceled caller.
 	if err := ctx.Err(); err != nil {
+		err = l.refreshNotJoinedError(err, tokenString)
 		l.TokenStoreMut.Unlock()
-		return "", fmt.Errorf("%w: %w", errTokenRefreshNotSent, err)
+		return "", err
 	}
 
 	if cached := strings.TrimSpace(l.TokenStore[tokenString]); cached != "" {
@@ -245,6 +251,21 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 		l.TokenStoreMut.Unlock()
 		return "", withRefreshRefusal(ctx.Err(), statusCode, retryAfter)
 	}
+}
+
+// refreshNotJoinedError is the error for a caller whose context ended before
+// it started or joined a refresh. If a refresh under way for the same token
+// has already been refused by the provider with a client error, the caller
+// reports that refusal with its context error, as a caller that joined the
+// refresh and then left does. Otherwise the error is marked
+// errTokenRefreshNotSent: a refresh that is unanswered, or answered with a
+// status that is not reported (a redirect), leaves the caller with the answer
+// to its own request. TokenStoreMut must be held.
+func (l *RemoteProvider) refreshNotJoinedError(ctxErr error, tokenString string) error {
+	if call := l.refreshCalls[tokenRefreshKey(tokenString)]; call != nil && call.refusalStatus >= http.StatusBadRequest {
+		return withRefreshRefusal(ctxErr, call.refusalStatus, call.refusalRetryAfter)
+	}
+	return fmt.Errorf("%w: %w", errTokenRefreshNotSent, ctxErr)
 }
 
 func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string, refreshKey [32]byte, call *tokenRefreshCall) {
@@ -308,9 +329,9 @@ func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string
 	}
 }
 
-// performTokenRefresh sends the refresh. onRefusal is called with the status
-// and Retry-After of a refusal as soon as its headers have arrived, before its
-// body is read.
+// performTokenRefresh sends the refresh. onRefusal, when it is not nil, is
+// called with the status and Retry-After of a refusal as soon as its headers
+// have arrived, before its body is read.
 func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString string, onRefusal func(statusCode int, retryAfter string)) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -402,7 +423,9 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 		// A caller whose own context ends while the body is read must still
 		// be able to report the refusal, so publish it first.
 		retryAfter := resp.Header.Get("Retry-After")
-		onRefusal(resp.StatusCode, retryAfter)
+		if onRefusal != nil {
+			onRefusal(resp.StatusCode, retryAfter)
+		}
 
 		body, readErr := io.ReadAll(resp.Body)
 		var refreshErr error
@@ -432,8 +455,12 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 }
 
 // withRefreshRefusal tags err with the status the provider refused a refresh
-// with and, for a 429, with the delay it asked for.
+// with and, for a 429, with the delay it asked for. A statusCode of 0 means
+// that no refusal is known, and err is returned as it is.
 func withRefreshRefusal(err error, statusCode int, retryAfter string) error {
+	if statusCode == 0 {
+		return err
+	}
 	err = httputil.WithProviderStatus(err, statusCode)
 	if statusCode == http.StatusTooManyRequests {
 		err = httputil.WithProviderRetryAfter(err, retryAfter)

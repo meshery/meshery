@@ -65,6 +65,28 @@ func unauthorizedTestClient() *http.Client {
 	})}
 }
 
+// secondBodyPendingTestClient answers every request with a 401. The body of
+// the second answer does not arrive before that request's context ends; the
+// other answers are complete. reading is closed when the second body is first
+// read.
+func secondBodyPendingTestClient(reading chan struct{}) *http.Client {
+	var requests atomic.Int32
+	readingOnce := &sync.Once{}
+	never := make(chan struct{})
+	return &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		var body io.ReadCloser = io.NopCloser(strings.NewReader("unauthorized"))
+		if requests.Add(1) == 2 {
+			body = pendingBody{ctx: req.Context(), reading: reading, once: readingOnce, release: never}
+		}
+		return &http.Response{
+			StatusCode: http.StatusUnauthorized,
+			Header:     http.Header{},
+			Body:       body,
+			Request:    req,
+		}, nil
+	})}
+}
+
 func startDoRequest(t *testing.T, provider *RemoteProvider, ctx context.Context, token string) <-chan doRequestResult {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://provider.invalid/resource", nil)
@@ -200,6 +222,109 @@ func TestRemoteProviderDoRequestKeepsUnauthorizedWhenContextEndsBeforeRefresh(t 
 			t.Fatalf("refresh requests = %d, want 0", got)
 		}
 	})
+
+	// A refresh that another caller started and that the provider has not
+	// answered is no answer for a caller that never joined it: the 401 stays
+	// the only answer that caller has.
+	t.Run("while another caller's refresh is unanswered", func(t *testing.T) {
+		released := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(released) }) }
+		t.Cleanup(release)
+		sent := make(chan struct{})
+		var sentOnce sync.Once
+		refreshCalls := &atomic.Int32{}
+		lateBodyReading := make(chan struct{})
+
+		provider := newTestRemoteProvider(t, "http://provider.invalid")
+		provider.requestHTTPClient = secondBodyPendingTestClient(lateBodyReading)
+		provider.refreshHTTPClient = &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			refreshCalls.Add(1)
+			sentOnce.Do(func() { close(sent) })
+			<-released
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader(`{"token":"refreshed-token"}`)),
+				Request:    req,
+			}, nil
+		})}
+		token := refreshableTestToken(t)
+
+		// The first caller has no deadline and starts the refresh.
+		first := startDoRequest(t, provider, context.Background(), token)
+		awaitRefreshDeadlineSignal(t, sent, "the refresh was not sent")
+
+		ctx := newControlledDeadlineContext()
+		late := startDoRequest(t, provider, ctx, token)
+		awaitRefreshDeadlineSignal(t, lateBodyReading, "the second caller did not start reading its 401 body")
+		ctx.expire()
+
+		requireRefreshPathStatus(t, awaitDoRequestFailure(t, late), http.StatusUnauthorized, "")
+		if got := refreshCalls.Load(); got != 1 {
+			t.Fatalf("refresh requests = %d, want 1", got)
+		}
+
+		// Let the refresh finish, so that the first caller is not left running.
+		release()
+		select {
+		case got := <-first:
+			if got.err != nil {
+				t.Fatalf("the first caller failed: %v", got.err)
+			}
+			if got.resp != nil {
+				_ = got.resp.Body.Close()
+			}
+		case <-time.After(refreshDeadlineTestWait):
+			t.Fatal("the first caller did not return")
+		}
+	})
+
+	// A refresh that was answered with a redirect has no status to report, so
+	// it is no answer for a caller that never joined it either.
+	t.Run("while another caller's refresh is answered with a redirect", func(t *testing.T) {
+		released := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(released) }) }
+		t.Cleanup(release)
+		reading := make(chan struct{})
+		readingOnce := &sync.Once{}
+		refreshCalls := &atomic.Int32{}
+		lateBodyReading := make(chan struct{})
+
+		provider := newTestRemoteProvider(t, "http://provider.invalid")
+		provider.requestHTTPClient = secondBodyPendingTestClient(lateBodyReading)
+		provider.refreshHTTPClient = &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			refreshCalls.Add(1)
+			header := http.Header{}
+			header.Set("Location", "http://provider.invalid/login")
+			return &http.Response{
+				StatusCode: http.StatusFound,
+				Header:     header,
+				Body:       pendingBody{ctx: req.Context(), reading: reading, once: readingOnce, release: released},
+				Request:    req,
+			}, nil
+		})}
+		token := refreshableTestToken(t)
+
+		// The first caller has no deadline and starts the refresh.
+		first := startDoRequest(t, provider, context.Background(), token)
+		awaitRefreshDeadlineSignal(t, reading, "the refresh did not start reading its answer")
+
+		ctx := newControlledDeadlineContext()
+		late := startDoRequest(t, provider, ctx, token)
+		awaitRefreshDeadlineSignal(t, lateBodyReading, "the second caller did not start reading its 401 body")
+		ctx.expire()
+
+		requireRefreshPathStatus(t, awaitDoRequestFailure(t, late), http.StatusUnauthorized, "")
+		if got := refreshCalls.Load(); got != 1 {
+			t.Fatalf("refresh requests = %d, want 1", got)
+		}
+
+		// Let the refresh finish, so that the first caller is not left running.
+		release()
+		awaitDoRequestFailure(t, first)
+	})
 }
 
 // A refresh that the provider refuses carries its status, and the Retry-After
@@ -316,6 +441,70 @@ func TestRemoteProviderDoRequestKeepsRefreshRefusalWhenContextEndsDuringItsBody(
 			t.Fatalf("refresh requests = %d, want 1", got)
 		}
 	})
+
+	// A caller whose context ended before it could join the refresh is refused
+	// with it all the same: the refusal is the provider's answer for its token,
+	// and the 401 must not hide it.
+	t.Run("for a caller whose context ended before it joined", func(t *testing.T) {
+		answer := refusal{statusCode: http.StatusTooManyRequests, retryAfter: "17"}
+
+		t.Run("while its 401 body was read", func(t *testing.T) {
+			provider, reading, release, refreshCalls := newProvider(t, answer)
+			lateBodyReading := make(chan struct{})
+			provider.requestHTTPClient = secondBodyPendingTestClient(lateBodyReading)
+			token := refreshableTestToken(t)
+
+			// The first caller has no deadline and starts the refresh.
+			first := startDoRequest(t, provider, context.Background(), token)
+			awaitRefreshDeadlineSignal(t, reading, "the refresh did not start reading its answer")
+
+			ctx := newControlledDeadlineContext()
+			late := startDoRequest(t, provider, ctx, token)
+			awaitRefreshDeadlineSignal(t, lateBodyReading, "the second caller did not start reading its 401 body")
+			ctx.expire()
+
+			requireRefreshPathStatus(t, awaitDoRequestFailure(t, late), answer.statusCode, answer.retryAfter)
+
+			release()
+			requireRefreshPathStatus(t, awaitDoRequestFailure(t, first), answer.statusCode, answer.retryAfter)
+			if got := refreshCalls.Load(); got != 1 {
+				t.Fatalf("refresh requests = %d, want 1", got)
+			}
+		})
+
+		t.Run("while it waited for the token store", func(t *testing.T) {
+			provider, reading, release, refreshCalls := newProvider(t, answer)
+			token := refreshableTestToken(t)
+
+			// The first caller has no deadline and starts the refresh.
+			first := startDoRequest(t, provider, context.Background(), token)
+			awaitRefreshDeadlineSignal(t, reading, "the refresh did not start reading its answer")
+
+			// Hold the token store, so that the second caller passes its first
+			// context check and is canceled before its second one.
+			provider.TokenStoreMut.Lock()
+			var unlockOnce sync.Once
+			unlock := func() { unlockOnce.Do(provider.TokenStoreMut.Unlock) }
+			t.Cleanup(unlock)
+
+			baseCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctx := &initialErrObservedContext{Context: baseCtx, checked: make(chan struct{})}
+			late := startDoRequest(t, provider, ctx, token)
+
+			awaitRefreshDeadlineSignal(t, ctx.checked, "the second caller did not check its context")
+			cancel()
+			unlock()
+
+			requireRefreshPathStatus(t, awaitDoRequestFailure(t, late), answer.statusCode, answer.retryAfter)
+
+			release()
+			requireRefreshPathStatus(t, awaitDoRequestFailure(t, first), answer.statusCode, answer.retryAfter)
+			if got := refreshCalls.Load(); got != 1 {
+				t.Fatalf("refresh requests = %d, want 1", got)
+			}
+		})
+	})
 }
 
 // A refresh that was sent and has not been answered has no status to report:
@@ -362,4 +551,26 @@ func TestRemoteProviderDoRequestReportsNoStatusWhileRefreshIsUnanswered(t *testi
 	if stored != "refreshed-token" {
 		t.Fatalf("token kept after the caller left = %q, want %q", stored, "refreshed-token")
 	}
+}
+
+// performTokenRefresh does not need a refusal callback: a caller that does not
+// care when a refusal becomes known passes nil and still gets the refusal.
+func TestRemoteProviderPerformTokenRefreshWithoutRefusalCallback(t *testing.T) {
+	provider := newTestRemoteProvider(t, "http://provider.invalid")
+	provider.refreshHTTPClient = &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		header := http.Header{}
+		header.Set("Retry-After", "17")
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Header:     header,
+			Body:       io.NopCloser(strings.NewReader("slow down")),
+			Request:    req,
+		}, nil
+	})}
+
+	newToken, err := provider.performTokenRefresh(context.Background(), refreshableTestToken(t), nil)
+	if newToken != "" {
+		t.Fatalf("refresh returned token %q, want none", newToken)
+	}
+	requireRefreshPathStatus(t, err, http.StatusTooManyRequests, "17")
 }
