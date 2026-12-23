@@ -59,9 +59,13 @@ func (f patternPOSTFixture) post(t *testing.T, body string) {
 }
 
 func (f patternPOSTFixture) doPost(body string) *httptest.ResponseRecorder {
+	return f.doPostWithProvider(body, f.provider)
+}
+
+func (f patternPOSTFixture) doPostWithProvider(body string, provider models.Provider) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/api/pattern", strings.NewReader(body))
 	rec := httptest.NewRecorder()
-	f.h.handlePatternPOST(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, f.provider)
+	f.h.handlePatternPOST(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
 	return rec
 }
 
@@ -390,6 +394,66 @@ func TestHandlePatternUpdate_UntaggedInternalSaveErrorReturnsInternalServerError
 	req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
 	rec := httptest.NewRecorder()
 	f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	var resp meshkitErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrDBPutCode {
+		t.Fatalf("error code = %q, want %q", resp.Code, models.ErrDBPutCode)
+	}
+}
+
+func TestHandlePatternPOST_PreservesUpstreamProviderStatus(t *testing.T) {
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+
+			upstreamErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("upstream rejected design"))
+			upstreamBody, err := json.Marshal(upstreamErr)
+			if err != nil {
+				t.Fatalf("marshal upstream error: %v", err)
+			}
+			provider := &failingPatternSaveProvider{
+				DefaultLocalProvider: f.provider,
+				resp:                 upstreamBody,
+				err:                  httputil.WithProviderStatus(upstreamErr, status),
+			}
+
+			rec := f.doPostWithProvider(`{"name":"demo"}`, provider)
+
+			if rec.Code != status {
+				t.Fatalf("status = %d, want %d; body = %s", rec.Code, status, rec.Body.String())
+			}
+			var resp meshkitErrorResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+			}
+			if resp.Code != models.ErrInvalidDesignVersionCode {
+				t.Fatalf("error code = %q, want %q", resp.Code, models.ErrInvalidDesignVersionCode)
+			}
+		})
+	}
+}
+
+func TestHandlePatternPOST_UntaggedInternalSaveErrorReturnsInternalServerError(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+
+	internalErr := models.ErrDBPut(fmt.Errorf("database unavailable"))
+	internalBody, err := json.Marshal(internalErr)
+	if err != nil {
+		t.Fatalf("marshal internal error: %v", err)
+	}
+	provider := &failingPatternSaveProvider{
+		DefaultLocalProvider: f.provider,
+		resp:                 internalBody,
+		err:                  internalErr,
+	}
+
+	rec := f.doPostWithProvider(`{"name":"demo"}`, provider)
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusInternalServerError, rec.Body.String())

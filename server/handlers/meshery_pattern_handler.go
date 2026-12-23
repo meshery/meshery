@@ -283,39 +283,36 @@ func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBu
 
 	var meshkitErr errors.Error
 	var event *events.Event
-	errorParsingToMeshkitError := json.Unmarshal(body, &meshkitErr)
+	hasMeshkitErr := len(body) > 0 && json.Unmarshal(body, &meshkitErr) == nil && len(meshkitErr.ShortDescription) > 0
 
-	description := ""
-	if len(meshkitErr.ShortDescription) > 0 {
-		description = fmt.Sprintf("Failed To Save Design, %s", meshkitErr.ShortDescription[0])
-	} else {
-		description = "Failed to save design"
+	if err == nil {
+		err = fmt.Errorf("failed to save design")
+	}
+	saveErr := ErrSavePattern(err)
+	status := providerStatusOrInternal(err)
+	if hasMeshkitErr {
+		saveErr = &meshkitErr
+		if _, tagged := httputil.ProviderStatusCode(err); !tagged && isDesignSaveValidationCode(meshkitErr.Code) {
+			status = http.StatusBadRequest
+		}
 	}
 
-	if errorParsingToMeshkitError == nil {
-		writeMeshkitError(rw, &meshkitErr, http.StatusBadRequest)
-		if h.log != nil {
-			h.log.Error(&meshkitErr)
-		}
-		if eventBuilder != nil {
-			event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
-				"error": meshkitErr,
-			}).Build()
-		}
-	} else {
-		if err == nil {
-			err = fmt.Errorf("failed to save design")
-		}
-		saveErr := ErrSavePattern(err)
-		if h.log != nil {
-			h.log.Error(saveErr)
-		}
-		writeMeshkitError(rw, saveErr, http.StatusBadRequest)
-		if eventBuilder != nil {
-			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": saveErr,
-			}).WithDescription(saveErr.Error()).Build()
-		}
+	if h.log != nil {
+		h.log.Error(saveErr)
+	}
+	writeMeshkitError(rw, saveErr, status)
+
+	description := "Failed to save design"
+	if hasMeshkitErr {
+		description = fmt.Sprintf("Failed To Save Design, %s", meshkitErr.ShortDescription[0])
+	} else if saveErr != nil {
+		description = saveErr.Error()
+	}
+
+	if eventBuilder != nil {
+		event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
+			"error": saveErr,
+		}).Build()
 	}
 
 	if event != nil && !isNilProvider(provider) {
