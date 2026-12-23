@@ -66,6 +66,8 @@ When creating a new design by default it's visibility level will be set to **pub
 
 When editing a design in the Design Configurator, in-app navigation with unsaved changes (including edits to the design name, component settings, or YAML editor text) opens a prompt where you can continue editing, discard changes, or save and continue navigating. Closing or reloading the tab instead uses the browser's native confirmation prompt, which lets you stay or leave without saving.
 
+Invalid YAML cannot be saved or used for navigation after selecting **Save Changes**. Correct the YAML before saving; invalid text remains in the editor until it is corrected or discarded.
+
 ## Meshery Designs and Models Explained
 
 [Models]({{< ref "concepts/logical/models/index.md" >}}) package component definitions. Designs describe instances of those components and how they relate. During deployment, Meshery fulfills the deployable components in the design.

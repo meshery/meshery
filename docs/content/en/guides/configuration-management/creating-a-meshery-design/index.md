@@ -77,7 +77,7 @@ Return to **Configuration** > **Designs** and find the saved design. In table vi
 
 ## Editing YAML directly
 
-The YAML editor sits next to the component forms. To write or paste a design by hand, edit the YAML in that editor. It must follow the design schema in [Meshery Schemas](https://github.com/meshery/schemas). Your edits update the design, and changes from the forms appear in the editor.
+The YAML editor sits next to the component forms. To write or paste a design by hand, edit the YAML in that editor. It must be valid YAML mapping that follows the design schema in [Meshery Schemas](https://github.com/meshery/schemas). Valid edits update the design and appear alongside changes from the forms. Invalid or non-mapping text remains in the editor and cannot be saved or updated until corrected.
 
 ## Starting from an existing design
 
