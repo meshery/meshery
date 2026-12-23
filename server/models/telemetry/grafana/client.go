@@ -268,12 +268,6 @@ func (c *Client) retryResolvedQueryRange(ctx context.Context, dsRef string, para
 		// ErrResponseTooLarge) instead of claiming the datasource does not exist.
 		return nil, listErr
 	}
-	if listErr != nil {
-		// The datasource list could not be read, so a name (or stale uid) cannot
-		// be resolved. Report the upstream failure instead of claiming the
-		// datasource does not exist.
-		return nil, listErr
-	}
 	if uid := datasourceUIDByName(sources, dsRef); uid != "" && uid != dsRef {
 		body, retryErr := c.queryRangeByUID(ctx, uid, params)
 		if retryErr == nil || errors.Is(retryErr, ErrResponseTooLarge) || StatusCode(retryErr) != http.StatusNotFound {
