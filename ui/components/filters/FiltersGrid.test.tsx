@@ -20,6 +20,9 @@ vi.mock('@sistent/sistent', () => ({
   ),
   Pagination: ({ count, page, onChange }: any) => (
     <div data-testid="pagination">
+      <button data-testid="pagination-prev" onClick={(e) => onChange(e, page - 1)}>
+        prev
+      </button>
       <button data-testid="pagination-next" onClick={(e) => onChange(e, page + 1)}>
         {`${page}/${count}`}
       </button>
@@ -221,8 +224,9 @@ describe('FiltersGrid', () => {
     const user = userEvent.setup();
     renderComponent({ filters: [], pages: 2, selectedPage: 2 });
     expect(screen.getByTestId('no-text')).toHaveTextContent('No Filters Found');
-    await user.click(screen.getByTestId('pagination-next'));
-    expect(setPage).toHaveBeenCalled();
+    await user.click(screen.getByTestId('pagination-prev'));
+    // page 3 (1-indexed) goes back to page 2 (1-indexed), i.e. index 1
+    expect(setPage).toHaveBeenCalledWith(1);
   });
 
   it('calls setPage when pagination changes', async () => {
