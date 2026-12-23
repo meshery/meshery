@@ -392,6 +392,15 @@ func TestExtractProfileParams(t *testing.T) {
 	}
 }
 
+func mustParseSMPFile(t *testing.T, path string) *PerformanceTestParams {
+	t.Helper()
+	params, err := parseSMPConfigFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &params
+}
+
 // TestResolvePerformanceParams_Precedence verifies the strict precedence: Flags > File > Profile > Defaults.
 func TestResolvePerformanceParams_Precedence(t *testing.T) {
 	clearPerfFlags(t)
@@ -432,7 +441,7 @@ test:
 		QPS: "500",
 	}
 
-	resolved, err := resolvePerformanceParams(flags, smpFile, &profile, true)
+	resolved, err := resolvePerformanceParams(flags, mustParseSMPFile(t, smpFile), &profile, true)
 	if err != nil {
 		t.Fatalf("unexpected error resolving params: %v", err)
 	}
@@ -482,7 +491,7 @@ func TestResolvePerformanceParams_ProfileFallback(t *testing.T) {
 		Name: "custom-test-name",
 	}
 
-	resolved, err := resolvePerformanceParams(flags, "", &profile, true)
+	resolved, err := resolvePerformanceParams(flags, nil, &profile, true)
 	if err != nil {
 		t.Fatalf("unexpected error resolving profile params: %v", err)
 	}
@@ -543,7 +552,7 @@ test:
 		RequestBody:       "profile-body",
 	}
 
-	resolved, err := resolvePerformanceParams(PerformanceTestParams{}, smpFile, &profile, false)
+	resolved, err := resolvePerformanceParams(PerformanceTestParams{}, mustParseSMPFile(t, smpFile), &profile, false)
 	if err != nil {
 		t.Fatalf("unexpected error resolving partial SMP file with profile: %v", err)
 	}
@@ -601,7 +610,7 @@ test:
 		t.Fatalf("failed to write omitted smp file: %v", err)
 	}
 
-	resolved, err := resolvePerformanceParams(PerformanceTestParams{}, omittedFile, &profile, false)
+	resolved, err := resolvePerformanceParams(PerformanceTestParams{}, mustParseSMPFile(t, omittedFile), &profile, false)
 	if err != nil {
 		t.Fatalf("unexpected error resolving omitted SMP file: %v", err)
 	}
@@ -626,7 +635,7 @@ test:
 		t.Fatalf("failed to write explicit-zero smp file: %v", err)
 	}
 
-	resolvedZero, err := resolvePerformanceParams(PerformanceTestParams{}, zeroFile, &profile, false)
+	resolvedZero, err := resolvePerformanceParams(PerformanceTestParams{}, mustParseSMPFile(t, zeroFile), &profile, false)
 	if err != nil {
 		t.Fatalf("unexpected error resolving explicit-zero SMP file: %v", err)
 	}
@@ -659,7 +668,7 @@ func TestResolvePerformanceParams_ProfileBodyNotExpandedAsFile(t *testing.T) {
 		RequestBody:       secretFile,
 	}
 
-	resolvedFromProfile, err := resolvePerformanceParams(PerformanceTestParams{}, "", &profile, false)
+	resolvedFromProfile, err := resolvePerformanceParams(PerformanceTestParams{}, nil, &profile, false)
 	if err != nil {
 		t.Fatalf("unexpected error resolving profile body: %v", err)
 	}
@@ -667,7 +676,7 @@ func TestResolvePerformanceParams_ProfileBodyNotExpandedAsFile(t *testing.T) {
 		t.Errorf("expected saved profile body to stay literal %q, got %q", secretFile, resolvedFromProfile.Body)
 	}
 
-	resolvedFromFlag, err := resolvePerformanceParams(PerformanceTestParams{Body: secretFile}, "", &profile, false)
+	resolvedFromFlag, err := resolvePerformanceParams(PerformanceTestParams{Body: secretFile}, nil, &profile, false)
 	if err != nil {
 		t.Fatalf("unexpected error resolving flag body file: %v", err)
 	}
@@ -681,7 +690,7 @@ func TestResolvePerformanceParams_ProfileBodyNotExpandedAsFile(t *testing.T) {
 		t.Fatalf("failed to write smp file: %v", err)
 	}
 
-	resolvedFromSMP, err := resolvePerformanceParams(PerformanceTestParams{}, smpFile, &profile, false)
+	resolvedFromSMP, err := resolvePerformanceParams(PerformanceTestParams{}, mustParseSMPFile(t, smpFile), &profile, false)
 	if err != nil {
 		t.Fatalf("unexpected error resolving smp body: %v", err)
 	}
@@ -698,7 +707,7 @@ func TestResolvePerformanceParams_ApplyDefaults(t *testing.T) {
 		URL: "https://example.com",
 	}
 
-	resolved, err := resolvePerformanceParams(flags, "", nil, true)
+	resolved, err := resolvePerformanceParams(flags, nil, nil, true)
 	if err != nil {
 		t.Fatalf("unexpected error resolving params with defaults: %v", err)
 	}
@@ -894,7 +903,7 @@ func TestCreatePerformanceProfile_ServerErrors(t *testing.T) {
 			httpmock.RegisterResponder("POST", profileURL,
 				httpmock.NewStringResponder(tt.statusCode, tt.responseBody))
 
-			id, name, err := createPerformanceProfile(mctlCfg)
+			id, name, err := createPerformanceProfile(mctlCfg, nil)
 			if err == nil {
 				t.Fatalf("expected error for status code %d, got nil", tt.statusCode)
 			}
@@ -927,7 +936,7 @@ func TestCreatePerformanceProfile_RejectsInvalidDuration(t *testing.T) {
 	testURL = "https://meshery.io"
 	testDuration = "500ms"
 
-	if _, _, err := createPerformanceProfile(mctlCfg); err == nil {
+	if _, _, err := createPerformanceProfile(mctlCfg, nil); err == nil {
 		t.Fatal("expected an invalid duration to be rejected")
 	}
 	if calls := httpmock.GetCallCountInfo()["POST "+profileURL]; calls != 0 {
@@ -1022,7 +1031,7 @@ func TestCreatePerformanceProfile_RejectsMissingCertificate(t *testing.T) {
 	testURL = "https://meshery.io"
 	certPath = filepath.Join(t.TempDir(), "missing.pem")
 
-	if _, _, err := createPerformanceProfile(mctlCfg); err == nil {
+	if _, _, err := createPerformanceProfile(mctlCfg, nil); err == nil {
 		t.Fatal("expected a missing certificate file to be rejected")
 	}
 	if calls := httpmock.GetCallCountInfo()["POST "+profileURL]; calls != 0 {
@@ -1178,7 +1187,7 @@ func TestCreatePerformanceProfile_NullResponseGuardsAgainstPanic(t *testing.T) {
 		}
 	}()
 
-	id, name, err := createPerformanceProfile(mctlCfg)
+	id, name, err := createPerformanceProfile(mctlCfg, nil)
 	if err == nil {
 		t.Fatal("expected error on null response, got nil")
 	}
@@ -1230,7 +1239,7 @@ func TestCreatePerformanceProfile_Success(t *testing.T) {
 			httpmock.RegisterResponder("POST", profileURL,
 				httpmock.NewStringResponder(tt.statusCode, successJSON))
 
-			id, name, err := createPerformanceProfile(mctlCfg)
+			id, name, err := createPerformanceProfile(mctlCfg, nil)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}

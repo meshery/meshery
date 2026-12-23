@@ -289,18 +289,18 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 				return nil
 			}
 			if requestHeaders == "" && len(fileParams.Headers) > 0 {
-				encoded, err := json.Marshal(fileParams.Headers)
+				encoded, err := fileOptionsToJSON("header", fileParams.Headers)
 				if err != nil {
-					return ErrFailMarshal(err)
+					return err
 				}
-				requestHeaders = string(encoded)
+				requestHeaders = encoded
 			}
 			if requestCookies == "" && len(fileParams.Cookies) > 0 {
-				encoded, err := json.Marshal(fileParams.Cookies)
+				encoded, err := fileOptionsToJSON("cookie", fileParams.Cookies)
 				if err != nil {
-					return ErrFailMarshal(err)
+					return err
 				}
-				requestCookies = string(encoded)
+				requestCookies = encoded
 			}
 			if contentType == "" {
 				contentType = strings.TrimSpace(fileParams.ContentType)
@@ -350,7 +350,7 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 			}
 
 			if userResponse {
-				profileID, profileName, err = createPerformanceProfile(mctlCfg)
+				profileID, profileName, err = createPerformanceProfile(mctlCfg, fileParams)
 				if err != nil {
 					return err
 				}
@@ -369,7 +369,7 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 				profileID = profiles[index].ID.String()
 			}
 
-			params, err := resolvePerformanceParams(currentFlagParams(), filePath, &profiles[index], false)
+			params, err := resolvePerformanceParams(currentFlagParams(), fileParams, &profiles[index], false)
 			if err != nil {
 				return err
 			}
@@ -542,27 +542,28 @@ func flagValuesToJSON(flag, separator string, flagValues []string) (string, erro
 		if !found || name == "" {
 			return "", utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --%s: expected name%svalue", flag, separator))
 		}
-		if !httpguts.ValidHeaderFieldName(name) {
-			return "", utils.ErrFlagsInvalid(fmt.Errorf("invalid name for --%s: %q is not a valid token", flag, name))
-		}
-		// Header names are case-insensitive, cookie names are not.
-		key := name
-		if flag == "header" {
-			key = strings.ToLower(name)
-		}
-		if _, exists := seen[key]; exists {
-			return "", utils.ErrFlagsInvalid(fmt.Errorf("duplicate value for --%s: %q", flag, name))
-		}
-		seen[key] = struct{}{}
-
 		value = strings.TrimSpace(value)
-		if err := validateFlagValue(flag, name, value); err != nil {
+		if err := validateRequestOption(flag, "--"+flag, name, value, seen); err != nil {
 			return "", err
 		}
 		encoded[name] = value
 	}
 
-	data, err := json.Marshal(encoded)
+	return encodeRequestOptions(encoded)
+}
+
+func fileOptionsToJSON(kind string, options map[string]string) (string, error) {
+	seen := make(map[string]struct{}, len(options))
+	for name, value := range options {
+		if err := validateRequestOption(kind, "file "+kind, name, value, seen); err != nil {
+			return "", err
+		}
+	}
+	return encodeRequestOptions(options)
+}
+
+func encodeRequestOptions(options map[string]string) (string, error) {
+	data, err := json.Marshal(options)
 	if err != nil {
 		return "", ErrFailMarshal(err)
 	}
@@ -570,20 +571,27 @@ func flagValuesToJSON(flag, separator string, flagValues []string) (string, erro
 	return string(data), nil
 }
 
-// validateFlagValue rejects a header or cookie value the server could not send as
-// given. A header value may not contain control characters such as CR or LF, and
-// a cookie value may not contain a space, comma, semicolon, backslash, double
-// quote or control character. An embedded separator, such as the ":" in
-// "Bearer a:b" or the "=" in "abc=def", is part of the value and kept.
-func validateFlagValue(flag, name, value string) error {
-	switch flag {
+func validateRequestOption(kind, source, name, value string, seen map[string]struct{}) error {
+	if !httpguts.ValidHeaderFieldName(name) {
+		return utils.ErrFlagsInvalid(fmt.Errorf("invalid name for %s: %q is not a valid token", source, name))
+	}
+	key := name
+	if kind == "header" {
+		key = strings.ToLower(name)
+	}
+	if _, exists := seen[key]; exists {
+		return utils.ErrFlagsInvalid(fmt.Errorf("duplicate value for %s: %q", source, name))
+	}
+	seen[key] = struct{}{}
+
+	switch kind {
 	case "header":
 		if !httpguts.ValidHeaderFieldValue(value) {
-			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --header %q: a header value may not contain control characters such as CR or LF", name))
+			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for %s %q: a header value may not contain control characters such as CR or LF", source, name))
 		}
 	case "cookie":
 		if !isValidCookieValue(value) {
-			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --cookie %q: a cookie value may not contain spaces, commas, semicolons, backslashes, double quotes or control characters", name))
+			return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for %s %q: a cookie value may not contain spaces, commas, semicolons, backslashes, double quotes or control characters", source, name))
 		}
 	}
 	return nil
@@ -616,14 +624,14 @@ func isValidCookieValue(v string) bool {
 
 // createPerformanceProfile creates a new performance profile on the Meshery server
 // using resolved and validated parameters.
-func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig) (string, string, error) {
+func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig, fileParams *PerformanceTestParams) (string, string, error) {
 	utils.Log.Debug("Creating new performance profile inside function")
 
 	if profileName == "" {
 		return "", "", ErrNoProfileName()
 	}
 
-	params, err := resolvePerformanceParams(currentFlagParams(), filePath, nil, true)
+	params, err := resolvePerformanceParams(currentFlagParams(), fileParams, nil, true)
 	if err != nil {
 		return "", "", err
 	}
@@ -982,15 +990,11 @@ func extractProfileParams(p perfprofile.PerformanceProfile) PerformanceTestParam
 // resolvePerformanceParams consolidates performance test parameters across CLI flags,
 // an optional SMP configuration file, an optional performance profile, and defaults.
 // Precedence: Flags > File > Profile > Defaults.
-func resolvePerformanceParams(flags PerformanceTestParams, smpFilePath string, profile *perfprofile.PerformanceProfile, applyDefaults bool) (PerformanceTestParams, error) {
+func resolvePerformanceParams(flags PerformanceTestParams, fileParams *PerformanceTestParams, profile *perfprofile.PerformanceProfile, applyDefaults bool) (PerformanceTestParams, error) {
 	resolved := flags
 
-	if smpFilePath != "" {
-		fileParams, err := parseSMPConfigFile(smpFilePath)
-		if err != nil {
-			return PerformanceTestParams{}, err
-		}
-		resolved.FallbackWith(fileParams)
+	if fileParams != nil {
+		resolved.FallbackWith(*fileParams)
 	}
 
 	if profile != nil {

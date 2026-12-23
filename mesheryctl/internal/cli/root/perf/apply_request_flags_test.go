@@ -19,8 +19,9 @@ const requestFlagsProfileID = "906f8876-33b5-4a97-906e-7a409d3b8ae9"
 
 // requestFlagCalls records what perf apply sent to the server.
 type requestFlagCalls struct {
-	saved map[string]any
-	run   url.Values
+	saved       map[string]any
+	run         url.Values
+	replaceFile string
 }
 
 // mockRequestFlagServer serves the given profile page and records the requests
@@ -36,7 +37,14 @@ func mockRequestFlagServer(t *testing.T, baseURL, profilePage string) *requestFl
 
 	calls := &requestFlagCalls{}
 	profilesURL := baseURL + "/api/performance/profiles"
-	httpmock.RegisterResponder(http.MethodGet, profilesURL, httpmock.NewStringResponder(http.StatusOK, profilePage))
+	httpmock.RegisterResponder(http.MethodGet, profilesURL, func(*http.Request) (*http.Response, error) {
+		if calls.replaceFile != "" {
+			if err := os.WriteFile(calls.replaceFile, []byte("test: {clients: [{endpointUrls: ['https://replacement.example'], body: replacement}]}"), 0o600); err != nil {
+				return nil, err
+			}
+		}
+		return httpmock.NewStringResponse(http.StatusOK, profilePage), nil
+	})
 	httpmock.RegisterResponder(http.MethodPost, profilesURL, func(req *http.Request) (*http.Response, error) {
 		if err := json.NewDecoder(req.Body).Decode(&calls.saved); err != nil {
 			return nil, err
@@ -361,16 +369,19 @@ test:
 `
 	require.NoError(t, os.WriteFile(smpFile, []byte(smpYAML), 0o644))
 	require.NoError(t, applyCmd.Flags().Set("file", smpFile))
+	calls.replaceFile = smpFile
 
 	require.NoError(t, applyCmd.RunE(applyCmd, []string{"smp-options"}))
 
 	require.NotNil(t, calls.run, "the run request was never sent")
+	assert.Equal(t, "https://meshery.io", calls.run.Get("url"))
 	assert.JSONEq(t, `{"Authorization":"Bearer from-file"}`, calls.run.Get("headers"))
 	assert.JSONEq(t, `{"session":"from-file"}`, calls.run.Get("cookies"))
 	assert.Equal(t, "application/json", calls.run.Get("contentType"))
 	assert.Equal(t, `{"a":1}`, calls.run.Get("reqBody"))
 
 	require.NotNil(t, calls.saved, "the profile was never saved")
+	assert.Equal(t, []any{"https://meshery.io"}, calls.saved["endpoints"])
 	assert.JSONEq(t, `{"Authorization":"Bearer from-file"}`, calls.saved["requestHeaders"].(string))
 	assert.JSONEq(t, `{"session":"from-file"}`, calls.saved["requestCookies"].(string))
 	assert.Equal(t, "application/json", calls.saved["contentType"])
@@ -406,12 +417,43 @@ test:
 `
 	require.NoError(t, os.WriteFile(smpFile, []byte(smpYAML), 0o644))
 	require.NoError(t, applyCmd.Flags().Set("file", smpFile))
+	calls.replaceFile = smpFile
 
 	require.NoError(t, applyCmd.RunE(applyCmd, []string{"existing"}))
 
 	require.NotNil(t, calls.run, "the run request was never sent")
+	assert.Equal(t, "https://meshery.io", calls.run.Get("url"))
 	assert.JSONEq(t, `{"Authorization":"Bearer from-file"}`, calls.run.Get("headers"))
 	assert.JSONEq(t, `{"session":"from-file"}`, calls.run.Get("cookies"))
 	assert.Equal(t, "application/json", calls.run.Get("contentType"))
 	assert.Nil(t, calls.saved, "the saved profile must not be changed")
+}
+
+func TestApplyRejectsInvalidFileRequestOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name, options, want string
+	}{
+		{"header name", `headers: {"X Bad": value}`, "invalid name for file header"},
+		{"duplicate header", `headers: {X-Test: first, x-test: second}`, "duplicate value for file header"},
+		{"header value", `headers: {X-Test: "a\r\nb"}`, "invalid value for file header"},
+		{"cookie name", `cookies: {"a;b": value}`, "invalid name for file cookie"},
+		{"cookie value", `cookies: {session: "abc; admin=true"}`, "invalid value for file cookie"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			resetVariables()
+			defer resetVariables()
+
+			path := filepath.Join(t.TempDir(), "smp.yaml")
+			config := "test:\n  clients:\n    - endpointUrls: [https://meshery.io]\n      " + tc.options
+			require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+			require.NoError(t, applyCmd.Flags().Set("file", path))
+
+			err := applyCmd.RunE(applyCmd, []string{"existing"})
+			require.ErrorContains(t, err, tc.want)
+			assert.Zero(t, httpmock.GetTotalCallCount())
+		})
+	}
 }
