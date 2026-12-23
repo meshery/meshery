@@ -51,7 +51,7 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
     (quote, withWindow, replacement) => {
       const textOf = (parts: CustomAllPart[]) =>
         parts.map((part) => (typeof part === 'string' ? part : part.glob)).join('');
-      const expand = (source: string, parents: string[]): CustomAllPart[] => {
+      const expand = (source: string, parents: string[], deferGlob = false): CustomAllPart[] => {
         const render = ([
           ref,
           braced,
@@ -64,10 +64,11 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
           const { current, custom } = variables.get(name)!;
           if (parents.includes(name)) return [ref];
           const path = [...parents, name];
-          if (custom) return expand(custom, path);
+          if (custom) return expand(custom, path, deferGlob);
           if (!current.length) return ['.*'];
           const regex = (format ?? bracketFormat) === 'regex';
-          const values = current.map((value) => expand(value, path));
+          const defer = deferGlob || regex || current.length > 1;
+          const values = current.map((value) => expand(value, path, defer));
           if (values.length === 1) {
             return regex ? [quotedRegexValue(textOf(values[0]!), quote)] : values[0]!;
           }
@@ -75,8 +76,9 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
           const patterns = values.map((parts) => quotedRegexValue(textOf(parts), quote));
           return ['(' + patterns.join('|') + ')'];
         };
+        const format = deferGlob ? textOf : formatParts;
         return replacement
-          ? [replacement(source, references, (match) => formatParts(render(match)))]
+          ? [replacement(source, references, (match) => format(render(match)))]
           : interpolate(withWindow(source), references, render);
       };
       const formatParts = (parts: CustomAllPart[]) =>

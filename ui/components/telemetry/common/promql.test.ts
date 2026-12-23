@@ -329,6 +329,7 @@ describe('label_replace in Grafana dashboards', () => {
   });
 
   it.each([
+    ["'$app'", "'$app'"],
     ['$app', '$app'],
     ['${app}', '${app}'],
     ['$1', '$1'],
@@ -368,6 +369,23 @@ describe('label_replace in Grafana dashboards', () => {
     ]);
     for (const arg of ['${saved:raw}_blue', '${scope}_blue', '$nested']) {
       expect(resolveExpr(query(`"${arg}"`), vars, win)).toBe(query(`"${expected}"`));
+    }
+  });
+
+  it('keeps a capture sharing the opening delimiter variable prefix', () => {
+    const vars = { appQuote: '"', close: '"', app: 'frontend' };
+    expect(resolveExpr(query('$appQuote$app${close:raw}'), vars, win)).toBe(query('"$app"'));
+  });
+
+  it('escapes a quote in a nested glob once at the PromQL string boundary', () => {
+    const vars = buildVarValues([
+      { name: 'inner', current: ['a"b', 'c'] },
+      { name: 'outer', current: ['$inner', 'other'] },
+      { name: 'scope', current: ['$__all'], allValue: '$outer' },
+      { name: 'whole', current: ['$__all'], allValue: '"$outer"' },
+    ]);
+    for (const arg of ['"$scope"', '${whole:raw}']) {
+      expect(resolveExpr(query(arg), vars, win)).toBe(query(String.raw`"{{a\"b,c},other}"`));
     }
   });
 

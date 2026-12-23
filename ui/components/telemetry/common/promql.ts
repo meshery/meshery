@@ -444,25 +444,28 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     const rawRefs = new RegExp(comment + '|' + references.source, 'g');
     const keyOf = (m: RegExpExecArray) => m[1] ?? m[3] ?? m[5] ?? m[0];
     const seen = new Set<string>();
-    const quoted = new RegExp(stringLiteral);
+    const quoted = new RegExp('^(?:' + stringLiteral + ')$');
     let whole: RenderCustomAll | undefined;
     for (;;) {
       // Only a string outside a comment can supply the replacement argument.
-      const argument = source.replace(strings, (s) => (s.startsWith('#') ? '' : s)).trim();
+      const masked = source.replace(strings, (s) => (s.startsWith('#') ? ' '.repeat(s.length) : s));
+      const argument = masked.trim();
       if (quoted.test(argument)) break;
+      const start = masked.length - masked.trimStart().length;
+      const end = start + argument.length;
       const expanded = new Set<string>();
-      source = source.replace(rawRefs, (ref, braced, _f, bracket, _bf, bare) => {
+      source = source.replace(rawRefs, (ref, braced, _f, bracket, _bf, bare, offset) => {
         if (ref.startsWith('#')) return ref;
         // Resolve the delimiters first. Keep interior references and their boundaries
         // intact for expandReplacement once the quote style is known.
-        if (!argument.startsWith(ref) && !argument.endsWith(ref)) return ref;
+        if (offset !== start && offset + ref.length !== end) return ref;
         const key = braced ?? bracket ?? bare;
         if (!key || seen.has(key)) return ref;
         expanded.add(key);
         const v = varValues[key]!;
         if (typeof v === 'string') return v;
         const raw = v('', macrosIn, (text) => text).value;
-        if (argument === ref && quoted.exec(raw)?.[0] === raw) whole = v;
+        if (argument === ref && quoted.test(raw)) whole = v;
         return raw;
       });
       if (!expanded.size) break;
