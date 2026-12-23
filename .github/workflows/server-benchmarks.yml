@@ -45,15 +45,21 @@ jobs:
       - name: Run Go benchmarks (warn-only)
         # -run=^$ skips unit tests so only benchmarks execute. continue-on-error
         # keeps this non-blocking: the job reports performance data, it does not
-        # gate merges. timeout-minutes is a hard wall below the 30-min job
-        # deadline: Go's -timeout flag does not reliably bound benchmarks, so
-        # this guarantees the always() upload step still runs and publishes
-        # partial results instead of the job being hard-cancelled.
+        # gate merges.
+        #
+        # Three nested budgets keep the run bounded and the results uploadable:
+        #   go -timeout=18m  <  step timeout-minutes=20  <  job timeout-minutes=30
+        # Step timeout-minutes is measured from when the step starts, so it must
+        # leave room under the job deadline (measured from job start) for the
+        # checkout/setup-go before it and the always() upload after it. A 20m
+        # step wall leaves ~10m of that headroom, and the 18m go -timeout aborts
+        # a runaway benchmark ~2m early so Go can dump stacks and flush the tee'd
+        # output before the wall, rather than the job being hard-cancelled.
         continue-on-error: true
-        timeout-minutes: 25
+        timeout-minutes: 20
         run: |
           set -o pipefail
-          go test -run='^$' -bench=. -benchmem -timeout=25m ./server/... | tee benchmark-results.txt
+          go test -run='^$' -bench=. -benchmem -timeout=18m ./server/... | tee benchmark-results.txt
       - name: Upload benchmark results
         if: always()
         uses: actions/upload-artifact@v6
