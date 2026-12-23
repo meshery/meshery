@@ -17,6 +17,7 @@ package system
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -96,6 +97,11 @@ func TestDoctorTokenState(t *testing.T) {
 		// A path below a regular file fails with "not a directory", not
 		// "does not exist", so its reason is shown.
 		"token path cannot be checked": {"under-file", "under-file cannot be checked at " + underFile + ": "},
+	}
+	if runtime.GOOS == "windows" {
+		// Windows reports a path below a file as not found, which doctor
+		// prints as "not found", so this case only holds elsewhere.
+		delete(tests, "token path cannot be checked")
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
