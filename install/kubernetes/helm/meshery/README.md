@@ -10,9 +10,13 @@ Meshery chart for deploying Meshery
 | ---- | ------ | --- |
 | Meshery Authors | <maintainers@meshery.io> |  |
 
+## Server ServiceAccount
+
+By default the release creates the ServiceAccount `meshery-server` for Meshery Server. Set `serviceAccount.name` to change its name, or set it to `""` to name it after the release. To run Meshery Server as an account that already exists in the release namespace, set `serviceAccount.create=false` and set `serviceAccount.name` to that account; the release then binds Meshery's ClusterRole to it and does not create it. With `serviceAccount.create=false`, `serviceAccount.name` is required.
+
 ## Adapter ServiceAccounts
 
-The Istio, Linkerd, Consul, Kuma, NSM and Traefik Mesh adapters use `meshery-server` by default, through each adapter's `serviceAccountNameOverride`. The release creates `meshery-server` only as the Server's ServiceAccount, so when `serviceAccount.name` changes, Helm fails for each enabled adapter that still uses `meshery-server`, unless another enabled adapter creates an account with that name. Set that adapter's `serviceAccountNameOverride` to the Server's account or to another ServiceAccount that already exists in the release namespace. Alternatively, set it to `""` so the adapter uses its own `serviceAccount` settings, for example `serviceAccount.create=true` to create a dedicated account.
+The Istio, Linkerd, Consul, Kuma, NSM and Traefik Mesh adapters use `meshery-server` by default, through each adapter's `serviceAccountNameOverride`. The release provides `meshery-server` only as the Server's ServiceAccount, so when `serviceAccount.name` changes, Helm fails for each enabled adapter that still uses `meshery-server`, unless another enabled adapter creates an account with that name. Set that adapter's `serviceAccountNameOverride` to the Server's account or to another ServiceAccount that already exists in the release namespace. Alternatively, set it to `""` so the adapter uses its own `serviceAccount` settings, for example `serviceAccount.create=true` to create a dedicated account.
 
 ## Bundled Cilium ServiceAccount
 
@@ -84,7 +88,8 @@ When `meshery-cilium.enabled` is `true`, the adapter uses `meshery-server` by de
 | service.port                                    | int | `9081`                                                                                                                                                                                                |  |
 | service.target_port                             | int | `8080`                                                                                                                                                                                                | Meshery container port used by the Service and health probes. For a custom listener port, set `env.PORT` to the same value. |
 | service.type                                    | string | `"LoadBalancer"`                                                                                                                                                                                      |  |
-| serviceAccount.name                             | string | `"meshery-server"`                                                                                                                                                                                    |  |
+| serviceAccount.create                           | bool | `true`                                                                                                                                                                                                | Create the Meshery Server ServiceAccount. Set false to use an existing account named by serviceAccount.name. |
+| serviceAccount.name                             | string | `"meshery-server"`                                                                                                                                                                                    | ServiceAccount Meshery Server runs as. When empty and create is true, it is named after the release (the fullname template). |
 | testCase.enabled                                | bool | `false`                                                                                                                                                                                               |  |
 | tolerations                                     | list | `[]`                                                                                                                                                                                                  |  |
 
