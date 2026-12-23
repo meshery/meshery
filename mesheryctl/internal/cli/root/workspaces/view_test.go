@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"testing"
 
+	"strings"
+
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -175,9 +177,16 @@ func TestViewWorkspace_TrimsNameSearchQuery(t *testing.T) {
 
 	WorkSpaceCmd.SetArgs([]string{"view", "  my-workspace  ", "--orgId", "da154170-4582-46d7-8c0f-ea5f1964776d"})
 	defer WorkSpaceCmd.SetArgs(nil)
-	if err := WorkSpaceCmd.Execute(); err == nil {
+	err := WorkSpaceCmd.Execute()
+	if err == nil {
 		t.Fatal("expected not-found error for empty search results, got nil")
 	}
+
+	expectedError := "no workspace found for the given name or ID: my-workspace"
+	if !strings.Contains(err.Error(), expectedError) {
+		t.Fatalf("expected error containing %q, got %q", expectedError, err.Error())
+	}
+
 	if capturedSearch != "my-workspace" {
 		t.Fatalf("expected trimmed search query %q, got %q", "my-workspace", capturedSearch)
 	}
@@ -288,5 +297,145 @@ func TestViewWorkspace_UUIDShapedNameFallsBackToSearch(t *testing.T) {
 
 	if !detailLookupCalled {
 		t.Fatal("expected workspace details to be fetched using the actual workspace ID")
+	}
+}
+
+func TestViewWorkspace_UUIDLookupNonNotFoundErrorDoesNotSearch(t *testing.T) {
+	utils.SetupContextEnv(t)
+	defer utils.ResetCommandFlags(WorkSpaceCmd, t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = prevToken }()
+
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	mesheryctlflags.InitValidators(WorkSpaceCmd)
+
+	uuidName := "550e8400-e29b-41d4-a716-446655440000"
+	orgID := "da154170-4582-46d7-8c0f-ea5f1964776d"
+
+	var idLookupCalled bool
+	var nameSearchCalled bool
+
+	// 1. Initial ID lookup returns 500 Internal Server Error.
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`/`+regexp.QuoteMeta(uuidName)+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			idLookupCalled = true
+			return httpmock.NewStringResponse(http.StatusInternalServerError, `internal server error`), nil
+		},
+	)
+
+	// 2. Register name search and track whether it gets called.
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			nameSearchCalled = true
+			return httpmock.NewStringResponse(http.StatusOK, `{"workspaces":[],"total_count":0}`), nil
+		},
+	)
+
+	WorkSpaceCmd.SetArgs([]string{"view", uuidName, "--orgId", orgID})
+	defer WorkSpaceCmd.SetArgs(nil)
+
+	err := WorkSpaceCmd.Execute()
+
+	// 3. A non-404 API error must be returned.
+	if err == nil {
+		t.Fatal("expected an error for a failed workspace ID lookup, got nil")
+	}
+
+	if !idLookupCalled {
+		t.Fatal("expected initial ID lookup")
+	}
+
+	// 4. The command must not fall back to name search.
+	if nameSearchCalled {
+		t.Fatal("expected name search not to be called after a non-404 ID lookup error")
+	}
+}
+
+func TestViewWorkspace_UUIDShapedNameRejectsPartialMatch(t *testing.T) {
+	utils.SetupContextEnv(t)
+	defer utils.ResetCommandFlags(WorkSpaceCmd, t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = prevToken }()
+
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	mesheryctlflags.InitValidators(WorkSpaceCmd)
+
+	uuidName := "550e8400-e29b-41d4-a716-446655440000"
+	workspaceID := "0dd47d1a-d1c9-47dc-897c-40bf4a71d96b"
+	orgID := "da154170-4582-46d7-8c0f-ea5f1964776d"
+
+	partialWorkspaceName := "prefix-" + uuidName + "-suffix"
+
+	var detailLookupCalled bool
+
+	// 1. Initial ID lookup returns 404.
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`/`+regexp.QuoteMeta(uuidName)+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			return httpmock.NewStringResponse(http.StatusNotFound, `workspace not found`), nil
+		},
+	)
+
+	// 2. Name search returns a workspace whose name only contains the UUID.
+	searchResponse := `{
+        "workspaces": [{
+            "id": "` + workspaceID + `",
+            "name": "` + partialWorkspaceName + `",
+            "organizationId": "` + orgID + `",
+            "description": "test workspace",
+            "createdAt": "2024-05-01T14:24:26.84361Z",
+            "updatedAt": "2024-05-01T14:24:26.84362Z",
+            "deletedAt": {
+                "Time": "0001-01-01T00:00:00Z",
+                "Valid": false
+            }
+        }],
+        "totalCount": 1
+    }`
+
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			return httpmock.NewStringResponse(http.StatusOK, searchResponse), nil
+		},
+	)
+
+	// 3. Register the detail lookup so we can verify it is never called.
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`/`+regexp.QuoteMeta(workspaceID)+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			detailLookupCalled = true
+			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+		},
+	)
+
+	WorkSpaceCmd.SetArgs([]string{"view", uuidName, "--orgId", orgID})
+	defer WorkSpaceCmd.SetArgs(nil)
+
+	err := WorkSpaceCmd.Execute()
+
+	if err != nil {
+		t.Fatalf("expected partial match to be rejected without an error, got: %v", err)
+	}
+
+	if detailLookupCalled {
+		t.Fatal("expected partial name match to be rejected before fetching workspace details")
 	}
 }
