@@ -277,6 +277,7 @@ export const userApi = api
           method: 'POST',
           body: queryArg.userInvite,
         }),
+        // User_users comes from the generated getUsersForOrg query (@meshery/schemas)
         invalidatesTags: ['users', 'User_users'],
       }),
       getAccessToken: builder.query({
