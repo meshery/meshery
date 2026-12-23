@@ -139,6 +139,7 @@ func TestTokenHandler_PostLoginHandlesInvalidMesheryServerURL(t *testing.T) {
 		{name: "missing"},
 		{name: "empty", value: "", set: true},
 		{name: "wrong type", value: 42, set: true},
+		{name: "invalid derived URL", value: "://", set: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var connectionPosts atomic.Int32

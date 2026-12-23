@@ -4985,7 +4985,8 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	l.clearRefCookie(w)
 
 	serverURL, hasServerURL := r.Context().Value(MesheryServerURL).(string)
-	if hasServerURL && serverURL != "" {
+	_, serverURLErr := parseAbsoluteHTTPURL(serverURL)
+	if hasServerURL && serverURLErr == nil {
 		l.postLoginWG.Add(1)
 		go func() {
 			defer l.postLoginWG.Done()
