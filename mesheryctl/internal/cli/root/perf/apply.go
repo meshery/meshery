@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/asaskevich/govalidator"
+	"github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -40,7 +41,6 @@ import (
 	"github.com/spf13/viper"
 	"golang.org/x/net/http/httpguts"
 	yamlv2 "gopkg.in/yaml.v2"
-	"sigs.k8s.io/yaml"
 )
 
 var (
