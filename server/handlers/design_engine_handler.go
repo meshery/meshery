@@ -41,6 +41,9 @@ import (
 	patternHelpers "github.com/meshery/meshkit/models/patterns"
 )
 
+// maxDeployPayloadSize caps the deploy request body.
+const maxDeployPayloadSize = maxValidationPayloadSize
+
 // PatternFileHandler handles the requested related to pattern files
 func (h *Handler) PatternFileHandler(
 	rw http.ResponseWriter,
@@ -61,8 +64,14 @@ func (h *Handler) PatternFileHandler(
 	var patternFileByte []byte
 
 	// Read the PatternFile
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxDeployPayloadSize))
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			h.log.Error(ErrRequestBody(err))
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
 		h.log.Error(ErrRequestBody(err))
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
