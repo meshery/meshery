@@ -269,7 +269,7 @@ export const userApi = api
           ),
           method: 'DELETE',
         }),
-        invalidatesTags: ['teams'],
+        invalidatesTags: ['teams', 'User_users'],
       }),
       handleUserInvite: builder.mutation({
         query: (queryArg) => ({
@@ -277,7 +277,7 @@ export const userApi = api
           method: 'POST',
           body: queryArg.userInvite,
         }),
-        invalidatesTags: ['users'],
+        invalidatesTags: ['users', 'User_users'],
       }),
       getAccessToken: builder.query({
         query: () => ({
