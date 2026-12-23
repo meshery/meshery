@@ -30,6 +30,7 @@ import (
 	"github.com/meshery/schemas/models/v1beta1/category"
 	"github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	compv1beta3 "github.com/meshery/schemas/models/v1beta3/component"
 	connv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 	"github.com/stretchr/testify/assert"
@@ -51,6 +52,38 @@ func newTestRegistryDB(t *testing.T) (*registry.RegistryManager, *database.Handl
 	rm, err := registry.NewRegistryManager(&db)
 	require.NoError(t, err, "failed to create registry manager")
 	return rm, &db
+}
+
+func TestGetAllMeshmodelComponentsDistinguishesEmptyRegistryFromReadFailure(t *testing.T) {
+	rm, db := newTestRegistryDB(t)
+	log, err := logger.New("registry-components-test", logger.Options{})
+	require.NoError(t, err)
+	h := &Handler{registryManager: rm, log: log}
+	server := httptest.NewServer(http.HandlerFunc(h.GetAllMeshmodelComponents))
+	t.Cleanup(server.Close)
+	getComponents := func() (int, []byte) {
+		t.Helper()
+		resp, err := server.Client().Get(server.URL + "/api/registry/components")
+		require.NoError(t, err)
+		defer func() {
+			assert.NoError(t, resp.Body.Close())
+		}()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, body
+	}
+
+	emptyStatus, emptyBody := getComponents()
+	require.Equal(t, http.StatusOK, emptyStatus)
+	var emptyResponse models.MeshmodelComponentsDuplicateAPIResponse
+	require.NoError(t, json.Unmarshal(emptyBody, &emptyResponse))
+	assert.Zero(t, emptyResponse.TotalCount)
+	assert.Empty(t, emptyResponse.Components)
+
+	require.NoError(t, db.DBClose())
+	failedStatus, failedBody := getComponents()
+	assert.Equal(t, http.StatusInternalServerError, failedStatus)
+	assert.Contains(t, string(failedBody), ErrGetMeshModelsCode)
 }
 
 func seedTestExportModel(t *testing.T, rm *registry.RegistryManager, modelName string) {
@@ -185,10 +218,10 @@ func TestRegisterMeshmodelComponents_VersionTraversal(t *testing.T) {
 			}
 
 			comp := compv1beta3.ComponentDefinition{
-				Model: &model.ModelDefinition{
+				Model: &modelv1beta2.ModelDefinition{
 					Name:    "traversal-model",
 					Version: tt.version,
-					Model:   model.Model{Version: tt.innerVersion},
+					Model:   modelv1beta2.Model{Version: tt.innerVersion},
 				},
 			}
 			entityBytes, err := json.Marshal(comp)
@@ -532,4 +565,50 @@ func TestDeleteModel_Success(t *testing.T) {
 	var count int64
 	dbHandler.Model(&model.ModelDefinition{}).Where("id = ?", modelID).Count(&count)
 	assert.Equal(t, int64(0), count, "model record must be deleted from database")
+}
+
+func TestParseOptionalBoolQueryParam(t *testing.T) {
+	tests := []struct {
+		name    string
+		query   string
+		want    bool
+		wantErr bool
+	}{
+		{name: "omitted uses default", query: "", want: true},
+		{name: "true parses as true", query: "components=true", want: true},
+		{name: "false parses as false", query: "components=false", want: false},
+		{name: "empty value is rejected", query: "components=", wantErr: true},
+		{name: "invalid value is rejected", query: "components=flase", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?"+tc.query, nil)
+			got, err := parseOptionalBoolQueryParam(req, "components", true)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestExportModelRejectsInvalidBooleanQueryParams(t *testing.T) {
+	h := &Handler{}
+	for _, query := range []string{
+		"name=kubernetes&components=invalid",
+		"name=kubernetes&components=",
+		"name=kubernetes&relationships=notabool",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?"+query, nil)
+		rw := httptest.NewRecorder()
+		h.ExportModel(rw, req)
+		assert.Equal(t, http.StatusBadRequest, rw.Code, "query=%s", query)
+		assert.Contains(t, rw.Header().Get("Content-Type"), "application/json", "query=%s", query)
+		var body map[string]interface{}
+		require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &body), "query=%s", query)
+		assert.NotEmpty(t, body["error"], "query=%s", query)
+	}
 }

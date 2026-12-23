@@ -18,23 +18,6 @@
       ]
     },
     {
-      "code": "mesheryctl-1002",
-      "moniker": "ErrInValidSourceCode",
-      "component": {
-        "name": "mesheryctl",
-        "type": "client"
-      },
-      "numericCode": "1002",
-      "severity": "fatal",
-      "longDescription": "Invalid design source type was provided",
-      "probableCause": [
-        "Provided design source type (-s) is invalid"
-      ],
-      "suggestedRemediation": [
-        "Ensure you pass a valid source type"
-      ]
-    },
-    {
       "code": "mesheryctl-1003",
       "moniker": "ErrDeployDesignCode",
       "component": {
@@ -109,7 +92,7 @@
       ],
       "suggestedRemediation": [
         "Provide the path to the design manifest.",
-        "Usage: mesheryctl design import -f [file/url] -s [source-type]\nExample: mesheryctl design import -f ./pattern.yml -s \"Kubernetes Manifest\""
+        "Usage: mesheryctl design import -f [file/url]\nExample: mesheryctl design import -f ./pattern.yml"
       ]
     },
     {
@@ -726,7 +709,7 @@
         "Invalid profile name or no profile name provided"
       ],
       "suggestedRemediation": [
-        "Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf/apply for more details"
+        "Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf for more details"
       ]
     },
     {
@@ -1012,7 +995,7 @@
       },
       "numericCode": "1064",
       "severity": "alert",
-      "shortDescription": "Error applying manifest with update:. and delete:"
+      "shortDescription": "Error applying manifest"
     },
     {
       "code": "mesheryctl-1065",
@@ -1023,7 +1006,7 @@
       },
       "numericCode": "1065",
       "severity": "alert",
-      "shortDescription": "Error applying operator manifests with update:. and delete:"
+      "shortDescription": "Error applying operator manifests"
     },
     {
       "code": "mesheryctl-1066",
@@ -1048,12 +1031,10 @@
       "shortDescription": "Unsupported platform",
       "longDescription": "The provided platform is not supported.",
       "probableCause": [
-        "The platform",
-        "is not supported for the deployment of Meshery."
+        "The platform is not supported for the deployment of Meshery"
       ],
       "suggestedRemediation": [
-        "Supported platforms are:\n\n- docker\n- kubernetes\n\n Verify this setting in your meshconfig at",
-        "or verify by executing `mesheryctl system context view`"
+        "Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`"
       ]
     },
     {
@@ -1894,25 +1875,6 @@
       ]
     },
     {
-      "code": "mesheryctl-1121",
-      "moniker": "ErrPatternSourceTypeCode",
-      "component": {
-        "name": "mesheryctl",
-        "type": "client"
-      },
-      "numericCode": "1121",
-      "severity": "alert",
-      "shortDescription": "Source type for the design to import not specified",
-      "longDescription": "Empty  source type detected",
-      "probableCause": [
-        "Design source type not provided"
-      ],
-      "suggestedRemediation": [
-        "Provide one of the supported source type for the design to import.",
-        "Usage: mesheryctl design import -f [file/url] -s [source-type]\nExample: mesheryctl design import -f ./pattern.yml -s \"Kubernetes Manifest\""
-      ]
-    },
-    {
       "code": "mesheryctl-1123",
       "moniker": "ErrCreateFileCode",
       "component": {
@@ -2009,7 +1971,7 @@
       "numericCode": "1128",
       "severity": "alert",
       "probableCause": [
-        "provided sheet id for %s might be incorrect"
+        "The provided sheet id might be incorrect"
       ],
       "suggestedRemediation": [
         "ensure the sheet id is correct"
@@ -2178,7 +2140,7 @@
       ],
       "suggestedRemediation": [
         "Provide the path to the design file using the '-f' flag. Ensure that the file path or URL is correctly specified and accessible.",
-        "Usage: mesheryctl design import -f [file/url] -s [source-type]\nExample: mesheryctl design import -f ./pattern.yml -s \"Kubernetes Manifest\""
+        "Usage: mesheryctl design import -f [file/url]\nExample: mesheryctl design import -f ./pattern.yml"
       ]
     },
     {
@@ -2551,10 +2513,10 @@
       "shortDescription": "Failed to convert concurrent-request",
       "longDescription": "Invalid concurrent-request value provided",
       "probableCause": [
-        "The concurrent-request flag value is not a valid integer"
+        "The concurrent-request flag value is not an integer of 0 or more"
       ],
       "suggestedRemediation": [
-        "Provide a valid integer value for concurrent-request"
+        "Provide an integer of 0 or more for concurrent-request"
       ]
     },
     {
@@ -2569,10 +2531,10 @@
       "shortDescription": "Failed to convert qps",
       "longDescription": "Invalid qps value provided",
       "probableCause": [
-        "The qps flag value is not a valid integer"
+        "The qps flag value is not an integer of 0 or more"
       ],
       "suggestedRemediation": [
-        "Provide a valid integer value for qps"
+        "Provide an integer of 0 or more for qps"
       ]
     },
     {
@@ -4346,6 +4308,258 @@
         "Check the model name and flag values against `mesheryctl registry init --help`",
         "Pass --force to overwrite an existing model-source.yaml",
         "Ensure the target directory is writable"
+      ]
+    },
+    {
+      "code": "mesheryctl-1278",
+      "moniker": "ErrGeneratePrerequisitesCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1278",
+      "severity": "alert",
+      "shortDescription": "Prerequisite check failed for registry generate",
+      "probableCause": [
+        "Prerequisites to run registry generate were not met"
+      ],
+      "suggestedRemediation": [
+        "Ensure the command is executed from the root of a cloned fork of https://github.com/meshery/meshery",
+        "Check your git remote configuration with 'git remote -v'",
+        "Navigate to the root directory of your Meshery fork before running this command"
+      ]
+    },
+    {
+      "code": "mesheryctl-1279",
+      "moniker": "ErrPrerequisitesNotMetCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1279",
+      "severity": "alert",
+      "shortDescription": "Meshery prerequisites not met",
+      "longDescription": "One or more preflight checks failed for the platform of the current context",
+      "probableCause": [
+        "Docker is not running or not reachable, or the Kubernetes cluster in your kubeconfig is not reachable or below the minimum supported version."
+      ],
+      "suggestedRemediation": [
+        "Fix the checks marked `!!` in the output above, then run `mesheryctl system check --preflight` again. Verify the platform of your current context with `mesheryctl system context view`."
+      ]
+    },
+    {
+      "code": "mesheryctl-1280",
+      "moniker": "ErrOperatorPodsMissingCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1280",
+      "severity": "alert",
+      "shortDescription": "Meshery Operator is not running",
+      "longDescription": "Meshery Operator is not running. No matching pods were found in the meshery namespace.",
+      "probableCause": [
+        "The Operator may be missing or its Deployment may not have created pods yet."
+      ],
+      "suggestedRemediation": [
+        "Check the Meshery Operator Deployment and pod events in the meshery namespace."
+      ]
+    },
+    {
+      "code": "mesheryctl-1281",
+      "moniker": "ErrOperatorPodsUnreadyCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1281",
+      "severity": "alert",
+      "shortDescription": "Meshery Operator has no ready pods",
+      "longDescription": "Meshery Operator has no ready pods. Matching pods exist, but none are ready and non-terminating.",
+      "probableCause": [
+        "The Operator pods may be starting, restarting, or terminating."
+      ],
+      "suggestedRemediation": [
+        "Check the Operator pod events and logs, then rerun mesheryctl system check --operator."
+      ]
+    },
+    {
+      "code": "mesheryctl-1282",
+      "moniker": "ErrDesignInvalidSelectionCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1282",
+      "severity": "alert",
+      "shortDescription": "Invalid design selection",
+      "probableCause": [
+        "The selection prompt returned a design that was not offered"
+      ],
+      "suggestedRemediation": [
+        "Please run the command again and select one of the listed designs"
+      ]
+    },
+    {
+      "code": "mesheryctl-1283",
+      "moniker": "ErrVerifyTokenFileACLCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1283",
+      "severity": "alert",
+      "shortDescription": "Failed to verify token file ACL restrictions",
+      "probableCause": [
+        "The token file access control list may have been modified by another process",
+        "The token file may inherit insecure permissions from its parent directory"
+      ],
+      "suggestedRemediation": [
+        "Retry the operation",
+        "Ensure the directory containing the token file is secure",
+        "Run `mesheryctl system login` to re-authenticate"
+      ]
+    },
+    {
+      "code": "mesheryctl-1284",
+      "moniker": "ErrAmbiguousNameCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1284",
+      "severity": "alert",
+      "shortDescription": "Ambiguous name prefix",
+      "longDescription": "More than one item matches the provided name prefix",
+      "probableCause": [
+        "The provided name prefix is shared by more than one item."
+      ],
+      "suggestedRemediation": [
+        "Provide more characters of the name, or the full ID."
+      ]
+    },
+    {
+      "code": "mesheryctl-1285",
+      "moniker": "ErrDuplicateNameCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1285",
+      "severity": "alert",
+      "shortDescription": "Duplicate name",
+      "longDescription": "More than one item shares the provided name",
+      "probableCause": [
+        "Several items share this name, so the name alone cannot identify one."
+      ],
+      "suggestedRemediation": [
+        "Provide the full ID of the item to use, instead of its name."
+      ]
+    },
+    {
+      "code": "mesheryctl-1286",
+      "moniker": "ErrIDLookupUnstableCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1286",
+      "severity": "alert",
+      "shortDescription": "Item list changed during lookup",
+      "longDescription": "The item list changed while mesheryctl was reading it",
+      "probableCause": [
+        "Another client modified the list between page requests."
+      ],
+      "suggestedRemediation": [
+        "Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."
+      ]
+    },
+    {
+      "code": "mesheryctl-1287",
+      "moniker": "ErrModelBuildImageCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1287",
+      "severity": "fatal",
+      "shortDescription": "Unable to build the model image",
+      "probableCause": [
+        "The model files could not be packaged into an image layer"
+      ],
+      "suggestedRemediation": [
+        "Check that the model files are readable and that the temporary directory (TMPDIR) is writable and has free disk space"
+      ]
+    },
+    {
+      "code": "mesheryctl-1288",
+      "moniker": "ErrModelArchiveSaveCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1288",
+      "severity": "fatal",
+      "shortDescription": "Unable to save the model archive",
+      "probableCause": [
+        "The output directory or an existing archive is not writable, there is not enough free disk space, or the file size limit was reached"
+      ],
+      "suggestedRemediation": [
+        "Check that the output directory and any existing archive are writable and that there is free disk space"
+      ]
+    },
+    {
+      "code": "mesheryctl-1289",
+      "moniker": "ErrModelSourceReadCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1289",
+      "severity": "fatal",
+      "shortDescription": "Unable to read the model files",
+      "probableCause": [
+        "The model folder or a file in it cannot be read, the model folder holds a file that is not a regular file, directory or symlink (such as a socket or named pipe), or the temporary directory is not writable"
+      ],
+      "suggestedRemediation": [
+        "Check that the model folder and everything in it is readable and holds only regular files, directories and symlinks, and that the temporary directory (TMPDIR) is writable and has free disk space"
+      ]
+    },
+    {
+      "code": "mesheryctl-1290",
+      "moniker": "ErrSheetCredentialCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1290",
+      "severity": "alert",
+      "shortDescription": "Invalid Google Sheets credential",
+      "probableCause": [
+        "The credential is not a base64-encoded Google service account key",
+        "The decoded service account key is not valid JSON or is missing fields"
+      ],
+      "suggestedRemediation": [
+        "Pass the service account key JSON base64-encoded, for example \"$(base64 \u003c service-account.json)\"",
+        "Download a fresh key for the service account from the Google Cloud console"
+      ]
+    },
+    {
+      "code": "mesheryctl-1291",
+      "moniker": "ErrMesheryEndpointUnreachableCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1291",
+      "severity": "alert",
+      "shortDescription": "Meshery endpoint is unreachable",
+      "longDescription": "Unable to reach the Meshery UI endpoint in the Kubernetes cluster",
+      "probableCause": [
+        "None of the discovered internal, external, or Kubernetes API host endpoints for Meshery are reachable from this host"
+      ],
+      "suggestedRemediation": [
+        "Run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding"
       ]
     }
   ],

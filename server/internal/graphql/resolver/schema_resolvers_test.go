@@ -3,10 +3,20 @@ package resolver
 import (
 	"context"
 	"testing"
+	"time"
 
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/handlers"
 	"github.com/meshery/meshery/server/internal/graphql/model"
+	"github.com/meshery/meshery/server/internal/sql"
+	"github.com/meshery/meshery/server/machines"
+	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/broker"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/utils/broadcast"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
+	"github.com/meshery/schemas/models/core"
 )
 
 // stubTestProvider implements models.Provider for testing context resolution.
@@ -236,6 +246,12 @@ func TestResyncCluster_EdgeCases(t *testing.T) {
 	r := &Resolver{}
 	prov := &stubTestProvider{}
 	ctx := context.Background()
+	// The ClearDb cases below run as an org admin on a remote provider, so
+	// they pass the flush authorization gate and keep testing what they
+	// always tested: cluster-context validation. Denied callers are covered
+	// in meshsync_test.go.
+	flushProv := &resyncAuthProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	flushCtx := resyncCtxWithUser(resyncTestUser(t, `{"organizations":{"organizationsWithRoles":[{"roleNames":["organization admin"]}]}}`))
 
 	t.Run("nil actions returns ErrInvalidRequest", func(t *testing.T) {
 		status, err := r.resyncCluster(ctx, prov, nil, "ctx-1")
@@ -251,7 +267,7 @@ func TestResyncCluster_EdgeCases(t *testing.T) {
 		actions := &model.ReSyncActions{
 			ClearDb: "true",
 		}
-		status, err := r.resyncCluster(ctx, prov, actions, "unmatched-id")
+		status, err := r.resyncCluster(flushCtx, flushProv, actions, "unmatched-id")
 		if err == nil {
 			t.Fatalf("expected error when context has no clusters, got nil")
 		}
@@ -280,10 +296,10 @@ func TestResyncCluster_EdgeCases(t *testing.T) {
 		actions := &model.ReSyncActions{
 			ClearDb: "true",
 		}
-		clusterCtx := context.WithValue(ctx, models.AllKubeClusterKey, []*models.K8sContext{
+		clusterCtx := context.WithValue(flushCtx, models.AllKubeClusterKey, []*models.K8sContext{
 			{ID: "connected-ctx-1"},
 		})
-		status, err := r.resyncCluster(clusterCtx, prov, actions, "different-ctx-id")
+		status, err := r.resyncCluster(clusterCtx, flushProv, actions, "different-ctx-id")
 		if err == nil {
 			t.Fatalf("expected error for unmatched context ID, got nil")
 		}
@@ -333,7 +349,16 @@ func TestChangeOperatorStatus_NilGuards(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("missing KubeClustersKey with empty ctxID returns ErrMesheryClientNil", func(t *testing.T) {
-		status, err := r.changeOperatorStatus(ctx, prov, model.StatusEnabled, "")
+		b := broadcast.NewBroadcaster(10)
+		ch := make(chan broadcast.BroadcastMessage, 10)
+		b.Register(ch)
+		t.Cleanup(func() {
+			b.Unregister(ch)
+			_ = b.Close()
+		})
+
+		rWithBroadcast := &Resolver{Broadcast: b}
+		status, err := rWithBroadcast.changeOperatorStatus(ctx, prov, model.StatusEnabled, "")
 		if err == nil {
 			t.Fatalf("expected error for missing cluster context, got nil")
 		}
@@ -342,6 +367,22 @@ func TestChangeOperatorStatus_NilGuards(t *testing.T) {
 		}
 		if err != model.ErrMesheryClientNil {
 			t.Fatalf("expected ErrMesheryClientNil, got %v", err)
+		}
+
+		select {
+		case msg := <-ch:
+			if msg.Type != "error" {
+				t.Fatalf("expected error broadcast, got %q", msg.Type)
+			}
+			data, ok := msg.Data.(operatorStatusK8sContext)
+			if !ok {
+				t.Fatalf("unexpected broadcast payload %T", msg.Data)
+			}
+			if data.ctxID != "" {
+				t.Fatalf("expected empty broadcast ctxID, got %q", data.ctxID)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for error broadcast")
 		}
 	})
 
@@ -357,4 +398,197 @@ func TestChangeOperatorStatus_NilGuards(t *testing.T) {
 			t.Fatalf("expected code %s, got %s", ErrResolverNilClientCode, code)
 		}
 	})
+}
+
+func TestChangeOperatorStatus_UnmatchedContextID(t *testing.T) {
+	b := broadcast.NewBroadcaster(10)
+	ch := make(chan broadcast.BroadcastMessage, 10)
+	b.Register(ch)
+	t.Cleanup(func() {
+		b.Unregister(ch)
+		_ = b.Close()
+	})
+
+	r := &Resolver{Broadcast: b}
+	prov := &stubTestProvider{}
+	ctx := context.WithValue(context.Background(), models.AllKubeClusterKey, []*models.K8sContext{
+		{ID: "real-ctx-id", Name: "real"},
+	})
+
+	status, err := r.changeOperatorStatus(ctx, prov, model.StatusEnabled, "missing-ctx-id")
+	if err == nil {
+		t.Fatal("expected error for unmatched ctxID, got nil")
+	}
+	if status != model.StatusUnknown {
+		t.Fatalf("expected StatusUnknown, got %v", status)
+	}
+	if code := meshkiterrors.GetCode(err); code != ErrResolverNilClientCode {
+		t.Fatalf("expected code %s, got %s", ErrResolverNilClientCode, code)
+	}
+
+	select {
+	case msg := <-ch:
+		if msg.Type != "error" {
+			t.Fatalf("expected error broadcast, got %q", msg.Type)
+		}
+		data, ok := msg.Data.(operatorStatusK8sContext)
+		if !ok {
+			t.Fatalf("unexpected broadcast payload %T", msg.Data)
+		}
+		if data.ctxID != "missing-ctx-id" {
+			t.Fatalf("expected broadcast ctxID %q, got %q", "missing-ctx-id", data.ctxID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for error broadcast")
+	}
+}
+
+func TestChangeOperatorStatus_EmptyCtxIDUsesResolvedContextID(t *testing.T) {
+	connID := core.Uuid(uuid.Must(uuid.NewV4()))
+	k8sCtx := models.K8sContext{
+		ID:           "resolved-ctx-id",
+		Name:         "test-ctx",
+		ConnectionID: connID.String(),
+		Server:       "https://127.0.0.1:6443",
+		Cluster: sql.Map{
+			"name":    "cluster",
+			"cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"},
+		},
+		Auth: sql.Map{
+			"name": "user",
+			"user": map[string]interface{}{"token": "test-token"},
+		},
+	}
+
+	smTracker := &machines.ConnectionToStateMachineInstanceTracker{
+		ConnectToInstanceMap: map[core.Uuid]*machines.StateMachine{
+			connID: {
+				ID: connID,
+				Context: &kubernetes.MachineCtx{
+					K8sContext:         k8sCtx,
+					MesheryCtrlsHelper: &models.MesheryControllersHelper{},
+				},
+			},
+		},
+	}
+	h := &handlers.Handler{
+		ConnectionToStateMachineInstanceTracker: smTracker,
+	}
+
+	tests := []struct {
+		name           string
+		targetStatus   model.Status
+		wantDeploy     bool
+		wantUndeployed bool
+		wantSubscribed bool
+	}{
+		{
+			name:           "disable marks resolved context undeployed",
+			targetStatus:   model.StatusDisabled,
+			wantDeploy:     false,
+			wantUndeployed: true,
+			wantSubscribed: false,
+		},
+		{
+			name:           "enable clears undeployed and subscribes with resolved context ID",
+			targetStatus:   model.StatusEnabled,
+			wantDeploy:     true,
+			wantUndeployed: false,
+			wantSubscribed: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			b := broadcast.NewBroadcaster(10)
+			ch := make(chan broadcast.BroadcastMessage, 10)
+			b.Register(ch)
+			t.Cleanup(func() {
+				b.Unregister(ch)
+				_ = b.Close()
+			})
+
+			var deployedCtxID string
+			var deployArg bool
+			var subscribedCtxID string
+			subscribedCh := make(chan struct{}, 1)
+
+			opTracker := models.NewOperatorTracker(false)
+			if tc.targetStatus == model.StatusEnabled {
+				opTracker.Undeployed(k8sCtx.ID, true)
+			}
+
+			r := &Resolver{
+				Broadcast: b,
+				Config: &models.HandlerConfig{
+					OperatorTracker: opTracker,
+				},
+				setOperatorDeploymentFn: func(_ *models.MesheryControllersHelper, _ *models.OperatorTracker, ctx models.K8sContext, deploy bool) error {
+					deployedCtxID = ctx.ID
+					deployArg = deploy
+					return nil
+				},
+				subscribeToBrokerFn: func(_ models.Provider, _ *mesherykube.Client, _ broker.Handler, _ *model.K8sConnectionTracker, ctxID string) (string, error) {
+					subscribedCtxID = ctxID
+					subscribedCh <- struct{}{}
+					return "127.0.0.1:4222", nil
+				},
+			}
+
+			ctx := context.WithValue(context.Background(), models.HandlerKey, h)
+			ctx = context.WithValue(ctx, models.KubeClustersKey, []models.K8sContext{k8sCtx})
+			prov := &stubTestProvider{}
+
+			status, err := r.changeOperatorStatus(ctx, prov, tc.targetStatus, "")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if status != model.StatusProcessing {
+				t.Fatalf("expected StatusProcessing, got %v", status)
+			}
+
+			wantProcessing := []interface{}{true, false}
+			for _, want := range wantProcessing {
+				select {
+				case msg := <-ch:
+					if msg.Type != "health" {
+						t.Fatalf("expected health broadcast, got %q", msg.Type)
+					}
+					data, ok := msg.Data.(operatorStatusK8sContext)
+					if !ok {
+						t.Fatalf("unexpected broadcast payload %T", msg.Data)
+					}
+					if data.ctxID != k8sCtx.ID {
+						t.Fatalf("expected broadcast ctxID %q, got %q", k8sCtx.ID, data.ctxID)
+					}
+					if data.processing != want {
+						t.Fatalf("expected processing=%v, got %v", want, data.processing)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatalf("timed out waiting for processing=%v broadcast", want)
+				}
+			}
+
+			if tc.wantSubscribed {
+				select {
+				case <-subscribedCh:
+				case <-time.After(5 * time.Second):
+					t.Fatal("timed out waiting for subscribeToBrokerFn")
+				}
+				if subscribedCtxID != k8sCtx.ID {
+					t.Fatalf("subscribeToBrokerFn called with ctxID=%q, want %q", subscribedCtxID, k8sCtx.ID)
+				}
+			}
+
+			if deployedCtxID != k8sCtx.ID || deployArg != tc.wantDeploy {
+				t.Fatalf("setOperatorDeploymentFn called with ctxID=%q deploy=%v, want ctxID=%q deploy=%v", deployedCtxID, deployArg, k8sCtx.ID, tc.wantDeploy)
+			}
+			if opTracker.IsUndeployed(k8sCtx.ID) != tc.wantUndeployed {
+				t.Fatalf("OperatorTracker.IsUndeployed(%q) = %v, want %v", k8sCtx.ID, opTracker.IsUndeployed(k8sCtx.ID), tc.wantUndeployed)
+			}
+			if opTracker.IsUndeployed("") {
+				t.Fatal("expected OperatorTracker.IsUndeployed(\"\") to remain false")
+			}
+		})
+	}
 }

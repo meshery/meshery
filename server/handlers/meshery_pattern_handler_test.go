@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,8 +14,10 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/errors"
 	_events "github.com/meshery/meshkit/models/events"
+	"github.com/meshery/schemas/models/core"
 	component "github.com/meshery/schemas/models/v1beta2/component"
 	relationship "github.com/meshery/schemas/models/v1beta2/relationship"
 	design "github.com/meshery/schemas/models/v1beta3/design"
@@ -561,6 +564,132 @@ func TestMesheryPatternUPDATERequestBody_UnmarshalResetsOnReuse(t *testing.T) {
 // if the test file grows additional model-backed cases later.
 var _ = models.MesheryPattern{}
 
+type legacyHelmProvider struct {
+	*mockPatternSourceProvider
+	stored *models.MesheryPattern
+}
+
+func (p *legacyHelmProvider) SaveMesheryPattern(_ string, pattern *models.MesheryPattern) ([]byte, error) {
+	p.stored = pattern
+	return json.Marshal([]*models.MesheryPattern{pattern})
+}
+
+func TestVerifyAndConvertToDesignDoesNotSaveStaleHelmChart(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	h := &Handler{registryManager: rm, log: newTestLogger(t)}
+	ctx := context.WithValue(t.Context(), models.TokenCtxKey, "test-token")
+	id := uuid.Must(uuid.NewV4())
+	source := packageHelmChart(t, map[string]string{
+		"Chart.yaml":  "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"values.yaml": "worker:\n  enabled: false\n",
+		"templates/shop.yaml": deploymentTemplate("api", "api:1") +
+			"{{ if .Values.worker.enabled }}\n" + deploymentTemplate("worker", "worker:1") + "{{ end }}\n",
+	})
+	imported, _, err := ConvertFileToDesign(FileToImport{FileName: "shop.tgz", Data: source}, rm, h.log)
+	require.NoError(t, err)
+	require.Len(t, imported.Components, 2)
+	assert.Equal(t, "worker", imported.Components[1].DisplayName)
+	require.NotNil(t, imported.Components[1].Status)
+	assert.Equal(t, component.Ignored, *imported.Components[1].Status)
+
+	for name, current := range map[string]*models.MesheryPattern{
+		"edited":  {ID: &id, PatternFile: "newer edit"},
+		"deleted": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			snapshot := &models.MesheryPattern{
+				ID: &id, Name: "shop.tgz",
+				Type: sql.NullString{String: string(core.HelmChart), Valid: true},
+			}
+			provider := &legacyHelmProvider{
+				mockPatternSourceProvider: &mockPatternSourceProvider{sourceContent: source},
+				stored:                    current,
+			}
+			require.NoError(t, h.VerifyAndConvertToDesign(ctx, snapshot, provider))
+			assert.True(t, provider.stored == current, "read replaced the %s design", name)
+			assert.Equal(t, source, snapshot.SourceContent)
+			var file design.PatternFile
+			require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
+			require.Len(t, file.Components, 1)
+			assert.Equal(t, "api", file.Components[0].DisplayName)
+			assert.Equal(t, "0.0.1", file.Version, "a read left the snapshot unversioned")
+		})
+	}
+}
+
+func expectedLegacyDesignName(displayName string) string {
+	names := map[string]string{
+		"shop.tgz":    "shop",
+		"shop":        "shop",
+		"shop.TGZ":    "shop",
+		"shop.TAR.GZ": "shop",
+		"shop.tGz":    "shop",
+		"shop.Tar.Gz": "shop",
+		"shop.v1":     "shop.v1",
+		"shop-1.2.3":  "shop-1.2.3",
+	}
+	return names[displayName]
+}
+
+func TestVerifyAndConvertToDesignKeepsHelmComponentIDsAcrossReads(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	h := &Handler{registryManager: rm, log: newTestLogger(t)}
+	ctx := context.WithValue(t.Context(), models.TokenCtxKey, "test-token")
+	source := packageHelmChart(t, map[string]string{
+		"Chart.yaml": "apiVersion: v2\nname: shop\nversion: 0.1.0\n",
+		"templates/shop.yaml": deploymentTemplate("api", "api:1") + deploymentTemplate("api", "api:2") +
+			deploymentTemplate("web", "web:1") +
+			"---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: api, namespace: other}\n",
+	})
+
+	read := func(id uuid.UUID, name string) []uuid.UUID {
+		snapshot := &models.MesheryPattern{
+			ID: &id, Name: name,
+			Type: sql.NullString{String: string(core.HelmChart), Valid: true},
+		}
+		provider := &legacyHelmProvider{mockPatternSourceProvider: &mockPatternSourceProvider{sourceContent: source}}
+		require.NoError(t, h.VerifyAndConvertToDesign(ctx, snapshot, provider))
+		assert.Nil(t, provider.stored, "a read saved the design")
+		var file design.PatternFile
+		require.NoError(t, encoding.Unmarshal([]byte(snapshot.PatternFile), &file))
+		assert.Equal(t, expectedLegacyDesignName(name), file.Name, "the design name for display name %q", name)
+		assert.Equal(t, "0.0.1", file.Version, "a read advanced or dropped the version")
+		ids := make([]uuid.UUID, 0, len(file.Components))
+		for _, c := range file.Components {
+			ids = append(ids, c.ID)
+		}
+		return ids
+	}
+
+	id := uuid.Must(uuid.NewV4())
+	first := read(id, "shop.tgz")
+	require.Len(t, first, 4)
+	unique := map[uuid.UUID]struct{}{}
+	for _, cid := range first {
+		unique[cid] = struct{}{}
+	}
+	assert.Len(t, unique, 4, "resources share a component ID")
+	assert.Equal(t, first, read(id, "shop.tgz"))
+	assert.Equal(t, first, read(id, "shop"))
+	assert.Equal(t, first, read(id, "shop.v1"))
+	assert.Equal(t, first, read(id, "shop-1.2.3"))
+	assert.Equal(t, first, read(id, "shop.TGZ"))
+	assert.Equal(t, first, read(id, "shop.TAR.GZ"))
+	assert.Equal(t, first, read(id, "shop.tGz"))
+	assert.Equal(t, first, read(id, "shop.Tar.Gz"))
+	for _, cid := range read(uuid.Must(uuid.NewV4()), "shop.tgz") {
+		assert.NotContains(t, first, cid, "another design reused a component ID")
+	}
+
+	imported, _, err := ConvertFileToDesign(FileToImport{FileName: "shop.tgz", Data: source}, rm, h.log)
+	require.NoError(t, err)
+	again, _, err := ConvertFileToDesign(FileToImport{FileName: "shop.tgz", Data: source}, rm, h.log)
+	require.NoError(t, err)
+	assert.NotEqual(t, imported.Components[0].ID, again.Components[0].ID, "an import reused a component ID")
+}
+
 // TestConvertFileToDesign_UnsupportedExtensionWrappedAsErrConvertToDesign
 // guards the contract that VerifyAndConvertToDesign promotes raw
 // ConvertFileToDesign failures into MeshKit-wrapped errors. Without a
@@ -900,6 +1029,171 @@ func TestGetMesheryPatternsHandler_InvalidPagination_ReturnsBadRequest(t *testin
 
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("expected status %d, got %d. body: %s", http.StatusBadRequest, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4())
+	saveErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("invalid semantic version"))
+	meshkitBody, err := json.Marshal(saveErr)
+	if err != nil {
+		t.Fatalf("marshal error body: %v", err)
+	}
+	var typedNilProvider *models.DefaultLocalProvider
+
+	tests := []struct {
+		name         string
+		body         []byte
+		err          error
+		eventBuilder *_events.EventBuilder
+		provider     models.Provider
+		wantCode     string
+	}{
+		{
+			name:         "nil log with meshkit error body",
+			body:         meshkitBody,
+			err:          saveErr,
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
+			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantCode:     models.ErrInvalidDesignVersionCode,
+		},
+		{
+			name:         "nil log with non-JSON body",
+			body:         []byte("plain failure"),
+			err:          fmt.Errorf("storage unavailable"),
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
+			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantCode:     ErrSavePatternCode,
+		},
+		{
+			name:         "nil log and nil error with non-JSON body",
+			body:         []byte("plain failure"),
+			err:          nil,
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
+			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantCode:     ErrSavePatternCode,
+		},
+		{
+			name:         "nil eventBuilder and nil provider",
+			body:         meshkitBody,
+			err:          saveErr,
+			eventBuilder: nil,
+			provider:     nil,
+			wantCode:     models.ErrInvalidDesignVersionCode,
+		},
+		{
+			name:         "typed-nil provider",
+			body:         []byte("plain failure"),
+			err:          fmt.Errorf("storage unavailable"),
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
+			provider:     typedNilProvider,
+			wantCode:     ErrSavePatternCode,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{
+				log:    nil,
+				config: &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+			}
+			rec := httptest.NewRecorder()
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("handleProviderPatternSaveError panicked: %v", r)
+				}
+			}()
+
+			h.handleProviderPatternSaveError(rec, tc.eventBuilder, userID, tc.body, tc.err, tc.provider, "test-token")
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected status 400 Bad Request, got %d (body: %s)", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tc.wantCode) {
+				t.Errorf("expected response to contain %q, got %s", tc.wantCode, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestHandleProviderPatternGetError_NilDependencies_DoesNotPanic(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4())
+	getErr := models.ErrInvalidDesignVersion("bad-design", fmt.Errorf("invalid design"))
+	meshkitBody, err := json.Marshal(getErr)
+	if err != nil {
+		t.Fatalf("marshal error body: %v", err)
+	}
+	var typedNilProvider *models.DefaultLocalProvider
+
+	tests := []struct {
+		name         string
+		body         []byte
+		err          error
+		eventBuilder *_events.EventBuilder
+		provider     models.Provider
+		wantStatus   int
+		wantCode     string
+	}{
+		{
+			name:         "nil log with meshkit error body",
+			body:         meshkitBody,
+			err:          getErr,
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction("get"),
+			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantStatus:   http.StatusBadRequest,
+			wantCode:     models.ErrInvalidDesignVersionCode,
+		},
+		{
+			name:         "nil log with non-JSON body",
+			body:         []byte("plain failure"),
+			err:          fmt.Errorf("provider unavailable"),
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction("get"),
+			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantStatus:   http.StatusInternalServerError,
+			wantCode:     ErrGetPatternCode,
+		},
+		{
+			name:         "nil eventBuilder and nil provider",
+			body:         []byte("plain failure"),
+			err:          fmt.Errorf("provider unavailable"),
+			eventBuilder: nil,
+			provider:     nil,
+			wantStatus:   http.StatusInternalServerError,
+			wantCode:     ErrGetPatternCode,
+		},
+		{
+			name:         "typed-nil provider",
+			body:         meshkitBody,
+			err:          getErr,
+			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction("get"),
+			provider:     typedNilProvider,
+			wantStatus:   http.StatusBadRequest,
+			wantCode:     models.ErrInvalidDesignVersionCode,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{
+				log:    nil,
+				config: &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+			}
+			rec := httptest.NewRecorder()
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("handleProviderPatternGetError panicked: %v", r)
+				}
+			}()
+
+			h.handleProviderPatternGetError(rec, tc.eventBuilder, userID, tc.body, tc.err, tc.provider, "test-token")
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("expected status %d, got %d (body: %s)", tc.wantStatus, rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tc.wantCode) {
+				t.Errorf("expected response to contain %q, got %s", tc.wantCode, rec.Body.String())
 			}
 		})
 	}

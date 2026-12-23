@@ -9,6 +9,7 @@ permissions:
 jobs:
   triage:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     # One run at a time per pull request, so that two quick pushes cannot both
     # find no API reminder and each post one.
     concurrency:

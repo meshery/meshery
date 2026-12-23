@@ -3,12 +3,19 @@ package system
 import (
 	"flag"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	dockerconfig "github.com/docker/cli/cli/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
@@ -50,6 +57,7 @@ func TestPreflightCmdIntegration(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
+			restoreCheckCmdSilenceUsage(t)
 			// setting up log to grab logs
 			buf := setupSystemOutCmdTest(t)
 			defer func() {
@@ -59,9 +67,10 @@ func TestPreflightCmdIntegration(t *testing.T) {
 
 			SystemCmd.SetArgs(tt.Args)
 			err := SystemCmd.Execute()
-			if err != nil {
-				t.Error(err)
-			}
+			// The golden output reports "prerequisites not met", so the
+			// command must fail with ErrPrerequisitesNotMet.
+			assert.Error(t, err)
+			assert.Equal(t, ErrPrerequisitesNotMetCode, errors.GetCode(err))
 
 			output := buf.String()
 			actualResponse := output
@@ -86,6 +95,262 @@ func TestPreflightCmdIntegration(t *testing.T) {
 		})
 		t.Log("PreflightCmdIntegration Test Passed")
 	}
+}
+
+// restoreCheckCmdSilenceUsage puts checkCmd.SilenceUsage back when the test
+// ends. The preflight check sets it before returning ErrPrerequisitesNotMet,
+// and cobra reads it only after RunE returns, so it can't be restored inside
+// RunE; the test suite reuses checkCmd, so restore it here.
+func restoreCheckCmdSilenceUsage(t *testing.T) {
+	t.Helper()
+	prev := checkCmd.SilenceUsage
+	t.Cleanup(func() { checkCmd.SilenceUsage = prev })
+}
+
+// startFakeDockerDaemon serves the Docker Engine API ping endpoint on a unix
+// socket and returns a DOCKER_HOST value for it, so the Docker check passes
+// without a real daemon.
+func startFakeDockerDaemon(t *testing.T) string {
+	t.Helper()
+	// Keep the socket path short: unix socket paths are limited to ~104 bytes.
+	dir, err := os.MkdirTemp("", "mctl-docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	listener, err := net.Listen("unix", filepath.Join(dir, "docker.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/_ping") {
+			w.Header().Set("Api-Version", "1.45")
+			_, _ = w.Write([]byte("OK"))
+			return
+		}
+		http.NotFound(w, r)
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	return "unix://" + listener.Addr().String()
+}
+
+func TestPreflightCheckFailsWhenPrerequisitesNotMet(t *testing.T) {
+	setupContextTestEnv(t)
+	restoreCheckCmdSilenceUsage(t)
+	buf := setupSystemOutCmdTest(t)
+	// Point the Docker client at a socket that does not exist so the Docker
+	// check fails the same way on every machine, including CI runners that
+	// have Docker.
+	t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "no-docker.sock"))
+	// The Kubernetes checks still run after Docker fails; keep them off any
+	// real cluster, as in the passing-path test.
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "missing-kubeconfig"))
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Cleanup(func() {
+		failure = 0
+		systemCheckFlags = cmdSystemCheckFlags{}
+	})
+
+	SystemCmd.SetArgs([]string{"check", "--preflight"})
+	err := SystemCmd.Execute()
+
+	assert.Contains(t, buf.String(), "Meshery prerequisites not met")
+	assert.Error(t, err)
+	assert.Equal(t, ErrPrerequisitesNotMetCode, errors.GetCode(err))
+}
+
+// The test context's platform is docker, so only the Docker check counts:
+// with Docker reachable, the preflight passes even though the Kubernetes
+// checks fail. The CI integration jobs rely on this path exiting 0.
+func TestPreflightCheckPassesWhenOnlyOtherPlatformChecksFail(t *testing.T) {
+	if utils.RerunWithoutDockerTLSEnv(t) {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake Docker daemon listens on a unix socket")
+	}
+	setupContextTestEnv(t)
+	restoreCheckCmdSilenceUsage(t)
+	buf := setupSystemOutCmdTest(t)
+	t.Setenv("DOCKER_HOST", startFakeDockerDaemon(t))
+	// A kubeconfig that does not exist makes the Kubernetes checks fail on
+	// every machine. MeshKit tries the in-cluster config first, so also unset
+	// KUBERNETES_SERVICE_HOST in case the tests run inside a pod.
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "missing-kubeconfig"))
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Cleanup(func() {
+		failure = 0
+		systemCheckFlags = cmdSystemCheckFlags{}
+	})
+
+	SystemCmd.SetArgs([]string{"check", "--preflight"})
+	err := SystemCmd.Execute()
+
+	output := buf.String()
+	assert.Contains(t, output, "✓ Docker is running")
+	assert.Contains(t, output, "!! cannot initialize Kubernetes client")
+	assert.Contains(t, output, "Meshery prerequisites met")
+	assert.NoError(t, err)
+}
+
+// When Docker answers with an error or never answers, system check must show the
+// real reason, count the failure and carry on with the other checks.
+func TestSystemCheckShowsDockerPingError(t *testing.T) {
+	if utils.RerunWithoutDockerTLSEnv(t) {
+		return
+	}
+
+	tlsServer := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(tlsServer.Close)
+	// Accepts connections but never replies.
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	assert.NoError(t, err)
+	t.Cleanup(func() { _ = silent.Close() })
+
+	tests := []struct {
+		name string
+		addr string
+		want string
+	}{
+		{name: "Docker answers with an error", addr: tlsServer.Listener.Addr().String(), want: "Client sent an HTTP request to an HTTPS server"},
+		{name: "Docker never answers", addr: silent.Addr().String(), want: "context deadline exceeded"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupContextTestEnv(t)
+			buf := setupSystemOutCmdTest(t)
+			previousTimeout := dockerPingTimeout
+			dockerPingTimeout = 500 * time.Millisecond
+			previousFailure := failure
+			failure = 0
+			t.Cleanup(func() { dockerPingTimeout, failure = previousTimeout, previousFailure })
+			t.Setenv("DOCKER_CONTEXT", "")
+			t.Setenv("DOCKER_HOST", "tcp://"+tt.addr)
+
+			hc, err := NewHealthChecker(&HealthCheckOptions{PrintLogs: true})
+			assert.NoError(t, err)
+
+			assert.NoError(t, hc.runDockerHealthChecks())
+			assert.Contains(t, buf.String(), tt.want)
+			assert.NotContains(t, buf.String(), "Docker is not running")
+			assert.Equal(t, 1, failure)
+		})
+	}
+}
+
+// Broken Docker settings must show the real error. Offering to start Docker
+// only makes sense when the settings are fine and Docker is stopped.
+func TestPreRunDockerCheckFailure(t *testing.T) {
+	if utils.RerunWithoutDockerTLSEnv(t) {
+		return
+	}
+	const prompt = "Start Docker now"
+
+	tests := []struct {
+		name          string
+		dockerContext string
+		stopped       bool
+		tlsMismatch   bool
+		wantPrompt    bool
+		wantCode      string
+		wantErr       string
+	}{
+		{name: "missing context returns the real error", dockerContext: "missing", wantCode: ErrDockerContextCode, wantErr: `context "missing": context not found`},
+		{name: "Docker that answers with an error returns the real error", tlsMismatch: true, wantCode: ErrDockerContextCode, wantErr: "Client sent an HTTP request to an HTTPS server"},
+		{name: "stopped Docker still offers to start it", stopped: true, wantPrompt: true, wantCode: ErrDockerStartCode, wantErr: "failed to start Docker"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.stopped && runtime.GOOS == "windows" {
+				t.Skip("Docker is never started automatically on Windows")
+			}
+			setupContextTestEnv(t)
+			buf := setupSystemOutCmdTest(t)
+
+			previousDir := dockerconfig.Dir()
+			dockerconfig.SetDir(t.TempDir())
+			t.Cleanup(func() { dockerconfig.SetDir(previousDir) })
+			t.Setenv("DOCKER_CONTEXT", tt.dockerContext)
+			t.Setenv("DOCKER_HOST", "")
+			if tt.stopped {
+				// Keep the socket path short: unix socket paths are limited to ~104 bytes.
+				dir, err := os.MkdirTemp("", "mctl-docker")
+				assert.NoError(t, err)
+				t.Cleanup(func() { _ = os.RemoveAll(dir) })
+				t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(dir, "none.sock"))
+			}
+			if tt.tlsMismatch {
+				server := httptest.NewTLSServer(http.NotFoundHandler())
+				t.Cleanup(server.Close)
+				t.Setenv("DOCKER_HOST", "tcp://"+server.Listener.Addr().String())
+			}
+
+			// Answer no, so the test never starts Docker.
+			previousSilent := utils.SilentFlag
+			utils.SilentFlag = false
+			t.Cleanup(func() { utils.SilentFlag = previousSilent })
+			stdinR, stdinW, err := os.Pipe()
+			assert.NoError(t, err)
+			_, _ = stdinW.WriteString("n\n")
+			_ = stdinW.Close()
+			stdoutR, stdoutW, err := os.Pipe()
+			assert.NoError(t, err)
+			stdin, stdout := os.Stdin, os.Stdout
+			os.Stdin, os.Stdout = stdinR, stdoutW
+			t.Cleanup(func() {
+				os.Stdin, os.Stdout = stdin, stdout
+				_ = stdinR.Close()
+				_ = stdoutR.Close()
+			})
+
+			hc, err := NewHealthChecker(&HealthCheckOptions{IsPreRunE: true, Subcommand: "status"})
+			assert.NoError(t, err)
+			err = hc.runDockerHealthChecks()
+
+			os.Stdout = stdout
+			_ = stdoutW.Close()
+			printed, readErr := io.ReadAll(stdoutR)
+			assert.NoError(t, readErr)
+
+			assert.Equal(t, tt.wantCode, errors.GetCode(err))
+			assert.ErrorContains(t, err, tt.wantErr)
+			assert.NotContains(t, fmt.Sprint(err), "Meshery is not running locally")
+			assert.Equal(t, tt.wantPrompt, strings.Contains(string(printed), prompt))
+			assert.Equal(t, tt.wantPrompt, strings.Contains(buf.String(), "Docker is not running"))
+		})
+	}
+}
+
+// A missing Docker context must not stop `system check` early, even when
+// Meshery runs on a remote endpoint.
+func TestPreflightCheckContinuesAfterMissingDockerContext(t *testing.T) {
+	setupContextTestEnv(t)
+	restoreCheckCmdSilenceUsage(t)
+	buf := setupSystemOutCmdTest(t)
+
+	previousDir := dockerconfig.Dir()
+	dockerconfig.SetDir(t.TempDir())
+	t.Cleanup(func() { dockerconfig.SetDir(previousDir) })
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("DOCKER_CONTEXT", "missing")
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "missing-kubeconfig"))
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Cleanup(func() { failure = 0 })
+
+	hc, err := NewHealthChecker(&HealthCheckOptions{PrintLogs: true, Subcommand: "check"})
+	assert.NoError(t, err)
+	hc.context.Endpoint = "http://203.0.113.5:9081"
+
+	assert.NoError(t, hc.RunPreflightHealthChecks())
+
+	output := buf.String()
+	assert.Contains(t, output, `context "missing": context not found`)
+	assert.Contains(t, output, "!! cannot initialize Kubernetes client")
 }
 
 func TestCheckCmdArgs(t *testing.T) {

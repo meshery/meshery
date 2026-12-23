@@ -83,6 +83,35 @@ func TestProfileCmd(t *testing.T) {
 			ExpectedResponse: "profile.yaml.output.golden",
 			ExpectError:      false,
 		},
+		{
+			// Oracle: every endpoint and load generator of the profile is listed, not
+			// only the first one of each.
+			Name: "given a profile with several endpoints and load generators when profile view then show all of them",
+			Args: []string{"profile", "--view"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.multiEndpoints.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.multiEndpoints.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "given no profiles when profile with json output then print an empty list",
+			Args: []string{"profile", "-o", "json"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "empty.json.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "given no profiles when profile with yaml output then print an empty list",
+			Args: []string{"profile", "-o", "yaml"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "empty.yaml.output.golden",
+			ExpectError:      false,
+		},
 	}
 
 	loggerTests := []utils.MesheryMultiURLCommamdTest{
@@ -143,6 +172,19 @@ func TestProfileCmd(t *testing.T) {
 			ExpectedError:    display.ErrInvalidOutputFormat("invalid"),
 		},
 		{
+			// With no profiles an invalid -o must still be reported, not silently
+			// swallowed by an early return.
+			Name: "given no profiles and invalid output format when profile then throw error",
+			Args: []string{"profile", "-o", "invalid"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    display.ErrInvalidOutputFormat("invalid"),
+		},
+		{
 			Name: "given invalid API response when profile then throw error",
 			Args: []string{"profile"},
 			URLs: []utils.MockURL{
@@ -155,12 +197,14 @@ func TestProfileCmd(t *testing.T) {
 				cmdUsed = "profile"
 
 				// Replicate the exact JSON unmarshal error by decoding the way
-				// fetchPerformanceProfiles does: into a pointer to the schema
-				// type. encoding/json names the struct in its message, so a
-				// value target drifts from what the command prints. Body matches
-				// the camelCase wire form in the
-				// `profile.invalidJSON.response.golden` fixture.
-				var response *perfprofile.PerformanceProfilePage
+				// fetchPerformanceProfiles does: into a value of the schema
+				// type. encoding/json's message depends on the target's shape:
+				// from Go 1.27 a pointer target drops the struct name
+				// ("Go struct field .pageSize"), so only the same target prints
+				// what the command prints on every Go release. Body matches the
+				// camelCase wire form in the `profile.invalidJSON.response.golden`
+				// fixture.
+				var response perfprofile.PerformanceProfilePage
 				innerErr := json.Unmarshal([]byte(`{"pageSize": "25"}`), &response)
 
 				return ErrFailUnmarshal(innerErr)

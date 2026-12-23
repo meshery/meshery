@@ -1018,7 +1018,7 @@
         "URL for load test could be invalid."
       ],
       "suggestedRemediation": [
-        "Please refer to: https://docs.meshery.io/tasks/performance-management"
+        "Please refer to: https://docs.meshery.io/guides/performance-management/performance-management/"
       ]
     },
     {
@@ -1724,12 +1724,12 @@
       "severity": "alert",
       "shortDescription": "could not get meshmodel entities",
       "probableCause": [
-        "Meshmodel entity could not be converted into valid json",
-        "data in the registry was inconsistent"
+        "The registry datastore could not be read",
+        "Meshmodel entity could not be converted into valid json"
       ],
       "suggestedRemediation": [
-        "make sure correct and consistent data is present inside the registry",
-        "drop the Meshmodel tables and restart Meshery server"
+        "Check that the Meshery datastore is reachable and not locked, then retry",
+        "If the failure persists, check the Meshery server logs for the underlying database error"
       ]
     },
     {
@@ -1751,28 +1751,6 @@
         "Make sure provider is reachable",
         "Make sure you are logged in",
         "Make sure you are using a valid token"
-      ]
-    },
-    {
-      "code": "meshery-server-1108",
-      "moniker": "ErrResolvingRelationshipCode",
-      "component": {
-        "name": "meshery-server",
-        "type": "component"
-      },
-      "numericCode": "1108",
-      "severity": "alert",
-      "shortDescription": "could not resolve rego relationship",
-      "probableCause": [
-        "The rego evaluation engine failed to resolve policies",
-        "Design-File/Application-File is in incorrect format",
-        "The policy query is invalid",
-        "The evaluation engine response is unexpected for the code written"
-      ],
-      "suggestedRemediation": [
-        "Make sure the design-file/application-file is a valid yaml",
-        "Make sure you're providing correct rego query",
-        "Make sure the server is evaluating the query correctly, add some logs"
       ]
     },
     {
@@ -5394,23 +5372,6 @@
       ]
     },
     {
-      "code": "meshery-server-1367",
-      "moniker": "ErrCreatingOPAInstanceCode",
-      "component": {
-        "name": "meshery-server",
-        "type": "component"
-      },
-      "numericCode": "1367",
-      "severity": "alert",
-      "shortDescription": "Error creating OPA Instance.",
-      "probableCause": [
-        "Unable to create OPA instance, policies will not be evaluated."
-      ],
-      "suggestedRemediation": [
-        "Ensure relationships are registered"
-      ]
-    },
-    {
       "code": "meshery-server-1368",
       "moniker": "ErrStatusCodeCode",
       "component": {
@@ -6260,7 +6221,7 @@
       "shortDescription": "Relationship policy evaluation timed out",
       "probableCause": [
         "The design is large enough that the policy engine needs more than the configured timeout.",
-        "One of the Rego/Go policies under evaluation is in a slow path or infinite loop."
+        "One of the relationship policies under evaluation is in a slow path or infinite loop."
       ],
       "suggestedRemediation": [
         "Increase the POLICY_EVAL_TIMEOUT setting (default 3m) if the design genuinely needs more time, or retry with a smaller design."
@@ -8072,6 +8033,219 @@
         "Open the container's logs console instead; it does not need a shell.",
         "Request a command that exists in the image with the `command` query parameter.",
         "Attach an ephemeral debug container that has a shell, e.g. `kubectl debug -it <pod> --image=busybox --target=<container>`."
+      ]
+    },
+    {
+      "code": "meshery-server-1520",
+      "moniker": "ErrMarkAllReadCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1520",
+      "severity": "alert",
+      "shortDescription": "Could not mark all notifications as read.",
+      "probableCause": [
+        "The database is unavailable.",
+        "The remote provider is unreachable or rejected the request.",
+        "The current provider does not support event persistence."
+      ],
+      "suggestedRemediation": [
+        "Retry the request.",
+        "Verify the configured provider is reachable and supports event persistence."
+      ]
+    },
+    {
+      "code": "meshery-server-1521",
+      "moniker": "ErrUnregisteredEnforcedProviderCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1521",
+      "severity": "fatal",
+      "shortDescription": "Configured PROVIDER names no registered provider",
+      "longDescription": "Meshery Server refuses to start rather than fall back to the provider chooser, which would include the unauthenticated Local Provider",
+      "probableCause": [
+        "The value names no listed remote provider, or names a provider whose capabilities did not load at startup"
+      ],
+      "suggestedRemediation": [
+        "Remote providers are registered only from PROVIDER_BASE_URLS: list the provider's URL there and set PROVIDER to that URL, which resolves without contacting the provider, or unset PROVIDER to use the provider chooser. A name the provider publishes, such as Meshery, resolves only if its capabilities load at startup, from the provider's capabilities probe or from PROVIDER_CAPABILITIES_FILEPATH when that is set."
+      ]
+    },
+    {
+      "code": "meshery-server-1522",
+      "moniker": "ErrAmbiguousEnforcedProviderCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1522",
+      "severity": "fatal",
+      "shortDescription": "Configured PROVIDER names more than one registered provider",
+      "longDescription": "Meshery Server refuses to start rather than pin one of the remote providers that publish the configured name",
+      "probableCause": [
+        "With PROVIDER_CAPABILITIES_FILEPATH set, every remote provider listed in PROVIDER_BASE_URLS loads that one file and publishes its providerName; without it, more than one listed remote provider publishes the same providerName"
+      ],
+      "suggestedRemediation": [
+        "Set PROVIDER to the base URL of the one remote provider to pin, or list only that URL in PROVIDER_BASE_URLS"
+      ]
+    },
+    {
+      "code": "meshery-server-1523",
+      "moniker": "ErrResetForbiddenCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1523",
+      "severity": "alert",
+      "shortDescription": "Database reset is restricted to administrators",
+      "longDescription": "Resetting the system database drops its tables and re-seeds it, so only a Provider Admin or an Org Admin may request it",
+      "probableCause": [
+        "The signed-in account does not hold a Provider Admin or Org Admin role in any organization"
+      ],
+      "suggestedRemediation": [
+        "Ask a Provider Admin or Org Admin to reset the database, or sign in with an account that holds one of those roles"
+      ]
+    },
+    {
+      "code": "meshery-server-1524",
+      "moniker": "ErrFlushMeshSyncForbiddenCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1524",
+      "severity": "alert",
+      "shortDescription": "Flushing MeshSync data is restricted to administrators",
+      "longDescription": "Flushing deletes the MeshSync resources recorded for a cluster, so only a Workspace Admin, an Org Admin, or a Provider Admin may request it",
+      "probableCause": [
+        "The signed-in account does not hold a Workspace Admin, Org Admin, or Provider Admin role in any organization"
+      ],
+      "suggestedRemediation": [
+        "Ask a Workspace Admin, Org Admin, or Provider Admin to flush the MeshSync data, or sign in with an account that holds one of those roles"
+      ]
+    },
+    {
+      "code": "meshery-server-1525",
+      "moniker": "ErrInvalidEventIDCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1525",
+      "severity": "alert",
+      "shortDescription": "Invalid event ID",
+      "longDescription": "An event ID must be a UUID other than the nil UUID",
+      "probableCause": [
+        "The provided event ID is not a valid UUID",
+        "The provided event ID is the nil UUID"
+      ],
+      "suggestedRemediation": [
+        "Pass the ID of an existing event"
+      ]
+    },
+    {
+      "code": "meshery-server-1526",
+      "moniker": "ErrMigrateConnectionTypeCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1526",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not carry saved connection types into the type column",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1527",
+      "moniker": "ErrMigrateMeshSyncIndexesCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1527",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not create the composite indexes the MeshSync and GraphQL queries use",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1528",
+      "moniker": "ErrIgnoredDependencyCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1528",
+      "severity": "alert",
+      "shortDescription": "An ignored component depends on a component being removed",
+      "probableCause": [
+        "The component you are removing is still in the dependsOn list of the ignored component"
+      ],
+      "suggestedRemediation": [
+        "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+      ]
+    },
+    {
+      "code": "meshery-server-1529",
+      "moniker": "ErrResultsProfileIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1529",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index saved performance results by profile",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1530",
+      "moniker": "ErrStartingMetricsServerCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1530",
+      "severity": "alert",
+      "shortDescription": "Error starting Prometheus metrics server",
+      "probableCause": [
+        "Check if METRICS_PORT is already bound to another process"
+      ],
+      "suggestedRemediation": [
+        "Specify an open port for METRICS_PORT or unset it to disable"
+      ]
+    },
+    {
+      "code": "meshery-server-1531",
+      "moniker": "ErrWorkspaceDesignMappingIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1531",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index workspace design mappings",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
       ]
     }
   ],

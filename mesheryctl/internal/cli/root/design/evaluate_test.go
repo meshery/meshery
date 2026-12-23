@@ -1,0 +1,237 @@
+package design
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta1/component"
+	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"gopkg.in/yaml.v3"
+)
+
+// TestSaveEvaluatedDesignKeepsAdditionalProperties ensures the YAML output keeps the
+// open-ended keys schema types hold in AdditionalProperties (yaml:"-"), so it carries
+// the same data as the JSON output.
+func TestSaveEvaluatedDesignKeepsAdditionalProperties(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	design := pattern.PatternFile{
+		Name: "eval-test",
+		Metadata: &pattern.PatternFile_Metadata{
+			AdditionalProperties: map[string]interface{}{"designKey": "kept"},
+		},
+		Components: []*component.ComponentDefinition{{
+			DisplayName: "redis",
+			Metadata: component.ComponentDefinition_Metadata{
+				AdditionalProperties: map[string]interface{}{
+					"whiteboardData": map[string]interface{}{"style": map[string]interface{}{"z-index": 1000}},
+					"dependsOn":      []interface{}{"default"},
+				},
+			},
+			Styles: &core.ComponentStyles{
+				AdditionalProperties: map[string]interface{}{"x": 8.5, "y": 7.5, "label": "a\u0085b\u007fc\u0080d"},
+			},
+		}},
+	}
+
+	dir := t.TempDir()
+	jsonFile := filepath.Join(dir, "out.json")
+	if err := saveEvaluatedDesign(design, jsonFile, "json"); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	want := decodeGeneric(t, jsonFile, json.Unmarshal)
+
+	for _, format := range []string{"yaml", ""} {
+		out := filepath.Join(dir, "out-"+format+".yaml")
+		if err := saveEvaluatedDesign(design, out, format); err != nil {
+			t.Fatalf("format %q: %v", format, err)
+		}
+		got := decodeGeneric(t, out, yaml.Unmarshal)
+		comp := got["components"].([]interface{})[0].(map[string]interface{})
+		for _, k := range []string{"whiteboardData", "dependsOn"} {
+			if _, ok := comp["metadata"].(map[string]interface{})[k]; !ok {
+				t.Errorf("format %q: metadata.%s missing", format, k)
+			}
+		}
+		for _, k := range []string{"x", "y"} {
+			if _, ok := comp["styles"].(map[string]interface{})[k]; !ok {
+				t.Errorf("format %q: styles.%s missing", format, k)
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("format %q: yaml output differs from json output\nyaml: %v\njson: %v", format, got, want)
+		}
+	}
+}
+
+// TestPrintDeleteActionsShowWhatWasRemoved checks that the removed component or
+// relationship is named in the summary. The server sends value.component and
+// value.relationship as objects (policies.PolicyAction.toPatternAction), and only
+// "id" when the item can no longer be found in the design.
+func TestPrintDeleteActionsShowWhatWasRemoved(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	tests := []struct {
+		name  string
+		print func(pattern.Action)
+		value string
+		want  string
+	}{
+		{
+			name:  "component with kind and name",
+			print: printDeleteComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5","component":{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5","displayName":"nginx-container","component":{"kind":"Container","version":"core/v1"}}}`,
+			want:  "  - Container \"nginx-container\" (id: 7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5)\n",
+		},
+		{
+			name:  "component with kind and no name",
+			print: printDeleteComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5","component":{"component":{"kind":"Container"}}}`,
+			want:  "  - Container (id: 7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5)\n",
+		},
+		{
+			name:  "component not found in design",
+			print: printDeleteComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5"}`,
+			want:  "  - component (id: 7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5)\n",
+		},
+		{
+			name:  "relationship with kind, subType and selectors",
+			print: printDeleteRelationshipAction,
+			value: `{"id":"5b1a5c56-1111-4a2b-9c3d-222233334444","relationship":{"id":"5b1a5c56-1111-4a2b-9c3d-222233334444","kind":"hierarchical","type":"parent","subType":"alias","selectors":[{"allow":{"from":[{"kind":"Container"}],"to":[{"kind":"Deployment"}]}}]}}`,
+			want:  "  - hierarchical-alias relationship from Container to Deployment (id: 5b1a5c56-1111-4a2b-9c3d-222233334444)\n",
+		},
+		{
+			name:  "relationship with kind and no subType",
+			print: printDeleteRelationshipAction,
+			value: `{"id":"5b1a5c56-1111-4a2b-9c3d-222233334444","relationship":{"kind":"edge","selectors":[{"allow":{"from":[{"kind":"Service"}],"to":[{"kind":"Deployment"}]}}]}}`,
+			want:  "  - edge relationship from Service to Deployment (id: 5b1a5c56-1111-4a2b-9c3d-222233334444)\n",
+		},
+		{
+			name:  "relationship without details",
+			print: printDeleteRelationshipAction,
+			value: `{"id":"5b1a5c56-1111-4a2b-9c3d-222233334444"}`,
+			want:  "  - relationship (id: 5b1a5c56-1111-4a2b-9c3d-222233334444)\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var value map[string]interface{}
+			if err := json.Unmarshal([]byte(tt.value), &value); err != nil {
+				t.Fatal(err)
+			}
+			got := captureStdout(t, func() { tt.print(pattern.Action{Value: value}) })
+			if got != tt.want {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPrintAddActionsLeaveOutMissingFields(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	tests := []struct {
+		name  string
+		print func(pattern.Action)
+		value string
+		want  string
+	}{
+		{
+			name:  "component with kind and name",
+			print: printAddComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5","item":{"displayName":"nginx-container","component":{"kind":"Container"}}}`,
+			want:  "  + Container \"nginx-container\"\n",
+		},
+		{
+			name:  "component with kind and no name",
+			print: printAddComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5","item":{"component":{"kind":"Container"}}}`,
+			want:  "  + Container\n",
+		},
+		{
+			name:  "component without details",
+			print: printAddComponentAction,
+			value: `{"id":"7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5"}`,
+			want:  "  + component (id: 7c2d4e11-2b3a-4c5d-8e9f-a0b1c2d3e4f5)\n",
+		},
+		{
+			name:  "relationship with kind and subType",
+			print: printAddRelationshipAction,
+			value: `{"item":{"kind":"hierarchical","subType":"alias","selectors":[{"allow":{"from":[{"kind":"Container"}],"to":[{"kind":"Deployment"}]}}]}}`,
+			want:  "  + hierarchical-alias relationship from Container to Deployment\n",
+		},
+		{
+			name:  "relationship with kind and no subType",
+			print: printAddRelationshipAction,
+			value: `{"item":{"kind":"edge","selectors":[{"allow":{"from":[{"kind":"Service"}],"to":[{"kind":"Deployment"}]}}]}}`,
+			want:  "  + edge relationship from Service to Deployment\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var value map[string]interface{}
+			if err := json.Unmarshal([]byte(tt.value), &value); err != nil {
+				t.Fatal(err)
+			}
+			got := captureStdout(t, func() { tt.print(pattern.Action{Value: value}) })
+			if got != tt.want {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// captureStdout returns what fn writes to os.Stdout.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = orig }()
+
+	fn()
+
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// decodeGeneric reads a file into a generic map, normalised through JSON so YAML and
+// JSON decodes compare equal (yaml.v3 yields int where encoding/json yields float64).
+func decodeGeneric(t *testing.T, path string, unmarshal func([]byte, interface{}) error) map[string]interface{} {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v interface{}
+	if err := unmarshal(raw, &v); err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}

@@ -304,7 +304,33 @@ The following commands are available to troubleshoot Meshery Operator, MeshSync,
 
 **Meshery Operator, MeshSync, and Broker**
 
-- `mesheryctl system check --operator` shows whether Meshery Operator, MeshSync, and Broker are running in the cluster of your kubeconfig's current context. It works only when your `mesheryctl` context's platform is `kubernetes`.
+- Run `mesheryctl system check --operator` against the cluster of your
+  kubeconfig's current context.
+  See [what the Operator check verifies]({{< ref "guides/mesheryctl/running-system-checks-using-mesheryctl.md#check-one-part-of-a-deployment" >}}).
+
+### Exporting a connection diagnostics report
+
+To print a shareable JSON report for one Kubernetes connection, run:
+
+```sh
+mesheryctl connection view <name-or-id> --diagnostics
+```
+
+Use the Kubernetes connection UUID or its exact name, including any
+whitespace. Quote names with spaces so the shell passes them as one
+argument. Use the UUID if multiple Kubernetes connections share the name
+or if a single response cannot confirm uniqueness, including when it
+fills the 100-result page.
+
+If you specify `--output-format`, use `json` (case-insensitive). For
+`--save`, see the
+[command reference]({{< ref "reference/mesheryctl/connection/view.md" >}}).
+
+The report includes recognized Operator, MeshSync, and Broker statuses,
+release versions and conventional prerelease versions when available,
+and recognized diagnostic codes with predefined next steps. The report
+omits connection names, IDs, endpoints, credentials, kubeconfig contents,
+Kubernetes Secrets, environment variables, raw logs, and raw errors.
 
 ## Troubleshooting using Meshery UI
 
@@ -317,12 +343,25 @@ Meshery UI lets you do the following from a Kubernetes connection:
 - Reconnect Meshery Server to Meshery Broker.
 - Ad hoc Connectivity Test for Kubernetes context.
 - Rediscover kubeconfig, delete, (re)upload kubeconfig.
+- Tail the logs of Operator, MeshSync and Broker.
 
 ### Diagnostics in the connection detail view
 
 Click a Kubernetes connection's row in the Connections table to open its detail view. Below the Operator / MeshSync / Broker status chips, a **Diagnostics** section lists actionable problems and remediation, derived from the live controller status and Meshery's actual Broker connection. Every code it reports, and the remedy for each, is listed in [Diagnostics]({{< ref "guides/infrastructure-management/kubernetes-connection-lifecycle.md#diagnostics" >}}).
 
 The same data is available at `GET /api/system/controllers/diagnostics?connectionId=<id>`.
+
+### Controller logs in the connection detail view
+
+Next to each of the Operator, MeshSync and Broker status chips is a **View logs** button (its tooltip names the controller, e.g. **View Operator logs**). It opens a live log stream of that controller in the console panel, the same panel the **View logs** action on a pod opens, so you can dock it, float it or minimize it and keep it running while you work elsewhere. It is the in-UI equivalent of:
+
+```bash
+kubectl -n meshery logs -f deploy/meshery-operator
+kubectl -n meshery logs -f deploy/meshery-meshsync
+kubectl -n meshery logs -f statefulset/meshery-nats   # Meshery Operator older than v1.0.2: statefulset/meshery-broker
+```
+
+The stream attaches to the pod's default container; use the panel's container selector to switch to another one, such as a sidecar. The button is offered whenever the controller is deployed, including when it is unhealthy, because that is when its logs are most useful. It is hidden for a controller that is not deployed, and for connections running MeshSync in embedded mode, which have no in-cluster controllers.
 
 ## Inspecting MeshSync Directly
 
@@ -336,32 +375,12 @@ kubectl -n meshery logs deploy/meshery-meshsync
 kubectl -n meshery set env deploy/meshery-meshsync DEBUG=true
 ```
 
-**Check liveness and readiness** (MeshSync serves these on port `11000`):
-
-```bash
-kubectl -n meshery port-forward deploy/meshery-meshsync 11000:11000 &
-curl -sS http://127.0.0.1:11000/healthz    # liveness
-curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz
-```
-
-{{% alert color="info" title="What readiness does and does not mean" %}}
-For `/readyz` semantics and how to check current Broker connectivity, see the
-[Broker configuration guide]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes" >}}). Allow discovery time after a
-restart for informer caches to populate.
-{{% /alert %}}
-
-**Verify the Broker is reachable from MeshSync.** On startup MeshSync runs a connectivity test against the Broker's monitoring endpoint (`http://<broker-host>:8222/connz`) before opening its NATS client; a failure here appears in the MeshSync logs and blocks readiness. Confirm the `BROKER_URL` value and that the Broker Service is reachable:
-
-```bash
-kubectl -n meshery get deploy meshery-meshsync \
-  -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BROKER_URL")].value}{"\n"}'
-```
+**Check liveness, readiness, and Broker connectivity.** Follow the [MeshSync health and Broker checks]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes" >}}) for the running Deployment. Allow time after a restart for informer caches to populate.
 
 ### Behaviors that commonly explain missing or churning data
 
 - **A new or changed CRD triggers a full re-discovery.** MeshSync watches the cluster's CustomResourceDefinitions and rebuilds its informers when the CRD set changes. On clusters where controllers rewrite CRDs frequently (for example, cert-manager's CA injector updating CRD `caBundle` fields), this can cause repeated re-discovery and transient load or gaps. If you observe this, scope discovery with a whitelist (see the [MeshSync configuration FAQ]({{< ref "concepts/architecture/meshsync.md#meshsync-faqs" >}})).
-- **Secrets are discovered by default.** MeshSync watches `secrets.v1.`, and the Secret objects it forwards to Meshery Server include their `data` and `stringData` payload. Those Secret contents are therefore transmitted over the Broker and persisted in the Meshery Database. In security-sensitive environments, either blacklist `secrets.v1.` (or use a whitelist that omits it) to keep Secrets out of discovery entirely, or set `MESHSYNC_REDACT_SECRETS=true` on the MeshSync Deployment to keep discovering Secrets while replacing their values with `[REDACTED]` (keys are preserved). See [Redacting Secret contents]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#redacting-secret-contents" >}}).
-- **Discovery is watch-driven with no periodic re-list.** MeshSync relies on the Kubernetes watch stream rather than polling. If you suspect the in-memory snapshot has drifted, force a re-list with `kubectl -n meshery rollout restart deploy/meshery-meshsync` or reset the Meshery Database from the UI.
+- **Secrets are discovered by default.** See [Redacting Secret contents]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#redacting-secret-contents" >}}) to exclude Secrets from discovery or redact their values before publication.
+- **Discovery is watch-driven with no periodic re-list.** MeshSync relies on the Kubernetes watch stream rather than polling. If you suspect the in-memory snapshot has drifted, [restart the running MeshSync Deployment]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#scoping-discovery-with-the-watch-list" >}}) to force a re-list, or reset the Meshery Database from the UI.
 
 {{< related-discussions tag="meshery" >}}
-

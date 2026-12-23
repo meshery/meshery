@@ -166,6 +166,23 @@ func TestPerformanceTestParams_Validate(t *testing.T) {
 		t.Errorf("expected ErrConvertConcurrentRequestCode, got %v", err)
 	}
 
+	// Negative QPS and ConcurrentRequests
+	for _, tc := range []struct {
+		params PerformanceTestParams
+		code   string
+	}{
+		{PerformanceTestParams{URL: "https://valid.example.com", QPS: "-5"}, ErrConvertQPSCode},
+		{PerformanceTestParams{URL: "https://valid.example.com", ConcurrentRequests: "-3"}, ErrConvertConcurrentRequestCode},
+	} {
+		if err := tc.params.Validate(); err == nil || meshkiterrors.GetCode(err) != tc.code {
+			t.Errorf("expected %s for %+v, got %v", tc.code, tc.params, err)
+		}
+	}
+	zero := PerformanceTestParams{URL: "https://valid.example.com", QPS: "0", ConcurrentRequests: "0"}
+	if err := zero.Validate(); err != nil {
+		t.Errorf("expected QPS 0 and ConcurrentRequests 0 to be valid, got %v", err)
+	}
+
 	// Body pointing to existing file on disk
 	tempDir := t.TempDir()
 	bodyFilePath := filepath.Join(tempDir, "request-body.json")
@@ -794,6 +811,11 @@ func resetVariables() {
 	certPath = ""
 	pageSize = 25
 	pageNumber = 1
+	requestHeaderFlags = nil
+	requestCookieFlags = nil
+	requestHeaders = ""
+	requestCookies = ""
+	contentType = ""
 }
 
 func TestCreatePerformanceProfile_ServerErrors(t *testing.T) {
@@ -1041,7 +1063,7 @@ func mockExistingProfile(t *testing.T, baseURL string, profileID string) *existi
 	httpmock.RegisterResponder("GET", baseURL+"/api/user/performance/profiles/"+profileID+"/run",
 		func(*http.Request) (*http.Response, error) {
 			requests.order = append(requests.order, "run")
-			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+			return httpmock.NewStringResponse(http.StatusOK, "data: {\"status\":\"success\"}\n\n"), nil
 		})
 
 	return requests
@@ -1256,7 +1278,7 @@ func TestApplyCreatesProfileWhenOnlyNonExactMatchReturned(t *testing.T) {
 	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+newCreatedID+"/run",
 		func(req *http.Request) (*http.Response, error) {
 			ranNewProfile = true
-			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+			return httpmock.NewStringResponse(http.StatusOK, "data: {\"status\":\"success\"}\n\n"), nil
 		})
 
 	resetVariables()
@@ -1278,5 +1300,116 @@ func TestApplyCreatesProfileWhenOnlyNonExactMatchReturned(t *testing.T) {
 	}
 	if !ranNewProfile {
 		t.Error("expected load test to run against the newly created profile ID")
+	}
+}
+
+// TestApplyRunStreamStatus verifies that perf apply inspects the SSE stream from /run:
+// it prints "Test Completed!" only when a success event is received with no errors,
+// and returns a MeshKit error surfacing the server message whenever any error event occurs.
+func TestApplyRunStreamStatus(t *testing.T) {
+	const profileID = "906f8876-33b5-4a97-906e-7a409d3b8ae9"
+
+	tests := []struct {
+		name             string
+		streamBody       string
+		wantErr          bool
+		wantErrSubstring string
+		wantCompletedLog bool
+	}{
+		{
+			name: "all success",
+			streamBody: strings.Join([]string{
+				`data: {"status":"info","message":"Initiating load test . . . "}`,
+				`data: {"status":"info","message":"Load test completed for client 1 endpoint https://meshery.io, fetching metadata now"}`,
+				`data: {"status":"info","message":"Done persisting the load test results."}`,
+				`data: {"status":"success","result":{"testId":"1"}}`,
+				"",
+			}, "\n\n"),
+			wantErr:          false,
+			wantCompletedLog: true,
+		},
+		{
+			name: "error event",
+			streamBody: strings.Join([]string{
+				`data: {"status":"info","message":"Initiating load test . . . "}`,
+				`data: {"status":"error","message":"unable to perform load test for client 1 endpoint http://unreachable.invalid"}`,
+				"",
+			}, "\n\n"),
+			wantErr:          true,
+			wantErrSubstring: "unable to perform load test for client 1 endpoint http://unreachable.invalid",
+			wantCompletedLog: false,
+		},
+		{
+			name: "mixed endpoint error and success",
+			streamBody: strings.Join([]string{
+				`data: {"status":"info","message":"Initiating load test . . . "}`,
+				`data: {"status":"error","message":"unable to perform load test for client 1 endpoint http://unreachable.invalid"}`,
+				`data: {"status":"info","message":"Load test completed for client 2 endpoint https://meshery.io, fetching metadata now"}`,
+				`data: {"status":"info","message":"Done persisting the load test results."}`,
+				`data: {"status":"success","result":{"testId":"2"}}`,
+				"",
+			}, "\n\n"),
+			wantErr:          true,
+			wantErrSubstring: "unable to perform load test for client 1 endpoint http://unreachable.invalid",
+			wantCompletedLog: false,
+		},
+		{
+			name: "truncated stream with no success or error",
+			streamBody: strings.Join([]string{
+				`data: {"status":"info","message":"Initiating load test . . . "}`,
+				"",
+			}, "\n\n"),
+			wantErr:          true,
+			wantErrSubstring: "load test ended without a completion status",
+			wantCompletedLog: false,
+		},
+		{
+			name: "malformed SSE payload",
+			streamBody: strings.Join([]string{
+				`data: {"status":"info","message":"Initiating load test . . . "}`,
+				`data: {not-valid-json`,
+				`data: {"status":"success","result":{"testId":"1"}}`,
+				"",
+			}, "\n\n"),
+			wantErr:          true,
+			wantErrSubstring: "malformed SSE event payload",
+			wantCompletedLog: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+
+			mockExistingProfile(t, testContext.BaseURL, profileID)
+			httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+profileID+"/run",
+				httpmock.NewStringResponder(http.StatusOK, tt.streamBody))
+
+			resetVariables()
+			defer resetVariables()
+			testURL = "https://meshery.io"
+
+			err := applyCmd.RunE(applyCmd, []string{"existing"})
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got nil")
+				}
+				if code := meshkiterrors.GetCode(err); code != utils.ErrMesheryServerInternalErrorCode {
+					t.Errorf("expected error code %q, got %q (err=%v)", utils.ErrMesheryServerInternalErrorCode, code, err)
+				}
+				if !strings.Contains(err.Error(), tt.wantErrSubstring) {
+					t.Errorf("expected error to contain %q, got %q", tt.wantErrSubstring, err.Error())
+				}
+			} else if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			gotCompleted := strings.Contains(logBuf.String(), "Test Completed!")
+			if gotCompleted != tt.wantCompletedLog {
+				t.Errorf("Test Completed! logged = %v, want %v (logs: %q)", gotCompleted, tt.wantCompletedLog, logBuf.String())
+			}
+		})
 	}
 }
