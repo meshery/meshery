@@ -67,6 +67,10 @@ type JWK map[string]string
 
 var errTokenRefreshOutcomeUnknown = errors.New("token refresh failed after it may have reached the provider; outcome is unknown")
 
+// errTokenRefreshNotSent marks a refresh that was given up before a provider
+// call was started or joined, because the caller's context had already ended.
+var errTokenRefreshNotSent = errors.New("token refresh not sent")
+
 const tokenRefreshTombstoneRetention = time.Hour
 
 func tokenRefreshKey(tokenString string) [32]byte {
@@ -78,6 +82,11 @@ type tokenRefreshCall struct {
 	token          string
 	err            error
 	outcomeUnknown bool
+	// refusalStatus and refusalRetryAfter are the status and Retry-After of a
+	// refresh the provider refused, known from the moment its headers arrive
+	// and before its body is read. TokenStoreMut guards them.
+	refusalStatus     int
+	refusalRetryAfter string
 }
 
 // SafeClose is a helper function help to close the io
@@ -108,6 +117,11 @@ func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http
 		l.Log.Warn(ErrTokenRetry)
 		newToken, err := l.refreshToken(req.Context(), tokenString)
 		if err != nil {
+			if errors.Is(err, errTokenRefreshNotSent) {
+				// No refresh was sent for this caller, so the 401 is still
+				// the provider's answer to it.
+				err = httputil.WithProviderStatus(err, http.StatusUnauthorized)
+			}
 			return nil, httputil.PreserveProviderResponseMetadata(ErrTokenRefresh(err), err)
 		}
 		l.Log.Info("token refresh successful")
@@ -184,7 +198,7 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errTokenRefreshNotSent, err)
 	}
 
 	l.TokenStoreMut.Lock()
@@ -193,7 +207,7 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 	// Do not start a detached refresh on behalf of an already-canceled caller.
 	if err := ctx.Err(); err != nil {
 		l.TokenStoreMut.Unlock()
-		return "", err
+		return "", fmt.Errorf("%w: %w", errTokenRefreshNotSent, err)
 	}
 
 	if cached := strings.TrimSpace(l.TokenStore[tokenString]); cached != "" {
@@ -224,12 +238,21 @@ func (l *RemoteProvider) refreshTokenWithContext(ctx context.Context, tokenStrin
 	case <-call.done:
 		return call.token, call.err
 	case <-ctx.Done():
-		return "", ctx.Err()
+		// The refresh goes on without this caller. If the provider has
+		// already refused it, report that refusal with the context error.
+		l.TokenStoreMut.Lock()
+		statusCode, retryAfter := call.refusalStatus, call.refusalRetryAfter
+		l.TokenStoreMut.Unlock()
+		return "", withRefreshRefusal(ctx.Err(), statusCode, retryAfter)
 	}
 }
 
 func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string, refreshKey [32]byte, call *tokenRefreshCall) {
-	newToken, err := l.performTokenRefresh(ctx, tokenString)
+	newToken, err := l.performTokenRefresh(ctx, tokenString, func(statusCode int, retryAfter string) {
+		l.TokenStoreMut.Lock()
+		call.refusalStatus, call.refusalRetryAfter = statusCode, retryAfter
+		l.TokenStoreMut.Unlock()
+	})
 
 	l.TokenStoreMut.Lock()
 	if err == nil {
@@ -285,7 +308,10 @@ func (l *RemoteProvider) runTokenRefresh(ctx context.Context, tokenString string
 	}
 }
 
-func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString string) (string, error) {
+// performTokenRefresh sends the refresh. onRefusal is called with the status
+// and Retry-After of a refusal as soon as its headers have arrived, before its
+// body is read.
+func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString string, onRefusal func(statusCode int, retryAfter string)) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -373,6 +399,11 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 		)
 	}
 	if resp.StatusCode != http.StatusOK {
+		// A caller whose own context ends while the body is read must still
+		// be able to report the refusal, so publish it first.
+		retryAfter := resp.Header.Get("Retry-After")
+		onRefusal(resp.StatusCode, retryAfter)
+
 		body, readErr := io.ReadAll(resp.Body)
 		var refreshErr error
 		if readErr != nil {
@@ -384,11 +415,7 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 				strings.TrimSpace(string(body)),
 			)
 		}
-		refreshErr = httputil.WithProviderStatus(refreshErr, resp.StatusCode)
-		if resp.StatusCode == http.StatusTooManyRequests {
-			refreshErr = httputil.WithProviderRetryAfter(refreshErr, resp.Header.Get("Retry-After"))
-		}
-		return "", refreshErr
+		return "", withRefreshRefusal(refreshErr, resp.StatusCode, retryAfter)
 	}
 
 	var target map[string]string
@@ -402,6 +429,16 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 	}
 
 	return newToken, nil
+}
+
+// withRefreshRefusal tags err with the status the provider refused a refresh
+// with and, for a 429, with the delay it asked for.
+func withRefreshRefusal(err error, statusCode int, retryAfter string) error {
+	err = httputil.WithProviderStatus(err, statusCode)
+	if statusCode == http.StatusTooManyRequests {
+		err = httputil.WithProviderRetryAfter(err, retryAfter)
+	}
+	return err
 }
 
 // isSafeTokenRefreshDialError only accepts failures that occur before an
