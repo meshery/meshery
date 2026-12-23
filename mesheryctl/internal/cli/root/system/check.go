@@ -324,6 +324,9 @@ func wrapDockerStartError(err error) error {
 	return ErrDockerStart(errors.Wrapf(err, "failed to start Docker "))
 }
 
+// dockerPingTimeout keeps an unresponsive remote daemon from blocking the check.
+var dockerPingTimeout = 5 * time.Second
+
 // Run healthchecks to verify if docker is running and active
 func (hc *HealthChecker) runDockerHealthChecks() error {
 	if hc.Options.PrintLogs {
@@ -343,14 +346,19 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 			failure++
 		}
 	} else {
+		defer func() { _ = dockerCli.Close() }()
+
 		// Try to ping the Docker daemon to verify it's actually running
-		_, err = dockerCli.Ping(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), dockerPingTimeout)
+		defer cancel()
+		_, err = dockerCli.Ping(ctx)
 		if err != nil {
-			// Docker answered with an error, so it is running and starting it won't help
-			if hc.Options.IsPreRunE && !dockerclient.IsErrConnectionFailed(err) {
+			// Docker answered with an error or timed out, so starting it won't help
+			startWontHelp := !dockerclient.IsErrConnectionFailed(err)
+			if hc.Options.IsPreRunE && startWontHelp {
 				return ErrDockerContext(err)
 			}
-			if !isLocalhost {
+			if !isLocalhost && (!hc.Options.PrintLogs || !startWontHelp) {
 				return wrapDockerContextError(err, hc)
 			}
 			if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
@@ -363,7 +371,11 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 					return wrapDockerStartError(err)
 				}
 			} else if hc.Options.PrintLogs { // warn incase of printing logs
-				utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
+				if startWontHelp {
+					utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
+				} else {
+					utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
+				}
 			} else { // else we're supposed to grab errors
 				return ErrDockerUnknown(err)
 			}

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	dockerconfig "github.com/docker/cli/cli/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -165,6 +166,9 @@ func TestPreflightCheckFailsWhenPrerequisitesNotMet(t *testing.T) {
 // with Docker reachable, the preflight passes even though the Kubernetes
 // checks fail. The CI integration jobs rely on this path exiting 0.
 func TestPreflightCheckPassesWhenOnlyOtherPlatformChecksFail(t *testing.T) {
+	if utils.RerunWithoutDockerTLSEnv(t) {
+		return
+	}
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake Docker daemon listens on a unix socket")
 	}
@@ -192,9 +196,58 @@ func TestPreflightCheckPassesWhenOnlyOtherPlatformChecksFail(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// When Docker answers with an error or never answers, system check must show the
+// real reason, count the failure and carry on with the other checks.
+func TestSystemCheckShowsDockerPingError(t *testing.T) {
+	if utils.RerunWithoutDockerTLSEnv(t) {
+		return
+	}
+
+	tlsServer := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(tlsServer.Close)
+	// Accepts connections but never replies.
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	assert.NoError(t, err)
+	t.Cleanup(func() { _ = silent.Close() })
+
+	tests := []struct {
+		name string
+		addr string
+		want string
+	}{
+		{name: "Docker answers with an error", addr: tlsServer.Listener.Addr().String(), want: "Client sent an HTTP request to an HTTPS server"},
+		{name: "Docker never answers", addr: silent.Addr().String(), want: "context deadline exceeded"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupContextTestEnv(t)
+			buf := setupSystemOutCmdTest(t)
+			previousTimeout := dockerPingTimeout
+			dockerPingTimeout = 500 * time.Millisecond
+			previousFailure := failure
+			failure = 0
+			t.Cleanup(func() { dockerPingTimeout, failure = previousTimeout, previousFailure })
+			t.Setenv("DOCKER_CONTEXT", "")
+			t.Setenv("DOCKER_HOST", "tcp://"+tt.addr)
+
+			hc, err := NewHealthChecker(&HealthCheckOptions{PrintLogs: true})
+			assert.NoError(t, err)
+
+			assert.NoError(t, hc.runDockerHealthChecks())
+			assert.Contains(t, buf.String(), tt.want)
+			assert.NotContains(t, buf.String(), "Docker is not running")
+			assert.Equal(t, 1, failure)
+		})
+	}
+}
+
 // Broken Docker settings must show the real error. Offering to start Docker
 // only makes sense when the settings are fine and Docker is stopped.
 func TestPreRunDockerCheckFailure(t *testing.T) {
+	if utils.RerunWithoutDockerTLSEnv(t) {
+		return
+	}
 	const prompt = "Start Docker now"
 
 	tests := []struct {
@@ -224,8 +277,6 @@ func TestPreRunDockerCheckFailure(t *testing.T) {
 			t.Cleanup(func() { dockerconfig.SetDir(previousDir) })
 			t.Setenv("DOCKER_CONTEXT", tt.dockerContext)
 			t.Setenv("DOCKER_HOST", "")
-			t.Setenv("DOCKER_TLS_VERIFY", "")
-			t.Setenv("DOCKER_CERT_PATH", "")
 			if tt.stopped {
 				// Keep the socket path short: unix socket paths are limited to ~104 bytes.
 				dir, err := os.MkdirTemp("", "mctl-docker")

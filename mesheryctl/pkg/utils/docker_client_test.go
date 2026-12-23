@@ -31,6 +31,9 @@ import (
 )
 
 func TestNewDockerAPIClient(t *testing.T) {
+	if RerunWithoutDockerTLSEnv(t) {
+		return
+	}
 	const contextHost = "unix:///tmp/desktop-linux.sock"
 
 	tests := []struct {
@@ -126,6 +129,9 @@ func writeDockerFile(t *testing.T, path, content string) {
 
 // A broken config file is only a warning, same as in the docker CLI.
 func TestNewDockerAPIClientWarnsAboutBrokenConfig(t *testing.T) {
+	if RerunWithoutDockerTLSEnv(t) {
+		return
+	}
 	dir := t.TempDir()
 	previousDir := dockerconfig.Dir()
 	dockerconfig.SetDir(dir)

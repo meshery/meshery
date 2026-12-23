@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -1040,4 +1041,20 @@ func CallerDir(t *testing.T) string {
 		t.Fatal("unable to determine the calling file's directory")
 	}
 	return filepath.Dir(filename)
+}
+
+// RerunWithoutDockerTLSEnv reruns the calling top-level test in a child process
+// when Docker TLS variables are set, and reports whether it did. The docker CLI
+// reads them when the process starts, so t.Setenv is too late to clear them.
+func RerunWithoutDockerTLSEnv(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("DOCKER_TLS") == "" && os.Getenv("DOCKER_TLS_VERIFY") == "" && os.Getenv("DOCKER_CERT_PATH") == "" {
+		return false
+	}
+	child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	child.Env = append(os.Environ(), "DOCKER_TLS=", "DOCKER_TLS_VERIFY=", "DOCKER_CERT_PATH=")
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return true
 }
