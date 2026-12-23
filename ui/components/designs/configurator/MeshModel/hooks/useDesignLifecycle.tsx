@@ -12,13 +12,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const INITIAL_DESIGN_JSON = {
+  name: 'Untitled Design',
+  components: [],
+  schemaVersion: 'designs.meshery.io/v1beta1',
+};
+
 export default function useDesignLifecycle() {
   const [designId, setDesignId] = useState();
-  const [designJson, setDesignJson] = useState({
-    name: 'Untitled Design',
-    components: [],
-    schemaVersion: 'designs.meshery.io/v1beta1',
-  });
+  const [designJson, setDesignJson] = useState(INITIAL_DESIGN_JSON);
+  const [savedDesignJson, setSavedDesignJson] = useState(INITIAL_DESIGN_JSON);
   const [designYaml, setDesignyaml] = useState('');
   const { notify } = useNotification();
   const [updatePatternFile] = useUpdatePatternFileMutation();
@@ -123,6 +126,7 @@ export default function useDesignLifecycle() {
       .unwrap()
       .then((data) => {
         setDesignId(data[0].id);
+        setSavedDesignJson(designJson);
         notify({
           message: `"${designJson.name}" saved`,
           event_type: EVENT_TYPES.SUCCESS,
@@ -146,6 +150,7 @@ export default function useDesignLifecycle() {
           id: designId,
         },
       }).unwrap();
+      setSavedDesignJson(designJson);
       notify({
         message: `"${designJson.name}" updated`,
         event_type: EVENT_TYPES.SUCCESS,
@@ -164,11 +169,8 @@ export default function useDesignLifecycle() {
       await deletePatternFile({ id: designId }).unwrap();
       notify({ message: `Design "${designJson.name}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
       setDesignId(undefined);
-      setDesignJson({
-        name: 'Untitled Design',
-        components: [],
-        schemaVersion: 'designs.meshery.io/v1beta1',
-      });
+      setDesignJson(INITIAL_DESIGN_JSON);
+      setSavedDesignJson(INITIAL_DESIGN_JSON);
     } catch (err) {
       return notify({
         message: `failed to delete design file`,
@@ -185,8 +187,10 @@ export default function useDesignLifecycle() {
   const loadDesign = async (design_id) => {
     try {
       const data = await fetchDesign({ design_id }).unwrap();
+      const loadedDesign = jsYaml.load(data.patternFile);
       setDesignId(design_id);
-      setDesignJson(jsYaml.load(data.patternFile));
+      setDesignJson(loadedDesign);
+      setSavedDesignJson(loadedDesign);
     } catch (err) {
       notify({
         message: `failed to load design file`,
@@ -217,6 +221,7 @@ export default function useDesignLifecycle() {
   };
   return {
     designJson,
+    savedDesignJson,
     onSettingsChange,
     onSubmit,
     onDelete,
