@@ -54,6 +54,7 @@ export default function DesignConfigurator() {
     designJson,
     designId,
     savedDesignJson,
+    hasUnsavedYamlChanges,
     designDelete,
     updateDesignName,
     loadDesign,
@@ -66,9 +67,16 @@ export default function DesignConfigurator() {
     cancelNavigation,
   } = useUnsavedChanges({
     isEditMode: true,
-    dashboardLayout: designJson,
-    savedLayout: savedDesignJson,
+    dashboardLayout: { design: designJson, hasUnsavedYamlChanges },
+    savedLayout: { design: savedDesignJson, hasUnsavedYamlChanges: false },
   });
+
+  const saveAndContinue = async () => {
+    const saved = designId ? await designUpdate() : await designSave();
+    if (saved) {
+      confirmNavigation();
+    }
+  };
 
   const router = useRouter();
   const { design_id } = router.query;
@@ -313,8 +321,11 @@ export default function DesignConfigurator() {
       </Grid2>
       <UnsavedChangesModal
         open={showUnsavedModal}
-        onCancel={cancelNavigation}
-        onConfirm={confirmNavigation}
+        onClose={cancelNavigation}
+        onDiscard={confirmNavigation}
+        onSave={saveAndContinue}
+        title="Unsaved design changes"
+        description="You have unsaved changes to your design. If you leave now, your edits will be lost."
       />
     </NoSsr>
   );

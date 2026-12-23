@@ -62,6 +62,10 @@ See [Creating a Meshery Design]({{< ref "guides/configuration-management/creatin
 
 When creating a new design by default it's visibility level will be set to **public**. [Remote Providers]({{< ref "reference/extensibility/providers/index.md" >}}) have the option of offering additional visibility levels like **private** and **published**.
 
+### Unsaved Changes Warning
+
+When editing a design in the Design Configurator, navigating away or closing the tab with unsaved changes (including edits to the design name, component settings, or YAML editor text) displays a confirmation prompt. From the prompt, you can dismiss it to continue editing, discard your unsaved changes, or save and continue navigating.
+
 ## Meshery Designs and Models Explained
 
 [Models]({{< ref "concepts/logical/models/index.md" >}}) package component definitions. Designs describe instances of those components and how they relate. During deployment, Meshery fulfills the deployable components in the design.

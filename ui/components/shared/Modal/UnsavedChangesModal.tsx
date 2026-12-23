@@ -43,6 +43,10 @@ export interface UnsavedChangesModalProps {
   onDiscard: () => void;
   /** Invoked when the user saves and continues. */
   onSave: () => void | Promise<void>;
+  /** Optional modal title. Defaults to the dashboard layout copy. */
+  title?: string;
+  /** Optional modal body text. Defaults to the dashboard layout copy. */
+  description?: string;
 }
 
 const UnsavedChangesModal: FC<UnsavedChangesModalProps> = ({
@@ -50,6 +54,8 @@ const UnsavedChangesModal: FC<UnsavedChangesModalProps> = ({
   onClose,
   onDiscard,
   onSave,
+  title = 'Unsaved dashboard layout changes',
+  description = 'You have unsaved changes to your dashboard layout. If you leave now, your widget arrangement and edits will be lost.',
 }) => {
   const theme = useTheme();
 
@@ -57,7 +63,7 @@ const UnsavedChangesModal: FC<UnsavedChangesModalProps> = ({
     <Modal
       isOpen={open}
       onClose={onClose}
-      title="Unsaved dashboard layout changes"
+      title={title}
       size="sm"
       actions={
         <ActionsRow>
@@ -74,12 +80,7 @@ const UnsavedChangesModal: FC<UnsavedChangesModalProps> = ({
         </ActionsRow>
       }
     >
-      <Typography variant="body1">
-        You have unsaved changes to your dashboard layout. If you leave now, your widget arrangement
-        and edits will be lost.
-      </Typography>
+      <Typography variant="body1">{description}</Typography>
     </Modal>
   );
 };
-
-export default UnsavedChangesModal;

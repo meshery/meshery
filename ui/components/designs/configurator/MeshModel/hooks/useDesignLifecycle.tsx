@@ -19,10 +19,13 @@ const INITIAL_DESIGN_JSON = {
 };
 
 export default function useDesignLifecycle() {
-  const [designId, setDesignId] = useState();
+const [designId, setDesignId] = useState();
   const [designJson, setDesignJson] = useState(INITIAL_DESIGN_JSON);
   const [savedDesignJson, setSavedDesignJson] = useState(INITIAL_DESIGN_JSON);
-  const [designYaml, setDesignyaml] = useState('');
+  const [designYaml, setDesignyaml] = useState(() => jsYaml.dump(INITIAL_DESIGN_JSON));
+  const [savedDesignYaml, setSavedDesignYaml] = useState(() => jsYaml.dump(INITIAL_DESIGN_JSON));
+  const activeDesignIdRef = useRef(designId);
+  activeDesignIdRef.current = designId;
   const { notify } = useNotification();
   const [updatePatternFile] = useUpdatePatternFileMutation();
   const [deletePatternFile] = useDeletePatternFileMutation();
@@ -42,7 +45,6 @@ export default function useDesignLifecycle() {
   );
 
   /**
-   *
    * @param {Types.ComponentDefinition} componentDefinition
    */
   function onSettingsChange(componentDefinition, formReference) {
@@ -115,52 +117,66 @@ export default function useDesignLifecycle() {
 
   function onDelete() {}
 
-  function designSave() {
-    updatePatternFile({
-      updateBody: {
-        id: designJson.id,
-        name: designJson.name,
-        design_file: designJson,
-      },
-    })
-      .unwrap()
-      .then((data) => {
+  async function designSave(): Promise<boolean> {
+    const submittedDesign = designJson;
+    const submittedYaml = designYaml;
+    const submittedId = designId;
+    try {
+      const data = await updatePatternFile({
+        updateBody: {
+          id: submittedDesign.id,
+          name: submittedDesign.name,
+          design_file: submittedDesign,
+        },
+      }).unwrap();
+      if (activeDesignIdRef.current === submittedId) {
         setDesignId(data[0].id);
-        setSavedDesignJson(designJson);
-        notify({
-          message: `"${designJson.name}" saved`,
-          event_type: EVENT_TYPES.SUCCESS,
-        });
-      })
-      .catch((err) => {
-        notify({
-          message: `failed to save design file`,
-          event_type: EVENT_TYPES.ERROR,
-          details: err.toString(),
-        });
+        setSavedDesignJson(submittedDesign);
+        setSavedDesignYaml(submittedYaml);
+      }
+      notify({
+        message: `"${submittedDesign.name}" saved`,
+        event_type: EVENT_TYPES.SUCCESS,
       });
+      return true;
+    } catch (err) {
+      notify({
+        message: `failed to save design file`,
+        event_type: EVENT_TYPES.ERROR,
+        details: err.toString(),
+      });
+      return false;
+    }
   }
 
-  async function designUpdate() {
+  async function designUpdate(): Promise<boolean> {
+    const submittedDesign = designJson;
+    const submittedYaml = designYaml;
+    const submittedId = designId;
     try {
       await updatePatternFile({
         updateBody: {
-          name: designJson.name,
-          design_file: designJson,
-          id: designId,
+          name: submittedDesign.name,
+          design_file: submittedDesign,
+          id: submittedId,
         },
       }).unwrap();
-      setSavedDesignJson(designJson);
+      if (activeDesignIdRef.current === submittedId) {
+        setSavedDesignJson(submittedDesign);
+        setSavedDesignYaml(submittedYaml);
+      }
       notify({
-        message: `"${designJson.name}" updated`,
+        message: `"${submittedDesign.name}" updated`,
         event_type: EVENT_TYPES.SUCCESS,
       });
+      return true;
     } catch (err) {
       notify({
         message: `failed to update design file`,
         event_type: EVENT_TYPES.ERROR,
         details: err.toString(),
       });
+      return false;
     }
   }
 
@@ -168,9 +184,13 @@ export default function useDesignLifecycle() {
     try {
       await deletePatternFile({ id: designId }).unwrap();
       notify({ message: `Design "${designJson.name}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
+      const initialYaml = jsYaml.dump(INITIAL_DESIGN_JSON);
+      designFromEditor.current = undefined;
       setDesignId(undefined);
       setDesignJson(INITIAL_DESIGN_JSON);
       setSavedDesignJson(INITIAL_DESIGN_JSON);
+      setDesignyaml(initialYaml);
+      setSavedDesignYaml(initialYaml);
     } catch (err) {
       return notify({
         message: `failed to delete design file`,
@@ -188,9 +208,13 @@ export default function useDesignLifecycle() {
     try {
       const data = await fetchDesign({ design_id }).unwrap();
       const loadedDesign = jsYaml.load(data.patternFile);
+      const loadedYaml = jsYaml.dump(loadedDesign);
+      designFromEditor.current = undefined;
       setDesignId(design_id);
       setDesignJson(loadedDesign);
       setSavedDesignJson(loadedDesign);
+      setDesignyaml(loadedYaml);
+      setSavedDesignYaml(loadedYaml);
     } catch (err) {
       notify({
         message: `failed to load design file`,
@@ -222,6 +246,7 @@ export default function useDesignLifecycle() {
   return {
     designJson,
     savedDesignJson,
+    hasUnsavedYamlChanges: designYaml !== savedDesignYaml,
     onSettingsChange,
     onSubmit,
     onDelete,
