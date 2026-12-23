@@ -258,22 +258,24 @@ func TestGraph_FindCycleLabels(t *testing.T) {
 		if len(labels) != 4 || labels[0] != labels[len(labels)-1] {
 			t.Fatalf("FindCycleLabels() = %v, want a closed 4-element path", labels)
 		}
-		// Every display name is unique here, so each must render verbatim with no
-		// short-ID suffix.
-		seen := map[string]bool{}
-		for _, l := range labels[:len(labels)-1] {
-			if strings.ContainsAny(l, "()") {
-				t.Errorf("FindCycleLabels() = %v, unique names must not carry a short ID", labels)
+		gotNames := append([]string(nil), labels[:len(labels)-1]...)
+		for i := range gotNames {
+			for j := i + 1; j < len(gotNames); j++ {
+				if gotNames[j] < gotNames[i] {
+					gotNames[i], gotNames[j] = gotNames[j], gotNames[i]
+				}
 			}
-			seen[l] = true
 		}
-		if len(seen) != len(names) {
-			t.Errorf("FindCycleLabels() distinct labels = %v, want one per display name %v", seen, names)
-		}
-		for _, name := range names {
-			if !seen[name] {
-				t.Errorf("FindCycleLabels() = %v, missing label %q", labels, name)
+		wantNames := append([]string(nil), names...)
+		for i := range wantNames {
+			for j := i + 1; j < len(wantNames); j++ {
+				if wantNames[j] < wantNames[i] {
+					wantNames[i], wantNames[j] = wantNames[j], wantNames[i]
+				}
 			}
+		}
+		if strings.Join(gotNames, ",") != strings.Join(wantNames, ",") {
+			t.Errorf("FindCycleLabels() = %v, want exactly %v without ID suffixes", gotNames, wantNames)
 		}
 		// Raw UUIDs must never leak into the message.
 		joined := strings.Join(labels, " -> ")
@@ -313,6 +315,24 @@ func TestGraph_FindCycleLabels(t *testing.T) {
 		if !strings.Contains(joined, "database ("+first[:8]+")") ||
 			!strings.Contains(joined, "database ("+second[:8]+")") {
 			t.Errorf("FindCycleLabels() = %q, want both shared names suffixed with a short ID", joined)
+		}
+	})
+
+	t.Run("extends colliding short IDs until duplicate names are distinct", func(t *testing.T) {
+		g := NewGraph()
+		first := "12345678a-0000-0000-0000-000000000000"
+		second := "12345678b-0000-0000-0000-000000000000"
+		g.AddNode(first, component.ComponentDefinition{DisplayName: "database"})
+		g.AddNode(second, component.ComponentDefinition{DisplayName: "database"})
+		g.AddEdge(first, second).AddEdge(second, first)
+
+		labels := g.FindCycleLabels()
+		unique := map[string]bool{}
+		for _, label := range labels[:len(labels)-1] {
+			unique[label] = true
+		}
+		if len(unique) != 2 || !unique["database (12345678a)"] || !unique["database (12345678b)"] {
+			t.Errorf("FindCycleLabels() = %v, want distinct labels using the ninth ID character", labels)
 		}
 	})
 }

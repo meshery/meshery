@@ -253,9 +253,11 @@ func (g *Graph) FindCycleLabels() []string {
 	// count each distinct node once so a unique starting name is not treated
 	// as a duplicate and wrongly given a short-ID suffix.
 	counts := make(map[string]int, len(cycle))
+	idsByName := make(map[string][]string, len(cycle))
 	for _, id := range cycle[:len(cycle)-1] {
 		if name := g.displayName(id); name != "" {
 			counts[name]++
+			idsByName[name] = append(idsByName[name], id)
 		}
 	}
 
@@ -266,7 +268,7 @@ func (g *Graph) FindCycleLabels() []string {
 		case name == "":
 			labels[i] = id
 		case counts[name] > 1:
-			labels[i] = fmt.Sprintf("%s (%s)", name, shortID(id))
+			labels[i] = fmt.Sprintf("%s (%s)", name, distinctShortID(id, idsByName[name]))
 		default:
 			labels[i] = name
 		}
@@ -286,10 +288,20 @@ func (g *Graph) displayName(id string) string {
 
 // shortID returns a short, stable prefix of a node ID, used to tell apart two
 // components in a cycle that share a display name.
-func shortID(id string) string {
-	const n = 8
-	if len(id) > n {
-		return id[:n]
+func distinctShortID(id string, ids []string) string {
+	length := 8
+	for length < len(id) {
+		unique := true
+		for _, other := range ids {
+			if other != id && len(other) >= length && other[:length] == id[:length] {
+				unique = false
+				break
+			}
+		}
+		if unique {
+			return id[:length]
+		}
+		length++
 	}
 	return id
 }
