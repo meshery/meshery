@@ -15,10 +15,10 @@ Use this guide to run `mesheryctl` from a CI job, such as a GitHub Actions workf
 
 ## Install a pinned mesheryctl
 
-Pin the version so that a new release doesn't change your pipeline's behavior. Pick a version from the [Meshery releases](https://github.com/meshery/meshery/releases), then install only the CLI with `-n`:
+Pin the version so that a new release doesn't change your pipeline's behavior. The examples use [v1.0.88](https://github.com/meshery/meshery/releases/tag/v1.0.88). To pin a different version, set `MESHERY_VERSION` to the full [release tag](https://github.com/meshery/meshery/releases), including the leading `v`. The `-n` flag installs only the CLI.
 
 ```bash
-curl -L https://meshery.io/install | MESHERY_VERSION=<version> bash -s -- -n
+curl -L https://meshery.io/install | MESHERY_VERSION=v1.0.88 bash -s -- -n
 ```
 
 The script installs `mesheryctl` to `/usr/local/bin`. Set `MESHERY_INSTALL_DIR` to install it somewhere else, for example a directory that you add to `PATH`.
@@ -126,7 +126,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install mesheryctl
-        run: curl -L https://meshery.io/install | MESHERY_VERSION=<version> bash -s -- -n
+        env:
+          MESHERY_VERSION: v1.0.88
+        run: curl -L https://meshery.io/install | bash -s -- -n
 
       - name: Configure mesheryctl
         env:
