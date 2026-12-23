@@ -64,7 +64,7 @@ When creating a new design by default it's visibility level will be set to **pub
 
 ### Unsaved Changes Warning
 
-When editing a design in the Design Configurator, navigating away or closing the tab with unsaved changes (including edits to the design name, component settings, or YAML editor text) displays a confirmation prompt. From the prompt, you can dismiss it to continue editing, discard your unsaved changes, or save and continue navigating.
+When editing a design in the Design Configurator, in-app navigation with unsaved changes (including edits to the design name, component settings, or YAML editor text) opens a prompt where you can continue editing, discard changes, or save and continue navigating. Closing or reloading the tab instead uses the browser's native confirmation prompt, which lets you stay or leave without saving.
 
 ## Meshery Designs and Models Explained
 

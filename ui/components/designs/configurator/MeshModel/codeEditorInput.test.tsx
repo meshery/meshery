@@ -4,16 +4,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const notify = vi.fn();
 
-vi.mock('@sistent/sistent', () => {
+vi.mock('@sistent/sistent', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@sistent/sistent')>();
   const Pass = ({ children }: any) => <div>{children}</div>;
   return {
+    ...actual,
     Avatar: () => <span />,
     AvatarGroup: Pass,
     CircularProgress: () => <span />,
     EventBus: class {
-      on() {}
+      on() {
+        return { subscribe() {} };
+      }
       off() {}
       emit() {}
+    },
+    InfoIcon: () => <svg />,
+    MESHERY_EXTENSION_EVENT: {
+      DispatchToMesheryStore: 'dispatch-to-meshery-store',
+    },
+    notificationColors: {
+      info: { main: '#000', dark: '#000' },
+      error: { main: '#000', dark: '#000' },
+      warning: { main: '#000', dark: '#000' },
+      success: { main: '#000', dark: '#000' },
     },
     FormControl: Pass,
     Grid2: Pass,
