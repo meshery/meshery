@@ -8230,6 +8230,23 @@
       "suggestedRemediation": [
         "Specify an open port for METRICS_PORT or unset it to disable"
       ]
+    },
+    {
+      "code": "meshery-server-1531",
+      "moniker": "ErrWorkspaceDesignMappingIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1531",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index workspace design mappings",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
     }
   ],
   "schemaVersion": 2
