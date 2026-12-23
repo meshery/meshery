@@ -1747,6 +1747,24 @@ func TestParseURLGithub(t *testing.T) {
 			wantFilePath: "",
 		},
 		{
+			name:         "github blob URL keeps a directory named blob in the file path",
+			url:          "https://github.com/org/repo/blob/main/blob/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "blob/design.yaml",
+		},
+		{
+			name:         "github raw link form drops only the raw marker",
+			url:          "https://github.com/org/repo/raw/main/designs/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "designs/design.yaml",
+		},
+		{
+			name:         "raw github URL keeps a directory named blob",
+			url:          "https://raw.githubusercontent.com/org/repo/main/blob/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/org/repo/main/blob/design.yaml",
+			wantFilePath: "",
+		},
+		{
 			name:    "github URL with non-default port is rejected",
 			url:     "https://github.com:8443/meshery/meshery/blob/master/design.yaml",
 			wantErr: true,
