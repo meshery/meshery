@@ -4,14 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const notify = vi.fn();
 
-vi.mock('@sistent/sistent', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@sistent/sistent')>();
+vi.mock('@sistent/sistent', () => {
   const Pass = ({ children }: any) => <div>{children}</div>;
   return {
-    ...actual,
     Avatar: () => <span />,
     AvatarGroup: Pass,
     CircularProgress: () => <span />,
+    EventBus: class {
+      on() {}
+      off() {}
+      emit() {}
+    },
     FormControl: Pass,
     Grid2: Pass,
     IconButton: ({ children, onClick, 'aria-label': ariaLabel }: any) => (
