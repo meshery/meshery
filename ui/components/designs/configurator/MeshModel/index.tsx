@@ -31,7 +31,6 @@ import { useTheme } from '@sistent/sistent';
 import { Keys } from '@meshery/schemas/permissions';
 import useUnsavedChanges from '@/components/dashboard/useUnsavedChanges';
 import UnsavedChangesModal from '@/components/shared/Modal/UnsavedChangesModal';
-
 const ScrollContainer = styled('div')({
   overflowY: 'auto',
   width: '100%',
