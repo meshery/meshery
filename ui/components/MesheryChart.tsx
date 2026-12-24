@@ -361,13 +361,14 @@ function MesheryChart(props) {
         const chartConfig = {
           bindto: chartRef.current,
           data: {
+            type: line(),
             columns: [...xAxes, ...yAxes],
             colors,
             axes,
           },
           axis,
           legend: { show: true, position: 'right' },
-          point: { r: 0, focus: { expand: { r: 5 } } },
+          point: { r: 3, focus: { expand: { r: 5 } } },
           tooltip: { show: true },
         };
         if (!props.hideTitle) {

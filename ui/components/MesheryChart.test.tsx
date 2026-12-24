@@ -155,7 +155,10 @@ describe('MesheryChart', () => {
 
   it('does not regenerate the chart when rerendered with the same charted results', () => {
     const rawResult = { mesheryId: 'res-1' };
-    const runnerResult = { StartTime: 1, DurationHistogram: {} };
+    const runnerResult = {
+      StartTime: 1,
+      DurationHistogram: { Data: [{ Start: 0.001, End: 0.002, Count: 1 }] },
+    };
     const { rerender } = render(
       <MesheryChart rawdata={[rawResult]} hideTitle data={[runnerResult]} />,
     );
@@ -169,14 +172,30 @@ describe('MesheryChart', () => {
       <MesheryChart
         rawdata={[rawResult]}
         hideTitle
-        data={[{ StartTime: 2, DurationHistogram: {} }]}
+        data={[
+          {
+            StartTime: 2,
+            DurationHistogram: { Data: [{ Start: 0.002, End: 0.003, Count: 2 }] },
+          },
+        ]}
       />,
     );
     expect(generateMock.mock.calls.length).toBeGreaterThan(generateCountAfterMount);
   });
 
   it('does not regenerate the chart when the share popper is toggled', () => {
-    render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
+    render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[
+          {
+            StartTime: 1,
+            DurationHistogram: { Data: [{ Start: 0.001, End: 0.002, Count: 1 }] },
+          },
+        ]}
+      />,
+    );
     const generateCountAfterMount = generateMock.mock.calls.length;
     expect(generateCountAfterMount).toBeGreaterThan(0);
 
@@ -310,6 +329,8 @@ describe('MesheryChart', () => {
     expect(screen.getByText(/Run B: No latency samples/)).toBeInTheDocument();
     expect(generateMock).toHaveBeenCalledTimes(1);
     const chartConfig = generateMock.mock.calls[0][0];
+    expect(chartConfig.data.type).toBe('line');
+    expect(chartConfig.point.r).toBeGreaterThan(0);
     expect(chartConfig.axis.x.categories).toHaveLength(3);
     expect(chartConfig.axis.x.categories[1]).toContain('Run B');
     const minCol = chartConfig.data.columns.find((c: any[]) => c[0] === 'Min');
