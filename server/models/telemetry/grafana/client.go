@@ -497,12 +497,35 @@ func normalizeBoard(d rawDashboard) *Board {
 // without descending, panels under a collapsed row would be silently lost.
 func flattenPanels(panels []rawPanel) []rawPanel {
 	out := make([]rawPanel, 0, len(panels))
+	offset := 0
 	for _, p := range panels {
-		if p.Type == "row" {
-			out = append(out, flattenPanels(p.Panels)...)
+		p.GridPos.Y += offset
+		if p.Type != "row" {
+			out = append(out, p)
 			continue
 		}
-		out = append(out, p)
+		children := flattenPanels(p.Panels)
+		if len(children) == 0 {
+			continue
+		}
+		// Saved child coordinates reflect the layout when the row was last
+		// expanded. Anchor the group below its current header and insert its
+		// height into the outer grid before placing subsequent siblings.
+		top := children[0].GridPos.Y
+		bottom := top
+		for _, child := range children {
+			top = min(top, child.GridPos.Y)
+			height := child.GridPos.H
+			if height == 0 {
+				height = 8 // BoardView's default panel height.
+			}
+			bottom = max(bottom, child.GridPos.Y+height)
+		}
+		for _, child := range children {
+			child.GridPos.Y += p.GridPos.Y + p.GridPos.H - top
+			out = append(out, child)
+		}
+		offset += bottom - top
 	}
 	return out
 }

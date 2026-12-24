@@ -309,6 +309,36 @@ func TestNormalizeBoardCollapsedRow(t *testing.T) {
 	}
 }
 
+// Collapsed groups can store children at identical or stale absolute Y positions.
+func TestNormalizeBoardCollapsedRowLayout(t *testing.T) {
+	const dashboard = `{"panels":[
+		{"id":1,"gridPos":{"x":0,"y":0,"w":24,"h":3}},
+		{"type":"row","gridPos":{"y":3,"h":1},"panels":[
+			{"id":2,"gridPos":{"x":12,"y":33,"w":12,"h":2}},
+			{"id":3,"gridPos":{"x":0,"y":31,"w":12,"h":6}}]},
+		{"type":"row","gridPos":{"y":4,"h":1},"panels":[
+			{"id":4,"gridPos":{"x":0,"y":31,"w":12,"h":5}}]},
+		{"id":5,"gridPos":{"x":0,"y":6,"w":24,"h":2}}
+	]}`
+	var raw rawDashboard
+	if err := json.Unmarshal([]byte(dashboard), &raw); err != nil {
+		t.Fatal(err)
+	}
+	panels := normalizeBoard(raw).Panels
+	want := []GridPos{
+		{X: 0, Y: 0, W: 24, H: 3}, {X: 12, Y: 6, W: 12, H: 2}, {X: 0, Y: 4, W: 12, H: 6},
+		{X: 0, Y: 11, W: 12, H: 5}, {X: 0, Y: 17, W: 24, H: 2},
+	}
+	if len(panels) != len(want) {
+		t.Fatalf("got %d panels, want %d", len(panels), len(want))
+	}
+	for i, pos := range want {
+		if panels[i].ID != i+1 || panels[i].GridPos != pos {
+			t.Errorf("panel %d: got id %d at %+v, want id %d at %+v", i, panels[i].ID, panels[i].GridPos, i+1, pos)
+		}
+	}
+}
+
 // TestNormalizeBoardTemplateVars exercises multi-value, include-all, and
 // single-value template variable normalization end to end.
 func TestNormalizeBoardTemplateVars(t *testing.T) {
