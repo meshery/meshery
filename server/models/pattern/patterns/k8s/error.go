@@ -9,7 +9,7 @@ import (
 const (
 	ErrDryRunCode       = "meshery-server-1318"
 	ErrWaitForReadyCode = "meshery-server-1532"
-	ErrCRDNotServedCode = "meshery-server-1534"
+	ErrCRDNotServedCode = "meshery-server-1536"
 )
 
 func ErrDryRun(err error, obj string) error {

@@ -87,6 +87,7 @@ const (
 	ErrSignupTimeoutCode                  = "mesheryctl-1274"
 	ErrSignupTerminalRequiredCode         = "mesheryctl-1275"
 	ErrSignupUnexpectedResponseCode       = "mesheryctl-1276"
+	ErrSignupPromptCode                   = "mesheryctl-1292"
 	ErrPrerequisitesNotMetCode            = "mesheryctl-1279"
 	ErrOperatorPodsMissingCode            = "mesheryctl-1280"
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
@@ -741,6 +742,18 @@ func ErrSignupTerminalRequired() error {
 		[]string{"The password and the emailed verification code are read from the terminal, and none is attached."},
 		[]string{"mesheryctl is running in a script, a pipeline or with redirected input"},
 		[]string{"Run `mesheryctl system signup` from an interactive terminal"})
+}
+
+// ErrSignupPrompt is returned when a sign-up prompt fails for a reason other
+// than Ctrl+C, so the cause is not reported as a cancelled prompt.
+func ErrSignupPrompt(err error) error {
+	return errors.New(
+		ErrSignupPromptCode,
+		errors.Alert,
+		[]string{"Could not read sign-up input"},
+		[]string{err.Error()},
+		[]string{"The terminal input closed or could not be read, for example because it is not an interactive terminal"},
+		[]string{"Run `mesheryctl system signup` from an interactive terminal, or use `mesheryctl system signup start` with flags in scripts"})
 }
 
 // ErrSignupUnexpectedResponse is returned when the provider answers outside the sign-up contract.

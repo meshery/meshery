@@ -136,7 +136,9 @@ Name: **"Local"** (legacy alias: **"None"**)
 - No user authentication.
 - Immediate login - users are redirected directly to the dashboard without authentication prompts.
 - Performance results are stored in the container-local database, including when
-  remote shipping cannot proceed; local storage is ephemeral.
+  remote shipping cannot proceed; local storage is ephemeral by default. See
+  [Meshery Database]({{< ref "concepts/architecture/database/index.md" >}}) for
+  the deployments that keep it.
 - Locally installed navigator and account extensions are restored at startup
   from the local capabilities database. Install and removal operations retry
   restoration before changing extension state and fail if persisted capabilities
