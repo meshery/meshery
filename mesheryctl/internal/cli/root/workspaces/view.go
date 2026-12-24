@@ -40,6 +40,7 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 	matches := []workspace.AvailableWorkspace{}
 	seenWorkspaceIDs := make(map[uuid.UUID]struct{})
 	var expectedTotalCount int64
+	var rowsRead int64
 	for page := 0; ; page++ {
 		query := url.Values{}
 		query.Set("orgId", orgID)
@@ -89,7 +90,8 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 		if page == 0 {
 			expectedTotalCount = totalCount
 		}
-		if int64((page+1)*pageSize) >= totalCount {
+		rowsRead += int64(len(data.Workspaces))
+		if rowsRead >= totalCount {
 			break
 		}
 	}

@@ -837,7 +837,10 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 // accepting both the current "totalCount" field and the legacy "total_count" field.
 func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
 	for _, key := range []string{"totalCount", "total_count"} {
-		if v, ok := dat[key]; ok && v != nil {
+		if v, ok := dat[key]; ok {
+			if v == nil {
+				return 0, false
+			}
 			switch val := v.(type) {
 			case float64:
 				if val < 0 {
@@ -864,6 +867,7 @@ func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
 					return parsed, true
 				}
 			}
+			return 0, false
 		}
 	}
 	return 0, false

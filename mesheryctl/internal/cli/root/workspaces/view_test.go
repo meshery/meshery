@@ -585,7 +585,7 @@ func TestViewWorkspace_UUIDShapedNameContinuesAfterEmptyPage(t *testing.T) {
 			switch req.URL.Query().Get("page") {
 			case "0":
 				firstPageRequested = true
-				return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, nil, 11)), nil
+				return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, nil, 1)), nil
 			case "1":
 				secondPageRequested = true
 				row := workspaceSearchPageRow{
@@ -593,7 +593,7 @@ func TestViewWorkspace_UUIDShapedNameContinuesAfterEmptyPage(t *testing.T) {
 					Name:           uuidName,
 					OrganizationID: orgID,
 				}
-				return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, []workspaceSearchPageRow{row}, 11)), nil
+				return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, []workspaceSearchPageRow{row}, 1)), nil
 			default:
 				t.Errorf("unexpected page %q", req.URL.Query().Get("page"))
 				return httpmock.NewStringResponse(http.StatusBadRequest, "unexpected page"), nil
@@ -607,6 +607,69 @@ func TestViewWorkspace_UUIDShapedNameContinuesAfterEmptyPage(t *testing.T) {
 	}
 	if !firstPageRequested || !secondPageRequested {
 		t.Fatalf("expected both search pages to be checked, got page 0=%t page 1=%t", firstPageRequested, secondPageRequested)
+	}
+	if len(matches) != 1 || matches[0].Name != uuidName {
+		t.Fatalf("expected one exact workspace match, got %#v", matches)
+	}
+}
+
+func TestFindExactWorkspaceNameMatchesContinuesUntilReportedRowsAreRead(t *testing.T) {
+	utils.SetupContextEnv(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = prevToken }()
+
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	const (
+		uuidName = "550e8400-e29b-41d4-a716-446655440000"
+		orgID    = "da154170-4582-46d7-8c0f-ea5f1964776d"
+	)
+	pageRows := map[string][]workspaceSearchPageRow{
+		"0": {},
+		"1": {},
+		"2": {{
+			ID:             "0dd47d1a-d1c9-47dc-897c-40bf4a71d96b",
+			Name:           uuidName,
+			OrganizationID: orgID,
+		}},
+	}
+	for i := 0; i < 10; i++ {
+		page := "0"
+		if i >= 6 {
+			page = "1"
+		}
+		pageRows[page] = append(pageRows[page], workspaceSearchPageRow{
+			ID:             fmt.Sprintf("0dd47d1a-d1c9-47dc-897c-%012d", i+1),
+			Name:           "another-workspace",
+			OrganizationID: orgID,
+		})
+	}
+	var requestedPages []string
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			page := req.URL.Query().Get("page")
+			requestedPages = append(requestedPages, page)
+			rows, ok := pageRows[page]
+			if !ok {
+				t.Errorf("unexpected page request: %s", page)
+				return httpmock.NewStringResponse(http.StatusBadRequest, "unexpected page"), nil
+			}
+			return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, rows, 11)), nil
+		},
+	)
+
+	matches, err := findExactWorkspaceNameMatches(uuidName, orgID)
+	if err != nil {
+		t.Fatalf("expected exact match after reading all 11 rows, got error: %v", err)
+	}
+	if len(requestedPages) != 3 || requestedPages[2] != "2" {
+		t.Fatalf("expected pages 0, 1, and 2 to be requested, got %v", requestedPages)
 	}
 	if len(matches) != 1 || matches[0].Name != uuidName {
 		t.Fatalf("expected one exact workspace match, got %#v", matches)

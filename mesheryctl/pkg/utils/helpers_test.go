@@ -96,6 +96,30 @@ func TestParseTotalCountRejectsNegativeRepresentations(t *testing.T) {
 	}
 }
 
+func TestParseTotalCountDoesNotFallBackFromInvalidCurrentField(t *testing.T) {
+	tests := []struct {
+		name string
+		data map[string]interface{}
+	}{
+		{
+			name: "invalid current field",
+			data: map[string]interface{}{"totalCount": "invalid", "total_count": 10},
+		},
+		{
+			name: "null current field",
+			data: map[string]interface{}{"totalCount": nil, "total_count": 10},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got, ok := ParseTotalCount(tt.data); got != 0 || ok {
+				t.Fatalf("ParseTotalCount(%v) = (%d, %t), want (0, false)", tt.data, got, ok)
+			}
+		})
+	}
+}
+
 type mockCloser struct {
 	closeFunc func() error
 }
