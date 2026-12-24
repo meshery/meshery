@@ -129,7 +129,7 @@ func TestExportCmd(t *testing.T) {
 				{url: base + "/api/filter/download/" + exportRolloutID, rawBody: &empty, code: 200},
 			},
 			wantErrCode: ErrEmptyFilterFileCode,
-			wantErrText: exportRolloutID,
+			wantErrText: "Meshery Server returned an empty WASM file for filter RolloutAndIstio",
 		},
 		{
 			name: "download failure is reported with the filter ID",
@@ -140,7 +140,7 @@ func TestExportCmd(t *testing.T) {
 				{url: base + "/api/filter/download/" + exportRolloutID, rawBody: &notFound, code: 404},
 			},
 			wantErrCode: ErrExportFilterCode,
-			wantErrText: "failed to download the WASM file of filter " + exportRolloutID + ": filter not found",
+			wantErrText: "failed to download the WASM file of filter RolloutAndIstio: filter not found",
 		},
 		{
 			name: "unknown name",

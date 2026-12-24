@@ -96,12 +96,18 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 			filterName = filter.Name
 		}
 
+		// Name the filter the way it was given, as filter delete does.
+		label := filterID
+		if !isValidID {
+			label = filterName
+		}
+
 		data, err := api.FetchData("api/filter/download/" + filterID)
 		if err != nil {
-			return ErrExportFilter(err, filterID, subCmdUsed)
+			return ErrExportFilter(err, label, subCmdUsed)
 		}
 		if len(data) == 0 {
-			return ErrEmptyFilterFile(filterID, subCmdUsed)
+			return ErrEmptyFilterFile(label, subCmdUsed)
 		}
 
 		outputFile := filterExportFlags.OutputFile
