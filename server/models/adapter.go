@@ -19,6 +19,16 @@ var (
 
 var ListAvailableAdapters = []Adapter{Istio, Linkerd, Consul, Kuma, NSM, Cilium, Traefik}
 
+// AdapterImageChannel returns the Docker Hub channel for the named adapter.
+func AdapterImageChannel(name, channel string) string {
+	switch name {
+	case Consul.Name, NSM.Name:
+		return "edge"
+	default:
+		return channel
+	}
+}
+
 // Adapter represents an adapter in Meshery
 type Adapter struct {
 	Location     string                       `json:"adapterLocation"`

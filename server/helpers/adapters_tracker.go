@@ -236,7 +236,7 @@ func (a *AdaptersTracker) deployAdapter(ctx context.Context, adapter models.Adap
 			}
 		}
 
-		adapterImage := "meshery/" + adapter.Name + ":stable-latest"
+		adapterImage := fmt.Sprintf("meshery/%s:%s-latest", adapter.Name, models.AdapterImageChannel(adapter.Name, "stable"))
 
 		resp, err := cli.ImagePull(ctx, adapterImage, image.PullOptions{})
 		if err != nil {

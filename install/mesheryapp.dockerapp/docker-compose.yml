@@ -24,14 +24,14 @@ services:
       - "${linkerd.port}:10001"
     x-enabled: ${linkerd.enabled}
   meshery-consul:
-    image: meshery/meshery-consul:stable-latest
+    image: meshery/meshery-consul:edge-latest
     labels:
       - ${labels.watchtower}
     ports:
       - "${consul.port}:10002"
     x-enabled: ${consul.enabled}
   meshery-nsm:
-    image: meshery/meshery-nsm:stable-latest
+    image: meshery/meshery-nsm:edge-latest
     labels:
       - ${labels.watchtower}
     ports:

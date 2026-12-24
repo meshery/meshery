@@ -221,13 +221,16 @@ func TestBuildAllowedDockerServicesUsesEdgeForEdgeOnlyAdapters(t *testing.T) {
 			Image: "meshery/meshery:stable-latest",
 		},
 		"meshery-consul": {
-			Image: "meshery/meshery-consul:edge-latest",
+			Image: "meshery/meshery-consul:stable-latest",
+			Ports: []string{"10002:10002"},
 		},
 		"meshery-nsm": {
-			Image: "meshery/meshery-nsm:edge-latest",
+			Image: "meshery/meshery-nsm:stable-latest",
+			Ports: []string{"10004:10004"},
 		},
 		"meshery-istio": {
 			Image: "meshery/meshery-istio:stable-latest",
+			Ports: []string{"10000:10000"},
 		},
 		"watchtower": {
 			Image: "containrrr/watchtower:latest",
@@ -246,4 +249,5 @@ func TestBuildAllowedDockerServicesUsesEdgeForEdgeOnlyAdapters(t *testing.T) {
 	assert.Equal(t, "meshery/meshery-nsm:edge-latest", allowed["meshery-nsm"].Image)
 	assert.Equal(t, "meshery/meshery-istio:stable-latest", allowed["meshery-istio"].Image)
 	assert.Equal(t, "meshery/meshery:stable-v0.8.0", allowed["meshery"].Image)
+	assert.Contains(t, allowed["meshery"].Environment, "ADAPTER_URLS=meshery-consul:10002 meshery-nsm:10004 meshery-istio:10000")
 }
