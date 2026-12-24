@@ -86,3 +86,17 @@ func TestDesignErrorPartsAreSpaced(t *testing.T) {
 		}
 	}
 }
+
+// Pins one rendered sentence exactly, so a change in how MeshKit joins the
+// parts (or trims them) is caught too, not only a missing space.
+func TestDesignErrorRenderedRemedy(t *testing.T) {
+	err := ErrParseDesignFile(errors.New("boom"))
+	want := "Ensure the design file is a valid Meshery design format. Check for YAML/JSON syntax errors. Validate the design file structure"
+	if got := meshkiterrors.GetRemedy(err); got != want {
+		t.Errorf("remedy = %q, want %q", got, want)
+	}
+	wantCause := "The design file format is invalid or corrupted. The YAML/JSON syntax may be incorrect"
+	if got := meshkiterrors.GetCause(err); got != wantCause {
+		t.Errorf("cause = %q, want %q", got, wantCause)
+	}
+}
