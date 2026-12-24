@@ -9,6 +9,31 @@ import yaml
 
 
 CHART = Path(__file__).resolve().parents[1] / "kubernetes/helm/meshery-operator"
+LEGACY_DEFAULT_RESOURCES = (
+    "grafanas.v1beta1.grafana.integreatly.org",
+    "prometheuses.v1.monitoring.coreos.com",
+    "namespaces.v1.",
+    "configmaps.v1.",
+    "nodes.v1.",
+    "secrets.v1.",
+    "persistentvolumes.v1.",
+    "persistentvolumeclaims.v1.",
+    "replicasets.v1.apps",
+    "pods.v1.",
+    "services.v1.",
+    "deployments.v1.apps",
+    "statefulsets.v1.apps",
+    "daemonsets.v1.apps",
+    "ingresses.v1.networking.k8s.io",
+    "endpoints.v1.",
+    "endpointslices.v1.discovery.k8s.io",
+    "cronjobs.v1.batch",
+    "replicationcontrollers.v1.",
+    "storageclasses.v1.storage.k8s.io",
+    "clusterroles.v1.rbac.authorization.k8s.io",
+    "volumeattachments.v1.storage.k8s.io",
+    "apiservices.v1.apiregistration.k8s.io",
+)
 
 
 def render_whitelist(value=None):
@@ -24,10 +49,18 @@ def render_whitelist(value=None):
 
 class MeshSyncWhitelistTest(unittest.TestCase):
     def test_saved_default_round_trip(self):
+        expected = [
+            {"Resource": resource, "Events": ["ADDED", "MODIFIED", "DELETED"]}
+            for resource in LEGACY_DEFAULT_RESOURCES
+        ]
         default = render_whitelist()
         self.assertIsInstance(default, str)
-        self.assertTrue(json.loads(default))
-        self.assertEqual(render_whitelist(default), default)
+        self.assertEqual(json.loads(default), expected)
+
+        saved = render_whitelist(default)
+        self.assertIsInstance(saved, str)
+        self.assertEqual(json.loads(saved), expected)
+        self.assertEqual(saved, default)
 
     def test_custom_whitelist(self):
         entries = [{"Resource": "configmaps.v1.", "Events": ["ADDED"]}]

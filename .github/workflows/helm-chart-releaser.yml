@@ -17,7 +17,6 @@ on:
       - 'install/scripts/test_cilium_service_account.py'
       - 'install/scripts/test_operator_hook_names.py'
       - 'install/scripts/test_meshsync_broker_namespace.py'
-      - 'install/scripts/test_meshsync_whitelist.py'
       - 'install/scripts/test_meshery_ingress.py'
   workflow_call:      
   workflow_dispatch:
