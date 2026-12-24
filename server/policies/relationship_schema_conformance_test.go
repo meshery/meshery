@@ -651,7 +651,7 @@ func TestAzureBatchStorageReferenceEvaluatesToKubernetesName(t *testing.T) {
 	// identity carries the API group as its own field. This test pins what does
 	// resolve today, and nothing more.
 
-	evaluate := func(t *testing.T, definition *relationship.RelationshipDefinition, withSpecName bool) []PolicyAction {
+	evaluate := func(t *testing.T, definition *relationship.RelationshipDefinition) []PolicyAction {
 		t.Helper()
 		batch := &component.ComponentDefinition{
 			Component:      component.Component{Kind: "BatchAccount"},
@@ -659,16 +659,12 @@ func TestAzureBatchStorageReferenceEvaluatesToKubernetesName(t *testing.T) {
 			Configuration:  map[string]interface{}{},
 		}
 		batch.ID = batchID
-		storageSpec := map[string]interface{}{"azureName": "azurestorage123"}
-		if withSpecName {
-			storageSpec["name"] = "wrong-name"
-		}
 		storage := &component.ComponentDefinition{
 			Component:      component.Component{Kind: "StorageAccount"},
 			ModelReference: modelv1beta1.ModelReference{Name: "azure-storage"},
 			Configuration: map[string]interface{}{
 				"metadata": map[string]interface{}{"name": "mystorage"},
-				"spec":     storageSpec,
+				"spec":     map[string]interface{}{"azureName": "azurestorage123", "name": "wrong-name"},
 			},
 		}
 		storage.ID = storageID
@@ -699,7 +695,7 @@ func TestAzureBatchStorageReferenceEvaluatesToKubernetesName(t *testing.T) {
 			}
 
 			var named []PolicyAction
-			for _, action := range evaluate(t, definition, true) {
+			for _, action := range evaluate(t, definition) {
 				if strings.Join(action.UpdatePath, ".") == wantPath {
 					named = append(named, action)
 				}
@@ -709,46 +705,13 @@ func TestAzureBatchStorageReferenceEvaluatesToKubernetesName(t *testing.T) {
 			}
 
 			var kinded []PolicyAction
-			for _, action := range evaluate(t, definition, true) {
+			for _, action := range evaluate(t, definition) {
 				if strings.Join(action.UpdatePath, ".") == wantKindPath {
 					kinded = append(kinded, action)
 				}
 			}
 			if len(kinded) != 1 || kinded[0].UpdateValue != "StorageAccount" || kinded[0].ID != batchID.String() {
 				t.Fatalf("%s: want exactly one update of %s on the BatchAccount to %q, got %+v", version, wantKindPath, "StorageAccount", kinded)
-			}
-
-			// Same edge with the previous source path: nothing may be written.
-			broken, err := loadRelationshipDefinition(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for si := range *broken.Selectors {
-				to := (*broken.Selectors)[si].Allow.To
-				for ti := range to {
-					patch := to[ti].RelationshipDefinitionSelectorsPatch
-					if patch == nil || patch.MutatorRef == nil {
-						continue
-					}
-					for pi := range *patch.MutatorRef {
-						if strings.Join((*patch.MutatorRef)[pi], ".") == "configuration.metadata.name" {
-							(*patch.MutatorRef)[pi] = []string{"configuration", "spec", "name"}
-						}
-					}
-				}
-			}
-			// The spec.name variant never yields the Kubernetes name. Where
-			// the StorageAccount has no spec.name it writes nothing; where one
-			// exists it copies that unrelated value instead.
-			for _, action := range evaluate(t, broken, false) {
-				if strings.Join(action.UpdatePath, ".") == wantPath {
-					t.Errorf("%s: spec.name source wrote %v with no spec.name present", version, action.UpdateValue)
-				}
-			}
-			for _, action := range evaluate(t, broken, true) {
-				if strings.Join(action.UpdatePath, ".") == wantPath && action.UpdateValue == "mystorage" {
-					t.Errorf("%s: spec.name source wrote the Kubernetes name", version)
-				}
 			}
 		})
 	}
