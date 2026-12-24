@@ -1556,6 +1556,130 @@ func TestEvaluateRelationshipPolicy_Success_ResponsePayloadStructure(t *testing.
 	assertSuccessResponseKeys(t, rec.Body.Bytes())
 }
 
+func TestEvaluateRelationshipPolicy_EndpointSliceUsesServiceName(t *testing.T) {
+	logger := newTestLogger(t)
+	h := &Handler{
+		log:         logger,
+		evalTracker: newEvaluationTracker(),
+		GoEngine:    gopolicies.NewGoEngine(logger),
+	}
+
+	provider := &models.DefaultLocalProvider{}
+	provider.Initialize()
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	epID := uuid.Must(uuid.FromString("00000000-0000-0000-0000-000000000001"))
+	svcID := uuid.Must(uuid.FromString("00000000-0000-0000-0000-000000000002"))
+	ep := &component.ComponentDefinition{
+		Component:   component.Component{Kind: "EndpointSlice"},
+		DisplayName: "web-1",
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"labels": map[string]interface{}{
+					"kubernetes.io/service-name": "other",
+				},
+			},
+		},
+	}
+	ep.ID = epID
+
+	svc := &component.ComponentDefinition{
+		Component:   component.Component{Kind: "Service"},
+		DisplayName: "web",
+		ModelReference: model.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{"name": "web"},
+		},
+	}
+	svc.ID = svcID
+
+	mutatedRef := relationship.MutatedRef{{"configuration", "metadata", "labels", "kubernetes.io/service-name"}}
+	mutatorRef := relationship.MutatorRef{{"configuration", "metadata", "name"}}
+	status := relationship.RelationshipDefinitionStatus("approved")
+	rel := &relationship.RelationshipDefinition{
+		Kind:             relationship.Hierarchical,
+		RelationshipType: "parent",
+		SubType:          "wallet",
+		Status:           &status,
+		Model:            model.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			relationship.SelectorSetItem{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{
+						ID:   &svcID,
+						Kind: strPtr("Service"),
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatorRef: &mutatorRef,
+						},
+					}},
+					To: []relationship.SelectorItem{{
+						ID:   &epID,
+						Kind: strPtr("EndpointSlice"),
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatedRef: &mutatedRef,
+						},
+					}},
+				},
+			},
+		},
+	}
+
+	design := pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{ep, svc},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+	payload, err := json.Marshal(pattern.EvaluationRequest{Design: design})
+	require.NoError(t, err)
+
+	evaluate := func() pattern.EvaluationResponse {
+		req := httptest.NewRequest(http.MethodPost, "/api/policy/relationship/evaluate", bytes.NewReader(payload))
+		rec := httptest.NewRecorder()
+		h.EvaluateRelationshipPolicy(rec, req, nil, user, provider)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var resp pattern.EvaluationResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		payload, err = json.Marshal(pattern.EvaluationRequest{Design: resp.Design})
+		require.NoError(t, err)
+		return resp
+	}
+
+	first := evaluate()
+	firstLabel := ""
+	for _, comp := range first.Design.Components {
+		if comp.Component.Kind == "EndpointSlice" {
+			meta := comp.Configuration["metadata"].(map[string]interface{})
+			labels := meta["labels"].(map[string]interface{})
+			firstLabel = labels["kubernetes.io/service-name"].(string)
+		}
+	}
+	require.Equal(t, "web", firstLabel)
+	t.Logf("conflicting EndpointSlice label -> evaluated service-name=%q", firstLabel)
+
+	secondPayload := pattern.EvaluationRequest{}
+	require.NoError(t, json.Unmarshal(payload, &secondPayload))
+	for _, comp := range secondPayload.Design.Components {
+		if comp.Component.Kind == "Service" {
+			meta := comp.Configuration["metadata"].(map[string]interface{})
+			meta["name"] = "web-v2"
+		}
+	}
+	payload, err = json.Marshal(secondPayload)
+	require.NoError(t, err)
+
+	second := evaluate()
+	secondLabel := ""
+	for _, comp := range second.Design.Components {
+		if comp.Component.Kind == "EndpointSlice" {
+			meta := comp.Configuration["metadata"].(map[string]interface{})
+			labels := meta["labels"].(map[string]interface{})
+			secondLabel = labels["kubernetes.io/service-name"].(string)
+		}
+	}
+	require.Equal(t, "web-v2", secondLabel)
+	t.Logf("Service metadata.name=web-v2 -> EndpointSlice service-name=%q", secondLabel)
+}
+
 // A relationship registered while the server is running must apply to the next
 // evaluation, without restarting the server or reloading the engine.
 func TestEvaluateDesign_UsesRelationshipsRegisteredAtRuntime(t *testing.T) {
