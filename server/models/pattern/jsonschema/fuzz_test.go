@@ -28,12 +28,30 @@ func FuzzValidateBytes(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, schema, data []byte) {
 		err := ValidateBytes(context.Background(), schema, data)
-		if err == nil {
+
+		// Decide independently of the returned error type whether the schema
+		// is loadable: Load is the same step ValidateBytes runs first, so it
+		// classifies the schema without trusting ValidateBytes's own error.
+		if _, loadErr := Load(schema); loadErr != nil {
+			// A schema that fails to load must surface as an error wrapping
+			// ErrSchemaCreate, and never as a *ValidationError or nil.
+			if err == nil {
+				t.Fatalf("schema failed to load (%v) but ValidateBytes returned nil", loadErr)
+			}
+			if !errors.Is(err, ErrSchemaCreate) {
+				t.Fatalf("schema-load failure not reported as ErrSchemaCreate: %v", err)
+			}
+			var ve *ValidationError
+			if errors.As(err, &ve) {
+				t.Fatalf("schema-load failure reported as a *ValidationError: %v", err)
+			}
 			return
 		}
-		var ve *ValidationError
-		if errors.As(err, &ve) && errors.Is(err, ErrSchemaCreate) {
-			t.Fatalf("ValidateBytes returned an error that is both a *ValidationError and wraps ErrSchemaCreate: %v", err)
+
+		// The schema loaded, so no error ValidateBytes returns may claim a
+		// schema-load failure.
+		if err != nil && errors.Is(err, ErrSchemaCreate) {
+			t.Fatalf("schema loaded but ValidateBytes reported a schema-load failure: %v", err)
 		}
 	})
 }
@@ -97,10 +115,11 @@ func FuzzFormatValidators(f *testing.F) {
 		// uri: accepted => url.Parse succeeds, a scheme is present, and there
 		// are no space or control characters.
 		if validURI(s) == nil {
-			if _, err := url.Parse(s); err != nil {
+			u, err := url.Parse(s)
+			if err != nil {
 				t.Fatalf("validURI(%q) accepted a value url.Parse rejects: %v", s, err)
 			}
-			if !schemePrefix.MatchString(s) {
+			if u.Scheme == "" {
 				t.Fatalf("validURI(%q) accepted a value with no scheme", s)
 			}
 			for _, r := range s {
