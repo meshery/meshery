@@ -64,11 +64,15 @@ func ErrFetchFilter(err error) error {
 }
 
 func ErrDeleteFilter(err error, filterName string, subCmdUsed string) error {
-	return errors.New(ErrDeleteFilterCode, errors.Alert,
+	e := errors.New(ErrDeleteFilterCode, errors.Alert,
 		[]string{"Failed to delete filter"},
-		[]string{fmt.Sprintf("failed to delete filter %s", filterName), err.Error()},
+		[]string{fmt.Sprintf("failed to delete filter %s", filterName)},
 		[]string{"Unable to delete the specified filter"},
 		[]string{"Verify the filter exists using `mesheryctl filter list`", formatErrorWithReference(subCmdUsed)})
+	// MeshKit joins parts with "." and no space, so the cause goes into the
+	// first part.
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrFilterNotFound(filterNameOrID string, subCmdUsed string) error {
