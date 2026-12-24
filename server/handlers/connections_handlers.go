@@ -614,67 +614,6 @@ func sortConnections(conns []*connections.Connection, order string) {
 	})
 }
 
-// GetConnectionsByKind is an internal handler that fetches connections filtered by kind.
-// Note: This handler is used internally by other handlers (e.g., GrafanaConfigHandler, PrometheusConfigHandler)
-// and is not exposed as an HTTP route since the route was deprecated in schemas v0.8.115.
-func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	if user == nil {
-		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
-		return
-	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
-		return
-	}
-
-	q := req.URL.Query()
-	connectionKind := mux.Vars(req)["connectionKind"]
-	page, _ := strconv.Atoi(q.Get("page"))
-	order := q.Get("order")
-	search := q.Get("search")
-	pageSize, _ := strconv.Atoi(q.Get("pagesize"))
-
-	if pageSize > 25 {
-		pageSize = 25
-	}
-	if pageSize <= 0 {
-		pageSize = 10
-	}
-	if page < 0 {
-		page = 0
-	}
-	if order == "" {
-		order = "updated_at desc"
-	}
-
-	h.log.Debug(fmt.Sprintf("page: %d, page size: %d, search: %s, order: %s, kind: %s", page+1, pageSize, search, order, connectionKind))
-
-	// Use GetConnections with kind filter
-	connectionsPage, err := provider.GetConnections(req, user.ID.String(), page, pageSize, search, order, "", nil, []string{connectionKind}, nil, "")
-	obj := "connections"
-
-	if err != nil {
-		// Provider implementations return a mix of bare errors and
-		// MeshKit-wrapped ones depending on whether the failure was
-		// inside DoRequest, in unmarshal, or in the local DAO. Wrap
-		// uniformly so the JSON envelope always carries MeshKit
-		// metadata.
-		wrappedErr := ErrGetConnections(err)
-		h.log.Error(wrappedErr)
-		writeMeshkitError(w, wrappedErr, http.StatusInternalServerError)
-		return
-	}
-
-	if err := json.NewEncoder(w).Encode(connectionsPage); err != nil {
-		h.log.Error(models.ErrEncoding(err, obj))
-		writeMeshkitError(w, models.ErrEncoding(err, obj), http.StatusInternalServerError)
-		return
-	}
-}
-
 func (h *Handler) GetConnectionByID(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	if provider == nil {
 		if h.log != nil {
