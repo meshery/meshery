@@ -550,9 +550,7 @@ describe('buildVarValues', () => {
         expect(query.startsWith(`up{pod=~${quote}`)).toBe(true);
         const body = query.slice(`up{pod=~${quote}`.length, -(quote.length + 1));
         const pattern =
-          quote === '`'
-            ? body
-            : (JSON.parse(`"${body.replaceAll("\\'", "'")}"`) as string);
+          quote === '`' ? body : (JSON.parse(`"${body.replaceAll("\\'", "'")}"`) as string);
         const re = new RegExp(`^(?:${pattern})$`);
         expect(re.test(match)).toBe(true);
         expect(re.test(nonMatch)).toBe(false);
