@@ -278,17 +278,6 @@ func applyBrokerCR(
 	result *ControllersConfigApplyResult,
 ) error {
 	crClient := kubeClient.DynamicKubeClient.Resource(brokerGVR).Namespace(controllersNamespace)
-	if _, err := crClient.Get(ctx, brokerCRName, metav1.GetOptions{}); err != nil {
-		if k8serrors.IsNotFound(err) || isNoKindMatch(err) {
-			result.Skipped = append(result.Skipped, "Broker custom resource not present; broker settings apply when the Meshery Operator is deployed")
-			if cfg != nil && (cfg.Version != nil || cfg.Replicas != nil || cfg.Service != nil) {
-				result.Pending = true
-			}
-			return nil
-		}
-		return err
-	}
-
 	spec := map[string]interface{}{}
 	if cfg != nil {
 		if cfg.Version != nil {
@@ -318,6 +307,17 @@ func applyBrokerCR(
 				spec["service"] = service
 			}
 		}
+	}
+
+	if _, err := crClient.Get(ctx, brokerCRName, metav1.GetOptions{}); err != nil {
+		if k8serrors.IsNotFound(err) || isNoKindMatch(err) {
+			result.Skipped = append(result.Skipped, "Broker custom resource not present; broker settings apply when the Meshery Operator is deployed")
+			if len(spec) > 0 {
+				result.Pending = true
+			}
+			return nil
+		}
+		return err
 	}
 
 	applyConfig := map[string]interface{}{

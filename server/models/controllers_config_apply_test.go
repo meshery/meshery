@@ -786,6 +786,11 @@ func TestApplyControllersConfigReportsAbsentTargetsAsSkipped(t *testing.T) {
 			wantPending: true,
 		},
 		{
+			name:    "empty broker service, broker missing",
+			present: []string{ccMeshSyncCRPath, ccDeploymentPath},
+			cfg:     &controllersconfig.MesheryControllersConfig{Broker: &controllersconfig.MesheryBrokerConfig{Service: &controllersconfig.MesheryBrokerServiceConfig{}}},
+		},
+		{
 			name:    "custom resource settings, only the deployment missing",
 			present: []string{ccMeshSyncCRPath, ccBrokerCRPath},
 			cfg:     &controllersconfig.MesheryControllersConfig{Meshsync: &controllersconfig.MeshSyncConfig{Replicas: ccInt(3)}},
