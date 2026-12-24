@@ -310,7 +310,7 @@ export function fortioResultToJsChartData(rawdata, res) {
   const histogramData = res.DurationHistogram?.Data;
   if (!Array.isArray(histogramData) || histogramData.length === 0) {
     return {
-      title: [...makeTitle(rawdata, res), 'No latency samples'],
+      title: ['No latency samples', ...makeTitle(rawdata, res)],
       metadata: getMetadata(rawdata, res),
       dataP: [],
       dataH: [],
