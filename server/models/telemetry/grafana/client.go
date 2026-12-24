@@ -557,9 +557,9 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 		if len(children) == 0 {
 			continue
 		}
-		// Saved child coordinates reflect the layout when the row was last
-		// expanded. Anchor the group below its current header and insert its
-		// height into the outer grid before placing subsequent siblings.
+		// A collapsed row can retain stale absolute Y coordinates from its
+		// expanded layout. Measure the group from its earliest child so that
+		// translating it to the new anchor preserves the spacing within it.
 		top := children[0].GridPos.Y
 		bottom := top
 		for _, child := range children {
