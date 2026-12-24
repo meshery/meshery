@@ -77,7 +77,7 @@ class MeshSyncWhitelistTest(unittest.TestCase):
                 self.assertIn("watchConfig.whitelist must be a nonempty string", result.stderr)
 
     def test_rejects_strings_that_do_not_contain_a_json_array(self):
-        for value in ('""', '"  "', "null", '"null"', "{}", '"{}"', "["):
+        for value in ('""', '"  "', "''", "'  '", "null", '"null"', "{}", '"{}"', "["):
             with self.subTest(value=value):
                 result = render(value)
                 self.assertNotEqual(result.returncode, 0)
@@ -86,12 +86,20 @@ class MeshSyncWhitelistTest(unittest.TestCase):
     def test_custom_whitelist(self):
         entries = [{"Resource": "configmaps.v1.", "Events": ["ADDED"]}]
         plain = json.dumps(entries)
+        apostrophe_entries = [{"Resource": "example's.v1.", "Events": ["ADDED"]}]
         for name, value, expected in (
             ("plain", plain, entries),
             ("multiline", json.dumps(entries, indent=2), entries),
-            ("legacy", json.dumps(plain), entries),
+            ("legacy double quotes", json.dumps(plain), entries),
+            ("legacy single quotes", "'" + plain + "'", entries),
+            (
+                "legacy escaped apostrophe",
+                """'[{"Resource":"example''s.v1.","Events":["ADDED"]}]'""",
+                apostrophe_entries,
+            ),
             ("empty array", "[]", []),
-            ("legacy empty array", '"[]"', []),
+            ("legacy double-quoted empty array", '"[]"', []),
+            ("legacy single-quoted empty array", "'[]'", []),
         ):
             with self.subTest(name=name):
                 rendered = render_whitelist(value)

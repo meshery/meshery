@@ -16,11 +16,15 @@ spec:
       {{- if not (kindIs "string" $whitelist) }}
       {{- fail $whitelistError }}
       {{- end }}
-      {{- $decoded := fromJsonArray (printf "[%s]" $whitelist) }}
-      {{- if and (eq (len $decoded) 1) (kindIs "string" (first $decoded)) }}
-      {{- $whitelist = first $decoded }}
-      {{- $decoded = fromJsonArray (printf "[%s]" $whitelist) }}
+      {{- $trimmed := trim $whitelist }}
+      {{- if or (hasPrefix "'" $trimmed) (hasPrefix "\"" $trimmed) }}
+      {{- $legacy := fromYaml (printf "value:%s" (nindent 2 $trimmed)) }}
+      {{- if or (ne (len $legacy) 1) (not (kindIs "string" $legacy.value)) }}
+      {{- fail $whitelistError }}
       {{- end }}
+      {{- $whitelist = $legacy.value }}
+      {{- end }}
+      {{- $decoded := fromJsonArray (printf "[%s]" $whitelist) }}
       {{- if or (ne (len $decoded) 1) (not (kindIs "slice" (first $decoded))) }}
       {{- fail $whitelistError }}
       {{- end }}
