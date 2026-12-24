@@ -1,6 +1,10 @@
 package system
 
 import (
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/pem"
 	"flag"
 	"fmt"
 	"io"
@@ -248,7 +252,6 @@ func TestPreRunDockerCheckFailure(t *testing.T) {
 	if utils.RerunWithoutDockerTLSEnv(t) {
 		return
 	}
-	const prompt = "Start Docker now"
 
 	tests := []struct {
 		name          string
@@ -290,38 +293,189 @@ func TestPreRunDockerCheckFailure(t *testing.T) {
 				t.Setenv("DOCKER_HOST", "tcp://"+server.Listener.Addr().String())
 			}
 
-			// Answer no, so the test never starts Docker.
-			previousSilent := utils.SilentFlag
-			utils.SilentFlag = false
-			t.Cleanup(func() { utils.SilentFlag = previousSilent })
-			stdinR, stdinW, err := os.Pipe()
-			assert.NoError(t, err)
-			_, _ = stdinW.WriteString("n\n")
-			_ = stdinW.Close()
-			stdoutR, stdoutW, err := os.Pipe()
-			assert.NoError(t, err)
-			stdin, stdout := os.Stdin, os.Stdout
-			os.Stdin, os.Stdout = stdinR, stdoutW
-			t.Cleanup(func() {
-				os.Stdin, os.Stdout = stdin, stdout
-				_ = stdinR.Close()
-				_ = stdoutR.Close()
-			})
-
-			hc, err := NewHealthChecker(&HealthCheckOptions{IsPreRunE: true, Subcommand: "status"})
-			assert.NoError(t, err)
-			err = hc.runDockerHealthChecks()
-
-			os.Stdout = stdout
-			_ = stdoutW.Close()
-			printed, readErr := io.ReadAll(stdoutR)
-			assert.NoError(t, readErr)
+			prompted, err := runPreRunDockerCheck(t)
 
 			assert.Equal(t, tt.wantCode, errors.GetCode(err))
 			assert.ErrorContains(t, err, tt.wantErr)
 			assert.NotContains(t, fmt.Sprint(err), "Meshery is not running locally")
-			assert.Equal(t, tt.wantPrompt, strings.Contains(string(printed), prompt))
+			assert.Equal(t, tt.wantPrompt, prompted)
 			assert.Equal(t, tt.wantPrompt, strings.Contains(buf.String(), "Docker is not running"))
+		})
+	}
+}
+
+// runPreRunDockerCheck runs the Docker check that comes before a command and reports
+// whether it offered to start Docker.
+func runPreRunDockerCheck(t *testing.T) (bool, error) {
+	t.Helper()
+	// Answer no, so the test never starts Docker.
+	previousSilent := utils.SilentFlag
+	utils.SilentFlag = false
+	t.Cleanup(func() { utils.SilentFlag = previousSilent })
+	stdinR, stdinW, err := os.Pipe()
+	assert.NoError(t, err)
+	_, _ = stdinW.WriteString("n\n")
+	_ = stdinW.Close()
+	stdoutR, stdoutW, err := os.Pipe()
+	assert.NoError(t, err)
+	stdin, stdout := os.Stdin, os.Stdout
+	os.Stdin, os.Stdout = stdinR, stdoutW
+	t.Cleanup(func() {
+		os.Stdin, os.Stdout = stdin, stdout
+		_ = stdinR.Close()
+		_ = stdoutR.Close()
+	})
+
+	hc, err := NewHealthChecker(&HealthCheckOptions{IsPreRunE: true, Subcommand: "status"})
+	assert.NoError(t, err)
+	err = hc.runDockerHealthChecks()
+
+	os.Stdout = stdout
+	_ = stdoutW.Close()
+	printed, readErr := io.ReadAll(stdoutR)
+	assert.NoError(t, readErr)
+	return strings.Contains(string(printed), "Start Docker now"), err
+}
+
+// useTLSDocker makes a TLS server the active docker context, with the given files
+// as its TLS settings.
+func useTLSDocker(t *testing.T, server *httptest.Server, files map[string][]byte) {
+	t.Helper()
+	dir := t.TempDir()
+	previousDir := dockerconfig.Dir()
+	dockerconfig.SetDir(dir)
+	t.Cleanup(func() { dockerconfig.SetDir(previousDir) })
+	t.Setenv("DOCKER_HOST", "")
+
+	sum := sha256.Sum256([]byte("tls"))
+	id := hex.EncodeToString(sum[:])
+	write := func(path string, data []byte) {
+		assert.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		assert.NoError(t, os.WriteFile(path, data, 0o600))
+	}
+	write(filepath.Join(dir, "config.json"), []byte(`{"currentContext":"tls"}`))
+	write(filepath.Join(dir, "contexts", "meta", id, "meta.json"),
+		[]byte(`{"Name":"tls","Metadata":{},"Endpoints":{"docker":{"Host":"tcp://`+server.Listener.Addr().String()+`"}}}`))
+	for name, data := range files {
+		write(filepath.Join(dir, "contexts", "tls", id, "docker", name), data)
+	}
+}
+
+// requireClientCert makes a server that needs a client certificate the active docker
+// context, without giving it one.
+func requireClientCert(t *testing.T, version uint16) {
+	t.Helper()
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MinVersion: version, MaxVersion: version}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	useTLSDocker(t, server, map[string][]byte{"ca.pem": ca})
+}
+
+// startResettingServer resets every connection after reading the request.
+func startResettingServer(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	assert.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Read(make([]byte, 4096))
+			_ = conn.(*net.TCPConn).SetLinger(0)
+			_ = conn.Close()
+		}
+	}()
+	return listener.Addr().String()
+}
+
+// Permission and certificate errors must be shown instead of offering to start Docker.
+func TestDockerCheckAccess(t *testing.T) {
+	if utils.RerunWithoutDockerTLSEnv(t) {
+		return
+	}
+
+	tests := []struct {
+		name       string
+		setup      func(t *testing.T)
+		wantPrompt bool
+		wantErr    string
+	}{
+		{name: "reachable", setup: func(t *testing.T) {
+			t.Setenv("DOCKER_HOST", startFakeDockerDaemon(t))
+		}},
+		{name: "stopped", wantPrompt: true, setup: func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				t.Skip("Docker is never started automatically on Windows")
+			}
+			host := startFakeDockerDaemon(t)
+			assert.NoError(t, os.Remove(strings.TrimPrefix(host, "unix://")))
+			t.Setenv("DOCKER_HOST", host)
+		}},
+		{name: "connection reset", wantPrompt: true, setup: func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				t.Skip("Docker is never started automatically on Windows")
+			}
+			t.Setenv("DOCKER_HOST", "tcp://"+startResettingServer(t))
+		}},
+		{name: "no permission on the socket", wantErr: "permission denied", setup: func(t *testing.T) {
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				t.Skip("needs a user that socket permissions apply to")
+			}
+			host := startFakeDockerDaemon(t)
+			assert.NoError(t, os.Chmod(strings.TrimPrefix(host, "unix://"), 0))
+			t.Setenv("DOCKER_HOST", host)
+		}},
+		{name: "missing client certificate, TLS 1.2", wantErr: "remote error: tls", setup: func(t *testing.T) {
+			requireClientCert(t, tls.VersionTLS12)
+		}},
+		{name: "missing client certificate, TLS 1.3", wantErr: "remote error: tls", setup: func(t *testing.T) {
+			requireClientCert(t, tls.VersionTLS13)
+		}},
+		{name: "untrusted Docker certificate", wantErr: "failed to verify certificate", setup: func(t *testing.T) {
+			server := httptest.NewTLSServer(http.NotFoundHandler())
+			t.Cleanup(server.Close)
+			// Any file turns TLS on. Without a ca.pem the server isn't trusted.
+			useTLSDocker(t, server, map[string][]byte{"cert.pem": nil})
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupContextTestEnv(t)
+			t.Setenv("DOCKER_CONTEXT", "")
+			tt.setup(t)
+			buf := setupSystemOutCmdTest(t)
+			previousFailure := failure
+			t.Cleanup(func() { failure = previousFailure })
+
+			prompted, err := runPreRunDockerCheck(t)
+			assert.Equal(t, tt.wantPrompt, prompted)
+			switch {
+			case tt.wantPrompt:
+				assert.Equal(t, ErrDockerStartCode, errors.GetCode(err))
+			case tt.wantErr != "":
+				assert.Equal(t, ErrDockerContextCode, errors.GetCode(err))
+				assert.ErrorContains(t, err, tt.wantErr)
+			default:
+				assert.NoError(t, err)
+			}
+
+			// The same through `system check`.
+			buf.Reset()
+			failure = 0
+			hc, err := NewHealthChecker(&HealthCheckOptions{PrintLogs: true})
+			assert.NoError(t, err)
+			assert.NoError(t, hc.runDockerHealthChecks())
+			assert.Equal(t, tt.wantPrompt, strings.Contains(buf.String(), "Docker is not running"))
+			assert.Contains(t, buf.String(), tt.wantErr)
+			reachable := !tt.wantPrompt && tt.wantErr == ""
+			assert.Equal(t, reachable, strings.Contains(buf.String(), "Docker is running"))
+			assert.Equal(t, reachable, failure == 0)
 		})
 	}
 }

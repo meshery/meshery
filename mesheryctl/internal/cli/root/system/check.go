@@ -16,9 +16,12 @@ package system
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -327,6 +330,21 @@ func wrapDockerStartError(err error) error {
 // dockerPingTimeout keeps an unresponsive remote daemon from blocking the check.
 var dockerPingTimeout = 5 * time.Second
 
+// isDockerAccessError reports a permission or certificate error. The Docker client
+// calls these connection failures too, the same as when Docker is stopped.
+func isDockerAccessError(err error) bool {
+	if errors.Is(err, fs.ErrPermission) {
+		return true
+	}
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		return true
+	}
+	// crypto/tls sets this when the server rejects the certificate.
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "remote error"
+}
+
 // Run healthchecks to verify if docker is running and active
 func (hc *HealthChecker) runDockerHealthChecks() error {
 	if hc.Options.PrintLogs {
@@ -353,8 +371,8 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 		defer cancel()
 		_, err = dockerCli.Ping(ctx)
 		if err != nil {
-			// Docker answered with an error or timed out, so starting it won't help
-			startWontHelp := !dockerclient.IsErrConnectionFailed(err)
+			// Docker answered with an error, timed out or refused access, so starting it won't help
+			startWontHelp := !dockerclient.IsErrConnectionFailed(err) || isDockerAccessError(err)
 			if hc.Options.IsPreRunE && startWontHelp {
 				return ErrDockerContext(err)
 			}
