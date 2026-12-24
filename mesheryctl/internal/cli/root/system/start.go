@@ -331,6 +331,9 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 	var adapterURLs []string
 	seenAdapter := map[string]bool{}
 	for _, component := range currCtx.GetComponents() {
+		if component == "watchtower" {
+			continue
+		}
 		service := utils.Services[component]
 
 		repo := imageRepository(service.Image)
