@@ -67,6 +67,9 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 			if candidate.Name != name {
 				continue
 			}
+			if candidate.ID == uuid.Nil {
+				return nil, utils.ErrInvalidAPIResponse(fmt.Errorf("workspace search response contains an exact-name workspace without an ID"))
+			}
 
 			if _, exists := seenWorkspaceIDs[candidate.ID]; exists {
 				continue
