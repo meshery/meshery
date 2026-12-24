@@ -80,7 +80,12 @@ const WorkspaceActionList = ({
       <IconWrapper>
         {isMobile ? (
           <>
-            <IconButton aria-label="more" onClick={handleClick}>
+            <IconButton
+              aria-label={workspaceName ? `Actions for ${workspaceName}` : 'Workspace actions'}
+              aria-haspopup="menu"
+              aria-expanded={open ? 'true' : undefined}
+              onClick={handleClick}
+            >
               <MoreVertIcon />
             </IconButton>
             <Menu anchorEl={anchorEl} open={open} onClose={handleClose}>
