@@ -1024,7 +1024,9 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 
 	if isNilProvider(provider) {
 		nilProviderErr := ErrNilProvider()
-		h.log.Error(nilProviderErr)
+		if h.log != nil {
+			h.log.Error(nilProviderErr)
+		}
 		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
 		return
 	}

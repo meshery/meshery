@@ -184,31 +184,44 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 func TestHandlers_TypedNilProviderPrecedence(t *testing.T) {
 	h := &Handler{}
 	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
 
-	t.Run("ProcessConnectionRegistration nil user before provider", func(t *testing.T) {
-		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", nil)
-		h.ProcessConnectionRegistration(rr, req, nil, nil, localNil)
-		if rr.Code != http.StatusUnauthorized {
-			t.Fatalf("expected status %d, got %d (body: %s)", http.StatusUnauthorized, rr.Code, rr.Body.String())
-		}
-	})
+	providerClasses := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
 
-	t.Run("DesignFileImportHandler nil user before provider", func(t *testing.T) {
-		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", nil)
-		h.DesignFileImportHandler(rr, req, nil, nil, localNil)
-		if rr.Code != http.StatusUnauthorized {
-			t.Fatalf("expected status %d, got %d (body: %s)", http.StatusUnauthorized, rr.Code, rr.Body.String())
-		}
-	})
+	for _, tc := range providerClasses {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("ProcessConnectionRegistration nil user before provider", func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", nil)
+				h.ProcessConnectionRegistration(rr, req, nil, nil, tc.provider)
+				if rr.Code != http.StatusUnauthorized {
+					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusUnauthorized, rr.Code, rr.Body.String())
+				}
+			})
 
-	t.Run("addK8SConfig nil user before provider", func(t *testing.T) {
-		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/system/kubernetes", nil)
-		h.addK8SConfig(nil, nil, rr, req, localNil)
-		if rr.Code != http.StatusUnauthorized {
-			t.Fatalf("expected status %d, got %d (body: %s)", http.StatusUnauthorized, rr.Code, rr.Body.String())
-		}
-	})
+			t.Run("DesignFileImportHandler nil user before provider", func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", nil)
+				h.DesignFileImportHandler(rr, req, nil, nil, tc.provider)
+				if rr.Code != http.StatusUnauthorized {
+					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusUnauthorized, rr.Code, rr.Body.String())
+				}
+			})
+
+			t.Run("addK8SConfig nil user before provider", func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, "/api/system/kubernetes", nil)
+				h.addK8SConfig(nil, nil, rr, req, tc.provider)
+				if rr.Code != http.StatusUnauthorized {
+					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusUnauthorized, rr.Code, rr.Body.String())
+				}
+			})
+		})
+	}
 }
