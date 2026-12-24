@@ -491,6 +491,25 @@ func TestValidateURL(t *testing.T) {
 			wantErr: ErrParsingUrl(fmt.Errorf("//localhost:9081 has no host; start the URL with http:// or https://")),
 		},
 		{
+			name:    "port 0",
+			url:     "http://localhost:0",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 0 is not between 1 and 65535")),
+		},
+		{
+			name:    "port above 65535",
+			url:     "http://localhost:99999",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 99999 is not between 1 and 65535")),
+		},
+		{
+			name:    "credentials stay out of the port error",
+			url:     "http://user:secret@localhost:0",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 0 is not between 1 and 65535")),
+		},
+		{
+			name: "highest port",
+			url:  "https://[::1]:65535",
+		},
+		{
 			name:    "invalid URL",
 			url:     "meshery.io",
 			wantErr: ErrParsingUrl(fmt.Errorf("parse \"meshery.io\": invalid URI for request")),

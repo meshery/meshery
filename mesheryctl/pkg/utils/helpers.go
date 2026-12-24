@@ -660,6 +660,14 @@ func ValidateURL(URL string) error {
 	if ParsedURL.Scheme != "http" && ParsedURL.Scheme != "https" {
 		return ErrParsingUrl(fmt.Errorf("%s is not a supported protocol", ParsedURL.Scheme))
 	}
+	// A Docker system start rejects such a port later (endpointHostPort), so
+	// reject it before it is saved.
+	if port := ParsedURL.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			// Name only the port: the URL may carry credentials.
+			return ErrParsingUrl(fmt.Errorf("port %s is not between 1 and 65535", port))
+		}
+	}
 	return nil
 }
 
