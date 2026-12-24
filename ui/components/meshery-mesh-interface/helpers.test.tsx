@@ -855,6 +855,40 @@ describe('sanitizeNumericArrayItems', () => {
     expect(value).toEqual(snapshot);
   });
 
+  it('sanitizes an appended item that matches an unused previous candidate', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = { items: [{ name: 'a', ports: [null, 80] }] };
+    const value = {
+      items: [
+        { name: 'a', ports: [null, 90] },
+        { name: 'b', ports: [null, 80] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'a', ports: [90] },
+        { name: 'b', ports: [80] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
   it('sanitizes an item whose name and numeric array both changed', () => {
     const schema = {
       type: 'object',
