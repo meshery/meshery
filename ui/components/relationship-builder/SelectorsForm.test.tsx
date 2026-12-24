@@ -1,8 +1,9 @@
 import React from 'react';
+import Form from '@rjsf/core';
+import validator from '@rjsf/validator-ajv8';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-
-const useMeshModelComponentsMock = vi.fn();
+import { RelationshipDefinitionV1Beta2OpenApiSchema } from '@meshery/schemas';
 
 vi.mock('@sistent/sistent', () => ({
   Accordion: ({ children, expanded, onChange }: any) => (
@@ -61,55 +62,62 @@ vi.mock('@sistent/sistent', () => ({
   Typography: ({ children }: any) => <span>{children}</span>,
 }));
 
-vi.mock('../meshery-mesh-interface/PatternService/RJSF_wrapper', () => ({
-  default: ({ formData, onChange }: any) => (
-    <div data-testid="rjsf-wrapper">
-      <button
-        data-testid="trigger-match-change"
-        onClick={() => onChange({ ...formData, match: { property: 'value' } })}
-      >
-        change-match
-      </button>
-    </div>
+vi.mock('@/theme', () => ({}));
+vi.mock('../ErrorHandling', () => ({ default: () => vi.fn() }));
+vi.mock('../meshery-mesh-interface/PatternService/RJSF', () => ({
+  default: ({ schema, data, onChange, idPrefix, experimental_defaultFormStateBehavior }) => (
+    <Form
+      idPrefix={idPrefix}
+      schema={schema.rjsfSchema}
+      validator={validator}
+      formData={data}
+      onChange={onChange}
+      experimental_defaultFormStateBehavior={experimental_defaultFormStateBehavior}
+    >
+      <div />
+    </Form>
   ),
 }));
 
-vi.mock('@/utils/hooks/useMeshModelComponents', () => ({
-  useMeshModelComponents: () => useMeshModelComponentsMock(),
-}));
+import ProductionSelectorsForm from './SelectorsForm';
 
-import SelectorsForm from './SelectorsForm';
+const catalog = {
+  models: {
+    Kubernetes: [
+      {
+        name: 'kubernetes',
+        id: '10000000-0000-4000-8000-000000000001',
+        displayName: 'Kubernetes',
+        version: '1.0.0',
+        model: { version: 'v1.35.0' },
+        registrant: { kind: 'github' },
+      },
+    ],
+  },
+  categories: [{ name: 'Kubernetes' }, { name: 'Networking' }],
+  getModelFromCategory: vi.fn(),
+};
+
+function SelectorsForm({ selectorsSchema, formData: initial, onChange }) {
+  const [formData, setFormData] = React.useState(initial);
+  React.useEffect(() => setFormData(initial), [initial]);
+  return (
+    <ProductionSelectorsForm
+      {...{ catalog, selectorsSchema, formData }}
+      onChange={(edit) => {
+        const next = edit(formData);
+        setFormData(next);
+        onChange(next);
+      }}
+    />
+  );
+}
 
 describe('SelectorsForm', () => {
-  const selectorsSchema = {
-    items: {
-      properties: {
-        allow: {
-          properties: {
-            from: {
-              items: {
-                properties: {
-                  kind: {},
-                  model: {},
-                  matchLabels: { type: 'string' },
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-  };
-
-  beforeEach(() => {
-    useMeshModelComponentsMock.mockReturnValue({
-      models: {
-        Kubernetes: [{ name: 'pod', id: '1', displayName: 'Pod', registrant: { kind: 'native' } }],
-      },
-      categories: [{ name: 'Kubernetes' }, { name: 'Networking' }],
-      getModelFromCategory: vi.fn(),
-    });
-  });
+  const selectorsSchema = structuredClone(
+    RelationshipDefinitionV1Beta2OpenApiSchema.components.schemas.RelationshipDefinition.properties
+      .selectors,
+  );
 
   it('renders the empty state message when no selectors exist', () => {
     render(<SelectorsForm selectorsSchema={selectorsSchema} formData={{}} onChange={vi.fn()} />);
@@ -126,7 +134,7 @@ describe('SelectorsForm', () => {
 
     expect(onChange).toHaveBeenCalled();
     const lastCall = onChange.mock.calls.at(-1)![0];
-    expect(lastCall.selectors.allow.from).toHaveLength(1);
+    expect(lastCall.selectors[0].allow.from).toHaveLength(1);
   });
 
   it('switches to the Deny tab', () => {
@@ -144,13 +152,15 @@ describe('SelectorsForm', () => {
       <SelectorsForm
         selectorsSchema={selectorsSchema}
         formData={{
-          selectors: {
-            allow: {
-              from: [{ kind: 'ClusterRole', model: { name: '', registrant: { kind: '' } } }],
-              to: [],
+          selectors: [
+            {
+              allow: {
+                from: [{ kind: 'ClusterRole', model: { name: '', registrant: { kind: '' } } }],
+                to: [],
+              },
+              deny: { from: [], to: [] },
             },
-            deny: { from: [], to: [] },
-          },
+          ],
         }}
         onChange={onChange}
       />,
@@ -161,7 +171,7 @@ describe('SelectorsForm', () => {
 
     expect(onChange).toHaveBeenCalled();
     const lastCall = onChange.mock.calls.at(-1)![0];
-    expect(lastCall.selectors.allow.from).toHaveLength(0);
+    expect(lastCall.selectors[0].allow.from).toHaveLength(0);
   });
 
   it('updates a selector kind via TextField change', () => {
@@ -170,10 +180,15 @@ describe('SelectorsForm', () => {
       <SelectorsForm
         selectorsSchema={selectorsSchema}
         formData={{
-          selectors: {
-            allow: { from: [{ kind: '', model: { name: '', registrant: { kind: '' } } }], to: [] },
-            deny: { from: [], to: [] },
-          },
+          selectors: [
+            {
+              allow: {
+                from: [{ kind: '', model: { name: '', registrant: { kind: '' } } }],
+                to: [],
+              },
+              deny: { from: [], to: [] },
+            },
+          ],
         }}
         onChange={onChange}
       />,
@@ -184,27 +199,77 @@ describe('SelectorsForm', () => {
 
     expect(onChange).toHaveBeenCalled();
     const lastCall = onChange.mock.calls.at(-1)![0];
-    expect(lastCall.selectors.allow.from[0].kind).toBe('Role');
+    expect(lastCall.selectors[0].allow.from[0].kind).toBe('Role');
   });
 
-  it('updates match settings via the embedded RJSF wrapper', () => {
+  it('edits a late partial group and replaces a same-length row with its own match settings', () => {
     const onChange = vi.fn();
+    const form = (formData) => <SelectorsForm {...{ selectorsSchema, formData, onChange }} />;
+    const { rerender } = render(form({}));
+    const group = (kind, ref) => ({ allow: { to: [{ kind, match: { refs: [[ref]] } }] } });
+    rerender(form({ selectors: [group('Pod', 'labels')] }));
+    fireEvent.change(screen.getByTestId('select-Model Category'), {
+      target: { value: 'Networking' },
+    });
+    expect(screen.getByTestId('select-Model Category')).toHaveValue('Networking');
+
+    rerender(form({ selectors: [group('Deployment', 'annotations')] }));
+    expect(screen.getByTestId('select-Model Category')).toHaveValue('');
+    fireEvent.change(screen.getByDisplayValue('annotations'), { target: { value: 'metadata' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add from' }));
+    fireEvent.click(screen.getByTestId('tab-1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to' }));
+    expect(onChange.mock.lastCall[0].selectors).toEqual([
+      {
+        allow: {
+          from: [{ kind: '' }],
+          to: [{ kind: 'Deployment', match: { refs: [['metadata']] } }],
+        },
+        deny: { from: [], to: [{ kind: '' }] },
+      },
+    ]);
+  });
+
+  it('retains the surviving editor and clears its model when its category changes', () => {
+    const onChange = vi.fn();
+    const model = catalog.models.Kubernetes[0];
+    const pod = { kind: 'Pod', model, match: { refs: [['labels']] } };
     render(
       <SelectorsForm
         selectorsSchema={selectorsSchema}
         formData={{
-          selectors: {
-            allow: { from: [{ kind: '', model: { name: '', registrant: { kind: '' } } }], to: [] },
-            deny: { from: [], to: [] },
-          },
+          selectors: [
+            {
+              allow: { from: [], to: [] },
+              deny: { from: [], to: [{ kind: 'Service' }, pod] },
+            },
+          ],
         }}
         onChange={onChange}
       />,
     );
+    fireEvent.click(screen.getByTestId('tab-1'));
+    fireEvent.change(screen.getAllByTestId('select-Model Category')[0], {
+      target: { value: 'Networking' },
+    });
+    fireEvent.click(screen.getAllByTestId('accordion-toggle')[2]);
+    fireEvent.click(screen.getAllByTestId('secondary-btn-error')[0]);
+    const reference = screen.getByDisplayValue('labels');
+    expect(screen.getAllByTestId('accordion')[0]).toHaveAttribute('data-expanded', 'true');
+    expect(screen.getByTestId('select-Model Category')).toHaveValue('Kubernetes');
 
-    const triggers = screen.getAllByTestId('trigger-match-change');
-    fireEvent.click(triggers[0]);
-
-    expect(onChange).toHaveBeenCalled();
+    fireEvent.change(reference, { target: { value: 'metadata' } });
+    fireEvent.click(screen.getByTestId('tab-0'));
+    fireEvent.click(screen.getByTestId('tab-1'));
+    expect(onChange.mock.lastCall[0].selectors[0].deny.to).toEqual([
+      { kind: 'Pod', model, match: { refs: [['metadata']] } },
+    ]);
+    fireEvent.change(screen.getByTestId('select-Model Category'), {
+      target: { value: 'Networking' },
+    });
+    expect(screen.getByTestId('select-Model Name')).toHaveValue('');
+    expect(onChange.mock.lastCall[0].selectors[0].deny.to).toEqual([
+      { kind: 'Pod', match: { refs: [['metadata']] } },
+    ]);
   });
 });

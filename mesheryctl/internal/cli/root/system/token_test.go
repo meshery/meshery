@@ -16,6 +16,73 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCheckTokenNameRejectsBlankName(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr bool
+	}{
+		{name: "no argument", args: nil, wantErr: true},
+		{name: "too many arguments", args: []string{"one", "two"}, wantErr: true},
+		{name: "empty name", args: []string{""}, wantErr: true},
+		{name: "single space", args: []string{" "}, wantErr: true},
+		{name: "multiple spaces", args: []string{"   "}, wantErr: true},
+		{name: "whitespace characters", args: []string{" \t\n "}, wantErr: true},
+		{name: "valid name", args: []string{"my-token"}},
+		{name: "name with surrounding spaces", args: []string{" my token "}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkTokenName(1)(nil, tt.args)
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "token name is required")
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestTokenCreateWhitespaceNameLeavesConfigUnchanged(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	original := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+current-context: local
+tokens:
+  - location: auth.json
+    name: default
+`
+	if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	originalCfgFile := utils.CfgFile
+	originalDefaultConfigPath := utils.DefaultConfigPath
+	t.Cleanup(func() {
+		utils.CfgFile = originalCfgFile
+		utils.DefaultConfigPath = originalDefaultConfigPath
+		viper.Reset()
+		BreakupFunc()
+	})
+
+	utils.SetupCustomContextEnv(t, configPath)
+
+	b := utils.SetupMeshkitLoggerTesting(t, false)
+	SystemCmd.SetOut(b)
+	SystemCmd.SetArgs([]string{"token", "create", "   "})
+	err := SystemCmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "token name is required")
+
+	after, readErr := os.ReadFile(configPath)
+	require.NoError(t, readErr)
+	assert.Equal(t, original, string(after), "whitespace-only create must leave the meshconfig unchanged")
+}
+
 func TestTokenCreateCmd(t *testing.T) {
 	// get current directory
 	_, filename, _, ok := runtime.Caller(0)
@@ -772,8 +839,10 @@ tokens:
 				if tc.wantErr {
 					assert.Error(t, err)
 					assert.Equal(t, ErrAssignTokenCode, meshkiterrors.GetCode(err))
-					assert.Contains(t, errBuf.String(), "Short Description: Unable to assign token to context")
-					assert.Contains(t, errBuf.String(), "Suggested Remediation:")
+					// Returned for the root command to print once, not logged as well.
+					assert.Contains(t, err.Error(), "Short Description: Unable to assign token to context")
+					assert.Contains(t, err.Error(), "Suggested Remediation:")
+					assert.NotContains(t, errBuf.String(), "Short Description: Unable to assign token to context")
 					cfg := readMeshConfig(t, configPath)
 					assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
 					assert.Equal(t, "token-local2", cfg.Contexts["local2"].Token)
@@ -830,8 +899,10 @@ tokens:
 			err := SystemCmd.Execute()
 			assert.Error(t, err)
 			assert.Equal(t, ErrAssignTokenCode, meshkiterrors.GetCode(err))
-			assert.Contains(t, errBuf.String(), "Short Description: Unable to assign token to context")
-			assert.Contains(t, errBuf.String(), "Suggested Remediation:")
+			assert.Contains(t, err.Error(), "Short Description: Unable to assign token to context")
+			assert.Contains(t, err.Error(), "Suggested Remediation:")
+			assert.NotContains(t, errBuf.String(), "Short Description: Unable to assign token to context")
+			assert.NotContains(t, b.String(), "Token orphan-tok created.", "a token that was rolled back must not be reported as created")
 			assert.Contains(t, err.Error(), "orphan-tok")
 			assert.Contains(t, err.Error(), "missing-ctx")
 			cfg := readMeshConfig(t, configPath)
@@ -1024,7 +1095,7 @@ tokens:
 		require.Error(t, err)
 		assert.Equal(t, ErrAssignTokenCode, meshkiterrors.GetCode(err))
 		assert.Contains(t, err.Error(), `token "token-prodd" does not exist`)
-		assert.Contains(t, out, "Short Description: Unable to assign token to context")
+		assert.NotContains(t, out, "Short Description: Unable to assign token to context")
 		assert.Equal(t, "token-prod", cfg.Contexts["prod"].Token)
 		assert.Len(t, cfg.Tokens, 3)
 	})
@@ -1042,5 +1113,218 @@ tokens:
 		assert.NoError(t, err)
 		assert.Contains(t, out, "Token token-spare deleted.")
 		assert.Len(t, cfg.Tokens, 2)
+	})
+}
+
+func TestTokenCreateLocationResolution(t *testing.T) {
+	setupTestConfig := func(t *testing.T) string {
+		t.Helper()
+		configPath := filepath.Join(t.TempDir(), "config.yaml")
+		initial := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+current-context: local
+tokens:
+  - location: auth.json
+    name: default
+`
+		require.NoError(t, os.WriteFile(configPath, []byte(initial), 0o644))
+
+		originalCfgFile := utils.CfgFile
+		originalDefaultConfigPath := utils.DefaultConfigPath
+		originalTokenPath := tokenPath
+		originalSet := set
+		originalOut := SystemCmd.OutOrStdout()
+		originalErr := SystemCmd.ErrOrStderr()
+		t.Cleanup(func() {
+			SystemCmd.SetOut(originalOut)
+			SystemCmd.SetErr(originalErr)
+			SystemCmd.SetArgs(nil)
+			tokenPath = originalTokenPath
+			set = originalSet
+			utils.CfgFile = originalCfgFile
+			utils.DefaultConfigPath = originalDefaultConfigPath
+			viper.Reset()
+			BreakupFunc()
+		})
+
+		utils.SetupCustomContextEnv(t, configPath)
+		return configPath
+	}
+
+	readTokens := func(t *testing.T, configPath string) map[string]config.Token {
+		t.Helper()
+		v := viper.New()
+		v.SetConfigFile(configPath)
+		require.NoError(t, v.ReadInConfig())
+		cfg, err := config.GetMesheryCtl(v)
+		require.NoError(t, err)
+
+		byName := make(map[string]config.Token, len(cfg.Tokens))
+		for _, tok := range cfg.Tokens {
+			byName[tok.Name] = tok
+		}
+		return byName
+	}
+
+	t.Run("resolves existing relative file in cwd to absolute path", func(t *testing.T) {
+		configPath := setupTestConfig(t)
+		workDir := t.TempDir()
+		relFile := "mytoken.json"
+		require.NoError(t, os.WriteFile(filepath.Join(workDir, relFile), []byte(`{"token":"abc"}`), 0o600))
+		expectedAbs, err := filepath.EvalSymlinks(filepath.Join(workDir, relFile))
+		if err != nil {
+			expectedAbs = filepath.Join(workDir, relFile)
+		}
+
+		t.Chdir(workDir)
+		b := utils.SetupMeshkitLoggerTesting(t, false)
+		SystemCmd.SetOut(b)
+		tokenPath = ""
+		set = false
+		SystemCmd.SetArgs([]string{"token", "create", "rel-token", "-f", relFile, "--set"})
+		require.NoError(t, SystemCmd.Execute())
+
+		tokens := readTokens(t, configPath)
+		tok, ok := tokens["rel-token"]
+		require.True(t, ok)
+		assert.True(t, filepath.IsAbs(tok.Location), "expected absolute path, got %q", tok.Location)
+		resolvedActual, err := filepath.EvalSymlinks(tok.Location)
+		if err != nil {
+			resolvedActual = tok.Location
+		}
+		assert.Equal(t, expectedAbs, resolvedActual)
+
+		// Downstream resolution via GetTokenLocation works from any working directory.
+		t.Chdir(t.TempDir())
+		downstreamLoc, err := utils.GetTokenLocation(tok)
+		require.NoError(t, err)
+		assert.Equal(t, tok.Location, downstreamLoc)
+	})
+
+	t.Run("preserves absolute file path", func(t *testing.T) {
+		configPath := setupTestConfig(t)
+		absFile := filepath.Join(t.TempDir(), "abs-token.json")
+
+		b := utils.SetupMeshkitLoggerTesting(t, false)
+		SystemCmd.SetOut(b)
+		tokenPath = ""
+		set = false
+		SystemCmd.SetArgs([]string{"token", "create", "abs-token", "-f", absFile})
+		require.NoError(t, SystemCmd.Execute())
+
+		tokens := readTokens(t, configPath)
+		tok, ok := tokens["abs-token"]
+		require.True(t, ok)
+		assert.Equal(t, absFile, tok.Location)
+
+		downstreamLoc, err := utils.GetTokenLocation(tok)
+		require.NoError(t, err)
+		assert.Equal(t, absFile, downstreamLoc)
+	})
+
+	t.Run("preserves default auth.json when -f is omitted", func(t *testing.T) {
+		configPath := setupTestConfig(t)
+
+		b := utils.SetupMeshkitLoggerTesting(t, false)
+		SystemCmd.SetOut(b)
+		tokenPath = ""
+		set = false
+		SystemCmd.SetArgs([]string{"token", "create", "default-loc-token"})
+		require.NoError(t, SystemCmd.Execute())
+
+		tokens := readTokens(t, configPath)
+		tok, ok := tokens["default-loc-token"]
+		require.True(t, ok)
+		assert.Equal(t, "auth.json", tok.Location)
+
+		downstreamLoc, err := utils.GetTokenLocation(tok)
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(utils.MesheryFolder, "auth.json"), downstreamLoc)
+	})
+
+	t.Run("preserves non-existing relative filename for MesheryFolder resolution", func(t *testing.T) {
+		configPath := setupTestConfig(t)
+		t.Chdir(t.TempDir())
+
+		b := utils.SetupMeshkitLoggerTesting(t, false)
+		SystemCmd.SetOut(b)
+		tokenPath = ""
+		set = false
+		SystemCmd.SetArgs([]string{"token", "create", "meshery-dir-token", "-f", "custom-auth.json"})
+		require.NoError(t, SystemCmd.Execute())
+
+		tokens := readTokens(t, configPath)
+		tok, ok := tokens["meshery-dir-token"]
+		require.True(t, ok)
+		assert.Equal(t, "custom-auth.json", tok.Location)
+
+		downstreamLoc, err := utils.GetTokenLocation(tok)
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(utils.MesheryFolder, "custom-auth.json"), downstreamLoc)
+	})
+
+	t.Run("preserves tilde-prefixed path", func(t *testing.T) {
+		configPath := setupTestConfig(t)
+
+		b := utils.SetupMeshkitLoggerTesting(t, false)
+		SystemCmd.SetOut(b)
+		tokenPath = ""
+		set = false
+		SystemCmd.SetArgs([]string{"token", "create", "tilde-token", "-f", "~/.meshery/tilde.json"})
+		require.NoError(t, SystemCmd.Execute())
+
+		tokens := readTokens(t, configPath)
+		tok, ok := tokens["tilde-token"]
+		require.True(t, ok)
+		assert.Equal(t, "~/.meshery/tilde.json", tok.Location)
+
+		downstreamLoc, err := utils.GetTokenLocation(tok)
+		require.NoError(t, err)
+		assert.Equal(t, tok.GetLocation(), downstreamLoc)
+	})
+
+	t.Run("preserves file identity for symlinked parent traversal paths", func(t *testing.T) {
+		configPath := setupTestConfig(t)
+		workDir := t.TempDir()
+		targetDir := filepath.Join(workDir, "nested", "dir")
+		require.NoError(t, os.MkdirAll(targetDir, 0o755))
+
+		realToken := filepath.Join(workDir, "nested", "sym-token.json")
+		require.NoError(t, os.WriteFile(realToken, []byte(`{"token":"sym"}`), 0o600))
+		expectedAbs, err := filepath.EvalSymlinks(realToken)
+		if err != nil {
+			expectedAbs = realToken
+		}
+
+		linkPath := filepath.Join(workDir, "link")
+		if err := os.Symlink(targetDir, linkPath); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+
+		t.Chdir(workDir)
+		b := utils.SetupMeshkitLoggerTesting(t, false)
+		SystemCmd.SetOut(b)
+		tokenPath = ""
+		set = false
+		// Build the traversal path without filepath.Join so Go does not lexically
+		// collapse "link/.." before createTokenCmd sees it.
+		symlinkTraversalPath := "link" + string(filepath.Separator) + ".." + string(filepath.Separator) + "sym-token.json"
+		SystemCmd.SetArgs([]string{"token", "create", "symlink-rel-token", "-f", symlinkTraversalPath, "--set"})
+		require.NoError(t, SystemCmd.Execute())
+
+		tokens := readTokens(t, configPath)
+		tok, ok := tokens["symlink-rel-token"]
+		require.True(t, ok)
+		assert.Equal(t, expectedAbs, tok.Location)
+
+		t.Chdir(t.TempDir())
+		downstreamLoc, err := utils.GetTokenLocation(tok)
+		require.NoError(t, err)
+		assert.Equal(t, expectedAbs, downstreamLoc)
+		data, err := os.ReadFile(downstreamLoc)
+		require.NoError(t, err)
+		assert.Equal(t, `{"token":"sym"}`, string(data))
 	})
 }

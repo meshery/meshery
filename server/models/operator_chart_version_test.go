@@ -136,7 +136,7 @@ func TestB2OperatorDeploymentConfigKeepsTheServerWideFields(t *testing.T) {
 // chart-version reconcile must not touch the cluster. Each of these returns
 // before any Kubernetes client is built, so an unreachable context is safe.
 func TestB2ReconcileOperatorChartVersionNoOps(t *testing.T) {
-	k8sctx := K8sContext{ID: "ctx-1", Name: "test-cluster"}
+	k8sctx := K8sContext{ID: "ctx-1", Name: "test-cluster", ConnectionID: "conn-1"}
 
 	tests := []struct {
 		name    string
@@ -167,7 +167,7 @@ func TestB2ReconcileOperatorChartVersionNoOps(t *testing.T) {
 				mch.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
 				mch.SetControllersConfig(operatorVersionConfig("v0.7.9", connections.MeshsyncDeploymentModeOperator))
 				tracker := NewOperatorTracker(false)
-				tracker.Undeployed(k8sctx.ID, true)
+				tracker.Undeployed(k8sctx.ConnectionID, true)
 				return tracker
 			},
 			want: "v0.7.9",

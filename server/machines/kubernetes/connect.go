@@ -22,7 +22,6 @@ func (ca *ConnectAction) ExecuteOnEntry(ctx context.Context, machineCtx interfac
 	return machines.NoOp, nil, nil
 }
 
-// Execute establishes connection to the Kubernetes cluster and registers MeshSync data handlers.
 // isConnectionMeantToBeConnected reports whether the connection is in a state
 // intended to be active and connected. If the connection transitioned to
 // disconnected, deleted, or ignored, queued retries must not execute.
@@ -38,6 +37,7 @@ func isConnectionMeantToBeConnected(conn *connections.Connection) bool {
 	}
 }
 
+// Execute establishes connection to the Kubernetes cluster and registers MeshSync data handlers.
 func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	userUUID, systemID := machines.ResolveUserAndSystemID(ctx)
 	provider, _ := ctx.Value(models.ProviderCtxKey).(models.Provider)
@@ -63,7 +63,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		return machines.NoOp, eventBuilder.Build(), errToken
 
 	}
-	connectionID := uuid.FromStringOrNil(machinectx.K8sContext.ConnectionID)
+	connectionID := uuid.FromStringOrNil(machinectx.K8sContextSnapshot().ConnectionID)
 	if connectionID == uuid.Nil {
 		errConnection := ErrConnectAction(fmt.Errorf("k8sCtx.ConnectionID is empty or invalid"))
 		eventBuilder.WithMetadata(map[string]interface{}{"error": errConnection})
@@ -91,10 +91,10 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 	mergedControllersConfig, _, errResolve := machinectx.MesheryCtrlsHelper.ResolveControllersConfigForConnection(connection.Metadata)
 	controllersConfigResolved := errResolve == nil
 	if errResolve != nil {
-		// The defaults store failed (a malformed override alone degrades
-		// inside the resolver and still yields the Settings defaults):
-		// connect with layer-free defaults and skip the cluster apply
-		// below, since the intended configuration is unknown.
+		// The configuration could not be resolved (the defaults store failed
+		// or the stored override is unreadable): connect with layer-free
+		// defaults, keep the running configuration and skip the cluster
+		// apply below, since the intended configuration is unknown.
 		machinectx.log.Error(errResolve)
 		mergedControllersConfig = nil
 	}
@@ -113,18 +113,36 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		connections.MeshsyncDeploymentModeFromString(viper.GetString("MESHSYNC_DEFAULT_DEPLOYMENT_MODE")),
 	).Mode
 
+	preConnectStatus := connection.Status
+	if prior, ok := machines.PriorStatusFrom(ctx); ok {
+		preConnectStatus = prior
+	}
+
+	machinectx.lifecycleLock.Lock()
 	machinectx.setupLock.Lock()
-	machinectx.disconnected = false
+	prevLifecycleEpoch := machinectx.lifecycleEpoch
+	machinectx.setDisconnectedLocked(false)
+	lifecycleBumped := prevLifecycleEpoch != machinectx.lifecycleEpoch
+	needsReconnectEpoch := lifecycleBumped || preConnectStatus != connections.CONNECTED
+	if !lifecycleBumped && needsReconnectEpoch && !machinectx.setupBumpedEpoch {
+		machinectx.sessionEpoch++
+	}
+	if needsReconnectEpoch {
+		machinectx.setupBumpedEpoch = true
+	}
 	if machinectx.setupInProgress {
 		machinectx.retryPending = true
+		ctxName := machinectx.K8sContext.Name
 		machinectx.setupLock.Unlock()
+		machinectx.lifecycleLock.Unlock()
 		if machinectx.log != nil {
-			machinectx.log.Infof("Kubernetes connection setup already in progress for %s, queued retry after current setup finishes", machinectx.K8sContext.Name)
+			machinectx.log.Infof("Kubernetes connection setup already in progress for %s, queued retry after current setup finishes", ctxName)
 		}
 		return machines.NoOp, nil, nil
 	}
 	machinectx.setupInProgress = true
 	machinectx.setupLock.Unlock()
+	machinectx.lifecycleLock.Unlock()
 
 	go func() {
 		workerExitedCleanly := false
@@ -132,37 +150,55 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			if !workerExitedCleanly {
 				machinectx.setupLock.Lock()
 				machinectx.setupInProgress = false
+				machinectx.setupBumpedEpoch = false
 				machinectx.setupLock.Unlock()
 			}
 		}()
 
 		for {
-			machinectx.setupLock.Lock()
-			if machinectx.disconnected {
-				machinectx.setupInProgress = false
-				workerExitedCleanly = true
+			var (
+				k8sCtx       models.K8sContext
+				lifecycleCtx context.Context
+				sessionEpoch uint64
+				shouldExit   bool
+			)
+			func() {
+				machinectx.controllerLock.Lock()
+				defer machinectx.controllerLock.Unlock()
+
+				machinectx.setupLock.Lock()
+				if machinectx.disconnected {
+					machinectx.setupInProgress = false
+					machinectx.setupBumpedEpoch = false
+					workerExitedCleanly = true
+					machinectx.setupLock.Unlock()
+					shouldExit = true
+					return
+				}
+
+				// Snapshot the context for this setup pass: a credential
+				// refresh can replace machinectx.K8sContext while setup runs,
+				// so every read in this iteration uses one immutable copy
+				// instead of re-reading a field that may change mid-setup.
+				k8sCtx = machinectx.K8sContext
+				lifecycleCtx = machinectx.lifecycleContextLocked()
+				sessionEpoch = machinectx.sessionEpoch
+				machinectx.setupBumpedEpoch = false
+				ctrlsHelper := machinectx.MesheryCtrlsHelper
+				operatorTracker := machinectx.OperatorTracker
 				machinectx.setupLock.Unlock()
+
+				if ctrlsHelper != nil && lifecycleCtx.Err() == nil {
+					// SetControllersConfig first: AddCtxControllerHandlers constructs the
+					// operator controller handler with the Helm chart version this document
+					// resolves to (operator.version), and captures it there.
+					attachCtx := models.WithLifecycleContext(ctx, lifecycleCtx)
+					ctrlsHelper.AttachClusterAtEpoch(attachCtx, operatorTracker, k8sCtx, mergedControllersConfig, controllersConfigResolved, meshsyncDeploymentMode, sessionEpoch, userUUID, systemID, provider)
+				}
+			}()
+			if shouldExit {
 				return
 			}
-
-			// Snapshot the context for this setup pass: a credential
-			// refresh can replace machinectx.K8sContext while setup runs,
-			// so every read in this iteration uses one immutable copy
-			// instead of re-reading a field that may change mid-setup.
-			k8sCtx := machinectx.K8sContext
-
-			// SetControllersConfig first: AddCtxControllerHandlers constructs the
-			// operator controller handler with the Helm chart version this document
-			// resolves to (operator.version), and captures it there.
-			ctrlHelper := machinectx.MesheryCtrlsHelper.
-				SetControllersConfig(mergedControllersConfig).
-				SetMeshsyncDeploymentMode(meshsyncDeploymentMode).
-				AddCtxControllerHandlers(k8sCtx).
-				UpdateOperatorsStatusMap(machinectx.OperatorTracker).
-				DeployUndeployedOperators(machinectx.OperatorTracker, k8sCtx.ID)
-
-			ctrlHelper.AddMeshsyncDataHandlers(ctx, k8sCtx, userUUID, systemID, provider)
-			machinectx.setupLock.Unlock()
 
 			// Operator mode: best-effort apply of the explicitly-set
 			// configuration onto the cluster's MeshSync/Broker custom resources
@@ -171,22 +207,14 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			// while the connection was down) and heals drift. Targets that do
 			// not exist yet (the operator is still coming up) are skipped and
 			// re-applied on the next connect or configuration change.
-			if meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved {
-				machinectx.setupLock.Lock()
-				isDisc := machinectx.disconnected
-				machinectx.setupLock.Unlock()
-				if isDisc {
-					return
-				}
-
+			if meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
 				kubeClient, errClient := k8sCtx.GenerateKubeHandler()
 				if errClient != nil {
 					machinectx.log.Error(ErrConnectAction(errClient))
-				} else {
-					// Detached context: the connect request's context ends with the
-					// HTTP request, while this apply runs alongside the async
-					// operator deployment.
-					applyCtx, cancelApply := context.WithTimeout(context.Background(), 2*time.Minute)
+				} else if lifecycleCtx.Err() == nil {
+					// Derive from the connection's lifecycle context so Disconnect/Delete
+					// cancels in-flight cluster applies without tying them to the HTTP request.
+					applyCtx, cancelApply := context.WithTimeout(lifecycleCtx, 2*time.Minute)
 					if _, errApply := models.ApplyControllersConfigToCluster(applyCtx, machinectx.log, kubeClient, mergedControllersConfig); errApply != nil {
 						machinectx.log.Error(errApply)
 					}
@@ -199,6 +227,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			if machinectx.disconnected || !machinectx.retryPending {
 				machinectx.retryPending = false
 				machinectx.setupInProgress = false
+				machinectx.setupBumpedEpoch = false
 				workerExitedCleanly = true
 				machinectx.setupLock.Unlock()
 				return
@@ -208,19 +237,46 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 			// A retry was queued. Before re-running setup, verify that the
 			// connection is still meant to be connected. If it transitioned away
-			// (e.g. Disconnect or Delete), abort the queued setup.
-			latestConn, _, errConn := provider.GetConnectionByID(token, connectionID)
-			if errConn != nil || !isConnectionMeantToBeConnected(latestConn) {
+			// (e.g. Disconnect or Delete), abort the queued setup — unless a
+			// new retry was queued while GetConnectionByID was in flight.
+			var latestConn *connections.Connection
+			for {
+				var errConn error
+				latestConn, _, errConn = provider.GetConnectionByID(token, connectionID)
+				if errConn == nil && isConnectionMeantToBeConnected(latestConn) {
+					break
+				}
+				machinectx.setupLock.Lock()
+				if !machinectx.disconnected && machinectx.retryPending {
+					machinectx.retryPending = false
+					machinectx.setupLock.Unlock()
+					continue
+				}
+				machinectx.retryPending = false
+				machinectx.setupInProgress = false
+				machinectx.setupBumpedEpoch = false
+				workerExitedCleanly = true
+				machinectx.setupLock.Unlock()
 				if machinectx.log != nil {
 					machinectx.log.Infof("Skipping queued Kubernetes connection setup for %s: connection is no longer connected", k8sCtx.Name)
 				}
-				machinectx.setupLock.Lock()
-				machinectx.retryPending = false
-				machinectx.setupInProgress = false
-				workerExitedCleanly = true
-				machinectx.setupLock.Unlock()
 				return
 			}
+			connMeta := connection.Metadata
+			if latestConn != nil {
+				connMeta = latestConn.Metadata
+			}
+			mergedControllersConfig, _, errResolve = machinectx.MesheryCtrlsHelper.ResolveControllersConfigForConnection(connMeta)
+			controllersConfigResolved = errResolve == nil
+			if errResolve != nil {
+				machinectx.log.Error(errResolve)
+				mergedControllersConfig = nil
+			}
+			meshsyncDeploymentMode = connections.ResolveDeploymentMode(
+				mergedControllersConfig,
+				connMeta,
+				connections.MeshsyncDeploymentModeFromString(viper.GetString("MESHSYNC_DEFAULT_DEPLOYMENT_MODE")),
+			).Mode
 		}
 	}()
 	return machines.NoOp, nil, nil

@@ -9,6 +9,8 @@ aliases:
 
 Meshery Databases function as repositories for [MeshSync]({{< ref "concepts/architecture/meshsync.md" >}}), user preferences and system settings. Both databases are considered ephemeral and should be treated as caches. Data retention is tethered to the lifetime of their Meshery Server instance. [Remote Providers]({{< ref "reference/extensibility/providers/index.md" >}}) may offer long-term data persistence. Meshery's APIs offer mechanisms for clients, like [`mesheryctl`]({{< ref "reference/mesheryctl/_index.md" >}}) and Meshery UI to retrieve data.
 
+Docker deployments started with `mesheryctl` are an exception: the database is stored in the `meshery-config` volume. Performance profiles and results, credentials, environments, workspaces and events are kept when Meshery is stopped and started again. Local provider designs, filters and connections are still removed when Meshery Server shuts down.
+
 See the figure below for additional details of the data formats supported and type of data stored.
 
 [![Architecture Diagram](./images/meshery-database.webp)](./images/meshery-database.webp)

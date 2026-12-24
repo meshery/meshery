@@ -1,0 +1,65 @@
+{{- /*
+  Returns what a model page links to, for both models/single.html and
+  models/single.md:
+
+    designs    catalog designs whose `compatibility` lists the model, as
+               dicts of name and url (read from docs/catalog/<type>/*.md)
+    tutorials  guides/tutorials pages whose `model` param names the model
+    models     other model pages in the same integrations-category
+
+  Context: the model page. Call it with partialCached keyed on the page so
+  the catalog is scanned once per page, not once per output format.
+*/ -}}
+{{- $page := . -}}
+
+{{- $designs := slice -}}
+{{- $tech := path.Base (strings.TrimSuffix "/" $page.Params.docURL) -}}
+{{- $catalogRoot := "catalog" -}}
+{{- range readDir $catalogRoot -}}
+  {{- if .IsDir -}}
+    {{- $catalogType := .Name -}}
+    {{- $catalogTypePath := printf "%s/%s" $catalogRoot $catalogType -}}
+    {{- range readDir $catalogTypePath -}}
+      {{- if and (not .IsDir) (strings.HasSuffix .Name ".md") -}}
+        {{- $filePath := printf "%s/%s" $catalogTypePath .Name -}}
+        {{- $raw := readFile $filePath -}}
+        {{- $parts := split $raw "---" -}}
+        {{- if ge (len $parts) 3 -}}
+          {{- $meta := transform.Unmarshal (index $parts 1) -}}
+          {{- $compatibility := index $meta "compatibility" -}}
+          {{- if and $compatibility (in $compatibility $tech) -}}
+            {{- $designs = $designs | append (dict
+              "name" (index $meta "name")
+              "url" (printf "https://meshery.io/catalog/%s/%s-%s" $catalogType (strings.Trim (lower (index $meta "name") | replaceRE "[^a-z0-9]+" "-") "-") (index $meta "patternId"))
+            ) -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- $tutorials := slice -}}
+{{- with site.GetPage "section" "guides/tutorials" -}}
+  {{- $pageTitleLower := lower $page.Title -}}
+  {{- range .RegularPages -}}
+    {{- $tutorial := . -}}
+    {{- with .Params.model -}}
+      {{- if in $pageTitleLower (lower .) -}}
+        {{- $tutorials = $tutorials | append $tutorial -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- $models := slice -}}
+{{- with site.GetPage "section" "extensions/models" -}}
+  {{- $currentCategory := index $page.Params "integrations-category" -}}
+  {{- range .RegularPages -}}
+    {{- if eq (index .Params "integrations-category") $currentCategory -}}
+      {{- $models = $models | append . -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- return (dict "designs" $designs "tutorials" $tutorials "models" $models) -}}

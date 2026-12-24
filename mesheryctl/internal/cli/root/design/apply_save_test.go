@@ -221,3 +221,91 @@ func TestFetchDesignFromGithub(t *testing.T) {
 	_, err = fetchDesignFromGithub("https://example.com/design.yaml")
 	assert.Error(t, err, "only GitHub URLs are supported")
 }
+
+func TestFetchDesignFile_GenericURL(t *testing.T) {
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+
+	genericURL := "https://example.com/designs/sample.yaml"
+	httpmock.RegisterResponder("GET", genericURL, httpmock.NewStringResponder(http.StatusOK, "generic design content"))
+
+	content, err := fetchDesignFile(genericURL)
+	require.NoError(t, err)
+	assert.Equal(t, "generic design content", string(content))
+
+	// 404 response returns error
+	httpmock.RegisterResponder("GET", genericURL, httpmock.NewStringResponder(http.StatusNotFound, "404 Not Found"))
+	_, err = fetchDesignFile(genericURL)
+	assert.Error(t, err)
+
+	// Non-HTTP(S) schemes are rejected cleanly
+	_, err = fetchDesignFile("ftp://example.com/designs/sample.yaml")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported URL scheme")
+}
+
+func TestFetchDesignFile_GithubURL(t *testing.T) {
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+
+	httpmock.RegisterResponder("GET", githubRawURL, httpmock.NewStringResponder(http.StatusOK, "github design content"))
+
+	content, err := fetchDesignFile(githubBlobURL)
+	require.NoError(t, err)
+	assert.Equal(t, "github design content", string(content))
+
+	port443BlobURL := "https://github.com:443/meshery/meshery/blob/master/designs/sample.yaml"
+	port443Content, err := fetchDesignFile(port443BlobURL)
+	require.NoError(t, err)
+	assert.Equal(t, "github design content", string(port443Content))
+
+	authedRawURL := githubRawURL + "?token=secret123"
+	httpmock.RegisterResponder("GET", authedRawURL, httpmock.NewStringResponder(http.StatusOK, "authed raw content"))
+	authedContent, err := fetchDesignFile(authedRawURL)
+	require.NoError(t, err)
+	assert.Equal(t, "authed raw content", string(authedContent))
+
+	_, err = fetchDesignFile("https://github.com:8443/meshery/meshery/blob/master/sample.yaml")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "only github urls are supported")
+
+	releaseAssetURL := "https://github.com/example/designs/releases/download/v1/design.yaml"
+	redirectTargetURL := "https://objects.githubusercontent.com/github-production-release-asset/design.yaml"
+	httpmock.RegisterResponder("GET", releaseAssetURL, func(req *http.Request) (*http.Response, error) {
+		resp := httpmock.NewStringResponse(http.StatusFound, "")
+		resp.Header.Set("Location", redirectTargetURL)
+		return resp, nil
+	})
+	httpmock.RegisterResponder("GET", redirectTargetURL, httpmock.NewStringResponder(http.StatusOK, "release asset content"))
+
+	assetContent, err := fetchDesignFile(releaseAssetURL)
+	require.NoError(t, err)
+	assert.Equal(t, "release asset content", string(assetContent))
+}
+
+func TestIsGithubReleaseAssetURL(t *testing.T) {
+	assert.True(t, isGithubReleaseAssetURL("https://github.com/example/designs/releases/download/v1/design.yaml"))
+	assert.True(t, isGithubReleaseAssetURL("https://github.com:443/example/designs/releases/download/v1/design.yaml"))
+	assert.True(t, isGithubReleaseAssetURL("https://github.com/example/designs/releases/latest/download/design.yaml"))
+	assert.False(t, isGithubReleaseAssetURL("https://github.com/example/designs/blob/main/releases/download/v1/design.yaml"))
+	assert.False(t, isGithubReleaseAssetURL("https://github.com:8443/example/designs/releases/download/v1/design.yaml"))
+	assert.False(t, isGithubReleaseAssetURL(githubBlobURL))
+	assert.False(t, isGithubReleaseAssetURL(githubRawURL))
+}
+
+func TestIsGithubURL(t *testing.T) {
+	assert.True(t, isGithubURL(githubBlobURL))
+	assert.True(t, isGithubURL(githubRawURL))
+	assert.False(t, isGithubURL("https://github.com.evil.com/meshery/design.yaml"))
+	assert.False(t, isGithubURL("https://gitlab.com/meshery/design.yaml"))
+	assert.False(t, isGithubURL("https://example.com/design.yaml"))
+	assert.False(t, isGithubURL("not-a-url"))
+}
+
+func TestDesignFileName(t *testing.T) {
+	assert.Equal(t, "design.yaml", designFileName("https://example.com/designs/design.yaml?token=secret&sig=123"))
+	assert.Equal(t, "design.yaml", designFileName("https://example.com/?token=secret"))
+	assert.Equal(t, "design.yaml", designFileName("https://example.com"))
+	assert.Equal(t, "sample.yaml", designFileName("https://example.com/sample.yaml"))
+	assert.Equal(t, "local.yaml", designFileName("designs/local.yaml"))
+}

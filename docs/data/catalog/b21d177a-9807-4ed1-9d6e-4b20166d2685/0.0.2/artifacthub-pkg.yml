@@ -1,0 +1,20 @@
+version: 0.0.2
+name: ha-nginx-gateway-architecture
+displayName: HA NGINX Gateway Architecture
+createdAt: "2026-11-24T20:10:20Z"
+description: High-availability NGINX Gateway architecture on Kubernetes featuring a dedicated Namespace, NGINX ConfigMap, 3-replica Deployment with resource limits, LoadBalancer Service, and CPU-based HorizontalPodAutoscaler (2 to 6 replicas).
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/b21d177a-9807-4ed1-9d6e-4b20166d2685/0.0.2/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Ensure a Kubernetes Ingress/LoadBalancer controller or cloud load balancer is available for the LoadBalancer Service, and Metrics Server is installed for HorizontalPodAutoscaler CPU utilization scaling. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: c339f959-5f4b-4733-81fe-e397d005f277
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

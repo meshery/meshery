@@ -63,7 +63,7 @@ mesheryctl relationship generate --spreadsheet-id [Spreadsheet ID] --spreadsheet
 <div class='codeblock'>
   -f, --file string               path to the relationships CSV file
   -h, --help                      help for generate
-  -o, --output string             path to the output JSON file
+  -o, --output string             path to the output JSON file (default: docs/data/RelationshipsData.json in the repository root)
       --spreadsheet-cred string   base64 encoded credential to download the spreadsheet
       --spreadsheet-id string     spreadsheet ID for the integration spreadsheet
 

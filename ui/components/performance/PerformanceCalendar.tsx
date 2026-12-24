@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { momentLocalizer } from 'react-big-calendar';
+import overlap from 'react-big-calendar/lib/utils/layout-algorithms/overlap';
 import moment from 'moment';
 import 'react-big-calendar/lib/css/react-big-calendar.css';
 import GenericModal from '../shared/Modal/GenericModal';
@@ -14,6 +15,66 @@ import { useGetPerformanceResultsQuery } from '@meshery/schemas/mesheryApi';
 import { useDispatch } from 'react-redux';
 
 const localizer = momentLocalizer(moment);
+const { startAndEndAreDateOnly } = localizer;
+localizer.startAndEndAreDateOnly = (start, end) =>
+  startAndEndAreDateOnly(start, end) &&
+  start.getTime() === localizer.startOf(start, 'day').getTime() &&
+  end.getTime() === localizer.startOf(end, 'day').getTime();
+
+const stepMinutes = 60;
+
+// The time grid has only one row for each wall-clock hour. Project a run
+// across a clock rollback for layout only; labels and selection use its real end.
+function layoutPerformanceRuns({ slotMetrics, events, accessors, ...options }) {
+  const { groups } = slotMetrics;
+  const columnDay = groups[0][0];
+  const gridMinutes = groups.length * groups[0].length * stepMinutes;
+  return overlap({
+    ...options,
+    accessors,
+    events: events.filter(
+      (event) =>
+        accessors.end(event).getTime() !== columnDay.getTime() ||
+        accessors.start(event) >= columnDay,
+    ),
+    slotMetrics: {
+      ...slotMetrics,
+      getRange(start, end) {
+        const startsInColumn = localizer.isSameDate(start, columnDay);
+        const endsInColumn = localizer.isSameDate(end, columnDay);
+        const range = slotMetrics.getRange(start, end, startsInColumn, endsInColumn);
+        const visibleEnd = endsInColumn ? end : moment(columnDay).endOf('day').toDate();
+        const rollbackMinutes = Math.max(
+          0,
+          visibleEnd.getTimezoneOffset() - range.startDate.getTimezoneOffset(),
+        );
+        const projectedEnd = range.end + rollbackMinutes;
+        if (rollbackMinutes && projectedEnd >= gridMinutes) {
+          // Anchor the bar at the last row, keeping its span and the overlap
+          // algorithm's ordering coordinates inside the same column.
+          const heightMinutes = Math.min(projectedEnd - range.start, gridMinutes);
+          const startMinute = gridMinutes - heightMinutes;
+          const midnight = moment(columnDay).utc(true).startOf('day');
+          return {
+            start: startMinute,
+            end: gridMinutes,
+            startDate: midnight.clone().add(startMinute, 'minutes').toDate(),
+            endDate: midnight.add(gridMinutes, 'minutes').toDate(),
+            top: 'auto',
+            height: (100 * heightMinutes) / gridMinutes,
+          };
+        }
+        return {
+          ...range,
+          startDate: moment(range.startDate).utc(true).toDate(),
+          endDate: moment(range.endDate).utc(true).add(rollbackMinutes, 'minutes').toDate(),
+          end: projectedEnd,
+          height: range.height + (100 * rollbackMinutes) / gridMinutes,
+        };
+      },
+    },
+  });
+}
 
 /**
  * generateCalendarEventsFromResults takes in performance results data
@@ -40,21 +101,21 @@ function generateCalendarEventsFromResults(results) {
   // pointing into the original results array for the click-to-detail lookup.
   return results
     .map(({ testStartTime, name, runnerResults }, index) => {
-      // parseZone preserves the offset embedded in the timestamp instead of
-      // converting to local time. Guard against missing/unparseable values:
-      // parseZone(undefined) silently returns "now" and parseZone(null)
-      // returns an invalid moment, both of which would surface bogus events.
-      const startMoment = moment.parseZone(testStartTime);
-      if (!testStartTime || !startMoment.isValid() || !runnerResults?.ActualDuration) return null;
+      const recorded = moment(testStartTime);
+      if (!testStartTime || !recorded.isValid() || !runnerResults?.ActualDuration) return null;
 
-      const ntzStartTime = new Date(startMoment.format('MM/DD/YYYY HH:mm'));
-      const ntzEndTime = new Date(ntzStartTime);
-      ntzEndTime.setSeconds(ntzEndTime.getSeconds() + runnerResults.ActualDuration / 1e9);
+      // The calendar displays the recorded wall time in the browser's local zone.
+      const source = recorded.clone().parseZone();
+      const start =
+        source.utcOffset() === recorded.utcOffset()
+          ? recorded.toDate()
+          : moment(source.toArray()).toDate();
+      const end = new Date(start.getTime() + Math.trunc(runnerResults.ActualDuration / 1e6));
 
       return {
         title: name,
-        start: ntzStartTime,
-        end: ntzEndTime,
+        start,
+        end,
         resource: index,
       };
     })
@@ -176,7 +237,8 @@ function PerformanceCalendar({ style }) {
         events={generateCalendarEventsFromResults(results)}
         views={['month', 'week', 'day']}
         defaultView="day"
-        step={60}
+        dayLayoutAlgorithm={layoutPerformanceRuns}
+        step={stepMinutes}
         showMultiDayTimes
         defaultDate={new Date()}
         localizer={localizer}

@@ -2,6 +2,8 @@
 package handlers
 
 import (
+	"context"
+	"sync"
 	"time"
 
 	"github.com/meshery/meshery/server/machines"
@@ -11,10 +13,11 @@ import (
 	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
-	"github.com/meshery/meshkit/models/meshmodel/core/policies"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/utils/events"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
+	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	"github.com/spf13/viper"
 )
 
@@ -32,15 +35,19 @@ type Handler struct {
 	dbHandler                               *database.Handler
 	registryManager                         *meshmodel.RegistryManager
 	EventsBuffer                            *events.EventStreamer
-	Rego                                    *policies.Rego
 	GoEngine                                *gopolicies.GoEngine
 	ConnectionToStateMachineInstanceTracker *machines.ConnectionToStateMachineInstanceTracker
 	MeshsyncDefaultDeploymentMode           connections.MeshsyncDeploymentMode
+	applyControllersConfigToCluster         func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error)
 	// notFoundProbeThrottle gates background Discovery probes of NOTFOUND
 	// Kubernetes connections; see notFoundProbeThrottle in middlewares.go.
-	notFoundProbeThrottle *notFoundProbeThrottle
-	evalTracker           *evaluationTracker
-	adapterOperations     *adapterOperationOwners
+	notFoundProbeThrottle  *notFoundProbeThrottle
+	evalTracker            *evaluationTracker
+	adapterOperations      *adapterOperationOwners
+	adapterPreferenceLocks adapterPreferenceLockSet
+	// policyEvalTimeoutWarnOnce limits the invalid POLICY_EVAL_TIMEOUT
+	// warning to one per Handler; see policyEvalTimeout.
+	policyEvalTimeoutWarnOnce sync.Once
 }
 
 // NewHandlerInstance returns a Handler instance
@@ -55,7 +62,6 @@ func NewHandlerInstance(
 	eb *events.EventStreamer,
 	regManager *meshmodel.RegistryManager,
 	provider string,
-	rego *policies.Rego,
 	connToInstanceTracker *machines.ConnectionToStateMachineInstanceTracker,
 	meshsyncDefaultDeploymentMode connections.MeshsyncDeploymentMode,
 ) models.HandlerInterface {
@@ -71,7 +77,6 @@ func NewHandlerInstance(
 		EventsBuffer:                            eb,
 		registryManager:                         regManager,
 		Provider:                                provider,
-		Rego:                                    rego,
 		GoEngine:                                gopolicies.NewGoEngine(logger),
 		adapterOperations:                       newAdapterOperationOwners(),
 		SystemID:                                viper.Get("INSTANCE_ID").(*core.Uuid),

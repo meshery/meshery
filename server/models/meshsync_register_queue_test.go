@@ -217,3 +217,99 @@ func TestMeshSyncRegistrationQueueObservability(t *testing.T) {
 		t.Fatalf("expected 1 dropped, got %d", q.Dropped())
 	}
 }
+
+// TestMeshSyncRegistrationQueueCloseIdempotent verifies Close is idempotent,
+// marks the queue closed, and causes subsequent Send calls to return false.
+func TestMeshSyncRegistrationQueueCloseIdempotent(t *testing.T) {
+	var nilQueue *MeshSyncRegistrationQueue
+	nilQueue.Close()
+	if !nilQueue.IsClosed() {
+		t.Fatal("expected nil queue IsClosed to return true")
+	}
+
+	q := NewMeshSyncRegistrationQueue(2)
+	if q.IsClosed() {
+		t.Fatal("expected newly created queue not to be closed")
+	}
+	if !q.Send(MeshSyncRegistrationData{Obj: meshsyncmodel.KubernetesResource{Kind: "Pod"}}) {
+		t.Fatal("expected Send to succeed before Close")
+	}
+
+	q.Close()
+	q.Close() // idempotent
+	if !q.IsClosed() {
+		t.Fatal("expected IsClosed to return true after Close")
+	}
+	if q.Send(MeshSyncRegistrationData{Obj: meshsyncmodel.KubernetesResource{Kind: "Pod"}}) {
+		t.Fatal("expected Send to return false after Close")
+	}
+	if q.Dropped() != 0 {
+		t.Fatalf("expected Dropped to remain 0 after Close, got %d", q.Dropped())
+	}
+
+	select {
+	case item, ok := <-q.RegChan:
+		if !ok {
+			t.Fatal("expected pre-close item to remain deliverable before channel close")
+		}
+		if item.Obj.Kind != "Pod" {
+			t.Fatalf("expected pre-close item Kind %q, got %q", "Pod", item.Obj.Kind)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for pre-close item from RegChan")
+	}
+
+	select {
+	case _, ok := <-q.RegChan:
+		if ok {
+			t.Fatal("expected RegChan to be closed after draining pre-close items")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for RegChan to report closed")
+	}
+}
+
+// TestMeshSyncRegistrationQueueConcurrentSendAndClose verifies concurrent Send
+// and Close calls never panic or race.
+func TestMeshSyncRegistrationQueueConcurrentSendAndClose(t *testing.T) {
+	q := NewMeshSyncRegistrationQueue(16)
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				q.Send(MeshSyncRegistrationData{Obj: meshsyncmodel.KubernetesResource{Kind: "Pod"}})
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		q.Close()
+	}()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	deadline := time.After(time.Second)
+	select {
+	case <-done:
+	case <-deadline:
+		t.Fatal("timed out waiting for concurrent Send and Close goroutines")
+	}
+	if !q.IsClosed() {
+		t.Fatal("expected queue to be closed")
+	}
+	for {
+		select {
+		case _, ok := <-q.RegChan:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for RegChan to close after concurrent Send and Close")
+		}
+	}
+}

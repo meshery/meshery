@@ -34,9 +34,17 @@ const HeaderText = styled(Typography)(() => ({
   fontSize: '1rem',
 }));
 
-const Info = styled(InfoIcon)(({ theme }) => ({
-  color: theme.palette.type === 'dark' ? theme.palette.background.brand?.default : LIGHT_TEAL,
+const InfoIconWrapper = styled('span')(({ theme }) => ({
+  display: 'inline-flex',
+  alignItems: 'center',
+  color: theme.palette.mode === 'dark' ? theme.palette.background.brand?.default : LIGHT_TEAL,
 }));
+
+const Info = () => (
+  <InfoIconWrapper data-testid="troubleshooting-info-icon-wrapper">
+    <InfoIcon />
+  </InfoIconWrapper>
+);
 
 const AccordionContainer = styled(Accordion)(({ theme }) => ({
   margin: '0 !important',

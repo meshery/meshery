@@ -30,7 +30,6 @@ import {
   CatalogCardButtons,
   UpdateDeleteButtons,
   CardBackGrid,
-  YamlDialogTitleGrid,
   CardHeaderRight,
   GridBtnText,
   GridCloneBtnText,
@@ -49,10 +48,10 @@ import ActionButton from './ActionButton';
 import DryRunIcon from '@/assets/icons/DryRunIcon';
 import CheckIcon from '@/assets/icons/CheckIcon';
 import { VISIBILITY } from '@/utils/Enum';
+import { asObject } from '@/utils/objects';
 import PatternIcon from '@/assets/icons/Pattern';
 import { iconLarge, iconMedium } from 'css/icons.styles';
 import { VIEW_VISIBILITY } from '../../shared/Modal/Information/InfoModal';
-const INITIAL_GRID_SIZE = { xl: 4, md: 6, xs: 12 };
 
 function MesheryPatternCard_({
   id,
@@ -86,17 +85,18 @@ function MesheryPatternCard_({
     ev.stopPropagation();
     fn(ev);
   };
-  const [gridProps, setGridProps] = useState(INITIAL_GRID_SIZE);
   const [fullScreen, setFullScreen] = useState(false);
   const [showCode, setShowCode] = useState(false);
+  const fullscreenLabel = fullScreen ? 'Exit Fullscreen' : 'Enter Fullscreen';
 
   const toggleFullScreen = () => {
     setFullScreen(!fullScreen);
   };
 
   const { owner, hasCloudProfile } = useResourceOwner(pattern.userId, pattern.user);
-  const catalogContentKeys = Object.keys(description);
-  const catalogContentValues = Object.values(description);
+  const safeDescription = asObject(description);
+  const catalogContentKeys = Object.keys(safeDescription);
+  const catalogContentValues = Object.values(safeDescription);
   const theme = useTheme();
 
   const editInConfigurator = () => {
@@ -122,6 +122,7 @@ function MesheryPatternCard_({
           fullScreen={fullScreen}
           name={name}
           toggleFullScreen={toggleFullScreen}
+          onClose={toggleFullScreen}
           config_file={formattedPatternFile}
           setYaml={setYaml}
           updateHandler={updateHandler}
@@ -133,10 +134,6 @@ function MesheryPatternCard_({
         />
       )}
       <FlipCard
-        onClick={() => {
-          console.log(gridProps);
-          setGridProps(INITIAL_GRID_SIZE);
-        }}
         duration={600}
         onShow={() =>
           setTimeout(() => setShowCode((currentCodeVisibilty) => !currentCodeVisibilty), 500)
@@ -186,7 +183,7 @@ function MesheryPatternCard_({
                     variant="caption"
                     style={{
                       fontStyle: 'italic',
-                      color: theme.palette.type === 'dark' ? 'rgba(255, 255, 255, 0.7)' : '#647881',
+                      color: theme.palette.text.secondary,
                     }}
                     data-testid="pattern-card-modified-on"
                   >
@@ -366,8 +363,22 @@ function MesheryPatternCard_({
             alignItems="center"
             data-testid="pattern-card-back"
           >
-            <YamlDialogTitleGrid item xs={12}>
-              <Typography variant="h6" data-testid="pattern-card-back-title">
+            <Grid2
+              size={{ xs: 12 }}
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr) auto',
+                alignItems: 'center',
+                gap: 1,
+              }}
+            >
+              <Typography
+                variant="h6"
+                noWrap
+                title={name}
+                sx={{ minWidth: 0 }}
+                data-testid="pattern-card-back-title"
+              >
                 {name}
               </Typography>
               <CardHeaderRight>
@@ -382,15 +393,10 @@ function MesheryPatternCard_({
                 ) : (
                   <Avatar alt="profile-avatar" src={owner?.avatarUrl} />
                 )}
-                <CustomTooltip title="Enter Fullscreen" arrow interactive placement="top">
+                <CustomTooltip title={fullscreenLabel} arrow interactive placement="top">
                   <IconButton
-                    onClick={(ev) =>
-                      genericClickHandler(ev, () => {
-                        {
-                          toggleFullScreen();
-                        }
-                      })
-                    }
+                    aria-label={fullscreenLabel}
+                    onClick={(ev) => genericClickHandler(ev, toggleFullScreen)}
                   >
                     {fullScreen ? (
                       <FullScreenExitIcon fill="currentColor" />
@@ -400,17 +406,18 @@ function MesheryPatternCard_({
                   </IconButton>
                 </CustomTooltip>
               </CardHeaderRight>
-            </YamlDialogTitleGrid>
+            </Grid2>
             <Grid2 size={{ xs: 12 }} onClick={(ev) => genericClickHandler(ev, () => {})}>
               <Divider variant="fullWidth" light />
               {catalogContentKeys.length === 0 ? (
-                <StyledCodeMirrorWrapper fullScreen={fullScreen}>
+                <StyledCodeMirrorWrapper style={{ contain: 'inline-size' }}>
                   <CodeMirror
+                    height="300px"
                     value={showCode && formattedPatternFile}
                     options={{
                       theme: 'material',
                       lineNumbers: true,
-                      lineWrapping: true,
+                      lineWrapping: false,
                       gutters: ['CodeMirror-lint-markers'],
                       // @ts-ignore
                       lint: true,
@@ -438,7 +445,7 @@ function MesheryPatternCard_({
                       variant="caption"
                       style={{
                         fontStyle: 'italic',
-                        color: `${theme.palette.type === 'dark' ? 'rgba(255, 255, 255, 0.7)' : '#647881'}`,
+                        color: theme.palette.text.secondary,
                       }}
                       data-testid="pattern-card-created-at"
                     >
@@ -458,7 +465,7 @@ function MesheryPatternCard_({
                       onClick={(ev) => genericClickHandler(ev, updateHandler)}
                       data-testid="pattern-btn-save"
                     >
-                      <Save fill={theme.palette.background.constant.white} />
+                      <Save fill={theme.palette.icon.default} />
                     </IconButton>
                   </CustomTooltip>
 
@@ -469,7 +476,7 @@ function MesheryPatternCard_({
                       onClick={(ev) => genericClickHandler(ev, deleteHandler)}
                       data-testid="pattern-btn-delete"
                     >
-                      <DeleteIcon fill={theme.palette.background.constant.white} />
+                      <DeleteIcon fill={theme.palette.icon.default} />
                     </IconButton>
                   </CustomTooltip>
                 </UpdateDeleteButtons>

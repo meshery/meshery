@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/meshery/meshery/server/helpers"
 	"github.com/meshery/meshery/server/models"
@@ -18,8 +19,20 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
+const defaultK8sRequestTimeout = 30 * time.Second
+
+func withDefaultK8sTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, defaultK8sRequestTimeout)
+}
+
 // CreateK8sResource takes a dynamic client and resource info and tries to create
-// that resource.
+// that resource. If ctx has no deadline, a 30s default timeout is applied.
 //
 // If a resource already exists and has the label controller set to "meshery"
 // then it will try to update the resource.
@@ -33,6 +46,7 @@ import (
 //	"controller": "meshery"
 //	"source" : "pattern"
 func CreateK8sResource(
+	ctx context.Context,
 	client dynamic.Interface,
 	group,
 	version,
@@ -41,6 +55,9 @@ func CreateK8sResource(
 	force bool,
 	log logger.Handler,
 ) error {
+	ctx, cancel := withDefaultK8sTimeout(ctx)
+	defer cancel()
+
 	resourceByt, err := json.Marshal(object)
 	if err != nil {
 		return fmt.Errorf("failed to convert given resource into json object")
@@ -66,7 +83,7 @@ func CreateK8sResource(
 
 	// Create namespace (skip for cluster-scoped resources)
 	if namespace := obj.GetNamespace(); namespace != "" {
-		if err := CreateNamespace(client, namespace); err != nil {
+		if err := CreateNamespace(ctx, client, namespace); err != nil {
 			return err
 		}
 	}
@@ -74,7 +91,7 @@ func CreateK8sResource(
 	if _, err := client.
 		Resource(gvr).
 		Namespace(obj.GetNamespace()).
-		Create(context.TODO(), obj, metav1.CreateOptions{
+		Create(ctx, obj, metav1.CreateOptions{
 			FieldManager: "meshery",
 		}); err != nil {
 		if !errors.IsAlreadyExists(err) {
@@ -89,7 +106,7 @@ func CreateK8sResource(
 		prevObj, err := client.
 			Resource(gvr).
 			Namespace(obj.GetNamespace()).
-			Get(context.TODO(), obj.GetName(), metav1.GetOptions{})
+			Get(ctx, obj.GetName(), metav1.GetOptions{})
 		if err != nil {
 			err = models.ErrGetResource(err, obj.GetName(), obj.GetNamespace())
 			log.Error(err)
@@ -103,7 +120,7 @@ func CreateK8sResource(
 				if err := client.
 					Resource(gvr).
 					Namespace(obj.GetNamespace()).
-					Delete(context.TODO(), obj.GetName(), metav1.DeleteOptions{}); err != nil {
+					Delete(ctx, obj.GetName(), metav1.DeleteOptions{}); err != nil {
 					err = models.ErrDeleteResource(err, obj.GetName(), obj.GetNamespace())
 					log.Error(err)
 					return err
@@ -112,7 +129,7 @@ func CreateK8sResource(
 				if _, err := client.
 					Resource(gvr).
 					Namespace(obj.GetNamespace()).
-					Create(context.TODO(), obj, metav1.CreateOptions{
+					Create(ctx, obj, metav1.CreateOptions{
 						FieldManager: "meshery",
 					}); err != nil {
 					err = models.ErrRecreateResource(err, obj.GetName(), obj.GetNamespace())
@@ -129,7 +146,7 @@ func CreateK8sResource(
 		if _, err := client.
 			Resource(gvr).
 			Namespace(obj.GetNamespace()).
-			Patch(context.TODO(), obj.GetName(), types.MergePatchType, resourceByt, metav1.PatchOptions{
+			Patch(ctx, obj.GetName(), types.MergePatchType, resourceByt, metav1.PatchOptions{
 				FieldManager: "meshery",
 			}); err != nil {
 			err = models.ErrUpdateResource(obj.GetName(), obj.GetNamespace())
@@ -141,8 +158,10 @@ func CreateK8sResource(
 	return nil
 }
 
-// DeleteK8sResource deletes the given kubernetes resource
+// DeleteK8sResource deletes the given kubernetes resource.
+// If ctx has no deadline, a 30s default timeout is applied.
 func DeleteK8sResource(
+	ctx context.Context,
 	client dynamic.Interface,
 	group,
 	version,
@@ -150,6 +169,9 @@ func DeleteK8sResource(
 	namespace,
 	name string,
 ) error {
+	ctx, cancel := withDefaultK8sTimeout(ctx)
+	defer cancel()
+
 	return client.
 		Resource(schema.GroupVersionResource{
 			Group:    group,
@@ -157,12 +179,15 @@ func DeleteK8sResource(
 			Resource: resource,
 		}).
 		Namespace(namespace).
-		Delete(context.TODO(), name, metav1.DeleteOptions{})
+		Delete(ctx, name, metav1.DeleteOptions{})
 }
 
 // CreateNamespace creates a new Kubernetes namespace with the given name.
+// If ctx has no deadline, a 30s default timeout is applied.
 // It uses the dynamic client to create the namespace and returns an error if the creation fails.
-func CreateNamespace(client dynamic.Interface, namespace string) error {
+func CreateNamespace(ctx context.Context, client dynamic.Interface, namespace string) error {
+	ctx, cancel := withDefaultK8sTimeout(ctx)
+	defer cancel()
 	ns := v1.Namespace{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: "v1",
@@ -182,7 +207,7 @@ func CreateNamespace(client dynamic.Interface, namespace string) error {
 		Group:    "",
 		Version:  "v1",
 		Resource: "namespaces",
-	}).Patch(context.TODO(), namespace, types.ApplyPatchType, data, metav1.PatchOptions{
+	}).Patch(ctx, namespace, types.ApplyPatchType, data, metav1.PatchOptions{
 		FieldManager: "meshery",
 	}); err != nil {
 		return err

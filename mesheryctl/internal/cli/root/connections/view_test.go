@@ -1,6 +1,7 @@
 package connections
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -27,6 +28,30 @@ func TestConnectionViewCmd(t *testing.T) {
 		{
 			Name:           "given no argument provided when connection view then throw error",
 			Args:           []string{"view"},
+			Fixture:        "view.connection.api.empty.response.golden",
+			ExpectError:    true,
+			ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg)),
+			IsOutputGolden: false,
+		},
+		{
+			Name:           "given empty argument provided when connection view then throw error",
+			Args:           []string{"view", ""},
+			Fixture:        "view.connection.api.empty.response.golden",
+			ExpectError:    true,
+			ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg)),
+			IsOutputGolden: false,
+		},
+		{
+			Name:           "given spaces-only argument provided when connection view then throw error",
+			Args:           []string{"view", "   "},
+			Fixture:        "view.connection.api.empty.response.golden",
+			ExpectError:    true,
+			ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg)),
+			IsOutputGolden: false,
+		},
+		{
+			Name:           "given tab and newline whitespace-only argument provided when connection view then throw error",
+			Args:           []string{"view", "\t\n"},
 			Fixture:        "view.connection.api.empty.response.golden",
 			ExpectError:    true,
 			ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg)),
@@ -79,6 +104,47 @@ func TestConnectionViewCmd(t *testing.T) {
 	}
 
 	utils.InvokeMesheryctlTestListCommand(t, update, ConnectionsCmd, tests, currDir, "connection")
+}
+
+func TestConnectionViewInvalidArgsDispatchNoHTTP(t *testing.T) {
+	tests := []struct {
+		name string
+		arg  string
+	}{
+		{name: "empty string", arg: ""},
+		{name: "spaces only", arg: "   "},
+		{name: "tab and newline", arg: "\t\n"},
+	}
+
+	expectedErr := utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errNoArgMsg, viewUsageMsg))
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			defer utils.ResetCommandFlags(ConnectionsCmd, t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			utils.TokenFlag = utils.GetToken(t)
+
+			httpmock.RegisterResponder("GET", fmt.Sprintf("%s/%s", testContext.BaseURL, connectionApiPath),
+				httpmock.NewStringResponder(http.StatusOK, `{"connections":[],"total_count":0}`))
+			httpmock.ZeroCallCounters()
+
+			var buf bytes.Buffer
+			ConnectionsCmd.SetOut(&buf)
+			ConnectionsCmd.SetErr(&buf)
+			ConnectionsCmd.SetArgs([]string{"view", tt.arg})
+
+			err := ConnectionsCmd.Execute()
+			if err == nil {
+				t.Fatalf("expected error for arg %q, got nil", tt.arg)
+			}
+			utils.AssertMeshkitErrorsEqual(t, err, expectedErr)
+			if calls := httpmock.GetTotalCallCount(); calls != 0 {
+				t.Fatalf("expected 0 HTTP requests for arg %q, got %d", tt.arg, calls)
+			}
+		})
+	}
 }
 
 // connectionViewRun describes the view invocation shared by the --save tests
@@ -415,4 +481,127 @@ func TestSelectConnectionPromptNilEntries(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFetchConnectionByID(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	testUUID := "00000000-0000-0000-0000-000000000000"
+
+	t.Run("returns nil when connection is not found (404)", func(t *testing.T) {
+		httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/integrations/connections/"+testUUID,
+			httpmock.NewStringResponder(404, "connection not found"))
+
+		conn, err := fetchConnectionByID(testUUID)
+		if err != nil {
+			t.Fatalf("expected nil error on 404, got: %v", err)
+		}
+		if conn != nil {
+			t.Fatalf("expected nil connection on 404, got: %+v", conn)
+		}
+	})
+
+	t.Run("returns connection when connection is found (200)", func(t *testing.T) {
+		expectedConn := connection.Connection{
+			ID:   uuid.FromStringOrNil(testUUID),
+			Name: "test-connection",
+		}
+		httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/integrations/connections/"+testUUID,
+			httpmock.NewJsonResponderOrPanic(200, expectedConn))
+
+		conn, err := fetchConnectionByID(testUUID)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if conn == nil || conn.Name != "test-connection" {
+			t.Fatalf("expected connection with name 'test-connection', got: %+v", conn)
+		}
+	})
+
+	t.Run("returns error when server returns internal error (500)", func(t *testing.T) {
+		httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/integrations/connections/"+testUUID,
+			httpmock.NewStringResponder(500, "Internal Server Error"))
+
+		conn, err := fetchConnectionByID(testUUID)
+		if err == nil {
+			t.Fatalf("expected error on 500, got nil")
+		}
+		if conn != nil {
+			t.Fatalf("expected nil connection on 500, got: %+v", conn)
+		}
+	})
+}
+
+func TestConnectionViewNotFoundOutput(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	testUUID := "00000000-0000-0000-0000-000000000000"
+
+	t.Run("given a nonexistent UUID (404) then display not found message", func(t *testing.T) {
+		defer utils.ResetCommandFlags(ConnectionsCmd, t)
+		utils.TokenFlag = utils.GetToken(t)
+		httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/integrations/connections/"+testUUID,
+			httpmock.NewStringResponder(404, "connection not found"))
+
+		var buf bytes.Buffer
+		ConnectionsCmd.SetOut(&buf)
+		ConnectionsCmd.SetArgs([]string{"view", testUUID})
+
+		err := ConnectionsCmd.Execute()
+		if err != nil {
+			t.Fatalf("unexpected error executing ConnectionsCmd: %v", err)
+		}
+
+		expectedMsg := fmt.Sprintf("No connection(s) found for the given name or ID: %s\n", testUUID)
+		if buf.String() != expectedMsg {
+			t.Fatalf("expected output %q, got %q", expectedMsg, buf.String())
+		}
+	})
+
+	t.Run("given a nonexistent name then display not found message", func(t *testing.T) {
+		defer utils.ResetCommandFlags(ConnectionsCmd, t)
+		utils.TokenFlag = utils.GetToken(t)
+		searchName := "nonexistent-name"
+		query := url.Values{}
+		query.Add("search", searchName)
+		query.Add("pagesize", "all")
+		httpmock.RegisterResponder("GET", fmt.Sprintf("%s/api/integrations/connections?%s", testContext.BaseURL, query.Encode()),
+			httpmock.NewJsonResponderOrPanic(200, connection.ConnectionPage{TotalCount: 0, Connections: []*connection.Connection{}}))
+
+		var buf bytes.Buffer
+		ConnectionsCmd.SetOut(&buf)
+		ConnectionsCmd.SetArgs([]string{"view", searchName})
+
+		err := ConnectionsCmd.Execute()
+		if err != nil {
+			t.Fatalf("unexpected error executing ConnectionsCmd: %v", err)
+		}
+
+		expectedMsg := fmt.Sprintf("No connection(s) found for the given name or ID: %s\n", searchName)
+		if buf.String() != expectedMsg {
+			t.Fatalf("expected output %q, got %q", expectedMsg, buf.String())
+		}
+	})
+
+	t.Run("given a server error (500) then return error", func(t *testing.T) {
+		defer utils.ResetCommandFlags(ConnectionsCmd, t)
+		utils.TokenFlag = utils.GetToken(t)
+		httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/integrations/connections/"+testUUID,
+			httpmock.NewStringResponder(500, "Internal Server Error"))
+
+		var buf bytes.Buffer
+		ConnectionsCmd.SetOut(&buf)
+		ConnectionsCmd.SetArgs([]string{"view", testUUID})
+
+		err := ConnectionsCmd.Execute()
+		if err == nil {
+			t.Fatalf("expected error on 500 server error, got nil")
+		}
+	})
 }

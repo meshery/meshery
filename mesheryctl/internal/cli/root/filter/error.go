@@ -38,7 +38,7 @@ const (
 )
 
 func formatErrorWithReference(subCmdUsed string) string {
-	baseURL := "reference/mesheryctl/filter"
+	baseURL := "https://docs.meshery.io/reference/mesheryctl/filter"
 	switch subCmdUsed {
 	case "import":
 		return fmt.Sprintf("\nSee %s for usage details\n", baseURL+"/import")

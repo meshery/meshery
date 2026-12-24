@@ -8,6 +8,7 @@ import (
 	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/utils/broadcast"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 )
 
 // This file will not be regenerated automatically.
@@ -36,10 +37,8 @@ type Resolver struct {
 	MeshSyncChannelPerK8sContext map[string]chan struct{}
 	Config                       *models.HandlerConfig
 	Broadcast                    broadcast.Broadcaster
+	setOperatorDeploymentFn      func(*models.MesheryControllersHelper, *models.OperatorTracker, models.K8sContext, bool) error
+	subscribeToBrokerFn          func(models.Provider, *mesherykube.Client, broker.Handler, *model.K8sConnectionTracker, string) (string, error)
 	// operatorChannel         chan *model.OperatorStatus
 	// performanceChannel  chan *model.PerfPageResult
-	brokerChannel       chan *broker.Message
-	addonChannel        chan []*model.AddonList        //nolint:unused // used by listenToAddonState
-	controlPlaneChannel chan []*model.ControlPlane     //nolint:unused // used by listenToControlPlaneState
-	dataPlaneChannel    chan []*model.DataPlane        //nolint:unused // used by listenToDataPlaneState
 }

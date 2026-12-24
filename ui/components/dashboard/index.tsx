@@ -24,12 +24,12 @@ import {
   ErrorBoundary,
 } from '@sistent/sistent';
 import { DashboardActionsContainer, WrapperPaper } from './style';
-import _ from 'lodash';
 import { AddWidgetsToLayoutPanel, LayoutActionButton, LayoutWidget } from './components';
 import { Responsive } from 'react-grid-layout/legacy';
 import debounceWidthProvider from './debounceWidthProvider';
 import { DEFAULT_LAYOUT, LOCAL_PROVIDER_LAYOUT, OVERVIEW_LAYOUT } from './defaultLayout';
 import { applyMinSizeConstraints } from './layoutConstraints';
+import { addWidgetToLayouts, dedupeLayoutWidgets, removeWidgetFromLayout } from './layoutWidgets';
 import { useGetUserPrefQuery, useUpdateUserPrefMutation } from '@/rtk-query/user';
 import getWidgets from './widgets/getWidgets';
 import WidgetErrorFallback from './widgets/WidgetErrorFallback';
@@ -122,13 +122,6 @@ const Dashboard = () => {
   const { width } = useWindowDimensions();
   const theme = useTheme();
 
-  const getCurrentDashboardLayoutFromOrgPrefs = (prefs) => {
-    if (!prefs) {
-      return defaultLayout;
-    }
-    return prefs;
-  };
-
   const [currentBreakPoint, setCurrentBreakpoint] = useState('lg');
   const { selectedK8sContexts, k8sConfig } = useSelector((state) => state.ui);
   const [isEditMode, setIsEditMode] = useState(false);
@@ -170,7 +163,14 @@ const Dashboard = () => {
         (widget) => widget?.isEnabled?.() && !isWidgetAlreadyAdded(widget.key, layout, breakpoint),
       );
   };
-  const orgDashboardLayout = getCurrentDashboardLayoutFromOrgPrefs(userData?.dashboardPreferences);
+  // Memoized: the effect that copies this into dashboardLayout depends on its identity.
+  const orgDashboardLayout = useMemo(
+    () =>
+      userData?.dashboardPreferences
+        ? dedupeLayoutWidgets(userData.dashboardPreferences)
+        : defaultLayout,
+    [userData?.dashboardPreferences, defaultLayout],
+  );
   const [dashboardLayout, setDashboardLayout] = useState(orgDashboardLayout);
 
   const {
@@ -217,14 +217,7 @@ const Dashboard = () => {
       y: 10,
       ...widget.defaultSizing,
     };
-    const updatedLayouts = {
-      lg: [...dashboardLayout.lg, newComponent],
-      md: [...dashboardLayout.md, newComponent],
-      sm: [...dashboardLayout.sm, newComponent],
-      xs: [...dashboardLayout.xs, newComponent],
-      xxs: [...dashboardLayout.xxs, newComponent],
-    };
-    setDashboardLayout(updatedLayouts);
+    setDashboardLayout(addWidgetToLayouts(dashboardLayout, newComponent));
   };
   const { handleError, handleSuccess } = useNotificationHandlers();
 
@@ -336,11 +329,9 @@ const Dashboard = () => {
   };
 
   const removeWidget = (key) => {
-    setDashboardLayout((currentLayouts) => {
-      const updatedLayout = (currentLayouts[currentBreakPoint] || []).filter((w) => w.i !== key);
-      const updatedLayouts = _.set(currentLayouts, currentBreakPoint, updatedLayout);
-      return { ...updatedLayouts };
-    });
+    setDashboardLayout((currentLayouts) =>
+      removeWidgetFromLayout(currentLayouts, currentBreakPoint, key),
+    );
   };
 
   const constrainedLayouts = useMemo(

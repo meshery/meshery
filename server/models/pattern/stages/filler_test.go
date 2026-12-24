@@ -2,70 +2,18 @@ package stages
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 )
 
-// Test_matchPattern verifies that matchPattern correctly detects valid reference syntax and extracts the query token.
-func Test_matchPattern(t *testing.T) {
-	tests := []struct {
-		name      string
-		str       string
-		wantKey   string
-		wantMatch bool
-	}{
-		{
-			name:      "Exact pattern matches",
-			str:       "$(#ref.services.test)",
-			wantKey:   "services.test",
-			wantMatch: true,
-		},
-		{
-			name:      "Pattern without closing parenthesis fails",
-			str:       "$(#ref.services.test",
-			wantKey:   "",
-			wantMatch: false,
-		},
-		{
-			name:      "String without pattern fails",
-			str:       "plain-unreferenced-string",
-			wantKey:   "",
-			wantMatch: false,
-		},
-		{
-			name:      "Pattern embedded with surrounding characters extracts key",
-			str:       "prefix_$(#ref.components.0.name)_suffix",
-			wantKey:   "components.0.name",
-			wantMatch: true,
-		},
-		{
-			name:      "Multiple patterns extracts first key",
-			str:       "$(#ref.first.key):$(#ref.second.key)",
-			wantKey:   "first.key",
-			wantMatch: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotKey, gotMatch := matchPattern(tt.str)
-			if gotKey != tt.wantKey {
-				t.Errorf("matchPattern() gotKey = %v, want %v", gotKey, tt.wantKey)
-			}
-			if gotMatch != tt.wantMatch {
-				t.Errorf("matchPattern() gotMatch = %v, want %v", gotMatch, tt.wantMatch)
-			}
-		})
-	}
-}
-
 // Test_fillMapString tests composite URLs, multi-reference strings, repeated references, scalar formatting, error handling, and non-reprocessing.
 func Test_fillMapString(t *testing.T) {
 	flattened := map[string]interface{}{
-		"services.api.name":     "api-gateway",
-		"services.api.host":     "10.0.0.1",
+		"services.api.name":       "api-gateway",
+		"services.api.host":       "10.0.0.1",
 		"services.api.port":       float64(8080),
 		"services.api.replicas":   3,
 		"services.api.enabled":    true,
@@ -73,11 +21,11 @@ func Test_fillMapString(t *testing.T) {
 	}
 
 	tests := []struct {
-		name        string
-		input       string
-		wantResult  string
-		wantOk      bool
-		wantErrSub  string
+		name       string
+		input      string
+		wantResult string
+		wantOk     bool
+		wantErrSub string
 	}{
 		{
 			name:       "No reference present",
@@ -332,5 +280,248 @@ func TestFiller_StageEndToEnd(t *testing.T) {
 	dependsOn, ok := c2.Metadata.AdditionalProperties["dependsOn"].([]string)
 	if !ok || len(dependsOn) != 1 || dependsOn[0] != "database" {
 		t.Errorf("expected dependsOn ['database'], got %v", c2.Metadata.AdditionalProperties["dependsOn"])
+	}
+}
+
+func TestFill_PreservesTextAroundReferences(t *testing.T) {
+	rawDesign := `{
+		"name": "affix-design",
+		"components": [
+			{
+				"id": "11111111-1111-1111-1111-111111111111",
+				"displayName": "api",
+				"component": {
+					"kind": "Stateful$(#ref.kind)",
+					"version": "$(#ref.group)/$(#ref.release)"
+				},
+				"model": {
+					"name": "kubernetes",
+					"model": {
+						"version": "v$(#ref.major).0"
+					}
+				},
+				"configuration": {
+					"metadata": {
+						"namespace": "team-$(#ref.env)-apps"
+					}
+				},
+				"metadata": {
+					"dependsOn": ["$(#ref.db)-replica", "cache"]
+				}
+			}
+		]
+	}`
+
+	var p pattern.PatternFile
+	if err := json.Unmarshal([]byte(rawDesign), &p); err != nil {
+		t.Fatalf("failed to unmarshal test design: %v", err)
+	}
+
+	err := fill(&p, map[string]interface{}{
+		"kind":    "Set",
+		"group":   "apps",
+		"release": "v1",
+		"major":   float64(1),
+		"env":     "prod",
+		"db":      "db",
+	})
+	if err != nil {
+		t.Fatalf("fill returned error: %v", err)
+	}
+
+	c := p.Components[0]
+	meta, ok := c.Configuration["metadata"].(map[string]interface{})
+	if !ok || meta["namespace"] != "team-prod-apps" {
+		t.Errorf("expected namespace 'team-prod-apps', got %v", meta["namespace"])
+	}
+	dependsOn, ok := c.Metadata.AdditionalProperties["dependsOn"].([]string)
+	if !ok || len(dependsOn) != 2 || dependsOn[0] != "db-replica" || dependsOn[1] != "cache" {
+		t.Errorf("expected dependsOn ['db-replica' 'cache'], got %v", c.Metadata.AdditionalProperties["dependsOn"])
+	}
+	if c.Component.Kind != "StatefulSet" {
+		t.Errorf("expected kind 'StatefulSet', got %q", c.Component.Kind)
+	}
+	if c.Component.Version != "apps/v1" {
+		t.Errorf("expected component version 'apps/v1', got %q", c.Component.Version)
+	}
+	if c.Model.Model.Version != "v1.0" {
+		t.Errorf("expected model version 'v1.0', got %q", c.Model.Model.Version)
+	}
+}
+
+func TestFill_UnresolvedEmbeddedReferenceReturnsError(t *testing.T) {
+	const designTemplate = `{
+		"name": "unresolved-design",
+		"components": [
+			{
+				"id": "11111111-1111-1111-1111-111111111111",
+				"displayName": "api",
+				"component": {
+					"kind": %q,
+					"version": %q
+				},
+				"model": {
+					"name": "kubernetes",
+					"model": {
+						"version": %q
+					}
+				},
+				"configuration": {
+					"metadata": {
+						"namespace": %q
+					}
+				},
+				"metadata": {
+					"dependsOn": [%q]
+				}
+			}
+		]
+	}`
+
+	tests := []struct {
+		name         string
+		kind         string
+		version      string
+		modelVersion string
+		namespace    string
+		dependsOn    string
+		wantErr      string
+	}{
+		{"namespace", "StatefulSet", "apps/v1", "v1.25.0", "team-$(#ref.missing)-apps", "cache", `namespace reference for "api: StatefulSet"`},
+		{"dependsOn", "StatefulSet", "apps/v1", "v1.25.0", "prod", "$(#ref.missing)-replica", `reference "dependsOn"`},
+		{"component version", "StatefulSet", "apps/$(#ref.missing)", "v1.25.0", "prod", "cache", `reference "component version"`},
+		{"model version", "StatefulSet", "apps/v1", "v$(#ref.missing).0", "prod", "cache", `reference "model version"`},
+		{"kind", "Stateful$(#ref.missing)", "apps/v1", "v1.25.0", "prod", "cache", `"kind" reference`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rawDesign := fmt.Sprintf(designTemplate, tt.kind, tt.version, tt.modelVersion, tt.namespace, tt.dependsOn)
+
+			var p pattern.PatternFile
+			if err := json.Unmarshal([]byte(rawDesign), &p); err != nil {
+				t.Fatalf("failed to unmarshal test design: %v", err)
+			}
+
+			err := fill(&p, map[string]interface{}{})
+			if err == nil {
+				t.Fatalf("expected an error for an unresolved reference in %s, got nil", tt.name)
+			}
+			if !strings.Contains(err.Error(), "missing") {
+				t.Errorf("expected error to mention the unresolved key 'missing', got %v", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("expected error to contain %q, got %v", tt.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestFill_ResolvesMultipleReferencesInOneField(t *testing.T) {
+	rawDesign := `{
+		"name": "multi-ref-design",
+		"components": [
+			{
+				"id": "11111111-1111-1111-1111-111111111111",
+				"displayName": "api",
+				"component": {
+					"kind": "Deployment",
+					"version": "apps/v1"
+				},
+				"model": {
+					"name": "kubernetes",
+					"model": {
+						"version": "v1.25.0"
+					}
+				},
+				"configuration": {
+					"metadata": {
+						"namespace": "$(#ref.env)-$(#ref.team)-$(#ref.region)"
+					}
+				},
+				"metadata": {
+					"dependsOn": ["$(#ref.db)-$(#ref.role)-$(#ref.db)", "cache"]
+				}
+			}
+		]
+	}`
+
+	var p pattern.PatternFile
+	if err := json.Unmarshal([]byte(rawDesign), &p); err != nil {
+		t.Fatalf("failed to unmarshal test design: %v", err)
+	}
+
+	err := fill(&p, map[string]interface{}{
+		"env":    "prod",
+		"team":   "platform",
+		"region": "eu",
+		"db":     "db",
+		"role":   "replica",
+	})
+	if err != nil {
+		t.Fatalf("fill returned error: %v", err)
+	}
+
+	c := p.Components[0]
+	meta, ok := c.Configuration["metadata"].(map[string]interface{})
+	if !ok || meta["namespace"] != "prod-platform-eu" {
+		t.Errorf("expected namespace 'prod-platform-eu', got %v", meta["namespace"])
+	}
+	dependsOn, ok := c.Metadata.AdditionalProperties["dependsOn"].([]string)
+	if !ok || len(dependsOn) != 2 || dependsOn[0] != "db-replica-db" || dependsOn[1] != "cache" {
+		t.Errorf("expected dependsOn ['db-replica-db' 'cache'], got %v", c.Metadata.AdditionalProperties["dependsOn"])
+	}
+}
+
+func TestFill_NamespaceValueContainingReferenceIsResolvedAgainByConfiguration(t *testing.T) {
+	rawDesign := `{
+		"name": "nested-ref-design",
+		"components": [
+			{
+				"id": "11111111-1111-1111-1111-111111111111",
+				"displayName": "api",
+				"component": {
+					"kind": "Deployment",
+					"version": "apps/v1"
+				},
+				"model": {
+					"name": "kubernetes",
+					"model": {
+						"version": "v1.25.0"
+					}
+				},
+				"configuration": {
+					"metadata": {
+						"namespace": "team-$(#ref.env)"
+					}
+				},
+				"metadata": {
+					"dependsOn": ["$(#ref.env)"]
+				}
+			}
+		]
+	}`
+
+	var p pattern.PatternFile
+	if err := json.Unmarshal([]byte(rawDesign), &p); err != nil {
+		t.Fatalf("failed to unmarshal test design: %v", err)
+	}
+
+	err := fill(&p, map[string]interface{}{
+		"env":    "$(#ref.region)-x",
+		"region": "eu",
+	})
+	if err != nil {
+		t.Fatalf("fill returned error: %v", err)
+	}
+
+	c := p.Components[0]
+	meta, ok := c.Configuration["metadata"].(map[string]interface{})
+	if !ok || meta["namespace"] != "team-eu-x" {
+		t.Errorf("expected namespace 'team-eu-x', got %v", meta["namespace"])
+	}
+	dependsOn, ok := c.Metadata.AdditionalProperties["dependsOn"].([]string)
+	if !ok || len(dependsOn) != 1 || dependsOn[0] != "$(#ref.region)-x" {
+		t.Errorf("expected dependsOn ['$(#ref.region)-x'], got %v", c.Metadata.AdditionalProperties["dependsOn"])
 	}
 }

@@ -9,11 +9,38 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/schemas/models/v1beta3/workspace"
 	"gorm.io/gorm"
 )
+
+// assertMissingOrgIDErrorEnvelope validates that a 400 Bad Request error body
+// matches the MeshKit ErrWorkspaceMissingInput envelope and mentions the canonical orgId parameter.
+func assertMissingOrgIDErrorEnvelope(t *testing.T, body []byte) {
+	t.Helper()
+	decoded := decodeErrorBody(t, body)
+	if decoded.Code != models.ErrWorkspaceMissingInputCode {
+		t.Errorf("expected error code %q, got %q", models.ErrWorkspaceMissingInputCode, decoded.Code)
+	}
+	if !strings.Contains(strings.ToLower(string(body)), "orgid") {
+		t.Errorf("expected 400 body to mention canonical orgId, got %q", string(body))
+	}
+}
+
+// assertPaginationErrorEnvelope validates that a pagination rejection surfaces
+// the expected MeshKit error code inside a structured error envelope.
+func assertPaginationErrorEnvelope(t *testing.T, body []byte, wantCode string) {
+	t.Helper()
+	decoded := decodeErrorBody(t, body)
+	if decoded.Code != wantCode {
+		t.Errorf("code = %q, want %q (body=%q)", decoded.Code, wantCode, string(body))
+	}
+}
+
+// testWorkspaceID is the canonical test workspace UUID used across spy fixtures and handler tests.
+const testWorkspaceID = "11111111-1111-1111-1111-111111111111"
 
 // workspaceSpyProvider embeds DefaultLocalProvider and records the orgID
 // that GetWorkspaces / GetWorkspaceByID are invoked with. It allows the
@@ -34,18 +61,33 @@ func newWorkspaceSpyProvider() *workspaceSpyProvider {
 func (m *workspaceSpyProvider) GetWorkspaces(_, _, _, _, _, _, orgID string) ([]byte, error) {
 	m.called = true
 	m.observedOrgID = orgID
-	return []byte(`{"workspaces":[]}`), nil
+	targetID := uuid.FromStringOrNil(testWorkspaceID)
+	return json.Marshal(&workspace.WorkspacePage{
+		Page:       0,
+		PageSize:   1,
+		TotalCount: 1,
+		Workspaces: []workspace.AvailableWorkspace{
+			{
+				ID:   targetID,
+				Name: "test-workspace",
+			},
+		},
+	})
 }
 
 func (m *workspaceSpyProvider) GetWorkspaceByID(_ *http.Request, _, orgID string) ([]byte, error) {
 	m.called = true
 	m.observedOrgID = orgID
-	return []byte(`{}`), nil
+	targetID := uuid.FromStringOrNil(testWorkspaceID)
+	return json.Marshal(&workspace.Workspace{
+		ID:   targetID,
+		Name: "test-workspace",
+	})
 }
 
 func (m *workspaceSpyProvider) SaveWorkspace(_ *http.Request, _ *workspace.WorkspacePayload, _ string, _ bool) ([]byte, error) {
 	m.called = true
-	return []byte(`{"id":"11111111-1111-1111-1111-111111111111"}`), nil
+	return []byte(`{"id":"` + testWorkspaceID + `"}`), nil
 }
 
 // TestGetWorkspacesHandler_AcceptsOrgIdAndLegacyOrgID asserts that the
@@ -113,10 +155,21 @@ func TestGetWorkspacesHandler_AcceptsOrgIdAndLegacyOrgID(t *testing.T) {
 				t.Fatalf("provider received orgID=%q, want %q", provider.observedOrgID, tc.wantOrgID)
 			}
 
-			if tc.wantStatus == http.StatusBadRequest {
-				if !strings.Contains(rec.Body.String(), "orgId") {
-					t.Errorf("expected 400 body to mention canonical orgId, got %q", rec.Body.String())
+			if tc.wantStatus == http.StatusOK {
+				if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+					t.Errorf("expected Content-Type application/json, got %q", ct)
 				}
+				var page workspace.WorkspacePage
+				if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+					t.Fatalf("failed to unmarshal workspaces payload: %v (body=%q)", err, rec.Body.String())
+				}
+				if len(page.Workspaces) != 1 || page.Workspaces[0].Name != "test-workspace" {
+					t.Errorf("unexpected workspaces payload: %+v", page)
+				}
+			}
+
+			if tc.wantStatus == http.StatusBadRequest {
+				assertMissingOrgIDErrorEnvelope(t, rec.Body.Bytes())
 			}
 		})
 	}
@@ -154,6 +207,12 @@ func TestGetWorkspaceByIdHandler_AcceptsOrgIdAndLegacyOrgID(t *testing.T) {
 			wantOrgID:    "canonical",
 			wantProvider: true,
 		},
+		{
+			name:         "missing parameter returns 400",
+			rawQuery:     "",
+			wantStatus:   http.StatusBadRequest,
+			wantProvider: false,
+		},
 	}
 
 	for _, tc := range cases {
@@ -161,8 +220,8 @@ func TestGetWorkspaceByIdHandler_AcceptsOrgIdAndLegacyOrgID(t *testing.T) {
 			h := newTestHandler(t, map[string]models.Provider{}, "")
 			provider := newWorkspaceSpyProvider()
 
-			req := httptest.NewRequest(http.MethodGet, "/api/workspaces/11111111-1111-1111-1111-111111111111?"+tc.rawQuery, nil)
-			req = mux.SetURLVars(req, map[string]string{"id": "11111111-1111-1111-1111-111111111111"})
+			req := httptest.NewRequest(http.MethodGet, "/api/workspaces/"+testWorkspaceID+"?"+tc.rawQuery, nil)
+			req = mux.SetURLVars(req, map[string]string{"id": testWorkspaceID})
 			rec := httptest.NewRecorder()
 
 			h.GetWorkspaceByIdHandler(rec, req, nil, nil, provider)
@@ -177,6 +236,23 @@ func TestGetWorkspaceByIdHandler_AcceptsOrgIdAndLegacyOrgID(t *testing.T) {
 
 			if tc.wantProvider && provider.observedOrgID != tc.wantOrgID {
 				t.Fatalf("provider received orgID=%q, want %q", provider.observedOrgID, tc.wantOrgID)
+			}
+
+			if tc.wantStatus == http.StatusOK {
+				if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+					t.Errorf("expected Content-Type application/json, got %q", ct)
+				}
+				var ws workspace.Workspace
+				if err := json.Unmarshal(rec.Body.Bytes(), &ws); err != nil {
+					t.Fatalf("failed to unmarshal workspace payload: %v (body=%q)", err, rec.Body.String())
+				}
+				if ws.ID.String() != testWorkspaceID || ws.Name != "test-workspace" {
+					t.Errorf("unexpected workspace payload: %+v", ws)
+				}
+			}
+
+			if tc.wantStatus == http.StatusBadRequest {
+				assertMissingOrgIDErrorEnvelope(t, rec.Body.Bytes())
 			}
 		})
 	}
@@ -405,16 +481,17 @@ func TestGetWorkspacesHandler_InvalidPagination_ReturnsBadRequest(t *testing.T) 
 		name     string
 		query    string
 		provider error
+		wantCode string
 	}{
-		{"page", "page=-1", models.ErrPageNumber(errors.New("bad page"))},
-		{"pagesize", "pagesize=abc", models.ErrPageSize(errors.New("bad pagesize"))},
+		{"page", "page=-1", models.ErrPageNumber(errors.New("bad page")), models.ErrPageNumberCode},
+		{"pagesize", "pagesize=abc", models.ErrPageSize(errors.New("bad pagesize")), models.ErrPageSizeCode},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHandler(t, map[string]models.Provider{}, "")
 			provider := newWorkspaceFailingProvider(tc.provider)
 
-			req := httptest.NewRequest(http.MethodGet, "/api/workspaces?orgId=11111111-1111-1111-1111-111111111111&"+tc.query, nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/workspaces?orgId="+testWorkspaceID+"&"+tc.query, nil)
 			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
 			rec := httptest.NewRecorder()
 
@@ -423,6 +500,7 @@ func TestGetWorkspacesHandler_InvalidPagination_ReturnsBadRequest(t *testing.T) 
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
 			}
+			assertPaginationErrorEnvelope(t, rec.Body.Bytes(), tc.wantCode)
 		})
 	}
 }
@@ -434,7 +512,7 @@ func TestGetWorkspacesHandler_PropagatesProviderStatus(t *testing.T) {
 		models.ErrFetch(errors.New("forbidden"), "Workspaces", http.StatusForbidden),
 	)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/workspaces?orgId=11111111-1111-1111-1111-111111111111", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/workspaces?orgId="+testWorkspaceID, nil)
 	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
 	rec := httptest.NewRecorder()
 
@@ -463,7 +541,7 @@ func TestSaveWorkspaceHandler_SetsContentTypeOnSuccess(t *testing.T) {
 	h := newTestHandler(t, map[string]models.Provider{}, "")
 	provider := newWorkspaceSpyProvider()
 
-	body := `{"name":"team-space","organizationId":"11111111-1111-1111-1111-111111111111"}`
+	body := `{"name":"team-space","organizationId":"` + testWorkspaceID + `"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/workspaces", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
@@ -474,6 +552,16 @@ func TestSaveWorkspaceHandler_SetsContentTypeOnSuccess(t *testing.T) {
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", ct)
+	}
+
+	var decoded struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("failed to unmarshal created workspace response: %v (body=%q)", err, rec.Body.String())
+	}
+	if decoded.ID != testWorkspaceID {
+		t.Errorf("expected workspace id %q, got %q", testWorkspaceID, decoded.ID)
 	}
 }
 
@@ -499,8 +587,8 @@ func runWorkspaceResourceInvalidPagination(t *testing.T, resource string, call f
 			h := newTestHandler(t, map[string]models.Provider{}, "")
 			provider := newWorkspaceFailingProvider(tc.provider)
 
-			req := httptest.NewRequest(http.MethodGet, "/api/workspaces/11111111-1111-1111-1111-111111111111/"+resource+"?"+tc.query, nil)
-			req = mux.SetURLVars(req, map[string]string{"id": "11111111-1111-1111-1111-111111111111"})
+			req := httptest.NewRequest(http.MethodGet, "/api/workspaces/"+testWorkspaceID+"/"+resource+"?"+tc.query, nil)
+			req = mux.SetURLVars(req, map[string]string{"id": testWorkspaceID})
 			rec := httptest.NewRecorder()
 
 			call(h, rec, req, provider)
@@ -508,9 +596,7 @@ func runWorkspaceResourceInvalidPagination(t *testing.T, resource string, call f
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
 			}
-			if !strings.Contains(rec.Body.String(), tc.wantCode) {
-				t.Errorf("body = %q, want it to contain code %q", rec.Body.String(), tc.wantCode)
-			}
+			assertPaginationErrorEnvelope(t, rec.Body.Bytes(), tc.wantCode)
 		})
 	}
 }
@@ -587,4 +673,199 @@ func TestWorkspaceHandlers_MissingWorkspace_ReturnsNotFound(t *testing.T) {
 
 		assertNotFound(t, rec)
 	})
+}
+
+// workspaceHandlerCall drives one workspace handler with the given provider.
+type workspaceHandlerCall struct {
+	name   string
+	method string
+	body   string
+	call   func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider)
+}
+
+// workspaceHandlerCalls lists every handler in workspace_handlers.go so a new
+// handler that skips requireProvider is caught by the nil-provider tests.
+var workspaceHandlerCalls = []workspaceHandlerCall{
+	{"GetWorkspaces", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetWorkspacesHandler(w, r, nil, nil, p)
+	}},
+	{"GetWorkspaceById", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetWorkspaceByIdHandler(w, r, nil, nil, p)
+	}},
+	{"SaveWorkspace", http.MethodPost, `{"name":"ws"}`, func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.SaveWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"DeleteWorkspace", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.DeleteWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"UpdateWorkspace", http.MethodPut, `{"name":"ws"}`, func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.UpdateWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"GetEnvironmentsOfWorkspace", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetEnvironmentsOfWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"GetDesignsOfWorkspace", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetDesignsOfWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"AddEnvironmentToWorkspace", http.MethodPost, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.AddEnvironmentToWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"RemoveEnvironmentFromWorkspace", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.RemoveEnvironmentFromWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"AddDesignToWorkspace", http.MethodPost, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.AddDesignToWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"RemoveDesignFromWorkspace", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.RemoveDesignFromWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"GetViewsOfWorkspace", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetViewsOfWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"AddViewToWorkspace", http.MethodPost, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.AddViewToWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"RemoveViewFromWorkspace", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.RemoveViewFromWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"GetTeamsOfWorkspace", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetTeamsOfWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"AddTeamToWorkspace", http.MethodPost, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.AddTeamToWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"RemoveTeamFromWorkspace", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.RemoveTeamFromWorkspaceHandler(w, r, nil, nil, p)
+	}},
+}
+
+// newWorkspaceGuardRequest builds a request that passes every non-provider
+// precondition (token, orgId, path UUIDs) so the provider path is reached.
+func newWorkspaceGuardRequest(method, body string) *http.Request {
+	req := httptest.NewRequest(method, "/api/workspaces/"+testWorkspaceID+"?orgId="+testWorkspaceID, strings.NewReader(body))
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+	return mux.SetURLVars(req, map[string]string{
+		"id":            testWorkspaceID,
+		"environmentID": testWorkspaceID,
+		"designID":      testWorkspaceID,
+		"viewID":        testWorkspaceID,
+		"teamID":        testWorkspaceID,
+	})
+}
+
+func assertNilProviderResponse(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+		t.Fatalf("body %q does not carry %s", rec.Body.String(), ErrNilProviderCode)
+	}
+}
+
+// callWithoutPanic runs fn and fails the test, instead of crashing the
+// package, when the handler panics.
+func callWithoutPanic(t *testing.T, fn func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("handler panicked: %v", r)
+		}
+	}()
+	fn()
+}
+
+func TestWorkspaceHandlers_NilProvider(t *testing.T) {
+	var typedNil *models.DefaultLocalProvider
+	providers := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{"untyped nil provider", nil},
+		{"typed nil provider", typedNil},
+	}
+	handlers := []struct {
+		name string
+		h    func(t *testing.T) *Handler
+	}{
+		{"initialised handler", func(t *testing.T) *Handler { return newTestHandler(t, map[string]models.Provider{}, "") }},
+		{"nil logger", func(*testing.T) *Handler { return &Handler{config: &models.HandlerConfig{}} }},
+		{"nil handler", func(*testing.T) *Handler { return nil }},
+	}
+
+	for _, tc := range workspaceHandlerCalls {
+		for _, p := range providers {
+			for _, hc := range handlers {
+				t.Run(tc.name+"/"+p.name+"/"+hc.name, func(t *testing.T) {
+					h := hc.h(t)
+					rec := httptest.NewRecorder()
+					callWithoutPanic(t, func() {
+						tc.call(h, rec, newWorkspaceGuardRequest(tc.method, tc.body), p.provider)
+					})
+					assertNilProviderResponse(t, rec)
+				})
+			}
+		}
+	}
+}
+
+// TestWorkspaceHandlers_NilLogger_ProviderError exercises the error-logging
+// branches with no logger configured; they used to dereference h.log.
+func TestWorkspaceHandlers_NilLogger_ProviderError(t *testing.T) {
+	stubbed := map[string]bool{
+		"GetWorkspaces": true, "GetWorkspaceById": true, "SaveWorkspace": true,
+		"DeleteWorkspace": true, "UpdateWorkspace": true, "GetEnvironmentsOfWorkspace": true,
+		"GetDesignsOfWorkspace": true, "GetViewsOfWorkspace": true, "GetTeamsOfWorkspace": true,
+	}
+	h := &Handler{config: &models.HandlerConfig{}}
+	provider := newWorkspaceFailingProvider(errors.New("provider failure"))
+
+	for _, tc := range workspaceHandlerCalls {
+		if !stubbed[tc.name] {
+			continue
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			callWithoutPanic(t, func() {
+				tc.call(h, rec, newWorkspaceGuardRequest(tc.method, tc.body), provider)
+			})
+			if rec.Code < http.StatusBadRequest {
+				t.Fatalf("status = %d, want an error status (body=%q)", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+// workspaceNilUpdateProvider returns (nil, nil) from UpdateWorkspace, which
+// used to panic on resp.Name.
+type workspaceNilUpdateProvider struct {
+	*models.DefaultLocalProvider
+}
+
+func (m *workspaceNilUpdateProvider) UpdateWorkspace(_ *http.Request, _ *workspace.WorkspaceUpdatePayload, _ string) (*workspace.Workspace, error) {
+	return nil, nil
+}
+
+func TestUpdateWorkspaceHandler_NilResponse_DoesNotPanic(t *testing.T) {
+	base := &models.DefaultLocalProvider{}
+	base.Initialize()
+	provider := &workspaceNilUpdateProvider{DefaultLocalProvider: base}
+
+	for _, hc := range []struct {
+		name string
+		h    *Handler
+	}{
+		{"initialised handler", newTestHandler(t, map[string]models.Provider{}, "")},
+		{"nil logger", &Handler{config: &models.HandlerConfig{}}},
+	} {
+		t.Run(hc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			callWithoutPanic(t, func() {
+				hc.h.UpdateWorkspaceHandler(rec, newWorkspaceGuardRequest(http.MethodPut, `{"name":"ws"}`), nil, nil, provider)
+			})
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
+			}
+		})
+	}
 }
