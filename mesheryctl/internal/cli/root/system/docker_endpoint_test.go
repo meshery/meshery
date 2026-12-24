@@ -30,6 +30,10 @@ func TestIsLocalhostEndpoint(t *testing.T) {
 		{"colon-less host is not localhost", "localhost", false},
 		{"localhost url is localhost", "http://localhost:9081", true},
 		{"remote endpoint is not localhost", "http://203.0.113.5:9081", false},
+		{"ipv4 loopback endpoint is localhost", "http://127.0.0.1:9081", true},
+		{"any 127.0.0.0/8 address is loopback", "http://127.0.0.2:9081", true},
+		{"ipv6 loopback endpoint is localhost", "http://[::1]:9081", true},
+		{"a hostname that only starts with localhost is not localhost", "http://localhost.example.com:9081", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
