@@ -81,12 +81,10 @@ mesheryctl version --output-format yaml
 			if !strings.EqualFold(versionOutputFormat, "table") {
 				return ErrProcessingConfig(err)
 			}
-			// Recover the config file that failed to load, which is the one
-			// given with --config, not always the default one.
-			cfgPath := viper.ConfigFileUsed()
-			if cfgPath == "" {
-				cfgPath = utils.DefaultConfigPath
-			}
+			// Recover the config file that failed to load: the one given with
+			// --config, not always the default one. Other commands that write
+			// the config (system reset, system token, login) use the same path.
+			cfgPath := utils.GetActiveConfigPath()
 			// The config types have YAML field names only, so only a YAML file
 			// can be regenerated. Leave any other file as it is, unasked.
 			if ext := filepath.Ext(cfgPath); ext != ".yaml" && ext != ".yml" {

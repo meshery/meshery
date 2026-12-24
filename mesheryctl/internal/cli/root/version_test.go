@@ -287,9 +287,11 @@ func TestVersionStructuredOutputRejectsInvalidConfigWithoutPrompt(t *testing.T) 
 // the default config next to a --config file, is left alone.
 func TestVersionRecoversTheConfigFileInUse(t *testing.T) {
 	const broken = "contexts: not-a-map\n"
+	// loadFile loads path the way initConfig does for --config <path>.
 	loadFile := func(t *testing.T, path string) {
 		t.Helper()
 		require.NoError(t, os.WriteFile(path, []byte(broken), 0o600))
+		utils.CfgFile = path
 		viper.SetConfigFile(path)
 		require.NoError(t, viper.ReadInConfig())
 	}
@@ -325,6 +327,7 @@ func TestVersionRecoversTheConfigFileInUse(t *testing.T) {
 		{
 			name: "no config file in use falls back to the default path",
 			load: func(t *testing.T, defaultPath string) string {
+				utils.CfgFile = ""
 				viper.Reset()
 				viper.SetConfigType("yaml")
 				require.NoError(t, viper.ReadConfig(strings.NewReader(broken)))
@@ -380,6 +383,7 @@ func TestVersionLeavesANonYAMLConfigFileAlone(t *testing.T) {
 	custom := filepath.Join(t.TempDir(), "old-format.json")
 	oldContent := `{"contexts": "not-a-map"}`
 	require.NoError(t, os.WriteFile(custom, []byte(oldContent), 0o600))
+	utils.CfgFile = custom
 	viper.SetConfigFile(custom)
 	require.NoError(t, viper.ReadInConfig())
 
