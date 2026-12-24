@@ -1,3 +1,7 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import * as yaml from 'js-yaml';
 import {
   expect,
   type APIRequestContext,
@@ -172,13 +176,19 @@ export async function kubernetesConnections(
   if (response.status() !== 200) return [];
   const body = await response.json();
   const connections: Record<string, string>[] = body?.connections ?? [];
-  return connections
-    .filter((connection) => connection.kind === 'kubernetes')
-    .map((connection) => ({
-      id: connection.id,
-      name: connection.name,
-      status: connection.status,
-    }));
+  return (
+    connections
+      // A deleted connection stays listed with status `deleted` but has no
+      // state machine any more; resolving against it is what made the
+      // per-connection PUT fail with a 500 after the lifecycle delete test
+      // ran first on the same shard.
+      .filter((connection) => connection.kind === 'kubernetes' && connection.status !== 'deleted')
+      .map((connection) => ({
+        id: connection.id,
+        name: connection.name,
+        status: connection.status,
+      }))
+  );
 }
 
 // --- Locating controls in the rendered editor -------------------------------
@@ -276,4 +286,212 @@ export async function saveDefaults(page: Page): Promise<ConfigDoc> {
   ).toBeVisible();
   await resettled;
   return response.json();
+}
+
+/**
+ * The only Kubernetes context this spec may register or write to: the
+ * provisioned e2e cluster. CI provisions Kind as `kind-cluster`, whose
+ * context is `kind-kind-cluster`; a local run may name its own throwaway
+ * test context explicitly. Anything else in the host kubeconfig is the
+ * developer's real cluster and must never be registered, selected, or
+ * written to by these cases.
+ */
+const PROVISIONED_CONTEXT = process.env.E2E_KUBERNETES_CONTEXT || 'kind-kind-cluster';
+// Deliberately does not contain the provisioned context name: the lifecycle
+// cases search by that name, and a fixture name containing it as a substring
+// could be selected by their row search depending on shard ordering.
+const OWN_CONNECTION_NAME = 'controllers-config-e2e';
+
+type KubeconfigEntry = { name: string; [key: string]: unknown };
+type Kubeconfig = {
+  contexts?: (KubeconfigEntry & { context?: Record<string, unknown> })[];
+  clusters?: (KubeconfigEntry & { cluster?: Record<string, unknown> })[];
+  users?: (KubeconfigEntry & { user?: Record<string, unknown> })[];
+};
+
+/**
+ * A connected Kubernetes connection this spec owns, registering one from
+ * the provisioned test context when it is not connected yet.
+ *
+ * The per-connection cases must not depend on a connection another spec
+ * file created: shard assignment is not a contract (the files can land on
+ * different runners), and on the same shard the connection lifecycle
+ * delete test may already have deleted that connection, leaving a row
+ * with no state machine that the per-connection PUT then fails against
+ * with a 500. Registering here makes each case self-sufficient wherever
+ * it lands.
+ *
+ * Registration is restricted to the provisioned test context, by
+ * identity: only that one context (with its cluster and user) is extracted
+ * from the host kubeconfig into a minimal kubeconfig - the whole file is
+ * never uploaded, so no other context can be registered - and the
+ * connection is selected by its own renamed name, never as the first
+ * connected row. The rename is structural: a connection's identity is
+ * derived from its context name, so re-importing the deleted lifecycle
+ * connection's context would resolve to that same deleted row, while a
+ * renamed context pointing at the same provisioned cluster registers as
+ * this spec's own connection. Returns null when the provisioned context
+ * is not in the host kubeconfig (a local machine without the test
+ * cluster), so local runs self-skip and CI fails the required cases.
+ */
+export async function ensureConnectedConnection(
+  request: APIRequestContext,
+): Promise<KubernetesConnection | null> {
+  const own = (await kubernetesConnections(request)).find(
+    (connection) => connection.name === OWN_CONNECTION_NAME && connection.status === 'connected',
+  );
+  if (own) return own;
+
+  const kubeconfigPath = path.join(os.homedir(), '.kube', 'config');
+  if (!fs.existsSync(kubeconfigPath)) return null;
+
+  const kubeconfig = yaml.load(fs.readFileSync(kubeconfigPath, 'utf8')) as Kubeconfig | null;
+  const context = kubeconfig?.contexts?.find((entry) => entry.name === PROVISIONED_CONTEXT);
+  const clusterName = context?.context?.cluster;
+  const userName = context?.context?.user;
+  const cluster = kubeconfig?.clusters?.find((entry) => entry.name === clusterName);
+  const user = kubeconfig?.users?.find((entry) => entry.name === userName);
+  if (!context?.context || !cluster?.cluster || !user?.user) return null;
+
+  const renamedCluster = `${cluster.name}-controllers-config`;
+  const renamedUser = `${user.name}-controllers-config`;
+  const minimalKubeconfig = yaml.dump({
+    apiVersion: 'v1',
+    kind: 'Config',
+    'current-context': OWN_CONNECTION_NAME,
+    contexts: [
+      {
+        name: OWN_CONNECTION_NAME,
+        context: { ...context.context, cluster: renamedCluster, user: renamedUser },
+      },
+    ],
+    clusters: [{ name: renamedCluster, cluster: cluster.cluster }],
+    users: [{ name: renamedUser, user: user.user }],
+  });
+
+  const imported = await request.post('/api/system/kubernetes', {
+    multipart: {
+      k8sfile: {
+        name: 'kubeconfig',
+        mimeType: 'application/octet-stream',
+        buffer: Buffer.from(minimalKubeconfig),
+      },
+    },
+    timeout: 90_000,
+  });
+  if (imported.status() !== 200) return null;
+
+  // Registration transitions to `connected` asynchronously once the
+  // server probes the cluster; poll for this spec's own connection by
+  // name until it lands there.
+  for (let attempt = 0; attempt < 45; attempt++) {
+    const nowConnected = (await kubernetesConnections(request)).find(
+      (connection) => connection.name === OWN_CONNECTION_NAME && connection.status === 'connected',
+    );
+    if (nowConnected) return nowConnected;
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  return null;
+}
+
+// --- Asserting actual propagation -------------------------------------------
+//
+// The per-connection PUT returns HTTP 200 with the persisted document even
+// when applying it to the cluster fails: the apply outcome is reported as
+// an event, not in the response. Asserting only the response therefore
+// cannot prove propagation. The apply runs synchronously inside the PUT
+// (operator mode patches the MeshSync/Broker custom resources; embedded
+// mode restarts the in-process MeshSync run with the updated document),
+// and its outcome event is persisted before the response returns, so a
+// required case can snapshot event ids before the PUT and then require a
+// fresh success event - and no fresh error event - for its connection.
+
+type ApplyEvent = {
+  id?: string;
+  description?: string;
+  severity?: string;
+  metadata?: { connectionId?: string; result?: { skipped?: string[] } };
+};
+
+async function recentEvents(request: APIRequestContext): Promise<ApplyEvent[]> {
+  const response = await request.get('/api/system/events?page=0&pageSize=100');
+  if (response.status() !== 200) {
+    throw new Error(`events snapshot failed: HTTP ${response.status()}`);
+  }
+  const body = await response.json();
+  if (!Array.isArray(body?.events)) {
+    throw new Error('events snapshot failed: response carries no events array');
+  }
+  return body.events;
+}
+
+/**
+ * Ids of events that already exist, so a case can spot its own apply outcome.
+ *
+ * The baseline read must succeed before the PUT: a failed snapshot read as
+ * an empty history would make every pre-existing apply event look fresh, so
+ * an old success could satisfy the fresh-outcome assertion without a new
+ * apply. Retry briefly, then fail the case rather than returning an empty
+ * set - polling after the PUT cannot repair an invalid baseline.
+ */
+export async function eventIds(request: APIRequestContext): Promise<Set<string>> {
+  let lastError: Error | undefined;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      return new Set(
+        (await recentEvents(request)).map((event) => event.id).filter((id): id is string => !!id),
+      );
+    } catch (error) {
+      lastError = error as Error;
+      if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+  }
+  throw new Error(
+    `could not snapshot events before the controllers-config PUT: ${lastError?.message ?? 'unknown error'}`,
+  );
+}
+
+/**
+ * Require that a controllers-config PUT actually propagated: a fresh
+ * informational apply event for this connection, no fresh error event,
+ * and - in operator mode, where the event carries the apply result - no
+ * skipped targets. A successful configuration save alone fails here.
+ */
+export async function expectControllersConfigApplied(
+  request: APIRequestContext,
+  connectionId: string,
+  before: Set<string>,
+): Promise<void> {
+  let outcome: ApplyEvent | undefined;
+  for (let attempt = 0; attempt < 15 && !outcome; attempt++) {
+    // A failed poll is retryable here: the baseline was proven valid before
+    // the PUT, so a transient read failure only delays spotting the fresh
+    // outcome, it cannot manufacture one.
+    const events = await recentEvents(request).catch(() => [] as ApplyEvent[]);
+    const fresh = events.filter(
+      (event) =>
+        event.id &&
+        !before.has(event.id) &&
+        event.metadata?.connectionId === connectionId &&
+        /controllers configuration/i.test(event.description ?? ''),
+    );
+    const failed = fresh.find((event) => event.severity === 'error');
+    expect(
+      failed,
+      `controllers configuration apply failed: ${failed?.description ?? ''}`,
+    ).toBeUndefined();
+    outcome = fresh.find((event) =>
+      /^Controllers configuration applied/i.test(event.description ?? ''),
+    );
+    if (!outcome) await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  expect(
+    outcome,
+    'no controllers configuration apply outcome event for this connection; ' +
+      'the PUT saved the document but propagation was not proven',
+  ).toBeDefined();
+  expect(
+    outcome?.metadata?.result?.skipped ?? [],
+    'controllers configuration apply skipped targets on the cluster',
+  ).toEqual([]);
 }
