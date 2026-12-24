@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -145,6 +146,214 @@ func TestDefaultLocalProvider_UpdateEnvironmentPreservesPurpose(t *testing.T) {
 	if got := legacyUpdated.EffectivePurpose(); got != environment.EnvironmentPurposeUser {
 		t.Fatalf("expected EffectivePurpose() %q, got %q", environment.EnvironmentPurposeUser, got)
 	}
+}
+
+func TestDefaultLocalProvider_UpdateEnvironmentPartialPayloadKeepsStoredFields(t *testing.T) {
+	provider := newTestLocalProviderWithEnvironmentDB(t)
+
+	envID := uuid.Must(uuid.NewV4())
+	orgID := uuid.Must(uuid.NewV4())
+	metadata := core.Map{"team": "platform"}
+	if err := provider.EnvironmentPersister.DB.Create(&environment.Environment{
+		ID:             envID,
+		Name:           "original",
+		Description:    "original description",
+		OrganizationID: core.Uuid(orgID),
+		Metadata:       metadata,
+		Purpose:        environment.EnvironmentPurposeUser,
+		CreatedAt:      time.Now().Add(-time.Hour),
+		UpdatedAt:      time.Now().Add(-time.Hour),
+	}).Error; err != nil {
+		t.Fatalf("seed environment: %v", err)
+	}
+
+	t.Run("payload that omits fields keeps the stored row", func(t *testing.T) {
+		updated, err := provider.UpdateEnvironment(nil, &environment.EnvironmentPayload{}, envID.String())
+		if err != nil {
+			t.Fatalf("UpdateEnvironment failed: %v", err)
+		}
+		if updated.Name != "original" {
+			t.Errorf("Name = %q, want %q", updated.Name, "original")
+		}
+		if updated.Description != "original description" {
+			t.Errorf("Description = %q, want %q", updated.Description, "original description")
+		}
+		if updated.OrganizationID != core.Uuid(orgID) {
+			t.Errorf("OrganizationID = %v, want %v", updated.OrganizationID, orgID)
+		}
+		if !reflect.DeepEqual(updated.Metadata, metadata) {
+			t.Errorf("Metadata = %v, want %v", updated.Metadata, metadata)
+		}
+
+		reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(envID))
+		if err != nil {
+			t.Fatalf("GetEnvironment: %v", err)
+		}
+		if reloaded.Name != "original" || reloaded.OrganizationID != core.Uuid(orgID) || !reflect.DeepEqual(reloaded.Metadata, metadata) {
+			t.Errorf("stored environment changed by partial update: %+v", reloaded)
+		}
+	})
+
+	t.Run("payload fields that are set are applied", func(t *testing.T) {
+		newOrgID := uuid.Must(uuid.NewV4())
+		newMetadata := core.Map{"team": "network", "tier": "prod"}
+		updated, err := provider.UpdateEnvironment(nil, &environment.EnvironmentPayload{
+			Name:        "renamed",
+			Description: "updated description",
+			OrgID:       newOrgID,
+			Metadata:    newMetadata,
+		}, envID.String())
+		if err != nil {
+			t.Fatalf("UpdateEnvironment failed: %v", err)
+		}
+		if updated.Name != "renamed" {
+			t.Errorf("Name = %q, want %q", updated.Name, "renamed")
+		}
+		if updated.OrganizationID != core.Uuid(newOrgID) {
+			t.Errorf("OrganizationID = %v, want %v", updated.OrganizationID, newOrgID)
+		}
+		if !reflect.DeepEqual(updated.Metadata, newMetadata) {
+			t.Errorf("Metadata = %v, want %v", updated.Metadata, newMetadata)
+		}
+		if updated.Description != "updated description" {
+			t.Errorf("Description = %q, want %q", updated.Description, "updated description")
+		}
+	})
+
+	t.Run("empty metadata map clears stored metadata", func(t *testing.T) {
+		updated, err := provider.UpdateEnvironment(nil, &environment.EnvironmentPayload{
+			Metadata: core.Map{},
+		}, envID.String())
+		if err != nil {
+			t.Fatalf("UpdateEnvironment failed: %v", err)
+		}
+		if len(updated.Metadata) != 0 {
+			t.Errorf("Metadata = %v, want empty map", updated.Metadata)
+		}
+
+		reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(envID))
+		if err != nil {
+			t.Fatalf("GetEnvironment: %v", err)
+		}
+		if len(reloaded.Metadata) != 0 {
+			t.Errorf("stored Metadata = %v, want empty map", reloaded.Metadata)
+		}
+	})
+}
+
+func TestDefaultLocalProvider_UpdateEnvironmentNilPayloadReturnsError(t *testing.T) {
+	provider := newTestLocalProviderWithEnvironmentDB(t)
+
+	envID := uuid.Must(uuid.NewV4())
+	if err := provider.EnvironmentPersister.DB.Create(&environment.Environment{
+		ID:        envID,
+		Name:      "original",
+		CreatedAt: time.Now().Add(-time.Hour),
+		UpdatedAt: time.Now().Add(-time.Hour),
+	}).Error; err != nil {
+		t.Fatalf("seed environment: %v", err)
+	}
+
+	if _, err := provider.UpdateEnvironment(nil, nil, envID.String()); err == nil {
+		t.Fatal("expected UpdateEnvironment to reject a nil payload")
+	}
+
+	reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(envID))
+	if err != nil {
+		t.Fatalf("GetEnvironment: %v", err)
+	}
+	if reloaded.Name != "original" {
+		t.Errorf("stored environment changed by rejected update: %+v", reloaded)
+	}
+}
+
+func TestEnvironmentPersister_UpdateEnvironmentPartialPayloadKeepsStoredFields(t *testing.T) {
+	provider := newTestLocalProviderWithEnvironmentDB(t)
+	envID := uuid.Must(uuid.NewV4())
+	orgID := uuid.Must(uuid.NewV4())
+	metadata := core.Map{"team": "platform"}
+	if err := provider.EnvironmentPersister.DB.Create(&environment.Environment{
+		ID:             envID,
+		Name:           "original",
+		Description:    "original description",
+		OrganizationID: core.Uuid(orgID),
+		Metadata:       metadata,
+		Purpose:        environment.EnvironmentPurposeUser,
+		CreatedAt:      time.Now().Add(-time.Hour),
+		UpdatedAt:      time.Now().Add(-time.Hour),
+	}).Error; err != nil {
+		t.Fatalf("seed environment: %v", err)
+	}
+
+	t.Run("empty payload preserves stored fields", func(t *testing.T) {
+		updated, err := provider.EnvironmentPersister.UpdateEnvironment(core.Uuid(envID), &environment.EnvironmentPayload{})
+		if err != nil {
+			t.Fatalf("UpdateEnvironment failed: %v", err)
+		}
+		if updated.Name != "original" ||
+			updated.Description != "original description" ||
+			updated.OrganizationID != core.Uuid(orgID) ||
+			!reflect.DeepEqual(updated.Metadata, metadata) {
+			t.Errorf("UpdateEnvironment changed stored fields: %+v", updated)
+		}
+	})
+
+	t.Run("nil payload returns error and leaves stored fields unchanged", func(t *testing.T) {
+		_, err := provider.EnvironmentPersister.UpdateEnvironment(core.Uuid(envID), nil)
+		if err == nil {
+			t.Fatal("expected UpdateEnvironment to reject a nil payload")
+		}
+
+		reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(envID))
+		if err != nil {
+			t.Fatalf("GetEnvironment: %v", err)
+		}
+		if reloaded.Name != "original" ||
+			reloaded.Description != "original description" ||
+			reloaded.OrganizationID != core.Uuid(orgID) ||
+			!reflect.DeepEqual(reloaded.Metadata, metadata) {
+			t.Errorf("stored environment changed by rejected update: %+v", reloaded)
+		}
+	})
+
+	t.Run("set fields are applied", func(t *testing.T) {
+		newOrgID := uuid.Must(uuid.NewV4())
+		newMetadata := core.Map{"team": "network", "tier": "prod"}
+		updated, err := provider.EnvironmentPersister.UpdateEnvironment(core.Uuid(envID), &environment.EnvironmentPayload{
+			Name:     "renamed",
+			OrgID:    newOrgID,
+			Metadata: newMetadata,
+		})
+		if err != nil {
+			t.Fatalf("UpdateEnvironment failed: %v", err)
+		}
+		if updated.Name != "renamed" ||
+			updated.OrganizationID != core.Uuid(newOrgID) ||
+			!reflect.DeepEqual(updated.Metadata, newMetadata) ||
+			updated.Description != "original description" {
+			t.Errorf("UpdateEnvironment returned unexpected row: %+v", updated)
+		}
+	})
+
+	t.Run("empty metadata map clears stored metadata", func(t *testing.T) {
+		updated, err := provider.EnvironmentPersister.UpdateEnvironment(core.Uuid(envID), &environment.EnvironmentPayload{
+			Metadata: core.Map{},
+		})
+		if err != nil {
+			t.Fatalf("UpdateEnvironment failed: %v", err)
+		}
+		if len(updated.Metadata) != 0 {
+			t.Errorf("Metadata = %v, want empty map", updated.Metadata)
+		}
+
+		reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(envID))
+		if err != nil {
+			t.Fatalf("GetEnvironment: %v", err)
+		}
+		if len(reloaded.Metadata) != 0 {
+			t.Errorf("stored Metadata = %v, want empty map", reloaded.Metadata)
+		}
+	})
 }
 
 func TestDefaultLocalProvider_UpdateNonExistentEnvironmentReturnsNotFound(t *testing.T) {
