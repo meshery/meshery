@@ -25,6 +25,8 @@ afterAll(() => {
 // rtk-query/utils imports the app store at module scope.
 vi.mock('../../store', () => ({ store: { dispatch: vi.fn() } }));
 
+vi.mock('@/utils/hooks/useNotification', () => ({ useNotification: () => ({ notify: vi.fn() }) }));
+
 vi.mock('@/theme', () => ({
   useTheme: () => ({
     palette: { text: { default: 'black', secondary: 'gray' } },
