@@ -362,10 +362,10 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 		// Store replies carry no request correlation or freshness marker.
 		if err != nil {
 			if recreated {
-				mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: different UID and resource versions not comparable", object.Kind, incoming.Namespace, incoming.Name)
+				mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: different UID and resource versions not comparable: %v", object.Kind, incoming.Namespace, incoming.Name, err)
 				return nil
 			}
-			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: incomparable resource version", object.Kind, incoming.Namespace, incoming.Name)
+			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: incomparable resource version: %v", object.Kind, incoming.Namespace, incoming.Name, err)
 			return nil
 		}
 		if recreated && order <= 0 {
