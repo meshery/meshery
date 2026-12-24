@@ -216,6 +216,72 @@ describe('MeshSync stepper error feedback', () => {
     expect(statusesSent()).toEqual(['register', 'connect', 'connect']);
   });
 
+  describe('when the wizard is closed while a request is in flight', () => {
+    const deferred = () => {
+      let resolve: (value: unknown) => void = () => {};
+      let reject: (error: unknown) => void = () => {};
+      const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { request: { unwrap: () => promise }, resolve, reject };
+    };
+
+    it('does not report a failed registration start', async () => {
+      const init = deferred();
+      processConnectionRegistration.mockReturnValueOnce(init.request);
+      const { unmount } = render(<SelectConnection setSharedData={vi.fn()} handleNext={vi.fn()} />);
+
+      fireEvent.click(screen.getByText('pick-prometheus'));
+      unmount();
+      init.reject({});
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it('does not report a failed verify', async () => {
+      const register = deferred();
+      processConnectionRegistration.mockReturnValueOnce(register.request);
+      const { unmount } = render(
+        <CredentialDetails
+          sharedData={sharedData}
+          handleNext={vi.fn()}
+          handleRegistrationComplete={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByText('fill-credential'));
+      fireEvent.click(screen.getByText('Verify Connection'));
+      unmount();
+      register.reject({});
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it('does not send connect for the cancelled registration', async () => {
+      const register = deferred();
+      processConnectionRegistration.mockReturnValueOnce(register.request);
+      const { unmount } = render(
+        <CredentialDetails
+          sharedData={sharedData}
+          handleNext={vi.fn()}
+          handleRegistrationComplete={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByText('fill-credential'));
+      fireEvent.click(screen.getByText('Verify Connection'));
+      unmount();
+      register.resolve({});
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(statusesSent()).toEqual(['register']);
+      expect(notify).not.toHaveBeenCalled();
+    });
+  });
+
   it('hides the previous failure while a retry is in flight', async () => {
     let finishRetry: (value: unknown) => void = () => {};
     processConnectionRegistration

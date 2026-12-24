@@ -37,6 +37,20 @@ const schema = selectCompSchema(
   'Select type of Connection to register',
   'selectedConnectionType',
 );
+// Closing the wizard unmounts the step and cancels the registration on the
+// server. A request still in flight must then neither notify nor send the next
+// event for the cancelled tracker id.
+const useIsActive = () => {
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+  return () => activeRef.current;
+};
+
 export const SelectConnection = ({ setSharedData, handleNext }) => {
   const formRef = useRef();
   const { notify } = useNotification();
@@ -48,6 +62,7 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
   // cannot be dropped silently or race the first one.
   const [isPending, setIsPending] = useState(false);
   const pendingRef = useRef(false);
+  const isActive = useIsActive();
 
   const handleRegisterConnection = async (componentName: string) => {
     if (pendingRef.current) return;
@@ -63,6 +78,7 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
           status: 'initialize',
         },
       }).unwrap();
+      if (!isActive()) return;
 
       // Component definitions carry their RJSF form schema as a JSON-encoded
       // string under `schema`; the generated response types them as plain
@@ -84,6 +100,7 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
       setFailedKind(null);
       handleNext();
     } catch (error) {
+      if (!isActive()) return;
       setFailedKind(componentName);
       notify({
         message: formatApiError(error, `Unable to start ${componentName} connection registration`)
@@ -265,6 +282,7 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
   const [failedStep, setFailedStep] = useState<'verify' | 'connect' | null>(null);
   const [isPending, setIsPending] = useState(false);
   const pendingRef = useRef(false);
+  const isActive = useIsActive();
   // After a failed connect the registration is already verified with the
   // current credential and cannot be verified again, so the credential stays
   // fixed and only the connect step is retried.
@@ -305,6 +323,7 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
   });
 
   const failStep = (step: 'verify' | 'connect', error: unknown) => {
+    if (!isActive()) return;
     setIsSuccess(false);
     setFailedStep(step);
     const fallback =
@@ -339,9 +358,11 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
           failStep('verify', error);
           return;
         }
+        if (!isActive()) return;
       }
       try {
         await processConnectionRegistration({ body: buildRegistrationEvent('connect') }).unwrap();
+        if (!isActive()) return;
         setIsSuccess(true);
         setFailedStep(null);
       } catch (error) {
