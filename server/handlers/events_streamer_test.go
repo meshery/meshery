@@ -1385,7 +1385,8 @@ func TestWriteEventStream_FlushesBufferedFrameOnCancel(t *testing.T) {
 
 	w := &sseRecorder{header: make(http.Header), body: body, testFlusher: flusher}
 	go func() {
-		writeEventStream(ctx, w, respChan, log, flusher, nil)
+		// Use a long batch window so only cancellation can trigger the flush.
+		writeEventStreamWithWindow(ctx, w, respChan, log, flusher, nil, time.Hour)
 		close(done)
 	}()
 

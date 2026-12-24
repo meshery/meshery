@@ -29,9 +29,10 @@ const eventStreamWriteTimeout = 30 * time.Second
 // Coalescing bounds for SSE frame batching: short enough to keep single-event
 // latency low while collapsing bursts into a single buffered write and Flush.
 const (
-	eventStreamBatchWindow   = 25 * time.Millisecond
-	eventStreamMaxBatchSize  = 64
-	eventStreamMaxBatchBytes = 64 * 1024
+	eventStreamBatchWindow        = 25 * time.Millisecond
+	eventStreamCancelFlushTimeout = 2 * time.Second
+	eventStreamMaxBatchSize       = 64
+	eventStreamMaxBatchBytes      = 64 * 1024
 )
 
 // SubscribeEventsHandler streams a user's events over Server-Sent Events. It
@@ -98,6 +99,7 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 	batchCount := 0
 	for _, item := range replay {
 		if ctx.Err() != nil {
+			_ = flushSSEBufferWithTimeout(bw, flusher, responseController, eventStreamCancelFlushTimeout)
 			return
 		}
 		sseID, payload, ok := h.formatEventFrame(item)
@@ -160,7 +162,7 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 			for batchCount < eventStreamMaxBatchSize && bw.Buffered() < eventStreamMaxBatchBytes {
 				select {
 				case <-ctx.Done():
-					_ = flushSSEBuffer(bw, flusher, responseController)
+					_ = flushSSEBufferWithTimeout(bw, flusher, responseController, eventStreamCancelFlushTimeout)
 					return
 				case next, ok := <-ch:
 					if !ok {
@@ -289,10 +291,14 @@ func writeSSEFrame(bw *bufio.Writer, flusher http.Flusher, rc *http.ResponseCont
 }
 
 func flushSSEBuffer(bw *bufio.Writer, flusher http.Flusher, rc *http.ResponseController) error {
+	return flushSSEBufferWithTimeout(bw, flusher, rc, eventStreamWriteTimeout)
+}
+
+func flushSSEBufferWithTimeout(bw *bufio.Writer, flusher http.Flusher, rc *http.ResponseController, timeout time.Duration) error {
 	if bw.Buffered() == 0 {
 		return nil
 	}
-	_ = rc.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
+	_ = rc.SetWriteDeadline(time.Now().Add(timeout))
 	if err := bw.Flush(); err != nil {
 		return err
 	}

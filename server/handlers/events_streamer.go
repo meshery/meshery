@@ -437,9 +437,15 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 		h.log.Debug("new adapters channel closed")
 	}()
 	go listenForCoreEvents(streamCtx, h.EventsBuffer, respChan, h.log, p, defaultSubscribeToEventStream)
-	go writeEventStream(streamCtx, w, respChan, h.log, flusher, cancelStream)
+	streamDone := make(chan struct{})
+	go func() {
+		defer close(streamDone)
+		writeEventStream(streamCtx, w, respChan, h.log, flusher, cancelStream)
+	}()
 
 	defer func() {
+		cancelStream()
+		<-streamDone
 		closeAdapterConnections(localMeshAdaptersLock, localMeshAdapters)
 		h.log.Debug("events handler closed")
 	}()
@@ -498,6 +504,10 @@ STOP:
 }
 
 func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-chan []byte, log logger.Handler, flusher http.Flusher, cancel context.CancelFunc) {
+	writeEventStreamWithWindow(ctx, w, respChan, log, flusher, cancel, eventStreamBatchWindow)
+}
+
+func writeEventStreamWithWindow(ctx context.Context, w http.ResponseWriter, respChan <-chan []byte, log logger.Handler, flusher http.Flusher, cancel context.CancelFunc, batchWindow time.Duration) {
 	if cancel != nil {
 		defer cancel()
 	}
@@ -507,7 +517,7 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 	// implement it; there writes stay unbounded, as before.
 	responseController := http.NewResponseController(w)
 	bw := bufio.NewWriterSize(w, eventStreamMaxBatchBytes)
-	batchTimer := time.NewTimer(eventStreamBatchWindow)
+	batchTimer := time.NewTimer(batchWindow)
 	if !batchTimer.Stop() {
 		<-batchTimer.C
 	}
@@ -524,19 +534,19 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 			log.Debug("received new data on response channel")
 			flushed, err := writeSSEFrame(bw, flusher, responseController, "", data)
 			if err != nil {
-				log.Error(fmt.Errorf("failed to write event stream: %w", err))
+				log.Error(ErrWriteResponse(err))
 				return
 			}
 			batchCount := nextBatchCount(0, flushed, bw.Buffered())
 			if batchCount == 0 || bw.Buffered() >= eventStreamMaxBatchBytes {
 				if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
-					log.Error(fmt.Errorf("failed to write event stream: %w", err))
+					log.Error(ErrWriteResponse(err))
 					return
 				}
 				continue
 			}
 
-			batchTimer.Reset(eventStreamBatchWindow)
+			batchTimer.Reset(batchWindow)
 		// Keep in sync with the drain loop in SubscribeEventsHandler (events_stream_handler.go).
 		drain:
 			for batchCount < eventStreamMaxBatchSize && bw.Buffered() < eventStreamMaxBatchBytes {
@@ -544,12 +554,12 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 				case next, ok := <-respChan:
 					if !ok {
 						log.Debug("response channel closed")
-						_ = flushSSEBuffer(bw, flusher, responseController)
+						_ = flushSSEBufferWithTimeout(bw, flusher, responseController, eventStreamCancelFlushTimeout)
 						return
 					}
 					flushed, err := writeSSEFrame(bw, flusher, responseController, "", next)
 					if err != nil {
-						log.Error(fmt.Errorf("failed to write event stream: %w", err))
+						log.Error(ErrWriteResponse(err))
 						return
 					}
 					batchCount = nextBatchCount(batchCount, flushed, bw.Buffered())
@@ -560,8 +570,8 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 					break drain
 				case <-ctx.Done():
 					log.Debug("client disconnected, flushing buffered events before stopping")
-					if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
-						log.Error(fmt.Errorf("failed to write event stream: %w", err))
+					if err := flushSSEBufferWithTimeout(bw, flusher, responseController, eventStreamCancelFlushTimeout); err != nil {
+						log.Error(ErrWriteResponse(err))
 					}
 					return
 				}
@@ -573,7 +583,7 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 				}
 			}
 			if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
-				log.Error(fmt.Errorf("failed to write event stream: %w", err))
+				log.Error(ErrWriteResponse(err))
 				return
 			}
 			if flusher != nil {
