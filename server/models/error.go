@@ -190,8 +190,8 @@ const (
 	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1527"
 	ErrResultsProfileIndexCode            = "meshery-server-1529"
 	ErrWorkspaceDesignMappingIndexCode    = "meshery-server-1531"
-	ErrPublishedVisibilityCode            = "meshery-server-1532"
-	ErrNilPatternCode                     = "meshery-server-1533"
+	ErrPublishedVisibilityCode            = "meshery-server-1534"
+	ErrNilPatternCode                     = "meshery-server-1535"
 )
 
 var (
