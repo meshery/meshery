@@ -1,0 +1,98 @@
+name: Supply-chain guard
+run-name: "PR #${{ github.event.pull_request.number || 'merge-queue' }} supply-chain guard (run ${{ github.run_id }})"
+
+# Not a reusable workflow. Other repositories must not `uses:` this file.
+# Fails a pull request that carries the file patterns of repo-hijacking
+# malware such as PolinRider / EtherHiding: .vscode/ files, a root `init`,
+# conftest.py or utils/session.py, fake font files, lines hidden behind 60 or
+# more leading tabs or spaces, and changed npm install hooks in package.json.
+# See https://github.com/meshery/meshery/issues/24312 and
+# docs/content/en/project/contributing/build-and-release.md.
+#
+# Runs on pull_request, so a fork's run gets a read-only token and no
+# secrets. The guard script and its tests are taken from the base branch,
+# not from the pull request, so a pull request cannot weaken the script that
+# checks it. The one exception is the pull request that first adds the guard,
+# when the base branch has no copy yet. Nothing else from the pull request
+# is executed or installed: the guard reads git objects only.
+on:
+  # `edited` covers a pull request retargeted to master from another
+  # branch. Title and body edits rescan too: skipping them would report a
+  # skipped (passing) run over an earlier failure.
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - master
+  # Merge queue runs scan the combined tree the queue built against the
+  # queue's base, so pull requests that pass alone cannot combine into a
+  # tree that would fail.
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-guard-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: Supply-chain guard
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out guard from base branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          path: guard
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/supply_chain_guard.py
+            .github/scripts/supply_chain_guard_test.py
+          sparse-checkout-cone-mode: false
+
+      # On pull_request this is the merge commit, which is what would land on
+      # master; on merge_group it is the queue's combined head.
+      - name: Check out change to scan
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.merge_group.head_sha || '' }}
+          path: pr
+          fetch-depth: 2
+          persist-credentials: false
+
+      # pull_request: the merge commit's first parent is the base tip, so
+      # HEAD^1..HEAD is exactly the change being merged. merge_group: fetch
+      # the queue base and scan everything the queue adds on top of it.
+      - name: Resolve scan base
+        working-directory: pr
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          if [ -n "$QUEUE_BASE" ]; then
+            git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
+            echo "SCAN_BASE=$QUEUE_BASE" >> "$GITHUB_ENV"
+          else
+            echo "SCAN_BASE=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
+          fi
+          echo "SCAN_HEAD=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      # Bootstrap: until the guard is on the base branch, use the copy being
+      # merged. Once it is on the base branch this never triggers.
+      - name: Select guard source
+        run: |
+          if [ -f guard/.github/scripts/supply_chain_guard.py ]; then
+            echo "GUARD_DIR=$GITHUB_WORKSPACE/guard/.github/scripts" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=Supply-chain guard::The base branch has no guard yet, so this run uses the copy being merged."
+            echo "GUARD_DIR=$GITHUB_WORKSPACE/pr/.github/scripts" >> "$GITHUB_ENV"
+            echo "SUPPLY_CHAIN_GUARD_BOOTSTRAP=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run guard unit tests
+        run: cd "$GUARD_DIR" && python3 -m unittest supply_chain_guard_test.py -v
+
+      - name: Scan the change
+        working-directory: pr
+        run: python3 "$GUARD_DIR/supply_chain_guard.py" "$SCAN_BASE" "$SCAN_HEAD"

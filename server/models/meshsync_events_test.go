@@ -17,6 +17,7 @@ import (
 	"github.com/meshery/schemas/models/core"
 	capabilityv1beta1 "github.com/meshery/schemas/models/v1beta1/capability"
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1151,4 +1152,212 @@ func TestReplaceMeshsyncResourceRejectsMissingIdentity(t *testing.T) {
 			t.Fatalf("expected missing identity to be rejected: %+v", obj)
 		}
 	}
+}
+
+func TestPersistStoreUpdateFreshness(t *testing.T) {
+	for _, tt := range []struct {
+		name, liveVersion, snapshotVersion               string
+		missingRow, otherCluster, otherUID, wantSnapshot bool
+	}{
+		{name: "stale snapshot after live update", liveVersion: "101", snapshotVersion: "100"},
+		{name: "newer snapshot repairs cached row", liveVersion: "99", snapshotVersion: "100", wantSnapshot: true},
+		{name: "equal version preserves cached row", liveVersion: "100", snapshotVersion: "100"},
+		{name: "opaque live version", liveVersion: "opaque", snapshotVersion: "100"},
+		{name: "opaque snapshot version", liveVersion: "101", snapshotVersion: "opaque"},
+		{name: "missing live version", snapshotVersion: "100"},
+		{name: "missing snapshot version", liveVersion: "101"},
+		{name: "newer version exceeds uint64", liveVersion: "18446744073709551615", snapshotVersion: "18446744073709551616", wantSnapshot: true},
+		{name: "different UID with the same row ID", liveVersion: "99", snapshotVersion: "100", otherUID: true},
+		{name: "same name and UID in another cluster", liveVersion: "101", snapshotVersion: "100", otherCluster: true, wantSnapshot: true},
+		{name: "seed missing row with opaque version", snapshotVersion: "opaque", missingRow: true, wantSnapshot: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := newMeshSyncTestDB(t)
+			sqlDB, err := db.DB.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = sqlDB.Close() })
+			log, err := logger.New("test", logger.Options{})
+			require.NoError(t, err)
+			handler := &MeshsyncDataHandler{dbHandler: *db, log: log}
+
+			resource := func(version, value, binaryData string) *meshsyncmodel.KubernetesResource {
+				return &meshsyncmodel.KubernetesResource{
+					APIVersion: "v1", Kind: "ConfigMap", ClusterID: "cluster-a",
+					BinaryData: binaryData,
+					KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+						Name: "settings", Namespace: "default", UID: "uid-a", ResourceVersion: version,
+						Labels: []*meshsyncmodel.KubernetesKeyValue{
+							{Kind: meshsyncmodel.KindLabel, Key: "state", Value: value},
+						},
+						Annotations: []*meshsyncmodel.KubernetesKeyValue{
+							{Kind: meshsyncmodel.KindAnnotation, Key: "state", Value: value},
+						},
+					},
+					Spec:   &meshsyncmodel.KubernetesResourceSpec{Attribute: value},
+					Status: &meshsyncmodel.KubernetesResourceStatus{Attribute: value},
+				}
+			}
+			checkStored := func(id, uid, version, value, binaryData string) {
+				t.Helper()
+				var stored meshsyncmodel.KubernetesResource
+				require.NoError(t, db.Preload("KubernetesResourceMeta").Preload("Spec").Preload("Status").
+					First(&stored, "id = ?", id).Error)
+				require.NotNil(t, stored.KubernetesResourceMeta)
+				t.Logf("stored resourceVersion=%q binaryData=%q", stored.KubernetesResourceMeta.ResourceVersion, stored.BinaryData)
+				assert.Equal(t, uid, stored.KubernetesResourceMeta.UID)
+				assert.Equal(t, version, stored.KubernetesResourceMeta.ResourceVersion)
+				assert.Equal(t, binaryData, stored.BinaryData)
+				require.NotNil(t, stored.Spec)
+				require.NotNil(t, stored.Status)
+				assert.Equal(t, value, stored.Spec.Attribute)
+				assert.Equal(t, value, stored.Status.Attribute)
+				var metadata []meshsyncmodel.KubernetesKeyValue
+				require.NoError(t, db.Where("id = ?", id).Find(&metadata).Error)
+				got := make(map[string]string)
+				for _, entry := range metadata {
+					got[entry.Kind+"/"+entry.Key] = entry.Value
+				}
+				assert.Len(t, metadata, 2)
+				assert.Equal(t, map[string]string{"label/state": value, "annotation/state": value}, got)
+			}
+
+			const blob = `{"blob":"AQI="}`
+			snapshot := resource(tt.snapshotVersion, "snapshot", blob)
+			if tt.otherCluster {
+				snapshot.ClusterID = "cluster-b"
+			}
+			if tt.otherUID {
+				snapshot.KubernetesResourceMeta.UID = "uid-b"
+			}
+			var cachedID string
+			if !tt.missingRow {
+				cached := resource(tt.snapshotVersion, "cached", blob)
+				require.NoError(t, db.Create(cached).Error)
+				cachedID = cached.ID
+				live := resource(tt.liveVersion, "live", "")
+				require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{
+					EventType: meshkitBroker.Update,
+					Object:    live,
+				}))
+				checkStored(cachedID, "uid-a", tt.liveVersion, "live", "")
+			}
+
+			require.NoError(t, handler.persistStoreUpdate(snapshot))
+			if tt.wantSnapshot {
+				checkStored(snapshot.ID, snapshot.KubernetesResourceMeta.UID, tt.snapshotVersion, "snapshot", blob)
+			}
+			if !tt.wantSnapshot || tt.otherCluster {
+				checkStored(cachedID, "uid-a", tt.liveVersion, "live", "")
+			}
+		})
+	}
+}
+
+func TestPersistStoreUpdateRecoversMissingRegistryMetadata(t *testing.T) {
+	db := newMeshSyncTestDB(t)
+	sqlDB, err := db.DB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&modelv1beta2.ModelDefinition{}, &component.ComponentDefinition{}))
+	log, err := logger.New("test", logger.Options{})
+	require.NoError(t, err)
+	newHandler := func() *MeshsyncDataHandler {
+		return NewMeshsyncDataHandler(nil, *db, log, nil, uuid.Nil, uuid.Nil, uuid.Nil, "", nil)
+	}
+	resource := func(version, source string) *meshsyncmodel.KubernetesResource {
+		return &meshsyncmodel.KubernetesResource{
+			APIVersion: "v1", Kind: "ConfigMap", ClusterID: "cluster-a",
+			Data: fmt.Sprintf(`{"source":%q}`, source), BinaryData: fmt.Sprintf(`{"blob":%q}`, source),
+			ComponentMetadata: map[string]interface{}{"source": source},
+			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+				Name: "settings", Namespace: "default", UID: "uid-a", ResourceVersion: version,
+				Labels: []*meshsyncmodel.KubernetesKeyValue{
+					{Kind: meshsyncmodel.KindLabel, Key: "source", Value: source},
+				},
+			},
+			Spec:   &meshsyncmodel.KubernetesResourceSpec{Attribute: source},
+			Status: &meshsyncmodel.KubernetesResourceStatus{Attribute: source},
+		}
+	}
+	initial := resource("101", "cached")
+	handler := newHandler()
+	require.NoError(t, handler.persistStoreUpdate(initial))
+	read := func() meshsyncmodel.KubernetesResource {
+		t.Helper()
+		var stored meshsyncmodel.KubernetesResource
+		require.NoError(t, db.Preload("KubernetesResourceMeta.Labels").Preload("Spec").Preload("Status").
+			First(&stored, "id = ?", initial.ID).Error)
+		return stored
+	}
+	before := read()
+	require.Empty(t, before.Model)
+	require.Equal(t, "cached", before.ComponentMetadata["source"])
+	require.NoError(t, handler.persistStoreUpdate(resource("101", "snapshot")))
+	assert.Equal(t, before, read(), "a registry miss must leave the persisted row intact")
+
+	modelID := uuid.FromStringOrNil("11111111-1111-1111-1111-111111111111")
+	require.NoError(t, db.Create(&modelv1beta2.ModelDefinition{ID: modelID, Name: "kubernetes"}).Error)
+	definition := component.ComponentDefinition{
+		ID:          uuid.FromStringOrNil("22222222-2222-2222-2222-222222222222"),
+		ModelID:     &modelID,
+		DisplayName: "Registry ConfigMap",
+		Description: "Registry description",
+		Component:   component.Component{Kind: "ConfigMap", Version: "v1"},
+	}
+	require.NoError(t, db.Create(&definition).Error)
+
+	// Model a reattachment with a fresh metadata cache and the same database.
+	replacement := newHandler()
+	for _, rejected := range []string{"100", "opaque", ""} {
+		require.NoError(t, replacement.persistStoreUpdate(resource(rejected, "snapshot")))
+		assert.Equal(t, before, read(), "snapshot version %q must leave the persisted row intact", rejected)
+	}
+
+	require.NoError(t, replacement.persistStoreUpdate(resource("101", "snapshot")))
+	recovered := read()
+	assert.Equal(t, "kubernetes", recovered.Model)
+	assert.Equal(t, "Registry ConfigMap", recovered.ComponentMetadata["displayName"])
+	assert.Equal(t, "cached", recovered.ComponentMetadata["source"])
+	resourceState := recovered
+	resourceState.Model = before.Model
+	resourceState.ComponentMetadata = before.ComponentMetadata
+	assert.Equal(t, before, resourceState, "only derived registry fields may be refreshed")
+
+	// A persisted model name alone does not establish that enrichment is complete.
+	for _, tt := range []struct {
+		name            string
+		metadata        map[string]interface{}
+		wantDescription string
+	}{
+		{name: "missing metadata", wantDescription: "Registry description"},
+		{
+			name: "missing display name",
+			metadata: map[string]interface{}{
+				"displayName":  "",
+				"description":  "Cached description",
+				"capabilities": map[string]interface{}{"connection": true},
+			},
+			wantDescription: "Cached description",
+		},
+	} {
+		require.NoError(t, db.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", initial.ID).
+			Select("component_metadata").
+			UpdateColumns(&meshsyncmodel.KubernetesResource{ComponentMetadata: tt.metadata}).Error)
+		partial := read()
+		require.Equal(t, "kubernetes", partial.Model)
+		assert.Equal(t, tt.metadata, partial.ComponentMetadata, tt.name)
+
+		require.NoError(t, replacement.persistStoreUpdate(resource("101", "snapshot")))
+		recovered = read()
+		assert.Equal(t, "Registry ConfigMap", recovered.ComponentMetadata["displayName"], tt.name)
+		assert.Equal(t, tt.wantDescription, recovered.ComponentMetadata["description"], tt.name)
+		assert.Equal(t, tt.metadata["capabilities"], recovered.ComponentMetadata["capabilities"], tt.name)
+		resourceState = recovered
+		resourceState.ComponentMetadata = partial.ComponentMetadata
+		assert.Equal(t, partial, resourceState, tt.name)
+	}
+
+	require.NoError(t, db.Delete(&definition).Error)
+	require.NoError(t, newHandler().persistStoreUpdate(resource("101", "snapshot")))
+	assert.Equal(t, recovered, read(), "an equal replay must preserve existing enrichment")
 }

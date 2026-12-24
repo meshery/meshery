@@ -163,12 +163,18 @@ module.exports = {
 };
 ```
 
-Three consequences worth knowing:
+Four consequences worth knowing:
 
 - **A missing key is a hard failure.** If a bundle `require()`s something absent from
   `resolve`, remote-component throws *"… does not exist in dependencies"* and the extension
   does not mount. Adding a new third-party dependency to an extension therefore requires a
   matching entry here.
+- **The `@mui/icons-material` root is a curated subset.** It provides only the icons listed
+  under that key, not the whole package. Any other icon imported from the package root is
+  `undefined` in the extension, with no resolver error. Add the icon to that entry and to the
+  snapshot in `ui/__tests__/architecture/remote-icons-entry.test.ts`, which must match it
+  exactly, or import the icon by path (`@mui/icons-material/<Name>`) with a matching per-icon
+  key.
 - **CSS subpath imports need stub entries.** Bundles do side-effect-only imports such as
   `require('@xterm/xterm/css/xterm.css')`. The actual stylesheets are injected globally in
   `ui/pages/_app.tsx`, so the config maps those subpaths to `{}` — a key must exist or the
@@ -620,6 +626,7 @@ is indistinguishable from an event nobody receives.
 | --- | --- | --- |
 | Extension area is blank, no console error | Bundle has no CommonJS default export | The host's own error panel now reports this; rebuild with `output.library.type = "commonjs2"` |
 | React: *"Element type is invalid … got: undefined"* | Same as above, from an older host, or a double-wrapped injected component | Bundle export shape; `normalizeInjectedValue` on the extension side |
+| React: *"Element type is invalid … got: undefined"* where an icon should render | Icon imported from the `@mui/icons-material` root but not listed in the host's entry | [The shared runtime](#the-shared-runtime) |
 | *"… does not exist in dependencies"* | Bundle `require()`s a package absent from the shared runtime | `ui/remote-component.config.js` |
 | "Invalid hook call" inside the extension | Two React copies — the bundle shipped its own instead of externalizing it | Extension build config; `resolve.react` in the shared runtime |
 | A host action does nothing in the extension | Event literal renamed on one side, or published while the extension was unmounted | `MESHERY_EXTENSION_EVENT`; the `isExtensionOpen()` guard |

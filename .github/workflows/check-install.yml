@@ -32,6 +32,7 @@ jobs:
     name: Verify install artifacts match install/providers.env
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
       - name: Check provider-URL artifacts are in sync

@@ -45,3 +45,32 @@ func FuzzNewPatternFileFromCytoscapeJSJSON(f *testing.F) {
 		}
 	})
 }
+
+// FuzzNewPatternFileFromK8sManifest checks that importing arbitrary Kubernetes
+// manifest YAML never panics. An empty registry is used, so no resource matches
+// a registered component and the import returns an error; returning an error is
+// acceptable - the invariant is only that parsing and casting must not panic.
+//
+// The registry opens a CGO SQLite database, so this target cannot run with
+// CGO disabled (its nightly fuzz job must set CGO_ENABLED=1).
+func FuzzNewPatternFileFromK8sManifest(f *testing.F) {
+	reg := newEmptyTestRegistry(f)
+
+	f.Add("")
+	f.Add("{}")
+	f.Add("apiVersion: v1\nkind: Service\nmetadata:\n  name: web\n")
+	f.Add("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\n")
+	f.Add("kind: List\nitems:\n- apiVersion: v1\n  kind: Service\n  metadata:\n    name: a\n")
+	f.Add("kind: List\nitems: null\n")
+	f.Add("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: ns\n")
+	f.Add("apiVersion: v1\nkind: Pod\n")
+	f.Add("not: [valid")
+	f.Add("- - -")
+	f.Add("\x00\xff\xfe")
+
+	f.Fuzz(func(t *testing.T, data string) {
+		// ignoreErrors=true exercises the unmatched-resource accumulation path;
+		// the invariant is that parsing and casting must not panic.
+		_, _ = NewPatternFileFromK8sManifest(data, "fuzz.yaml", true, reg)
+	})
+}

@@ -24,6 +24,8 @@ Located at `utils/hooks/useTableUrlState.ts`. Each table gets a short, stable ke
 | `<key>_q`       | Search query                                        |
 | `<key>_<field>` | Custom filter fields declared in `defaults.filters` |
 
+When read from the URL, `<key>_page` must be a single non-negative integer and `<key>_ps` a single positive integer (both within the safe-integer range). Anything else (negative, decimal, numeric prefix such as `3abc`, repeated param) falls back to that field's configured default, independently per field.
+
 ```tsx
 const { tableState, updateTableState, copyRowDeepLink } = useTableUrlState({
   tableKey: 'con', // short stable prefix — never change once deployed

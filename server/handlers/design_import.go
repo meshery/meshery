@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -148,8 +149,12 @@ func getFileNameFromResponse(resp *http.Response, fileURL string) string {
 	// ParseMediaType returns the filename parameter on its own, decoding
 	// filename* into it when present.
 	if contentDisp := resp.Header.Get("Content-Disposition"); contentDisp != "" {
-		if _, params, err := mime.ParseMediaType(contentDisp); err == nil && params["filename"] != "" {
-			return params["filename"]
+		if _, params, err := mime.ParseMediaType(contentDisp); err == nil {
+			// Keep the last path element: the name becomes a temporary
+			// directory name when the file is an archive.
+			if name := path.Base(strings.ReplaceAll(params["filename"], `\`, "/")); params["filename"] != "" && name != "." && name != "/" {
+				return name
+			}
 		}
 	}
 
@@ -488,9 +493,41 @@ func (h *Handler) DesignFileImportHandler(
 		return
 	}
 
+	if savedDesignID, ok := extractSavedDesignID(savedDesignByt, &designRecord); ok {
+		eventBuilder.ActedUpon(savedDesignID)
+	}
+
 	_, _ = rw.Write(savedDesignByt)
 
 	event := eventBuilder.WithSeverity(events.Success).WithDescription(fmt.Sprintf("Imported design '%s' of type '%s'", design.Name, sourceFileType)).Build()
 	h.persistAndPublish(provider, token, userID, event)
 
+}
+
+func extractSavedDesignID(savedDesignByt []byte, fallback *models.MesheryPattern) (uuid.UUID, bool) {
+	type idOnly struct {
+		ID *uuid.UUID `json:"id"`
+	}
+
+	var patternsSlice []idOnly
+	if err := json.Unmarshal(savedDesignByt, &patternsSlice); err == nil {
+		for _, p := range patternsSlice {
+			if p.ID != nil && *p.ID != uuid.Nil {
+				return *p.ID, true
+			}
+		}
+	}
+
+	var singlePattern idOnly
+	if err := json.Unmarshal(savedDesignByt, &singlePattern); err == nil {
+		if singlePattern.ID != nil && *singlePattern.ID != uuid.Nil {
+			return *singlePattern.ID, true
+		}
+	}
+
+	if fallback != nil && fallback.ID != nil && *fallback.ID != uuid.Nil {
+		return *fallback.ID, true
+	}
+
+	return uuid.Nil, false
 }

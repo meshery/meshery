@@ -25,6 +25,8 @@ be imported into the current release: invalid ownership metadata; label validati
 
 **Fix:** Remove the leftover resources, then start Meshery again.
 
+These steps delete the `meshery` namespace, including any PersistentVolumeClaim (PVC) in it. If you [enabled `persistence` with Helm]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}), that PVC holds Meshery's database, and `helm uninstall` leaves it behind. Check with `kubectl get pvc -n meshery`, and back up the volume first if you need the data.
+
 1. Let `mesheryctl` remove every Meshery resource it finds, including cluster roles and cluster role bindings whose names contain `meshery`:
 
     ```bash

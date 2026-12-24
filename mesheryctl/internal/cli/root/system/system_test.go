@@ -1,12 +1,17 @@
 package system
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
 
+	config "github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/spf13/viper"
 )
 
 func TestSystemCmdIntegration(t *testing.T) {
@@ -145,5 +150,47 @@ func TestSystemCmdIntegration(t *testing.T) {
 			time.Sleep(time.Duration(tt.TimeoutRequired) * time.Minute)
 			t.Log("Sleeping finished")
 		})
+	}
+}
+
+func TestSystemCmdReturnsConfigError(t *testing.T) {
+	prevSettings := viper.AllSettings()
+	prevConfigFile := viper.ConfigFileUsed()
+	viper.Reset()
+	t.Cleanup(func() {
+		viper.Reset()
+		if prevConfigFile != "" {
+			viper.SetConfigFile(prevConfigFile)
+		}
+		for k, v := range prevSettings {
+			viper.Set(k, v)
+		}
+	})
+
+	prevLog := utils.Log
+	t.Cleanup(func() {
+		utils.Log = prevLog
+	})
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	var errBuf bytes.Buffer
+	utils.Log.UpdateErrorLogOutput(&errBuf)
+	t.Cleanup(func() {
+		utils.Log.UpdateErrorLogOutput(os.Stderr)
+	})
+
+	viper.Set("contexts", "invalid-contexts-type")
+
+	// Invoked directly because registered subcommands dispatch to their own RunE
+	// and system cannot import root. Root Execute() rendering a returned MeshKit
+	// error once is covered by TestExecuteRendersMeshkitErrorCodeOnce in root_error_test.go.
+	err := SystemCmd.RunE(SystemCmd, []string{"status"})
+	if err == nil {
+		t.Fatal("expected error from SystemCmd.RunE when config loading fails, got nil")
+	}
+	if got := meshkiterrors.GetCode(err); got != config.ErrInvalidMeshConfigCode {
+		t.Fatalf("expected error code %q, got %q (err: %v)", config.ErrInvalidMeshConfigCode, got, err)
+	}
+	if errBuf.String() != "" {
+		t.Fatalf("expected empty error log output, got %q", errBuf.String())
 	}
 }

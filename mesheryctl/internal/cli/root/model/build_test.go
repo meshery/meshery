@@ -162,7 +162,7 @@ func TestModelBuild(t *testing.T) {
 			ExpectError:      false,
 			ExpectedResponse: "model.build.from-model-name-version.golden",
 			ExpectedFiles: []string{
-				"test-case-model-build-aws-lambda-controller-v0-1-0.tar",
+				"test-case-model-build-aws-lambda-controller-v0.1.0.tar",
 			},
 			SetupHooks: []func(){
 				setupHookModelInit("init", "test-case-model-build-aws-lambda-controller", "--version", "v0.1.0"),
@@ -170,7 +170,7 @@ func TestModelBuild(t *testing.T) {
 			CleanupHooks: []func(){
 				cleanUpHookRemoveDirsAndFiles(
 					"test-case-model-build-aws-lambda-controller",
-					"test-case-model-build-aws-lambda-controller-v0-1-0.tar",
+					"test-case-model-build-aws-lambda-controller-v0.1.0.tar",
 				),
 			},
 		},
@@ -1219,13 +1219,13 @@ func TestBuildModelCmd_ModelNameWithSpaces(t *testing.T) {
 			name:      "spaces only",
 			modelName: "confidential containers",
 			version:   "v0.13.0",
-			wantTar:   "confidential containers-v0-13-0.tar",
+			wantTar:   "confidential containers-v0.13.0.tar",
 		},
 		{
 			name:      "spaces and parentheses",
 			modelName: "container network interface (cni)",
 			version:   "0.1.4",
-			wantTar:   "container network interface (cni)-0-1-4.tar",
+			wantTar:   "container network interface (cni)-0.1.4.tar",
 		},
 	}
 
@@ -1282,5 +1282,59 @@ func TestBuildModelCmd_ModelNameWithSpaces(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Contains(t, string(extractedModelJSON), fmt.Sprintf(`"name":%q`, tc.modelName))
 		})
+	}
+}
+
+func TestBuildModelCmd_DistinctPrereleaseVersions(t *testing.T) {
+	origDir, err := os.Getwd()
+	assert.NoError(t, err)
+
+	workDir, err := os.MkdirTemp("", "model-build-prerelease-*")
+	assert.NoError(t, err)
+	assert.NoError(t, os.Chdir(workDir))
+	defer func() {
+		_ = os.Chdir(origDir)
+		_ = os.RemoveAll(workDir)
+	}()
+
+	const modelName = "demo"
+	versions := []struct {
+		version string
+		wantTar string
+	}{
+		{version: "v1.0.0-rc.1", wantTar: "demo-v1.0.0-rc.1.tar"},
+		{version: "v1.0.0-rc-1", wantTar: "demo-v1.0.0-rc-1.tar"},
+	}
+
+	for _, tc := range versions {
+		versionDir := filepath.Join(workDir, modelName, tc.version)
+		assert.NoError(t, os.MkdirAll(versionDir, 0o755))
+		modelJSON := fmt.Sprintf(`{"name":%q,"model":{"version":%q}}`, modelName, tc.version)
+		assert.NoError(t, os.WriteFile(filepath.Join(versionDir, "model.json"), []byte(modelJSON), 0o644))
+
+		cmd := newModelBuildCommandForTest()
+		defer utils.ResetCommandFlags(buildModelCmd, t)
+
+		cmd.SetArgs([]string{"build", fmt.Sprintf("%s/%s", modelName, tc.version)})
+		buff := utils.SetupMeshkitLoggerTesting(t, false)
+		cmd.SetOut(buff)
+
+		err = cmd.Execute()
+		assert.NoError(t, err)
+	}
+
+	// Both archives must coexist and each must preserve its own model.version.
+	for _, tc := range versions {
+		tarPath := filepath.Join(workDir, tc.wantTar)
+		info, err := os.Stat(tarPath)
+		assert.NoError(t, err, "expected archive %s to exist", tc.wantTar)
+		assert.False(t, info.IsDir())
+
+		extractDir := t.TempDir()
+		assert.NoError(t, meshkitOci.UnCompressOCIArtifact(tarPath, extractDir))
+
+		extractedModelJSON, err := os.ReadFile(filepath.Join(extractDir, "model.json"))
+		assert.NoError(t, err)
+		assert.Contains(t, string(extractedModelJSON), fmt.Sprintf(`"version":%q`, tc.version))
 	}
 }

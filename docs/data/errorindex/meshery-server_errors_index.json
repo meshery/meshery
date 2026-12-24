@@ -1018,7 +1018,7 @@
         "URL for load test could be invalid."
       ],
       "suggestedRemediation": [
-        "Please refer to: https://docs.meshery.io/tasks/performance-management"
+        "Please refer to: https://docs.meshery.io/guides/performance-management/performance-management/"
       ]
     },
     {
@@ -1724,12 +1724,12 @@
       "severity": "alert",
       "shortDescription": "could not get meshmodel entities",
       "probableCause": [
-        "Meshmodel entity could not be converted into valid json",
-        "data in the registry was inconsistent"
+        "The registry datastore could not be read",
+        "Meshmodel entity could not be converted into valid json"
       ],
       "suggestedRemediation": [
-        "make sure correct and consistent data is present inside the registry",
-        "drop the Meshmodel tables and restart Meshery server"
+        "Check that the Meshery datastore is reachable and not locked, then retry",
+        "If the failure persists, check the Meshery server logs for the underlying database error"
       ]
     },
     {
@@ -8195,6 +8195,124 @@
       ],
       "suggestedRemediation": [
         "If you want to remove both components, enable the ignored one before you undeploy. Only remove the dependency if the ignored component can run on its own."
+      ]
+    },
+    {
+      "code": "meshery-server-1529",
+      "moniker": "ErrResultsProfileIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1529",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index saved performance results by profile",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1530",
+      "moniker": "ErrStartingMetricsServerCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1530",
+      "severity": "alert",
+      "shortDescription": "Error starting Prometheus metrics server",
+      "probableCause": [
+        "Check if METRICS_PORT is already bound to another process"
+      ],
+      "suggestedRemediation": [
+        "Specify an open port for METRICS_PORT or unset it to disable"
+      ]
+    },
+    {
+      "code": "meshery-server-1531",
+      "moniker": "ErrWorkspaceDesignMappingIndexCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1531",
+      "severity": "alert",
+      "shortDescription": "Meshery Server could not index workspace design mappings",
+      "probableCause": [
+        "The database is read-only, locked by another process or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      ]
+    },
+    {
+      "code": "meshery-server-1532",
+      "moniker": "ErrWaitForReadyCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1532",
+      "severity": "alert",
+      "shortDescription": "error waiting for the design component to become ready",
+      "suggestedRemediation": [
+        "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness"
+      ]
+    },
+    {
+      "code": "meshery-server-1533",
+      "moniker": "ErrInvalidWaitTimeoutCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1533",
+      "severity": "alert",
+      "shortDescription": "Invalid waitTimeout query parameter",
+      "probableCause": [
+        "The value is not a recognized positive duration within the maximum wait"
+      ],
+      "suggestedRemediation": [
+        "Use a duration such as 90s or 2m, up to 30m, or omit the parameter"
+      ]
+    },
+    {
+      "code": "meshery-server-1534",
+      "moniker": "ErrPublishedVisibilityCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1534",
+      "severity": "alert",
+      "shortDescription": "The published visibility is reserved for catalog designs",
+      "longDescription": "Local provider user saves can only use the private or public visibility",
+      "probableCause": [
+        "The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider"
+      ],
+      "suggestedRemediation": [
+        "Save the design as private or public instead of published"
+      ]
+    },
+    {
+      "code": "meshery-server-1535",
+      "moniker": "ErrNilPatternCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1535",
+      "severity": "alert",
+      "shortDescription": "The pattern passed to the save is nil",
+      "longDescription": "A pattern save requires a pattern",
+      "probableCause": [
+        "The save was called with a nil pattern"
+      ],
+      "suggestedRemediation": [
+        "Pass a pattern to the save"
       ]
     }
   ],

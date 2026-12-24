@@ -1,0 +1,168 @@
+{{- if .Values.crds.updateJob.enabled }}
+{{- $fullname := include "meshery-operator.fullname" . }}
+{{- $resetEvents := "pre-rollback" }}
+{{- $events := $resetEvents }}
+{{- $activateEvents := "post-install,post-upgrade,post-rollback" }}
+{{- if .Values.webhook.enabled }}
+{{- $resetEvents = "pre-delete,pre-rollback" }}
+{{- $events = printf "%s,%s" $resetEvents $activateEvents }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fullname }}-webhook-teardown
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "meshery-operator.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": {{ $events | quote }}
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-webhook-teardown
+  labels:
+    {{- include "meshery-operator.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": {{ $events | quote }}
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+rules:
+- apiGroups:
+  - apiextensions.k8s.io
+  resources:
+  - customresourcedefinitions
+  resourceNames: [brokers.meshery.io, meshsyncs.meshery.io]
+  verbs:
+  - get
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}-webhook-teardown
+  labels:
+    {{- include "meshery-operator.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": {{ $events | quote }}
+    "helm.sh/hook-weight": "-4"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-webhook-teardown
+subjects:
+- kind: ServiceAccount
+  name: {{ $fullname }}-webhook-teardown
+  namespace: {{ .Release.Namespace }}
+{{- $jobs := dict "webhook-teardown" $resetEvents }}
+{{- if .Values.webhook.enabled }}
+{{- $_ := set $jobs "webhook-activate" $activateEvents }}
+{{- end }}
+{{- range $job, $hooks := $jobs }}
+{{- with $ }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "meshery-operator.hookJobName" (dict "fullname" $fullname "hook" $job) }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "meshery-operator.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": {{ $hooks | quote }}
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        {{- include "meshery-operator.hookPodLabels" (dict "context" . "component" $job) | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $fullname }}-webhook-teardown
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ $job }}
+          image: "{{ .Values.crds.updateJob.image.repository }}:{{ .Values.crds.updateJob.image.tag }}"
+          imagePullPolicy: {{ .Values.crds.updateJob.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: HOME
+              value: /tmp
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              {{- if eq $job "webhook-activate" }}
+              # A Ready manager alone does not establish that the Service and TLS trust work.
+              service=meshery-webhook-service.{{ .Release.Namespace }}.svc
+              review='{"apiVersion":"apiextensions.k8s.io/v1","kind":"ConversionReview","request":{"uid":"00000000-0000-0000-0000-000000000001","desiredAPIVersion":"meshery.io/v1alpha1","objects":[{"apiVersion":"meshery.io/v1alpha2","kind":"Broker","metadata":{"name":"readiness"}}]}}'
+              until curl --silent --show-error --fail --max-time 5 --cacert /ca/ca.crt \
+                -H 'Content-Type: application/json' --data "$review" "https://$service/convert" | \
+                jq -es 'length == 1 and (.[0].response | .result.status == "Success" and .convertedObjects[0].apiVersion == "meshery.io/v1alpha1")' >/dev/null; do
+                sleep 2
+              done
+              ca=$(base64 < /ca/ca.crt | tr -d '\n')
+              for crd in brokers.meshery.io meshsyncs.meshery.io; do
+                kubectl patch crd "$crd" --type merge --patch "
+                {{- if .Values.webhook.certManager.enabled }}
+                metadata:
+                  annotations:
+                    cert-manager.io/inject-ca-from: {{ .Release.Namespace }}/{{ $fullname }}-serving-cert
+                {{- end }}
+                spec:
+                  conversion:
+                    strategy: Webhook
+                    webhook:
+                      conversionReviewVersions: [v1]
+                      clientConfig:
+                        caBundle: $ca
+                        service:
+                          name: meshery-webhook-service
+                          namespace: {{ .Release.Namespace }}
+                          path: /convert"
+              done
+              {{- else }}
+              for crd in brokers.meshery.io meshsyncs.meshery.io; do
+                existing=$(kubectl get crd "$crd" --ignore-not-found -o name)
+                if [ -n "$existing" ]; then
+                  kubectl patch crd "$crd" --type merge -p '{{ include "meshery-operator.resetConversion" . }}'
+                fi
+              done
+              {{- end }}
+          volumeMounts:
+            {{- if eq $job "webhook-activate" }}
+            - name: ca
+              mountPath: /ca
+              readOnly: true
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        {{- if eq $job "webhook-activate" }}
+        - name: ca
+          secret:
+            secretName: meshery-operator-webhook-cert
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        - name: tmp
+          emptyDir: {}
+{{- end }}
+{{- end }}
+{{- end }}

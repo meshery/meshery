@@ -115,6 +115,14 @@ func makeRequest(urlPath string, httpMethod string, body io.Reader, headers map[
 }
 
 func generateErrorReferenceDetails(referenceCodeName, code string) string {
-	codeNumber := strings.Split(code, "-")[1]
+	codeNumber := code
+	if idx := strings.LastIndex(code, "-"); idx != -1 {
+		if suffix := code[idx+1:]; suffix != "" {
+			codeNumber = suffix
+		}
+	}
+	if codeNumber == "" {
+		return fmt.Sprintf("\nFor additional details see https://docs.meshery.io/reference/error-codes#%s", referenceCodeName)
+	}
 	return fmt.Sprintf("\nFor additional details see https://docs.meshery.io/reference/error-codes#%s-%s", referenceCodeName, codeNumber)
 }
