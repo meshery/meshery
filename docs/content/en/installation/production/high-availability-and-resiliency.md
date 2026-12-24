@@ -22,8 +22,8 @@ so that a lost Server is a recoverable event rather than a data-loss event.
 
 Meshery is designed so that its **runtime state is reconstructable**:
 
-- The Meshery Server database is an **ephemeral cache**, tied to the Server's
-  lifetime.
+- The Meshery Server database is a **cache**, by default ephemeral and tied to
+  the Server's lifetime.
 - The [Meshery Broker]({{< ref "concepts/architecture/broker/index.md" >}}) holds messages
   **in-memory** until consumed; brief interruptions are bridged by NATS topic
   persistence, but the Broker is not a durable store.
