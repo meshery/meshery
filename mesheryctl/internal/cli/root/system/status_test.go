@@ -118,6 +118,18 @@ func TestResolveDisplayEndpoint(t *testing.T) {
 			want:     configured,
 		},
 		{
+			// The fallback covers the whole 127.0.0.0/8 loopback range, not only 127.0.0.1.
+			name:     "another 127.0.0.0/8 loopback external address falls back to configured",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "127.0.0.2", Port: 30081}},
+			want:     configured,
+		},
+		{
+			// isLoopbackHost compares localhost case-insensitively.
+			name:     "uppercase localhost external address falls back to configured",
+			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "LOCALHOST", Port: 30081}},
+			want:     configured,
+		},
+		{
 			name:     "zero external port falls back to configured",
 			endpoint: &meshkitutils.Endpoint{External: &meshkitutils.HostPort{Address: "203.0.113.10", Port: 0}},
 			want:     configured,
