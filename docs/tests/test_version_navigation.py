@@ -112,6 +112,12 @@ def test_breadcrumb_spacing_in_layout(root: Path | None = None):
     )
 
 
+_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+})
+
+
 def _check_header_accessibility(content: str) -> None:
     sanitized = re.sub(r"\{\{.*?\}\}", "HUGO_EXPR", content, flags=re.DOTALL)
 
@@ -144,6 +150,8 @@ def _check_header_accessibility(content: str) -> None:
                     if cls in classes:
                         self.logo_hidden[cls] = is_hidden or self._hidden_depth > 0
 
+            if tag in _VOID_TAGS:
+                return
             self._stack.append((tag, is_brand, is_hidden))
             if is_brand:
                 self._brand_depth += 1
@@ -151,6 +159,8 @@ def _check_header_accessibility(content: str) -> None:
                 self._hidden_depth += 1
 
         def handle_endtag(self, tag: str) -> None:
+            if not any(open_tag == tag for open_tag, _, _ in self._stack):
+                return
             while self._stack:
                 open_tag, was_brand, was_hidden = self._stack.pop()
                 if was_brand:
