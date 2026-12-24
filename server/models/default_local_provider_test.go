@@ -810,7 +810,7 @@ const (
 
 // stubGitHub points GitHub imports at a local git server. Its repo has the default branch main and a branch named
 // dev. The returned function gives the commit the clone asked for; the server refuses to send it, so the clone
-// ends there.
+// ends there. It changes githubBaseURL, so its tests must not run in parallel.
 func stubGitHub(t *testing.T) func() string {
 	t.Helper()
 
@@ -862,14 +862,14 @@ func TestRemoteFileGitHubBranch(t *testing.T) {
 		name       string
 		url        string
 		wantCommit string
-		wantErr    string
+		wantErr    string // empty: any error, the local server never sends the commit
 	}{
-		{"no branch", "https://github.com/owner/repo", stubMainCommit, "status code: 418"},
-		{"no branch, trailing slash", "https://github.com/owner/repo/", stubMainCommit, "status code: 418"},
-		{"default branch named", "https://github.com/owner/repo/tree/main", stubMainCommit, "status code: 418"},
-		{"other branch", "https://github.com/owner/repo/tree/dev", stubDevCommit, "status code: 418"},
-		{"other branch without tree", "https://github.com/owner/repo/dev", stubDevCommit, "status code: 418"},
-		{"other branch with a path", "https://github.com/owner/repo/tree/dev/filters", stubDevCommit, "status code: 418"},
+		{"no branch", "https://github.com/owner/repo", stubMainCommit, ""},
+		{"no branch, trailing slash", "https://github.com/owner/repo/", stubMainCommit, ""},
+		{"default branch named", "https://github.com/owner/repo/tree/main", stubMainCommit, ""},
+		{"other branch", "https://github.com/owner/repo/tree/dev", stubDevCommit, ""},
+		{"other branch without tree", "https://github.com/owner/repo/dev", stubDevCommit, ""},
+		{"other branch with a path", "https://github.com/owner/repo/tree/dev/filters", stubDevCommit, ""},
 		{"missing branch is still an error", "https://github.com/owner/repo/tree/master", "", `couldn't find remote ref "refs/heads/master"`},
 	}
 

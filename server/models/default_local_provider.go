@@ -2382,7 +2382,8 @@ func (l *DefaultLocalProvider) SaveOrganization(_ string, organization *organiza
 	return l.OrganizationPersister.SaveOrganization(organization)
 }
 
-// githubBaseURL is where GitHub repos are cloned from. Tests point it at a local server.
+// githubBaseURL is where GitHub repos are cloned from. Only tests change it, to point it at a local server, so a test
+// that can reach the GitHub imports must not call t.Parallel().
 var githubBaseURL = "https://github.com"
 
 // githubRepoPatternScan & githubRepoFilterScan takes in github repo owner, repo name, path from where the file/files are needed
