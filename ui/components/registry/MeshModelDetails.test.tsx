@@ -52,7 +52,9 @@ vi.mock('@sistent/sistent', () => ({
   },
 }));
 
-vi.mock('@/utils/hooks/useNotification', () => ({ useNotification: () => ({ notify: vi.fn() }) }));
+vi.mock('@/utils/hooks/useNotification', () => ({
+  useNotificationHandlers: () => ({ notifyApiError: vi.fn() }),
+}));
 
 vi.mock('@/utils/Enum', () => ({
   REGISTRY_ITEM_STATES: { IGNORED: 'ignored', ENABLED: 'enabled' },

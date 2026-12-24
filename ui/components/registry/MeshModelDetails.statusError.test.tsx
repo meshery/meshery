@@ -5,15 +5,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // A failed status update used to vanish: the mutation resolves with an
 // `error` result instead of throwing, and the status selector never looked at it.
 
-const { notify, updateEntityStatus, formatApiError } = vi.hoisted(() => ({
-  notify: vi.fn(),
+const { notifyApiError, updateEntityStatus } = vi.hoisted(() => ({
+  notifyApiError: vi.fn(),
   updateEntityStatus: vi.fn(),
-  formatApiError: vi.fn(),
 }));
 
-vi.mock('@/utils/hooks/useNotification', () => ({ useNotification: () => ({ notify }) }));
-vi.mock('lib/event-types', () => ({ EVENT_TYPES: { ERROR: 'error' } }));
-vi.mock('@/utils/helpers/meshkitError', () => ({ formatApiError }));
+vi.mock('@/utils/hooks/useNotification', () => ({
+  useNotificationHandlers: () => ({ notifyApiError }),
+}));
 
 vi.mock('@/assets/styles/general/tool.styles', () => ({
   DetailsContainer: ({ children }: any) => <div>{children}</div>,
@@ -92,25 +91,22 @@ const changeStatus = () => {
 
 describe('model status selector', () => {
   beforeEach(() => {
-    notify.mockReset();
+    notifyApiError.mockReset();
     updateEntityStatus.mockReset();
   });
 
   it('reports a failed status update to the user', async () => {
-    updateEntityStatus.mockResolvedValue({ error: { status: 500, data: 'boom' } });
-    formatApiError.mockReturnValue({ message: 'Error: boom' });
+    const error = { status: 500, data: 'boom' };
+    updateEntityStatus.mockResolvedValue({ error });
     changeStatus();
-    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
-    expect(notify).toHaveBeenCalledWith({
-      event_type: 'error',
-      message: 'Error: boom',
-    });
+    await waitFor(() => expect(notifyApiError).toHaveBeenCalledTimes(1));
+    expect(notifyApiError).toHaveBeenCalledWith(error, 'Failed to update the status');
   });
 
   it('stays quiet when the status update succeeds', async () => {
     updateEntityStatus.mockResolvedValue({ data: {} });
     changeStatus();
     await waitFor(() => expect(updateEntityStatus).toHaveBeenCalledTimes(1));
-    expect(notify).not.toHaveBeenCalled();
+    expect(notifyApiError).not.toHaveBeenCalled();
   });
 });
