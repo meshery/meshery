@@ -643,3 +643,118 @@ func TestViewWorkspace_UUIDShapedNameCountsExactMatchesAcrossPages(t *testing.T)
 		t.Fatal("expected ambiguous exact matches not to fetch workspace details")
 	}
 }
+
+func TestViewWorkspace_UUIDShapedNameDeduplicatesSameWorkspaceAcrossPages(t *testing.T) {
+	utils.SetupContextEnv(t)
+	defer utils.ResetCommandFlags(WorkSpaceCmd, t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = prevToken }()
+
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	mesheryctlflags.InitValidators(WorkSpaceCmd)
+
+	uuidName := "550e8400-e29b-41d4-a716-446655440000"
+	workspaceID := "0dd47d1a-d1c9-47dc-897c-40bf4a71d96b"
+	orgID := "da154170-4582-46d7-8c0f-ea5f1964776d"
+
+	var firstPageRequested, secondPageRequested, detailLookupCalled bool
+
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`/`+regexp.QuoteMeta(uuidName)+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			return httpmock.NewStringResponse(http.StatusNotFound, `workspace not found`), nil
+		},
+	)
+
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Query().Get("page") {
+			case "0":
+				firstPageRequested = true
+
+				rows := make([]workspaceSearchPageRow, 10)
+				rows[0] = workspaceSearchPageRow{
+					ID:             workspaceID,
+					Name:           uuidName,
+					OrganizationID: orgID,
+				}
+
+				for i := 1; i < len(rows); i++ {
+					rows[i] = workspaceSearchPageRow{
+						ID:             fmt.Sprintf("00000000-0000-4000-8000-%012d", i),
+						Name:           "prefix-" + uuidName + "-suffix",
+						OrganizationID: orgID,
+					}
+				}
+
+				return httpmock.NewStringResponse(
+					http.StatusOK,
+					workspaceSearchPageJSON(t, rows, 11),
+				), nil
+
+			case "1":
+				secondPageRequested = true
+
+				// Same workspace appears again on the next page.
+				row := workspaceSearchPageRow{
+					ID:             workspaceID,
+					Name:           uuidName,
+					OrganizationID: orgID,
+				}
+
+				return httpmock.NewStringResponse(
+					http.StatusOK,
+					workspaceSearchPageJSON(t, []workspaceSearchPageRow{row}, 11),
+				), nil
+
+			default:
+				t.Errorf("unexpected page %q", req.URL.Query().Get("page"))
+				return httpmock.NewStringResponse(http.StatusBadRequest, "unexpected page"), nil
+			}
+		},
+	)
+
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`/`+regexp.QuoteMeta(workspaceID)+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			detailLookupCalled = true
+
+			row := workspaceSearchPageRow{
+				ID:             workspaceID,
+				Name:           uuidName,
+				OrganizationID: orgID,
+			}
+			data, _ := json.Marshal(row)
+
+			return httpmock.NewStringResponse(http.StatusOK, string(data)), nil
+		},
+	)
+
+	WorkSpaceCmd.SetArgs([]string{"view", uuidName, "--orgId", orgID})
+	defer WorkSpaceCmd.SetArgs(nil)
+
+	if err := WorkSpaceCmd.Execute(); err != nil {
+		t.Fatalf("expected duplicate workspace across pages to resolve successfully, got: %v", err)
+	}
+
+	if !firstPageRequested || !secondPageRequested {
+		t.Fatalf(
+			"expected both search pages to be checked, got page 0=%t page 1=%t",
+			firstPageRequested,
+			secondPageRequested,
+		)
+	}
+
+	if !detailLookupCalled {
+		t.Fatal("expected details to be fetched for the deduplicated workspace")
+	}
+}
