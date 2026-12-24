@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -22,7 +21,8 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
-	"gopkg.in/yaml.v2"
+	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 )
 
 type roundtripProvider struct {
@@ -154,14 +154,91 @@ services: {broken:
 			expectError: true,
 		},
 		{
-			name:        "5. Exception override case with pkg export",
+			name:        "5. Packaged design with metadata after components",
 			exportQuery: "?pkg=true",
 			patternName: "pkg-design",
 			sourceType:  "design",
-			patternFile: `name: pkg-design
-schemaVersion: designs.meshery.io/v1beta1
+			patternFile: `components:
+  - name: frontend
+    component:
+      kind: Service
+      version: v1
+    configuration:
+      port: "8080"
+relationships: []
+metadata:
+  displayName: &title pkg-design
 version: 0.0.1
+schemaVersion: designs.meshery.io/v1beta3
+name: *title
+`,
+		},
+		{
+			name:        "6. Packaged design stored as JSON",
+			exportQuery: "?pkg=true",
+			patternName: "json-design",
+			sourceType:  "design",
+			patternFile: `{"components":[],"version":"1.0.0","name":"json-design","schemaVersion":"designs.meshery.io/v1beta3","metadata":{"revision":"001"}}`,
+		},
+		{
+			name:        "7. Packaged design with inherited name and version",
+			exportQuery: "?pkg=true",
+			patternName: "merged-design",
+			sourceType:  "design",
+			patternFile: `components: []
+relationships: []
+<<: {name: merged-design, version: 1.0.0, metadata: {revision: "001"}}
+schemaVersion: designs.meshery.io/v1beta3
+`,
+		},
+		{
+			name:        "8. Packaged design with explicit overrides and merged schema",
+			exportQuery: "?pkg=true",
+			patternName: "override-design",
+			sourceType:  "design",
+			patternFile: `components: []
+metadata:
+  defaults: &defaults
+    schemaVersion: designs.meshery.io/v1beta3
+    name: default-design
+    version: "001"
+<<: [*defaults, {version: 2.0.0}]
+name: override-design
+relationships: []
+`,
+		},
+		{
+			name:        "9. Packaged design with aliased keys overriding a merge",
+			exportQuery: "?pkg=true",
+			patternName: "alias-design",
+			sourceType:  "design",
+			patternFile: `metadata:
+  fields: [&identity name, &schema schemaVersion, &release version]
 components: []
+relationships: []
+<<: {name: default-design, version: 0.0.1}
+*identity: alias-design
+*schema: designs.meshery.io/v1beta3
+*release: 1.0.0
+`,
+		},
+		{
+			name:        "10. Packaged design with reused scalar anchors",
+			exportQuery: "?pkg=true",
+			patternName: "anchor-design",
+			sourceType:  "design",
+			patternFile: `metadata:
+  displayName: &label other
+  previous: *label
+  revision: &revision 1
+name: &label anchor-design
+version: &revision "001"
+schemaVersion: designs.meshery.io/v1beta3
+components:
+  - name: *label
+    configuration:
+      revision: *revision
+relationships: []
 `,
 		},
 	}
@@ -247,11 +324,18 @@ components: []
 					t.Fatalf("Tar archive missing metadata file artifacthub-pkg.yml")
 				}
 
-				// Inspect whether extracted design is double-marshalled YAML string
-				var unquoted string
-				if err := yaml.Unmarshal(extractedDesign, &unquoted); err == nil && strings.TrimSpace(unquoted) == strings.TrimSpace(tc.patternFile) {
-					t.Errorf("Design inside archive was double-serialized as a quoted YAML scalar string instead of valid YAML object. Extracted:\n%s", string(extractedDesign))
-				}
+				// Check the packaged YAML itself before the import path normalizes it.
+				require.YAMLEq(t, tc.patternFile, string(extractedDesign))
+				var doc yaml.Node
+				require.NoError(t, yaml.Unmarshal(extractedDesign, &doc))
+				require.Len(t, doc.Content, 1)
+				require.Equal(t, yaml.MappingNode, doc.Content[0].Kind)
+				require.Zero(t, doc.Content[0].Style&yaml.FlowStyle)
+				fields := doc.Content[0].Content
+				require.GreaterOrEqual(t, len(fields), 6)
+				require.Equal(t, "name", fields[0].Value)
+				require.Equal(t, "schemaVersion", fields[2].Value)
+				require.Equal(t, "version", fields[4].Value)
 
 				// Check for trailing content after archive EOF, ensuring that any
 				// remaining bytes beyond the tar end-of-archive marker consist strictly of zero padding
@@ -303,6 +387,30 @@ components: []
 			if importStatus != http.StatusOK && importStatus != http.StatusCreated {
 				t.Fatalf("Exported design could not be re-imported: status=%d body=%s", importStatus, string(importResp))
 			}
+		})
+	}
+}
+
+func TestPackagedDesignYAMLCollectionAliases(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{"simple collection alias", "metadata: {defaults: &m [one, two]}\nname: *m"},
+		{"nested alias", "metadata: {label: &l example, defaults: &m {label: *l}}\nname: *m"},
+		{"inherited nested alias", "metadata: {label: &l example, defaults: &m {label: *l}}\n<<: {name: *m}"},
+		{"inline collection with nested alias", "metadata: {label: &l example}\nname: [*l]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := tc.input + "\nversion: 1.0.0\n"
+			out, err := packagedDesignYAML([]byte(input))
+			require.NoError(t, err)
+
+			var want, got map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(input), &want))
+			require.NoError(t, yaml.Unmarshal(out, &got))
+			require.Equal(t, want, got)
+			require.True(t, bytes.HasPrefix(out, []byte("version: ")), "scalar identity fields should still move first")
 		})
 	}
 }

@@ -44,19 +44,58 @@ the same dashboards you have in Grafana and draws their panels natively.
 
 Pinned dashboards are stored on the Grafana connection itself, so they persist
 and are available wherever that connection is used.
+Pin and unpin controls wait for the selected connection’s saved list to load.
+Saved-list reads time out after 60 seconds. If a read fails or times out, use
+**Retry** before editing. A successful empty list still allows the first
+dashboard to be pinned.
+For saved lists containing blank dashboard UIDs, **Repair saved dashboards**
+asks for confirmation before removing only those invalid entries. Valid pins
+are preserved; a changed list requires confirmation again.
+Editing also waits during list refreshes and until each save’s fresh read
+completes, including when you leave and return to Charts.
+The dashboard library remains available for browsing while pin edits are disabled.
 
 ## Render and read panels
 
-- Panels are laid out following the dashboard's own grid, and rendered as native
-  time-series charts (and single-stat values) inside Meshery.
+- Meshery follows the dashboard's grid and renders panels as native
+  time-series charts or stat values.
+- In Grafana stat panels, Meshery applies a single saved Minimum, Maximum,
+  Last, or Last (not null) calculation to each series returned by range queries
+  in Calculate mode. Samples of `3 → 0 → 3` show `0` for Minimum and `3` for Last.
+  Minimum, Maximum, and Last (not null) skip `NaN` samples. If the result is
+  `NaN`, Meshery displays a dash. Signed infinities display as `+∞` or `−∞`.
+  Meshery treats a legacy target saved with `range: false` and no `instant`
+  flag as a Range query.
+  An active transformation or any visible, nonblank query saved in Instant or
+  Both mode makes the panel's saved calculation unsupported, even if that
+  query's datasource cannot be resolved. Other calculations, multiple
+  calculations, field filters, and All values mode are also unsupported.
+  The unsupported calculation message appears even when a successful query
+  returns no samples. Calculate mode without a saved calculation keeps the
+  single latest-sample display.
 - Meshery skips hidden Prometheus queries and keeps visible queries in their
   saved order. Boards with more than 200 visible queries load in batches.
   A panel stays on the dashboard even when all its queries are hidden.
+- In saved Prometheus legend templates, `{{label}}` displays the value of a
+  label returned for each series. Keys can contain hyphens, Unicode characters,
+  or internal single braces, as in `{{service-name}}`, `{{地域}}`, and
+  `{{地域{区}名}}`. Meshery checks the text inside `{{` and `}}` exactly as
+  written first, so surrounding full-width spaces can be part of a key. If no
+  key matches, Meshery trims surrounding whitespace and tries again, unless the
+  trimmed text contains a carriage return or line feed. A key with an internal
+  line break requires an exact match. Missing placeholders containing only ASCII
+  letters, digits, underscores, or dots after trimming render as empty text.
+  Other unmatched placeholders stay visible.
 - A shared **time range** picker (last 5 minutes up to last 7 days) applies to
   every panel; use **Refresh** to reload on demand or set an auto-refresh
   interval.
-- Before sending a panel query, Meshery resolves the datasource and expands
-  Grafana time macros such as `$__rate_interval`.
+- Before sending a panel query, Meshery waits for the connection's datasource
+  catalog and expands Grafana time macros such as `$__rate_interval`. Datasource
+  variables, including those constrained through `$dsType`, resolve within the
+  datasource type the query requires. When that type cannot be determined or no
+  datasource of it exists, the panel reports the error instead of querying a
+  datasource of another type. If the catalog fails to load, Charts shows the
+  error and a **Retry** control instead of treating the catalog as empty.
 - For **template variables** such as `$job`, Meshery uses the saved selection.
   If the first selection is **All** and the variable has a **Custom all value**,
   Meshery uses that value. Otherwise it ignores **All**, passes a single
@@ -75,9 +114,13 @@ and are available wherever that connection is used.
   `$region` inside the custom value expands to `{us,eu}`. Use `${region:regex}`
   to match either region as `(us|eu)`.
 - If a query fails or its result is missing, the panel shows any available
-  data points alongside “Some panel queries failed.” If the panel has no data
-  points, it shows the full query error when available, or “Failed to load
-  panel data” otherwise.
+  data points alongside “Some panel queries failed.” followed by the error
+  detail, including every distinct target datasource-resolution error. An
+  unsupported stat panel with available points shows its calculation message
+  alongside that warning.
+  If a query fails and the panel has no data points, it shows the full query
+  error when available, or “Failed to load panel data” otherwise. This error takes
+  precedence over the calculation message in that state.
 
 Each response from Grafana is limited to 16 MiB, including datasource query
 responses. Larger responses return an explicit error instead of partial JSON. If

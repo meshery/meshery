@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -55,7 +56,13 @@ mesheryctl filter import /path/to/filter.wasm --wasm-config [filepath|string]
 // Remote URL imports do not support --name.
 mesheryctl filter import /path/to/filter.wasm --name [string]
 	`,
-	Args: cobra.MinimumNArgs(0),
+	Args: func(_ *cobra.Command, args []string) error {
+		// One filter is imported per run; a second URI would be ignored.
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(fmt.Errorf("filter import takes one URI, got %d: %q\n\nUsage: mesheryctl filter import [URI]\nRun 'mesheryctl filter import --help' to see detailed help message", len(args), args))
+		}
+		return nil
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// for formatting errors
 		subCmdUsed := cmd.Name()
@@ -125,11 +132,11 @@ mesheryctl filter import /path/to/filter.wasm --name [string]
 				}
 
 				content := string(cfgFile)
-				body.Config = content
+				body.Config = &content
 			} else {
 				utils.Log.Info("config: ")
 				utils.Log.Info(cfg)
-				body.Config = cfg
+				body.Config = &cfg
 			}
 		}
 

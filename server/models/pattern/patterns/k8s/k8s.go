@@ -17,11 +17,19 @@ import (
 	kubeerror "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 )
 
 func Deploy(ctx context.Context, kubeClient *meshkube.Client, comp component.ComponentDefinition, isDel bool) error {
+	return DeployWithOptions(ctx, kubeClient, comp, isDel, DeployOptions{})
+}
+
+// DeployWithOptions applies (or deletes) one component and, only when
+// opts.WaitForReady is set, polls it until ready or gone. Waiting is opt-in
+// and off by default, so existing callers keep apply-and-return behaviour.
+func DeployWithOptions(ctx context.Context, kubeClient *meshkube.Client, comp component.ComponentDefinition, isDel bool, opts DeployOptions) error {
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -44,7 +52,14 @@ func Deploy(ctx context.Context, kubeClient *meshkube.Client, comp component.Com
 	if err != nil {
 		return meshkube.ErrApplyManifest(err)
 	}
-	return nil
+	if !opts.WaitForReady {
+		return nil
+	}
+	get, kind, name, err := getterFor(kubeClient, resource, namespace)
+	if err != nil {
+		return ErrWaitForReady(err, comp.DisplayName)
+	}
+	return waitForReady(ctx, get, kind, name, isDel, opts)
 }
 
 // DryRunOptions encapsulates configuration parameters for dry-run validation,
@@ -92,6 +107,12 @@ func dryRun(rClient rest.Interface, k8sResource map[string]interface{}, namespac
 		return st, success, reqErr
 	}
 
+	// Deploy updates an object that is already there, so a name conflict on the create means the update is what
+	// has to be checked.
+	if !success && isFallbackNameConflict(reqErr, st, k8sResource) {
+		return dryRunUpdate(rClient, k8sResource, namespace, opts.RESTMapper)
+	}
+
 	// For create dry-runs, account for in-design namespaces
 	if !success && opts.DeclaredNamespaces != nil && opts.DeclaredNamespaces[namespace] && isMissingNamespaceError(reqErr, st, namespace) {
 		// Substitute "default" namespace on a copy of the unstructured object and re-run create dry-run
@@ -133,6 +154,91 @@ func dryRun(rClient rest.Interface, k8sResource map[string]interface{}, namespac
 		return st, false, nil
 	}
 	return st, success, reqErr
+}
+
+// dryRunUpdate dry-runs replacing the live object with k8sResource, which is what deploy does when the object
+// already exists. k8sResource itself is not changed.
+func dryRunUpdate(rClient rest.Interface, k8sResource map[string]interface{}, namespace string, mapper meta.RESTMapper) (st map[string]interface{}, success bool, err error) {
+	basePath, resourcePath, err := resolveResourcePath(k8sResource, namespace, mapper)
+	if err != nil {
+		return nil, false, err
+	}
+	update := deepCopyMap(k8sResource)
+	updateMeta, ok := update["metadata"].(map[string]interface{})
+	if !ok {
+		return nil, false, ErrDryRun(fmt.Errorf("metadata not found"), "metadata is required to update a resource")
+	}
+	name, _ := updateMeta["name"].(string)
+	path := fmt.Sprintf("%s/%s/%s", basePath, resourcePath, name)
+
+	raw, reqErr := rClient.Get().AbsPath(path).SetHeader("Accept", "application/json").Do(context.Background()).Raw()
+	live, success, err := formatDryRunResponse(raw, reqErr)
+	if err != nil || !success {
+		return live, false, err
+	}
+	if liveMeta, ok := live["metadata"].(map[string]interface{}); ok {
+		updateMeta["resourceVersion"] = liveMeta["resourceVersion"]
+	}
+	if update["apiVersion"] == "batch/v1" && update["kind"] == "Job" {
+		if err := keepJobSelector(update, live); err != nil {
+			return nil, false, ErrDryRun(err, name)
+		}
+	}
+
+	data, err := json.Marshal(update)
+	if err != nil {
+		return nil, false, models.ErrMarshal(err, "k8s resource")
+	}
+	raw, reqErr = rClient.Put().
+		AbsPath(path).
+		Body(data).
+		SetHeader("Content-Type", "application/json").
+		SetHeader("Accept", "application/json").
+		Param("dryRun", "All").
+		Param("fieldValidation", "Strict").
+		Param("fieldManager", "meshery").
+		Do(context.Background()).
+		Raw()
+	st, success, err = formatDryRunResponse(raw, reqErr)
+	if err != nil || !success {
+		return st, false, err
+	}
+	// The live object's status is not part of what the design configures.
+	delete(st, "status")
+	return st, true, nil
+}
+
+// keepJobSelector copies the selector and pod labels the API server generated for the live Job onto the update.
+// Without them an unchanged Job is rejected as a change to immutable fields. A Job that sets its own selector is
+// left as it is.
+func keepJobSelector(job, live map[string]interface{}) error {
+	if _, found, err := unstructured.NestedMap(job, "spec", "selector"); err != nil || found {
+		return err
+	}
+	selector, found, err := unstructured.NestedMap(live, "spec", "selector")
+	if err != nil || !found {
+		return err
+	}
+	liveLabels, _, err := unstructured.NestedStringMap(live, "spec", "template", "metadata", "labels")
+	if err != nil {
+		return err
+	}
+	labels, _, err := unstructured.NestedStringMap(job, "spec", "template", "metadata", "labels")
+	if err != nil {
+		return err
+	}
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	for _, key := range []string{"controller-uid", "job-name", "batch.kubernetes.io/controller-uid", "batch.kubernetes.io/job-name"} {
+		if value, ok := liveLabels[key]; ok {
+			labels[key] = value
+		}
+	}
+	if err := unstructured.SetNestedStringMap(job, labels, "spec", "template", "metadata", "labels"); err != nil {
+		return err
+	}
+	return unstructured.SetNestedMap(job, selector, "spec", "selector")
 }
 
 // executeDryRunRequest constructs and executes the REST HTTP request (POST for create or DELETE for delete) to the Kubernetes API,

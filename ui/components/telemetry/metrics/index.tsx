@@ -89,8 +89,7 @@ type PanelEditor = { id: string; saving: boolean; error?: unknown };
 /**
  * TelemetryMetrics is the root of the Prometheus-native telemetry experience. A
  * user picks a Prometheus connection, explores its metrics, writes PromQL, and
- * saves panels that render live on a shared time range — all backed by a single
- * batched query per refresh.
+ * saves panels that render live on a shared time range via MetricsGrid.
  */
 const TelemetryMetrics: React.FC = () => {
   const theme = useTheme();

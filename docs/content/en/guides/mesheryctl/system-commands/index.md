@@ -57,6 +57,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 `mesheryctl system delete` removes the Meshery containers that Docker Compose created. It applies to Docker deployments only.
 
+On Docker, `stop`, `delete` and `uninstall` keep the `meshery-config` volume, which holds Meshery's database, including stored credentials. To remove that data, run `mesheryctl system uninstall` and then `docker volume rm meshery_meshery-config`. If you ran the Compose file directly, run `docker compose down` for that project instead of `mesheryctl system uninstall`. The volume name then starts with your Compose project name instead of `meshery`. To find it, run `docker volume ls --filter name=meshery-config`.
+
 ## Update and reset Meshery
 
 ### update
@@ -102,6 +104,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 ### check
 
 `mesheryctl system check` runs health checks on your environment and your Meshery deployment. See [Running system checks]({{< ref "guides/mesheryctl/running-system-checks-using-mesheryctl.md" >}}) for what each check covers.
+Use `mesheryctl system doctor` for a consolidated diagnostic across the same
+platform-appropriate health checks.
 
 <a href="images/system check.png"><img class="content-image" alt="mesheryctl system check" src="images/system check.png" /></a>
 
@@ -141,11 +145,11 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 | `mesheryctl system context list` | Lists your contexts and marks the current one. |
 | `mesheryctl system context view [name]` | Shows a context's settings. Add `--all` for every context. |
 | `mesheryctl system context switch <name>` | Makes another context current. |
-| `mesheryctl system context delete <name>` | Deletes a context. Add `-s <name>` to choose the new current context. |
+| `mesheryctl system context delete <name>` | Deletes a context. Add `-s <name>` to choose the new current context. With `-y`, deleting the current context needs `-s` when more than one other context remains. |
 
 `context create` accepts these flags:
 
-- `-u, --url <url>` sets the Meshery Server URL. The default is `http://localhost:9081`.
+- `-u, --url <url>` sets the Meshery Server URL. The default is `http://localhost:9081`. The URL must start with `http://` or `https://` and include a host name; `localhost:9081` is rejected.
 - `-p, --platform <docker|kubernetes>` sets the platform.
 - `-a, --components <adapter>` adds a Meshery Adapter to deploy. Repeat it for each adapter.
 - `--provider <name>` enforces a provider.

@@ -10,6 +10,24 @@ Meshery chart for deploying Meshery
 | ---- | ------ | --- |
 | Meshery Authors | <maintainers@meshery.io> |  |
 
+## Server ServiceAccount
+
+By default the release creates the ServiceAccount `meshery-server` for Meshery Server. Set `serviceAccount.name` to change its name, or set it to `""` to name it after the release. To run Meshery Server as an account that already exists in the release namespace, set `serviceAccount.create=false` and set `serviceAccount.name` to that account; the release then binds Meshery's ClusterRole to it and does not create it. With `serviceAccount.create=false`, `serviceAccount.name` is required.
+
+Do not switch an existing release to `serviceAccount.create=false` while keeping the account the chart created, such as the default `meshery-server`: `helm upgrade` then deletes that ServiceAccount, and Kubernetes can no longer create Meshery pods that use it. Name an account the release does not manage, or keep the current one before upgrading with `kubectl annotate serviceaccount <name> -n <namespace> helm.sh/resource-policy=keep`, which tells Helm to leave it in place.
+
+## Adapter ServiceAccounts
+
+The Istio, Linkerd, Consul, Kuma, NSM and Traefik Mesh adapters use `meshery-server` by default, through each adapter's `serviceAccountNameOverride`. The release provides `meshery-server` only as the Server's ServiceAccount, so when `serviceAccount.name` changes, Helm fails for each enabled adapter that still uses `meshery-server`, unless another enabled adapter creates an account with that name. Set that adapter's `serviceAccountNameOverride` to the Server's account or to another ServiceAccount that already exists in the release namespace. Alternatively, set it to `""` so the adapter uses its own `serviceAccount` settings, for example `serviceAccount.create=true` to create a dedicated account.
+
+## Bundled Cilium ServiceAccount
+
+When `meshery-cilium.enabled` is `true`, the adapter uses `meshery-server` by default. If Meshery Server uses a different ServiceAccount, Helm requires an explicit Cilium account selection. Set `meshery-cilium.serviceAccountNameOverride` to the Server's account to share it, or select a separate account using these settings:
+
+1. `meshery-cilium.serviceAccountNameOverride` selects an existing account and takes precedence over both settings below, including account creation.
+2. `meshery-cilium.serviceAccount.name` selects a named account. With creation disabled, the account must already exist.
+3. `meshery-cilium.serviceAccount.create=true` creates the account using the configured name or, when no name is set, the adapter's full name.
+
 ## Values
 
 | Key                                             | Type | Default                                                                                                                                                                                               | Description |
@@ -63,16 +81,17 @@ Meshery chart for deploying Meshery
 | podSecurityContext                              | object | `{}`                                                                                                                                                                                                  |  |
 | probe.livenessProbe.enabled                     | bool | `false`                                                                                                                                                                                               |  |
 | probe.readinessProbe.enabled                    | bool | `false`                                                                                                                                                                                               |  |
-| rbac.nodes                                      | bool | `false`                                                                                                                                                                                               |  |
+| rbac.nodes                                      | bool | `false`                                                                                                                                                                                               | Allow Meshery Server and adapters that share its ServiceAccount to get, list and watch nodes. |
 | replicaCount                                    | int | `1`                                                                                                                                                                                                   |  |
 | resources                                       | object | `{}`                                                                                                                                                                                                  |  |
 | restartPolicy                                   | string | `"Always"`                                                                                                                                                                                            |  |
 | securityContext                                 | object | `{}`                                                                                                                                                                                                  |  |
 | service.annotations                             | object | `{}`                                                                                                                                                                                                  |  |
 | service.port                                    | int | `9081`                                                                                                                                                                                                |  |
-| service.target_port                             | int | `8080`                                                                                                                                                                                                |  |
+| service.target_port                             | int | `8080`                                                                                                                                                                                                | Meshery container port used by the Service and health probes. For a custom listener port, set `env.PORT` to the same value. |
 | service.type                                    | string | `"LoadBalancer"`                                                                                                                                                                                      |  |
-| serviceAccount.name                             | string | `"meshery-server"`                                                                                                                                                                                    |  |
+| serviceAccount.create                           | bool | `true`                                                                                                                                                                                                | Create the Meshery Server ServiceAccount. Set false to use an existing account named by serviceAccount.name. |
+| serviceAccount.name                             | string | `"meshery-server"`                                                                                                                                                                                    | ServiceAccount Meshery Server runs as. When empty and create is true, it is named after the release (the fullname template). |
 | testCase.enabled                                | bool | `false`                                                                                                                                                                                               |  |
 | tolerations                                     | list | `[]`                                                                                                                                                                                                  |  |
 

@@ -88,6 +88,9 @@ const (
 	ErrSignupTerminalRequiredCode         = "mesheryctl-1275"
 	ErrSignupUnexpectedResponseCode       = "mesheryctl-1276"
 	ErrPrerequisitesNotMetCode            = "mesheryctl-1279"
+	ErrOperatorPodsMissingCode            = "mesheryctl-1280"
+	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
+	ErrMesheryEndpointUnreachableCode     = "mesheryctl-1291"
 )
 
 var (
@@ -95,6 +98,7 @@ var (
 	errArgMsg             = "only one argument must be provided"
 	contextCreateUsageMsg = `Usage: mesheryctl system context create [context-name]`
 	contextDeleteUsageMsg = `Usage: mesheryctl system context delete [context name]`
+	contextSwitchUsageMsg = "Usage: mesheryctl system context switch [context-name]\nRun 'mesheryctl system context switch --help' to see detailed help message"
 	contextdocs           = "See https://docs.meshery.io/reference/mesheryctl/system/context for usage details."
 	contextDir            = "See that you have a correct context in your  meshconfig at `$HOME/.meshery/config.yaml`."
 )
@@ -186,16 +190,20 @@ func ErrResetMeshconfig(err error) error {
 		[]string{"Verify Meshery server config file is reset to default settings by executing `mesheryctl system context view`" + FormatErrorReference()})
 }
 
+// MeshKit joins the strings of a field with ".", and the error reference exports
+// only string literals. So keep the fixed text as a literal and give a value its
+// own sentence. The value string starts with a space on purpose: the join
+// adds the period, but not the space after it.
 func ErrApplyManifest(err error, deleteStatus, updateStatus bool) error {
-	return errors.New(ErrApplyManifestCode, errors.Alert, []string{"Error applying manifest with update: ", strconv.FormatBool(updateStatus), " and delete: ", strconv.FormatBool(deleteStatus)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrApplyManifestCode, errors.Alert, []string{"Error applying manifest", fmt.Sprintf(" Update: %t, delete: %t", updateStatus, deleteStatus)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrApplyOperatorManifest(err error, deleteStatus, updateStatus bool) error {
-	return errors.New(ErrApplyOperatorManifestCode, errors.Alert, []string{"Error applying operator manifests with update: ", strconv.FormatBool(updateStatus), " and delete: ", strconv.FormatBool(deleteStatus)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrApplyOperatorManifestCode, errors.Alert, []string{"Error applying operator manifests", fmt.Sprintf(" Update: %t, delete: %t", updateStatus, deleteStatus)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrCreateDir(err error, obj string) error {
-	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory ", obj}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory", fmt.Sprintf(" Path: %s", obj)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrSystemAzureCliNotFound(err error) error {
@@ -210,7 +218,7 @@ func ErrUnmarshalDockerCompose(err error, obj string) error {
 	return errors.New(
 		ErrUnmarshalDockerComposeCode,
 		errors.Alert,
-		[]string{"Error processing JSON response from Meshery Server", obj},
+		[]string{"Error processing JSON response from Meshery Server", fmt.Sprintf(" File: %s", obj)},
 		[]string{err.Error()},
 		[]string{"Either the JSON response is invalid or the Response is distorted"},
 		[]string{"Ensure Meshery Server is running and you have a strong network connection"})
@@ -240,8 +248,8 @@ func ErrUnsupportedPlatform(platform string, config string) error {
 		errors.Alert,
 		[]string{"Unsupported platform"},
 		[]string{"The provided platform is not supported."},
-		[]string{"The platform ", platform, " is not supported for the deployment of Meshery. "},
-		[]string{"Supported platforms are:\n\n- docker\n- kubernetes\n\n Verify this setting in your meshconfig at ", config, " or verify by executing `mesheryctl system context view`"})
+		[]string{"The platform is not supported for the deployment of Meshery", fmt.Sprintf(" Platform: %s", platform)},
+		[]string{"Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`", fmt.Sprintf(" Meshconfig: %s", config)})
 }
 
 func ErrRetrievingCurrentContext(err error) error {
@@ -312,7 +320,7 @@ func ErrCreatingDockerClient(err error) error {
 		ErrCreatingDockerClientCode,
 		errors.Critical,
 		[]string{"Failed to create Docker client"},
-		[]string{"Error occurred while creating Docker client from config file", err.Error()},
+		[]string{"Error occurred while creating Docker client from config file", fmt.Sprintf(" Cause: %v", err)},
 		[]string{"Missing or invalid docker config"},
 		[]string{"Please check the Docker config file for any errors or missing information. Make sure it is correctly formatted and contains all the required fields."})
 }
@@ -744,4 +752,34 @@ func ErrSignupUnexpectedResponse(operation string, status int, body string) erro
 		[]string{fmt.Sprintf("The provider answered sign-up request %q with HTTP %d: %s", operation, status, body)},
 		[]string{"The provider does not implement the account sign-up API", "The provider is misconfigured or temporarily unavailable"},
 		[]string{"Verify the provider supports sign-up and try again later"})
+}
+
+func ErrOperatorPodsMissing() error {
+	return errors.New(ErrOperatorPodsMissingCode, errors.Alert,
+		[]string{"Meshery Operator is not running"},
+		[]string{"Meshery Operator is not running. No matching pods were found in the meshery namespace."},
+		[]string{"The Operator may be missing or its Deployment may not have created pods yet."},
+		[]string{"Check the Meshery Operator Deployment and pod events in the meshery namespace."})
+}
+
+func ErrOperatorPodsUnready() error {
+	return errors.New(ErrOperatorPodsUnreadyCode, errors.Alert,
+		[]string{"Meshery Operator has no ready pods"},
+		[]string{"Meshery Operator has no ready pods. Matching pods exist, but none are ready and non-terminating."},
+		[]string{"The Operator pods may be starting, restarting, or terminating."},
+		[]string{"Check the Operator pod events and logs, then rerun mesheryctl system check --operator."})
+}
+
+func ErrMesheryEndpointUnreachable(detail string) error {
+	e := errors.New(
+		ErrMesheryEndpointUnreachableCode,
+		errors.Alert,
+		[]string{"Meshery endpoint is unreachable"},
+		[]string{"Unable to reach the Meshery UI endpoint in the Kubernetes cluster"},
+		[]string{"None of the discovered internal, external, or Kubernetes API host endpoints for Meshery are reachable from this host"},
+		[]string{"Run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding"})
+	if detail != "" {
+		e.LongDescription = append(e.LongDescription, " "+detail)
+	}
+	return e
 }
