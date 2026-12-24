@@ -320,6 +320,12 @@ func configureDockerServices(currCtx *config.Context, mesheryImageVersion, callb
 	return host, port, nil
 }
 
+// edgeOnlyAdapters lists adapters that do not publish stable-* tags on Docker Hub.
+var edgeOnlyAdapters = map[string]bool{
+	"meshery-consul": true,
+	"meshery-nsm":    true,
+}
+
 func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, callbackURL string) (map[string]utils.Service, error) {
 	requiredServices := []string{"meshery", "watchtower"}
 	allowedServices := map[string]utils.Service{}
@@ -336,8 +342,12 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 		}
 		service := utils.Services[component]
 
+		channel := currCtx.GetChannel()
+		if edgeOnlyAdapters[component] {
+			channel = "edge"
+		}
 		repo := imageRepository(service.Image)
-		service.Image = fmt.Sprintf("%s:%s-%s", repo, currCtx.GetChannel(), "latest")
+		service.Image = fmt.Sprintf("%s:%s-%s", repo, channel, "latest")
 		utils.Services[component] = service
 		allowedServices[component] = utils.Services[component]
 

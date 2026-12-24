@@ -343,12 +343,12 @@ var Services = map[string]Service{
 		Ports:  []string{"10001:10001"},
 	},
 	"meshery-consul": {
-		Image:  "meshery/meshery-consul:stable-latest",
+		Image:  "meshery/meshery-consul:edge-latest",
 		Labels: []string{"com.centurylinklabs.watchtower.enable=true"},
 		Ports:  []string{"10002:10002"},
 	},
 	"meshery-nsm": {
-		Image:  "meshery/meshery-nsm:stable-latest",
+		Image:  "meshery/meshery-nsm:edge-latest",
 		Labels: []string{"com.centurylinklabs.watchtower.enable=true"},
 		Ports:  []string{"10004:10004"},
 	},

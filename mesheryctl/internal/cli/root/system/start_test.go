@@ -203,3 +203,47 @@ func TestBuildAllowedDockerServicesSkipsWatchtowerRewrite(t *testing.T) {
 	assert.Equal(t, "registry.internal:5000/meshery/meshery-istio:stable-latest", allowed["meshery-istio"].Image)
 	assert.Equal(t, "localhost:5000/meshery/meshery:stable-v0.8.0", allowed["meshery"].Image)
 }
+
+func TestBuildAllowedDockerServicesUsesEdgeForEdgeOnlyAdapters(t *testing.T) {
+	origServices := make(map[string]utils.Service, len(utils.Services))
+	for k, v := range utils.Services {
+		origServices[k] = v
+	}
+	origProviderFlag := providerFlag
+	t.Cleanup(func() {
+		utils.Services = origServices
+		providerFlag = origProviderFlag
+	})
+
+	providerFlag = ""
+	utils.Services = map[string]utils.Service{
+		"meshery": {
+			Image: "meshery/meshery:stable-latest",
+		},
+		"meshery-consul": {
+			Image: "meshery/meshery-consul:edge-latest",
+		},
+		"meshery-nsm": {
+			Image: "meshery/meshery-nsm:edge-latest",
+		},
+		"meshery-istio": {
+			Image: "meshery/meshery-istio:stable-latest",
+		},
+		"watchtower": {
+			Image: "containrrr/watchtower:latest",
+		},
+	}
+
+	currCtx := &config.Context{
+		Components: []string{"meshery-consul", "meshery-nsm", "meshery-istio"},
+		Channel:    "stable",
+		Provider:   "Local",
+	}
+
+	allowed, err := buildAllowedDockerServices(currCtx, "v0.8.0", "http://localhost:9081")
+	require.NoError(t, err)
+	assert.Equal(t, "meshery/meshery-consul:edge-latest", allowed["meshery-consul"].Image)
+	assert.Equal(t, "meshery/meshery-nsm:edge-latest", allowed["meshery-nsm"].Image)
+	assert.Equal(t, "meshery/meshery-istio:stable-latest", allowed["meshery-istio"].Image)
+	assert.Equal(t, "meshery/meshery:stable-v0.8.0", allowed["meshery"].Image)
+}
