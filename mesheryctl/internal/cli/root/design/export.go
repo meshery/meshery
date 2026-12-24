@@ -66,7 +66,13 @@ mesheryctl design export [design-name | ID] --output ./designs
 // Export a design with a specific type and save it to a directory
 mesheryctl design export [design-name | ID] --type [design-type] --output ./exports
 	`,
-	Args: cobra.MinimumNArgs(1),
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("design name or ID is required\nUsage: mesheryctl design export [design-name | ID]"))
+		}
+		return nil
+	},
+
 	RunE: func(cmd *cobra.Command, args []string) error {
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
