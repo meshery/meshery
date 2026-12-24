@@ -89,6 +89,7 @@ jobs:
           # The tests find the repository root by looking for both docs/ and .github/.
           sparse-checkout: |
             .github/workflows
+            docs/content/en/project/compatibility-matrix
             docs/tests
             docs/data/errorref
             docs/layouts/_default
