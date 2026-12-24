@@ -17,7 +17,6 @@ package registry
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/pkg/errors"
@@ -236,49 +235,54 @@ func remoteProviderSystem() error {
 	return nil
 }
 
+// websiteSystem writes the pages and icons of every model, once per model name,
+// in the selected output format. The js format also writes data.js, which lists
+// all published models.
 func websiteSystem() error {
-	var err error
-
 	relationshipMap := make(map[string][]meshkitRegistryUtils.RelationshipCSV)
 	for _, rel := range relationships {
 		relationshipMap[rel.Model] = append(relationshipMap[rel.Model], rel)
 	}
-	docsJSON := "const data = ["
-	for _, model := range models {
-		comps, ok := components[model.Registrant][model.Model]
-		if !ok {
+	entries := []websiteDataEntry{}
+	for _, group := range dedupeModelsForWebsite(models) {
+		model := group.ModelCSV
+		comps, publishedNames := group.withDistinctIcons(group.mergedComponents(components))
+		if len(comps) == 0 {
 			utils.Log.Debug("no components found for ", model.Model)
 			comps = []meshkitRegistryUtils.ComponentCSV{}
 		}
 
-		relnships, ok := relationshipMap[model.Model]
-		if !ok || len(relnships) == 0 {
+		relnships := group.mergedRelationships(relationshipMap)
+		if len(relnships) == 0 {
 			utils.Log.Debug("no relationships found for ", model.Model)
 			relnships = []meshkitRegistryUtils.RelationshipCSV{}
 		}
 		switch outputFormat {
 		case "mdx":
-			err := utils.GenerateMDXStyleDocs(model, comps, modelsOutputPath, imgsOutputPath) // creates mdx file
+			err := utils.GenerateMDXStyleDocs(model, comps, publishedNames, modelsOutputPath, imgsOutputPath) // creates mdx file
 			if err != nil {
 				utils.Log.Fatalf("Error generating remote provider docs for model %s: %v", model.Model, err.Error())
 			}
 		case "md":
-			err := utils.GenerateMDStyleDocs(model, comps, relnships, modelsOutputPath, imgsOutputPath) // creates md file
+			err := utils.GenerateMDStyleDocs(model, comps, publishedNames, relnships, modelsOutputPath, imgsOutputPath) // creates md file
 			if err != nil {
 				utils.Log.Fatalf("Error generating meshery docs for model %s: %v\n", model.Model, err.Error())
 			}
 		case "js":
-			docsJSON, err = utils.GenerateJSStyleDocs(model, docsJSON, comps, relnships, modelsOutputPath, imgsOutputPath) // json file
+			err := utils.GenerateJSStyleDocs(model, comps, publishedNames, relnships, modelsOutputPath, imgsOutputPath) // creates icons and md file
 			if err != nil {
 				utils.Log.Fatalf("Error generating mesheryio docs for model %s: %v\n", model.Model, err.Error())
 			}
+			entries = append(entries, newWebsiteDataEntry(model, imgsOutputPath))
 		}
 
 	}
 
 	if outputFormat == "js" {
-		docsJSON = strings.TrimSuffix(docsJSON, ",")
-		docsJSON += "]; export default data"
+		docsJSON, err := renderWebsiteData(entries)
+		if err != nil {
+			return err
+		}
 		mOut, _ := filepath.Abs(filepath.Join(modelsOutputPath, "data.js"))
 		if err := meshkitUtils.WriteToFile(mOut, docsJSON); err != nil {
 			utils.Log.Error(err)
