@@ -57,6 +57,9 @@ main() {
    export BATS_LIB_PATH="$(pwd)/helpers/bats-libs"
    export BATS_TEST_DIRNAME=""
 
+   # Tests read and write files in TEMP_DATA_DIR, so don't reuse one set by the caller
+   unset TEMP_DATA_DIR
+
    # Run suite setup
    source ./setup_suite.bash
 
