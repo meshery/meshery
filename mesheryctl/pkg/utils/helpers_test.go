@@ -1267,6 +1267,33 @@ func TestGetID_Pagination(t *testing.T) {
 	}
 }
 
+func TestGetID_RejectsChangingTotalCount(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("page") == "" {
+			_, _ = fmt.Fprintf(w, `{"patterns":[%s],"totalCount":10001}`, fullPagePatternIDs(0, 10000))
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"patterns":[{"id":"11111111-0000-4000-8000-000000010000"}],"totalCount":10000}`)
+	}))
+	defer server.Close()
+	setupAuthenticatedContext(t, server.URL)
+
+	ids, err := GetID(server.URL, "pattern")
+	if err == nil {
+		t.Fatalf("expected unstable-lookup error, got IDs %v", ids)
+	}
+	AssertMeshkitErrorsEqual(t, err, ErrIDLookupUnstable(10001))
+	if len(ids) != 0 {
+		t.Fatalf("expected no IDs from an unstable result, got %d", len(ids))
+	}
+	if requests != 2 {
+		t.Errorf("GetID made %d requests, want 2", requests)
+	}
+}
+
 func TestGetID_RejectsOutOfRangeTotalCount(t *testing.T) {
 	server := newValidNameTestServer(t, `{"patterns":[{"id":"11111111-0000-4000-8000-000000000001"}],"totalCount":1e20}`)
 

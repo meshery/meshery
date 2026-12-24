@@ -810,6 +810,9 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 			return nil, ErrInvalidAPIResponse(errors.New("invalid total count"))
 		}
 		if hasValidTotalCount {
+			if hasTotalCount && count != totalCount {
+				return nil, ErrIDLookupUnstable(int64(len(idList)))
+			}
 			totalCount, hasTotalCount = count, true
 		}
 		if hasTotalCount {
