@@ -216,7 +216,7 @@ func remoteProviderSystem() error {
 	} else {
 		outputPath, err := filepath.Abs(filepath.Join("../", modelsOutputPath))
 		if err != nil {
-			return err
+			return fmt.Errorf("resolving models output path %q: %w", modelsOutputPath, err)
 		}
 		modelDir = outputPath
 	}
