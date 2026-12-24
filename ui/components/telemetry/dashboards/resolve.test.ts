@@ -474,6 +474,76 @@ describe('buildVarValues', () => {
     expect(nearMisses.filter((value) => specialRe.test(value))).toEqual([]);
   });
 
+  it('does not re-escape or demote nested regex, wildcard, custom All, or cycle results', () => {
+    const cases: [TemplateVar[], string][] = [
+      [
+        [
+          { name: 'a', current: ['us.east'] },
+          { name: 'b', current: ['$__all'], allValue: '${a:regex}' },
+          { name: 'alias', current: ['$b'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        String.raw`up{pod=~"us\\.east"}`,
+      ],
+      [
+        [
+          { name: 'a', current: ['api', 'web'] },
+          { name: 'b', current: ['$__all'], allValue: '${a:regex}' },
+          { name: 'alias', current: ['$b'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        'up{pod=~"(api|web)"}',
+      ],
+      [
+        [
+          { name: 'empty', current: [] },
+          { name: 'alias', current: ['$empty'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        'up{pod=~".*"}',
+      ],
+      [
+        [
+          { name: 'workload', current: ['$__all'], allValue: 'prod-.*' },
+          { name: 'alias', current: ['$workload'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        'up{pod=~"prod-.*"}',
+      ],
+      [
+        [
+          { name: 'workload', current: ['$__all'], allValue: '$workload' },
+          { name: 'alias', current: ['$workload'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        'up{pod=~"$workload"}',
+      ],
+      [
+        [
+          { name: 'empty', current: [] },
+          { name: 'alias', current: ['pre"-$empty-post"'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        String.raw`up{pod=~"pre\"-.*-post\""}`,
+      ],
+    ];
+    for (const [vars, expected] of cases) {
+      expect(resolveExpr('up{pod="$scope"}', buildVarValues(vars), win)).toBe(expected);
+    }
+  });
+
+  it('escapes nested single-value literals once inside label_replace', () => {
+    const vars = buildVarValues([
+      { name: 'inner', current: ['a"b\\c'] },
+      { name: 'mid', current: ['$inner'] },
+      { name: 'scope', current: ['$__all'], allValue: '$mid' },
+      { name: 'whole', current: ['$__all'], allValue: '"$mid"' },
+    ]);
+    const query = (arg: string) => `label_replace(up, "service", ${arg}, "job", "(?P<app>.+)")`;
+    expect(resolveExpr(query('"$scope"'), vars, win)).toBe(query(String.raw`"a\"b\\c"`));
+    expect(resolveExpr(query('$whole'), vars, win)).toBe(query(String.raw`"a\"b\\c"`));
+  });
+
   it('does not double-escape pre-escaped multi-value variables inside label_replace', () => {
     const vars = buildVarValues([
       { name: 'jobs', current: ['a"b', "a'b", 'a\\b', 'a^b', 'a]b', 'c'], multi: true },

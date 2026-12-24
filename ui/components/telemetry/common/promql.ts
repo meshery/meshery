@@ -112,7 +112,7 @@ export function escapeStringDelimiter(value: string, quote: string): string {
   return result;
 }
 
-function escapeStringDelimiterPreservingReferences(
+export function escapeStringDelimiterPreservingReferences(
   value: string,
   quote: string,
   references: RegExp,
@@ -588,7 +588,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
           const macro = macrosIn(match[0]);
           if (macro !== match[0]) return macro;
           const key = keyOf(match);
-          if (parents.includes(key)) return match[0];
+          if (parents.includes(key)) return escapeStringDelimiter(match[0], quote);
           if (!Object.hasOwn(varValues, key))
             return match[0].startsWith('$__') || match[0].startsWith('${__') ? match[0] : '.*';
           const v = varValues[key]!;

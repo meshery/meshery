@@ -306,6 +306,32 @@ describe('label_replace in Grafana dashboards', () => {
     );
   });
 
+  it('escapes delimiters and newlines in cyclic references inside label_replace', () => {
+    expect(
+      resolveExpr(
+        'label_replace(up, "service", "$outer", "job", ".*")',
+        { 'a"b': '[[a"b]]', outer: '[[a"b]]' },
+        win,
+      ),
+    ).toBe(String.raw`label_replace(up, "service", "[[a\"b]]", "job", ".*")`);
+    expect(
+      resolveExpr('label_replace(up, "service", "$a", "job", ".*")', { a: '${a:x"y}' }, win),
+    ).toBe('label_replace(up, "service", "${a:x\\"y}", "job", ".*")');
+    expect(
+      resolveExpr('label_replace(up, "service", "$a", "job", ".*")', { a: '${a:x\ny}' }, win),
+    ).toBe('label_replace(up, "service", "${a:x\\ny}", "job", ".*")');
+  });
+
+  it('escapes delimiters in cyclic custom All references inside label_replace', () => {
+    const vars = buildVarValues([
+      { name: 'a"b', type: 'query', current: ['[[a"b]]'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '[[a"b]]' },
+    ]);
+    expect(resolveExpr('label_replace(up, "service", "$scope", "job", ".*")', vars, win)).toBe(
+      String.raw`label_replace(up, "service", "[[a\"b]]", "job", ".*")`,
+    );
+  });
+
   it('escapes line feeds in quoted ordinary and pre-escaped replacements', () => {
     const ordinary = { value: 'first\nsecond' };
     expect(resolveExpr('label_replace(up, "service", "$value", "job", ".*")', ordinary, win)).toBe(

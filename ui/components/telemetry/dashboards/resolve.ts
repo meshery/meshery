@@ -1,5 +1,6 @@
 import {
   escapeStringDelimiter,
+  escapeStringDelimiterPreservingReferences,
   interpolate,
   PRE_ESCAPED_VARS,
   quotedRegexValue,
@@ -57,7 +58,12 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
             typeof part === 'string' ? part : 'literal' in part ? part.literal : part.glob,
           )
           .join('');
-      const expand = (source: string, parents: string[], deferGlob = false): CustomAllPart[] => {
+      const expand = (
+        source: string,
+        parents: string[],
+        deferGlob = false,
+        escapeLiteral = false,
+      ): CustomAllPart[] => {
         const render = ([
           ref,
           braced,
@@ -68,32 +74,45 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
         ]: RegExpExecArray): CustomAllPart[] => {
           const name = (braced ?? bracketed ?? bare)!;
           const { current, custom } = variables.get(name)!;
-          if (parents.includes(name)) return [ref];
+          if (parents.includes(name))
+            return [replacement && !deferGlob ? escapeStringDelimiter(ref, quote) : ref];
           const path = [...parents, name];
-          if (custom) return expand(custom, path, deferGlob);
+          if (custom) return expand(custom, path, deferGlob, false);
           if (!current.length) return ['.*'];
           const regex = (format ?? bracketFormat) === 'regex';
           const defer = deferGlob || regex || current.length > 1;
-          const values = current.map((value) => expand(value, path, defer));
+          const values = current.map((value) => expand(value, path, defer, !defer));
           if (values.length === 1) {
-            if (regex) return [quotedRegexValue(textOf(values[0]!), quote)];
-            const parts = values[0]!;
-            return defer
-              ? parts
-              : parts.map((part) =>
-                  typeof part === 'string'
-                    ? { literal: part, escaped: escapeStringDelimiter(part, quote) }
-                    : part,
-                );
+            return regex ? [quotedRegexValue(textOf(values[0]!), quote)] : values[0]!;
           }
           if (!regex) return [{ glob: `{${values.map(textOf).join(',')}}` }];
           const patterns = values.map((parts) => quotedRegexValue(textOf(parts), quote));
           return ['(' + patterns.join('|') + ')'];
         };
         const format = deferGlob ? textOf : formatParts;
-        return replacement
-          ? [replacement(source, references, (match) => format(render(match)))]
-          : interpolate(withWindow(source), references, render);
+        if (replacement) {
+          const input = escapeLiteral
+            ? escapeStringDelimiterPreservingReferences(source, quote, references)
+            : source;
+          return [replacement(input, references, (match) => format(render(match)))];
+        }
+        const expanded = withWindow(source);
+        if (!escapeLiteral) return interpolate(expanded, references, render);
+        const parts: CustomAllPart[] = [];
+        let offset = 0;
+        for (const match of expanded.matchAll(references)) {
+          if (match.index > offset) {
+            const literal = expanded.slice(offset, match.index);
+            parts.push({ literal, escaped: escapeStringDelimiter(literal, quote) });
+          }
+          parts.push(...render(match));
+          offset = match.index + match[0].length;
+        }
+        if (offset < expanded.length) {
+          const literal = expanded.slice(offset);
+          parts.push({ literal, escaped: escapeStringDelimiter(literal, quote) });
+        }
+        return parts;
       };
       const formatParts = (parts: CustomAllPart[]) =>
         parts
@@ -112,7 +131,7 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
           typeof part === 'string'
             ? part
             : 'literal' in part
-              ? part.literal
+              ? part.escaped
               : quotedRegexValue(part.glob, quote),
         )
         .join('');
