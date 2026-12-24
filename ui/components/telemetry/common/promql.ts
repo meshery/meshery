@@ -117,8 +117,6 @@ export function escapeStringDelimiterPreservingReferences(
   quote: string,
   references: RegExp,
 ): string {
-  if (quote === '`') return escapeStringDelimiter(value, quote);
-
   const pattern = new RegExp(references.source, 'g');
   let result = '';
   let offset = 0;
