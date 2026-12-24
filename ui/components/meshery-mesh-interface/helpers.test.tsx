@@ -889,6 +889,115 @@ describe('sanitizeNumericArrayItems', () => {
     expect(value).toEqual(snapshot);
   });
 
+  it('preserves untouched items shifted past the previous length by a front insert', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'a', ports: [null, 80] },
+        { name: 'b', ports: [null, 90] },
+      ],
+    };
+    const value = {
+      items: [
+        { name: 'new', ports: [''] },
+        { name: 'a', ports: [null, 80] },
+        { name: 'b', ports: [null, 90] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'new', ports: [] },
+        { name: 'a', ports: [null, 80] },
+        { name: 'b', ports: [null, 90] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('preserves a beyond-length exact match when the within-length item does not explain it', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = { items: [{ name: 'a', ports: [null, 80] }] };
+    const value = {
+      items: [
+        { name: 'new', ports: [''] },
+        { name: 'a', ports: [null, 80] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'new', ports: [] },
+        { name: 'a', ports: [null, 80] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('sanitizes a beyond-length exact duplicate when a within-length item explains the previous row', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = { items: [{ name: 'a', ports: [null, 80] }] };
+    const value = {
+      items: [
+        { name: 'a', ports: [null, 90] },
+        { name: 'a', ports: [null, 80] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'a', ports: [90] },
+        { name: 'a', ports: [80] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
   it('sanitizes an item whose name and numeric array both changed', () => {
     const schema = {
       type: 'object',
