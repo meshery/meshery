@@ -14,6 +14,9 @@ on:
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/shortcodes/integration-tests.html"
+      - "docs/tests/integration-tests-a11y.test.js"
       - "docs/layouts/shortcodes/vulnerabilities-table.html"
       - "docs/layouts/shortcodes/error-codes-index.html"
       - "docs/layouts/releases/list.html"
@@ -47,6 +50,9 @@ on:
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/shortcodes/integration-tests.html"
+      - "docs/tests/integration-tests-a11y.test.js"
       - "docs/layouts/shortcodes/vulnerabilities-table.html"
       - "docs/layouts/shortcodes/error-codes-index.html"
       - "docs/layouts/releases/list.html"
@@ -98,6 +104,7 @@ jobs:
             docs/tests
             docs/data/errorref
             docs/layouts/_default
+            docs/layouts/compatibility-matrix
             docs/layouts/partials
             docs/layouts/releases
             docs/layouts/shortcodes
@@ -118,6 +125,9 @@ jobs:
 
       - name: Test docs sidebar landmarks
         run: node --test docs/tests/sidebar-landmarks.test.js
+
+      - name: Test integration test table accessibility
+        run: node --test docs/tests/integration-tests-a11y.test.js
 
       - name: Test reference table accessibility
         run: node --test docs/tests/reference-tables.test.js
