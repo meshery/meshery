@@ -840,15 +840,27 @@ func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
 		if v, ok := dat[key]; ok && v != nil {
 			switch val := v.(type) {
 			case float64:
-				if val == math.Trunc(val) && val >= -0x1p63 && val < 0x1p63 {
+				if val < 0 {
+					return 0, false
+				}
+				if val == math.Trunc(val) && val >= 0 && val < 0x1p63 {
 					return int64(val), true
 				}
 			case int:
+				if val < 0 {
+					return 0, false
+				}
 				return int64(val), true
 			case int64:
+				if val < 0 {
+					return 0, false
+				}
 				return val, true
 			case string:
 				if parsed, err := strconv.ParseInt(val, 10, 64); err == nil {
+					if parsed < 0 {
+						return 0, false
+					}
 					return parsed, true
 				}
 			}

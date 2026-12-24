@@ -49,10 +49,8 @@ func TestParseTotalCountFloat64Bounds(t *testing.T) {
 			wantOK: false,
 		},
 		{
-			name:   "negative int64 limit is representable",
-			value:  -float64(1 << 63),
-			want:   -1 << 63,
-			wantOK: true,
+			name:  "negative int64 limit is rejected",
+			value: -float64(1 << 63),
 		},
 		{
 			name:   "value below int64 range is rejected",
@@ -68,6 +66,33 @@ func TestParseTotalCountFloat64Bounds(t *testing.T) {
 				t.Fatalf("ParseTotalCount(%v) = (%d, %t), want (%d, %t)", tt.value, got, ok, tt.want, tt.wantOK)
 			}
 		})
+	}
+}
+
+func TestParseTotalCountRejectsNegativeRepresentations(t *testing.T) {
+	tests := []struct {
+		name  string
+		key   string
+		value interface{}
+	}{
+		{name: "float64", key: "totalCount", value: float64(-1)},
+		{name: "int", key: "totalCount", value: int(-1)},
+		{name: "int64", key: "totalCount", value: int64(-1)},
+		{name: "string", key: "totalCount", value: "-1"},
+		{name: "legacy field", key: "total_count", value: float64(-1)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := ParseTotalCount(map[string]interface{}{tt.key: tt.value})
+			if got != 0 || ok {
+				t.Fatalf("ParseTotalCount(%v) = (%d, %t), want (0, false)", tt.value, got, ok)
+			}
+		})
+	}
+
+	if got, ok := ParseTotalCount(map[string]interface{}{"totalCount": -1, "total_count": 1}); got != 0 || ok {
+		t.Fatalf("ParseTotalCount with conflicting aliases = (%d, %t), want (0, false)", got, ok)
 	}
 }
 
@@ -1192,6 +1217,19 @@ func TestGetID_Pagination(t *testing.T) {
 
 func TestGetID_RejectsOutOfRangeTotalCount(t *testing.T) {
 	server := newValidNameTestServer(t, `{"patterns":[{"id":"11111111-0000-4000-8000-000000000001"}],"totalCount":1e20}`)
+
+	ids, err := GetID(server.URL, "pattern")
+	if err == nil {
+		t.Fatalf("expected invalid total count error, got IDs %v", ids)
+	}
+	if len(ids) != 0 {
+		t.Fatalf("expected no partial IDs for invalid total count, got %v", ids)
+	}
+	AssertMeshkitErrorsEqual(t, err, ErrInvalidAPIResponse(errors.New("invalid total count")))
+}
+
+func TestGetID_RejectsNegativeTotalCount(t *testing.T) {
+	server := newValidNameTestServer(t, `{"patterns":[{"id":"11111111-0000-4000-8000-000000000001"}],"totalCount":-1}`)
 
 	ids, err := GetID(server.URL, "pattern")
 	if err == nil {
