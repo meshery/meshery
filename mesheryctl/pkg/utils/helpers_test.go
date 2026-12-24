@@ -15,6 +15,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/constants"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -381,6 +382,24 @@ func TestAskForConfirmation(t *testing.T) {
 			input:    "maybe\n",
 			wantErr:  true,
 		},
+		{
+			name:     "an answer without a newline before stdin closes is used",
+			question: "question?",
+			input:    "y",
+			want:     true,
+		},
+		{
+			name:     "a no without a newline before stdin closes is used",
+			question: "question?",
+			input:    "n",
+			want:     false,
+		},
+		{
+			name:     "an unrecognized answer without a newline returns an error",
+			question: "question?",
+			input:    "maybe",
+			wantErr:  true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -403,6 +422,9 @@ func TestAskForConfirmation(t *testing.T) {
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("AskForConfirmation error = nil, want an error")
+				}
+				if code := meshkiterrors.GetCode(err); code != ErrReadInputCode {
+					t.Errorf("AskForConfirmation error code = %q, want %q", code, ErrReadInputCode)
 				}
 				if got {
 					t.Errorf("AskForConfirmation got = true on error, want false")
@@ -467,6 +489,25 @@ func TestValidateURL(t *testing.T) {
 			name:    "scheme-relative URL",
 			url:     "//localhost:9081",
 			wantErr: ErrParsingUrl(fmt.Errorf("//localhost:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "port 0",
+			url:     "http://localhost:0",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 0 is not between 1 and 65535")),
+		},
+		{
+			name:    "port above 65535",
+			url:     "http://localhost:99999",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 99999 is not between 1 and 65535")),
+		},
+		{
+			name:    "credentials stay out of the port error",
+			url:     "http://user:secret@localhost:0",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 0 is not between 1 and 65535")),
+		},
+		{
+			name: "highest port",
+			url:  "https://[::1]:65535",
 		},
 		{
 			name:    "invalid URL",
@@ -609,6 +650,36 @@ func TestAskForInput(t *testing.T) {
 	}
 	if got != input {
 		t.Errorf("AskForInput got = %v want = %v", got, input)
+	}
+}
+
+func TestAskForInputAnswerWithoutNewline(t *testing.T) {
+	stdin := os.Stdin
+	t.Cleanup(func() { os.Stdin = stdin })
+	for input, wantErr := range map[string]bool{"data2": false, "nope": true} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.WriteString(input); err != nil {
+			_ = w.Close()
+			_ = r.Close()
+			t.Fatal(err)
+		}
+		_ = w.Close()
+		os.Stdin = r
+
+		got, err := AskForInput("Prompt", []string{"data1", "data2"})
+		_ = r.Close()
+		if wantErr {
+			if err == nil || meshkiterrors.GetCode(err) != ErrReadInputCode {
+				t.Errorf("AskForInput(%q) = %q, %v; want an error with code %q", input, got, err, ErrReadInputCode)
+			}
+			continue
+		}
+		if err != nil || got != input {
+			t.Errorf("AskForInput(%q) = %q, %v; want %q", input, got, err, input)
+		}
 	}
 }
 

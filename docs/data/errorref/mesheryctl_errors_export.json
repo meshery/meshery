@@ -2423,6 +2423,33 @@
         "short_description": "Meshery endpoint is unreachable",
         "probable_cause": "None of the discovered internal, external, or Kubernetes API host endpoints for Meshery are reachable from this host",
         "suggested_remediation": "Run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding"
+      },
+      "1293": {
+        "name": "ErrExportFilterCode",
+        "code": "1293",
+        "severity": "Alert",
+        "long_description": "failed to download the WASM file of filter",
+        "short_description": "Failed to export filter",
+        "probable_cause": "The filter could not be fetched from Meshery Server, or the server could not be reached",
+        "suggested_remediation": "Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`"
+      },
+      "1294": {
+        "name": "ErrEmptyFilterFileCode",
+        "code": "1294",
+        "severity": "Alert",
+        "long_description": "Meshery Server returned an empty WASM file for filter",
+        "short_description": "Filter has no WASM file",
+        "probable_cause": "The filter was saved without its WASM binary",
+        "suggested_remediation": "Import the filter again with `mesheryctl filter import`"
+      },
+      "1295": {
+        "name": "ErrFilterFileExistsCode",
+        "code": "1295",
+        "severity": "Alert",
+        "long_description": "refusing to overwrite existing file",
+        "short_description": "Output file already exists",
+        "probable_cause": "A file already exists at the output path",
+        "suggested_remediation": "Pass --force to overwrite it, or choose another path with --output-file"
       }
     }
   }
