@@ -222,6 +222,24 @@ func TestCopyErrorutilSources(t *testing.T) {
 	}
 }
 
+// errorutil in CI fails on a .go link it cannot read, so the copy must fail
+// too instead of leaving the file out.
+func TestCopyErrorutilSourcesFailsOnDanglingLink(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "server", "handlers", "error.go"), "package handlers")
+	if err := os.MkdirAll(filepath.Join(root, "server", "alias"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "missing", "error.go"), filepath.Join(root, "server", "alias", "error.go")); err != nil {
+		t.Skipf("symlinks not available: %v", err)
+	}
+
+	err := copyErrorutilSources(root, filepath.Join(t.TempDir(), "src"))
+	if err == nil || !strings.Contains(err.Error(), filepath.Join("server", "alias", "error.go")) {
+		t.Fatalf("got %v, want an error naming server/alias/error.go", err)
+	}
+}
+
 // With TMPDIR inside the checkout the copy lands inside root; it must not be
 // walked and copied again, or analyze would see every code twice.
 func TestCopyErrorutilSourcesSkipsItsOwnCopy(t *testing.T) {

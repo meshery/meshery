@@ -156,13 +156,11 @@ func copyErrorutilSources(root, dst string) error {
 		}
 		// errorutil reads a symlinked file through its link, so its content is
 		// copied as a regular file; the link itself is not kept, so update can
-		// never write through it into the checkout.
-		if d.Type()&fs.ModeSymlink != 0 {
-			info, err := os.Stat(path)
-			if err != nil || !info.Mode().IsRegular() {
-				return nil
-			}
-		} else if !d.Type().IsRegular() {
+		// never write through it into the checkout. A link errorutil cannot
+		// read (a missing target, or a directory) fails it in CI, so it fails
+		// the copy here too rather than dropping out of it.
+		link := d.Type()&fs.ModeSymlink != 0
+		if !link && !d.Type().IsRegular() {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)
@@ -171,6 +169,9 @@ func copyErrorutilSources(root, dst string) error {
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
+			if link {
+				return fmt.Errorf("%s is a link errorutil cannot read: %w", rel, err)
+			}
 			return err
 		}
 		target := filepath.Join(dst, rel)
