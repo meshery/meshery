@@ -297,7 +297,10 @@ export async function saveDefaults(page: Page): Promise<ConfigDoc> {
  * written to by these cases.
  */
 const PROVISIONED_CONTEXT = process.env.E2E_KUBERNETES_CONTEXT || 'kind-kind-cluster';
-const OWN_CONNECTION_NAME = `${PROVISIONED_CONTEXT}-controllers-config`;
+// Deliberately does not contain the provisioned context name: the lifecycle
+// cases search by that name, and a fixture name containing it as a substring
+// could be selected by their row search depending on shard ordering.
+const OWN_CONNECTION_NAME = 'controllers-config-e2e';
 
 type KubeconfigEntry = { name: string; [key: string]: unknown };
 type Kubeconfig = {
@@ -412,15 +415,39 @@ type ApplyEvent = {
 
 async function recentEvents(request: APIRequestContext): Promise<ApplyEvent[]> {
   const response = await request.get('/api/system/events?page=0&pageSize=100');
-  if (response.status() !== 200) return [];
+  if (response.status() !== 200) {
+    throw new Error(`events snapshot failed: HTTP ${response.status()}`);
+  }
   const body = await response.json();
-  return body?.events ?? [];
+  if (!Array.isArray(body?.events)) {
+    throw new Error('events snapshot failed: response carries no events array');
+  }
+  return body.events;
 }
 
-/** Ids of events that already exist, so a case can spot its own apply outcome. */
+/**
+ * Ids of events that already exist, so a case can spot its own apply outcome.
+ *
+ * The baseline read must succeed before the PUT: a failed snapshot read as
+ * an empty history would make every pre-existing apply event look fresh, so
+ * an old success could satisfy the fresh-outcome assertion without a new
+ * apply. Retry briefly, then fail the case rather than returning an empty
+ * set - polling after the PUT cannot repair an invalid baseline.
+ */
 export async function eventIds(request: APIRequestContext): Promise<Set<string>> {
-  return new Set(
-    (await recentEvents(request)).map((event) => event.id).filter((id): id is string => !!id),
+  let lastError: Error | undefined;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      return new Set(
+        (await recentEvents(request)).map((event) => event.id).filter((id): id is string => !!id),
+      );
+    } catch (error) {
+      lastError = error as Error;
+      if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+  }
+  throw new Error(
+    `could not snapshot events before the controllers-config PUT: ${lastError?.message ?? 'unknown error'}`,
   );
 }
 
@@ -437,7 +464,11 @@ export async function expectControllersConfigApplied(
 ): Promise<void> {
   let outcome: ApplyEvent | undefined;
   for (let attempt = 0; attempt < 15 && !outcome; attempt++) {
-    const fresh = (await recentEvents(request)).filter(
+    // A failed poll is retryable here: the baseline was proven valid before
+    // the PUT, so a transient read failure only delays spotting the fresh
+    // outcome, it cannot manufacture one.
+    const events = await recentEvents(request).catch(() => [] as ApplyEvent[]);
+    const fresh = events.filter(
       (event) =>
         event.id &&
         !before.has(event.id) &&

@@ -61,6 +61,24 @@ function waitForConnectionsApiResponse(page: Page): Promise<Response> {
   );
 }
 
+/**
+ * The table row for exactly this connection name in exactly this status.
+ *
+ * Substring matching is not identity: the controllers-config fixture
+ * connection's name historically contained the lifecycle cluster name, so
+ * `hasText: name` could select that fixture row (first match) depending on
+ * shard ordering, and transition/delete would act on the wrong connection.
+ * Exact-text matching on both the name and the status (where `connected`
+ * is also a substring of `disconnected`) binds selection to the intended
+ * row only.
+ */
+function exactConnectionRow(page: Page, name: string, status: string) {
+  return page
+    .locator('tbody tr')
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .filter({ has: page.getByText(status, { exact: true }) });
+}
+
 /** Open the Connection Wizard directly on the Kubernetes kubeconfig step. */
 async function openKubernetesWizard(page: Page): Promise<void> {
   await page.goto('/management/connections?create=true&kind=kubernetes', {
@@ -270,18 +288,15 @@ test.describe.serial('Connection Management Tests', () => {
       await page.getByRole('textbox', { name: 'Search Connections...' }).fill(clusterMetaData.name);
       await filteredRes;
 
-      const row = page
-        .locator('tbody tr')
-        .filter({ hasText: clusterMetaData.name })
-        // Exact status match: `hasText: 'connected'` also matches "disconnected"
-        // (substring), which could select an already-disconnected row.
-        .filter({ has: page.getByText('connected', { exact: true }) })
-        .first();
-
-      if ((await row.count()) === 0) {
+      const rows = exactConnectionRow(page, clusterMetaData.name, 'connected');
+      if ((await rows.count()) === 0) {
         requirePrecondition('No connected Kubernetes cluster found to transition.');
         return;
       }
+      // Identity assertion: exactly one row carries this exact name.
+      await expect(rows).toHaveCount(1);
+      const row = rows.first();
+      await expect(row.getByText(clusterMetaData.name, { exact: true })).toBeVisible();
 
       await row.getByRole('combobox', { name: 'Connection status' }).click();
       await page.getByRole('option', { name: 'Disconnect', exact: true }).click();
@@ -293,16 +308,13 @@ test.describe.serial('Connection Management Tests', () => {
       await waitForSnackBar(page, 'Connection status updated');
       await transitionRes;
 
-      await expect(
-        page.locator('tbody tr').filter({ hasText: clusterMetaData.name }).first(),
-      ).toContainText('disconnected');
+      await expect(exactConnectionRow(page, clusterMetaData.name, 'disconnected')).toHaveCount(1);
 
       // Transition back to connected so the run leaves state as it found it.
-      const restored = page
-        .locator('tbody tr')
-        .filter({ hasText: clusterMetaData.name })
-        .filter({ has: page.getByText('disconnected', { exact: true }) })
-        .first();
+      const restoredRows = exactConnectionRow(page, clusterMetaData.name, 'disconnected');
+      await expect(restoredRows).toHaveCount(1);
+      const restored = restoredRows.first();
+      await expect(restored.getByText(clusterMetaData.name, { exact: true })).toBeVisible();
       await restored.getByRole('combobox', { name: 'Connection status' }).click();
       await page.getByRole('option', { name: 'Connect', exact: true }).click();
       await expect(page.getByTestId('connection-transition-modal')).toBeVisible();
@@ -341,18 +353,16 @@ test.describe.serial('Connection Management Tests', () => {
       // table headers, MUI menu items, and the chip dropdown popovers, all of
       // which can carry the word `connected` from filter labels or other
       // rendered chips and silently grab the wrong row.
-      const row = page
-        .locator('tbody tr')
-        .filter({ hasText: clusterMetaData.name })
-        // Exact status match: `hasText: 'connected'` also matches "disconnected"
-        // (substring), which could select an already-disconnected row.
-        .filter({ has: page.getByText('connected', { exact: true }) })
-        .first();
-
-      if ((await row.count()) === 0) {
+      const rows = exactConnectionRow(page, clusterMetaData.name, 'connected');
+      if ((await rows.count()) === 0) {
         requirePrecondition('No connected Kubernetes cluster found to delete.');
         return;
       }
+      // Identity assertion: exactly one row carries this exact name, so the
+      // bulk delete below cannot take the controllers-config fixture row.
+      await expect(rows).toHaveCount(1);
+      const row = rows.first();
+      await expect(row.getByText(clusterMetaData.name, { exact: true })).toBeVisible();
 
       // find the checkbox in the row
       const checkbox = row.getByRole('checkbox').first();
