@@ -255,6 +255,7 @@ const (
 
 	ErrRelationshipModelNotRegisteredCode = "meshery-server-1536"
 	ErrRegisterRelationshipCode           = "meshery-server-1537"
+	ErrExportModelEntityTypeCode          = "meshery-server-1538"
 )
 
 var (
@@ -1409,6 +1410,19 @@ func ErrRelationshipModelNotRegistered(name, version string) error {
 		[]string{fmt.Sprintf("no registered model matches the relationship's model reference (name %q, model version %q)", name, version)},
 		[]string{"The model has not been registered with this Meshery Server", "The model reference has neither the ID of a registered model nor both a name and a model version", "The model is registered under a different version or by a different kind of registrant", "The model is registered but ignored"},
 		[]string{"Register the model before registering its relationships", "Set the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models", "If the model is ignored, enable it in the registry"},
+	)
+}
+
+// ErrExportModelEntityType is returned when ExportModel receives an unexpected
+// runtime type from the registry for a model, its components, or its relationships.
+func ErrExportModelEntityType(entityName string, got interface{}) error {
+	return errors.New(
+		ErrExportModelEntityTypeCode,
+		errors.Alert,
+		[]string{fmt.Sprintf("Failed to export model due to unexpected %s type", entityName)},
+		[]string{fmt.Sprintf("Unexpected %s value type %T returned by registry", entityName, got)},
+		[]string{"The registry returned an unexpected entity type for the requested model."},
+		[]string{"Check the Meshery server logs and verify the model record in the registry datastore."},
 	)
 }
 

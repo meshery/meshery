@@ -458,6 +458,43 @@ func TestExportModel_Concurrent(t *testing.T) {
 	}
 }
 
+func TestExportModel_OCIReadError(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	modelName := "oci-read-error-model"
+	seedTestExportModel(t, rm, modelName)
+
+	log, err := logger.New("component_handler_test", logger.Options{})
+	require.NoError(t, err)
+
+	origReadExportFile := readExportFile
+	readExportFile = func(string) ([]byte, error) {
+		return nil, os.ErrPermission
+	}
+	t.Cleanup(func() {
+		readExportFile = origReadExportFile
+	})
+
+	h := &Handler{
+		registryManager: rm,
+		log:             log,
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?fileType=oci&name="+url.QueryEscape(modelName), nil)
+	rw := httptest.NewRecorder()
+
+	h.ExportModel(rw, req)
+
+	resp := rw.Result()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	assert.Empty(t, resp.Header.Get("Content-Disposition"))
+	body := rw.Body.String()
+	assert.Contains(t, body, ErrExportModelCode)
+	assert.Contains(t, body, "OCI artifact read")
+}
+
 func newComponentModelTestDB(t *testing.T) *database.Handler {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
