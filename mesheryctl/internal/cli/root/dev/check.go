@@ -56,7 +56,7 @@ type checkContext struct {
 type check struct {
 	order   int
 	name    string
-	group   string // selector for --only: fmt, lint, test, dco
+	group   string // selector for --only: fmt, lint, errors, test, dco
 	fixable bool
 	run     func(ctx checkContext) (string, error)
 	fix     func(ctx checkContext) (string, error)
@@ -69,13 +69,14 @@ var checkRegistry []check
 func registerCheck(c check) { checkRegistry = append(checkRegistry, c) }
 
 // checkGroups is the set of valid --only selectors.
-var checkGroups = map[string]bool{"fmt": true, "lint": true, "test": true, "dco": true}
+var checkGroups = map[string]bool{"fmt": true, "lint": true, "errors": true, "test": true, "dco": true}
 
 var checkCmd = &cobra.Command{
 	Use:   "check",
 	Short: "Run the required Go CI checks locally before pushing",
-	Long: `Check reproduces the Go checks that run in CI (go-testing-ci.yml) - formatting,
-golangci-lint, the ORDER BY lint, short unit tests and DCO sign-offs - so you can
+	Long: `Check reproduces the Go checks that run in CI (go-testing-ci.yml and
+error-codes-updater.yaml) - formatting, golangci-lint, the ORDER BY lint, the
+MeshKit error code analysis, short unit tests and DCO sign-offs - so you can
 catch failures before you push. It is the mesheryctl equivalent of 'make verify':
 lint and formatting look only at your changes relative to --base, so a clean
 master passes. Use --fix to auto-apply the formatting and lint fixes.`,
@@ -85,6 +86,9 @@ mesheryctl dev check
 
 // Run only formatting and lint, and auto-fix what can be fixed
 mesheryctl dev check --only fmt,lint --fix
+
+// Check only the MeshKit error codes after adding or changing an error
+mesheryctl dev check --only errors
 
 // Compare against a differently named upstream remote
 mesheryctl dev check --base upstream/master`,
@@ -131,7 +135,7 @@ func executeCheck(args []string) error {
 
 func init() {
 	checkCmd.Flags().BoolVar(&checkFix, "fix", false, "auto-apply fixes for checks that support it (gofmt, golangci-lint)")
-	checkCmd.Flags().StringSliceVar(&checkOnly, "only", nil, "run only the named checks (comma-separated): fmt, lint, test, dco")
+	checkCmd.Flags().StringSliceVar(&checkOnly, "only", nil, "run only the named checks (comma-separated): fmt, lint, errors, test, dco")
 	checkCmd.Flags().StringVar(&checkBase, "base", "origin/master", "upstream ref that formatting, lint and DCO compare against")
 	checkCmd.Flags().BoolVar(&checkRace, "race", false, "run unit tests with the race detector (needs CGO and a C toolchain)")
 
@@ -153,7 +157,7 @@ func selectChecks(only []string) ([]check, error) {
 	for _, o := range only {
 		o = strings.ToLower(strings.TrimSpace(o))
 		if !checkGroups[o] {
-			return nil, fmt.Errorf("unknown check %q in --only (choose from: fmt, lint, test, dco)", o)
+			return nil, fmt.Errorf("unknown check %q in --only (choose from: fmt, lint, errors, test, dco)", o)
 		}
 		want[o] = true
 	}

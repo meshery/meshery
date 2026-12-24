@@ -729,7 +729,7 @@ dev:
   subcommands:
     check:
       name: check
-      description: Run the required Go CI checks (gofmt, golangci-lint, ORDER BY lint, short unit tests, DCO) locally before pushing
+      description: Run the required Go CI checks (gofmt, golangci-lint, ORDER BY lint, MeshKit error codes, short unit tests, DCO) locally before pushing
       usage: mesheryctl dev check [flags]
       example: mesheryctl dev check
       flags:
@@ -745,7 +745,7 @@ dev:
           example: mesheryctl dev check --only fmt,lint --fix
         only:
           name: --only
-          description: 'run only the named checks (comma-separated): fmt, lint, test, dco'
+          description: 'run only the named checks (comma-separated): fmt, lint, errors, test, dco'
           usage: mesheryctl dev check --only [checks]
           example: mesheryctl dev check --only fmt,lint
         race:
