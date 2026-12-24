@@ -106,7 +106,7 @@ Transfer the resulting `meshery-<chart-version>.tgz` into the air-gapped environ
 
 ## Point values.yaml at Your Registry
 
-Create `air-gapped-values.yaml`. Two defaults must change for every component: the image reference must name your registry, and the pull policy must be `IfNotPresent`. The chart defaults for Meshery Server and the adapters use the moving `stable-latest` tag with pull policy `Always`, which an offline cluster can neither resolve nor rely on.
+Create `air-gapped-values.yaml`. Two defaults must change for every component: the image reference must name your registry, and the pull policy must be `IfNotPresent`. The chart defaults for Meshery Server and the adapters use moving tags (`stable-latest`, or `edge-latest` for `meshery-consul` and `meshery-nsm`) with pull policy `Always`, which an offline cluster can neither resolve nor rely on.
 
 ```yaml
 image:

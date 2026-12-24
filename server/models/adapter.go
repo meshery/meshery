@@ -20,6 +20,7 @@ var (
 var ListAvailableAdapters = []Adapter{Istio, Linkerd, Consul, Kuma, NSM, Cilium, Traefik}
 
 // AdapterImageChannel returns the Docker Hub channel for the named adapter.
+// Consul and NSM do not publish stable-* tags on Docker Hub, so they always use edge.
 func AdapterImageChannel(name, channel string) string {
 	switch name {
 	case Consul.Name, NSM.Name:
