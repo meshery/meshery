@@ -39,6 +39,7 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 
 	matches := []workspace.AvailableWorkspace{}
 	seenWorkspaceIDs := make(map[uuid.UUID]struct{})
+	var expectedTotalCount int64
 	for page := 0; ; page++ {
 		query := url.Values{}
 		query.Set("orgId", orgID)
@@ -59,7 +60,7 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 			return nil, utils.ErrUnmarshal(err)
 		}
 		if metadata == nil {
-			break
+			return nil, utils.ErrInvalidAPIResponse(fmt.Errorf("workspace search response must include pagination metadata"))
 		}
 
 		for _, candidate := range data.Workspaces {
@@ -76,7 +77,16 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 		}
 
 		totalCount, hasTotalCount := utils.ParseTotalCount(metadata)
-		if !hasTotalCount || int64((page+1)*pageSize) >= totalCount {
+		if !hasTotalCount || totalCount < 0 || totalCount < int64(len(data.Workspaces)) {
+			return nil, utils.ErrInvalidAPIResponse(fmt.Errorf("workspace search response must include a non-negative total count consistent with its results"))
+		}
+		if page > 0 && totalCount != expectedTotalCount {
+			return nil, utils.ErrInvalidAPIResponse(fmt.Errorf("workspace search pagination total count changed between pages"))
+		}
+		if page == 0 {
+			expectedTotalCount = totalCount
+		}
+		if int64((page+1)*pageSize) >= totalCount {
 			break
 		}
 	}
