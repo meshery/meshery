@@ -251,7 +251,7 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
-	ErrInvalidWaitTimeoutCode     = "meshery-server-1534"
+	ErrInvalidWaitTimeoutCode     = "meshery-server-1533"
 )
 
 var (
