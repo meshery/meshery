@@ -1,5 +1,5 @@
-"""Regression tests for documentation version navigation (Issue #23925)
-and breadcrumb layout spacing (Issue #23937).
+"""Regression tests for documentation version navigation (Issue #23925),
+breadcrumb layout spacing (Issue #23937), and header accessibility.
 
 Verifies that:
 1. docs/data/versions.yml only advertises published versions, avoiding 404 links.
@@ -7,8 +7,11 @@ Verifies that:
    which erroneously marks 'latest' selected on every page and causes duplicate selected options.
 3. docs/assets/scss/_layout.scss provides vertical breathing room between the site header
    and the breadcrumb navigation.
+4. docs/layouts/partials/header.html labels the primary navigation landmark and the
+   brand home link, and hides the decorative header logo containers from assistive technology.
 """
 
+from html.parser import HTMLParser
 from pathlib import Path
 import re
 import sys
@@ -109,11 +112,97 @@ def test_breadcrumb_spacing_in_layout(root: Path | None = None):
     )
 
 
+def _check_header_accessibility(content: str) -> None:
+    sanitized = re.sub(r"\{\{.*?\}\}", "HUGO_EXPR", content, flags=re.DOTALL)
+
+    class HeaderParser(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.nav_labels: list[str] = []
+            self.nav_hidden = False
+            self.brand_labels: list[str] = []
+            self.brand_hidden = False
+            self.logo_hidden: dict[str, bool] = {}
+            self._brand_depth = 0
+            self._hidden_depth = 0
+            self._stack: list[tuple[str, bool, bool]] = []
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            attr_map = {k.lower(): (v or "") for k, v in attrs}
+            classes = set(attr_map.get("class", "").split())
+            is_brand = tag == "a" and "navbar-brand" in classes
+            is_hidden = attr_map.get("aria-hidden", "").strip().lower() == "true"
+
+            if tag == "nav" and "navbar" in classes:
+                self.nav_labels.append(attr_map.get("aria-label", "").strip())
+                self.nav_hidden = self.nav_hidden or is_hidden or self._hidden_depth > 0
+            if is_brand:
+                self.brand_labels.append(attr_map.get("aria-label", "").strip())
+                self.brand_hidden = self.brand_hidden or is_hidden or self._hidden_depth > 0
+            if self._brand_depth > 0:
+                for cls in ("navbar-logo", "mobile"):
+                    if cls in classes:
+                        self.logo_hidden[cls] = is_hidden or self._hidden_depth > 0
+
+            self._stack.append((tag, is_brand, is_hidden))
+            if is_brand:
+                self._brand_depth += 1
+            if is_hidden:
+                self._hidden_depth += 1
+
+        def handle_endtag(self, tag: str) -> None:
+            while self._stack:
+                open_tag, was_brand, was_hidden = self._stack.pop()
+                if was_brand:
+                    self._brand_depth -= 1
+                if was_hidden:
+                    self._hidden_depth -= 1
+                if open_tag == tag:
+                    break
+
+    parser = HeaderParser()
+    parser.feed(sanitized)
+
+    assert len(parser.nav_labels) == 1, (
+        f"Expected one primary <nav class='... navbar'> in header.html, found {len(parser.nav_labels)}"
+    )
+    nav_label = parser.nav_labels[0]
+    assert not parser.nav_hidden, "header.html primary <nav> must not be hidden with aria-hidden"
+    assert nav_label, "header.html primary <nav> must have a non-empty aria-label"
+    assert "navigation" not in nav_label.lower(), (
+        f"header.html <nav> aria-label {nav_label!r} should not repeat the landmark role 'navigation'"
+    )
+
+    assert len(parser.brand_labels) == 1, (
+        f"Expected one <a class='navbar-brand'> in header.html, found {len(parser.brand_labels)}"
+    )
+    assert not parser.brand_hidden, "header.html <a class='navbar-brand'> must not be hidden with aria-hidden"
+    assert parser.brand_labels[0], (
+        "header.html <a class='navbar-brand'> must have a non-empty aria-label"
+    )
+
+    for logo_cls in ("navbar-logo", "mobile"):
+        assert logo_cls in parser.logo_hidden, (
+            f"Expected .{logo_cls} inside <a class='navbar-brand'> in header.html"
+        )
+        assert parser.logo_hidden[logo_cls], (
+            f"header.html .{logo_cls} inside <a class='navbar-brand'> must be hidden with aria-hidden='true'"
+        )
+
+
+def test_header_brand_and_nav_accessibility(root: Path | None = None):
+    root = root or get_repo_root()
+    header_file = root / "docs" / "layouts" / "partials" / "header.html"
+    assert header_file.is_file(), f"Missing {header_file}"
+    _check_header_accessibility(header_file.read_text(encoding="utf-8"))
+
+
 def main():
     root = get_repo_root()
     test_versions_yaml(root)
     test_header_version_selection_logic(root)
     test_breadcrumb_spacing_in_layout(root)
+    test_header_brand_and_nav_accessibility(root)
     print("All version navigation and layout regression tests passed!")
 
 
