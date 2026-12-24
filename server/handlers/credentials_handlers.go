@@ -19,11 +19,7 @@ func (h *Handler) SaveUserCredential(w http.ResponseWriter, req *http.Request, _
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
@@ -77,11 +73,7 @@ func (h *Handler) SaveUserCredential(w http.ResponseWriter, req *http.Request, _
 }
 
 func (h *Handler) GetUserCredentialByID(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	raw := mux.Vars(req)["credentialID"]
@@ -126,11 +118,7 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	q := req.URL.Query()
@@ -186,11 +174,7 @@ func (h *Handler) UpdateUserCredential(w http.ResponseWriter, req *http.Request,
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	bd, err := io.ReadAll(req.Body)
@@ -248,11 +232,7 @@ func (h *Handler) UpdateUserCredential(w http.ResponseWriter, req *http.Request,
 }
 
 func (h *Handler) DeleteUserCredential(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
-		if h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
+	if !h.requireProvider(w, provider) {
 		return
 	}
 	q := req.URL.Query()
