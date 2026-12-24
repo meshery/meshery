@@ -165,6 +165,16 @@
     });
     // Function to handle anchor links
     document.addEventListener("click", function (event) {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
       var target = event.target;
       var link =
         target && typeof target.closest === "function"

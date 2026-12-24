@@ -14,6 +14,8 @@ on:
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/partials/head.html"
+      - "docs/tests/head-anchor-click.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/tests/theme-toggle.test.js"
@@ -42,6 +44,8 @@ on:
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/partials/head.html"
+      - "docs/tests/head-anchor-click.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/tests/theme-toggle.test.js"
@@ -107,6 +111,9 @@ jobs:
 
       - name: Test docs sidebar landmarks
         run: node --test docs/tests/sidebar-landmarks.test.js
+
+      - name: Test head anchor click handling
+        run: node --test docs/tests/head-anchor-click.test.js
 
       - name: Install Hugo Extended
         uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3
