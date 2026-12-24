@@ -58,7 +58,11 @@ The dashboard library remains available for browsing while pin edits are disable
 ## Render and read panels
 
 - Meshery follows the dashboard's grid and renders panels as native
-  time-series charts or stat values.
+  time-series charts or stat values. Panels from a collapsed Grafana row
+  appear together in the grid, keeping their positions relative to one another.
+  Meshery moves subsequent panels down to make room. If a provisioned row
+  omits its header position, Meshery uses the saved panel order and the child
+  panels' saved positions to place the group.
 - In Grafana stat panels, Meshery applies a single saved Minimum, Maximum,
   Last, or Last (not null) calculation to each series returned by range queries
   in Calculate mode. Samples of `3 → 0 → 3` show `0` for Minimum and `3` for Last.
@@ -73,8 +77,6 @@ The dashboard library remains available for browsing while pin edits are disable
   The unsupported calculation message appears even when a successful query
   returns no samples. Calculate mode without a saved calculation keeps the
   single latest-sample display.
-- Meshery displays panels from collapsed Grafana rows in the dashboard grid,
-  preserving their layout within each row and making room for later panels.
 - Meshery skips hidden Prometheus queries and keeps visible queries in their
   saved order. Boards with more than 200 visible queries load in batches.
   A panel stays on the dashboard even when all its queries are hidden.
