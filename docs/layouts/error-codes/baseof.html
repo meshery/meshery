@@ -5,7 +5,7 @@
   </head>
   <body class="td-{{ .Kind }}{{ with .Params.body_class }} {{ . }}{{ end }} docs-slim">
     {{ partialCached "scripts/google-tagmanager-body.html" . }}
-    <main class="main-container" role="main" style="max-width: 56rem; margin: 1.5rem auto; padding: 0 1.25rem;">
+    <main class="main-container" style="max-width: 56rem; margin: 1.5rem auto; padding: 0 1.25rem;">
       <p>
         <a href="{{ .Site.Home.RelPermalink }}">Meshery Docs</a>
         {{- with .Parent }}
