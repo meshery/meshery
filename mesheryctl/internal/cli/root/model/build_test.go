@@ -1312,22 +1312,8 @@ func TestBuildModelCmd_DistinctPrereleaseVersions(t *testing.T) {
 		modelJSON := fmt.Sprintf(`{"name":%q,"model":{"version":%q}}`, modelName, tc.version)
 		assert.NoError(t, os.WriteFile(filepath.Join(versionDir, "model.json"), []byte(modelJSON), 0o644))
 
+		cmd := newModelBuildCommandForTest()
 		defer utils.ResetCommandFlags(buildModelCmd, t)
-		freshBuildCmd := &cobra.Command{
-			Use:     buildModelCmd.Use,
-			Short:   buildModelCmd.Short,
-			Long:    buildModelCmd.Long,
-			Example: buildModelCmd.Example,
-			Args:    buildModelCmd.Args,
-			PreRunE: buildModelCmd.PreRunE,
-			RunE:    buildModelCmd.RunE,
-		}
-		buildModelCmd.Flags().VisitAll(func(flag *pflag.Flag) {
-			freshBuildCmd.Flags().AddFlag(flag)
-		})
-		cmd := &cobra.Command{Use: "model"}
-		mesheryctlflags.InitValidators(freshBuildCmd)
-		cmd.AddCommand(freshBuildCmd)
 
 		cmd.SetArgs([]string{"build", fmt.Sprintf("%s/%s", modelName, tc.version)})
 		buff := utils.SetupMeshkitLoggerTesting(t, false)

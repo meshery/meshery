@@ -164,7 +164,7 @@ func TestExportModelKeepsEachVersion(t *testing.T) {
 		require.NoError(t, ModelCmd.Execute())
 	}
 
-	for file, version := range map[string]string{"test-model-0-7-1.tar.gz": "0.7.1", "test-model-0-7-2.tar.gz": "0.7.2"} {
+	for file, version := range map[string]string{"test-model-0.7.1.tar.gz": "0.7.1", "test-model-0.7.2.tar.gz": "0.7.2"} {
 		got, err := os.ReadFile(filepath.Join(outputDir, file))
 		require.NoError(t, err)
 		assert.Equal(t, version, string(got))
