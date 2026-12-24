@@ -5,13 +5,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // A failed status update used to vanish: the mutation resolves with an
 // `error` result instead of throwing, and the status selector never looked at it.
 
-const { notify, updateEntityStatus } = vi.hoisted(() => ({
+const { notify, updateEntityStatus, formatApiError } = vi.hoisted(() => ({
   notify: vi.fn(),
   updateEntityStatus: vi.fn(),
+  formatApiError: vi.fn(),
 }));
 
 vi.mock('@/utils/hooks/useNotification', () => ({ useNotification: () => ({ notify }) }));
 vi.mock('lib/event-types', () => ({ EVENT_TYPES: { ERROR: 'error' } }));
+vi.mock('@/utils/helpers/meshkitError', () => ({ formatApiError }));
 
 vi.mock('@/assets/styles/general/tool.styles', () => ({
   DetailsContainer: ({ children }: any) => <div>{children}</div>,
@@ -96,14 +98,13 @@ describe('model status selector', () => {
 
   it('reports a failed status update to the user', async () => {
     updateEntityStatus.mockResolvedValue({ error: { status: 500, data: 'boom' } });
+    formatApiError.mockReturnValue({ message: 'Error: boom' });
     changeStatus();
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
-    expect(notify).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event_type: 'error',
-        message: expect.any(String),
-      }),
-    );
+    expect(notify).toHaveBeenCalledWith({
+      event_type: 'error',
+      message: 'Error: boom',
+    });
   });
 
   it('stays quiet when the status update succeeds', async () => {
