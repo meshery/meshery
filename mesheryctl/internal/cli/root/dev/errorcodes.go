@@ -61,7 +61,7 @@ var runErrorutil = runAt
 // the tree's Go files and component_info.json files. The checkout is never
 // touched, and paths in the output are mapped back to it.
 func runErrorCodes(ctx checkContext) (string, error) {
-	tmp, err := os.MkdirTemp("", "mesheryctl-dev-check-errorutil-")
+	tmp, err := os.MkdirTemp("", stagingPrefix)
 	if err != nil {
 		return "", fmt.Errorf("cannot create a temporary directory for errorutil: %w", err)
 	}
@@ -114,6 +114,9 @@ func runErrorCodes(ctx checkContext) (string, error) {
 	return "", nil
 }
 
+// stagingPrefix starts the name of every temporary directory the check makes.
+const stagingPrefix = "mesheryctl-dev-check-errorutil-"
+
 // errBuildErrorutil reports that errorutil could not be built, for example
 // because the MeshKit module is neither cached nor downloadable.
 var errBuildErrorutil = errors.New("cannot build errorutil")
@@ -138,7 +141,9 @@ func copyErrorutilSources(root, dst string) error {
 			if path == root {
 				return nil
 			}
-			if d.Name() == ".git" || d.Name() == "node_modules" {
+			// A staging directory left by an interrupted or concurrent run
+			// would otherwise be copied too when TMPDIR is in the checkout.
+			if d.Name() == ".git" || d.Name() == "node_modules" || strings.HasPrefix(d.Name(), stagingPrefix) {
 				return filepath.SkipDir
 			}
 			if info, err := d.Info(); err == nil && os.SameFile(info, dstInfo) {
@@ -146,7 +151,18 @@ func copyErrorutilSources(root, dst string) error {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || (!strings.HasSuffix(d.Name(), ".go") && d.Name() != "component_info.json") {
+		if !strings.HasSuffix(d.Name(), ".go") && d.Name() != "component_info.json" {
+			return nil
+		}
+		// errorutil reads a symlinked file through its link, so its content is
+		// copied as a regular file; the link itself is not kept, so update can
+		// never write through it into the checkout.
+		if d.Type()&fs.ModeSymlink != 0 {
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() {
+				return nil
+			}
+		} else if !d.Type().IsRegular() {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)

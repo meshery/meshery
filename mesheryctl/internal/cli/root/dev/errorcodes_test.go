@@ -194,17 +194,28 @@ func TestCopyErrorutilSources(t *testing.T) {
 	writeFile(t, filepath.Join(root, "mesheryctl", "README.md"), "docs")
 	writeFile(t, filepath.Join(root, ".git", "x.go"), "package x")
 	writeFile(t, filepath.Join(root, "ui", "node_modules", "pkg", "y.go"), "package y")
+	writeFile(t, filepath.Join(root, "tmp", "mesheryctl-dev-check-errorutil-old", "src", "server", "z.go"), "package z")
+	if err := os.MkdirAll(filepath.Join(root, "server", "alias"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "handlers", "error.go"), filepath.Join(root, "server", "alias", "error.go")); err != nil {
+		t.Skipf("symlinks not available: %v", err)
+	}
 
 	dst := filepath.Join(t.TempDir(), "src")
 	if err := copyErrorutilSources(root, dst); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"server/helpers/component_info.json", "server/handlers/error.go"} {
+	for _, p := range []string{"server/helpers/component_info.json", "server/handlers/error.go", "server/alias/error.go"} {
 		if _, err := os.Stat(filepath.Join(dst, p)); err != nil {
 			t.Errorf("%s was not copied: %v", p, err)
 		}
 	}
-	for _, p := range []string{"mesheryctl/README.md", ".git/x.go", "ui/node_modules/pkg/y.go"} {
+	// The symlinked file is copied as a regular file, not as a link.
+	if info, err := os.Lstat(filepath.Join(dst, "server", "alias", "error.go")); err == nil && !info.Mode().IsRegular() {
+		t.Errorf("server/alias/error.go was copied as %v, want a regular file", info.Mode())
+	}
+	for _, p := range []string{"mesheryctl/README.md", ".git/x.go", "ui/node_modules/pkg/y.go", "tmp/mesheryctl-dev-check-errorutil-old/src/server/z.go"} {
 		if _, err := os.Stat(filepath.Join(dst, p)); err == nil {
 			t.Errorf("%s should not be copied", p)
 		}
@@ -286,18 +297,18 @@ func runOnRealTree(t *testing.T, root string) (string, error) {
 	return out, err
 }
 
-// uncachedErrorutilModules lists, without using the network, the problems
-// loading errorutil's packages; it is empty when every module is cached.
+// uncachedErrorutilModules reports, without using the network, a module of
+// errorutil's that is missing from the cache; it is empty when none is.
 func uncachedErrorutilModules(root string) string {
 	cmd := exec.Command("go", "list", "-mod=readonly", "-e", "-deps", "-f", "{{if .Error}}{{.Error}}{{end}}", errorutilPackage)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOFLAGS=-mod=readonly")
-	out, err := cmd.CombinedOutput()
-	if msg := strings.TrimSpace(string(out)); msg != "" {
-		return msg
-	}
-	if err != nil {
-		return err.Error()
+	out, _ := cmd.CombinedOutput() // a non-zero exit is judged by its output
+	// With GOPROXY=off a module missing from the cache is reported as
+	// "module lookup disabled by GOPROXY=off"; any other load error (a wrong
+	// package path, say) is a real failure and must not skip the test.
+	if msg := string(out); strings.Contains(msg, "module lookup disabled by GOPROXY=off") {
+		return strings.TrimSpace(msg)
 	}
 	return ""
 }
