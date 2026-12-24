@@ -123,9 +123,11 @@ The dashboard library remains available for browsing while pin edits are disable
   match literally: Meshery escapes quotes, backslashes (including escape-like
   sequences such as `\x22`), and line feeds verbatim in `"` and `'` exact
   matchers, escapes them as literal regex text when the matcher upgrades to `=~`
-  or `!~`, and leaves backtick-quoted matchers unescaped without applying the
-  replacement backtick check. Use an explicit regex matcher when a dot by itself
-  should act as a wildcard.
+  or `!~`, and leaves backtick-quoted matchers unescaped except for those
+  upgraded literal segments, failing that target with an error if interpolation
+  leaves an embedded backtick in the resolved raw string (including `=~`, `!~`,
+  upgraded Custom all values, and backtick-quoted label names). Use an explicit
+  regex matcher when a dot by itself should act as a wildcard.
 - A **Custom all value** can reference other variables. Meshery follows
   references in each saved selection regardless of declaration order. If a
   reference forms a cycle, expansion stops at the repeated variable. For

@@ -435,6 +435,12 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   // Always consume the whole label, even when no exact matcher follows it.
   const matcher = `(?<name>${label})(?:(?<before>${gap})(?<op>!?=)(?<after>${gap})(?<quoted>${stringLiteral}))?`;
   const fragments = new RegExp([matcher, '#[^\\r\\n]*', unknown.source].join('|'), 'g');
+  const checkRawMatcher = (value: string, quote: string) => {
+    if (quote === '`' && value.includes('`')) {
+      throw new Error('PromQL raw string matcher cannot contain a backtick');
+    }
+    return value;
+  };
   const resolveFragment = (match: RegExpExecArray) => {
     const { name = '', before, op, after, quoted = '' } = match.groups!;
     const source = match[0];
@@ -443,10 +449,12 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       const quote = /^["'\x60]/.test(source) ? source[0]! : '';
       const expand = (text: string) =>
         customParts(substituteOrdinary(text), quote).map(textOf).join('');
-      return [quote ? expand(source) : source.replace(references, expand)];
+      if (!quote) return [source.replace(references, expand)];
+      return [quote + checkRawMatcher(expand(source.slice(1, -1)), quote) + quote];
     }
     const ordinaryName = substituteOrdinary(name);
     const resolvedName = customParts(ordinaryName, name[0]!).map(textOf).join('');
+    if (name[0] === '`') checkRawMatcher(resolvedName.slice(1, -1), '`');
     const quote = quoted[0]!;
     const body = quoted.slice(1, -1);
     const prefix = resolvedName + before;
@@ -458,10 +466,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       const upgrade =
         operand !== undefined &&
         ordinary.some(({ pattern, ref }) => pattern && operand.search(ref) !== -1);
-      const value = ordinaryBody.replace(unknown, '.*');
-      if (quote === '`' && value.includes('`')) {
-        throw new Error('PromQL raw string matcher cannot contain a backtick');
-      }
+      const value = checkRawMatcher(ordinaryBody.replace(unknown, '.*'), quote);
       return [prefix + (upgrade ? regexOp : op) + after + quote + value + quote];
     }
 
@@ -484,10 +489,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     });
     const upgrade = parts.some((part) => typeof part !== 'string' && part.pattern);
     if (!upgrade) {
-      const value = parts.map(textOf).join('');
-      if (quote === '`' && value.includes('`')) {
-        throw new Error('PromQL raw string matcher cannot contain a backtick');
-      }
+      const value = checkRawMatcher(parts.map(textOf).join(''), quote);
       return [prefix + op + after + quote + value + quote];
     }
 
@@ -502,7 +504,8 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
         fixed = '';
       }
     }
-    return [prefix + regexOp + after + quote + result + literal() + quote];
+    const value = checkRawMatcher(result + literal(), quote);
+    return [prefix + regexOp + after + quote + value + quote];
   };
   const macrosIn = (source: string) => {
     for (const [macro, value] of Object.entries(macros)) {
