@@ -67,7 +67,7 @@ mesheryctl design export [design-name | ID] --output ./designs
 mesheryctl design export [design-name | ID] --type [design-type] --output ./exports
 	`,
 	Args: func(_ *cobra.Command, args []string) error {
-		if len(args) == 0 {
+		if strings.TrimSpace(strings.Join(args, " ")) == "" {
 			return utils.ErrInvalidArgument(fmt.Errorf("design name or ID is required\nUsage: mesheryctl design export [design-name | ID]"))
 		}
 		return nil
@@ -89,7 +89,7 @@ mesheryctl design export [design-name | ID] --type [design-type] --output ./expo
 			return utils.ErrInvalidArgument(fmt.Errorf("invalid --type %q: use one of current, original or oci", designType))
 		}
 
-		patternNameOrID := strings.Join(args, " ")
+		patternNameOrID := strings.TrimSpace(strings.Join(args, " "))
 		design, isID, err := utils.ValidId(mctlCfg.GetBaseMesheryURL(), patternNameOrID, "pattern")
 		if err != nil {
 			return err
