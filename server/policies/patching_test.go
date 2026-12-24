@@ -1222,7 +1222,8 @@ func TestWalletCleanupOnDeleteFullPipeline(t *testing.T) {
 				traceUpdates++
 				updatedSpec, ok := updated.Configuration["spec"].(map[string]interface{})
 				if !ok {
-					t.Fatal("PodTemplate spec missing from trace")
+					t.Errorf("PodTemplate spec missing from trace (got %T)", updated.Configuration["spec"])
+					continue
 				}
 				if _, present := updatedSpec["serviceAccountName"]; present {
 					t.Error("trace contains PodTemplate.serviceAccountName after cleanup")
