@@ -38,7 +38,7 @@ func (h *Handler) GetAllContexts(w http.ResponseWriter, req *http.Request, _ *mo
 		return
 	}
 
-	if provider == nil {
+	if isNilProvider(provider) {
 		err := ErrGetK8sContexts(fmt.Errorf("provider not initialized"))
 		h.log.Error(err)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
@@ -99,7 +99,7 @@ func (h *Handler) GetContext(w http.ResponseWriter, req *http.Request, _ *models
 		return
 	}
 
-	if provider == nil {
+	if isNilProvider(provider) {
 		err := ErrGetK8sContexts(fmt.Errorf("provider not initialized"))
 		if h.log != nil {
 			h.log.Error(err)
@@ -177,7 +177,7 @@ func (h *Handler) DeleteContext(w http.ResponseWriter, req *http.Request, _ *mod
 		return
 	}
 
-	if provider == nil {
+	if isNilProvider(provider) {
 		err := ErrGetK8sContexts(fmt.Errorf("provider not initialized"))
 		if h.log != nil {
 			h.log.Error(err)
