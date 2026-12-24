@@ -34,6 +34,9 @@ func TestIsLocalhostEndpoint(t *testing.T) {
 		{"any 127.0.0.0/8 address is loopback", "http://127.0.0.2:9081", true},
 		{"ipv6 loopback endpoint is localhost", "http://[::1]:9081", true},
 		{"a hostname that only starts with localhost is not localhost", "http://localhost.example.com:9081", false},
+		// isLoopbackHost compares localhost case-insensitively, so this is local
+		// now although the old == "localhost" check treated it as remote.
+		{"uppercase localhost url is localhost", "http://LOCALHOST:9081", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
