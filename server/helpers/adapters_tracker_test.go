@@ -1,17 +1,38 @@
 package helpers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
 	"github.com/meshery/meshery/server/models"
+	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
+	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/release"
+	"helm.sh/helm/v3/pkg/storage"
+	"helm.sh/helm/v3/pkg/storage/driver"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/strategicpatch"
+	"k8s.io/client-go/kubernetes/scheme"
 )
 
 func TestNewAdaptersTracker(t *testing.T) {
@@ -659,5 +680,394 @@ func TestDeployAdapterDockerNetworks(t *testing.T) {
 			}
 			assertAdaptersEqual(t, tracker.GetAdapters(ctx), want)
 		})
+	}
+}
+
+const (
+	installedChart = "v1.0.1"
+	newerChart     = "v1.0.2"
+	serverPath     = "/apis/apps/v1/namespaces/meshery/deployments/meshery"
+	istioPath      = "/apis/apps/v1/namespaces/meshery/deployments/meshery-istio"
+	consulPath     = "/apis/apps/v1/namespaces/meshery/deployments/meshery-consul"
+	linkerdPath    = "/apis/apps/v1/namespaces/meshery/deployments/meshery-linkerd"
+)
+
+// fakeCluster is a small in-memory Kubernetes API that stores whatever Helm sends it.
+type fakeCluster struct {
+	t        *testing.T
+	mu       sync.Mutex
+	objects  map[string]map[string]any
+	deleted  []string // paths of deleted objects
+	failPath string   // creating this object fails
+	client   *meshkitkube.Client
+	ctx      context.Context
+}
+
+func (f *fakeCluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	reply := func(code int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		f.check(json.NewEncoder(w).Encode(v))
+	}
+	status := func(code int, reason metav1.StatusReason) {
+		reply(code, metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: "Failure", Code: int32(code), Reason: reason, Message: string(reason)})
+	}
+	if r.URL.Path == "/openapi/v2" {
+		return // An empty body is a valid, empty protobuf schema, so Helm validates nothing.
+	}
+	if doc, ok := discovery[r.URL.Path]; ok {
+		reply(http.StatusOK, doc)
+		return
+	}
+
+	body, err := io.ReadAll(r.Body)
+	f.check(err)
+	key := r.URL.Path
+	existing, found := f.objects[key]
+	switch r.Method {
+	case http.MethodGet:
+		if path.Base(key) == "secrets" {
+			reply(http.StatusOK, map[string]any{"kind": "SecretList", "apiVersion": "v1", "items": f.list(key, r.URL.Query().Get("labelSelector"))})
+		} else if found {
+			reply(http.StatusOK, existing)
+		} else {
+			status(http.StatusNotFound, metav1.StatusReasonNotFound)
+		}
+	case http.MethodPost, http.MethodPut:
+		obj := f.decode(body)
+		if r.Method == http.MethodPost {
+			key = path.Join(key, obj["metadata"].(map[string]any)["name"].(string))
+			if _, exists := f.objects[key]; exists {
+				status(http.StatusConflict, metav1.StatusReasonAlreadyExists)
+				return
+			}
+		}
+		if key == f.failPath {
+			status(http.StatusForbidden, metav1.StatusReasonForbidden)
+			return
+		}
+		f.objects[key] = obj
+		reply(http.StatusOK, obj)
+	case http.MethodPatch:
+		f.objects[key] = f.patch(existing, body)
+		reply(http.StatusOK, f.objects[key])
+	case http.MethodDelete:
+		if !found {
+			status(http.StatusNotFound, metav1.StatusReasonNotFound)
+			return
+		}
+		delete(f.objects, key)
+		f.deleted = append(f.deleted, key)
+		reply(http.StatusOK, metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: "Success"})
+	}
+}
+
+var discovery = func() map[string]any {
+	resource := func(name, kind string, namespaced bool) metav1.APIResource {
+		return metav1.APIResource{Name: name, Kind: kind, Namespaced: namespaced, Verbs: metav1.Verbs{"get", "list", "create", "patch", "delete"}}
+	}
+	group := func(name string) metav1.APIGroup {
+		v := metav1.GroupVersionForDiscovery{GroupVersion: name + "/v1", Version: "v1"}
+		return metav1.APIGroup{Name: name, Versions: []metav1.GroupVersionForDiscovery{v}, PreferredVersion: v}
+	}
+	list := func(groupVersion string, resources ...metav1.APIResource) metav1.APIResourceList {
+		return metav1.APIResourceList{TypeMeta: metav1.TypeMeta{Kind: "APIResourceList"}, GroupVersion: groupVersion, APIResources: resources}
+	}
+	return map[string]any{
+		"/version":      map[string]string{"major": "1", "minor": "33", "gitVersion": "v1.33.0"},
+		"/api":          metav1.APIVersions{TypeMeta: metav1.TypeMeta{Kind: "APIVersions"}, Versions: []string{"v1"}},
+		"/apis":         metav1.APIGroupList{TypeMeta: metav1.TypeMeta{Kind: "APIGroupList"}, Groups: []metav1.APIGroup{group("apps"), group("rbac.authorization.k8s.io")}},
+		"/api/v1":       list("v1", resource("services", "Service", true), resource("serviceaccounts", "ServiceAccount", true), resource("namespaces", "Namespace", false)),
+		"/apis/apps/v1": list("apps/v1", resource("deployments", "Deployment", true)),
+		"/apis/rbac.authorization.k8s.io/v1": list("rbac.authorization.k8s.io/v1",
+			resource("clusterroles", "ClusterRole", false), resource("clusterrolebindings", "ClusterRoleBinding", false)),
+	}
+}()
+
+func (f *fakeCluster) list(collection, selector string) []any {
+	want, err := labels.Parse(selector)
+	f.check(err)
+	items := []any{}
+	for key, obj := range f.objects {
+		set := labels.Set{}
+		if got, ok := obj["metadata"].(map[string]any)["labels"].(map[string]any); ok {
+			for k, v := range got {
+				set[k] = fmt.Sprint(v)
+			}
+		}
+		if path.Dir(key) == collection && want.Matches(set) {
+			items = append(items, obj)
+		}
+	}
+	return items
+}
+
+func (f *fakeCluster) check(err error) {
+	if err != nil {
+		f.t.Errorf("fake cluster: %v", err)
+	}
+}
+
+// decode reads an object sent as JSON or protobuf.
+func (f *fakeCluster) decode(body []byte) map[string]any {
+	typed, gvk, err := scheme.Codecs.UniversalDeserializer().Decode(body, nil, nil)
+	f.check(err)
+	typed.GetObjectKind().SetGroupVersionKind(*gvk)
+	data, err := json.Marshal(typed)
+	f.check(err)
+	obj := map[string]any{}
+	f.check(json.Unmarshal(data, &obj))
+	return obj
+}
+
+func (f *fakeCluster) patch(existing map[string]any, body []byte) map[string]any {
+	original, err := json.Marshal(existing)
+	f.check(err)
+	typed, _, err := scheme.Codecs.UniversalDeserializer().Decode(original, nil, nil)
+	f.check(err)
+	patched, err := strategicpatch.StrategicMergePatch(original, body, typed)
+	f.check(err)
+	return f.decode(patched)
+}
+
+func (f *fakeCluster) snapshot() map[string]map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.objects)
+}
+
+func (f *fakeCluster) release() *release.Release {
+	f.t.Helper()
+	rel, err := storage.Init(driver.NewSecrets(f.client.KubeClient.CoreV1().Secrets("meshery"))).Deployed("meshery")
+	if err != nil {
+		f.t.Fatalf("reading the meshery release: %v", err)
+	}
+	return rel
+}
+
+// newFakeCluster starts a fake Kubernetes API and a local chart repository that has the real
+// Meshery chart, without Cilium, in two versions. Nothing here needs a cluster or the internet.
+func newFakeCluster(t *testing.T) *fakeCluster {
+	t.Helper()
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "none"))
+	// TestFetchKubernetesVersion leaves a mocked default transport behind.
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = &http.Transport{}
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+	f := &fakeCluster{t: t, objects: map[string]map[string]any{}}
+	api := httptest.NewServer(f)
+	t.Cleanup(api.Close)
+
+	archives := t.TempDir()
+	index := "apiVersion: v1\nentries:\n  meshery:\n"
+	for _, version := range []string{newerChart, installedChart} {
+		ch, err := loader.LoadDir("../../install/kubernetes/helm/meshery")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch.Metadata.Version = version
+		// Leave out Cilium, like a chart from before that adapter existed.
+		ch.Metadata.Dependencies = slices.DeleteFunc(ch.Metadata.Dependencies, func(d *chart.Dependency) bool { return d.Name == "meshery-cilium" })
+		ch.SetDependencies(slices.DeleteFunc(ch.Dependencies(), func(c *chart.Chart) bool { return c.Name() == "meshery-cilium" })...)
+		for _, file := range ch.Raw {
+			if file.Name == chartutil.ValuesfileName {
+				file.Data = bytes.Replace(file.Data, []byte("\nmeshery-cilium:"), []byte("\nleft-out:"), 1)
+			}
+		}
+		file, err := chartutil.Save(ch, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// MeshKit caches downloads in the temp folder by file name, so the name must be unique.
+		name := fmt.Sprintf("meshery-%s-%s", filepath.Base(filepath.Dir(archives)), filepath.Base(file))
+		if err := os.Rename(file, filepath.Join(archives, name)); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(filepath.Join(os.TempDir(), name)) })
+		index += fmt.Sprintf("  - {name: meshery, version: %s, urls: [%s]}\n", version, name)
+	}
+	if err := os.WriteFile(filepath.Join(archives, "index.yaml"), []byte(index), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	charts := httptest.NewServer(http.FileServer(http.Dir(archives)))
+	t.Cleanup(charts.Close)
+	previous := chartRepository
+	chartRepository = charts.URL
+	t.Cleanup(func() { chartRepository = previous })
+
+	k8sContext := &models.K8sContext{
+		Name: "in-cluster", Server: api.URL,
+		Cluster: map[string]any{"name": "fake", "cluster": map[string]any{"server": api.URL}},
+		Auth:    map[string]any{"name": "fake", "user": map[string]any{"token": "fake"}},
+	}
+	f.ctx = context.WithValue(context.Background(), models.AllKubeClusterKey, []*models.K8sContext{k8sContext})
+	client, err := k8sContext.GenerateKubeHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.client = client
+	return f
+}
+
+// install installs Meshery the way a user would, with custom values and two adapters.
+func (f *fakeCluster) install() {
+	f.t.Helper()
+	err := f.client.ApplyHelmChart(meshkitkube.ApplyHelmChartConfig{
+		Namespace: "meshery", ReleaseName: "meshery", CreateNamespace: true,
+		ChartLocation: meshkitkube.HelmChartLocation{Repository: chartRepository, Chart: "meshery", Version: installedChart},
+		OverrideValues: map[string]any{
+			"env":            map[string]any{"MESHERY_SERVER_CALLBACK_URL": "https://meshery.example.com"},
+			"service":        map[string]any{"type": "ClusterIP"},
+			"meshery-istio":  map[string]any{"enabled": true, "replicaCount": 2},
+			"meshery-consul": map[string]any{"enabled": true},
+		},
+	})
+	if err != nil {
+		f.t.Fatalf("installing Meshery: %v", err)
+	}
+}
+
+func TestKubernetesAdapterChangeTouchesOnlyThatAdapter(t *testing.T) {
+	istio := models.Adapter{Name: "meshery-istio", Location: "meshery-istio:10000"}
+	linkerd := models.Adapter{Name: "meshery-linkerd", Location: "meshery-linkerd:10001"}
+	for _, tc := range []struct {
+		name        string
+		deploy      bool
+		adapter     models.Adapter
+		changed     string         // the adapter's Deployment
+		wantValues  map[string]any // the adapter's values after the change
+		wantTracked []models.Adapter
+	}{
+		{
+			name: "deploy", deploy: true, adapter: linkerd, changed: linkerdPath,
+			wantValues: map[string]any{"enabled": true}, wantTracked: []models.Adapter{istio, linkerd},
+		},
+		{
+			name: "undeploy", adapter: istio, changed: istioPath,
+			wantValues: map[string]any{"enabled": false, "replicaCount": float64(2)}, wantTracked: []models.Adapter{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cluster := newFakeCluster(t)
+			cluster.install()
+			before, wantConfig := cluster.snapshot(), cluster.release().Config
+			wantConfig[tc.adapter.Name] = tc.wantValues
+
+			// Consul runs in the cluster but the tracker doesn't know about it.
+			tracker := NewAdaptersTracker(nil)
+			tracker.AddAdapter(cluster.ctx, istio)
+			change := tracker.undeployAdapter
+			if tc.deploy {
+				change = tracker.deployAdapter
+			}
+			if err := change(cluster.ctx, tc.adapter, "kubernetes"); err != nil {
+				t.Errorf("changing the adapter: %v", err)
+			}
+
+			after := cluster.snapshot()
+			if _, running := after[tc.changed]; running != tc.deploy {
+				t.Errorf("%s running = %t, want %t", tc.adapter.Name, running, tc.deploy)
+			}
+			for key, obj := range before {
+				// The adapter's own objects change, and Helm adds a release secret per revision.
+				if strings.Contains(key, tc.adapter.Name) || strings.Contains(key, "/secrets/") {
+					continue
+				}
+				if !reflect.DeepEqual(after[key], obj) {
+					t.Errorf("%s is gone or different", key)
+				}
+			}
+			for _, key := range cluster.deleted {
+				if !strings.Contains(key, tc.adapter.Name) {
+					t.Errorf("%s was deleted", key)
+				}
+			}
+			if t.Failed() {
+				return
+			}
+			rel := cluster.release()
+			if !reflect.DeepEqual(rel.Config, wantConfig) {
+				t.Errorf("release values = %v, want %v", rel.Config, wantConfig)
+			}
+			if got := rel.Chart.Metadata.Version; got != installedChart {
+				t.Errorf("chart version = %s, want %s", got, installedChart)
+			}
+			assertAdaptersEqual(t, tracker.GetAdapters(cluster.ctx), tc.wantTracked)
+		})
+	}
+}
+
+func TestKubernetesAdapterChangeFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		adapter   string
+		noRelease bool
+		failPath  string
+		wantErr   string
+	}{
+		{name: "no release", adapter: "meshery-linkerd", noRelease: true, wantErr: `"meshery" has no deployed releases`},
+		{name: "unknown adapter", adapter: "meshery-nginx", wantErr: `"meshery-nginx" is not an adapter`},
+		{name: "adapter missing from the installed chart", adapter: "meshery-cilium", wantErr: `"meshery-cilium" is not an adapter`},
+		{name: "chart value that is not an adapter", adapter: "ingress", wantErr: `"ingress" is not an adapter`},
+		{name: "failed upgrade", adapter: "meshery-linkerd", failPath: linkerdPath, wantErr: "Forbidden"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cluster := newFakeCluster(t)
+			if !tc.noRelease {
+				cluster.install()
+			}
+			cluster.failPath = tc.failPath
+			before := cluster.snapshot()
+			adapter := models.Adapter{Name: tc.adapter, Location: tc.adapter + ":10001"}
+			tracked := models.Adapter{Name: "meshery-istio", Location: "meshery-istio:10000"}
+			tracker := NewAdaptersTracker(nil)
+			tracker.AddAdapter(cluster.ctx, tracked)
+
+			err := tracker.deployAdapter(cluster.ctx, adapter, "kubernetes")
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("deploy error = %v, want %q", err, tc.wantErr)
+			}
+			assertAdaptersEqual(t, tracker.GetAdapters(cluster.ctx), []models.Adapter{tracked})
+
+			if tc.failPath == "" {
+				tracker.AddAdapter(cluster.ctx, adapter)
+				err = tracker.undeployAdapter(cluster.ctx, adapter, "kubernetes")
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("undeploy error = %v, want %q", err, tc.wantErr)
+				}
+				assertAdaptersEqual(t, tracker.GetAdapters(cluster.ctx), []models.Adapter{tracked, adapter})
+				if !reflect.DeepEqual(cluster.snapshot(), before) {
+					t.Error("the cluster was changed")
+				}
+			}
+		})
+	}
+}
+
+// Two changes at the same time must not undo each other.
+func TestKubernetesAdapterChangesAtTheSameTime(t *testing.T) {
+	cluster := newFakeCluster(t)
+	cluster.install()
+	tracker := NewAdaptersTracker(nil)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := tracker.deployAdapter(cluster.ctx, models.Adapter{Name: "meshery-linkerd", Location: "10001"}, "kubernetes"); err != nil {
+			t.Errorf("deploying linkerd: %v", err)
+		}
+	})
+	wg.Go(func() {
+		if err := tracker.undeployAdapter(cluster.ctx, models.Adapter{Name: "meshery-istio", Location: "10000"}, "kubernetes"); err != nil {
+			t.Errorf("undeploying istio: %v", err)
+		}
+	})
+	wg.Wait()
+
+	objects := cluster.snapshot()
+	for key, want := range map[string]bool{linkerdPath: true, istioPath: false, consulPath: true, serverPath: true} {
+		if _, running := objects[key]; running != want {
+			t.Errorf("%s running = %t, want %t", key, running, want)
+		}
 	}
 }
