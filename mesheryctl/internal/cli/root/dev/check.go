@@ -92,9 +92,9 @@ mesheryctl dev check --base upstream/master`,
 	// does not propagate a non-zero exit code, but the pre-push hooks and CI that
 	// call this command need one (and the issue's acceptance criteria require it),
 	// so the command exits explicitly on failure. The testable logic lives in
-	// executeCheck; only this thin wrapper calls os.Exit.
-	SilenceUsage:  true,
-	SilenceErrors: true,
+	// executeCheck; only this thin wrapper calls os.Exit. Errors are not
+	// silenced: RunE never returns one, so cobra prints only flag errors.
+	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, args []string) error {
 		if err := executeCheck(args); err != nil {
 			if !errors.Is(err, errChecksFailed) {
