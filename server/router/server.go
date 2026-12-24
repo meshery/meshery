@@ -267,7 +267,7 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 		Methods("GET", "POST")
 
 	// AI Adapter - model discovery across configured LLM providers.
-	gMux.Handle("/api/ai/models", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.GetAIModels), models.ProviderAuth))).
+	gMux.Handle("/api/ai/models", h.NoCacheMiddleware(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.GetAIModels), models.ProviderAuth)))).
 		Methods("GET")
 
 	// Telemetry (v2) - clean, connection-driven Prometheus-native metric browsing & rendering.

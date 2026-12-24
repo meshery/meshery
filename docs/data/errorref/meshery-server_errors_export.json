@@ -4696,6 +4696,78 @@
         "short_description": "The pattern passed to the save is nil",
         "probable_cause": "The save was called with a nil pattern",
         "suggested_remediation": "Pass a pattern to the save"
+      },
+      "1536": {
+        "name": "ErrRelationshipModelNotRegisteredCode",
+        "code": "1536",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "The relationship's model is not registered",
+        "probable_cause": "The model has not been registered with this Meshery Server\nThe model reference has neither the ID of a registered model nor both a name and a model version\nThe model is registered under a different version or by a different kind of registrant\nThe model is registered but ignored",
+        "suggested_remediation": "Register the model before registering its relationships\nSet the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models\nIf the model is ignored, enable it in the registry"
+      },
+      "1537": {
+        "name": "ErrRegisterRelationshipCode",
+        "code": "1537",
+        "severity": "Alert",
+        "long_description": "The relationship could not be written to the registry",
+        "short_description": "Could not register the relationship",
+        "probable_cause": "The registry datastore could not be written",
+        "suggested_remediation": "Check that the Meshery datastore is reachable and not locked, then retry\nIf the failure persists, check the Meshery server logs for the underlying database error"
+      },
+      "1538": {
+        "name": "ErrProviderUnreachableCode",
+        "code": "1538",
+        "severity": "Alert",
+        "long_description": "The AI provider endpoint could not be reached or returned an invalid response",
+        "short_description": "AI provider endpoint is unreachable",
+        "probable_cause": "The provider endpoint is down, misconfigured, or blocked by the network",
+        "suggested_remediation": "Verify the provider base URL and that the endpoint is reachable from Meshery"
+      },
+      "1539": {
+        "name": "ErrUnauthorizedCode",
+        "code": "1539",
+        "severity": "Alert",
+        "long_description": "The AI provider rejected the configured credentials",
+        "short_description": "AI provider authentication failed",
+        "probable_cause": "The API key is missing, invalid, or lacks access to the requested resource",
+        "suggested_remediation": "Update the provider credential and verify it is valid"
+      },
+      "1540": {
+        "name": "ErrRateLimitedCode",
+        "code": "1540",
+        "severity": "Alert",
+        "long_description": "The AI provider returned a rate-limit response",
+        "short_description": "AI provider rate limit exceeded",
+        "probable_cause": "Too many requests were sent to the provider",
+        "suggested_remediation": "Retry later or reduce the request frequency"
+      },
+      "1541": {
+        "name": "ErrInvalidConfigCode",
+        "code": "1541",
+        "severity": "Alert",
+        "long_description": "The AI provider configuration or request is invalid",
+        "short_description": "AI provider configuration is invalid",
+        "probable_cause": "The provider base URL, credential, model, or request payload is invalid",
+        "suggested_remediation": "Correct the provider configuration and try again"
+      },
+      "1542": {
+        "name": "ErrProviderNotFoundCode",
+        "code": "1542",
+        "severity": "Alert",
+        "long_description": "The requested AI provider or model could not be found",
+        "short_description": "AI provider or model not found",
+        "probable_cause": "The provider is not registered or the requested model does not exist",
+        "suggested_remediation": "Verify the provider name and model identifier"
+      },
+      "1543": {
+        "name": "ErrContextCanceledCode",
+        "code": "1543",
+        "severity": "Alert",
+        "long_description": "The AI provider request was canceled or exceeded its deadline",
+        "short_description": "AI provider request timed out or was canceled",
+        "probable_cause": "The caller canceled the request or the provider did not respond in time",
+        "suggested_remediation": "Retry the request or raise the timeout within the allowed limit"
       }
     }
   }
