@@ -433,7 +433,9 @@ func isLocalhostEndpoint(endpoint string) bool {
 	if err != nil {
 		return false
 	}
-	return u.Hostname() == "localhost"
+	// A loopback IP (127.0.0.0/8, ::1) is as local as localhost, so it must not
+	// be treated as a remote Docker endpoint.
+	return isLoopbackHost(u.Hostname())
 }
 
 // Run healthchecks to verify if kubernetes client can be initialized and can be queried
