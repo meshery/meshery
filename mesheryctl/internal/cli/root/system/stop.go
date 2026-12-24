@@ -24,11 +24,9 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
 	apiextension "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/cobra"
@@ -190,9 +188,6 @@ func stopContext(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if client == nil {
-			return ErrStopMeshery(errors.New("client is nil"))
-		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -304,9 +299,6 @@ func resetMeshconfigIfRequested() error {
 
 // invokeDeleteCRs is a wrapper of deleteCR to delete CR instances (brokers and meshsyncs)
 func invokeDeleteCRs(ctx context.Context, client *meshkitkube.Client) error {
-	if client == nil {
-		return ErrStopMeshery(errors.New("client is nil"))
-	}
 	const (
 		brokerResourceName   = "brokers"
 		brokerInstanceName   = "meshery-broker"
@@ -337,9 +329,6 @@ func invokeDeleteCRs(ctx context.Context, client *meshkitkube.Client) error {
 
 // deleteCRs delete the specified CR instance in the clusters
 func deleteCR(ctx context.Context, resourceName, instanceName string, client *meshkitkube.Client) error {
-	if client == nil {
-		return errors.New("client is nil")
-	}
 	return client.DynamicKubeClient.Resource(schema.GroupVersionResource{
 		Group:    v1alpha1.GroupVersion.Group,
 		Version:  v1alpha1.GroupVersion.Version,
@@ -347,21 +336,8 @@ func deleteCR(ctx context.Context, resourceName, instanceName string, client *me
 	}).Namespace(utils.MesheryNamespace).Delete(ctx, instanceName, metav1.DeleteOptions{})
 }
 
-// invokeDeleteCRDs is a wrapper of deleteCRD to delete CRDs (brokers and meshsyncs)
+// invokeDeleteCRs is a wrapper of deleteCRD to delete CRDs (brokers and meshsyncs)
 func invokeDeleteCRDs(ctx context.Context) error {
-	return invokeDeleteCRDsWith(ctx,
-		controllerConfig.GetConfig,
-		func(cfg *rest.Config) (apiextension.Interface, error) {
-			return apiextension.NewForConfig(cfg)
-		},
-	)
-}
-
-func invokeDeleteCRDsWith(
-	ctx context.Context,
-	getConfig func() (*rest.Config, error),
-	newClient func(*rest.Config) (apiextension.Interface, error),
-) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -371,63 +347,44 @@ func invokeDeleteCRDsWith(
 		meshsyncCRDName = "meshsyncs.meshery.io"
 	)
 
-	// skip aborts the CRD cleanup: fatal unless --force is set.
-	skip := func(err error) error {
+	cfg := controllerConfig.GetConfigOrDie()
+	client, err := apiextension.NewForConfig(cfg)
+	if err != nil {
 		err = ErrStopMeshery(errors.Wrap(err, "cannot invoke delete CRDs"))
 		if !forceDelete {
 			return err
 		}
-		// The CRDs stay in the cluster, so make the skipped cleanup visible.
-		utils.Log.Warn(err)
-		return ctx.Err()
+
+		utils.Log.Debug(err)
 	}
 
-	cfg, err := getConfig()
-	if err != nil {
-		return skip(err)
-	}
-	if cfg == nil {
-		return skip(errors.New("kubeconfig is nil"))
-	}
-
-	client, err := newClient(cfg)
-	if err != nil {
-		return skip(err)
-	}
-	if client == nil {
-		return skip(errors.New("apiextensions client is nil"))
-	}
-
-	for _, crdName := range []string{brokerCRDName, meshsyncCRDName} {
-		if err = deleteCRD(ctx, crdName, client); err != nil {
-			err = ErrStopMeshery(errors.Wrap(err, "cannot delete CRD "+crdName))
-			if !forceDelete {
-				return err
-			}
-
-			utils.Log.Debug(err)
+	if err = deleteCRD(ctx, brokerCRDName, client); err != nil {
+		err = ErrStopMeshery(errors.Wrap(err, "cannot delete CRD "+brokerCRDName))
+		if !forceDelete {
+			return err
 		}
+
+		utils.Log.Debug(err)
+	}
+
+	if err = deleteCRD(ctx, meshsyncCRDName, client); err != nil {
+		err = ErrStopMeshery(errors.Wrap(err, "cannot delete CRD "+meshsyncCRDName))
+		if !forceDelete {
+			return err
+		}
+
+		utils.Log.Debug(err)
 	}
 
 	return ctx.Err()
 }
 
-// deleteCRD deletes the specified CRD in the cluster
-func deleteCRD(ctx context.Context, name string, client apiextension.Interface) error {
-	if client == nil {
-		return errors.New("apiextensions client is nil")
-	}
-	err := client.ApiextensionsV1().CustomResourceDefinitions().Delete(ctx, name, metav1.DeleteOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	return err
+// deleteCRs delete the specified CRD in the clusters
+func deleteCRD(ctx context.Context, name string, client *apiextension.Clientset) error {
+	return client.ApiextensionsV1().CustomResourceDefinitions().Delete(ctx, name, metav1.DeleteOptions{})
 }
 
 func deleteNs(ctx context.Context, ns string, client *kubernetes.Clientset) error {
-	if client == nil {
-		return ErrStopMeshery(errors.New("client is nil"))
-	}
 	return client.CoreV1().Namespaces().Delete(ctx, ns, metav1.DeleteOptions{})
 }
 
