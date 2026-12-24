@@ -19,4 +19,5 @@ func TestErrFailUnmarshalSeparatesCause(t *testing.T) {
 
 	assert.Equal(t, "Failed to unmarshal response body: invalid character 'o' in literal null (expecting 'u')", errors.GetLDescription(err))
 	assert.NotContains(t, errors.GetRemedy(err), "..")
+	assert.Contains(t, errors.GetRemedy(err), "processing.\nSee https://docs.meshery.io/reference/mesheryctl/perf")
 }
