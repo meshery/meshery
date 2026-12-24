@@ -144,7 +144,13 @@ const DefaultFixedArrayFieldTemplate = (props: ArrayFieldTemplateProps) => {
             Array.isArray(props.rawErrors) ? props.rawErrors.join('  ') : props.rawErrors,
           )}
         >
-          <IconButton component="span" size="small" disableTouchRipple="true" disableRipple="true">
+          <IconButton
+            component="span"
+            size="small"
+            disableTouchRipple="true"
+            disableRipple="true"
+            aria-label={`Validation errors for ${getTitle(props) || 'field'}`}
+          >
             <ErrorOutlineIcon
               width="16px"
               height="16px"
@@ -200,7 +206,11 @@ const DefaultNormalArrayFieldTemplate = (props: ArrayFieldTemplateProps) => {
                   props.uiSchema?.['ui:description'] ?? props.schema?.description,
                 )}
               >
-                <IconButton disableTouchRipple="true" disableRipple="true">
+                <IconButton
+                  disableTouchRipple="true"
+                  disableRipple="true"
+                  aria-label={`Help for ${getTitle(props) || 'field'}`}
+                >
                   <HelpOutlineIcon
                     width="14px"
                     height="14px"
@@ -223,6 +233,7 @@ const DefaultNormalArrayFieldTemplate = (props: ArrayFieldTemplateProps) => {
                   size="small"
                   disableTouchRipple="true"
                   disableRipple="true"
+                  aria-label={`Validation errors for ${getTitle(props) || 'field'}`}
                 >
                   <ErrorOutlineIcon
                     width="16px"
@@ -241,7 +252,7 @@ const DefaultNormalArrayFieldTemplate = (props: ArrayFieldTemplateProps) => {
                   <Box mt={2}>
                     <IconButton
                       className="array-item-add"
-                      aria-label="Add item"
+                      aria-label={`Add ${getTitle(props) || 'item'}`}
                       onClick={
                         typeof props.onAddClick === 'function' ? props.onAddClick : undefined
                       }
