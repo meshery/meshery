@@ -1416,14 +1416,17 @@ func ErrRelationshipModelNotRegistered(name, version string) error {
 // ErrExportModelEntityType is returned when ExportModel receives an unexpected
 // runtime type from the registry for a model, its components, or its relationships.
 func ErrExportModelEntityType(entityName string, got interface{}) error {
-	return errors.New(
+	e := errors.New(
 		ErrExportModelEntityTypeCode,
 		errors.Alert,
-		[]string{fmt.Sprintf("Failed to export model due to unexpected %s type", entityName)},
-		[]string{fmt.Sprintf("Unexpected %s value type %T returned by registry", entityName, got)},
+		[]string{"Failed to export model due to an unexpected registry entity type"},
+		[]string{"Unexpected entity value type returned by registry"},
 		[]string{"The registry returned an unexpected entity type for the requested model."},
 		[]string{"Check the Meshery server logs and verify the model record in the registry datastore."},
 	)
+	// The descriptions stay literals for errorutil; the entity and type are appended after.
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf("Unexpected %s value type %T returned by registry", entityName, got))
+	return e
 }
 
 // ErrRegisterRelationship is returned when a relationship could not be written
