@@ -11,4 +11,10 @@ spec:
       namespace: {{ default .Release.Namespace .Values.broker.namespace | quote }}
   watch-list:
     data:
-      whitelist: {{ .Values.watchConfig.whitelist }}
+      {{- $whitelist := .Values.watchConfig.whitelist }}
+      {{- /* Legacy values supply their own YAML quotes; ordinary JSON arrays need quoting here. */}}
+      {{- if and (kindIs "string" $whitelist) (hasPrefix "[" (trim $whitelist)) }}
+      whitelist: {{ $whitelist | quote }}
+      {{- else }}
+      whitelist: {{ $whitelist }}
+      {{- end }}

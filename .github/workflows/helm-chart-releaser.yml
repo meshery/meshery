@@ -17,6 +17,7 @@ on:
       - 'install/scripts/test_cilium_service_account.py'
       - 'install/scripts/test_operator_hook_names.py'
       - 'install/scripts/test_meshsync_broker_namespace.py'
+      - 'install/scripts/test_meshsync_whitelist.py'
       - 'install/scripts/test_meshery_ingress.py'
   workflow_call:      
   workflow_dispatch:
@@ -66,6 +67,8 @@ jobs:
       run: /usr/bin/python3 install/scripts/test_cilium_service_account.py
     - name: Verify the native Broker namespace for MeshSync
       run: /usr/bin/python3 install/scripts/test_meshsync_broker_namespace.py
+    - name: Validate MeshSync watch-list serialization
+      run: /usr/bin/python3 install/scripts/test_meshsync_whitelist.py
     - name: Validate operator hook Job names
       run: /usr/bin/python3 install/scripts/test_operator_hook_names.py
     - name: Validate operator Ingress backends
