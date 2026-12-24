@@ -128,10 +128,11 @@ func TestCloneDesign(t *testing.T) {
 			wantErrText: "--name cannot be empty",
 		},
 		{
-			name:        "missing argument",
+			name:        "missing argument shows clone's own usage",
 			args:        []string{"clone"},
 			noClone:     true,
-			wantErrCode: ErrDesignNameOrIDNotSpecifiedCode,
+			wantErrCode: utils.ErrInvalidArgumentCode,
+			wantErrText: "Usage: mesheryctl design clone [design-name | ID] [--name new-name]",
 		},
 		{
 			name:        "unquoted multi-word name",

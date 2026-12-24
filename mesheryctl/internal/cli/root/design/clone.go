@@ -54,7 +54,8 @@ mesheryctl design clone [design-id] --name [new-name]
 		usage := "Usage: mesheryctl design clone [design-name | ID] [--name new-name]\nRun 'mesheryctl design clone --help' to see detailed help message"
 		switch {
 		case len(args) == 0:
-			return ErrDesignNameOrIDNotSpecified()
+			// Not ErrDesignNameOrIDNotSpecified: its remedy points at view's -a.
+			return utils.ErrInvalidArgument(fmt.Errorf("design name or ID not provided\n\n%s", usage))
 		case len(args) > 1:
 			return utils.ErrInvalidArgument(fmt.Errorf("expected exactly one positional argument, got %d (quote names that contain spaces)\n\n%s", len(args), usage))
 		}
