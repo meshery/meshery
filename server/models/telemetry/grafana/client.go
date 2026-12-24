@@ -1,6 +1,7 @@
 package grafana
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -395,6 +397,49 @@ func datasourceIdentifiers(sources []Datasource) []string {
 	return out
 }
 
+const unsupportedStatCalculation = "unsupported"
+
+func statCalculation(panel rawPanel) string {
+	if panel.Type != "stat" || len(panel.Options) == 0 {
+		return ""
+	}
+	var options struct {
+		ReduceOptions struct {
+			Calcs  []string `json:"calcs"`
+			Fields string   `json:"fields"`
+			Values bool     `json:"values"`
+		} `json:"reduceOptions"`
+	}
+	err := json.Unmarshal(panel.Options, &options)
+	reduction := options.ReduceOptions
+	if err != nil || reduction.Fields != "" || reduction.Values || len(reduction.Calcs) > 1 {
+		return unsupportedStatCalculation
+	}
+	if len(reduction.Calcs) == 0 {
+		return ""
+	}
+	calc := reduction.Calcs[0]
+	switch calc {
+	case "min", "max", "last", "lastNotNull":
+	default:
+		return unsupportedStatCalculation
+	}
+	if len(panel.Transformations) > 0 {
+		var transformations []struct {
+			Disabled bool `json:"disabled"`
+		}
+		if err := json.Unmarshal(panel.Transformations, &transformations); err != nil {
+			return unsupportedStatCalculation
+		}
+		for _, transformation := range transformations {
+			if !transformation.Disabled {
+				return unsupportedStatCalculation
+			}
+		}
+	}
+	return calc
+}
+
 func normalizeBoard(d rawDashboard) *Board {
 	board := &Board{
 		UID:    d.UID,
@@ -404,17 +449,21 @@ func normalizeBoard(d rawDashboard) *Board {
 	}
 	for _, rp := range flattenPanels(d.Panels) {
 		p := Panel{
-			ID:      rp.ID,
-			Title:   rp.Title,
-			Type:    rp.Type,
-			GridPos: rp.GridPos,
-			Unit:    rp.FieldConfig.Defaults.Unit,
-			Targets: make([]Target, 0, len(rp.Targets)),
+			StatCalculation: statCalculation(rp),
+			ID:              rp.ID,
+			Title:           rp.Title,
+			Type:            rp.Type,
+			GridPos:         rp.GridPos,
+			Unit:            rp.FieldConfig.Defaults.Unit,
+			Targets:         make([]Target, 0, len(rp.Targets)),
 		}
 		panelDS := datasourceUID(rp.Datasource)
 		for _, rt := range rp.Targets {
 			if rt.Hide || strings.TrimSpace(rt.Expr) == "" {
 				continue
+			}
+			if rt.Instant && p.StatCalculation != "" {
+				p.StatCalculation = unsupportedStatCalculation
 			}
 			dsUID := datasourceUID(rt.Datasource)
 			if dsUID == "" {
@@ -444,17 +493,100 @@ func normalizeBoard(d rawDashboard) *Board {
 	return board
 }
 
+// defaultPanelHeight matches the gridRow span fallback in the Meshery renderer,
+// ui/components/telemetry/dashboards/BoardView.tsx.
+const defaultPanelHeight = 8
+
+func renderedPanelHeight(p rawPanel) int {
+	if p.Type != "row" && p.GridPos.H == 0 {
+		return defaultPanelHeight
+	}
+	return p.GridPos.H
+}
+
 // flattenPanels drops row separators while recovering panels nested inside a
 // collapsed row. Grafana stores a collapsed row's children in the row's own
 // "panels" array, whereas an expanded row's children are top-level siblings;
 // without descending, panels under a collapsed row would be silently lost.
 func flattenPanels(panels []rawPanel) []rawPanel {
 	out := make([]rawPanel, 0, len(panels))
-	for _, p := range panels {
+	if !slices.ContainsFunc(panels, func(p rawPanel) bool {
+		return p.Type == "row" && len(p.Panels) > 0
+	}) {
+		for _, p := range panels {
+			if p.Type != "row" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+
+	placements := make([]struct {
+		offset   int
+		children []rawPanel
+	}, len(panels))
+	order := make([]int, len(panels))
+	bySavedY := func(i, j int) int {
+		return cmp.Compare(panels[i].GridPos.Y, panels[j].GridPos.Y)
+	}
+	start := 0
+	for i, p := range panels {
+		order[i] = i
 		if p.Type == "row" {
-			out = append(out, flattenPanels(p.Panels)...)
+			placements[i].children = flattenPanels(p.Panels)
+			if len(placements[i].children) > 0 && p.GridPos == (GridPos{}) {
+				slices.SortStableFunc(order[start:i], bySavedY)
+				start = i + 1
+			}
+		}
+	}
+	slices.SortStableFunc(order[start:], bySavedY)
+
+	offset := 0
+	groupBottom := 0
+	previousBottom := 0
+	for _, i := range order {
+		p := panels[i]
+		if p.Type != "row" {
+			offset = max(offset, groupBottom-p.GridPos.Y)
+			placements[i].offset = offset
+			previousBottom = max(previousBottom, p.GridPos.Y+offset+renderedPanelHeight(p))
 			continue
 		}
+		children := placements[i].children
+		if len(children) == 0 {
+			continue
+		}
+		// A collapsed row can retain stale absolute Y coordinates from its
+		// expanded layout. Measure the group from its earliest child so that
+		// translating it to the new anchor preserves the spacing within it.
+		top := children[0].GridPos.Y
+		bottom := top
+		for _, child := range children {
+			top = min(top, child.GridPos.Y)
+			bottom = max(bottom, child.GridPos.Y+renderedPanelHeight(child))
+		}
+		anchor := max(previousBottom, groupBottom)
+		if p.GridPos == (GridPos{}) {
+			anchor++
+			offset = 0
+		} else {
+			headerBottom := p.GridPos.Y + renderedPanelHeight(p) + offset
+			anchor = max(anchor, headerBottom)
+			offset += anchor + bottom - top - headerBottom
+		}
+		for j := range children {
+			children[j].GridPos.Y += anchor - top
+		}
+		groupBottom = anchor + bottom - top
+	}
+
+	for i, p := range panels {
+		if p.Type == "row" {
+			out = append(out, placements[i].children...)
+			continue
+		}
+		p.GridPos.Y += placements[i].offset
 		out = append(out, p)
 	}
 	return out

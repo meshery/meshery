@@ -49,9 +49,18 @@ interface UseTableUrlStateOptions<F extends Record<string, string>> {
   };
 }
 
-function parseIntSafe(value: string | string[] | undefined, fallback: number): number {
-  const n = parseInt(value as string, 10);
-  return Number.isFinite(n) ? n : fallback;
+/**
+ * Reads a single-valued query param as a whole safe integer of at least `min`.
+ *
+ * Anything else falls back: repeated params, numeric prefixes ("3abc"),
+ * decimals, signs, values below `min` (a negative page, a zero page size that
+ * makes the grid's page count infinite) and integers too large to represent
+ * exactly.
+ */
+function parseIntSafe(value: string | string[] | undefined, fallback: number, min: number): number {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return fallback;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n >= min ? n : fallback;
 }
 
 /**
@@ -84,8 +93,8 @@ export function useTableUrlState<F extends Record<string, string> = Record<strin
   const tableState = useMemo<TableUrlState<F>>(() => {
     const { query } = router;
 
-    const page = parseIntSafe(query[`${prefix}page`], defaults.page ?? 0);
-    const pageSize = parseIntSafe(query[`${prefix}ps`], defaults.pageSize ?? 10);
+    const page = parseIntSafe(query[`${prefix}page`], defaults.page ?? 0, 0);
+    const pageSize = parseIntSafe(query[`${prefix}ps`], defaults.pageSize ?? 10, 1);
     const sortOrder = readStringParam(query[`${prefix}sort`]) || defaults.sortOrder || '';
     const search = readStringParam(query[`${prefix}q`]);
 
@@ -190,16 +199,23 @@ export function useTableUrlState<F extends Record<string, string> = Record<strin
         notify({ message: 'Link copied to clipboard', event_type: EVENT_TYPES.SUCCESS });
       } catch (err: unknown) {
         // Fallback for non-secure contexts (http in dev)
+        let ta: HTMLTextAreaElement | null = null;
         try {
-          const ta = document.createElement('textarea');
+          ta = document.createElement('textarea');
           ta.value = url;
           document.body.appendChild(ta);
           ta.select();
-          document.execCommand('copy');
-          document.body.removeChild(ta);
+          const copied = document.execCommand('copy');
+          if (!copied) {
+            throw new Error('execCommand copy returned false');
+          }
           notify({ message: 'Link copied to clipboard', event_type: EVENT_TYPES.SUCCESS });
         } catch (fallbackErr: unknown) {
           notify({ message: 'Failed to copy link', event_type: EVENT_TYPES.ERROR });
+        } finally {
+          if (ta?.parentNode) {
+            ta.parentNode.removeChild(ta);
+          }
         }
       }
     },

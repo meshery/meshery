@@ -251,6 +251,7 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
+	ErrInvalidWaitTimeoutCode     = "meshery-server-1533"
 )
 
 var (
@@ -529,7 +530,7 @@ func ErrFailToLoadExtensions(err error) error {
 }
 
 func ErrInvalidLTURL(url string) error {
-	return errors.New(ErrInvalidLTURLCode, errors.Alert, []string{"invalid load test url: ", url}, []string{}, []string{"URL for load test could be invalid."}, []string{"Please refer to: https://docs.meshery.io/tasks/performance-management"})
+	return errors.New(ErrInvalidLTURLCode, errors.Alert, []string{"invalid load test url: ", url}, []string{}, []string{"URL for load test could be invalid."}, []string{"Please refer to: https://docs.meshery.io/guides/performance-management/performance-management/"})
 }
 
 func ErrVersionCompare(err error) error {
@@ -1379,5 +1380,18 @@ func ErrInvalidBoolQueryParam(param, value string) error {
 		[]string{fmt.Sprintf("query parameter %q must be a boolean, got %q", param, value)},
 		[]string{"The value is not a recognized boolean literal"},
 		[]string{"Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"},
+	)
+}
+
+// ErrInvalidWaitTimeout is returned when waitTimeout is present with
+// wait=true but is not a positive duration within the maximum wait.
+func ErrInvalidWaitTimeout(value string) error {
+	return errors.New(
+		ErrInvalidWaitTimeoutCode,
+		errors.Alert,
+		[]string{"Invalid waitTimeout query parameter"},
+		[]string{fmt.Sprintf("query parameter %q must be a positive duration of at most 30m, got %q", "waitTimeout", value)},
+		[]string{"The value is not a recognized positive duration within the maximum wait"},
+		[]string{"Use a duration such as 90s or 2m, up to 30m, or omit the parameter"},
 	)
 }

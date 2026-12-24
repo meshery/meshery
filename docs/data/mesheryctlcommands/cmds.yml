@@ -721,6 +721,39 @@ adapter:
           usage: mesheryctl adapter deploy --token [path to token for authentication]
           example: mesheryctl adapter deploy --token "~/Downloads/auth.json"
 
+dev:
+  name: dev
+  description: Developer workflow commands for contributing to Meshery
+  usage: mesheryctl dev [flags] or mesheryctl dev [command] [flags]
+  example: mesheryctl dev --help
+  subcommands:
+    check:
+      name: check
+      description: Run the required Go CI checks (gofmt, golangci-lint, ORDER BY lint, short unit tests, DCO) locally before pushing
+      usage: mesheryctl dev check [flags]
+      example: mesheryctl dev check
+      flags:
+        base:
+          name: --base
+          description: upstream ref that formatting, lint and DCO compare against (default "origin/master")
+          usage: mesheryctl dev check --base [ref]
+          example: mesheryctl dev check --base upstream/master
+        fix:
+          name: --fix
+          description: auto-apply fixes for checks that support it (gofmt, golangci-lint)
+          usage: mesheryctl dev check --fix
+          example: mesheryctl dev check --only fmt,lint --fix
+        only:
+          name: --only
+          description: 'run only the named checks (comma-separated): fmt, lint, test, dco'
+          usage: mesheryctl dev check --only [checks]
+          example: mesheryctl dev check --only fmt,lint
+        race:
+          name: --race
+          description: run unit tests with the race detector (needs CGO and a C toolchain)
+          usage: mesheryctl dev check --race
+          example: mesheryctl dev check --race
+
 design:
   name: design
   description: Manage cloud native infrastructure using predefined application designs
@@ -839,8 +872,8 @@ design:
       flags:
         file:
           name: --file, -f
-          description: Undeploy application with an application file
-          usage: mesheryctl design undeploy -f [filepath]
+          description: Undeploy application with an application file or URL
+          usage: mesheryctl design undeploy -f [filepath | URL]
           example: mesheryctl design undeploy -f "bookInfo.yaml"
     view:
       name: view

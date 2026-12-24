@@ -47,6 +47,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 <a href="images/force stop.png"><img class="content-image" alt="mesheryctl system stop --force" src="images/force stop.png" /></a>
 
+On Kubernetes, `mesheryctl system stop` and `mesheryctl system uninstall` delete the namespace, and with it the PersistentVolumeClaim that holds Meshery's database if you [enabled persistence with Helm]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}). To keep that data, run `mesheryctl system stop --keep-namespace`, then reinstall with Helm. `mesheryctl system restart`, `channel switch` and `provider switch` also delete it, and have no `--keep-namespace` flag.
+
 ### restart
 
 `mesheryctl system restart` runs `stop` and then `start`. Add `--skip-update` to skip pulling newer images, or `--provider <name>` to enforce a provider.
@@ -56,6 +58,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 ### delete
 
 `mesheryctl system delete` removes the Meshery containers that Docker Compose created. It applies to Docker deployments only.
+
+On Docker, `stop`, `delete` and `uninstall` keep the `meshery-config` volume, which holds Meshery's database, including stored credentials. To remove that data, run `mesheryctl system uninstall` and then `docker volume rm meshery_meshery-config`. If you ran the Compose file directly, run `docker compose down` for that project instead of `mesheryctl system uninstall`. The volume name then starts with your Compose project name instead of `meshery`. To find it, run `docker volume ls --filter name=meshery-config`.
 
 ## Update and reset Meshery
 
@@ -143,7 +147,7 @@ platform-appropriate health checks.
 | `mesheryctl system context list` | Lists your contexts and marks the current one. |
 | `mesheryctl system context view [name]` | Shows a context's settings. Add `--all` for every context. |
 | `mesheryctl system context switch <name>` | Makes another context current. |
-| `mesheryctl system context delete <name>` | Deletes a context. Add `-s <name>` to choose the new current context. |
+| `mesheryctl system context delete <name>` | Deletes a context. Add `-s <name>` to choose the new current context. With `-y`, deleting the current context needs `-s` when more than one other context remains. |
 
 `context create` accepts these flags:
 

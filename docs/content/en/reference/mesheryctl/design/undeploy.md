@@ -27,11 +27,11 @@ mesheryctl design undeploy [flags]
 
 ## Examples
 
-Undeploy design by providing file path
+Undeploy design by providing file path or URL
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design undeploy -f [filepath]
+mesheryctl design undeploy -f [file | URL]
 
 </div>
 </div>
@@ -41,7 +41,7 @@ mesheryctl design undeploy -f [filepath]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string   Path to design file
+  -f, --file string   Path to design file or URL
   -h, --help          help for undeploy
 
 </div>

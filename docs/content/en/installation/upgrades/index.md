@@ -160,7 +160,10 @@ helm upgrade meshery meshery/meshery --namespace meshery \
 
 Keep your copy of
 [`values-upgrade.yaml`](https://github.com/meshery/meshery/blob/master/install/kubernetes/helm/meshery/values-upgrade.yaml)
-version-controlled alongside your own values.
+version-controlled alongside your own values. Pass your own values file too, or add
+`--reuse-values`. Otherwise Helm resets your other settings to the chart defaults,
+which turns off [`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}})
+if you enabled it.
 
 ### Managed-cluster components upgrade themselves
 
@@ -315,7 +318,10 @@ helm rollback meshery "$revision" -n meshery
 ```
 
 Rolling back the Server is low-risk for data: durable state lives with your
-Remote Provider, and the local database is a rebuildable cache. Two notes:
+Remote Provider, and the local database is a rebuildable cache. If you enabled
+[`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}),
+the PVC is kept, so the older Server opens a database that a newer version has
+written to. This may not work. Back up the volume before you upgrade. Two more notes:
 
 - The Operator follows the Server: after a rollback, the Server re-applies the
   operator chart it resolves for the rolled-back release. Rolling back far

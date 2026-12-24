@@ -1,6 +1,8 @@
 package policies
 
 import (
+	"context"
+
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
@@ -53,10 +55,16 @@ func ConvertRelationships(registeredRelationships []interface{}) []*relationship
 }
 
 // EvaluateDesign evaluates a design file using the Go policy engine.
+// It returns ctx.Err() if ctx is cancelled before or during evaluation.
 func (e *GoEngine) EvaluateDesign(
+	ctx context.Context,
 	design pattern.PatternFile,
 	registeredRelationships []*relationship.RelationshipDefinition,
 ) (pattern.EvaluationResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return pattern.EvaluationResponse{}, err
+	}
+
 	var resp pattern.EvaluationResponse
 
 	// Ensure ModelReference fields are populated for all components.
@@ -75,7 +83,10 @@ func (e *GoEngine) EvaluateDesign(
 
 	e.log.Info("models in design: ", len(modelsInDesign), ", registered rels: ", len(registeredRelationships), ", rels in scope: ", len(relsInScope))
 
-	resultDesign, allActions := e.evaluate(&design, relsInScope)
+	resultDesign, allActions, err := e.evaluate(ctx, &design, relsInScope)
+	if err != nil {
+		return pattern.EvaluationResponse{}, err
+	}
 
 	resp.Design = *resultDesign
 
@@ -85,15 +96,22 @@ func (e *GoEngine) EvaluateDesign(
 
 	resp.Trace = buildTrace(allActions, &design, resultDesign)
 
+	if err := ctx.Err(); err != nil {
+		return pattern.EvaluationResponse{}, err
+	}
+
 	return resp, nil
 }
 
 // evaluate runs the full evaluation pipeline on a design.
-func (e *GoEngine) evaluate(design *pattern.PatternFile, relsInScope []*relationship.RelationshipDefinition) (*pattern.PatternFile, []PolicyAction) {
+func (e *GoEngine) evaluate(ctx context.Context, design *pattern.PatternFile, relsInScope []*relationship.RelationshipDefinition) (*pattern.PatternFile, []PolicyAction, error) {
 	var allActions []PolicyAction
 
 	// Phase 1: Validate existing relationships.
 	for _, policy := range e.policies {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		validationActions := validateRelationshipsInDesign(design, policy)
 		allActions = append(allActions, validationActions...)
 	}
@@ -104,6 +122,9 @@ func (e *GoEngine) evaluate(design *pattern.PatternFile, relsInScope []*relation
 	// Phase 2: Identify new relationships.
 	var identifyActions []PolicyAction
 	for _, policy := range e.policies {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		actions := identifyRelationshipsInDesign(designWithValidatedRels, relsInScope, policy)
 		identifyActions = append(identifyActions, actions...)
 	}
@@ -114,6 +135,9 @@ func (e *GoEngine) evaluate(design *pattern.PatternFile, relsInScope []*relation
 
 	// Phase 2.5: Identify inventory parents the design is missing,
 	// such as the Namespace of a namespaced resource.
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	inventoryActions := identifyInventoryAdditions(designWithIdentified, relsInScope)
 	if len(inventoryActions) > 0 {
 		combinedActions = append(combinedActions, inventoryActions...)
@@ -124,11 +148,18 @@ func (e *GoEngine) evaluate(design *pattern.PatternFile, relsInScope []*relation
 	// Phase 3: Generate and apply actions.
 	var phaseActions []PolicyAction
 	for _, policy := range e.policies {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		actions := generateActionsToApplyOnDesign(designWithIdentified, policy)
 		phaseActions = append(phaseActions, actions...)
 	}
 	phaseActions, errs = dropUnholdableEnvelopeUpdates(designWithIdentified, phaseActions)
 	e.logPatchErrors(errs)
+
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 
 	allActions = append(allActions, identifyActions...)
 	allActions = append(allActions, inventoryActions...)
@@ -137,9 +168,13 @@ func (e *GoEngine) evaluate(design *pattern.PatternFile, relsInScope []*relation
 	finalDesign, errs := applyActionsToDesign(designWithIdentified, phaseActions)
 	e.logPatchErrors(errs)
 
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+
 	e.log.Info("evaluation complete: ", len(finalDesign.Relationships), " relationships, ", len(allActions), " actions")
 
-	return finalDesign, allActions
+	return finalDesign, allActions, nil
 }
 
 // logPatchErrors reports patches that could not be applied. A failed patch

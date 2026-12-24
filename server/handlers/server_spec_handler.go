@@ -33,13 +33,13 @@ func (h *Handler) ServerVersionHandler(w http.ResponseWriter, r *http.Request) {
 		version.ReleaseChannel = &releaseChannel
 	}
 
-	// compare the server build with the latest release, without waiting on
-	// GitHub for longer than latestReleaseWait
-	latestVersion, err := serverLatestRelease.get(r.Context())
+	// Compare the server build with the target build. The lookup is cached and
+	// refreshed in the background so a slow or unreachable GitHub does not stall
+	// this endpoint, which clients use as a reachability ping.
+	latestVersion, err := cachedLatestRelease(r.Context())
 	if err != nil {
 		h.log.Error(err)
-	}
-	if latestVersion != "" {
+	} else if latestVersion != "" {
 		isOutdated := isCoreVersionOutdated(build, latestVersion)
 		version.Latest = &latestVersion
 		version.Outdated = &isOutdated
@@ -52,101 +52,6 @@ func (h *Handler) ServerVersionHandler(w http.ResponseWriter, r *http.Request) {
 		h.log.Error(models.ErrEncoding(err, "server-version"))
 		writeMeshkitError(w, models.ErrEncoding(err, "server-version"), http.StatusNotFound)
 	}
-}
-
-const (
-	// latestReleaseTTL is how long a successful latest-release lookup is reused.
-	latestReleaseTTL = time.Hour
-	// latestReleaseRetry is how long to wait before retrying a failed lookup.
-	latestReleaseRetry = 5 * time.Minute
-	// latestReleaseWait bounds how long a version request waits for a lookup
-	// in flight. It stays below the shortest client budget (the UI's 8 s ping).
-	latestReleaseWait = 3 * time.Second
-)
-
-var serverLatestRelease = &latestReleaseCache{lookup: utils.GetLatestReleaseTagsSorted}
-
-// latestReleaseCache keeps the latest Meshery release tag so that
-// /api/system/version, which clients use as a reachability check, does not
-// fetch GitHub on every request. At most one lookup runs at a time; callers
-// wait for it for at most latestReleaseWait and otherwise get the last known
-// value, which is empty until a lookup has succeeded.
-type latestReleaseCache struct {
-	// lookup returns release tags sorted ascending; the last one is the latest.
-	lookup func(org, repo string) ([]string, error)
-
-	mu        sync.Mutex
-	latest    string
-	err       error
-	nextCheck time.Time
-	inFlight  chan struct{}
-}
-
-func (c *latestReleaseCache) get(ctx context.Context) (string, error) {
-	c.mu.Lock()
-	if time.Now().Before(c.nextCheck) {
-		defer c.mu.Unlock()
-		return c.latest, c.err
-	}
-	done := c.inFlight
-	if done == nil {
-		done = make(chan struct{})
-		c.inFlight = done
-		go c.refresh(done)
-	}
-	c.mu.Unlock()
-
-	timer := time.NewTimer(latestReleaseWait)
-	defer timer.Stop()
-	finished := false
-	select {
-	case <-done:
-		finished = true
-	case <-timer.C:
-	case <-ctx.Done():
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !finished {
-		// the lookup is still running, so an earlier error would be stale
-		return c.latest, nil
-	}
-	return c.latest, c.err
-}
-
-func (c *latestReleaseCache) refresh(done chan struct{}) {
-	tags, err := c.lookupLatest()
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err != nil {
-		// keep the last known release, retry sooner
-		c.err = ErrGetLatestVersion(err)
-		c.nextCheck = time.Now().Add(latestReleaseRetry)
-	} else {
-		c.latest = tags[len(tags)-1]
-		c.err = nil
-		c.nextCheck = time.Now().Add(latestReleaseTTL)
-	}
-	c.inFlight = nil
-	close(done)
-}
-
-// lookupLatest runs the lookup outside the request goroutine, so a panic
-// while parsing the releases page is turned into an error instead of
-// terminating the server.
-func (c *latestReleaseCache) lookupLatest() (tags []string, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			tags, err = nil, fmt.Errorf("release lookup panicked: %v", r)
-		}
-	}()
-	tags, err = c.lookup(constants.GetMesheryGitHubOrg(), constants.GetMesheryGitHubRepo())
-	if err == nil && len(tags) == 0 {
-		err = fmt.Errorf("no versions found")
-	}
-	return tags, err
 }
 
 // CheckLatestVersion takes in the current server version compares it with the target
@@ -192,4 +97,113 @@ func isCoreVersionOutdated(serverVersion, latestVersion string) bool {
 	serverCore := semver.New(server.Major(), server.Minor(), server.Patch(), "", "")
 	latestCore := semver.New(latest.Major(), latest.Minor(), latest.Patch(), "", "")
 	return serverCore.LessThan(latestCore)
+}
+
+const (
+	latestReleaseTTL = 10 * time.Minute
+	// latestReleaseRetry is how long a failed lookup is remembered while no
+	// release is known, so an unreachable GitHub does not slow every request.
+	latestReleaseRetry = 5 * time.Minute
+	latestReleaseWait  = 2 * time.Second
+)
+
+var (
+	latestReleaseLookup = utils.GetLatestReleaseTagsSorted
+
+	latestReleaseMu    sync.Mutex
+	latestReleaseCache latestReleaseState
+)
+
+type latestReleaseState struct {
+	latest     string
+	err        error
+	at         time.Time
+	refreshing bool
+	done       chan struct{}
+}
+
+// cachedLatestRelease returns the newest known release. A cached value is
+// served while a stale one is refreshed in the background; a cold cache waits
+// at most latestReleaseWait for the single in-flight lookup.
+func cachedLatestRelease(ctx context.Context) (string, error) {
+	latestReleaseMu.Lock()
+	state := &latestReleaseCache
+	if state.latest != "" && time.Since(state.at) < latestReleaseTTL {
+		latest := state.latest
+		latestReleaseMu.Unlock()
+		return latest, nil
+	}
+	if !state.refreshing && state.latest == "" && state.err != nil && time.Since(state.at) < latestReleaseRetry {
+		err := state.err
+		latestReleaseMu.Unlock()
+		return "", err
+	}
+	if !state.refreshing {
+		state.refreshing = true
+		state.done = make(chan struct{})
+		go refreshLatestRelease(state.done)
+	}
+	done := state.done
+	cached := state.latest
+	latestReleaseMu.Unlock()
+
+	if cached != "" {
+		return cached, nil
+	}
+
+	timer := time.NewTimer(latestReleaseWait)
+	defer timer.Stop()
+	select {
+	case <-done:
+		latestReleaseMu.Lock()
+		latest, err := state.latest, state.err
+		latestReleaseMu.Unlock()
+		if latest != "" {
+			return latest, nil
+		}
+		if err == nil {
+			err = fmt.Errorf("no versions found")
+		}
+		return "", err
+	case <-timer.C:
+		return "", fmt.Errorf("latest release lookup is still in progress")
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func refreshLatestRelease(done chan struct{}) {
+	defer close(done)
+
+	latest, err := lookupLatestRelease()
+
+	latestReleaseMu.Lock()
+	// Keep the last known release when a refresh fails or returns no tags so
+	// later callers still see latest/outdated instead of falling back to a cold cache.
+	if latest != "" {
+		latestReleaseCache.latest = latest
+	}
+	latestReleaseCache.err = err
+	latestReleaseCache.at = time.Now()
+	latestReleaseCache.refreshing = false
+	latestReleaseMu.Unlock()
+}
+
+// lookupLatestRelease runs outside the request goroutine, where net/http would
+// recover a panic, so it turns one into an error instead of ending the server.
+func lookupLatestRelease() (latest string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			latest, err = "", fmt.Errorf("latest release lookup panicked: %v", r)
+		}
+	}()
+
+	tags, err := latestReleaseLookup(constants.GetMesheryGitHubOrg(), constants.GetMesheryGitHubRepo())
+	if err != nil {
+		return "", err
+	}
+	if len(tags) == 0 {
+		return "", fmt.Errorf("no versions found")
+	}
+	return tags[len(tags)-1], nil
 }

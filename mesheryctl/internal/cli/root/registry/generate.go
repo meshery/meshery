@@ -75,7 +75,7 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 mesheryctl registry generate --registrant-def [path to connection definition] --registrant-cred [path to credential definition]
 
 // Generate a specific Model from a Google Spreadsheet (i.e. "Meshery Integrations" spreadsheet).
-mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred --model "[model-name]"
+mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED" --model "[model-name]"
 
 // Generate Meshery Models and Component from csv files in a local directory.
 mesheryctl registry generate --directory [DIRECTORY_PATH]
@@ -204,7 +204,7 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 			fmt.Println("📊 Connecting to Google Spreadsheet...")
 			srv, err = mutils.NewSheetSRV(spreadsheeetCred)
 			if err != nil {
-				return errors.New(utils.RegistryError("Invalid JWT Token: Ensure the provided token is a base64-encoded, valid Google Spreadsheets API token.", "generate"))
+				return ErrSheetCredential(err)
 			}
 
 			resp, err := srv.Spreadsheets.Get(spreadsheeetID).Fields().Do()

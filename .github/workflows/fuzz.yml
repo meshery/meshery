@@ -34,6 +34,24 @@ jobs:
           - name: FuzzSanitizeFileName
             package: ./server/helpers/utils
             cgo: "0"
+          - name: FuzzValidateSafeURL
+            package: ./server/helpers/utils
+            cgo: "0"
+          - name: FuzzIsRestrictedHost
+            package: ./server/helpers/utils
+            cgo: "0"
+          - name: FuzzSplitAndTrim
+            package: ./server/helpers/utils
+            cgo: "0"
+          - name: FuzzValidateURL
+            package: ./mesheryctl/pkg/utils
+            cgo: "0"
+          - name: FuzzValidateBytes
+            package: ./server/models/pattern/jsonschema
+            cgo: "0"
+          - name: FuzzFormatValidators
+            package: ./server/models/pattern/jsonschema
+            cgo: "0"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6

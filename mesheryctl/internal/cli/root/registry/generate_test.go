@@ -735,13 +735,12 @@ func TestGenerateCmd_InvalidCredentials(t *testing.T) {
 		registryLocation = origRegistryLocation
 	}()
 
-	spreadsheeetCred = "invalid-token"
+	spreadsheeetCred = notJSONCredential
 	spreadsheeetID = "some-id"
 	csvDirectory = ""
 
 	err := generateCmd.RunE(generateCmd, []string{})
-	assert.Error(t, err, "generateCmd.RunE must return an error when credentials are invalid")
-	assert.Contains(t, err.Error(), "Invalid JWT Token")
+	assertCredentialErrorPassedThrough(t, err)
 }
 
 func TestRequiredGenerationTabIDsAcceptZero(t *testing.T) {

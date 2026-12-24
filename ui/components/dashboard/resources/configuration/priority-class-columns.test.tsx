@@ -39,4 +39,26 @@ describe('buildPriorityClassColumns', () => {
     expect(cfg.name).toBe('PriorityClass');
     expect(cfg.columns.length).toBeGreaterThan(0);
   });
+  // Oracle: PriorityClass (scheduling.k8s.io/v1) is a cluster-scoped Kubernetes resource, so
+  // metadata.namespace is never set and a Namespace column could only ever be blank.
+  it('has no Namespace column for the cluster-scoped PriorityClass kind', () => {
+    const cfg = buildPriorityClassColumns({
+      switchView: () => {},
+      meshSyncResources: [],
+      k8sConfig: {},
+      connectionMetadataState: {},
+      workloadType: 'PriorityClass',
+      ping: () => {},
+    });
+    const columnNames = cfg.columns.map((c: { name: string }) => c.name);
+    const viewNames = cfg.colViews.map(([name]: [string, string]) => name);
+
+    expect(columnNames).not.toContain('metadata.namespace');
+    expect(viewNames).not.toContain('metadata.namespace');
+    // Every configured view maps to a real column, and the useful columns remain.
+    for (const name of viewNames) expect(columnNames).toContain(name);
+    expect(columnNames).toEqual(
+      expect.arrayContaining(['metadata.name', 'cluster_id', 'metadata.creationTimestamp']),
+    );
+  });
 });
