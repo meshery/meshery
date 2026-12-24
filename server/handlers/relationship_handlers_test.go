@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,12 +12,14 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	gopolicies "github.com/meshery/meshery/server/policies"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/meshmodel/entity"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/schemas/models/v1alpha3/relationship"
 	"github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,7 +27,8 @@ func newRelationshipRegistrationHandler(t *testing.T) (*Handler, *database.Handl
 	t.Helper()
 	setViperForTest(t, "REGISTRY_LOG_FILE", filepath.Join(t.TempDir(), "registry.log"))
 	rm, db := newTestRegistryDB(t)
-	return &Handler{registryManager: rm, log: newTestLogger(t)}, db
+	log := newTestLogger(t)
+	return &Handler{registryManager: rm, log: log, GoEngine: gopolicies.NewGoEngine(log)}, db
 }
 
 // postRelationship registers a relationship whose `model` is modelRef, as a
@@ -39,7 +43,13 @@ func postRelationship(t *testing.T, h *Handler, modelRef string) (int, string) {
 		EntityType: entity.RelationshipDefinition,
 		Entity: []byte(`{"schemaVersion":"relationships.meshery.io/v1alpha3","version":"v1.0.0",
 			"kind":"hierarchical","type":"parent","subType":"inventory","status":"enabled",
-			"model":` + modelRef + `,"selectors":[]}`),
+			"model":` + modelRef + `,
+			"selectors":[{"allow":{
+				"from":[{"kind":"Pod","model":{"name":"kubernetes","model":{"version":""}},
+					"patch":{"patchStrategy":"replace","mutatedRef":[["configuration","metadata","namespace"]]}}],
+				"to":[{"kind":"Namespace","model":{"name":"kubernetes","model":{"version":""}},
+					"patch":{"patchStrategy":"replace","mutatorRef":[["displayName"]]}}]
+			}}]}`),
 	})
 	require.NoError(t, err)
 
@@ -64,6 +74,25 @@ func listedRelationships(t *testing.T, h *Handler) int64 {
 	return page.TotalCount
 }
 
+// evaluatedRelationships returns how many relationships evaluation adds to a
+// design holding one Pod in a namespace.
+func evaluatedRelationships(t *testing.T, h *Handler) int {
+	t.Helper()
+	var req pattern.EvaluationRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"design":{
+		"id":"11111111-1111-1111-1111-111111111111","name":"runtime","version":"0.0.1",
+		"components":[{
+			"id":"22222222-2222-2222-2222-222222222222","displayName":"web",
+			"component":{"kind":"Pod","version":"v1"},
+			"modelReference":{"name":"kubernetes","version":"v1.0.0","model":{"version":"v1.0.0"}},
+			"configuration":{"metadata":{"namespace":"prod"}}
+		}]}}`), &req))
+	res, err := h.EvaluateDesign(context.Background(), req, MAX_RE_EVALUATION_DEPTH)
+	require.NoError(t, err)
+	t.Logf("EvaluateDesign -> relationships=%d", len(res.Design.Relationships))
+	return len(res.Design.Relationships)
+}
+
 // storedRelationships returns the relationship rows and the number of registries
 // rows that point at a relationship.
 func storedRelationships(t *testing.T, db *database.Handler) ([]relationship.RelationshipDefinition, int64) {
@@ -80,15 +109,20 @@ func storedRelationships(t *testing.T, db *database.Handler) ([]relationship.Rel
 }
 
 func TestRegisterMeshmodelRelationships_AttachesRegisteredModel(t *testing.T) {
-	tests := map[string]func(id uuid.UUID) string{
-		"by id": func(id uuid.UUID) string {
+	// Each reference names the kubernetes model at version v1.0.0; otherID is
+	// the ID of the same model at v2.0.0.
+	tests := map[string]func(id, otherID uuid.UUID) string{
+		"by id": func(id, _ uuid.UUID) string {
 			return fmt.Sprintf(`{"id":%q}`, id)
 		},
-		"by name and version": func(uuid.UUID) string {
+		"by name and version": func(_, _ uuid.UUID) string {
 			return `{"name":"kubernetes","model":{"version":"v1.0.0"}}`
 		},
-		"unknown id falls back to name and version": func(uuid.UUID) string {
+		"unknown id falls back to name and version": func(_, _ uuid.UUID) string {
 			return `{"id":"11111111-1111-1111-1111-111111111111","name":"kubernetes","model":{"version":"v1.0.0"},"registrant":{"kind":"kubernetes"}}`
+		},
+		"id of another version yields to name and version": func(_, otherID uuid.UUID) string {
+			return fmt.Sprintf(`{"id":%q,"name":"kubernetes","model":{"version":"v1.0.0"}}`, otherID)
 		},
 	}
 	for name, modelRef := range tests {
@@ -98,15 +132,14 @@ func TestRegisterMeshmodelRelationships_AttachesRegisteredModel(t *testing.T) {
 			seedTestExportModelVersion(t, h.registryManager, "kubernetes", "v1.0.0", "v2.0.0")
 			var models []model.ModelDefinition
 			require.NoError(t, db.Find(&models).Error)
-			var want uuid.UUID
+			ids := map[string]uuid.UUID{}
 			for _, m := range models {
-				if m.Model.Version == "v1.0.0" {
-					want = m.ID
-				}
+				ids[string(m.Model.Version)] = m.ID
 			}
-			require.NotEqual(t, uuid.Nil, want)
+			require.Len(t, ids, 2)
+			want := ids["v1.0.0"]
 
-			status, _ := postRelationship(t, h, modelRef(want))
+			status, _ := postRelationship(t, h, modelRef(want, ids["v2.0.0"]))
 			require.Equal(t, http.StatusOK, status)
 			rows, registries := storedRelationships(t, db)
 			require.EqualValues(t, 1, listedRelationships(t, h), "a registered relationship must be listed")
@@ -114,6 +147,10 @@ func TestRegisterMeshmodelRelationships_AttachesRegisteredModel(t *testing.T) {
 			require.EqualValues(t, 1, registries)
 			require.NotNil(t, rows[0].ModelId)
 			require.Equal(t, want, *rows[0].ModelId)
+			require.Equal(t, 1, evaluatedRelationships(t, h), "a registered relationship must be evaluated")
+			require.Equal(t, want, rows[0].Model.ID)
+			require.Equal(t, "kubernetes", rows[0].Model.Name)
+			require.EqualValues(t, "v1.0.0", rows[0].Model.Model.Version)
 		})
 	}
 }
@@ -142,6 +179,20 @@ func TestRegisterMeshmodelRelationships_RejectsUnregisteredModel(t *testing.T) {
 	}
 }
 
+func TestRegisterMeshmodelRelationships_RejectsIDOfADifferentModel(t *testing.T) {
+	h, db := newRelationshipRegistrationHandler(t)
+	seedTestExportModel(t, h.registryManager, "kubernetes")
+	var registered model.ModelDefinition
+	require.NoError(t, db.Take(&registered).Error)
+
+	status, body := postRelationship(t, h, fmt.Sprintf(`{"id":%q,"name":"istio","model":{"version":"v1.0.0"}}`, registered.ID))
+	rows, registries := storedRelationships(t, db)
+	require.Equal(t, http.StatusBadRequest, status)
+	require.Contains(t, body, "meshery-server-1536")
+	require.Empty(t, rows)
+	require.Zero(t, registries)
+}
+
 func TestRegisterMeshmodelRelationships_ReportsInsertFailure(t *testing.T) {
 	h, db := newRelationshipRegistrationHandler(t)
 	seedTestExportModel(t, h.registryManager, "kubernetes")
@@ -151,4 +202,5 @@ func TestRegisterMeshmodelRelationships_ReportsInsertFailure(t *testing.T) {
 	status, body := postRelationship(t, h, `{"name":"kubernetes","model":{"version":"v1.0.0"}}`)
 	require.Equal(t, http.StatusInternalServerError, status)
 	require.Contains(t, body, "meshery-server-1537")
+	require.NotContains(t, body, "insert rejected", "the datastore error must stay in the server log")
 }

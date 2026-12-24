@@ -117,35 +117,39 @@ func (h *Handler) GetAllMeshmodelRelationships(rw http.ResponseWriter, r *http.R
 	}
 }
 
-// registeredModelID returns the ID of the registered model that ref names, or
-// nil when there is none. The ID in ref is only a hint: when it is not in this
-// registry, the model is looked up by name, model version and registrant kind.
-func (h *Handler) registeredModelID(ref model.ModelReference) (*core.Uuid, error) {
-	var filters []*regv1beta1.ModelFilter
-	if ref.ID != (core.Uuid{}) {
-		filters = append(filters, &regv1beta1.ModelFilter{Id: ref.ID.String()})
-	}
-	// ModelFilter ignores empty fields, so a partial reference would match an
-	// arbitrary model.
-	if ref.Name != "" && ref.Model.Version != "" {
-		filters = append(filters, &regv1beta1.ModelFilter{
-			Name:       ref.Name,
-			Version:    string(ref.Model.Version),
-			Registrant: ref.Registrant.Kind,
-		})
-	}
-	for _, filter := range filters {
+// registeredModel returns the registered model that ref names, or nil when there
+// is none. A model matches only if it agrees with every field ref supplies. When
+// the ID does not match, the model is looked up without it, since an ID issued by
+// another registry can still come with a valid name and model version.
+func (h *Handler) registeredModel(ref model.ModelReference) (*model.ModelDefinition, error) {
+	byName := regv1beta1.ModelFilter{
+		Name:       ref.Name,
+		Version:    string(ref.Model.Version),
+		Registrant: ref.Registrant.Kind,
 		// Several hosts can register the same model; the earliest one wins.
-		filter.OrderOn = "model_dbs.created_at, model_dbs.id"
-		filter.Limit = 1
-		filter.Trim = true
-		entities, _, _, err := h.registryManager.GetEntities(filter)
+		OrderOn: "model_dbs.created_at, model_dbs.id",
+		Limit:   1,
+	}
+	var filters []regv1beta1.ModelFilter
+	if ref.ID != (core.Uuid{}) {
+		byID := byName
+		byID.Id = ref.ID.String()
+		filters = append(filters, byID)
+	}
+	// ModelFilter ignores empty fields, so without an ID a partial reference
+	// would match an arbitrary model.
+	if ref.Name != "" && ref.Model.Version != "" {
+		filters = append(filters, byName)
+	}
+	for i := range filters {
+		entities, _, _, err := h.registryManager.GetEntities(&filters[i])
 		if err != nil {
 			return nil, err
 		}
-		if len(entities) > 0 {
-			id := entities[0].GetID()
-			return &id, nil
+		for _, e := range entities {
+			if m, ok := e.(*model.ModelDefinition); ok {
+				return m, nil
+			}
 		}
 	}
 	return nil, nil
@@ -170,19 +174,22 @@ func (h *Handler) RegisterMeshmodelRelationships(rw http.ResponseWriter, r *http
 			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 			return
 		}
-		// ModelId is not part of the wire format, and relationships are only read
-		// back through it, so resolve it from the model reference.
-		r.ModelId, err = h.registeredModelID(r.Model)
+		registeredModel, err := h.registeredModel(r.Model)
 		if err != nil {
 			wrappedErr := ErrGetMeshModels(err)
 			h.log.Error(wrappedErr)
 			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
-		if r.ModelId == nil {
+		if registeredModel == nil {
 			writeMeshkitError(rw, ErrRelationshipModelNotRegistered(r.Model.Name, string(r.Model.Model.Version)), http.StatusBadRequest)
 			return
 		}
+		// Reads join on ModelId, which is not part of the wire format, and
+		// evaluation matches on Model.Name, which the payload may omit.
+		r.ModelId = &registeredModel.ID
+		r.Model = registeredModel.ToReference()
+		r.Model.ID = registeredModel.ID
 		isRegistranError, isModelError, registrationErr = h.registryManager.RegisterEntity(cc.Connection, &r)
 		helpers.HandleError(registry.RegistrantHostToV1beta1(cc.Connection), &r, registrationErr, isModelError, isRegistranError)
 	}
@@ -198,7 +205,9 @@ func (h *Handler) RegisterMeshmodelRelationships(rw http.ResponseWriter, r *http
 		return
 	}
 	if registrationErr != nil {
-		wrappedErr := ErrRegisterRelationship(registrationErr)
+		// The cause can carry datastore internals, so it is only logged.
+		h.log.Error(registrationErr)
+		wrappedErr := ErrRegisterRelationship()
 		h.log.Error(wrappedErr)
 		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 	}

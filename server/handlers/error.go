@@ -1413,13 +1413,14 @@ func ErrRelationshipModelNotRegistered(name, version string) error {
 }
 
 // ErrRegisterRelationship is returned when a relationship could not be written
-// to the registry.
-func ErrRegisterRelationship(err error) error {
+// to the registry. It omits the cause, which the caller logs, because the error is
+// sent to API clients.
+func ErrRegisterRelationship() error {
 	return errors.New(
 		ErrRegisterRelationshipCode,
 		errors.Alert,
 		[]string{"Could not register the relationship"},
-		[]string{err.Error()},
+		[]string{"The relationship could not be written to the registry"},
 		[]string{"The registry datastore could not be written"},
 		[]string{"Check that the Meshery datastore is reachable and not locked, then retry", "If the failure persists, check the Meshery server logs for the underlying database error"},
 	)
