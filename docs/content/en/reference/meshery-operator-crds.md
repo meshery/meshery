@@ -153,7 +153,7 @@ The following section outlines the fields and their descriptions
           whitelist: '[{"Resource":"configmaps.v1.","Events":["ADDED"]}]'
       ```
 
-      The chart renders the array as a string in the MeshSync resource. Legacy values with an extra layer of quotes, including the chart default, are still accepted. You can also reuse a whitelist string saved from a rendered MeshSync resource as a Helm value.
+      The chart renders the array as a string in the MeshSync resource. Legacy values with an extra layer of quotes, including the chart default, are still accepted. You can also reuse a whitelist string saved from a rendered MeshSync resource as a Helm value. To render an empty array, set `whitelist: '[]'`. Helm 3.6 can replace an explicit YAML `null` with the chart default before the subchart renders.
     - **blacklist**:
       Alternatively one can use the blacklist field to define resources that should be ignored by MeshSync. The resources and their respective events will not be tracked.
       The blacklist is an array of resources of the format **_resource.version.group_** format

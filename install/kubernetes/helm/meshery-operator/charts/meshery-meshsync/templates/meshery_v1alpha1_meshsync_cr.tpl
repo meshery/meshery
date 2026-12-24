@@ -23,9 +23,9 @@ spec:
       {{- fail $whitelistError }}
       {{- end }}
       {{- $whitelist = $legacy.value }}
+      {{- $trimmed = trim $whitelist }}
       {{- end }}
-      {{- $decoded := fromJsonArray (printf "[%s]" $whitelist) }}
-      {{- if or (ne (len $decoded) 1) (not (kindIs "slice" (first $decoded))) }}
+      {{- if not (and (hasPrefix "[" $trimmed) (hasSuffix "]" $trimmed)) }}
       {{- fail $whitelistError }}
       {{- end }}
       whitelist: {{ $whitelist | quote }}
