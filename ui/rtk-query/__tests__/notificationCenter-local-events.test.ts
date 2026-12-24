@@ -106,6 +106,7 @@ describe('notificationCenter – events that exist only in the browser', () => {
     await store.dispatch(
       updateEvents.initiate({ ids: [localId], updatedFields: { status: 'read' } }),
     );
+    expect(statusOf(localId)).toBe('read');
     await store.dispatch(deleteEvents.initiate({ ids: [localId] }));
 
     expect(requests).toEqual([]);
