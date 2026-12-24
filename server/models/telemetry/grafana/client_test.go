@@ -311,31 +311,47 @@ func TestNormalizeBoardCollapsedRow(t *testing.T) {
 
 // Collapsed groups can store children at identical or stale absolute Y positions.
 func TestNormalizeBoardCollapsedRowLayout(t *testing.T) {
-	const dashboard = `{"panels":[
-		{"id":1,"gridPos":{"x":0,"y":0,"w":24,"h":3}},
+	const body = `{"dashboard":{"panels":[
+		{"type":"row","gridPos":{"y":4,"h":1},"panels":[
+			{"id":4,"gridPos":{"x":0,"y":31,"w":12,"h":5},
+			 "targets":[{"refId":"A","expr":"up"},{"refId":"B","expr":"mem"}]}]},
+		{"id":5,"gridPos":{"x":0,"y":6,"w":24,"h":2}},
 		{"type":"row","gridPos":{"y":3,"h":1},"panels":[
 			{"id":2,"gridPos":{"x":12,"y":33,"w":12,"h":2}},
 			{"id":3,"gridPos":{"x":0,"y":31,"w":12,"h":6}}]},
-		{"type":"row","gridPos":{"y":4,"h":1},"panels":[
-			{"id":4,"gridPos":{"x":0,"y":31,"w":12,"h":5}}]},
-		{"id":5,"gridPos":{"x":0,"y":6,"w":24,"h":2}}
-	]}`
-	var raw rawDashboard
-	if err := json.Unmarshal([]byte(dashboard), &raw); err != nil {
-		t.Fatal(err)
+		{"id":1,"gridPos":{"x":0,"y":0,"w":24,"h":3}}
+	]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	if err != nil {
+		t.Fatalf("GetBoard: %v", err)
 	}
-	panels := normalizeBoard(raw).Panels
-	want := []GridPos{
-		{X: 0, Y: 0, W: 24, H: 3}, {X: 12, Y: 6, W: 12, H: 2}, {X: 0, Y: 4, W: 12, H: 6},
-		{X: 0, Y: 11, W: 12, H: 5}, {X: 0, Y: 17, W: 24, H: 2},
+	panels := board.Panels
+	want := []struct {
+		id  int
+		pos GridPos
+	}{
+		{4, GridPos{X: 0, Y: 11, W: 12, H: 5}},
+		{5, GridPos{X: 0, Y: 17, W: 24, H: 2}},
+		{2, GridPos{X: 12, Y: 6, W: 12, H: 2}},
+		{3, GridPos{X: 0, Y: 4, W: 12, H: 6}},
+		{1, GridPos{X: 0, Y: 0, W: 24, H: 3}},
 	}
 	if len(panels) != len(want) {
 		t.Fatalf("got %d panels, want %d", len(panels), len(want))
 	}
-	for i, pos := range want {
-		if panels[i].ID != i+1 || panels[i].GridPos != pos {
-			t.Errorf("panel %d: got id %d at %+v, want id %d at %+v", i, panels[i].ID, panels[i].GridPos, i+1, pos)
+	for i, expected := range want {
+		if panels[i].ID != expected.id || panels[i].GridPos != expected.pos {
+			t.Errorf("panel %d: got id %d at %+v, want id %d at %+v", i, panels[i].ID, panels[i].GridPos, expected.id, expected.pos)
 		}
+	}
+	wantTargets := []Target{{RefID: "A", Expr: "up"}, {RefID: "B", Expr: "mem"}}
+	if !reflect.DeepEqual(panels[0].Targets, wantTargets) {
+		t.Errorf("got targets %+v, want %+v", panels[0].Targets, wantTargets)
 	}
 }
 

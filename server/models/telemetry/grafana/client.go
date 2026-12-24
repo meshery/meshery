@@ -1,6 +1,7 @@
 package grafana
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -496,12 +498,23 @@ func normalizeBoard(d rawDashboard) *Board {
 // "panels" array, whereas an expanded row's children are top-level siblings;
 // without descending, panels under a collapsed row would be silently lost.
 func flattenPanels(panels []rawPanel) []rawPanel {
-	out := make([]rawPanel, 0, len(panels))
+	order := make([]int, len(panels))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(i, j int) int {
+		return cmp.Compare(panels[i].GridPos.Y, panels[j].GridPos.Y)
+	})
+
+	placements := make([]struct {
+		offset   int
+		children []rawPanel
+	}, len(panels))
 	offset := 0
-	for _, p := range panels {
-		p.GridPos.Y += offset
+	for _, i := range order {
+		p := panels[i]
 		if p.Type != "row" {
-			out = append(out, p)
+			placements[i].offset = offset
 			continue
 		}
 		children := flattenPanels(p.Panels)
@@ -521,11 +534,21 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 			}
 			bottom = max(bottom, child.GridPos.Y+height)
 		}
-		for _, child := range children {
-			child.GridPos.Y += p.GridPos.Y + p.GridPos.H - top
-			out = append(out, child)
+		for j := range children {
+			children[j].GridPos.Y += p.GridPos.Y + offset + p.GridPos.H - top
 		}
+		placements[i].children = children
 		offset += bottom - top
+	}
+
+	out := make([]rawPanel, 0, len(panels))
+	for i, p := range panels {
+		if p.Type == "row" {
+			out = append(out, placements[i].children...)
+			continue
+		}
+		p.GridPos.Y += placements[i].offset
+		out = append(out, p)
 	}
 	return out
 }
