@@ -118,14 +118,28 @@ var errBuildErrorutil = errors.New("cannot build errorutil")
 
 // copyErrorutilSources copies what errorutil reads - every Go file and each
 // component_info.json - from root to dst, keeping relative paths. It skips
-// .git and node_modules, which hold no Meshery sources.
+// .git and node_modules, which hold no Meshery sources, and dst itself, which
+// is inside root when TMPDIR points into the checkout.
 func copyErrorutilSources(root, dst string) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	dstInfo, err := os.Stat(dst)
+	if err != nil {
+		return err
+	}
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if path != root && (d.Name() == ".git" || d.Name() == "node_modules") {
+			if path == root {
+				return nil
+			}
+			if d.Name() == ".git" || d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			if info, err := d.Info(); err == nil && os.SameFile(info, dstInfo) {
 				return filepath.SkipDir
 			}
 			return nil

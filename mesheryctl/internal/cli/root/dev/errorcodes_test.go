@@ -211,6 +211,28 @@ func TestCopyErrorutilSources(t *testing.T) {
 	}
 }
 
+// With TMPDIR inside the checkout the copy lands inside root; it must not be
+// walked and copied again, or analyze would see every code twice.
+func TestCopyErrorutilSourcesSkipsItsOwnCopy(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "server", "handlers", "error.go"), "package handlers")
+
+	// runErrorCodes makes the temporary directory before the walk starts.
+	dst := filepath.Join(root, "tmp", "mesheryctl-dev-check-errorutil-1", "src")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyErrorutilSources(root, dst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "server", "handlers", "error.go")); err != nil {
+		t.Errorf("server/handlers/error.go was not copied: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "tmp")); err == nil {
+		t.Errorf("the copy was copied into itself")
+	}
+}
+
 func TestSelectChecksErrorsGroup(t *testing.T) {
 	checks, err := selectChecks([]string{"errors"})
 	if err != nil {
