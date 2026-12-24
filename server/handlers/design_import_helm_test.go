@@ -856,7 +856,7 @@ func TestHelmRejectedSettingsPreserveCauses(t *testing.T) {
 	api := deploymentTemplate("api", "api:1")
 	worker := deploymentTemplate("worker", "worker:1")
 	settings := func(yield func(map[string]any) bool) {
-		for _, name := range []string{"logging", "auth", "worker"} {
+		for _, name := range []string{"logging", "audit", "auth", "worker"} {
 			if !yield(map[string]any{"setting": name}) {
 				return
 			}
@@ -866,6 +866,8 @@ func TestHelmRejectedSettingsPreserveCauses(t *testing.T) {
 		switch override["setting"] {
 		case "logging":
 			return "", firstErr
+		case "audit":
+			return "", fmt.Errorf("missing log path")
 		case "auth":
 			return "", secondErr
 		case "worker":
@@ -878,6 +880,7 @@ func TestHelmRejectedSettingsPreserveCauses(t *testing.T) {
 	require.ErrorIs(t, err, errHelmSettingRejected)
 	assert.ErrorIs(t, err, firstErr)
 	assert.ErrorIs(t, err, secondErr)
+	assert.Equal(t, 1, strings.Count(err.Error(), "missing log path"), "the same cause is reported once")
 	assert.Contains(t, disabled, "name: worker")
 	assert.NotContains(t, disabled, "name: api")
 }
