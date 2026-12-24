@@ -451,9 +451,9 @@ func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 	// as it did before the host and port were read from the parsed URL.
 	hasScheme := strings.Contains(currCtx.GetEndpoint(), "://")
 
-	// Only localhost itself and its .localhost subdomains are local; a hostname
-	// that merely ends in "localhost" (notlocalhost) is not.
-	isLocal := host == "localhost" || strings.HasSuffix(host, ".localhost")
+	// localhost, its .localhost subdomains and loopback IPs (127.0.0.0/8, ::1)
+	// are local; a hostname that merely ends in "localhost" (notlocalhost) is not.
+	isLocal := isLoopbackHost(host) || strings.HasSuffix(host, ".localhost")
 
 	userResponse := false
 	if utils.SilentFlag || (hasScheme && isLocal) {
