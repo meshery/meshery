@@ -21,12 +21,12 @@ type workspaceSearchPageRow struct {
 	OrganizationID string `json:"organizationId"`
 }
 
-func workspaceSearchPageJSON(t *testing.T, rows []workspaceSearchPageRow, totalCount int) string {
+func workspaceSearchPageJSON(t *testing.T, rows []workspaceSearchPageRow, totalCount int64) string {
 	t.Helper()
 
 	response := struct {
 		Workspaces []workspaceSearchPageRow `json:"workspaces"`
-		TotalCount int                      `json:"total_count"`
+		TotalCount int64                    `json:"total_count"`
 	}{
 		Workspaces: rows,
 		TotalCount: totalCount,
@@ -614,6 +614,43 @@ func TestFindExactWorkspaceNameMatchesRejectsEmptyPageBeforeReportedTotal(t *tes
 	}
 }
 
+func TestFindExactWorkspaceNameMatchesStopsAtPageLimit(t *testing.T) {
+	utils.SetupContextEnv(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = prevToken }()
+
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	uuidName := "550e8400-e29b-41d4-a716-446655440000"
+	orgID := "da154170-4582-46d7-8c0f-ea5f1964776d"
+	row := workspaceSearchPageRow{
+		ID:             "0dd47d1a-d1c9-47dc-897c-40bf4a71d96b",
+		Name:           "another-workspace",
+		OrganizationID: orgID,
+	}
+	requestCount := 0
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			requestCount++
+			return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, []workspaceSearchPageRow{row}, int64(4.6e18))), nil
+		},
+	)
+
+	matches, err := findExactWorkspaceNameMatches(uuidName, orgID)
+	if err == nil {
+		t.Fatalf("expected page limit error, got matches: %#v", matches)
+	}
+	if requestCount != 1000 {
+		t.Fatalf("expected 1000 bounded page requests, got %d", requestCount)
+	}
+}
+
 func TestFindExactWorkspaceNameMatchesContinuesUntilReportedRowsAreRead(t *testing.T) {
 	utils.SetupContextEnv(t)
 	utils.SetupMeshkitLoggerTesting(t, false)
@@ -697,6 +734,7 @@ func TestFindExactWorkspaceNameMatchesRejectsIncompletePaginationMetadata(t *tes
 		{name: "fractional legacy total count", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}],"total_count":10.5}`},
 		{name: "fractional current total count", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}],"totalCount":10.5}`},
 		{name: "negative total count", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}],"total_count":-1}`},
+		{name: "conflicting total count aliases", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}],"totalCount":1,"total_count":11}`},
 		{
 			name:       "total count changes between pages",
 			firstPage:  workspaceSearchPageJSON(t, []workspaceSearchPageRow{row}, 11),

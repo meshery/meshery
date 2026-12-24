@@ -120,6 +120,34 @@ func TestParseTotalCountDoesNotFallBackFromInvalidCurrentField(t *testing.T) {
 	}
 }
 
+func TestParseTotalCountRejectsConflictingAliases(t *testing.T) {
+	tests := []struct {
+		name string
+		data map[string]interface{}
+	}{
+		{
+			name: "negative legacy alias",
+			data: map[string]interface{}{"totalCount": 1, "total_count": -1},
+		},
+		{
+			name: "different valid legacy alias",
+			data: map[string]interface{}{"totalCount": 1, "total_count": 11},
+		},
+		{
+			name: "invalid legacy alias",
+			data: map[string]interface{}{"totalCount": 1, "total_count": "invalid"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got, ok := ParseTotalCount(tt.data); got != 0 || ok {
+				t.Fatalf("ParseTotalCount(%v) = (%d, %t), want (0, false)", tt.data, got, ok)
+			}
+		})
+	}
+}
+
 type mockCloser struct {
 	closeFunc func() error
 }

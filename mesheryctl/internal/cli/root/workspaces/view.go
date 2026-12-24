@@ -36,12 +36,13 @@ func formatWorkspaceLabel(rows []workspace.AvailableWorkspace) []string {
 
 func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWorkspace, error) {
 	const pageSize = 10
+	const maxPages = 1000
 
 	matches := []workspace.AvailableWorkspace{}
 	seenWorkspaceIDs := make(map[uuid.UUID]struct{})
 	var expectedTotalCount int64
 	var rowsRead int64
-	for page := 0; ; page++ {
+	for page := 0; page < maxPages; page++ {
 		query := url.Values{}
 		query.Set("orgId", orgID)
 		query.Set("page", fmt.Sprintf("%d", page))
@@ -97,6 +98,9 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 		if rowsRead >= totalCount {
 			break
 		}
+	}
+	if rowsRead < expectedTotalCount {
+		return nil, utils.ErrInvalidAPIResponse(fmt.Errorf("workspace search pagination exceeded its page limit before all reported results were read"))
 	}
 
 	return matches, nil

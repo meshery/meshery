@@ -836,38 +836,47 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 // ParseTotalCount reads the total item count from a paginated list response,
 // accepting both the current "totalCount" field and the legacy "total_count" field.
 func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
-	for _, key := range []string{"totalCount", "total_count"} {
-		if v, ok := dat[key]; ok {
-			if v == nil {
+	currentValue, hasCurrent := dat["totalCount"]
+	legacyValue, hasLegacy := dat["total_count"]
+	if !hasCurrent && !hasLegacy {
+		return 0, false
+	}
+	if hasCurrent {
+		current, ok := parseTotalCountValue(currentValue)
+		if !ok {
+			return 0, false
+		}
+		if hasLegacy {
+			legacy, ok := parseTotalCountValue(legacyValue)
+			if !ok || legacy != current {
 				return 0, false
 			}
-			switch val := v.(type) {
-			case float64:
-				if val < 0 {
-					return 0, false
-				}
-				if val == math.Trunc(val) && val >= 0 && val < 0x1p63 {
-					return int64(val), true
-				}
-			case int:
-				if val < 0 {
-					return 0, false
-				}
-				return int64(val), true
-			case int64:
-				if val < 0 {
-					return 0, false
-				}
-				return val, true
-			case string:
-				if parsed, err := strconv.ParseInt(val, 10, 64); err == nil {
-					if parsed < 0 {
-						return 0, false
-					}
-					return parsed, true
-				}
-			}
-			return 0, false
+		}
+		return current, true
+	}
+	return parseTotalCountValue(legacyValue)
+}
+
+func parseTotalCountValue(v interface{}) (int64, bool) {
+	if v == nil {
+		return 0, false
+	}
+	switch val := v.(type) {
+	case float64:
+		if val == math.Trunc(val) && val >= 0 && val < 0x1p63 {
+			return int64(val), true
+		}
+	case int:
+		if val >= 0 {
+			return int64(val), true
+		}
+	case int64:
+		if val >= 0 {
+			return val, true
+		}
+	case string:
+		if parsed, err := strconv.ParseInt(val, 10, 64); err == nil && parsed >= 0 {
+			return parsed, true
 		}
 	}
 	return 0, false
