@@ -41,7 +41,8 @@ independently. For Kubernetes production deployments:
   For reproducible production upgrades, download `values-upgrade.yaml`,
   version-control it alongside your own values, and reference your local copy
   (with a pinned chart and image version) rather than fetching from `master` at
-  upgrade time.
+  upgrade time. Pass your own values file in the same command, or add
+  `--reuse-values`, so that your other settings are kept.
 
 - **Choose a release channel deliberately.** `stable` for production; `edge`
   only for testing. The channel is reflected by `RELEASE_CHANNEL`.
@@ -95,7 +96,10 @@ independently. For Kubernetes production deployments:
 An upgrade that recreates the Server pod discards the local cache; this is
 expected and safe. The Remote Provider preserves durable state and MeshSync
 rebuilds the cluster snapshot. Do not block upgrades trying to preserve the
-ephemeral database.
+ephemeral database. The exception is a release with the Helm chart's opt-in
+[`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}})
+enabled, which keeps the database file across upgrades but does not replace a
+Remote Provider for durable data.
 {{% /alert %}}
 
 ## Known caveats and limitations

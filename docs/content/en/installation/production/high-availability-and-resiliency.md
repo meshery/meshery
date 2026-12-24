@@ -128,6 +128,10 @@ scaling:
   (sticky sessions)** at the ingress or load balancer so a user's requests
   consistently reach the same Server instance and the UI presents a stable
   view rather than alternating between per-replica caches.
+- The Helm chart's opt-in
+  [`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}})
+  supports one replica only: the chart refuses to render with a higher
+  `replicaCount`.
 
 {{% alert title="Plan replication around the cache model" color="warning" %}}
 Do not treat the local database as a shared source of truth across replicas. Let
@@ -193,7 +197,8 @@ cache, DR planning is refreshingly simple:
    the Remote Provider.
 
 {{% alert title="Your real backup is your configuration" color="info" %}}
-Snapshotting the local database is unnecessary and misleading - it is ephemeral.
+With a Remote Provider, snapshotting the local database is unnecessary and
+misleading - it is a cache.
 Version-control your Helm values, environment configuration, and connection
 definitions instead. Recreating Meshery from that configuration restores the
 deployment; the provider restores user data; MeshSync restores the live view.
