@@ -1,5 +1,6 @@
 import { deleteEvent, deleteEvents, updateEventStatus, updateEvents } from '../store/slices/events';
 import { api } from './index';
+import { appendInvalidatesTags } from './utils';
 
 /**
  * Converts an object with filters into a parsed object.
@@ -81,6 +82,11 @@ const safeQueryResolve = async (queryFulfilled) => {
 export const notificationCenterApi = api
   .enhanceEndpoints({
     addTagTypes: Object.values(PROVIDER_TAGS),
+    endpoints: {
+      // The request itself is the schemas-generated endpoint (operationId markAllEventsRead);
+      // only the cache tag is local, so the unread counts and the bell badge refetch.
+      markAllEventsRead: appendInvalidatesTags('markAllEventsRead', PROVIDER_TAGS.EVENT),
+    },
   })
   .injectEndpoints({
     endpoints: (builder) => ({
@@ -197,18 +203,6 @@ export const notificationCenterApi = api
           const res = await safeQueryResolve(queryFulfilled);
           res && dispatch(deleteEvents({ ids }));
         },
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
-      }),
-
-      // TEMPORARY: replace with the schemas-generated hook once meshery/schemas#1318
-      // is published (see #22884). POST /api/events/mark-all-read, operationId markAllEventsRead,
-      // no request body. The server decides which events are user-owned, so callers
-      // must refresh the list afterwards.
-      markAllEventsRead: builder.mutation({
-        query: () => ({
-          url: `/api/events/mark-all-read`,
-          method: 'POST',
-        }),
         invalidatesTags: [PROVIDER_TAGS.EVENT],
       }),
 

@@ -14,7 +14,10 @@ const { eventActions } = vi.hoisted(() => {
     },
   };
 });
-vi.mock('../../store/slices/events', () => eventActions);
+vi.mock('../../store/slices/events', () => ({
+  ...eventActions,
+  default: (state = {}) => state,
+}));
 vi.mock('../store/slices/events', () => eventActions);
 
 import { notificationCenterApi, PROVIDER_TAGS } from '../notificationCenter';
