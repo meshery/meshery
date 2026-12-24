@@ -817,8 +817,8 @@ func ErrMesheryServerNotRunning(platform string) error {
 	return errors.New(ErrMesheryServerNotRunningCode, errors.Alert,
 		[]string{"Meshery Server is not running"},
 		[]string{fmt.Sprintf("Meshery Server is not available on platform: %s", platform)},
-		[]string{"Meshery Server is not running or is unreachable", "Docker or Kubernetes environment is not ready", "Network connectivity issues"},
-		[]string{"Start Meshery Server with `mesheryctl system start`", "Verify system readiness with `mesheryctl system check --preflight`", "Check your network connection and firewall settings"})
+		[]string{"Meshery Server is not running or is unreachable", " Docker or Kubernetes environment is not ready", " Network connectivity issues"},
+		[]string{"Start Meshery Server with `mesheryctl system start`", " Verify system readiness with `mesheryctl system check --preflight`", " Check your network connection and firewall settings"})
 }
 
 func ErrHandlePagination(err error) error {
@@ -1068,8 +1068,8 @@ func ErrMesheryCheckRunningStatus(err error) error {
 		errors.Alert,
 		[]string{"Failed to check if Meshery is running"},
 		[]string{err.Error()},
-		[]string{"You are not on correct context. ", "Meshery is not reachable. ", "There might be some issue with your Docker or Kubernetes environment. "},
-		[]string{"Please ensure Meshery is installed. ", "Validate that you are in the correct context. "})
+		[]string{"You are not on correct context", " Meshery is not reachable", " There might be some issue with your Docker or Kubernetes environment"},
+		[]string{"Please ensure Meshery is installed", " Validate that you are in the correct context"})
 }
 func ErrDockerComposeStop(err error) error {
 	return errors.New(
