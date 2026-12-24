@@ -322,9 +322,14 @@ func TestConsecutiveUnpositionedGrafanaRows(t *testing.T) {
 		{"type":"row","collapsed":true},
 		{"type":"row","collapsed":true,"panels":[
 			{"id":4,"gridPos":{"x":0,"y":9000,"w":24,"h":5}}]},
-		{"id":5,"gridPos":{"x":12,"y":7,"w":12,"h":2}},
-		{"type":"row","collapsed":true,"gridPos":{"y":7,"h":1},"panels":[
-			{"id":6,"gridPos":{"y":50,"w":24,"h":2}}]}
+		{"id":5,"gridPos":{"x":12,"w":12,"h":2}},
+		{"type":"row","collapsed":true,"panels":[
+			{"id":6,"gridPos":{"y":50,"w":24,"h":4}}]},
+		{"type":"row","collapsed":true,"panels":[
+			{"id":7,"gridPos":{"y":10,"w":24,"h":4}}]},
+		{"id":8,"gridPos":{"y":40,"w":24,"h":2}},
+		{"type":"row","collapsed":true,"gridPos":{"y":40,"h":1},"panels":[
+			{"id":9,"gridPos":{"y":50,"w":24,"h":2}}]}
 	]}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(body))
@@ -336,7 +341,7 @@ func TestConsecutiveUnpositionedGrafanaRows(t *testing.T) {
 	}
 	// Each missing header occupies one grid row. The first group spans four
 	// rows (including the two-row offset of its right-hand child).
-	want := []int{0, 9, 11, 14, 19, 21}
+	want := []int{0, 9, 11, 14, 19, 22, 27, 40, 42}
 	if len(board.Panels) != len(want) {
 		t.Fatalf("got %d panels, want %d", len(board.Panels), len(want))
 	}
