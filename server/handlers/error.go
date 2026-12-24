@@ -1407,8 +1407,8 @@ func ErrRelationshipModelNotRegistered(name, version string) error {
 		errors.Alert,
 		[]string{"The relationship's model is not registered"},
 		[]string{fmt.Sprintf("no registered model matches the relationship's model reference (name %q, model version %q)", name, version)},
-		[]string{"The model has not been registered with this Meshery Server", "The model reference has neither the ID of a registered model nor both a name and a model version", "The model is registered under a different version or by a different kind of registrant"},
-		[]string{"Register the model before registering its relationships", "Set the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models"},
+		[]string{"The model has not been registered with this Meshery Server", "The model reference has neither the ID of a registered model nor both a name and a model version", "The model is registered under a different version or by a different kind of registrant", "The model is registered but ignored"},
+		[]string{"Register the model before registering its relationships", "Set the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models", "If the model is ignored, enable it in the registry"},
 	)
 }
 

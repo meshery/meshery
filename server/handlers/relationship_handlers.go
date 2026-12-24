@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/gorilla/mux"
@@ -118,7 +119,8 @@ func (h *Handler) GetAllMeshmodelRelationships(rw http.ResponseWriter, r *http.R
 }
 
 // registeredModel returns the registered model that ref names, or nil when there
-// is none. A model matches only if it agrees with every field ref supplies. When
+// is none. Ignored models are skipped, because reads leave out their
+// relationships. A model matches only if it agrees with every field ref supplies. When
 // the ID does not match, the model is looked up without it, since an ID issued by
 // another registry can still come with a valid name and model version.
 func (h *Handler) registeredModel(ref model.ModelReference) (*model.ModelDefinition, error) {
@@ -126,6 +128,7 @@ func (h *Handler) registeredModel(ref model.ModelReference) (*model.ModelDefinit
 		Name:       ref.Name,
 		Version:    string(ref.Model.Version),
 		Registrant: ref.Registrant.Kind,
+		Status:     string(model.Enabled),
 		// Several hosts can register the same model; the earliest one wins.
 		OrderOn: "model_dbs.created_at, model_dbs.id",
 		Limit:   1,
@@ -176,9 +179,9 @@ func (h *Handler) RegisterMeshmodelRelationships(rw http.ResponseWriter, r *http
 		}
 		registeredModel, err := h.registeredModel(r.Model)
 		if err != nil {
-			wrappedErr := ErrGetMeshModels(err)
-			h.log.Error(wrappedErr)
-			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+			// The cause can carry datastore internals, so it is only logged.
+			h.log.Error(ErrGetMeshModels(err))
+			writeMeshkitError(rw, ErrGetMeshModels(errors.New("the relationship's model could not be looked up")), http.StatusInternalServerError)
 			return
 		}
 		if registeredModel == nil {

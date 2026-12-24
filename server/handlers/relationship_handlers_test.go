@@ -193,6 +193,28 @@ func TestRegisterMeshmodelRelationships_RejectsIDOfADifferentModel(t *testing.T)
 	require.Zero(t, registries)
 }
 
+func TestRegisterMeshmodelRelationships_SkipsIgnoredModels(t *testing.T) {
+	h, db := newRelationshipRegistrationHandler(t)
+	seedTestExportModel(t, h.registryManager, "kubernetes")
+	require.NoError(t, db.Model(&model.ModelDefinition{}).Where("name = ?", "kubernetes").Update("status", model.Ignored).Error)
+
+	status, body := postRelationship(t, h, `{"name":"kubernetes","model":{"version":"v1.0.0"}}`)
+	rows, registries := storedRelationships(t, db)
+	require.Equal(t, http.StatusBadRequest, status)
+	require.Contains(t, body, "meshery-server-1536")
+	require.Empty(t, rows, "relationships of an ignored model are never listed, so storing one hides it")
+	require.Zero(t, registries)
+}
+
+func TestRegisterMeshmodelRelationships_ReportsLookupFailure(t *testing.T) {
+	h, db := newRelationshipRegistrationHandler(t)
+	require.NoError(t, db.Migrator().DropTable(&model.ModelDefinition{}))
+
+	status, body := postRelationship(t, h, `{"name":"kubernetes","model":{"version":"v1.0.0"}}`)
+	require.Equal(t, http.StatusInternalServerError, status)
+	require.NotContains(t, body, "model_dbs", "the datastore error must stay in the server log")
+}
+
 func TestRegisterMeshmodelRelationships_ReportsInsertFailure(t *testing.T) {
 	h, db := newRelationshipRegistrationHandler(t)
 	seedTestExportModel(t, h.registryManager, "kubernetes")
