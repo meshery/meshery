@@ -20,12 +20,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -67,58 +69,62 @@ mesheryctl design undeploy -f [file | URL]
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		var req *http.Request
-		var err error
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
 			return err
 		}
 
-		design := ""
-		isID := false
+		var payload models.MesheryPatternFileDeployPayload
 		if len(args) > 0 {
 			designArg := strings.TrimSpace(args[0])
-			design, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), designArg, "pattern")
+			design, isID, err := utils.ValidId(mctlCfg.GetBaseMesheryURL(), designArg, "pattern")
 			if err != nil {
 				return err
 			}
-			// Delete the design using the id
-			if isID {
-				err := utils.DeleteConfiguration(mctlCfg.GetBaseMesheryURL(), design, "pattern")
-				if err != nil {
-					return ErrDeleteDesign(err, designArg)
+			if !isID {
+				return ErrDesignNotFound(designArg)
+			}
+
+			patternURL := fmt.Sprintf("%s/api/pattern/%s", mctlCfg.GetBaseMesheryURL(), url.PathEscape(design))
+			pattern, err := fetchPatternData(patternURL)
+			if err != nil {
+				if errors.GetCode(err) == utils.ErrNotFoundCode {
+					return ErrDesignNotFound(designArg)
 				}
-				utils.Log.Infof("design %s deleted", designArg)
-				return nil
+				return err
+			}
+			if strings.TrimSpace(pattern.PatternFile) == "" {
+				return ErrDesignInvalidApiResponse(fmt.Sprintf("design %q has an empty pattern file", designArg))
+			}
+
+			payload.PatternFile = pattern.PatternFile
+			if pattern.ID != nil {
+				payload.PatternID = *pattern.ID
+			}
+		} else {
+			trimmedFile := strings.TrimSpace(file)
+			if utils.IsValidUrl(trimmedFile) {
+				content, err := fetchDesignFile(trimmedFile)
+				if err != nil {
+					return err
+				}
+				payload.PatternFile = string(content)
+			} else {
+				content, err := os.ReadFile(file)
+				if err != nil {
+					return utils.ErrFileRead(err)
+				}
+				payload.PatternFile = string(content)
 			}
 		}
 
 		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy"
-
-		trimmedFile := strings.TrimSpace(file)
-		if utils.IsValidUrl(trimmedFile) {
-			content, err := fetchDesignFile(trimmedFile)
-			if err != nil {
-				return err
-			}
-			designFile = string(content)
-		} else {
-			content, err := os.ReadFile(file)
-			if err != nil {
-				return utils.ErrFileRead(err)
-			}
-			designFile = string(content)
-		}
-
-		payload := models.MesheryPatternFileDeployPayload{
-			PatternFile: designFile,
-		}
 		payloadBytes, err := json.Marshal(payload)
 		if err != nil {
 			return utils.ErrMarshal(err)
 		}
 
-		req, err = utils.NewRequest(http.MethodDelete, deployURL, bytes.NewBuffer(payloadBytes))
+		req, err := utils.NewRequest(http.MethodDelete, deployURL, bytes.NewBuffer(payloadBytes))
 		if err != nil {
 			return err
 		}
@@ -129,14 +135,16 @@ mesheryctl design undeploy -f [file | URL]
 		}
 
 		defer func() { _ = res.Body.Close() }()
+		if res.StatusCode != http.StatusOK {
+			return utils.ErrResponseStatus(res.StatusCode)
+		}
+
 		body, err := io.ReadAll(res.Body)
 		if err != nil {
 			return utils.ErrReadFromBody(err)
 		}
 
-		if res.StatusCode == 200 {
-			utils.Log.Info("design undeployed")
-		}
+		utils.Log.Info("design undeployed")
 		utils.Log.Info(string(body))
 
 		return nil
