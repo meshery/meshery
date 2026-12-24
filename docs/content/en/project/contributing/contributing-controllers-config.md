@@ -467,9 +467,9 @@ rules govern it:
   once both the token and a route to the broker are available, using the latest
   inputs of the same live session. The retry stops when its lifecycle ends, a new session
   starts, the deployment mode changes, or the connection is removed. A new
-  lifecycle that arrives while the token is still missing replaces the pending
-  retry's inputs, so MeshSync attaches once under that lifecycle with its own
-  provider token. A stale token read that finishes after teardown is discarded.
+  lifecycle that arrives while the token is still missing stops the pending
+  retry and starts its own, so MeshSync attaches once under that lifecycle with
+  its own provider token. A stale token read that finishes after teardown is discarded.
 
 ## What each deployment mode can apply
 
