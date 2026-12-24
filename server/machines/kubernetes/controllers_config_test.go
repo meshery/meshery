@@ -3,11 +3,13 @@ package kubernetes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -170,6 +172,42 @@ func TestApplyControllersConfig_RetryStops(t *testing.T) {
 				t.Fatalf("the stopped retry still patched the Deployment: %v", patches)
 			}
 		})
+	}
+}
+
+func TestApplyControllersConfig_RetryContinuesThroughApplyError(t *testing.T) {
+	cluster := newLateDeploymentCluster(t)
+	m := cluster.machine()
+	t.Cleanup(m.StopControllersConfigRetry)
+
+	var calls atomic.Int32
+	apply := func(ctx context.Context, log logger.Handler, client *mesherykube.Client, merged *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+		if calls.Add(1) == 2 {
+			return nil, errors.New("transient apply failure")
+		}
+		return models.ApplyControllersConfigToCluster(ctx, log, client, merged)
+	}
+	merged := &controllersconfig.MesheryControllersConfig{
+		Meshsync: &controllersconfig.MeshSyncConfig{OutputNamespaces: []string{"team-a"}},
+	}
+	k8sCtx := m.K8sContextSnapshot()
+	client, err := k8sCtx.GenerateKubeHandler()
+	if err != nil {
+		t.Fatalf("kube client: %v", err)
+	}
+	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), client, merged, apply)
+	if err != nil || result == nil || !result.Pending {
+		t.Fatalf("result = %+v, err = %v, want the missing Deployment reported as pending", result, err)
+	}
+
+	cluster.deploy()
+	waitUntil(t, "the retry to finish", func() bool { return !m.controllersConfigRetryPending() })
+	if calls.Load() < 3 {
+		t.Fatalf("apply calls = %d, want the retry to continue past the failed apply", calls.Load())
+	}
+	_, patches := cluster.state()
+	if len(patches) != 1 || !strings.Contains(patches[0], "--outputNamespaces=team-a") {
+		t.Fatalf("patches = %v, want one with the saved output namespace", patches)
 	}
 }
 

@@ -207,9 +207,6 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			// while the connection was down) and heals drift. Targets that do
 			// not exist yet (the operator is still coming up) are skipped, and
 			// the settings are retried until the MeshSync Deployment exists.
-			if meshsyncDeploymentMode != connections.MeshsyncDeploymentModeOperator {
-				machinectx.StopControllersConfigRetry()
-			}
 			if meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
 				kubeClient, errClient := k8sCtx.GenerateKubeHandler()
 				if errClient != nil {
