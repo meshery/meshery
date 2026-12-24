@@ -95,7 +95,7 @@ mesheryctl design import -f deploy/app.yaml -n "my-app"
 
 # Package and import a model you maintain
 mesheryctl model build my-model/v1.0.0
-mesheryctl model import -f my-model-v1-0-0.tar
+mesheryctl model import -f my-model-v1.0.0.tar
 
 # Run a saved performance profile and fail the job if mesheryctl fails
 mesheryctl perf apply "checkout latency" -y
