@@ -20,6 +20,7 @@ type aiTestProvider struct {
 	providerType models.ProviderType
 	conns        []*connections.Connection
 	creds        map[uuid.UUID]*models.Credential
+	pages        map[int]*connections.ConnectionPage
 }
 
 func (p *aiTestProvider) GetProviderType() models.ProviderType {
@@ -30,6 +31,12 @@ func (p *aiTestProvider) GetProviderType() models.ProviderType {
 }
 
 func (p *aiTestProvider) GetConnections(_ *http.Request, _ string, page, pageSize int, _, _, _ string, _ []string, _, _ []string, _ string) (*connections.ConnectionPage, error) {
+	if p.pages != nil {
+		if result, ok := p.pages[page]; ok {
+			return result, nil
+		}
+		return &connections.ConnectionPage{}, nil
+	}
 	if pageSize <= 0 {
 		pageSize = len(p.conns)
 	}
@@ -72,6 +79,31 @@ func TestGetAIModelsAuthAndProviderGuards(t *testing.T) {
 	h.GetAIModels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, nil)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 for nil provider, got %d", rec.Code)
+	}
+}
+
+func TestGetAllAIConnectionsStopsOnRepeatedPage(t *testing.T) {
+	firstID := uuid.Must(uuid.NewV4())
+	secondID := uuid.Must(uuid.NewV4())
+	repeated := []*connections.Connection{
+		{ID: firstID, Kind: aiConnectionKind, ConnectionType: aiConnectionType, SubType: "ollama", Status: connections.CONNECTED},
+		{ID: secondID, Kind: aiConnectionKind, ConnectionType: aiConnectionType, SubType: "openai", Status: connections.CONNECTED},
+	}
+	p := &aiTestProvider{pages: map[int]*connections.ConnectionPage{
+		0: {Connections: repeated, TotalCount: 100},
+		1: {Connections: repeated, TotalCount: 100},
+	}}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/ai/models", nil)
+	got, err := getAllAIConnections(req, p, uuid.Must(uuid.NewV4()).String())
+	if err != nil {
+		t.Fatalf("get all AI connections: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected repeated page to yield 2 unique connections, got %d", len(got))
+	}
+	if got[0].ID != firstID || got[1].ID != secondID {
+		t.Fatalf("unexpected connection IDs: %+v", got)
 	}
 }
 

@@ -106,8 +106,19 @@ func (c *HTTPClient) DoJSON(ctx context.Context, method, path string, isCompleti
 		return nil
 	}
 
-	limited := io.LimitReader(resp.Body, MaxResponseBodyBytes)
-	dec := json.NewDecoder(limited)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBodyBytes+1))
+	if err != nil {
+		return MapTransportError(c.provider, err)
+	}
+	if len(body) > MaxResponseBodyBytes {
+		return &ProviderError{
+			Provider: c.provider,
+			Sentinel: ErrProviderUnreachable,
+			Message:  "provider response exceeds 4 MiB limit",
+		}
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(body))
 	if err := dec.Decode(out); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return MapTransportError(c.provider, err)

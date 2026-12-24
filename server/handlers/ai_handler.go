@@ -227,6 +227,8 @@ func (h *Handler) GetAIModels(w http.ResponseWriter, req *http.Request, _ *model
 func getAllAIConnections(req *http.Request, provider models.Provider, userID string) ([]*connections.Connection, error) {
 	const pageSize = 100
 	var all []*connections.Connection
+	seenIDs := make(map[string]struct{})
+	seenPages := make(map[string]struct{})
 	for pageNum := 0; ; pageNum++ {
 		page, err := provider.GetConnections(req, userID, pageNum, pageSize, "", "", "", nil, []string{aiConnectionKind}, []string{aiConnectionType}, "")
 		if err != nil {
@@ -235,7 +237,35 @@ func getAllAIConnections(req *http.Request, provider models.Provider, userID str
 		if page == nil || len(page.Connections) == 0 {
 			break
 		}
-		all = append(all, page.Connections...)
+
+		pageJSON, err := json.Marshal(page.Connections)
+		if err != nil {
+			return nil, err
+		}
+		pageKey := string(pageJSON)
+		if _, seen := seenPages[pageKey]; seen {
+			break
+		}
+		seenPages[pageKey] = struct{}{}
+
+		pageAdvanced := false
+		for _, conn := range page.Connections {
+			if conn == nil {
+				continue
+			}
+			if conn.ID != uuid.Nil {
+				id := conn.ID.String()
+				if _, seen := seenIDs[id]; seen {
+					continue
+				}
+				seenIDs[id] = struct{}{}
+			}
+			all = append(all, conn)
+			pageAdvanced = true
+		}
+		if !pageAdvanced {
+			break
+		}
 		if len(all) >= page.TotalCount || len(page.Connections) < pageSize {
 			break
 		}
