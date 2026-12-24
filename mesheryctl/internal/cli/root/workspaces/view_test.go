@@ -518,7 +518,7 @@ func TestViewWorkspace_UUIDShapedNameFindsExactMatchOnLaterPage(t *testing.T) {
 			switch req.URL.Query().Get("page") {
 			case "0":
 				firstPageRequested = true
-				rows := make([]workspaceSearchPageRow, 10)
+				rows := make([]workspaceSearchPageRow, 5)
 				for i := range rows {
 					rows[i] = workspaceSearchPageRow{
 						ID:             fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1),
@@ -559,6 +559,57 @@ func TestViewWorkspace_UUIDShapedNameFindsExactMatchOnLaterPage(t *testing.T) {
 	}
 	if !detailLookupCalled {
 		t.Fatal("expected details to be fetched for the exact workspace")
+	}
+}
+
+func TestViewWorkspace_UUIDShapedNameContinuesAfterEmptyPage(t *testing.T) {
+	utils.SetupContextEnv(t)
+	defer utils.ResetCommandFlags(WorkSpaceCmd, t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = prevToken }()
+
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	uuidName := "550e8400-e29b-41d4-a716-446655440000"
+	orgID := "da154170-4582-46d7-8c0f-ea5f1964776d"
+	var firstPageRequested, secondPageRequested bool
+
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Query().Get("page") {
+			case "0":
+				firstPageRequested = true
+				return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, nil, 11)), nil
+			case "1":
+				secondPageRequested = true
+				row := workspaceSearchPageRow{
+					ID:             "0dd47d1a-d1c9-47dc-897c-40bf4a71d96b",
+					Name:           uuidName,
+					OrganizationID: orgID,
+				}
+				return httpmock.NewStringResponse(http.StatusOK, workspaceSearchPageJSON(t, []workspaceSearchPageRow{row}, 11)), nil
+			default:
+				t.Errorf("unexpected page %q", req.URL.Query().Get("page"))
+				return httpmock.NewStringResponse(http.StatusBadRequest, "unexpected page"), nil
+			}
+		},
+	)
+
+	matches, err := findExactWorkspaceNameMatches(uuidName, orgID)
+	if err != nil {
+		t.Fatalf("expected search to continue after an empty page, got: %v", err)
+	}
+	if !firstPageRequested || !secondPageRequested {
+		t.Fatalf("expected both search pages to be checked, got page 0=%t page 1=%t", firstPageRequested, secondPageRequested)
+	}
+	if len(matches) != 1 || matches[0].Name != uuidName {
+		t.Fatalf("expected one exact workspace match, got %#v", matches)
 	}
 }
 
