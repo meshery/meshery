@@ -36,3 +36,21 @@ func TestErrorSentencesAreNotSplit(t *testing.T) {
 	clientErr := ErrCreatingDockerClient(fmt.Errorf("boom"))
 	assert.Equal(t, "Error occurred while creating Docker client from config file. Cause: boom", errors.GetLDescription(clientErr))
 }
+
+// The port-forward errors put the cause after their description, and their
+// causes and remediations do not run together.
+func TestPortForwardErrorsKeepPartsApart(t *testing.T) {
+	cause := fmt.Errorf("pods \"meshery\" not found")
+
+	initErr := ErrInitPortForward(cause)
+	assert.Equal(t, `Failed to create new Port Forward instance: pods "meshery" not found`, errors.GetLDescription(initErr))
+
+	runErr := ErrRunPortForward(cause)
+	assert.Equal(t, `Error running port-forward for Meshery: pods "meshery" not found`, errors.GetLDescription(runErr))
+	assert.Equal(t, "Meshery pod is not in running phase. mesheryctl can't connect to kubernetes with client-go", errors.GetCause(runErr))
+	assert.Contains(t, errors.GetRemedy(runErr), "running state. Check if")
+
+	portErr := ErrFailedGetEphemeralPort(cause)
+	assert.Equal(t, `Failed to start port-forwarding: pods "meshery" not found`, errors.GetLDescription(portErr))
+	assert.Contains(t, errors.GetRemedy(portErr), "is running. Ensure mesheryctl")
+}
