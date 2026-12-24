@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
@@ -105,6 +106,9 @@ func (m *MachineCtx) startControllersConfigRetry(
 			case <-ctx.Done():
 				return
 			case <-timer.C:
+			}
+			if m.MesheryCtrlsHelper != nil && m.MesheryCtrlsHelper.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeOperator {
+				return
 			}
 			if m.retryControllersConfig(ctx, merged, apply) {
 				return

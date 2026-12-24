@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/controllers"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 )
@@ -208,6 +210,30 @@ func TestApplyControllersConfig_RetryContinuesThroughApplyError(t *testing.T) {
 	_, patches := cluster.state()
 	if len(patches) != 1 || !strings.Contains(patches[0], "--outputNamespaces=team-a") {
 		t.Fatalf("patches = %v, want one with the saved output namespace", patches)
+	}
+}
+
+func TestApplyControllersConfig_RetryEndsWhenModeLeavesOperator(t *testing.T) {
+	cluster := newLateDeploymentCluster(t)
+	m := cluster.machine()
+	t.Cleanup(m.StopControllersConfigRetry)
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("logger: %v", err)
+	}
+	helper := models.NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	m.MesheryCtrlsHelper = helper
+
+	if result := applyOutputNamespace(t, m, "team-a"); !result.Pending {
+		t.Fatalf("result = %+v, want the missing Deployment reported as pending", result)
+	}
+	waitUntil(t, "a retry", func() bool { lookups, _ := cluster.state(); return lookups > 2 })
+
+	helper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+	cluster.deploy()
+	waitUntil(t, "the retry to end", func() bool { return !m.controllersConfigRetryPending() })
+	if _, patches := cluster.state(); len(patches) != 0 {
+		t.Fatalf("a retry outlived the switch away from operator mode and patched the Deployment: %v", patches)
 	}
 }
 
