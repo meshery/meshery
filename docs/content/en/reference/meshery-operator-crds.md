@@ -143,19 +143,17 @@ The following section outlines the fields and their descriptions
       Alternatively, one can supply the url to an already running instance of the broker. \* **url**: The URL to the external broker instance.
   - **watch-list**:
     The watchlist is a configMap that is used to set the resources e.g. pods,deployments and event types e.g. ADDED, MODIFIED... that Meshync tracks or ignores in the Kubernetes cluster.
-    - **whitelist**: Whitelisted resources are resources that MeshSync should track and is an array of the format
+    - **whitelist**: `spec.watch-list.data.whitelist` is a string containing a JSON array. Each entry has a `Resource` in `<plural>.<version>.<group>` format (for example, `replicasets.v1.apps`) and an `Events` array containing the events to track (`ADDED`, `MODIFIED`, or `DELETED`).
+
+      To override the whitelist in the standalone `meshery-operator` Helm chart, set `meshery-meshsync.watchConfig.whitelist` in your values file to a YAML string containing the JSON array.
+
       ```yaml
-      [
-        #Name of the resource eg replicasets.v1.apps in resource.version.group format
-        Resource string
-        #Events to track, Either ADDED, MODIFIED or DELETED
-        Events   []string
-      ]
+      meshery-meshsync:
+        watchConfig:
+          whitelist: '[{"Resource":"configmaps.v1.","Events":["ADDED"]}]'
       ```
-      The string should be json encoded for example
-      ```yaml
-      '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]}]'
-      ```
+
+      The chart renders the array as a string in the MeshSync resource. Legacy values with an extra layer of quotes, including the chart default, are still accepted. You can also reuse a whitelist string saved from a rendered MeshSync resource as a Helm value.
     - **blacklist**:
       Alternatively one can use the blacklist field to define resources that should be ignored by MeshSync. The resources and their respective events will not be tracked.
       The blacklist is an array of resources of the format **_resource.version.group_** format
