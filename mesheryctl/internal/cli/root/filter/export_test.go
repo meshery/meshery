@@ -87,6 +87,17 @@ func TestExportCmd(t *testing.T) {
 			wantFile: "Kuma-Test.wasm",
 		},
 		{
+			// No mock for /api/filter/{id}: the name lookup must be skipped.
+			name: "by ID with --output-file does not look up the name",
+			args: []string{"export", exportKumaID, "-o", "kuma.wasm"},
+			mocks: []mock{
+				{url: listURL, fixture: "delete.filter.list.api.response.golden", code: 200},
+				{url: base + "/api/filter/download/" + exportKumaID, rawBody: &wasm, code: 200},
+			},
+			wantFile: "kuma.wasm",
+			wantLog:  "Filter " + exportKumaID + " exported to kuma.wasm",
+		},
+		{
 			name: "by name with --output-file",
 			args: []string{"export", "RolloutAndIstio", "--output-file", "out/rollout.wasm"},
 			mocks: []mock{

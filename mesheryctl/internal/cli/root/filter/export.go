@@ -87,8 +87,9 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 			if !isValidName {
 				return ErrFilterNotFound(args[0], subCmdUsed)
 			}
-		} else {
-			// An ID does not carry the name the default file name is built from.
+		} else if strings.TrimSpace(filterExportFlags.OutputFile) == "" {
+			// An ID does not carry the name the default file name is built
+			// from; with --output-file the name is not needed.
 			filter, err := api.Fetch[models.MesheryFilter]("api/filter/" + filterID)
 			if err != nil {
 				return ErrExportFilter(err, filterID, subCmdUsed)
