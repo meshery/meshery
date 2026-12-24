@@ -99,19 +99,17 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
         const expanded = withWindow(source);
         if (!escapeLiteral) return interpolate(expanded, references, render);
         const parts: CustomAllPart[] = [];
+        const literalPart = (literal: string): CustomAllPart => ({
+          literal,
+          escaped: quote === '`' ? literal : escapeStringDelimiter(literal, quote),
+        });
         let offset = 0;
         for (const match of expanded.matchAll(references)) {
-          if (match.index > offset) {
-            const literal = expanded.slice(offset, match.index);
-            parts.push({ literal, escaped: escapeStringDelimiter(literal, quote) });
-          }
+          if (match.index > offset) parts.push(literalPart(expanded.slice(offset, match.index)));
           parts.push(...render(match));
           offset = match.index + match[0].length;
         }
-        if (offset < expanded.length) {
-          const literal = expanded.slice(offset);
-          parts.push({ literal, escaped: escapeStringDelimiter(literal, quote) });
-        }
+        if (offset < expanded.length) parts.push(literalPart(expanded.slice(offset)));
         return parts;
       };
       const formatParts = (parts: CustomAllPart[]) =>
@@ -131,7 +129,7 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
           typeof part === 'string'
             ? part
             : 'literal' in part
-              ? part.escaped
+              ? quotedRegexValue(part.literal, quote)
               : quotedRegexValue(part.glob, quote),
         )
         .join('');

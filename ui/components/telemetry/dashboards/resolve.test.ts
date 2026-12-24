@@ -524,12 +524,49 @@ describe('buildVarValues', () => {
           { name: 'alias', current: ['pre"-$empty-post"'] },
           { name: 'scope', current: ['$__all'], allValue: '$alias' },
         ],
-        String.raw`up{pod=~"pre\"-.*-post\""}`,
+        String.raw`up{pod=~"pre\\x22-.*-post\\x22"}`,
       ],
     ];
     for (const [vars, expected] of cases) {
       expect(resolveExpr('up{pod="$scope"}', buildVarValues(vars), win)).toBe(expected);
     }
+  });
+
+  it('matches single-selection literals verbatim when a custom All matcher upgrades to regex', () => {
+    for (const [value, match, nonMatch] of [
+      ['a.b', 'a.b-1', 'axb-1'],
+      ['a\\b', 'a\\b-1', 'a-1'],
+      ['a[b', 'a[b-1', 'ab-1'],
+      ['a`b', 'a`b-1', 'ab-1'],
+    ] as const) {
+      const vars = buildVarValues([
+        { name: 'inner', current: [value] },
+        { name: 'empty', current: [] },
+        { name: 'alias', current: ['$inner-$empty'] },
+        { name: 'scope', current: ['$__all'], allValue: '$alias' },
+      ]);
+      for (const quote of ['"', "'", '`'] as const) {
+        const query = resolveExpr(`up{pod=${quote}$scope${quote}}`, vars, win);
+        expect(query.startsWith(`up{pod=~${quote}`)).toBe(true);
+        const body = query.slice(`up{pod=~${quote}`.length, -(quote.length + 1));
+        const pattern =
+          quote === '`'
+            ? body
+            : (JSON.parse(`"${body.replaceAll("\\'", "'")}"`) as string);
+        const re = new RegExp(`^(?:${pattern})$`);
+        expect(re.test(match)).toBe(true);
+        expect(re.test(nonMatch)).toBe(false);
+      }
+    }
+  });
+
+  it('does not throw the replacement backtick error for backtick-quoted matchers', () => {
+    const vars = buildVarValues([
+      { name: 'inner', type: 'query', current: ['a`b'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+    ]);
+    expect(resolveExpr('up{pod=`$scope`}', vars, win)).toBe('up{pod=`a`b`}');
+    expect(resolveExpr('up{pod=`$q`}', { q: 'a`b' }, win)).toBe('up{pod=`a`b`}');
   });
 
   it('escapes nested single-value literals once inside label_replace', () => {
