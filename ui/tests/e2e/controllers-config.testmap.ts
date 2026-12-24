@@ -298,8 +298,13 @@ export async function saveDefaults(page: Page): Promise<ConfigDoc> {
  * with no state machine that the per-connection PUT then fails against
  * with a 500. Registering here - the same kubeconfig import the wizard
  * performs, through the API - makes each case self-sufficient wherever
- * it lands. Returns null only when there is no host kubeconfig to
- * register from (a local machine without a cluster).
+ * it lands. The import renames the context first: a connection's identity
+ * is derived from its context name, so re-importing the deleted
+ * connection's own kubeconfig would resolve to that same deleted row
+ * instead of registering a fresh one, while a renamed context pointing
+ * at the same cluster registers as this spec's own connection. Returns
+ * null only when there is no host kubeconfig to register from (a local
+ * machine without a cluster).
  */
 export async function ensureConnectedConnection(
   request: APIRequestContext,
@@ -312,12 +317,21 @@ export async function ensureConnectedConnection(
   const kubeconfigPath = path.join(os.homedir(), '.kube', 'config');
   if (!fs.existsSync(kubeconfigPath)) return null;
 
+  // Rename the current context (and every reference to it - cluster and
+  // user entries usually share the name) so the import registers a new
+  // connection instead of resolving to an existing, possibly deleted, one.
+  const kubeconfig = fs.readFileSync(kubeconfigPath, 'utf8');
+  const currentContext = kubeconfig.match(/^current-context:\s*(\S+)\s*$/m)?.[1];
+  const renamed = currentContext
+    ? kubeconfig.split(currentContext).join(`${currentContext}-controllers-config`)
+    : kubeconfig;
+
   const imported = await request.post('/api/system/kubernetes', {
     multipart: {
       k8sfile: {
         name: 'kubeconfig',
         mimeType: 'application/octet-stream',
-        buffer: fs.readFileSync(kubeconfigPath),
+        buffer: Buffer.from(renamed),
       },
     },
     timeout: 90_000,
