@@ -412,6 +412,7 @@ func (h *Handler) applyControllersConfigToConnection(
 			h.log.Debugf("controllers config: skipped operator controllers config apply for disconnected connection %s; configuration applies on next connect", connectionID)
 			return
 		}
+		lifecycleCtx := machineCtx.LifecycleContext()
 		kubeClient, err := k8sCtx.GenerateKubeHandler()
 		if err != nil {
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
@@ -419,11 +420,7 @@ func (h *Handler) applyControllersConfigToConnection(
 		}
 		applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		apply := h.applyControllersConfigToCluster
-		if apply == nil {
-			apply = models.ApplyControllersConfigToCluster
-		}
-		result, err := apply(applyCtx, h.log, kubeClient, merged)
+		result, err := machineCtx.ApplyControllersConfig(applyCtx, lifecycleCtx, kubeClient, merged, h.applyControllersConfigToCluster)
 		if err != nil {
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
 			return
@@ -431,8 +428,12 @@ func (h *Handler) applyControllersConfigToConnection(
 		// Cluster apply intentionally runs outside the lifecycle lock. Guard
 		// success publication separately so a disconnect during the apply
 		// cannot produce a misleading completion event.
+		description := "Controllers configuration applied to the cluster."
+		if result != nil && result.Pending {
+			description = "Controllers configuration saved. The remaining settings will be applied when Meshery Operator has deployed MeshSync."
+		}
 		stillConnected, guardErr := machineCtx.WithConnectedK8sContext(func(_ models.K8sContext) error {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, description, map[string]interface{}{"connectionId": connectionID, "result": result})
 			return nil
 		})
 		if guardErr != nil {

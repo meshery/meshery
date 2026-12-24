@@ -205,8 +205,11 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			// and the MeshSync deployment. An empty resolved configuration is
 			// applied too: it withdraws previously-applied fields (cleared
 			// while the connection was down) and heals drift. Targets that do
-			// not exist yet (the operator is still coming up) are skipped and
-			// re-applied on the next connect or configuration change.
+			// not exist yet (the operator is still coming up) are skipped, and
+			// the settings are retried until the MeshSync Deployment exists.
+			if meshsyncDeploymentMode != connections.MeshsyncDeploymentModeOperator {
+				machinectx.StopControllersConfigRetry()
+			}
 			if meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
 				kubeClient, errClient := k8sCtx.GenerateKubeHandler()
 				if errClient != nil {
@@ -215,7 +218,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 					// Derive from the connection's lifecycle context so Disconnect/Delete
 					// cancels in-flight cluster applies without tying them to the HTTP request.
 					applyCtx, cancelApply := context.WithTimeout(lifecycleCtx, 2*time.Minute)
-					if _, errApply := models.ApplyControllersConfigToCluster(applyCtx, machinectx.log, kubeClient, mergedControllersConfig); errApply != nil {
+					if _, errApply := machinectx.ApplyControllersConfig(applyCtx, lifecycleCtx, kubeClient, mergedControllersConfig, nil); errApply != nil {
 						machinectx.log.Error(errApply)
 					}
 					cancelApply()

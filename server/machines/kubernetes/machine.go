@@ -142,6 +142,13 @@ type MachineCtx struct {
 	beforeFastPathLock  func()
 	stopMeshSyncFn      func(context.Context, string) // hook to record MeshSync handler stops in tests
 	lastKnownServerID   *core.Uuid                    // last non-nil server ID, survives a refresh that drops it
+
+	// controllersConfigRetryLock guards the pending controllers configuration
+	// retry. It is not held across I/O or while taking another lock.
+	controllersConfigRetryLock     sync.Mutex
+	controllersConfigRetry         *controllersConfigRetry
+	controllersConfigGeneration    uint64
+	controllersConfigRetryInterval time.Duration // tests shorten it, zero means the default
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.

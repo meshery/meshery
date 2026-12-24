@@ -59,6 +59,9 @@ type ControllersConfigApplyResult struct {
 	DeploymentOverlayApplied bool     `json:"deploymentOverlayApplied"`
 	MeshSyncRestarted        bool     `json:"meshSyncRestarted"`
 	Skipped                  []string `json:"skipped,omitempty"`
+	// Pending is set when there are settings to apply but the MeshSync
+	// Deployment does not exist yet, so the apply has to run again.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // ApplyControllersConfigToCluster propagates the merged (explicitly-set)
@@ -80,8 +83,8 @@ type ControllersConfigApplyResult struct {
 // watch-list at startup only, so a watch-list change also triggers a rolling
 // restart of the MeshSync Deployment. Absent CRs or Deployment (operator not
 // deployed yet, or embedded-mode cluster) are skipped and reported, not
-// treated as errors: configuration re-applies when the connection
-// reconnects.
+// treated as errors. Pending tells the caller to apply again once the
+// Deployment exists.
 func ApplyControllersConfigToCluster(
 	ctx context.Context,
 	log logger.Handler,
@@ -109,6 +112,8 @@ func ApplyControllersConfigToCluster(
 
 	if err := applyMeshSyncDeploymentOverlay(ctx, kubeClient, merged.Meshsync, watchListChanged, result); err != nil {
 		applyErrs = append(applyErrs, err)
+	} else if !result.DeploymentOverlayApplied {
+		result.Pending = merged.Meshsync != nil || merged.Broker != nil
 	}
 
 	if len(applyErrs) > 0 {
@@ -329,6 +334,16 @@ func applyBrokerCR(
 	}
 	result.BrokerCRPatched = true
 	return nil
+}
+
+// MeshSyncDeploymentExists reports whether Meshery Operator has created the
+// MeshSync Deployment.
+func MeshSyncDeploymentExists(ctx context.Context, kubeClient *mesherykube.Client) (bool, error) {
+	_, err := kubeClient.KubeClient.AppsV1().Deployments(controllersNamespace).Get(ctx, meshSyncDeploymentName, metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // applyMeshSyncDeploymentOverlay server-side-applies Meshery Server's

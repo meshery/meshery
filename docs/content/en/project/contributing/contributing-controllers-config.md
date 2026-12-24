@@ -486,7 +486,8 @@ by it - the per-connection editor renders a setting the effective mode cannot
 apply as inert, marks it **Not applied**, and says why in the form body rather
 than in a tooltip. Values already stored for such a setting are kept and shown
 as dormant with a control to clear them; they become live again if the
-connection moves to `operator` mode.
+connection moves to `operator` mode, because `setMeshsyncMode` applies the
+resolved configuration after it has switched the connection to `operator`.
 
 The server-wide defaults editor annotates instead of disabling: its mode is only
 what *inheriting* connections get, and a connection that overrides the mode to
@@ -517,8 +518,12 @@ these env names, args, or the restart annotation, so ownership stays disjoint.
 
 Absent custom resources or Deployment (operator not deployed yet, embedded-mode
 cluster) are **skipped and reported** in `ControllersConfigApplyResult.Skipped`,
-not treated as errors: the configuration re-applies when the connection
-reconnects.
+not treated as errors. When the MeshSync Deployment is missing and there are
+settings to apply, `Pending` is also set and `MachineCtx.ApplyControllersConfig`
+keeps retrying in the background until Meshery Operator has created the
+Deployment and the settings are applied. Each connection has at most one such
+retry. It ends when a newer apply replaces it, when the deployment mode changes,
+or when the connection is disconnected or deleted.
 
 ## Non-layered settings that govern the same components
 
@@ -753,7 +758,11 @@ Unit coverage that exists today:
   in progress can finish after disconnect without publishing its success event.
   The tests also exercise context snapshots under concurrent refreshes.
 - `server/handlers/connection_action_handler_test.go` - `setMeshsyncMode`
-  event suppression when redeploy fails or the connection is disconnected.
+  event suppression when redeploy fails or the connection is disconnected, and
+  applying the saved settings after a switch to `operator`.
+- `server/machines/kubernetes/controllers_config_test.go` - the retry for a
+  missing MeshSync Deployment: it applies once the Deployment exists, newer
+  settings replace it, and it stops on disconnect or a mode change.
 
 End-to-end coverage lives in `ui/tests/e2e/controllers-config.spec.ts`, keyed to
 the **Operator, MeshSync & Broker Settings** Test Plan Test Group via the Allure

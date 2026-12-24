@@ -22,8 +22,11 @@ import (
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
+	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 )
 
 func newConnectionActionTestHandler(t *testing.T) *Handler {
@@ -256,6 +259,52 @@ func TestSetMeshsyncMode_DisconnectedSkipsSuccessEvent(t *testing.T) {
 
 	if persisted := s.provider.snapshot(); len(persisted) != 0 {
 		t.Fatalf("persisted %d events for disconnected mode reconciliation, want 0", len(persisted))
+	}
+}
+
+// Settings saved in embedded mode have to reach the cluster when the connection
+// moves to operator mode, without saving them again.
+func TestSetMeshsyncMode_AppliesSavedSettingsInOperatorMode(t *testing.T) {
+	for _, tt := range []struct {
+		from, to  connections.MeshsyncDeploymentMode
+		wantApply bool
+	}{
+		{connections.MeshsyncDeploymentModeEmbedded, connections.MeshsyncDeploymentModeOperator, true},
+		{connections.MeshsyncDeploymentModeOperator, connections.MeshsyncDeploymentModeEmbedded, false},
+	} {
+		t.Run(string(tt.to), func(t *testing.T) {
+			s := newTrackedControllersConfigTestSetup(t, tt.from)
+			s.machineCtx.OperatorTracker = models.NewOperatorTracker(true)
+			s.provider.stored[s.connID].Metadata[connections.ControllersConfigMetadataKey] = `{"meshsync":{"outputNamespaces":["team-a"]}}`
+			applied := make(chan *controllersconfig.MesheryControllersConfig, 1)
+			s.handler.applyControllersConfigToCluster = func(_ context.Context, _ logger.Handler, _ *mesherykube.Client, merged *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+				applied <- merged
+				return &models.ControllersConfigApplyResult{}, nil
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/"+s.connID.String()+"/actions",
+				strings.NewReader(`{"action":"setMeshsyncMode","mode":"`+string(tt.to)+`"}`))
+			req = withToken(mux.SetURLVars(req, map[string]string{"connectionId": s.connID.String()}))
+			rec := httptest.NewRecorder()
+			s.handler.PerformConnectionAction(rec, req, nil, &models.User{ID: s.userID}, s.provider)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+			}
+
+			select {
+			case merged := <-applied:
+				if !tt.wantApply {
+					t.Fatal("embedded mode wrote settings to the cluster")
+				}
+				if merged.Meshsync == nil || len(merged.Meshsync.OutputNamespaces) != 1 || merged.Meshsync.OutputNamespaces[0] != "team-a" {
+					t.Fatalf("applied %+v, want the saved output namespace", merged.Meshsync)
+				}
+			case <-time.After(2 * time.Second):
+				if tt.wantApply {
+					t.Fatal("the saved settings were not applied after the switch to operator mode")
+				}
+			}
+		})
 	}
 }
 

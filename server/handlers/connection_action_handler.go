@@ -234,6 +234,14 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 		}).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		h.log.Info(description)
+
+		// Embedded MeshSync was started with the saved settings. In operator
+		// mode they still have to be written to the cluster.
+		if newMode == connections.MeshsyncDeploymentModeOperator {
+			h.applyControllersConfigToConnection(detachedCtx, connectionID, metadata, token, userID, provider, func() *events.EventBuilder {
+				return events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
+			})
+		}
 	}()
 
 	writeJSONMessage(w, updated, http.StatusOK)
@@ -406,6 +414,9 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 	if machineCtx == nil || machineCtx.MesheryCtrlsHelper == nil {
 		return false, ErrMeshsyncReconcile(fmt.Sprintf("machine context or controllers helper is nil for connection %s", connectionID))
 	}
+
+	// A retry left from the previous mode must not write to the cluster anymore.
+	machineCtx.StopControllersConfigRetry()
 
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
 	connected, err := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {

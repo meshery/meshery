@@ -722,7 +722,7 @@ func TestApplyControllersConfigRestartsMeshSyncOnlyOnWatchListChange(t *testing.
 // TestApplyControllersConfigReportsAbsentTargetsAsSkipped covers the skip
 // contract: an operator that has not deployed yet, and an embedded-mode
 // cluster that never will, are reported in Skipped rather than raised as
-// errors, because the configuration re-applies when the connection reconnects.
+// errors. Pending asks the caller to apply again, unless nothing is set.
 func TestApplyControllersConfigReportsAbsentTargetsAsSkipped(t *testing.T) {
 	t.Run("nothing deployed", func(t *testing.T) {
 		cluster := newCCFakeCluster(t)
@@ -736,6 +736,9 @@ func TestApplyControllersConfigReportsAbsentTargetsAsSkipped(t *testing.T) {
 		}
 		if result.MeshSyncCRPatched || result.BrokerCRPatched || result.DeploymentOverlayApplied || result.MeshSyncRestarted {
 			t.Errorf("nothing is deployed, yet the result reports writes: %+v", result)
+		}
+		if !result.Pending {
+			t.Error("settings are waiting for the Deployment, yet the result is not pending")
 		}
 		if len(result.Skipped) != 3 {
 			t.Fatalf("Skipped = %#v, want one entry per absent target", result.Skipped)
@@ -754,6 +757,16 @@ func TestApplyControllersConfigReportsAbsentTargetsAsSkipped(t *testing.T) {
 		}
 	})
 
+	t.Run("nothing deployed and nothing set", func(t *testing.T) {
+		result, err := newCCFakeCluster(t).apply(nil)
+		if err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		if result.Pending {
+			t.Errorf("there is nothing to apply later, yet the result is pending: %+v", result)
+		}
+	})
+
 	t.Run("custom resources absent, deployment present", func(t *testing.T) {
 		cluster := newCCFakeCluster(t, ccDeploymentPath)
 
@@ -763,7 +776,7 @@ func TestApplyControllersConfigReportsAbsentTargetsAsSkipped(t *testing.T) {
 		if err != nil {
 			t.Fatalf("apply: %v", err)
 		}
-		if !result.DeploymentOverlayApplied {
+		if !result.DeploymentOverlayApplied || result.Pending {
 			t.Errorf("the present Deployment was not written: %+v", result)
 		}
 		if result.MeshSyncCRPatched || result.BrokerCRPatched {
