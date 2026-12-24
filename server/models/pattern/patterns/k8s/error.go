@@ -6,7 +6,7 @@ import (
 
 const (
 	ErrDryRunCode       = "meshery-server-1318"
-	ErrWaitForReadyCode = "meshery-server-1532"
+	ErrWaitForReadyCode = "meshery-server-1535"
 )
 
 func ErrDryRun(err error, obj string) error {
