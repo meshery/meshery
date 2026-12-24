@@ -9,8 +9,10 @@ import { notificationCenterApi } from '../notificationCenter';
 import { rtkErrorMiddleware } from '../../store/middleware/rtkErrorMiddleware';
 import eventsReducer, {
   pushEvent,
+  selectCheckedEvents,
   selectEvents,
   selectIsEventVisible,
+  updateIsEventChecked,
 } from '../../store/slices/events';
 import { createLocalEventId } from '../../utils/localEvents';
 
@@ -28,11 +30,24 @@ describe('notificationCenter – events that exist only in the browser', () => {
     selectEvents(store.getState())
       .map(({ id }) => id)
       .filter((id) => selectIsEventVisible(store.getState(), id));
+  const checkedIds = () => selectCheckedEvents(store.getState()).map(({ id }) => id);
   const statusOf = (id: string) => store.getState().events.entities[id].status;
+
+  let nextResponse: (() => Promise<Response>) | null;
+
+  const deferFetch = () => {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>((res) => {
+      resolve = res;
+    });
+    nextResponse = () => promise;
+    return () => resolve(new Response('{}', { status: responseStatus }));
+  };
 
   beforeEach(() => {
     requests = [];
     responseStatus = 200;
+    nextResponse = null;
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubGlobal(
       'fetch',
@@ -43,6 +58,11 @@ describe('notificationCenter – events that exist only in the browser', () => {
           path: new URL(request.url).pathname,
           body: body ? JSON.parse(body) : null,
         });
+        if (nextResponse) {
+          const respond = nextResponse;
+          nextResponse = null;
+          return respond();
+        }
         return new Response('{}', { status: responseStatus });
       }),
     );
@@ -143,17 +163,37 @@ describe('notificationCenter – events that exist only in the browser', () => {
     expect(visibleIds()).toContain(SERVER_ID);
   });
 
-  it('still changes local events when the server refuses a mixed bulk request', async () => {
+  it('changes and unchecks local events immediately even when the server refuses a mixed bulk request', async () => {
     responseStatus = 500;
     const serverStatus = statusOf(SERVER_ID);
+    store.dispatch(updateIsEventChecked({ id: localId, value: true }));
+    store.dispatch(updateIsEventChecked({ id: SERVER_ID, value: true }));
 
-    await store.dispatch(
+    const resolveUpdate = deferFetch();
+    const updateRequest = store.dispatch(
       updateEvents.initiate({ ids: [localId, SERVER_ID], updatedFields: { status: 'read' } }),
     );
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect([statusOf(localId), statusOf(SERVER_ID)]).toEqual(['read', serverStatus]);
+    expect(checkedIds()).toEqual([SERVER_ID]);
 
-    await store.dispatch(deleteEvents.initiate({ ids: [localId, SERVER_ID] }));
+    resolveUpdate();
+    await updateRequest;
+    expect([statusOf(localId), statusOf(SERVER_ID)]).toEqual(['read', serverStatus]);
+    expect(checkedIds()).toEqual([SERVER_ID]);
+
+    store.dispatch(updateIsEventChecked({ id: localId, value: true }));
+    const resolveDelete = deferFetch();
+    const deleteRequest = store.dispatch(deleteEvents.initiate({ ids: [localId, SERVER_ID] }));
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
     expect(visibleIds()).not.toContain(localId);
     expect(visibleIds()).toContain(SERVER_ID);
+    expect(checkedIds()).toEqual([SERVER_ID]);
+
+    resolveDelete();
+    await deleteRequest;
+    expect(visibleIds()).not.toContain(localId);
+    expect(visibleIds()).toContain(SERVER_ID);
+    expect(checkedIds()).toEqual([SERVER_ID]);
   });
 });

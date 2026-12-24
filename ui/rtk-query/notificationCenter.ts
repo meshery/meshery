@@ -190,22 +190,13 @@ export const notificationCenterApi = api
 
         async onQueryStarted({ ids, updatedFields }, { dispatch, queryFulfilled }) {
           const { localIds, serverIds } = splitEventIds(ids);
-          const applyTo = (eventIds) =>
-            dispatch(
-              updateEvents(
-                eventIds.map((id) => ({
-                  id,
-                  changes: {
-                    ...updatedFields,
-                  },
-                })),
-              ),
-            );
+          const applyTo = (eventIds, changes) =>
+            dispatch(updateEvents(eventIds.map((id) => ({ id, changes }))));
 
           // Local events don't depend on the server accepting the request.
-          if (localIds.length > 0) applyTo(localIds);
+          if (localIds.length > 0) applyTo(localIds, { ...updatedFields, checked: false });
           const res = await safeQueryResolve(queryFulfilled);
-          if (res && serverIds.length > 0) applyTo(serverIds);
+          if (res && serverIds.length > 0) applyTo(serverIds, { ...updatedFields });
         },
 
         invalidatesTags: (_result, _error, { ids }) =>
@@ -228,7 +219,19 @@ export const notificationCenterApi = api
           const { localIds, serverIds } = splitEventIds(ids);
 
           // Local events don't depend on the server accepting the request.
-          if (localIds.length > 0) dispatch(deleteEvents({ ids: localIds }));
+          if (localIds.length > 0) {
+            dispatch(
+              updateEvents(
+                localIds.map((id) => ({
+                  id,
+                  changes: {
+                    is_deleted: true,
+                    checked: false,
+                  },
+                })),
+              ),
+            );
+          }
           const res = await safeQueryResolve(queryFulfilled);
           if (res && serverIds.length > 0) dispatch(deleteEvents({ ids: serverIds }));
         },
