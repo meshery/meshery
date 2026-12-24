@@ -319,10 +319,11 @@ const ExtensionsComponent = () => {
     const reader = new FileReader();
     reader.addEventListener("load", (event) => {
       const name = randomApplicationNameGenerator();
-      // Meshery Server decodes `file` from an array of bytes, as Meshery UI sends it.
+      // Meshery Server decodes `file` from an array of bytes, as Meshery UI sends it,
+      // and validates the file extension case-sensitively.
       const body = JSON.stringify({
         name,
-        fileName: file.name,
+        fileName: file.name.replace(/\.ya?ml$/i, (ext) => ext.toLowerCase()),
         file: Array.from(new Uint8Array(event.target.result)),
       });
 
