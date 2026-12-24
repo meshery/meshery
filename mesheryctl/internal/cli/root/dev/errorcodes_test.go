@@ -222,6 +222,30 @@ func TestCopyErrorutilSources(t *testing.T) {
 	}
 }
 
+// A worktree or clone nested in the checkout is not part of the tree CI sees.
+func TestCopyErrorutilSourcesSkipsNestedCheckouts(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, ".git", "HEAD"), "ref: refs/heads/master")
+	writeFile(t, filepath.Join(root, "server", "handlers", "error.go"), "package handlers")
+	writeFile(t, filepath.Join(root, ".claude", "worktrees", "foo", ".git"), "gitdir: ../../../.git/worktrees/foo")
+	writeFile(t, filepath.Join(root, ".claude", "worktrees", "foo", "server", "handlers", "error.go"), "package handlers")
+	writeFile(t, filepath.Join(root, "vendor-clone", ".git", "HEAD"), "ref: refs/heads/main")
+	writeFile(t, filepath.Join(root, "vendor-clone", "x.go"), "package x")
+
+	dst := filepath.Join(t.TempDir(), "src")
+	if err := copyErrorutilSources(root, dst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "server", "handlers", "error.go")); err != nil {
+		t.Errorf("server/handlers/error.go was not copied: %v", err)
+	}
+	for _, p := range []string{".claude/worktrees/foo/server/handlers/error.go", "vendor-clone/x.go"} {
+		if _, err := os.Stat(filepath.Join(dst, p)); err == nil {
+			t.Errorf("%s is in a nested checkout and should not be copied", p)
+		}
+	}
+}
+
 // errorutil in CI fails on a .go link it cannot read, so the copy must fail
 // too instead of leaving the file out.
 func TestCopyErrorutilSourcesFailsOnDanglingLink(t *testing.T) {

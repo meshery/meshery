@@ -149,6 +149,12 @@ func copyErrorutilSources(root, dst string) error {
 			if info, err := d.Info(); err == nil && os.SameFile(info, dstInfo) {
 				return filepath.SkipDir
 			}
+			// A nested checkout (a worktree has a .git file, a clone a .git
+			// directory) is untracked here and never reaches CI; copying it
+			// would report every one of its codes as a duplicate.
+			if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !strings.HasSuffix(d.Name(), ".go") && d.Name() != "component_info.json" {
