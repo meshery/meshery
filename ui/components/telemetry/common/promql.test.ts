@@ -292,6 +292,63 @@ describe('label_replace in Grafana dashboards', () => {
   const query = (arg: string, pattern = '"(?P<app>.+)"') =>
     `label_replace(up, "service", ${arg}, "job", ${pattern})`;
 
+  it('resolves aliases with quoted identifiers before escaping replacement data', () => {
+    const vars = { 'a"b': 'ok', outer: '[[a"b]]' };
+    expect(resolveExpr('label_replace(up, "service", "$outer", "job", ".*")', vars, win)).toBe(
+      'label_replace(up, "service", "ok", "job", ".*")',
+    );
+  });
+
+  it.each(['[[a"b]]', '${a"b}'])('diagnoses quoted alias syntax %s', (alias) => {
+    const vars = { 'a"b': 'ok', outer: alias };
+    expect(resolveExpr('label_replace(up, "service", "$outer", "job", ".*")', vars, win)).toBe(
+      'label_replace(up, "service", "ok", "job", ".*")',
+    );
+  });
+
+  it('escapes line feeds in quoted ordinary and pre-escaped replacements', () => {
+    const ordinary = { value: 'first\nsecond' };
+    expect(resolveExpr('label_replace(up, "service", "$value", "job", ".*")', ordinary, win)).toBe(
+      String.raw`label_replace(up, "service", "first\nsecond", "job", ".*")`,
+    );
+
+    const multi = buildVarValues([
+      { name: 'scope', type: 'query', current: ['first\nsecond', 'third\nfourth'] },
+    ]);
+    expect(resolveExpr('label_replace(up, "service", "$scope", "job", ".*")', multi, win)).toBe(
+      String.raw`label_replace(up, "service", "first\nsecond|third\nfourth", "job", ".*")`,
+    );
+  });
+
+  it('preserves literal line feeds in backtick replacements', () => {
+    const vars = { value: 'first\nsecond' };
+    expect(resolveExpr('label_replace(up, "service", `$value`, "job", ".*")', vars, win)).toBe(
+      'label_replace(up, "service", `first\nsecond`, "job", ".*")',
+    );
+  });
+
+  it.each([
+    ['a"b', String.raw`a\"b`],
+    [String.raw`a\b`, String.raw`a\\b`],
+  ])('keeps a literal custom-All selection %s as an exact matcher', (selection, escaped) => {
+    const vars = buildVarValues([
+      { name: 'inner', type: 'query', current: [selection] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+    ]);
+    expect(resolveExpr('up{pod="$scope"}', vars, win)).toBe(`up{pod="${escaped}"}`);
+  });
+
+  it('escapes single selections returned by custom All in replacements and matchers', () => {
+    const vars = buildVarValues([
+      { name: 'inner', type: 'query', current: ['a"b\\c'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+    ]);
+    expect(resolveExpr('label_replace(up, "service", "$scope", "job", ".*")', vars, win)).toBe(
+      String.raw`label_replace(up, "service", "a\"b\\c", "job", ".*")`,
+    );
+    expect(resolveExpr('up{pod="$scope"}', vars, win)).toBe(String.raw`up{pod="a\"b\\c"}`);
+  });
+
   it('rejects embedded backticks in raw replacement strings', () => {
     expect(() => resolveExpr(query('`$q`'), { q: 'a`b' }, win)).toThrow(
       'PromQL raw string replacement cannot contain a backtick',

@@ -1,4 +1,5 @@
 import {
+  escapeStringDelimiter,
   interpolate,
   PRE_ESCAPED_VARS,
   quotedRegexValue,
@@ -14,7 +15,7 @@ export { resolveExpr } from '../common/promql';
 // Grafana's "all" sentinel for template variables.
 const ALL_VALUE = '$__all';
 
-type CustomAllPart = string | { glob: string };
+type CustomAllPart = string | { glob: string } | { literal: string; escaped: string };
 
 // Escapes regex metacharacters so multi-value selections match literally inside
 // PromQL regex matchers (`=~` / `!~`). Character classes (`[.]`, `[$]`, ...)
@@ -51,7 +52,11 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
     (root: string, allValue: string): RenderCustomAll =>
     (quote, withWindow, replacement) => {
       const textOf = (parts: CustomAllPart[]) =>
-        parts.map((part) => (typeof part === 'string' ? part : part.glob)).join('');
+        parts
+          .map((part) =>
+            typeof part === 'string' ? part : 'literal' in part ? part.literal : part.glob,
+          )
+          .join('');
       const expand = (source: string, parents: string[], deferGlob = false): CustomAllPart[] => {
         const render = ([
           ref,
@@ -71,7 +76,15 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
           const defer = deferGlob || regex || current.length > 1;
           const values = current.map((value) => expand(value, path, defer));
           if (values.length === 1) {
-            return regex ? [quotedRegexValue(textOf(values[0]!), quote)] : values[0]!;
+            if (regex) return [quotedRegexValue(textOf(values[0]!), quote)];
+            const parts = values[0]!;
+            return defer
+              ? parts
+              : parts.map((part) =>
+                  typeof part === 'string'
+                    ? { literal: part, escaped: escapeStringDelimiter(part, quote) }
+                    : part,
+                );
           }
           if (!regex) return [{ glob: `{${values.map(textOf).join(',')}}` }];
           const patterns = values.map((parts) => quotedRegexValue(textOf(parts), quote));
@@ -86,6 +99,7 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
         parts
           .map((part) => {
             if (typeof part === 'string') return part;
+            if ('literal' in part) return part.escaped;
             if (quote !== '"' && quote !== "'") return part.glob;
             const escaped = JSON.stringify(part.glob).slice(1, -1);
             return quote === '"' ? escaped : escaped.replaceAll('\\"', '"').replaceAll("'", "\\'");
@@ -94,7 +108,13 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
       const parts = expand(allValue, [root]);
       const value = formatParts(parts);
       const regex = parts
-        .map((part) => (typeof part === 'string' ? part : quotedRegexValue(part.glob, quote)))
+        .map((part) =>
+          typeof part === 'string'
+            ? part
+            : 'literal' in part
+              ? part.literal
+              : quotedRegexValue(part.glob, quote),
+        )
         .join('');
       const pattern = parts.some(
         (part) => typeof part === 'string' && /[\\^$*+?()[\]{}|]/.test(part),

@@ -69,7 +69,7 @@ function rejectEmbeddedRawStringBacktick(value: string, quote: string): string {
   return value;
 }
 
-function escapeStringDelimiter(value: string, quote: string): string {
+export function escapeStringDelimiter(value: string, quote: string): string {
   // Backtick strings are raw and cannot represent an embedded backtick.
   rejectEmbeddedRawStringBacktick(value, quote);
   if (quote !== '"' && quote !== "'") return value;
@@ -77,6 +77,11 @@ function escapeStringDelimiter(value: string, quote: string): string {
   let result = '';
   for (let i = 0; i < value.length; i++) {
     const char = value[i];
+
+    if (char === '\n') {
+      result += '\\n';
+      continue;
+    }
 
     if (char === '\\') {
       if (value[i + 1] === '\\') {
@@ -105,6 +110,27 @@ function escapeStringDelimiter(value: string, quote: string): string {
   }
 
   return result;
+}
+
+function escapeStringDelimiterPreservingReferences(
+  value: string,
+  quote: string,
+  references: RegExp,
+): string {
+  if (quote === '`') return escapeStringDelimiter(value, quote);
+
+  const pattern = new RegExp(references.source, 'g');
+  let result = '';
+  let offset = 0;
+
+  for (const match of value.matchAll(pattern)) {
+    const index = match.index!;
+    result += escapeStringDelimiter(value.slice(offset, index), quote);
+    result += match[0];
+    offset = index + match[0].length;
+  }
+
+  return result + escapeStringDelimiter(value.slice(offset), quote);
 }
 
 function captureNames(literal: string): Set<string> {
@@ -571,9 +597,9 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
           const text =
             preEscaped?.get(key) === v
               ? quote === '"'
-                ? v
+                ? v.replace(/\n/g, '\\n')
                 : escapeStringDelimiter(stringValue('"' + v + '"'), quote)
-              : escapeStringDelimiter(v, quote);
+              : escapeStringDelimiterPreservingReferences(v, quote, refs);
           return body(text, [...parents, key]);
         }).slice(1, -1);
       return quote + body(literal.slice(1, -1), []) + quote;
