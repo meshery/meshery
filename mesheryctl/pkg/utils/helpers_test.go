@@ -388,6 +388,12 @@ func TestAskForConfirmation(t *testing.T) {
 			want:     true,
 		},
 		{
+			name:     "a no without a newline before stdin closes is used",
+			question: "question?",
+			input:    "n",
+			want:     false,
+		},
+		{
 			name:     "an unrecognized answer without a newline returns an error",
 			question: "question?",
 			input:    "maybe",
@@ -625,6 +631,8 @@ func TestAskForInput(t *testing.T) {
 }
 
 func TestAskForInputAnswerWithoutNewline(t *testing.T) {
+	stdin := os.Stdin
+	t.Cleanup(func() { os.Stdin = stdin })
 	for input, wantErr := range map[string]bool{"data2": false, "nope": true} {
 		r, w, err := os.Pipe()
 		if err != nil {
@@ -636,11 +644,9 @@ func TestAskForInputAnswerWithoutNewline(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = w.Close()
-		stdin := os.Stdin
 		os.Stdin = r
 
 		got, err := AskForInput("Prompt", []string{"data1", "data2"})
-		os.Stdin = stdin
 		_ = r.Close()
 		if wantErr {
 			if err == nil {
