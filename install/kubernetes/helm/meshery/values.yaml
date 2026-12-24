@@ -60,13 +60,29 @@ rbac:
   nodes: false
 
 serviceAccount:
-  # The name of the service account to use.
-  # If not set and create is true, a name is generated using the fullname template
+  # -- Create the Meshery Server ServiceAccount. Set false to use an existing account named by serviceAccount.name.
+  create: true
+  # -- ServiceAccount Meshery Server runs as. When empty and create is true, it is named after the release (the fullname template).
   name: "meshery-server"
 
 podSecurityContext:
   {}
   # fsGroup: 2000
+
+# Keep the Meshery Server database in a PersistentVolumeClaim, so that it survives pod replacement.
+# The volume holds stored credentials: restrict who can read it. Requires replicaCount 1.
+persistence:
+  # -- Store the Meshery Server database in a PersistentVolumeClaim.
+  enabled: false
+  # -- Use this existing PersistentVolumeClaim in the release namespace instead of creating one.
+  existingClaim: ""
+  # -- StorageClass of the created claim. Empty uses the cluster's default.
+  storageClass: ""
+  # -- Access modes of the created claim.
+  accessModes:
+    - ReadWriteOnce
+  # -- Requested size of the created claim.
+  size: 5Gi
 
 annotations: {}
 
