@@ -190,4 +190,5 @@ func TestErrConnectingToServerReadsAsOneSentence(t *testing.T) {
 
 	assert.True(t, strings.HasPrefix(msg, "Unable to communicate with Meshery server: dial tcp 127.0.0.1:9081: connect: connection refused |"), msg)
 	assert.NotContains(t, msg, "refused.See")
+	assert.Contains(t, msg, "https://docs.meshery.io")
 }
