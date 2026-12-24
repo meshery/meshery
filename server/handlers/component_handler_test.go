@@ -490,6 +490,8 @@ func TestExportModel_OCIReadError(t *testing.T) {
 	}()
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	assert.Empty(t, resp.Header.Get("Content-Disposition"))
+	assert.NotEqual(t, "application/x-tar", resp.Header.Get("Content-Type"))
+	assert.Empty(t, resp.Header.Get("Content-Length"))
 	body := rw.Body.String()
 	assert.Contains(t, body, ErrExportModelCode)
 	assert.Contains(t, body, "OCI artifact read")
