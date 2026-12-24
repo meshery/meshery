@@ -270,6 +270,16 @@ func Test_windowsVolumes(t *testing.T) {
 			want:    []string{"/var/run/docker.sock:/var/run/docker.sock"},
 		},
 		{
+			name: "only a volume with HOME on both sides is left out",
+			home: `C:\Users\me`,
+			volumes: []string{
+				"$HOME/.minikube:$HOME/.minikube:ro",
+				"minikube-data:$HOME/.minikube",
+				"/data/minikube:$HOME/.minikube",
+			},
+			want: []string{"minikube-data:$HOME/.minikube", "/data/minikube:$HOME/.minikube"},
+		},
+		{
 			name:    "unknown home changes nothing",
 			home:    "",
 			volumes: []string{"$HOME/.kube:/home/appuser/.kube:ro"},

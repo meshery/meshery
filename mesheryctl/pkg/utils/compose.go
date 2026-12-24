@@ -81,11 +81,14 @@ func HostVolumes(volumes []string) []string {
 // instead of the user's .kube folder. HostVolumes finds the home folder the way
 // kubectl does. As on other systems, KUBECONFIG is not read.
 //
-// A volume that also has $HOME on the container side is left out. That is the
-// .minikube mount: it repeats the host path because a minikube kubeconfig holds
-// absolute certificate paths, but a Windows path cannot exist inside a Linux
-// container and Docker refuses to start one with such a mount.
+// A volume with $HOME on both sides is left out. That is the .minikube mount: it
+// repeats the host path because a minikube kubeconfig holds absolute certificate
+// paths, but a Windows path cannot exist inside a Linux container and Docker
+// refuses to start one with such a mount.
 func windowsVolumes(home string, volumes []string) []string {
+	// Not expected in practice: HomeDir falls back to USERPROFILE, and mesheryctl
+	// exits at startup when that is not set (SetFileLocation). There is no folder
+	// to put in, so the volumes stay as they are.
 	if home == "" {
 		return volumes
 	}
@@ -94,10 +97,10 @@ func windowsVolumes(home string, volumes []string) []string {
 
 	converted := make([]string, 0, len(volumes))
 	for _, volume := range volumes {
-		if strings.Contains(volume, ":$HOME/") {
-			continue
-		}
 		if path, ok := strings.CutPrefix(volume, "$HOME/"); ok {
+			if strings.Contains(path, ":$HOME/") {
+				continue
+			}
 			volume = home + "/" + path
 		}
 		converted = append(converted, volume)
