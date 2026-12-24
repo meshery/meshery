@@ -11,6 +11,12 @@ create_meshery_config_folder() {
 
 # Generate auth file to communicate with meshery server
 create_auth_file() {
+    # Without a token, keep the auth file from `mesheryctl system login`.
+    if [ -z "${MESHERY_PROVIDER_TOKEN+set}" ]; then
+        echo "skip: authentication configuration (MESHERY_PROVIDER_TOKEN is not set)"
+        return
+    fi
+
     echo "start: authentication configuration"
     # Build the token in with jq --arg so the value is passed as data, never
     # spliced into the jq program. The previous form,
@@ -24,8 +30,14 @@ create_auth_file() {
 }
 
 set_context_to_meshery() {
+    # The Meshery provider only works with a Meshery login, so leave other logins alone.
+    if [ "$(jq -r '."meshery-provider"' "$MESHERY_AUTH_FILE" 2>/dev/null)" != "Meshery" ]; then
+        echo "skip: set context to Meshery (auth.json is not a Meshery login)"
+        return
+    fi
+
     echo "start: set context to Meshery"
-    yq -i '.contexts.local.provider = "Meshery"' "$MESHERY_CONFIG_FILE_PATH"
+    yq -i '(.contexts | select(has("local")) | .local.provider) = "Meshery"' "$MESHERY_CONFIG_FILE_PATH"
     echo "done: set context to Meshery"
 }
 
@@ -40,7 +52,7 @@ main() {
     export BATS_LIB_PATH="${BATS_LIB_PATH}"
 
     echo -e "\nCreate temp directory for test data"
-    TEMP_DATA_DIR=`mktemp -d`
+    TEMP_DATA_DIR="${TEMP_DATA_DIR:-$(mktemp -d)}"
     # Expose the temp directory to the following tests
     export TEMP_DATA_DIR=$TEMP_DATA_DIR
 
