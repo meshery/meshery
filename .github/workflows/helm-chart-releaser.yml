@@ -18,6 +18,7 @@ on:
       - 'install/scripts/test_operator_hook_names.py'
       - 'install/scripts/test_meshsync_broker_namespace.py'
       - 'install/scripts/test_meshery_ingress.py'
+      - 'install/scripts/test_meshery_persistence.py'
   workflow_call:      
   workflow_dispatch:
     inputs:
@@ -60,12 +61,16 @@ jobs:
       run: /usr/bin/python3 install/scripts/test_meshery_probe_port.py
     - name: Validate Meshery Ingress TLS hosts
       run: /usr/bin/python3 install/scripts/test_meshery_ingress.py
+    - name: Validate Meshery database persistence
+      run: /usr/bin/python3 install/scripts/test_meshery_persistence.py
     - name: Validate adapter Ingress backends
       run: /usr/bin/python3 install/scripts/test_adapter_ingress.py
     - name: Verify the bundled Cilium adapter ServiceAccount
       run: /usr/bin/python3 install/scripts/test_cilium_service_account.py
     - name: Verify the native Broker namespace for MeshSync
       run: /usr/bin/python3 install/scripts/test_meshsync_broker_namespace.py
+    - name: Validate MeshSync watch-list serialization
+      run: /usr/bin/python3 install/scripts/test_meshsync_whitelist.py
     - name: Validate operator hook Job names
       run: /usr/bin/python3 install/scripts/test_operator_hook_names.py
     - name: Validate operator Ingress backends
