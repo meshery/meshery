@@ -45,7 +45,7 @@ func ErrProcessingConfig(err error) error {
 }
 
 func ErrConnectingToServer(err error) error {
-	return errors.New(ErrConnectingToServerCode, errors.Fatal, []string{"Unable to communicate with Meshery server"}, []string{"Unable to communicate with Meshery server", err.Error(), "See https://docs.meshery.io for help getting started with Meshery"}, []string{}, []string{"See https://docs.meshery.io for help getting started with Meshery"})
+	return errors.New(ErrConnectingToServerCode, errors.Fatal, []string{"Unable to communicate with Meshery server"}, []string{"Unable to communicate with Meshery server: " + err.Error()}, []string{}, []string{"See https://docs.meshery.io for help getting started with Meshery"})
 }
 
 func ErrGettingRequestContext(err error) error {

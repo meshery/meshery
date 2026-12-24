@@ -182,3 +182,12 @@ func TestLogErrorCodeWithoutLogger(t *testing.T) {
 	// setupLogger, so logErrorCode must tolerate an unset logger.
 	assert.NotPanics(t, func() { logErrorCode(newTestMeshkitError()) })
 }
+
+// MeshKit joins the parts of a long description with "." and no space, so
+// ErrConnectingToServer keeps its message in one part to read as a sentence.
+func TestErrConnectingToServerReadsAsOneSentence(t *testing.T) {
+	msg := ErrConnectingToServer(stderrors.New("dial tcp 127.0.0.1:9081: connect: connection refused")).Error()
+
+	assert.True(t, strings.HasPrefix(msg, "Unable to communicate with Meshery server: dial tcp 127.0.0.1:9081: connect: connection refused |"), msg)
+	assert.NotContains(t, msg, "refused.See")
+}
