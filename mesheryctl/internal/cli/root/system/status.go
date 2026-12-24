@@ -244,7 +244,9 @@ func resolveDisplayEndpoint(configuredEndpoint string, endpoint *meshkitutils.En
 		return configuredEndpoint
 	}
 	addr := strings.TrimSpace(endpoint.External.Address)
-	if addr == "" || addr == "localhost" || endpoint.External.Port <= 0 {
+	// localhost and loopback IPs (127.0.0.0/8, ::1) are not usable external
+	// addresses, so they fall back to the configured endpoint alike.
+	if addr == "" || isLoopbackHost(addr) || endpoint.External.Port <= 0 {
 		return configuredEndpoint
 	}
 	return fmt.Sprintf("%s://%s", utils.EndpointProtocol, formatHostPort(addr, endpoint.External.Port))
