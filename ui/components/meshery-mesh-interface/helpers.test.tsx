@@ -964,7 +964,7 @@ describe('sanitizeNumericArrayItems', () => {
     expect(value).toEqual(snapshot);
   });
 
-  it('sanitizes a beyond-length exact duplicate when a within-length item explains the previous row', () => {
+  it('preserves shifted ports-only rows when previous rows share stripped projection', () => {
     const schema = {
       type: 'object',
       properties: {
@@ -973,27 +973,20 @@ describe('sanitizeNumericArrayItems', () => {
           items: {
             type: 'object',
             properties: {
-              name: { type: 'string' },
               ports: { type: 'array', items: { type: 'integer' } },
             },
           },
         },
       },
     };
-    const previous = { items: [{ name: 'a', ports: [null, 80] }] };
+    const previous = { items: [{ ports: [null, 80] }, { ports: [null, 90] }] };
     const value = {
-      items: [
-        { name: 'a', ports: [null, 90] },
-        { name: 'a', ports: [null, 80] },
-      ],
+      items: [{ ports: [''] }, { ports: [null, 80] }, { ports: [null, 90] }],
     };
     const snapshot = structuredClone(value);
 
     expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
-      items: [
-        { name: 'a', ports: [90] },
-        { name: 'a', ports: [80] },
-      ],
+      items: [{ ports: [] }, { ports: [null, 80] }, { ports: [null, 90] }],
     });
     expect(value).toEqual(snapshot);
   });
