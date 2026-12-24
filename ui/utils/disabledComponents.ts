@@ -63,24 +63,6 @@ export class ProviderUiAccessControl {
     return searchResult;
   }
 
-  /**
-   * Whether the sidebar expand/collapse toggle is usable.
-   *
-   * Unlike feature components, the toggle is navigation chrome: the drawer
-   * auto-collapses when a navigator extension (Kanvas) loads, so treating a
-   * missing `toggler` entry in a restricted provider payload as "disabled"
-   * traps the sidebar in its collapsed state with no way to expand it
-   * (meshery/meshery#17898). Only an explicit `toggler: false` disables it.
-   */
-  isSidebarTogglerEnabled() {
-    if (!this.isPlaygroundEnv) {
-      return true;
-    }
-
-    const toggler = this.providerPayload?.restrictedAccess?.allowedComponents?.navigator?.toggler;
-    return toggler !== false;
-  }
-
   isHeaderComponentEnabled(headerWalker) {
     if (!this.isPlaygroundEnv) {
       return true;

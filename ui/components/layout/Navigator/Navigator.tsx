@@ -31,6 +31,7 @@ import {
   CATALOG,
   LIFECYCLE,
   SERVICE_MESH,
+  TOGGLER,
 } from '../../../constants/navigator';
 import { iconSmall } from '../../../css/icons.styles';
 import { CustomTextTooltip } from '../../meshery-mesh-interface/PatternService/CustomTextTooltip';
@@ -886,11 +887,8 @@ const NavigatorContent = () => {
     </ListItem>
   );
 
-  // Enabled while provider capabilities are still loading (access control is
-  // null) and unless a restricted provider explicitly disables it; otherwise
-  // the auto-collapsed Kanvas sidebar cannot be expanded (#17898).
   const isTogglerEnabled = providerUiAccessControl
-    ? providerUiAccessControl.isSidebarTogglerEnabled()
+    ? providerUiAccessControl.isNavigatorComponentEnabled([TOGGLER])
     : true;
 
   const Chevron = (

@@ -105,9 +105,6 @@ vi.mock('../../../utils/disabledComponents', () => ({
     isNavigatorComponentEnabled() {
       return true;
     }
-    isSidebarTogglerEnabled() {
-      return true;
-    }
     providerCapabilities = [];
   },
 }));
