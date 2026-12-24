@@ -459,6 +459,9 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
         operand !== undefined &&
         ordinary.some(({ pattern, ref }) => pattern && operand.search(ref) !== -1);
       const value = ordinaryBody.replace(unknown, '.*');
+      if (quote === '`' && value.includes('`')) {
+        throw new Error('PromQL raw string matcher cannot contain a backtick');
+      }
       return [prefix + (upgrade ? regexOp : op) + after + quote + value + quote];
     }
 
@@ -480,7 +483,13 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       return [{ value, regex, pattern: true }];
     });
     const upgrade = parts.some((part) => typeof part !== 'string' && part.pattern);
-    if (!upgrade) return [prefix + op + after + quote + parts.map(textOf).join('') + quote];
+    if (!upgrade) {
+      const value = parts.map(textOf).join('');
+      if (quote === '`' && value.includes('`')) {
+        throw new Error('PromQL raw string matcher cannot contain a backtick');
+      }
+      return [prefix + op + after + quote + value + quote];
+    }
 
     let fixed = '';
     let result = '';

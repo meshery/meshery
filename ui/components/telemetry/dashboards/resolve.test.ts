@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { describe, expect, it } from 'vitest';
 import { buildVarValues, resolveDatasource, resolveDatasourceUid, resolveExpr } from './resolve';
 import { variableReferences } from '../common/promql';
@@ -575,15 +576,6 @@ describe('buildVarValues', () => {
       expect(resolveExpr("up{pod='$scope'}", vars, win)).toBe(`up{pod='${escaped}'}`);
       expect(resolveExpr('up{pod=`$scope`}', vars, win)).toBe(`up{pod=\`${seq}\`}`);
     }
-  });
-
-  it('does not throw the replacement backtick error for backtick-quoted matchers', () => {
-    const vars = buildVarValues([
-      { name: 'inner', type: 'query', current: ['a`b'] },
-      { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
-    ]);
-    expect(resolveExpr('up{pod=`$scope`}', vars, win)).toBe('up{pod=`a`b`}');
-    expect(resolveExpr('up{pod=`$q`}', { q: 'a`b' }, win)).toBe('up{pod=`a`b`}');
   });
 
   it('escapes nested single-value literals once inside label_replace', () => {
