@@ -291,7 +291,6 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		if err != nil {
 			return ErrDBRead(err)
 		}
-		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
 		if !stored {
 			// A DELETED event leaves the object's child rows behind (#23837). Clear
 			// them so this object does not keep the deleted object's metadata, which
@@ -304,6 +303,10 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 			// already stored, so update them.
 			return ErrDBPut(err)
 		}
+		// Send only once the row is stored: registration deletes the row of an
+		// object it converts to a connection, without the database lock, so a
+		// row stored after that delete would outlive the conversion.
+		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
 	case broker.Update:
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
