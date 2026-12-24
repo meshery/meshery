@@ -673,6 +673,36 @@ func TestFindExactWorkspaceNameMatchesRejectsIncompletePaginationMetadata(t *tes
 	}
 }
 
+func TestFindExactWorkspaceNameMatchesRejectsExactMatchWithoutID(t *testing.T) {
+	utils.SetupContextEnv(t)
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	prevToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = prevToken }()
+
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+
+	uuidName := "550e8400-e29b-41d4-a716-446655440000"
+	orgID := "da154170-4582-46d7-8c0f-ea5f1964776d"
+	httpmock.RegisterRegexpResponder(
+		"GET",
+		regexp.MustCompile(`/`+workspacesApiPath+`\?`),
+		func(req *http.Request) (*http.Response, error) {
+			return httpmock.NewStringResponse(
+				http.StatusOK,
+				`{"workspaces":[{"name":"`+uuidName+`"}],"total_count":1}`,
+			), nil
+		},
+	)
+
+	matches, err := findExactWorkspaceNameMatches(uuidName, orgID)
+	if err == nil {
+		t.Fatalf("expected invalid API response error for exact match without ID, got matches: %#v", matches)
+	}
+}
+
 func TestViewWorkspace_UUIDShapedNameCountsExactMatchesAcrossPages(t *testing.T) {
 	utils.SetupContextEnv(t)
 	defer utils.ResetCommandFlags(WorkSpaceCmd, t)
