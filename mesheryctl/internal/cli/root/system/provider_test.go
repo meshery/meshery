@@ -326,22 +326,33 @@ func TestListProviderCmd(t *testing.T) {
 	}
 }
 
-func TestListProviderCmdUnreachableServer(t *testing.T) {
-	setupContextTestEnv(t)
-	t.Cleanup(BreakupFunc)
+func TestListProviderCmdServerErrors(t *testing.T) {
+	tests := map[string]struct {
+		responder httpmock.Responder
+		code      string
+		message   string
+	}{
+		"unreachable server":   {httpmock.NewErrorResponder(errors.New("connection refused")), utils.ErrFailRequestCode, "connection refused"},
+		"response is not JSON": {httpmock.NewStringResponder(http.StatusOK, "<html>"), utils.ErrUnmarshalCode, "Unable to process JSON response"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			setupContextTestEnv(t)
+			t.Cleanup(BreakupFunc)
 
-	httpmock.Activate()
-	t.Cleanup(httpmock.DeactivateAndReset)
-	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
-		httpmock.NewErrorResponder(errors.New("connection refused")))
+			httpmock.Activate()
+			t.Cleanup(httpmock.DeactivateAndReset)
+			httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers", tt.responder)
 
-	_ = utils.SetupMeshkitLoggerTesting(t, false)
-	SystemCmd.SetArgs([]string{"provider", "list"})
-	err := SystemCmd.Execute()
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			SystemCmd.SetArgs([]string{"provider", "list"})
+			err := SystemCmd.Execute()
 
-	require.Error(t, err)
-	assert.Equal(t, utils.ErrFailRequestCode, meshkiterrors.GetCode(err))
-	assert.Contains(t, err.Error(), "connection refused")
+			require.Error(t, err)
+			assert.Equal(t, tt.code, meshkiterrors.GetCode(err))
+			assert.Contains(t, err.Error(), tt.message)
+		})
+	}
 }
 
 func TestProviderArgsValidation(t *testing.T) {
