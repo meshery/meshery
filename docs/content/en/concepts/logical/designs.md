@@ -60,7 +60,7 @@ See [Creating a Meshery Design]({{< ref "guides/configuration-management/creatin
 
 ### Controlling Access to Designs
 
-When creating a new design by default it's visibility level will be set to **public**. [Remote Providers]({{< ref "reference/extensibility/providers/index.md" >}}) have the option of offering additional visibility levels like **private** and **published**.
+When creating a new design by default it's visibility level will be set to **public**. On the [Local Provider]({{< ref "reference/extensibility/providers/index.md#local-provider" >}}), user saves accept **private** and **public** (case and surrounding whitespace are normalized); **published** is reserved for seeded catalog designs and is rejected with `meshery-server-1532`. [Remote Providers]({{< ref "reference/extensibility/providers/index.md" >}}) have the option of offering additional visibility levels like **private** and **published**.
 
 ## Meshery Designs and Models Explained
 
