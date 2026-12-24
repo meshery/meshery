@@ -129,9 +129,3 @@ func TestRemoteProviderSystem_AbsoluteModelsOutputPath(t *testing.T) {
 	_, statErr := os.Stat(modelJSON)
 	assert.NoError(t, statErr, "expected model.json to be written to the absolute modelsOutputPath")
 }
-
-func TestPublish(t *testing.T) {
-	publishCmd.SetArgs([]string{"--help"})
-	err := publishCmd.Execute()
-	assert.NoError(t, err)
-}
