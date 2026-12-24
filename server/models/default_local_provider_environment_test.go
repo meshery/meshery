@@ -147,6 +147,104 @@ func TestDefaultLocalProvider_UpdateEnvironmentPreservesPurpose(t *testing.T) {
 	}
 }
 
+// TestDefaultLocalProvider_UpdateEnvironmentKeepsOmittedFields asserts that a
+// partial update payload (for example a rename that sends only `name`) keeps the
+// stored organization and metadata. Writing the nil organization moved the
+// environment out of its organization, so it no longer appeared in that
+// organization's environment list.
+func TestDefaultLocalProvider_UpdateEnvironmentKeepsOmittedFields(t *testing.T) {
+	provider := newTestLocalProviderWithEnvironmentDB(t)
+
+	orgID := uuid.Must(uuid.NewV4())
+	data, err := provider.SaveEnvironment(nil, &environment.EnvironmentPayload{
+		Name:        "dev-env",
+		Description: "original description",
+		OrgID:       orgID,
+	}, "", false)
+	if err != nil {
+		t.Fatalf("SaveEnvironment failed: %v", err)
+	}
+	var saved environment.Environment
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatalf("unmarshal saved environment: %v", err)
+	}
+	saved.Metadata = core.Map{"team": "platform"}
+	if _, err := provider.EnvironmentPersister.UpdateEnvironmentByID(&saved); err != nil {
+		t.Fatalf("seed metadata: %v", err)
+	}
+
+	updated, err := provider.UpdateEnvironment(nil, &environment.EnvironmentPayload{Name: "renamed"}, saved.ID.String())
+	if err != nil {
+		t.Fatalf("UpdateEnvironment failed: %v", err)
+	}
+
+	if updated.Name != "renamed" {
+		t.Errorf("name: got %q, want %q", updated.Name, "renamed")
+	}
+	if updated.OrganizationID != core.Uuid(orgID) {
+		t.Errorf("organizationId: got %s, want %s", updated.OrganizationID, orgID)
+	}
+	if updated.Metadata["team"] != "platform" {
+		t.Errorf("metadata: got %v, want team=platform", updated.Metadata)
+	}
+	if updated.Description != "original description" {
+		t.Errorf("description: got %q, want %q", updated.Description, "original description")
+	}
+
+	listed, err := provider.GetEnvironments("", "0", "10", "", "", "", orgID.String())
+	if err != nil {
+		t.Fatalf("GetEnvironments failed: %v", err)
+	}
+	var page environment.EnvironmentPage
+	if err := json.Unmarshal(listed, &page); err != nil {
+		t.Fatalf("unmarshal environment page: %v", err)
+	}
+	if len(page.Environments) != 1 || page.Environments[0].ID != saved.ID {
+		t.Fatalf("renamed environment missing from its organization's list: %+v", page.Environments)
+	}
+}
+
+// TestDefaultLocalProvider_UpdateEnvironmentAppliesProvidedFields asserts that
+// fields present in the payload still replace the stored values.
+func TestDefaultLocalProvider_UpdateEnvironmentAppliesProvidedFields(t *testing.T) {
+	provider := newTestLocalProviderWithEnvironmentDB(t)
+
+	data, err := provider.SaveEnvironment(nil, &environment.EnvironmentPayload{
+		Name:        "dev-env",
+		Description: "original description",
+		OrgID:       uuid.Must(uuid.NewV4()),
+	}, "", false)
+	if err != nil {
+		t.Fatalf("SaveEnvironment failed: %v", err)
+	}
+	var saved environment.Environment
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatalf("unmarshal saved environment: %v", err)
+	}
+
+	newOrg := uuid.Must(uuid.NewV4())
+	updated, err := provider.UpdateEnvironment(nil, &environment.EnvironmentPayload{
+		Name:        "renamed",
+		Description: "new description",
+		OrgID:       newOrg,
+		Metadata:    core.Map{"tier": "gold"},
+	}, saved.ID.String())
+	if err != nil {
+		t.Fatalf("UpdateEnvironment failed: %v", err)
+	}
+
+	if updated.Name != "renamed" || updated.Description != "new description" {
+		t.Errorf("got name %q description %q", updated.Name, updated.Description)
+	}
+	if updated.OrganizationID != core.Uuid(newOrg) {
+		t.Errorf("organizationId: got %s, want %s", updated.OrganizationID, newOrg)
+	}
+	if updated.Metadata["tier"] != "gold" {
+		t.Errorf("metadata: got %v, want tier=gold", updated.Metadata)
+	}
+
+}
+
 func TestDefaultLocalProvider_UpdateNonExistentEnvironmentReturnsNotFound(t *testing.T) {
 	provider := newTestLocalProviderWithEnvironmentDB(t)
 	nonExistentID := uuid.Must(uuid.NewV4()).String()
