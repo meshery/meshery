@@ -203,6 +203,7 @@ describe('useTableUrlState', () => {
       const { result } = renderTableState();
       await result.current.copyRowDeepLink('row-1');
 
+      expect(notify).toHaveBeenCalledTimes(1);
       expect(notify).toHaveBeenCalledWith({
         message: 'Failed to copy link',
         event_type: EVENT_TYPES.ERROR,
@@ -221,6 +222,7 @@ describe('useTableUrlState', () => {
       const { result } = renderTableState();
       await result.current.copyRowDeepLink('row-1');
 
+      expect(notify).toHaveBeenCalledTimes(1);
       expect(notify).toHaveBeenCalledWith({
         message: 'Failed to copy link',
         event_type: EVENT_TYPES.ERROR,
@@ -237,6 +239,7 @@ describe('useTableUrlState', () => {
       const { result } = renderTableState();
       await result.current.copyRowDeepLink('row-1');
 
+      expect(notify).toHaveBeenCalledTimes(1);
       expect(notify).toHaveBeenCalledWith({
         message: 'Link copied to clipboard',
         event_type: EVENT_TYPES.SUCCESS,
@@ -257,6 +260,7 @@ describe('useTableUrlState', () => {
         const { result } = renderTableState();
         await result.current.copyRowDeepLink('row-1');
 
+        expect(notify).toHaveBeenCalledTimes(1);
         expect(notify).toHaveBeenCalledWith({
           message: 'Failed to copy link',
           event_type: EVENT_TYPES.ERROR,
