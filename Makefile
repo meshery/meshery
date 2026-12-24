@@ -379,7 +379,7 @@ ui-server-local: ui-meshery-build ui-provider-build server-local
 #-----------------------------------------------------------------------------
 # Meshery UI Native Builds.
 #-----------------------------------------------------------------------------
-.PHONY: ui-setup ui ui-meshery-build ui-provider ui-lint ui-provider ui-meshery ui-build ui-provider-build
+.PHONY: ui-setup ui ui-meshery-build ui-provider ui-lint ui-meshery ui-build ui-provider-build
 
 ## Install dependencies for building Meshery UI.
 ui-setup: dep-check-node
