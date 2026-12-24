@@ -39,37 +39,6 @@ export interface SkipAllowlistEntry {
  * precondition through `requirePrecondition` in the same change.
  */
 export const SKIP_ALLOWLIST: SkipAllowlistEntry[] = [
-  // Connection lifecycle beyond registration needs a cluster in the
-  // `connected` state. CI registers the Kind cluster (the register test is
-  // required-in-CI and passes), but that connection does not reach
-  // `connected` from the server container, so these two still skip in CI
-  // today. They stay allowlisted, visibly, until connected-state
-  // provisioning lands; silently skipping was the bug, and this list is
-  // where that gap is now recorded.
-  {
-    title: 'Transition a Kubernetes connection between lifecycle states',
-    reason: 'Needs a connected cluster; CI registration does not reach connected state yet.',
-  },
-  {
-    title: 'Delete Kubernetes cluster connections',
-    reason: 'Needs a connected cluster; CI registration does not reach connected state yet.',
-  },
-  // Per-connection controllers-config cases depend on a connection created
-  // by another spec file. Shard assignment is not a contract, so the file
-  // that creates the connection and the file that consumes it can land on
-  // different runners with different servers.
-  {
-    title: 'Resolve each field through override, then server-wide default, then built-in',
-    reason: 'Needs a Kubernetes connection registered by another spec file.',
-  },
-  {
-    title: 'Clear a per-connection override and the server-wide default applies again',
-    reason: 'Needs a Kubernetes connection registered by another spec file.',
-  },
-  {
-    title: 'Apply a watch-scope and broker service override to a connected cluster',
-    reason: 'Needs a connected cluster; CI registration does not reach connected state yet.',
-  },
   // Provider-dependent sections: the Local provider in CI renders none of
   // these, so there is nothing to assert against.
   {
