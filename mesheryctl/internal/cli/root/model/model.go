@@ -112,7 +112,7 @@ mesheryctl model build [model-name]/[model-version]
 		}
 
 		if ok := utils.IsValidSubcommand(availableSubcommands, args[0]); !ok {
-			return errors.New(utils.SystemModelSubError(fmt.Sprintf("'%s' is an invalid subcommand. Use 'mesheryctl model --help' to display usage guide.\n", args[0]), "model"))
+			return utils.ErrInvalidArgument(errors.New(utils.SystemModelSubError(fmt.Sprintf("'%s' is an invalid subcommand. Use 'mesheryctl model --help' to display usage guide.", args[0]), "model")))
 		}
 		_, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
