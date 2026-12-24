@@ -326,6 +326,7 @@ var Services = map[string]Service{
 		Environment: []string{
 			"PROVIDER_BASE_URLS=" + DefaultProviderBaseURLs,
 			"EVENT=mesheryLocal",
+			"KUBECONFIG_FOLDER=/home/appuser/.kube",
 			"PORT=9081",
 		},
 		Volumes: []string{"$HOME/.kube:/home/appuser/.kube:ro", "$HOME/.minikube:$HOME/.minikube:ro", "/var/run/docker.sock:/var/run/docker.sock", "meshery-config:/home/appuser/.meshery/config"},
