@@ -25,7 +25,10 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -295,6 +298,109 @@ func TestProvisionEKSCluster(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
+	caData := createTestCAData(t)
+	requestCount := 0
+	clusterStatus := "ACTIVE"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestCount++
+		if r.Method != http.MethodGet || r.URL.Path != "/clusters/"+testEKSCluster {
+			http.Error(w, "unexpected request", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"cluster":{"name":%q,"arn":%q,"endpoint":%q,"certificateAuthority":{"data":%q},"status":%q}}`,
+			testEKSCluster, testEKSClusterARN, testEKSEndpoint, caData, clusterStatus)
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	credentialsPath := filepath.Join(dir, "credentials")
+	if err := os.WriteFile(credentialsPath, []byte("[team]\naws_access_key_id = TEAM\naws_secret_access_key = team-secret\n"), 0o600); err != nil {
+		t.Fatalf("write AWS credentials: %v", err)
+	}
+	configPath := filepath.Join(dir, "config")
+	if err := os.WriteFile(configPath, []byte("[profile team]\nregion = us-west-2\n"), 0o600); err != nil {
+		t.Fatalf("write AWS config: %v", err)
+	}
+
+	fakeBin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatalf("create fake AWS bin: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeBin, "aws"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write fake AWS executable: %v", err)
+	}
+
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", credentialsPath)
+	t.Setenv("AWS_CONFIG_FILE", configPath)
+	t.Setenv("AWS_PROFILE", "team")
+	t.Setenv("AWS_DEFAULT_PROFILE", "")
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_ENDPOINT_URL_EKS", server.URL)
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	kubeconfigPath := filepath.Join(dir, "kubeconfig")
+	existing := clientcmdapi.NewConfig()
+	existing.Clusters["unrelated-cluster"] = &clientcmdapi.Cluster{Server: "https://unrelated.example"}
+	existing.AuthInfos["unrelated-user"] = &clientcmdapi.AuthInfo{Token: "unrelated-test-token"}
+	existing.Contexts["unrelated-context"] = &clientcmdapi.Context{Cluster: "unrelated-cluster", AuthInfo: "unrelated-user"}
+	existing.CurrentContext = "unrelated-context"
+	if err := clientcmd.WriteToFile(*existing, kubeconfigPath); err != nil {
+		t.Fatalf("write existing kubeconfig: %v", err)
+	}
+
+	if err := ProvisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, kubeconfigPath); err != nil {
+		t.Fatalf("ProvisionEKSCluster() live local SDK error = %v", err)
+	}
+
+	got, err := clientcmd.LoadFromFile(kubeconfigPath)
+	if err != nil {
+		t.Fatalf("load generated kubeconfig: %v", err)
+	}
+	if requestCount != 1 {
+		t.Fatalf("DescribeCluster request count = %d, want 1", requestCount)
+	}
+	if got.CurrentContext != testEKSClusterARN {
+		t.Fatalf("current context = %q, want %q", got.CurrentContext, testEKSClusterARN)
+	}
+	if got.Clusters["unrelated-cluster"] == nil || got.AuthInfos["unrelated-user"] == nil || got.Contexts["unrelated-context"] == nil {
+		t.Fatal("live SDK provisioning removed unrelated kubeconfig entries")
+	}
+	assertEKSConfigEntries(t, got, testEKSEndpoint)
+	assertKubeconfigPermissions(t, kubeconfigPath, 0o600)
+
+	t.Run("rejects complete environment credentials", func(t *testing.T) {
+		t.Setenv("AWS_ACCESS_KEY_ID", "ENVIRONMENT")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "environment-secret")
+		rejectedPath := filepath.Join(dir, "environment-credentials-kubeconfig")
+		err := ProvisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, rejectedPath)
+		if err == nil || !strings.Contains(err.Error(), "cannot be used for EKS provisioning") {
+			t.Fatalf("ProvisionEKSCluster() environment credential error = %v", err)
+		}
+		if _, err := os.Stat(rejectedPath); !os.IsNotExist(err) {
+			t.Fatalf("environment credential provisioning created kubeconfig: stat error = %v", err)
+		}
+	})
+
+	t.Run("rejects inactive cluster without creating kubeconfig", func(t *testing.T) {
+		t.Setenv("AWS_ACCESS_KEY_ID", "")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+		clusterStatus = "DELETING"
+		rejectedPath := filepath.Join(dir, "inactive-kubeconfig")
+		err := ProvisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, rejectedPath)
+		if err == nil || !strings.Contains(err.Error(), "not ACTIVE or UPDATING") {
+			t.Fatalf("ProvisionEKSCluster() inactive cluster error = %v", err)
+		}
+		if _, err := os.Stat(rejectedPath); !os.IsNotExist(err) {
+			t.Fatalf("inactive cluster provisioning created kubeconfig: stat error = %v", err)
+		}
+	})
 }
 
 func TestLoadEKSConfigUsesSelectedProfile(t *testing.T) {
