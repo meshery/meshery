@@ -534,15 +534,19 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
           new RegExp(pattern.source, 'y'),
           render,
         ).slice(1, -1);
-      if (whole)
-        return rejectEmbeddedRawStringBacktick(
-          whole(quote, macrosIn, (raw, pattern, render) =>
-            raw === literal
-              ? quote + nested(literal.slice(1, -1), pattern, render) + quote
-              : nested(raw, pattern, render),
-          ).value,
-          quote,
-        );
+      if (whole) {
+        const rendered = whole(quote, macrosIn, (raw, pattern, render) =>
+          raw === literal
+            ? quote + nested(literal.slice(1, -1), pattern, render) + quote
+            : nested(raw, pattern, render),
+        ).value;
+        const inner =
+          rendered.length >= 2 && rendered.startsWith(quote) && rendered.endsWith(quote)
+            ? rendered.slice(1, -1)
+            : rendered;
+        rejectEmbeddedRawStringBacktick(inner, quote);
+        return rendered;
+      }
       const body = (raw: string, parents: string[]): string =>
         expandReplacement(quote + raw + quote, macrosIn, captures, refs, (match) => {
           const macro = macrosIn(match[0]);

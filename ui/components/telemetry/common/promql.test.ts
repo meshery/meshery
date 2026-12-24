@@ -308,13 +308,38 @@ describe('label_replace in Grafana dashboards', () => {
     );
   });
 
-  it('rejects embedded backticks in whole custom All values', () => {
-    const vars = buildVarValues([
+  it('allows valid whole backtick custom All values and rejects embedded backticks', () => {
+    const validNested = buildVarValues([
+      { name: 'inner', type: 'query', current: ['ok'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`$inner`' },
+    ]);
+    const validFixed = buildVarValues([
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`fixed`' },
+    ]);
+    const validEmpty = buildVarValues([
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '``' },
+    ]);
+    const validInnerQuoted = buildVarValues([
+      { name: 'inner', type: 'query', current: ['`ok`'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+    ]);
+    const invalidEmbedded = buildVarValues([
       { name: 'inner', type: 'query', current: ['a`b'] },
       { name: 'scope', type: 'query', current: ['$__all'], allValue: '`$inner`' },
     ]);
+    const invalidDoubleWrapped = buildVarValues([
+      { name: 'inner', type: 'query', current: ['`ok`'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`$inner`' },
+    ]);
 
-    expect(() => resolveExpr(query('$scope'), vars, win)).toThrow(
+    expect(resolveExpr(query('$scope'), validNested, win)).toBe(query('`ok`'));
+    expect(resolveExpr(query('$scope'), validFixed, win)).toBe(query('`fixed`'));
+    expect(resolveExpr(query('$scope'), validEmpty, win)).toBe(query('``'));
+    expect(resolveExpr(query('$scope'), validInnerQuoted, win)).toBe(query('`ok`'));
+    expect(() => resolveExpr(query('$scope'), invalidEmbedded, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+    expect(() => resolveExpr(query('$scope'), invalidDoubleWrapped, win)).toThrow(
       'PromQL raw string replacement cannot contain a backtick',
     );
   });
