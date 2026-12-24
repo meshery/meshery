@@ -914,8 +914,8 @@ func TestHandleProviderPatternSaveError_SanitizesBodyWithoutShortDescription(t *
 		wantCode string
 	}{
 		{
-			name:     "meshkit code without short description strips unrelated fields",
-			body:     []byte(`{"code":"ERR-SAVE-TEST","internalSecret":"do-not-leak"}`),
+			name:     "meshkit code without short description strips diagnostic and unrelated fields",
+			body:     []byte(`{"code":"ERR-SAVE-TEST","long_description":["sensitive stack trace"],"internalSecret":"do-not-leak"}`),
 			err:      fmt.Errorf("provider rejected save"),
 			wantCode: "ERR-SAVE-TEST",
 		},
@@ -938,10 +938,12 @@ func TestHandleProviderPatternSaveError_SanitizesBodyWithoutShortDescription(t *
 			rec := httptest.NewRecorder()
 			h.handleProviderPatternSaveError(rec, eventBuilder, userID, tc.body, tc.err, provider, "test-token")
 
-			require.Equal(t, http.StatusBadRequest, rec.Code)
+			require.Equal(t, http.StatusInternalServerError, rec.Code)
 			assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
 			assert.NotContains(t, rec.Body.String(), "internalSecret")
 			assert.NotContains(t, rec.Body.String(), "do-not-leak")
+			assert.NotContains(t, rec.Body.String(), "sensitive stack trace")
+			assert.NotContains(t, rec.Body.String(), "long_description")
 
 			var payload map[string]any
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))

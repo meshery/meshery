@@ -251,12 +251,13 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       },
     };
     updateProgress({ showProgress: true });
-    publishCatalog({
+    return publishCatalog({
       publishBody: JSON.stringify(payload),
     })
       .unwrap()
       .then(() => {
         updateProgress({ showProgress: false });
+        setSaveFormLoading(false);
         if (currentUser.roleNames.includes('admin')) {
           notify({
             message: `${selectedResource.name} Design Published`,
@@ -269,9 +270,11 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
             event_type: EVENT_TYPES.SUCCESS,
           });
         }
+        handleInfoModalClose();
       })
       .catch(() => {
         updateProgress({ showProgress: false });
+        setSaveFormLoading(false);
         notify({
           message: `Error while publishing ${selectedResource.name} Design`,
           event_type: EVENT_TYPES.ERROR,
@@ -403,9 +406,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
 
     if (isValid) {
       setSaveFormLoading(true);
-      handleInfoModalClose();
       handlePublish(form.state.formData);
-      setSaveFormLoading(false);
     }
   };
 
@@ -592,7 +593,9 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
               variant="outlined"
               onClick={handlePublishController}
               disabled={
-                isPublished || !(canPublishDesign && currentUser?.id === selectedResource?.userId)
+                isPublished ||
+                !(canPublishDesign && currentUser?.id === selectedResource?.userId) ||
+                saveFormLoading
               }
             >
               {isPublished ? 'Published' : 'Publish to Catalog'}

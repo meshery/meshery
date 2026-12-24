@@ -290,12 +290,27 @@ func designSaveError(body []byte, err error) (status int, saveErr error) {
 
 	var meshkitErr errors.Error
 	errorParsingToMeshkitError := json.Unmarshal(body, &meshkitErr)
-	hasMeshkitFields := errorParsingToMeshkitError == nil &&
-		((meshkitErr.Code != "" && meshkitErr.Code != "None") || len(meshkitErr.ShortDescription) > 0)
-	if len(body) > 0 && hasMeshkitFields {
-		saveErr = &meshkitErr
-		if _, tagged := httputil.ProviderStatusCode(err); !tagged && isDesignSaveValidationCode(meshkitErr.Code) {
-			status = http.StatusBadRequest
+	if len(body) > 0 && errorParsingToMeshkitError == nil {
+		hasCode := meshkitErr.Code != "" && meshkitErr.Code != "None"
+		if hasCode {
+			if _, tagged := httputil.ProviderStatusCode(err); !tagged && isDesignSaveValidationCode(meshkitErr.Code) {
+				status = http.StatusBadRequest
+			}
+		}
+		hasShortDescription := false
+		for _, entry := range meshkitErr.ShortDescription {
+			trimmed := strings.TrimSpace(entry)
+			if trimmed != "" && trimmed != "None" {
+				hasShortDescription = true
+				break
+			}
+		}
+		if hasShortDescription {
+			saveErr = &meshkitErr
+		} else if hasCode {
+			// Preserve the provider code without exposing diagnostic fields such as
+			// LongDescription when no ShortDescription was provided.
+			saveErr = errors.New(meshkitErr.Code, errors.Alert, []string{"Error failed to save design."}, nil, nil, nil)
 		}
 	}
 	return status, saveErr

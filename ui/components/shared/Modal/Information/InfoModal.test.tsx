@@ -751,7 +751,7 @@ describe('InfoModal', () => {
           id: baseSelectedResource.id,
           catalogData: baseSelectedResource.catalogData,
         });
-        expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(handleInfoModalClose).toHaveBeenCalledTimes(1));
       } finally {
         consoleErrorSpy.mockRestore();
       }
@@ -1040,7 +1040,7 @@ describe('InfoModal', () => {
     expect(JSON.parse(publishMock.mock.calls[0]![0].publishBody)).toMatchObject({
       catalogData: { compatibility: ['unlisted-model'], type: 'deployment' },
     });
-    expect(handleInfoModalClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(handleInfoModalClose).toHaveBeenCalledTimes(1));
     unmount();
 
     publishMock.mockClear();
@@ -1235,4 +1235,40 @@ describe('InfoModal', () => {
       });
     },
   );
+
+  it('keeps the modal open with edits intact when publish fails', async () => {
+    const user = userEvent.setup();
+    const handleInfoModalClose = vi.fn();
+    publishMock
+      .mockReturnValueOnce(createRtkMutationResult({ error: { status: 500, data: 'boom' } }))
+      .mockReturnValueOnce(createRtkMutationResult({ data: {} }));
+
+    render(
+      <InfoModal
+        infoModalOpen={true}
+        handleInfoModalClose={handleInfoModalClose}
+        resourceOwnerID="u1"
+        selectedResource={baseSelectedResource}
+        patternFetcher={vi.fn()}
+      />,
+    );
+
+    const description = await screen.findByRole('textbox', { name: 'Catalog description' });
+    await user.clear(description);
+    await user.type(description, 'Keep this publish edit');
+    await user.click(screen.getByTestId('publish-btn'));
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        message: 'Error while publishing My Design Design',
+        event_type: 'error',
+      }),
+    );
+    expect(handleInfoModalClose).not.toHaveBeenCalled();
+    expect(description).toHaveValue('Keep this publish edit');
+
+    await user.click(screen.getByTestId('publish-btn'));
+    await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(handleInfoModalClose).toHaveBeenCalledTimes(1));
+  });
 });
