@@ -138,7 +138,8 @@ func loadPublishedManifest(path string) ([]string, bool, error) {
 }
 
 func savePublishedManifest(path string, slugs []string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	normalized := make([]string, 0, len(slugs))
@@ -160,7 +161,35 @@ func savePublishedManifest(path string, slugs []string) error {
 		return err
 	}
 	data = append(data, '\n')
-	return os.WriteFile(path, data, 0o644)
+
+	tmp, err := os.CreateTemp(dir, publishedModelsManifestFile+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanupTmp = false
+	return nil
 }
 
 func (l publishLayout) pageExistsOnDisk(slug string) bool {
@@ -263,13 +292,48 @@ func safeSubdir(root, slug string) (string, error) {
 	return target, nil
 }
 
-func sameAsActiveDir(path string, activeInfos []os.FileInfo) bool {
+type activeDirEntry struct {
+	info     os.FileInfo
+	resolved string
+}
+
+func resolveCleanPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(path)
+}
+
+func newActiveDirEntry(path string) (activeDirEntry, bool) {
 	info, err := os.Stat(path)
+	if err != nil {
+		return activeDirEntry{}, false
+	}
+	return activeDirEntry{
+		info:     info,
+		resolved: resolveCleanPath(path),
+	}, true
+}
+
+func pathWithinOrEqual(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
 	if err != nil {
 		return false
 	}
-	for _, active := range activeInfos {
-		if os.SameFile(info, active) {
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func overlapsActiveDir(path string, actives []activeDirEntry) bool {
+	info, statErr := os.Stat(path)
+	if statErr != nil {
+		return false
+	}
+	resolvedTarget := resolveCleanPath(path)
+	for _, active := range actives {
+		if active.info != nil && os.SameFile(info, active.info) {
+			return true
+		}
+		if active.resolved != "" && (pathWithinOrEqual(resolvedTarget, active.resolved) || pathWithinOrEqual(active.resolved, resolvedTarget)) {
 			return true
 		}
 	}
@@ -278,15 +342,14 @@ func sameAsActiveDir(path string, activeInfos []os.FileInfo) bool {
 
 func pruneOrphanedModels(layout publishLayout, removeSlugs, currentSlugs []string) error {
 	activeImgs := make(map[string]struct{}, len(currentSlugs))
-	activePageInfos := make([]os.FileInfo, 0, len(currentSlugs))
-	activeImgInfos := make([]os.FileInfo, 0, len(currentSlugs))
+	activeDirs := make([]activeDirEntry, 0, len(currentSlugs)*2)
 	for _, s := range currentSlugs {
 		activePagePath, err := safeSubdir(layout.pagesRoot, s)
 		if err != nil {
 			return err
 		}
-		if info, err := os.Stat(activePagePath); err == nil {
-			activePageInfos = append(activePageInfos, info)
+		if entry, ok := newActiveDirEntry(activePagePath); ok {
+			activeDirs = append(activeDirs, entry)
 		}
 		imgSlug := meshkitUtils.FormatName(s)
 		activeImgs[imgSlug] = struct{}{}
@@ -294,8 +357,8 @@ func pruneOrphanedModels(layout publishLayout, removeSlugs, currentSlugs []strin
 		if err != nil {
 			return err
 		}
-		if info, err := os.Stat(activeImgPath); err == nil {
-			activeImgInfos = append(activeImgInfos, info)
+		if entry, ok := newActiveDirEntry(activeImgPath); ok {
+			activeDirs = append(activeDirs, entry)
 		}
 	}
 
@@ -310,7 +373,7 @@ func pruneOrphanedModels(layout publishLayout, removeSlugs, currentSlugs []strin
 		if err != nil {
 			return err
 		}
-		if sameAsActiveDir(pageDir, activePageInfos) {
+		if overlapsActiveDir(pageDir, activeDirs) {
 			pageDir = ""
 		}
 		imgSlug := meshkitUtils.FormatName(slug)
@@ -319,7 +382,7 @@ func pruneOrphanedModels(layout publishLayout, removeSlugs, currentSlugs []strin
 			return err
 		}
 		imgDir := ""
-		if _, keep := activeImgs[imgSlug]; !keep && !sameAsActiveDir(resolvedImgDir, activeImgInfos) {
+		if _, keep := activeImgs[imgSlug]; !keep && !overlapsActiveDir(resolvedImgDir, activeDirs) {
 			imgDir = resolvedImgDir
 		}
 		targets = append(targets, pruneTarget{

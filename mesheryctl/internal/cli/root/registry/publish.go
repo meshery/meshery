@@ -16,6 +16,7 @@ package registry
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -110,10 +111,32 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 		url := GoogleSpreadSheetURL + sheetID
 		parsedModelsSheet := false
 
+		var dryRunTempDir string
+		if publishDryRun {
+			dryRunTempDir, err = os.MkdirTemp("", "mesheryctl-publish-dryrun-*")
+			if err != nil {
+				return ErrPublish(err, system)
+			}
+			defer func() {
+				_ = os.RemoveAll(dryRunTempDir)
+			}()
+		}
+
 		for _, v := range resp.Sheets {
 			switch v.Properties.Title {
 			case "Models":
-				modelCSVHelper, err = meshkitRegistryUtils.NewModelCSVHelper(url, v.Properties.Title, v.Properties.SheetId, modelCSVFilePath)
+				localModelsCSV := modelCSVFilePath
+				sheetURL := url
+				if publishDryRun && localModelsCSV == "" {
+					localModelsCSV = filepath.Join(dryRunTempDir, "models.csv")
+					sheetURL, err = meshkitRegistryUtils.DownloadCSVAndGetDownloadURL(url, localModelsCSV, v.Properties.SheetId)
+					if err != nil {
+						err = ErrPublish(err, system)
+						utils.Log.Error(err)
+						return err
+					}
+				}
+				modelCSVHelper, err = meshkitRegistryUtils.NewModelCSVHelper(sheetURL, v.Properties.Title, v.Properties.SheetId, localModelsCSV)
 				if err != nil {
 					err = ErrPublish(err, system)
 					utils.Log.Error(err)
@@ -127,6 +150,9 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 				}
 				parsedModelsSheet = true
 			case "Components":
+				if publishDryRun {
+					continue
+				}
 				componentCSVHelper, err = meshkitRegistryUtils.NewComponentCSVHelper(url, v.Properties.Title, v.Properties.SheetId, componentCSVFilePath)
 				if err != nil {
 					err = ErrPublish(err, system)
@@ -140,6 +166,9 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 					return err
 				}
 			case "Relationships":
+				if publishDryRun {
+					continue
+				}
 				relationshipCSVHelper, err = meshkitRegistryUtils.NewRelationshipCSVHelper(url, v.Properties.Title, v.Properties.SheetId, relationshipCSVFilePath)
 				if err != nil {
 					err = ErrPublish(err, system)
@@ -181,14 +210,16 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 			return ErrPublish(err, system)
 		}
 
-		err = modelCSVHelper.Cleanup()
-		if err != nil {
-			return ErrPublish(err, system)
-		}
+		if !publishDryRun {
+			err = modelCSVHelper.Cleanup()
+			if err != nil {
+				return ErrPublish(err, system)
+			}
 
-		err = componentCSVHelper.Cleanup()
-		if err != nil {
-			return ErrPublish(err, system)
+			err = componentCSVHelper.Cleanup()
+			if err != nil {
+				return ErrPublish(err, system)
+			}
 		}
 
 		return nil

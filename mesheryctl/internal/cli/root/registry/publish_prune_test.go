@@ -617,3 +617,73 @@ func TestPruneRefusesEmptyModelsSource(t *testing.T) {
 		}
 	}
 }
+
+func TestPruneSharedRootsAndSymlinkContainment(t *testing.T) {
+	t.Run("shared pages and imgs root retains active formatted icon directory", func(t *testing.T) {
+		utils.SetupMeshkitLoggerTesting(t, false)
+		savePublishGlobals(t)
+
+		root := t.TempDir()
+		workDir := filepath.Join(root, "work")
+		sharedDir := filepath.Join(root, "shared")
+		require.NoError(t, os.MkdirAll(workDir, 0o755))
+		require.NoError(t, os.MkdirAll(sharedDir, 0o755))
+		t.Chdir(workDir)
+
+		outputFormat = ""
+		modelsOutputPath = "shared"
+		imgsOutputPath = "shared"
+		components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+		relationships = nil
+		publishDryRun = false
+		publishPrune = true
+
+		models = minimalPublishModels("aws-ec2", "AWS EC2")
+		require.NoError(t, remoteProviderSystem())
+		assert.FileExists(t, filepath.Join(sharedDir, "AWS EC2", "model.json"))
+		assert.FileExists(t, filepath.Join(sharedDir, "aws-ec2", "model.json"))
+
+		// Drop "aws-ec2" while "AWS EC2" remains active; "aws-ec2" holds "AWS EC2" icons and must not be deleted.
+		models = minimalPublishModels("AWS EC2")
+		require.NoError(t, remoteProviderSystem())
+		assert.FileExists(t, filepath.Join(sharedDir, "AWS EC2", "model.json"))
+		assert.DirExists(t, filepath.Join(sharedDir, "aws-ec2"))
+	})
+
+	t.Run("skips orphan directory containing symlinked active target", func(t *testing.T) {
+		utils.SetupMeshkitLoggerTesting(t, false)
+		savePublishGlobals(t)
+
+		root := t.TempDir()
+		pagesDir := filepath.Join(root, "pages")
+		imgsDir := filepath.Join(root, "imgs")
+		orphanSubdir := filepath.Join(pagesDir, "orphan", "nested")
+		require.NoError(t, os.MkdirAll(orphanSubdir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(orphanSubdir, "model.json"), []byte("{}"), 0o644))
+		require.NoError(t, os.MkdirAll(imgsDir, 0o755))
+		if err := os.Symlink(orphanSubdir, filepath.Join(pagesDir, "active-link")); err != nil {
+			t.Skipf("symlinks unavailable in environment: %v", err)
+		}
+
+		layout := publishLayout{pagesRoot: pagesDir, imgsRoot: imgsDir, system: "remote-provider"}
+		require.NoError(t, pruneOrphanedModels(layout, []string{"orphan"}, []string{"active-link"}))
+		assert.FileExists(t, filepath.Join(orphanSubdir, "model.json"))
+	})
+
+	t.Run("savePublishedManifest writes atomically without temporary leftovers", func(t *testing.T) {
+		dir := t.TempDir()
+		manifestPath := filepath.Join(dir, publishedModelsManifestFile)
+		require.NoError(t, savePublishedManifest(manifestPath, []string{"alpha"}))
+		require.NoError(t, savePublishedManifest(manifestPath, []string{"beta"}))
+
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		assert.Equal(t, publishedModelsManifestFile, entries[0].Name())
+
+		got, hasManifest, err := loadPublishedManifest(manifestPath)
+		require.NoError(t, err)
+		require.True(t, hasManifest)
+		assert.Equal(t, []string{"beta"}, got)
+	})
+}
