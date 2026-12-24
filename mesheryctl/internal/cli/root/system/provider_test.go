@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -326,6 +327,14 @@ func TestListProviderCmd(t *testing.T) {
 	}
 }
 
+// bodyTimeoutError is a net.Error like the one a client timeout gives while
+// the body is being read.
+type bodyTimeoutError struct{}
+
+func (bodyTimeoutError) Error() string   { return "body read timed out" }
+func (bodyTimeoutError) Timeout() bool   { return true }
+func (bodyTimeoutError) Temporary() bool { return true }
+
 func TestListProviderCmdServerErrors(t *testing.T) {
 	tests := map[string]struct {
 		responder httpmock.Responder
@@ -334,6 +343,9 @@ func TestListProviderCmdServerErrors(t *testing.T) {
 	}{
 		"unreachable server":   {httpmock.NewErrorResponder(errors.New("connection refused")), utils.ErrFailRequestCode, "connection refused"},
 		"response is not JSON": {httpmock.NewStringResponder(http.StatusOK, "<html>"), utils.ErrUnmarshalCode, "Unable to process JSON response"},
+		"body read times out": {func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(bodyTimeoutError{})), Header: http.Header{}}, nil
+		}, utils.ErrFailRequestCode, "body read timed out"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
