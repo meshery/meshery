@@ -850,7 +850,7 @@ func ErrRetrieveHomeDir(err error) error {
 		[]string{"Failed to retrieve the home/root directory"},
 		[]string{"Operating system environment issue or insufficient permissions."},
 		[]string{"Ensure that the operating system environment is set up correctly and run the application with elevated privileges."})
-	e.LongDescription[0] += ": " + err.Error()
+	e.LongDescription[0] += fmt.Sprintf(": %v", err)
 	return e
 }
 

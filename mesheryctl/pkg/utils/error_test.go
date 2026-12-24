@@ -22,6 +22,7 @@ func TestErrorDescriptionsSeparateCause(t *testing.T) {
 		{"ErrRequestResponse", ErrRequestResponse(cause), "Unable to create a response from request: connection refused"},
 		{"ErrCreateFile", ErrCreateFile("out/design.yaml", cause), "Failed to create the file at path out/design.yaml: connection refused"},
 		{"ErrRetrieveHomeDir", ErrRetrieveHomeDir(cause), "Failed to retrieve the home/root directory: connection refused"},
+		{"ErrRetrieveHomeDir with a nil cause", ErrRetrieveHomeDir(nil), "Failed to retrieve the home/root directory: <nil>"},
 	}
 
 	for _, tt := range tests {
