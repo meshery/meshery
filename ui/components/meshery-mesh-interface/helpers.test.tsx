@@ -964,6 +964,43 @@ describe('sanitizeNumericArrayItems', () => {
     expect(value).toEqual(snapshot);
   });
 
+  it('keeps a within-length edited row aligned when a beyond-length row is an exact duplicate', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+              codes: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [{ name: 'a', ports: [null, 80], codes: [null, 1] }],
+    };
+    const value = {
+      items: [
+        { name: 'a', ports: [null, 90], codes: [null, 1] },
+        { name: 'a', ports: [null, 80], codes: [null, 1] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'a', ports: [90], codes: [null, 1] },
+        { name: 'a', ports: [null, 80], codes: [null, 1] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
   it('preserves shifted ports-only rows when previous rows share stripped projection', () => {
     const schema = {
       type: 'object',

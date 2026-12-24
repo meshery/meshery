@@ -231,7 +231,9 @@ function alignPreviousItems(value, previousItems, itemSchema) {
     if (candidates.length === 0) return;
     if (candidates.length === 1 && claimCounts[candidates[0]] === 1) {
       const matchIndex = candidates[0];
-      used[matchIndex] = true;
+      if (index < previousItems.length) {
+        used[matchIndex] = true;
+      }
       resolved[index] = true;
       aligned[index] = [previousItems[matchIndex]];
       return;
