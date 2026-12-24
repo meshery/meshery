@@ -73,11 +73,15 @@ func ErrFailMarshal(err error) error {
 }
 
 func ErrFailUnmarshal(err error) error {
-	return errors.New(ErrFailUnmarshalCode, errors.Alert,
+	e := errors.New(ErrFailUnmarshalCode, errors.Alert,
 		[]string{"Error unmarshalling response"},
-		[]string{"Failed to unmarshal response body", err.Error()},
+		[]string{"Failed to unmarshal response body"},
 		[]string{"The JSON format from the response body is not valid."},
-		[]string{"Ensure a valid JSON is provided for processing.", formatErrorWithReference()})
+		[]string{"Ensure a valid JSON is provided for processing", formatErrorWithReference()})
+	// MeshKit joins parts with "." and no space, so the cause goes into the
+	// first part.
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrNoProfileFound() error {
