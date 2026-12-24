@@ -8247,6 +8247,42 @@
       "suggestedRemediation": [
         "Make sure Meshery Server can write to its database, then restart Meshery Server"
       ]
+    },
+    {
+      "code": "meshery-server-1532",
+      "moniker": "ErrPublishedVisibilityCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1532",
+      "severity": "alert",
+      "shortDescription": "The published visibility is reserved for catalog designs",
+      "longDescription": "Local provider user saves can only use the private or public visibility",
+      "probableCause": [
+        "The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider"
+      ],
+      "suggestedRemediation": [
+        "Save the design as private or public instead of published"
+      ]
+    },
+    {
+      "code": "meshery-server-1533",
+      "moniker": "ErrNilPatternCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1533",
+      "severity": "alert",
+      "shortDescription": "The pattern passed to the save is nil",
+      "longDescription": "A pattern save requires a pattern",
+      "probableCause": [
+        "The save was called with a nil pattern"
+      ],
+      "suggestedRemediation": [
+        "Pass a pattern to the save"
+      ]
     }
   ],
   "schemaVersion": 2
