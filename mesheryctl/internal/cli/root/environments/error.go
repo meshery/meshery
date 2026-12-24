@@ -19,6 +19,8 @@ func errCreateEnvironment(name, orgId string, cause error) error {
 		[]string{"Ensure Meshery server is running and reachable", " Check if the organization ID is correct"},
 		[]string{"Start Meshery server and try again", " Provide a valid organization ID"},
 	)
-	e.LongDescription[0] += ": " + errors.GetLDescription(cause)
+	if description := errors.GetLDescription(cause); description != "" {
+		e.LongDescription[0] += ": " + description
+	}
 	return e
 }

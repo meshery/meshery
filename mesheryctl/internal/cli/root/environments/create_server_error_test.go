@@ -64,3 +64,13 @@ func TestCreateEnvironment_KeepsStatusAndMessageFromServer(t *testing.T) {
 		})
 	}
 }
+
+// A cause without a long description must not leave a dangling ": ".
+func TestErrCreateEnvironmentWithoutCauseDescription(t *testing.T) {
+	cause := errors.New("test-code", errors.Alert, []string{"short"}, []string{}, []string{}, []string{})
+
+	got := errors.GetLDescription(errCreateEnvironment("dev", "org-1", cause))
+	if want := "There was an error while creating the environment"; got != want {
+		t.Errorf("long description = %q, want %q", got, want)
+	}
+}
