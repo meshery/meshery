@@ -1,13 +1,17 @@
 package system
 
 import (
-	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	log "github.com/sirupsen/logrus"
-	"github.com/stretchr/testify/assert"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/jarcoal/httpmock"
+	"github.com/meshery/meshery/mesheryctl/pkg/constants"
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	log "github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/assert"
 )
 
 // This is a Unit test
@@ -23,6 +27,29 @@ func TestResetCmd(t *testing.T) {
 	// never resets, so clear them or later tests run against local2 with
 	// confirmation prompts skipped.
 	t.Cleanup(BreakupFunc)
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	org := constants.GetMesheryGitHubOrg()
+	repo := constants.GetMesheryGitHubRepo()
+	const releaseTag = "v1.0.0"
+	httpmock.RegisterResponder(
+		http.MethodGet,
+		"https://github.com/"+org+"/"+repo+"/releases",
+		httpmock.NewStringResponder(http.StatusOK, `<a href="/releases/tag/`+releaseTag+`">`+releaseTag+`</a>`),
+	)
+	httpmock.RegisterResponder(
+		http.MethodGet,
+		"https://raw.githubusercontent.com/"+org+"/"+repo+"/"+releaseTag+"/install/docker/docker-compose.yaml",
+		httpmock.NewStringResponder(http.StatusOK, "services: {}\n"),
+	)
+	for _, manifestURL := range []string{utils.OperatorURL, utils.BrokerURL, utils.MeshsyncURL} {
+		httpmock.RegisterResponder(
+			http.MethodGet,
+			manifestURL,
+			httpmock.NewStringResponder(http.StatusOK, "apiVersion: v1\n"),
+		)
+	}
 
 	tests := []utils.CmdTestInput{
 		//Test for platform docker
