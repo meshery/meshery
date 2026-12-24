@@ -98,7 +98,12 @@ describe('model status selector', () => {
     updateEntityStatus.mockResolvedValue({ error: { status: 500, data: 'boom' } });
     changeStatus();
     await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'error' }));
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event_type: 'error',
+        message: expect.any(String),
+      }),
+    );
   });
 
   it('stays quiet when the status update succeeds', async () => {
