@@ -244,7 +244,9 @@ func specReplicas(obj *unstructured.Unstructured) int64 {
 
 // usesOnDelete reports whether a StatefulSet or DaemonSet uses the OnDelete
 // update strategy, in which case Kubernetes does not replace pods until they
-// are deleted manually so updated counts stay behind until then.
+// are deleted manually so updated counts stay behind until then. It matches
+// OnDelete explicitly so an unset, unknown, or misspelled strategy still
+// requires updated counts rather than being treated as complete.
 func usesOnDelete(obj *unstructured.Unstructured) bool {
 	strategyType, _, err := unstructured.NestedString(obj.Object, "spec", "updateStrategy", "type")
 	return err == nil && strategyType == "OnDelete"

@@ -62,6 +62,34 @@ func TestWaitForReady_DeploymentBecomesReady(t *testing.T) {
 	}
 }
 
+func TestWaitForReady_OnDelete(t *testing.T) {
+	opts := DeployOptions{WaitForReady: true, WaitTimeout: 100 * time.Millisecond, WaitPollInterval: 10 * time.Millisecond}
+	cases := []struct {
+		kind string
+		obj  *unstructured.Unstructured
+	}{
+		{
+			kind: "StatefulSet",
+			obj: obj("StatefulSet",
+				map[string]interface{}{"observedGeneration": int64(1), "readyReplicas": int64(3)},
+				map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "OnDelete"}}),
+		},
+		{
+			kind: "DaemonSet",
+			obj: obj("DaemonSet",
+				map[string]interface{}{"observedGeneration": int64(1), "desiredNumberScheduled": int64(3), "numberReady": int64(3)},
+				map[string]interface{}{"updateStrategy": map[string]interface{}{"type": "OnDelete"}}),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.kind, func(t *testing.T) {
+			if err := waitForReady(context.Background(), sequence(tc.obj), tc.kind, "web", false, opts); err != nil {
+				t.Fatalf("waitForReady(%s): %v", tc.kind, err)
+			}
+		})
+	}
+}
+
 // A single transient read error (throttling, a briefly unreachable API
 // server) must not fail the wait: polling continues and the ready object
 // on the next read completes it.
@@ -225,11 +253,13 @@ func TestReadiness_Kinds(t *testing.T) {
 		{"statefulset partitioned rollout complete", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(1), "readyReplicas": int64(3), "updatedReplicas": int64(1)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "RollingUpdate", "rollingUpdate": map[string]interface{}{"partition": int64(2)}}}), true, false},
 		{"statefulset partitioned rollout pending", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(1), "readyReplicas": int64(3), "updatedReplicas": int64(0)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "RollingUpdate", "rollingUpdate": map[string]interface{}{"partition": int64(2)}}}), false, false},
 		{"statefulset partition holds all replicas", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(1), "readyReplicas": int64(3), "updatedReplicas": int64(0)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "RollingUpdate", "rollingUpdate": map[string]interface{}{"partition": int64(3)}}}), true, false},
-		{"statefulset ondelete ready", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(1), "replicas": int64(3), "readyReplicas": int64(3)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "OnDelete"}}), true, false},
-		{"statefulset ondelete not ready", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(1), "replicas": int64(3), "readyReplicas": int64(2)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "OnDelete"}}), false, false},
-		{"statefulset ondelete unobserved", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(0), "replicas": int64(3), "readyReplicas": int64(3)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "OnDelete"}}), false, false},
+		{"statefulset default strategy pending", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(1), "readyReplicas": int64(3), "updatedReplicas": int64(1)}, map[string]interface{}{"replicas": int64(3)}), false, false},
+		{"statefulset ondelete ready", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(1), "readyReplicas": int64(3)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "OnDelete"}}), true, false},
+		{"statefulset ondelete not ready", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(1), "readyReplicas": int64(2)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "OnDelete"}}), false, false},
+		{"statefulset ondelete unobserved", obj("StatefulSet", map[string]interface{}{"observedGeneration": int64(0), "readyReplicas": int64(3)}, map[string]interface{}{"replicas": int64(3), "updateStrategy": map[string]interface{}{"type": "OnDelete"}}), false, false},
 		{"daemonset zero desired", obj("DaemonSet", map[string]interface{}{"observedGeneration": int64(1), "desiredNumberScheduled": int64(0), "numberReady": int64(0), "updatedNumberScheduled": int64(0)}, nil), true, false},
 		{"daemonset zero desired unobserved", obj("DaemonSet", map[string]interface{}{"observedGeneration": int64(0), "desiredNumberScheduled": int64(0), "numberReady": int64(0), "updatedNumberScheduled": int64(0)}, nil), false, false},
+		{"daemonset default strategy pending", obj("DaemonSet", map[string]interface{}{"observedGeneration": int64(1), "desiredNumberScheduled": int64(3), "numberReady": int64(3), "updatedNumberScheduled": int64(1)}, nil), false, false},
 		{"daemonset ondelete ready", obj("DaemonSet", map[string]interface{}{"observedGeneration": int64(1), "desiredNumberScheduled": int64(3), "numberReady": int64(3)}, map[string]interface{}{"updateStrategy": map[string]interface{}{"type": "OnDelete"}}), true, false},
 		{"daemonset ondelete not ready", obj("DaemonSet", map[string]interface{}{"observedGeneration": int64(1), "desiredNumberScheduled": int64(3), "numberReady": int64(2)}, map[string]interface{}{"updateStrategy": map[string]interface{}{"type": "OnDelete"}}), false, false},
 		{"daemonset ondelete unobserved", obj("DaemonSet", map[string]interface{}{"observedGeneration": int64(0), "desiredNumberScheduled": int64(3), "numberReady": int64(3)}, map[string]interface{}{"updateStrategy": map[string]interface{}{"type": "OnDelete"}}), false, false},
