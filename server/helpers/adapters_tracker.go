@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,7 +20,8 @@ import (
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
-	"github.com/spf13/viper"
+	"helm.sh/helm/v3/pkg/storage"
+	"helm.sh/helm/v3/pkg/storage/driver"
 )
 
 // AdaptersTracker is used to hold the list of known adapters
@@ -47,18 +49,26 @@ func NewAdaptersTracker(adapterURLs []string) *AdaptersTracker {
 
 // AddAdapter is used to add new adapters to the collection
 func (a *AdaptersTracker) AddAdapter(_ context.Context, adapter models.Adapter) {
-	adapter.Location = NormalizeAdapterLocation(adapter.Location)
+	target, bare := trackerLocations(adapter)
+	adapter.Location = target
 	a.adaptersLock.Lock()
 	defer a.adaptersLock.Unlock()
+	// Replace any bare startup entry with the reachable Docker alias.
+	if bare != "" {
+		delete(a.adapters, bare)
+	}
 	a.adapters[adapter.Location] = adapter
 }
 
 // RemoveAdapter is used to remove existing adapters from the collection
 func (a *AdaptersTracker) RemoveAdapter(_ context.Context, adapter models.Adapter) {
-	loc := NormalizeAdapterLocation(adapter.Location)
+	target, bare := trackerLocations(adapter)
 	a.adaptersLock.Lock()
 	defer a.adaptersLock.Unlock()
-	delete(a.adapters, loc)
+	delete(a.adapters, target)
+	if bare != "" {
+		delete(a.adapters, bare)
+	}
 }
 
 // GetAdapters returns the list of existing adapters
@@ -137,29 +147,70 @@ func CanonicalizeAdapterLocation(location string) (string, error) {
 	return canonical, nil
 }
 
-// NormalizeAdapterLocation returns the canonical location when valid,
+func canonicalBarePort(location string) (string, bool) {
+	port, err := strconv.ParseUint(strings.TrimSpace(location), 10, 16)
+	if err != nil || port == 0 {
+		return "", false
+	}
+	return strconv.FormatUint(port, 10), true
+}
+
+// A bare port alone is not a dialable address. Named Docker adapters use
+// their network alias, while startup entries may not yet have a name.
+func trackerLocations(adapter models.Adapter) (target, bare string) {
+	location := NormalizeAdapterLocation(adapter.Location)
+	name := strings.TrimSpace(adapter.Name)
+	if name != "" {
+		if port, ok := canonicalBarePort(location); ok {
+			return net.JoinHostPort(name, port), port
+		}
+		if host, port, err := net.SplitHostPort(location); err == nil && host == name {
+			if port, ok := canonicalBarePort(port); ok {
+				return location, port
+			}
+		}
+	}
+	return location, ""
+}
+
+// NormalizeAdapterLocation returns the canonical location or bare port when valid,
 // or the whitespace-trimmed input otherwise.
 func NormalizeAdapterLocation(location string) string {
+	if port, ok := canonicalBarePort(location); ok {
+		return port
+	}
 	if canonical, err := CanonicalizeAdapterLocation(location); err == nil {
 		return canonical
 	}
 	return strings.TrimSpace(location)
 }
 
+// parseDockerAdapterLocation also accepts the bare port defaults in models.Adapter.
+// Keep host validation unchanged for other consumers of parseAdapterLocation.
+func parseDockerAdapterLocation(location string) (string, string, error) {
+	if port, ok := canonicalBarePort(location); ok {
+		return port, port, nil
+	}
+	return parseAdapterLocation(location)
+}
+
 func extractAdapterPort(location string) (string, error) {
-	_, port, err := parseAdapterLocation(location)
+	_, port, err := parseDockerAdapterLocation(location)
 	return port, err
 }
 
 // DeployAdapter deploys the adapter on the current platform (Docker or Kubernetes) and then adds it to the collection.
-func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adapter) (err error) {
+func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adapter) error {
+	return a.deployAdapter(ctx, adapter, utils.GetPlatform())
+}
+
+func (a *AdaptersTracker) deployAdapter(ctx context.Context, adapter models.Adapter, platform string) (err error) {
 	adapter.Location = NormalizeAdapterLocation(adapter.Location)
-	platform := utils.GetPlatform()
 
 	// Deploy to current platform
 	switch platform {
 	case "docker":
-		canonicalLoc, portNum, err := parseAdapterLocation(adapter.Location)
+		canonicalLoc, portNum, err := parseDockerAdapterLocation(adapter.Location)
 		if err != nil {
 			return ErrDeployingAdapterInDocker(err)
 		}
@@ -206,6 +257,7 @@ func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adap
 			return ErrDeployingAdapterInDocker(fmt.Errorf("meshery network not found"))
 		}
 
+		deployed := false
 		for netName := range mesheryNetworkSettings.Networks {
 			nets, err := cli.NetworkList(ctx, network.ListOptions{})
 			if err != nil {
@@ -250,53 +302,18 @@ func (a *AdaptersTracker) DeployAdapter(ctx context.Context, adapter models.Adap
 					if err := cli.ContainerStart(ctx, adapterContainerCreatedBody.ID, container.StartOptions{}); err != nil {
 						return ErrDeployingAdapterInDocker(err)
 					}
+					deployed = true
 				}
 			}
 		}
+		if !deployed {
+			return ErrDeployingAdapterInDocker(fmt.Errorf("no matching network found for adapter %q", adapter.Location))
+		}
 
 	case "kubernetes":
-		build := viper.GetString("BUILD")
-		_, latestVersion, err := models.CheckLatestVersion(build)
-		if err != nil {
-			return ErrDeployingAdapterInK8s(err)
-		}
-		var k8scontext models.K8sContext
-		allContexts, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext)
-		if !ok || len(allContexts) == 0 {
-			fmt.Println("No context found")
-			return ErrDeployingAdapterInK8s(fmt.Errorf("no context found"))
-		}
-		for _, k8sctxPtr := range allContexts {
-			if k8sctxPtr == nil {
-				continue
-			}
-			k8sctx := *k8sctxPtr
-			if k8sctx.Name == "in-cluster" {
-				k8scontext = k8sctx
-				break
-			}
-		}
-
-		kubeclient, err := k8scontext.GenerateKubeHandler()
-		if err != nil {
-			return ErrDeployingAdapterInK8s(err)
-		}
-
-		overrideValues := models.SetOverrideValuesForMesheryDeploy(a.GetAdapters(ctx), adapter, true)
-		err = kubeclient.ApplyHelmChart(meshkitkube.ApplyHelmChartConfig{
-			Namespace:       "meshery",
-			ReleaseName:     "meshery",
-			CreateNamespace: true,
-			ChartLocation: meshkitkube.HelmChartLocation{
-				Repository: utils.HelmChartURL,
-				Chart:      utils.HelmChartName,
-				Version:    latestVersion,
-			},
-			OverrideValues: overrideValues,
-			Action:         meshkitkube.INSTALL,
-		})
-
-		if err != nil {
+		mesheryReleaseLock.Lock()
+		defer mesheryReleaseLock.Unlock()
+		if err := setAdapterInMesheryRelease(ctx, adapter.Name, true); err != nil {
 			return ErrDeployingAdapterInK8s(err)
 		}
 
@@ -420,14 +437,17 @@ func findAdapterContainerIDWithInspect(
 }
 
 // UndeployAdapter undeploys the adapter from the current platform (Docker or Kubernetes) and then removes it from the collection.
-func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Adapter) (err error) {
+func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Adapter) error {
+	return a.undeployAdapter(ctx, adapter, utils.GetPlatform())
+}
+
+func (a *AdaptersTracker) undeployAdapter(ctx context.Context, adapter models.Adapter, platform string) (err error) {
 	adapter.Location = NormalizeAdapterLocation(adapter.Location)
-	platform := utils.GetPlatform()
 
 	// Undeploy from current platform
 	switch platform {
 	case "docker":
-		canonicalLoc, portNum, err := parseAdapterLocation(adapter.Location)
+		canonicalLoc, portNum, err := parseDockerAdapterLocation(adapter.Location)
 		if err != nil {
 			return ErrUnDeployingAdapterInDocker(err)
 		}
@@ -463,47 +483,9 @@ func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Ad
 		}
 
 	case "kubernetes":
-		build := viper.GetString("BUILD")
-		_, latestVersion, err := models.CheckLatestVersion(build)
-		if err != nil {
-			return ErrUnDeployingAdapterInK8s(err)
-		}
-		var k8scontext models.K8sContext
-		allContexts, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext)
-		if !ok || len(allContexts) == 0 {
-			fmt.Println("No context found")
-			return ErrUnDeployingAdapterInK8s(fmt.Errorf("no context found"))
-		}
-		for _, k8sctxPtr := range allContexts {
-			if k8sctxPtr == nil {
-				continue
-			}
-			k8sctx := *k8sctxPtr
-			if k8sctx.Name == "in-cluster" {
-				k8scontext = k8sctx
-				break
-			}
-
-		}
-		kubeclient, err := k8scontext.GenerateKubeHandler()
-		if err != nil {
-			return ErrUnDeployingAdapterInK8s(err)
-		}
-
-		overrideValues := models.SetOverrideValuesForMesheryDeploy(a.GetAdapters(ctx), adapter, false)
-		err = kubeclient.ApplyHelmChart(meshkitkube.ApplyHelmChartConfig{
-			Namespace:       "meshery",
-			ReleaseName:     "meshery",
-			CreateNamespace: true,
-			ChartLocation: meshkitkube.HelmChartLocation{
-				Repository: utils.HelmChartURL,
-				Chart:      utils.HelmChartName,
-				Version:    latestVersion,
-			},
-			OverrideValues: overrideValues,
-			Action:         meshkitkube.UNINSTALL,
-		})
-		if err != nil {
+		mesheryReleaseLock.Lock()
+		defer mesheryReleaseLock.Unlock()
+		if err := setAdapterInMesheryRelease(ctx, adapter.Name, false); err != nil {
 			return ErrUnDeployingAdapterInK8s(err)
 		}
 
@@ -514,4 +496,84 @@ func (a *AdaptersTracker) UndeployAdapter(ctx context.Context, adapter models.Ad
 
 	a.RemoveAdapter(ctx, adapter)
 	return nil
+}
+
+const (
+	mesheryReleaseName = "meshery"
+	mesheryNamespace   = "meshery"
+)
+
+var (
+	// chartRepository is a variable so that tests can replace it.
+	chartRepository = utils.HelmChartURL
+
+	// mesheryReleaseLock covers the release and the tracker update, so that concurrent
+	// adapter changes can't undo each other or leave the two out of sync.
+	mesheryReleaseLock sync.Mutex
+)
+
+// setAdapterInMesheryRelease enables or disables one adapter in the deployed Meshery release,
+// keeping its other values and chart version. Callers must hold mesheryReleaseLock.
+func setAdapterInMesheryRelease(ctx context.Context, name string, enabled bool) error {
+	allContexts, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext)
+	if !ok || len(allContexts) == 0 {
+		return fmt.Errorf("no context found")
+	}
+	var k8scontext models.K8sContext
+	found := false
+	for _, k8sctx := range allContexts {
+		if k8sctx != nil && k8sctx.Name == "in-cluster" {
+			k8scontext = *k8sctx
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("no in-cluster context found")
+	}
+	kubeclient, err := k8scontext.GenerateKubeHandler()
+	if err != nil {
+		return err
+	}
+
+	// Meshery's Helm installs use MeshKit's default driver, Secrets, as does ApplyHelmChart below.
+	releases := storage.Init(driver.NewSecrets(kubeclient.KubeClient.CoreV1().Secrets(mesheryNamespace)))
+	current, err := releases.Deployed(mesheryReleaseName)
+	if err != nil {
+		return fmt.Errorf("reading release %q from Helm's Secrets storage in namespace %q: %w", mesheryReleaseName, mesheryNamespace, err)
+	}
+	version := current.Chart.Metadata.Version
+
+	// Helm silently ignores values for unknown subcharts.
+	known := slices.ContainsFunc(models.ListAvailableAdapters, func(a models.Adapter) bool { return a.Name == name })
+	if _, inChart := current.Chart.Values[name]; !known || !inChart {
+		return fmt.Errorf("%q is not an adapter in the installed Meshery chart %s", name, version)
+	}
+
+	values := current.Config
+	if values == nil {
+		values = map[string]any{}
+	}
+	adapterValues, ok := values[name].(map[string]any)
+	if !ok {
+		if existing := values[name]; existing != nil {
+			return fmt.Errorf("values for %q are %T, not a map; refusing to replace them", name, existing)
+		}
+		adapterValues = map[string]any{}
+		values[name] = adapterValues
+	}
+	adapterValues["enabled"] = enabled
+
+	// The chart is downloaded again because the stored release has no subcharts.
+	return kubeclient.ApplyHelmChart(meshkitkube.ApplyHelmChartConfig{
+		Namespace:   mesheryNamespace,
+		ReleaseName: mesheryReleaseName,
+		ChartLocation: meshkitkube.HelmChartLocation{
+			Repository: chartRepository,
+			Chart:      utils.HelmChartName,
+			Version:    version,
+		},
+		OverrideValues: values,
+		Action:         meshkitkube.UPGRADE,
+	})
 }

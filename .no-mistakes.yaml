@@ -1,6 +1,9 @@
 # Repository configuration for the no-mistakes pre-landing gate.
 # Keeps local validation fast and targeted while remote CI runs full suites.
 
+git:
+  commit_flags: "-s"
+
 commands:
   # Scoped to changed root-module Go packages (server/ excluding server/tools/, server/policies/wasm/, and generated code, plus mesheryctl/).
   # UI-only and docs-only changes pass lint locally without running npm/eslint; remote CI owns full UI lint.

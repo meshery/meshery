@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -734,13 +735,12 @@ func TestGenerateCmd_InvalidCredentials(t *testing.T) {
 		registryLocation = origRegistryLocation
 	}()
 
-	spreadsheeetCred = "invalid-token"
+	spreadsheeetCred = notJSONCredential
 	spreadsheeetID = "some-id"
 	csvDirectory = ""
 
 	err := generateCmd.RunE(generateCmd, []string{})
-	assert.Error(t, err, "generateCmd.RunE must return an error when credentials are invalid")
-	assert.Contains(t, err.Error(), "Invalid JWT Token")
+	assertCredentialErrorPassedThrough(t, err)
 }
 
 func TestRequiredGenerationTabIDsAcceptZero(t *testing.T) {
@@ -822,6 +822,32 @@ func TestGenerateCmdMissingRequiredSpreadsheetTab(t *testing.T) {
 			assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET "+metadataURL])
 		})
 	}
+}
+
+func TestGenerateCmdReportsFailureOnce(t *testing.T) {
+	for _, input := range []*string{&csvDirectory, &pathToRegistrantConnDefinition, &modelCSVFlag, &componentCSVFlag, &relationshipCSVFlag,
+		&modelCSVFilePath, &componentCSVFilePath, &relationshipCSVFilePath, &cwd, &outputLocation, &registryLocation} {
+		previous := *input
+		t.Cleanup(func() { *input = previous })
+	}
+	oldLog, oldRegistryLog := utils.Log, meshkitRegistryUtils.Log
+	t.Cleanup(func() { utils.Log, meshkitRegistryUtils.Log = oldLog, oldRegistryLog })
+	logOutput := utils.SetupMeshkitLoggerTesting(t, false)
+	utils.Log.UpdateErrorLogOutput(logOutput)
+	t.Cleanup(func() { utils.Log.UpdateErrorLogOutput(os.Stderr) })
+	meshkitRegistryUtils.Log = utils.SetupMeshkitLogger("registry-test", false, io.Discard)
+
+	// An empty file has no header row, so reading the models fails.
+	empty := filepath.Join(t.TempDir(), "empty.csv")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	csvDirectory, pathToRegistrantConnDefinition, relationshipCSVFlag = "", "", ""
+	modelCSVFlag, componentCSVFlag = empty, empty
+
+	utils.Log.Error(errors.New("errors are captured"))
+	err := generateCmd.RunE(generateCmd, nil)
+	require.ErrorContains(t, err, empty)
+	assert.Contains(t, logOutput.String(), "errors are captured")
+	assert.NotContains(t, logOutput.String(), empty, "Cobra prints the returned error")
 }
 
 func TestHandleSpreadsheetResponseError(t *testing.T) {

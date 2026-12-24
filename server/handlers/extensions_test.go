@@ -26,7 +26,7 @@ func TestLoadExtensionFromPackageOpensPluginOnce(t *testing.T) {
 	props.Extensions.GraphQL = models.GraphQLExtensions{{Path: "graphql/plugin.so"}}
 	provider := newMockProvider(props)
 
-	pluginPath := filepath.Join(provider.PackageLocation(), "graphql", "plugin.so")
+	pluginPath := filepath.Join(home, ".meshery", "provider", "TestProvider", "v0.0.0-test", "graphql", "plugin.so")
 	if err := os.MkdirAll(filepath.Dir(pluginPath), 0o755); err != nil {
 		t.Fatal(err)
 	}

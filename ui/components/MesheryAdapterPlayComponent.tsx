@@ -84,7 +84,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
   const [sortOrder, setSortOrder] = useState('');
   const [pageSize, setPageSize] = useState(10);
   const [namespaceList, setNamespaceList] = useState([]);
-  const [namespaceSubscription, setNamespaceSubscription] = useState(null);
+  const namespaceSubscriptionRef = useRef<{ unsubscribe?: () => void } | null>(null);
   const [, setActiveContexts] = useState([]);
   // const [deployModalOpen, setDeployModalOpen] = useState(false);
   const [category, setCategory] = useState(0);
@@ -126,7 +126,6 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
 
   // Equivalent to componentDidMount
   useEffect(() => {
-    initSubscription();
     getMeshVersions();
 
     if (selectedK8sContexts) {
@@ -140,11 +139,6 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
         setActiveContexts(selectedK8sContexts);
       }
     }
-
-    // Cleanup function (componentWillUnmount)
-    return () => {
-      disposeSubscriptions();
-    };
   }, [adapter.name]);
 
   // Addon availability is reported per cluster, so it must be fetched again
@@ -176,13 +170,15 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
     };
   }, [adapter.name, clusterIdsKey]);
 
-  // Equivalent to componentDidUpdate for selectedK8sContexts
+  // Fetch available namespaces whenever the adapter or the resolved cluster IDs
+  // change, and unsubscribe synchronously on cleanup so unmount, adapter switches,
+  // or rapid context changes never leak subscriptions or double-subscribe on mount.
   useEffect(() => {
-    if (selectedK8sContexts) {
+    initSubscription();
+    return () => {
       disposeSubscriptions();
-      initSubscription();
-    }
-  }, [selectedK8sContexts]);
+    };
+  }, [adapter.name, clusterIdsKey]);
 
   // Equivalent to componentDidUpdate for adapter.name
   useEffect(() => {
@@ -192,7 +188,7 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
   const initSubscription = () => {
     disposeSubscriptions();
 
-    const subscription = fetchAvailableNamespaces({
+    namespaceSubscriptionRef.current = fetchAvailableNamespaces({
       k8sClusterIDs: getK8sClusterIds(),
     }).subscribe({
       next: (res) => {
@@ -214,14 +210,11 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
       },
       error: (err) => console.log('error at namespace fetch: ' + err),
     });
-
-    setNamespaceSubscription(subscription);
   };
 
   const disposeSubscriptions = () => {
-    if (namespaceSubscription) {
-      namespaceSubscription.unsubscribe();
-    }
+    namespaceSubscriptionRef.current?.unsubscribe?.();
+    namespaceSubscriptionRef.current = null;
   };
 
   const getK8sClusterIds = () => {

@@ -7,8 +7,20 @@ on:
     paths:
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
+      - "docs/tests/test_pagination.py"
+      - "docs/tests/test_section_pages.py"
+      - "docs/layouts/partials/section-children.html"
+      - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar-nav-tree.html"
+      - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/tests/sidebar-toggle.test.js"
+      - "docs/tests/theme-toggle.test.js"
+      - "docs/static/js/main.js"
+      - "docs/static/js/navbar.js"
+      - "docs/layouts/partials/pagination.html"
       - "docs/data/errorref/**"
       - "docs/data/versions.yml"
+      - "docs/layouts/_default/baseof.html"
       - "docs/layouts/partials/header.html"
       - "docs/layouts/partials/error-codes/**"
       - "docs/layouts/shortcodes/error-codes-*.html"
@@ -21,8 +33,20 @@ on:
     paths:
       - "docs/tests/test_error_codes_shortcodes.py"
       - "docs/tests/test_version_navigation.py"
+      - "docs/tests/test_pagination.py"
+      - "docs/tests/test_section_pages.py"
+      - "docs/layouts/partials/section-children.html"
+      - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar-nav-tree.html"
+      - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/tests/sidebar-toggle.test.js"
+      - "docs/tests/theme-toggle.test.js"
+      - "docs/static/js/main.js"
+      - "docs/static/js/navbar.js"
+      - "docs/layouts/partials/pagination.html"
       - "docs/data/errorref/**"
       - "docs/data/versions.yml"
+      - "docs/layouts/_default/baseof.html"
       - "docs/layouts/partials/header.html"
       - "docs/layouts/partials/error-codes/**"
       - "docs/layouts/shortcodes/error-codes-*.html"
@@ -41,6 +65,7 @@ jobs:
   docs-regression-tests:
     name: Run docs regression tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
@@ -52,13 +77,14 @@ jobs:
         with:
           fetch-depth: 1
           # Cone mode also checks out the files directly inside each parent folder,
-          # which brings in docs/data/versions.yml and docs/layouts/partials/header.html.
+          # which brings in docs/data/versions.yml.
           # The tests find the repository root by looking for both docs/ and .github/.
           sparse-checkout: |
             .github/workflows
             docs/tests
             docs/data/errorref
-            docs/layouts/partials/error-codes
+            docs/layouts/_default
+            docs/layouts/partials
             docs/layouts/shortcodes
             docs/static/js
             docs/assets/scss
@@ -68,3 +94,21 @@ jobs:
 
       - name: Run version navigation and layout tests
         run: python3 docs/tests/test_version_navigation.py
+
+      - name: Test the docs sidebar toggle
+        run: node --test docs/tests/sidebar-toggle.test.js
+
+      - name: Test the docs theme toggle
+        run: node --test docs/tests/theme-toggle.test.js
+
+      - name: Install Hugo Extended
+        uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3
+        with:
+          hugo-version: "0.158.0"
+          extended: true
+
+      - name: Run pagination tests
+        run: python3 docs/tests/test_pagination.py
+
+      - name: Test docs section listings
+        run: python3 docs/tests/test_section_pages.py

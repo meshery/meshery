@@ -181,11 +181,11 @@ A scaffold from a mesheryctl and Meshery Server release that predates the fixes 
 
 <h4>4. Package the model as an OCI image</h4>
 <code>mesheryctl model build digitalocean-icons/v0.1.0</code>
-<p>This writes an OCI artifact named <code>&lt;model&gt;-&lt;version&gt;.tar</code> (e.g. <code>digitalocean-icons-v0-1-0.tar</code>) to your current directory.</p>
+<p>This writes an OCI artifact named <code>&lt;model&gt;-&lt;version&gt;.tar</code> (e.g. <code>digitalocean-icons-v0.1.0.tar</code>) to your current directory.</p>
 
 <h4>5. Register the model into a Meshery Server</h4>
 <p>Import the packaged artifact (or the model directory) into your connected Meshery Server. This step requires a running server and an authenticated <code>mesheryctl</code> context (see <a href="{{< ref "reference/mesheryctl/system/login.md" >}}"><code>mesheryctl system login</code></a>):</p>
-<code>mesheryctl model import -f digitalocean-icons-v0-1-0.tar</code>
+<code>mesheryctl model import -f digitalocean-icons-v0.1.0.tar</code>
 <p>Verify the result:</p>
 <code>mesheryctl model view digitalocean-icons</code>
 <p>See <a href="{{< ref "guides/configuration-management/importing-models/index.md" >}}">Importing Models</a> for the full set of import sources and <a href="{{< ref "guides/configuration-management/push-pull-model-image.md" >}}">Push or Pull a Model Image</a> for packaging details.</p>
@@ -250,8 +250,8 @@ SHEET_CRED="$(base64 &lt; "$SHEET_KEY_FILE" | tr -d '\n')"</code></pre>
 
 <p>Treat both the JSON key and its base64 encoding as secrets. Keep them out of shell startup files and version control.</p>
 
-{{% alert color="warning" title="Invalid JWT Token" %}}
-An empty or malformed <code>SHEET_CRED</code> can cause an <code>Invalid JWT Token</code> error. In the same shell where you will run <code>mesheryctl</code>, check the variable with <code>test -n "${SHEET_CRED:-}"</code>. The check succeeds when the variable is nonempty and prints nothing. If the check fails or the error persists, verify the JSON key path and load the credential again.
+{{% alert color="warning" title="Invalid Google Sheets credential" %}}
+A malformed <code>SHEET_CRED</code> causes an <code>Invalid Google Sheets credential</code> error, which includes the reason the credential was rejected. An empty one causes a <code>Spreadsheet Credentials is required</code> error. In the same shell where you will run <code>mesheryctl</code>, check the variable with <code>test -n "${SHEET_CRED:-}"</code>. The check succeeds when the variable is nonempty and prints nothing. If the check fails or the error persists, verify the JSON key path and load the credential again.
 {{% /alert %}}
 
 <h4>4. Make the CSV Tabs Available to mesheryctl</h4>

@@ -122,8 +122,8 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 			}
 			imageOrgs := make(map[string]bool)
 			for _, c := range objspec.Containers {
-				if parts := strings.Split(c.Image, "/"); len(parts) > 1 {
-					imageOrgs[parts[1]] = true
+				if org := imageOrg(c.Image); org != "" {
+					imageOrgs[org] = true
 				}
 			}
 			version := "unknown"
@@ -162,6 +162,23 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 	}
 
 	return resultMap, nil
+}
+
+// imageOrg returns the first repository component after an optional registry.
+// A nested repository still belongs to its top-level organisation.
+func imageOrg(image string) string {
+	first, rest, ok := strings.Cut(image, "/")
+	if !ok {
+		return ""
+	}
+	if first == "localhost" || strings.ContainsAny(first, ".:") {
+		org, _, hasImage := strings.Cut(rest, "/")
+		if !hasImage {
+			return ""
+		}
+		return org
+	}
+	return first
 }
 
 // haveCommonElements returns true if any element of slice a exists in map b.

@@ -14,10 +14,12 @@ on:
     workflows: ["Require no-mistakes"]
     types: [completed]
 
+# Commenting on a pull request needs pull-requests: write; issues: write alone
+# is refused with "Resource not accessible by integration".
 permissions:
   actions: read
   issues: write
-  pull-requests: read
+  pull-requests: write
 
 concurrency:
   group: no-mistakes-failure-help-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}

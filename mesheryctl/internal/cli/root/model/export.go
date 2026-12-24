@@ -101,7 +101,7 @@ mesheryctl model export meshery-core --version 0.7.2
 			extension = "tar.gz"
 		}
 
-		exportedModelPath = filepath.Join(output.Path, fmt.Sprintf("%s.%s", modelName, extension))
+		exportedModelPath = filepath.Join(output.Path, buildModelCompileImageName(modelName, exportModelFlagsProvided.Version, extension))
 
 		err = os.WriteFile(exportedModelPath, exportedModelData, 0o644)
 		if err != nil {
