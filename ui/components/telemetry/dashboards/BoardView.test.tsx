@@ -749,3 +749,24 @@ it('renders saved stat calculations per series and reports unsupported settings'
     }
   }
 });
+
+it('keeps Prometheus capture references when sending a Grafana dashboard batch', async () => {
+  const expr =
+    'sum by (service) (label_replace(rate(requests_total{env="$env"}[$__rate_interval]), ' +
+    '"service", "$app", "job", "(?P<app>[^:]+):.*"))';
+  const onBatch = vi.fn();
+  renderBoard(
+    {
+      uid: 'demo',
+      templateVars: [{ name: 'env', type: 'query', current: ['prod'] }],
+      panels: [{ id: 1, type: 'stat', targets: [{ refId: 'A', expr, datasourceUid: 'metrics' }] }],
+    },
+    [{ uid: 'metrics', type: 'prometheus', isDefault: true }],
+    (queries) => onBatch(queries[0]!.query),
+  );
+
+  await vi.waitFor(() => expect(onBatch).toHaveBeenCalled());
+  expect(onBatch).toHaveBeenCalledWith(
+    expr.replace('$env', 'prod').replace('$__rate_interval', '60s'),
+  );
+});

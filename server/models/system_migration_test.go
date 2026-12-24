@@ -143,6 +143,102 @@ func TestMesheryResultsProfileIndexReportsFailure(t *testing.T) {
 	}
 }
 
+func TestWorkspaceDesignMappingIndexFreshUpgradeAndReset(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AutoMigrateSystemTables(&db); err != nil {
+		t.Fatal(err)
+	}
+	const index = "idx_workspaces_designs_mappings_workspace_design"
+	assertIndex := func() {
+		t.Helper()
+		var indexes []struct {
+			Name   string
+			Unique int
+		}
+		if err := db.Raw("PRAGMA index_list('workspaces_designs_mappings')").Scan(&indexes).Error; err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for _, idx := range indexes {
+			if idx.Name == index {
+				found++
+				if idx.Unique != 0 {
+					t.Fatal("mapping index must not be unique")
+				}
+			}
+		}
+		if found != 1 {
+			t.Fatalf("expected one %s, got %+v", index, indexes)
+		}
+		var columns []struct{ Name string }
+		if err := db.Raw("PRAGMA index_info('idx_workspaces_designs_mappings_workspace_design')").Scan(&columns).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(columns) != 2 || columns[0].Name != "workspace_id" || columns[1].Name != "design_id" {
+			t.Fatalf("mapping index columns: %+v", columns)
+		}
+	}
+	assertIndex()
+
+	// Simulate an older populated database, including a legacy duplicate and a soft-deleted row.
+	if err := db.Exec("DROP INDEX " + index).Error; err != nil {
+		t.Fatal(err)
+	}
+	ws, design, other := mustUUID(t), mustUUID(t), mustUUID(t)
+	for _, row := range []struct {
+		design  uuid.UUID
+		deleted interface{}
+	}{{design, nil}, {design, nil}, {other, "2026-01-01 00:00:00"}} {
+		if err := db.Exec("INSERT INTO workspaces_designs_mappings (id, workspace_id, design_id, deleted_at) VALUES (?, ?, ?, ?)",
+			mustUUID(t), ws, row.design, row.deleted).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := AutoMigrateSystemTables(&db); err != nil {
+			t.Fatalf("upgrade %d: %v", i, err)
+		}
+		assertIndex()
+	}
+	var count int64
+	if err := db.Table("workspaces_designs_mappings").Where("workspace_id = ? AND design_id = ?", ws, design).Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("duplicates after upgrade: count=%d err=%v", count, err)
+	}
+	if err := db.Table("workspaces_designs_mappings").Where("workspace_id = ?", ws).Count(&count).Error; err != nil || count != 3 {
+		t.Fatalf("soft-deleted row after upgrade: count=%d err=%v", count, err)
+	}
+
+	// Both REST reset and GraphQL hard reset use this drop/re-migrate entry point.
+	tables, err := db.Migrator().GetTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		if table != "events" {
+			if err := db.Migrator().DropTable(table); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := AutoMigrateSystemTables(&db); err != nil {
+		t.Fatal(err)
+	}
+	assertIndex()
+}
+
+func TestWorkspaceDesignMappingIndexReportsFailure(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateWorkspaceDesignMappingIndex(&db); err == nil || mkerrors.GetCode(err) != ErrWorkspaceDesignMappingIndexCode {
+		t.Fatalf("index creation on missing table: %v", err)
+	}
+}
+
 // indirectType returns the struct type behind a model entry, whether it was
 // registered as a value or a pointer.
 func indirectType(m interface{}) reflect.Type {

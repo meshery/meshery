@@ -4543,6 +4543,24 @@
         "Pass the service account key JSON base64-encoded, for example \"$(base64 < service-account.json)\"",
         "Download a fresh key for the service account from the Google Cloud console"
       ]
+    },
+    {
+      "code": "mesheryctl-1291",
+      "moniker": "ErrMesheryEndpointUnreachableCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1291",
+      "severity": "alert",
+      "shortDescription": "Meshery endpoint is unreachable",
+      "longDescription": "Unable to reach the Meshery UI endpoint in the Kubernetes cluster",
+      "probableCause": [
+        "None of the discovered internal, external, or Kubernetes API host endpoints for Meshery are reachable from this host"
+      ],
+      "suggestedRemediation": [
+        "Run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding"
+      ]
     }
   ],
   "schemaVersion": 2

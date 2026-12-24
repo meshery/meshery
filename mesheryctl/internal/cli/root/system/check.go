@@ -28,7 +28,6 @@ import (
 
 	"github.com/pkg/errors"
 
-	dockerclient "github.com/docker/docker/client"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
@@ -42,6 +41,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	dockerclient "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -324,6 +324,9 @@ func wrapDockerStartError(err error) error {
 	return ErrDockerStart(errors.Wrapf(err, "failed to start Docker "))
 }
 
+// dockerPingTimeout keeps an unresponsive remote daemon from blocking the check.
+var dockerPingTimeout = 5 * time.Second
+
 // Run healthchecks to verify if docker is running and active
 func (hc *HealthChecker) runDockerHealthChecks() error {
 	if hc.Options.PrintLogs {
@@ -332,35 +335,30 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 	isLocalhost := isLocalhostEndpoint(hc.context.GetEndpoint())
 
 	// Check whether docker daemon is running using Docker client API
-	dockerCli, err := dockerclient.NewClientWithOpts(dockerclient.FromEnv, dockerclient.WithAPIVersionNegotiation())
+	dockerCli, err := utils.NewDockerAPIClient()
 	if err != nil {
-		if !isLocalhost {
-			return wrapDockerContextError(err, hc)
+		// Bad Docker settings, like a missing context. Starting Docker won't fix that.
+		if hc.Options.IsPreRunE || !hc.Options.PrintLogs {
+			return ErrDockerContext(err)
 		}
-		if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
-			utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
-			//If preRunExecution and the current platform is docker then we trigger docker installation
-			//No auto installation of docker for windows
-			if runtime.GOOS == "windows" {
-				return wrapDockerNotRunningError(err, hc)
-			}
-			err = utils.Startdockerdaemon(hc.Options.Subcommand)
-			if err != nil {
-				return wrapDockerStartError(err)
-			}
-		} else if hc.Options.PrintLogs { // warn incase of printing logs
-			utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
-		} else { // else we're supposed to grab errors
-			return ErrDockerUnknown(err)
-		}
+		utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
 		if hc.context.Platform == platformDocker {
 			failure++
 		}
 	} else {
+		defer func() { _ = dockerCli.Close() }()
+
 		// Try to ping the Docker daemon to verify it's actually running
-		_, err = dockerCli.Ping(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), dockerPingTimeout)
+		defer cancel()
+		_, err = dockerCli.Ping(ctx)
 		if err != nil {
-			if !isLocalhost {
+			// Docker answered with an error or timed out, so starting it won't help
+			startWontHelp := !dockerclient.IsErrConnectionFailed(err)
+			if hc.Options.IsPreRunE && startWontHelp {
+				return ErrDockerContext(err)
+			}
+			if !isLocalhost && (!hc.Options.PrintLogs || !startWontHelp) {
 				return wrapDockerContextError(err, hc)
 			}
 			if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
@@ -373,7 +371,11 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 					return wrapDockerStartError(err)
 				}
 			} else if hc.Options.PrintLogs { // warn incase of printing logs
-				utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
+				if startWontHelp {
+					utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
+				} else {
+					utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
+				}
 			} else { // else we're supposed to grab errors
 				return ErrDockerUnknown(err)
 			}

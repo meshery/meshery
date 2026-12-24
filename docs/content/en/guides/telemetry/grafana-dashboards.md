@@ -58,7 +58,12 @@ The dashboard library remains available for browsing while pin edits are disable
 ## Render and read panels
 
 - Meshery follows the dashboard's grid and renders panels as native
-  time-series charts or stat values.
+  time-series charts or stat values. Panels from a collapsed Grafana row
+  appear together and keep their relative spacing even if their saved vertical
+  positions are stale. When a collapsed row with panels has no saved header
+  position, Meshery uses the saved panel order and leaves one grid row between
+  the end of the preceding content and the start of that group. Empty row
+  separators take up no space. Meshery moves later panels down as needed.
 - In Grafana stat panels, Meshery applies a single saved Minimum, Maximum,
   Last, or Last (not null) calculation to each series returned by range queries
   in Calculate mode. Samples of `3 → 0 → 3` show `0` for Minimum and `3` for Last.
@@ -76,6 +81,16 @@ The dashboard library remains available for browsing while pin edits are disable
 - Meshery skips hidden Prometheus queries and keeps visible queries in their
   saved order. Boards with more than 200 visible queries load in batches.
   A panel stays on the dashboard even when all its queries are hidden.
+- In saved Prometheus legend templates, `{{label}}` displays the value of a
+  label returned for each series. Keys can contain hyphens, Unicode characters,
+  or internal single braces, as in `{{service-name}}`, `{{地域}}`, and
+  `{{地域{区}名}}`. Meshery checks the text inside `{{` and `}}` exactly as
+  written first, so surrounding full-width spaces can be part of a key. If no
+  key matches, Meshery trims surrounding whitespace and tries again, unless the
+  trimmed text contains a carriage return or line feed. A key with an internal
+  line break requires an exact match. Missing placeholders containing only ASCII
+  letters, digits, underscores, or dots after trimming render as empty text.
+  Other unmatched placeholders stay visible.
 - A shared **time range** picker (last 5 minutes up to last 7 days) applies to
   every panel; use **Refresh** to reload on demand or set an auto-refresh
   interval.

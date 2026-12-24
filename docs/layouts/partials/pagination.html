@@ -57,11 +57,8 @@
   {{- $node := .node -}}
   {{- $scratch := .scratch -}}
 
-  {{- $pages_tmp := where (union $node.Pages $node.Sections) ".Params.toc_hide" "!=" true -}}
-  {{- $pages_tmp = sort $pages_tmp "Title" "asc" -}}
-  {{- $pages_tmp = sort $pages_tmp "Weight" "asc" -}}
-
-  {{- range $pages_tmp -}}
+  {{- $section := partialCached "section-children.html" $node $node.Path -}}
+  {{- range $section.navigation -}}
     {{- if ne .Params.hide_summary true -}}
       {{- $scratch.Add "pages" (slice (dict "title" (or .LinkTitle .Title) "url" .RelPermalink "section" .CurrentSection)) -}}
     {{- end -}}

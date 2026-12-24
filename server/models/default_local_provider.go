@@ -1268,9 +1268,35 @@ func (l *DefaultLocalProvider) DeleteMesheryPatternResource(_, resourceID string
 	return l.MesheryPatternResourcePersister.DeletePatternResource(id)
 }
 
-// SaveMesheryPattern saves given pattern with the provider
+// SaveMesheryPattern saves given pattern with the provider.
+//
+// Published is reserved for catalog designs, which SeedContent writes through
+// MesheryPatternPersister.ReplaceSeededPatterns directly. User saves that set
+// Published are rejected here so a catalog refresh cannot delete a user design.
+// Normalize first: a client can send "Published" or padded variants, and the
+// exact-value check on the raw string would be bypassable.
 func (l *DefaultLocalProvider) SaveMesheryPattern(_ string, pattern *MesheryPattern) ([]byte, error) {
+	if pattern == nil {
+		err := ErrNilPattern()
+		return marshalSaveError(err), err
+	}
+	pattern.Visibility = normalizeVisibility(pattern.Visibility)
+	if pattern.Visibility == Published {
+		err := ErrPublishedVisibility()
+		return marshalSaveError(err), err
+	}
 	return l.MesheryPatternPersister.SaveMesheryPattern(pattern)
+}
+
+// SaveConvertedMesheryPattern persists a design file rewritten by an internal
+// format conversion, such as a view/download or clone of a legacy design. It
+// allows Published catalog designs to be upgraded in place and is deliberately
+// not part of the Provider interface, so user save paths keep using
+// SaveMesheryPattern and its Published guard. Visibility is persisted exactly
+// as supplied: normalizing a stored legacy value such as "Published" would make
+// the row match the catalog deletion predicate on the next refresh.
+func (l *DefaultLocalProvider) SaveConvertedMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
+	return l.MesheryPatternPersister.SaveConvertedMesheryPattern(pattern)
 }
 
 // GetMesheryPatterns gives the patterns stored with the provider
@@ -2558,10 +2584,19 @@ func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.Even
 		return nil, err
 	}
 
+	var readCount int64
+	if err := e.DB.Model(&events.Event{}).
+		Where("status = ? AND (owner = ? OR owner = ?)", events.Read, userID, sysID).
+		Count(&readCount).Error; err != nil {
+		return nil, err
+	}
+
 	return &EventsResponse{
 		Events:               eventsDB,
+		Page:                 page,
 		PageSize:             eventsFilter.Limit,
 		TotalCount:           count,
+		ReadCount:            readCount,
 		CountBySeverityLevel: countBySeverity,
 	}, nil
 }

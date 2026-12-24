@@ -1451,6 +1451,22 @@ func isSafePathComponent(s string) bool {
 	return s != "." && s != ".." && filepath.Base(s) == s
 }
 
+func parseOptionalBoolQueryParam(r *http.Request, key string, defaultVal bool) (bool, error) {
+	values, ok := r.URL.Query()[key]
+	if !ok {
+		return defaultVal, nil
+	}
+	raw := ""
+	if len(values) > 0 {
+		raw = values[0]
+	}
+	parsed, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("invalid boolean value %q for query parameter %q: %w", raw, key, err)
+	}
+	return parsed, nil
+}
+
 func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	modelId := r.URL.Query().Get("id")
 	name := r.URL.Query().Get("name")
@@ -1472,14 +1488,16 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	if outputFormat == "" {
 		outputFormat = "json"
 	}
-	hasComponents, err := strconv.ParseBool(r.URL.Query().Get("components"))
+	hasComponents, err := parseOptionalBoolQueryParam(r, "components", true)
 	if err != nil {
-		hasComponents = true
+		writeMeshkitError(rw, err, http.StatusBadRequest)
+		return
 	}
 
-	hasRelationships, err := strconv.ParseBool(r.URL.Query().Get("relationships"))
+	hasRelationships, err := parseOptionalBoolQueryParam(r, "relationships", true)
 	if err != nil {
-		hasRelationships = true
+		writeMeshkitError(rw, err, http.StatusBadRequest)
+		return
 	}
 
 	// 1. Get the model data

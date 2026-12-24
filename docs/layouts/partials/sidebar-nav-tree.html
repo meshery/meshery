@@ -45,10 +45,8 @@
         true false
   -}}
   {{ $mid := printf "m-%s" ($s.RelPermalink | anchorize) -}}
-  {{ $pages_tmp := where (union $s.Pages $s.Sections) ".Params.toc_hide" "!=" true -}}
-  {{ $pages_tmp = sort $pages_tmp "Title" "asc" -}}
-  {{ $pages_tmp = sort $pages_tmp "Weight" "asc" -}}
-  {{ $pages := $pages_tmp -}}
+  {{ $section := partialCached "section-children.html" $s $s.Path -}}
+  {{ $pages := $section.navigation -}}
 
   {{ $withChild := gt (len $pages) 0 -}}
   {{ $manualLink := $s.RelPermalink -}}
