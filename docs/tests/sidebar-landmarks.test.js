@@ -99,3 +99,18 @@ test('verifySidebarLandmarks catches missing, redundant, and hidden landmark att
     assert.throws(() => verifySidebarLandmarks(mutated), assert.AssertionError, name);
   }
 });
+
+test('baseof omits redundant role="main" and Tag Manager iframe has a title', () => {
+  // compatibility-run/baseof.html and error-codes/baseof.html are omitted here because
+  // docs-regression-tests.yml sparse-checkout does not include those directories.
+  const baseof = readFileSync(join(__dirname, '../layouts/_default/baseof.html'), 'utf8');
+  const mainTags = findStartTags(baseof, 'main');
+  assert.equal(mainTags.length, 1, 'expected one <main> element in baseof.html');
+  assert.equal(mainTags[0].get('role'), undefined, '<main> in baseof.html must not declare redundant role="main"');
+
+  const gtm = readFileSync(join(__dirname, '../layouts/partials/scripts/google-tagmanager-body.html'), 'utf8');
+  const iframes = findStartTags(gtm, 'iframe');
+  assert.equal(iframes.length, 1, 'expected one <iframe> in google-tagmanager-body.html');
+  const iframeTitle = (iframes[0].get('title') || '').trim();
+  assert.ok(iframeTitle.length > 0, 'Tag Manager <iframe> must have a non-empty title');
+});

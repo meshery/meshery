@@ -5,6 +5,13 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = readFileSync(join(__dirname, '../static/js/main.js'), 'utf8');
+const toggleTemplate = readFileSync(join(__dirname, '../layouts/partials/nav-toggle.html'), 'utf8');
+
+test('sidebar toggle button declares type="button"', () => {
+    const match = toggleTemplate.match(/<button\b([^>]*)>/i);
+    assert.ok(match, 'expected a <button> in nav-toggle.html');
+    assert.match(match[1], /\btype\s*=\s*"button"/i, 'nav-toggle button must declare type="button"');
+});
 
 for (const initiallyOpen of [true, false]) {
     test(`sidebar toggle reflects the restored ${initiallyOpen ? 'open' : 'closed'} state and clicks`, () => {
