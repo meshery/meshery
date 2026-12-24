@@ -188,6 +188,12 @@ func buildLoadTestTargets(perfTest *models.PerformanceTestConfigFile, base *mode
 			if options.HTTPQPS < 0 {
 				options.HTTPQPS = 0
 			}
+			
+			options.Headers = &client.Headers
+			options.Cookies = &client.Cookies
+			options.Body = []byte(client.Body)
+			options.ContentType = client.ContentType
+			
 			targets = append(targets, loadTestTarget{clientIndex: clientIndex, options: &options})
 		}
 	}
