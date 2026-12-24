@@ -110,12 +110,12 @@ The dashboard library remains available for browsing while pin edits are disable
   backslashes, and line feeds for `"` and `'` delimiters (preserving hex,
   Unicode, and octal escapes after an odd number of backslashes) in ordinary
   variable values, single-value selections referenced by Custom all values, and
-  repeated cyclic references. It resolves variable references before escaping,
-  preserves outer delimiters supplied by inner or split Custom all values, and
-  avoids double-escaping multi-value selections. Raw backtick-quoted
-  replacements preserve literal line feeds, and an embedded backtick in one
-  (including Custom all values) fails that target with an error instead of
-  breaking the dashboard.
+  repeated cyclic references. It resolves variable references before escaping
+  or checking for embedded backticks, preserves outer delimiters supplied by
+  inner or split Custom all values, and avoids double-escaping multi-value
+  selections. Raw backtick-quoted replacements preserve literal line feeds, and
+  an embedded backtick in one (including Custom all values) fails that target
+  with an error instead of breaking the dashboard.
 - For exact label matchers, a plain Custom all value such as `api.v1` keeps `=`
   or `!=`. Values with regex operators such as `prod-.*` use `=~` or `!~`. Fixed
   text around the variable still matches literally, including in matchers with
