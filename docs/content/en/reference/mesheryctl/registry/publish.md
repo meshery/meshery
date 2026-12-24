@@ -15,7 +15,7 @@ Publish Meshery Models to Websites or Remote Provider
 ## Synopsis
 
 Publishes metadata about Meshery Models to Websites or Remote Provider, including model and component icons by reading from a Google Spreadsheet and outputting to markdown or json format.
-Absolute paths for models and images output paths are honored as given.
+For remote-provider publishing, an absolute models output path is used as given.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
