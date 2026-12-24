@@ -489,12 +489,17 @@ func TestValidateURL(t *testing.T) {
 		{
 			name:    "port 0",
 			url:     "http://localhost:0",
-			wantErr: ErrParsingUrl(fmt.Errorf("http://localhost:0 has port 0; use a port between 1 and 65535")),
+			wantErr: ErrParsingUrl(fmt.Errorf("port 0 is not between 1 and 65535")),
 		},
 		{
 			name:    "port above 65535",
 			url:     "http://localhost:99999",
-			wantErr: ErrParsingUrl(fmt.Errorf("http://localhost:99999 has port 99999; use a port between 1 and 65535")),
+			wantErr: ErrParsingUrl(fmt.Errorf("port 99999 is not between 1 and 65535")),
+		},
+		{
+			name:    "credentials stay out of the port error",
+			url:     "http://user:secret@localhost:0",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 0 is not between 1 and 65535")),
 		},
 		{
 			name: "highest port",
