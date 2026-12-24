@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -576,5 +577,9 @@ func TestImportModelMissingPathIsFileReadError(t *testing.T) {
 	}
 	if code := meshkiterrors.GetCode(err); code != utils.ErrFileReadCode {
 		t.Errorf("got error code %q, want %q", code, utils.ErrFileReadCode)
+	}
+	// The user needs the path to fix the command, so it must stay in the text.
+	if !strings.Contains(err.Error(), missing) {
+		t.Errorf("error %q does not name the missing path %q", err.Error(), missing)
 	}
 }
