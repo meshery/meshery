@@ -72,7 +72,9 @@ func runErrorCodes(ctx checkContext) (string, error) {
 		bin += ".exe"
 	}
 	// Build first so "go: downloading" lines are not mistaken for findings.
-	if out, err := runErrorutil(ctx.repoRoot, "go", "build", "-o", bin, errorutilPackage); err != nil {
+	// -mod=readonly keeps a GOFLAGS=-mod=mod from rewriting the checkout's
+	// go.sum, since this build runs in the checkout itself.
+	if out, err := runErrorutil(ctx.repoRoot, "go", "build", "-mod=readonly", "-o", bin, errorutilPackage); err != nil {
 		return cmdFailure(ctx.repoRoot, out, err), errBuildErrorutil
 	}
 

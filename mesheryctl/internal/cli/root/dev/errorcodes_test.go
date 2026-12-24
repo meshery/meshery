@@ -68,10 +68,10 @@ func TestRunErrorCodesRunsUpdateThenAnalyzeInACopy(t *testing.T) {
 	}
 
 	build := (*calls)[0]
-	if build.step() != "build" || build.dir != root || build.args[3] != errorutilPackage {
+	if build.step() != "build" || build.dir != root || build.args[1] != "-mod=readonly" || build.args[4] != errorutilPackage {
 		t.Errorf("unexpected build call: %+v", build)
 	}
-	bin := build.args[2]
+	bin := build.args[3]
 	copyRoot := filepath.Join(filepath.Dir(bin), "src")
 
 	want := []struct{ step, dir, args string }{
@@ -271,16 +271,35 @@ func realTree(t *testing.T, errFile string) string {
 	return root
 }
 
-// runOnRealTree runs the check and skips, rather than fails, when errorutil
-// cannot be built, e.g. offline with the MeshKit module not cached: that is an
-// environment limit, not an error code finding.
+// runOnRealTree runs the check. A failed errorutil build skips the test only
+// when some module errorutil needs is not in the module cache (offline, say),
+// which is an environment limit; with every module cached it fails the test.
 func runOnRealTree(t *testing.T, root string) (string, error) {
 	t.Helper()
 	out, err := runErrorCodes(checkContext{repoRoot: root})
 	if errors.Is(err, errBuildErrorutil) {
-		t.Skipf("errorutil could not be built here:\n%s", out)
+		if missing := uncachedErrorutilModules(root); missing != "" {
+			t.Skipf("errorutil's modules are not all in the module cache:\n%s", missing)
+		}
+		t.Fatalf("errorutil failed to build although its modules are cached:\n%s", out)
 	}
 	return out, err
+}
+
+// uncachedErrorutilModules lists, without using the network, the problems
+// loading errorutil's packages; it is empty when every module is cached.
+func uncachedErrorutilModules(root string) string {
+	cmd := exec.Command("go", "list", "-mod=readonly", "-e", "-deps", "-f", "{{if .Error}}{{.Error}}{{end}}", errorutilPackage)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOFLAGS=-mod=readonly")
+	out, err := cmd.CombinedOutput()
+	if msg := strings.TrimSpace(string(out)); msg != "" {
+		return msg
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 const demoErrorFile = `package demo
