@@ -41,15 +41,16 @@ var exportCmd = &cobra.Command{
 	Long: `Download the WebAssembly (WASM) binary of a filter stored in Meshery.
 The filter can be given by name or ID, or by a unique prefix of either, as with
 'mesheryctl filter delete'. The file is written to [filter-name].wasm in the
-current directory unless --output-file is set. An existing file is not
-overwritten unless --force is given.
+current directory unless --output-file is set; the directory of
+--output-file must already exist. An existing file is not overwritten
+unless --force is given.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/filter/export`,
 	Example: `
 // Export a filter by name to [filter-name].wasm in the current directory
 mesheryctl filter export [filter-name]
 
 // Export a filter by ID to a chosen path
-mesheryctl filter export [filter-id] --output-file ./filters/my-filter.wasm
+mesheryctl filter export [filter-id] --output-file my-filter.wasm
 
 // Replace a file that already exists
 mesheryctl filter export [filter-name] -o my-filter.wasm --force
@@ -139,6 +140,12 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 			err = closeErr
 		}
 		if err != nil {
+			// Remove the partial file this run created, so a rerun without
+			// --force is not refused. With --force the old file was already
+			// truncated, so there is nothing to restore.
+			if !filterExportFlags.Force {
+				_ = os.Remove(outputFile)
+			}
 			return utils.ErrCreateFile(outputFile, err)
 		}
 

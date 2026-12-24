@@ -17,8 +17,9 @@ Export a WebAssembly filter
 Download the WebAssembly (WASM) binary of a filter stored in Meshery.
 The filter can be given by name or ID, or by a unique prefix of either, as with
 'mesheryctl filter delete'. The file is written to [filter-name].wasm in the
-current directory unless --output-file is set. An existing file is not
-overwritten unless --force is given.
+current directory unless --output-file is set; the directory of
+--output-file must already exist. An existing file is not overwritten
+unless --force is given.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -45,7 +46,7 @@ Export a filter by ID to a chosen path
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl filter export [filter-id] --output-file ./filters/my-filter.wasm
+mesheryctl filter export [filter-id] --output-file my-filter.wasm
 
 </div>
 </div>
