@@ -210,8 +210,16 @@ func mesherySystem() error {
 // and add models icons to image output path
 func remoteProviderSystem() error {
 	// Construct absolute path to store models
-	outputPath, _ := filepath.Abs(filepath.Join("../", modelsOutputPath))
-	modelDir := filepath.Join(outputPath)
+	var modelDir string
+	if filepath.IsAbs(modelsOutputPath) {
+		modelDir = filepath.Clean(modelsOutputPath)
+	} else {
+		outputPath, err := filepath.Abs(filepath.Join("../", modelsOutputPath))
+		if err != nil {
+			return err
+		}
+		modelDir = outputPath
+	}
 	totalModelsPublished := 0
 	for _, model := range models {
 		comps, ok := components[model.Registrant][model.Model]
