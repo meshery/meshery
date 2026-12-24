@@ -89,18 +89,6 @@ type embeddedRedriveArgs struct {
 }
 
 type MesheryControllersHelper struct {
-	// contextID is the Kubernetes context this helper serves.
-	//
-	// KNOWN BUG - nothing ever assigns it, so it is permanently "". The one
-	// reader is UpdateOperatorsStatusMap, whose ot.IsUndeployed(mch.contextID)
-	// therefore always probes the empty-string key and never matches a real
-	// context: an operator explicitly undeployed for a context is not reported
-	// as Undeployed there, and its live status is read from the handler instead.
-	// Assigning it would silently change that operator-undeploy behavior, so it
-	// is deliberately left alone here and tracked as a follow-up. Code that
-	// needs a context identifier takes one from its caller (the K8sContext is
-	// available at every call site) rather than reading this field.
-	contextID string
 	//  controller handlers for a particular context
 	// this will be used as the source of truth
 	ctxControllerHandlers map[MesheryController]controllers.IMesheryController
@@ -1420,7 +1408,7 @@ func (mch *MesheryControllersHelper) setAttachedOperatorChartVersion(version str
 //   - the connection is not in operator deployment mode (nothing is installed
 //     into the cluster at all, so the field is inert and the UI says so),
 //   - the operator is disabled server-wide or was explicitly undeployed for
-//     this context, or
+//     this connection, or
 //   - the resolved chart version already matches the attached handler's.
 func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sContext, ot *OperatorTracker) (chartVersion string, redeployed bool, err error) {
 	mch.lifecycleMu.Lock()
@@ -1430,7 +1418,7 @@ func (mch *MesheryControllersHelper) ReconcileOperatorChartVersion(k8sctx K8sCon
 	if mch.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeOperator {
 		return requested, false, nil
 	}
-	if ot == nil || ot.DisableOperator || ot.IsUndeployed(k8sctx.ID) {
+	if ot == nil || ot.DisableOperator || ot.IsUndeployed(k8sctx.ConnectionID) {
 		return requested, false, nil
 	}
 
@@ -1505,10 +1493,14 @@ func (mch *MesheryControllersHelper) RemoveCtxControllerHandler(ctx context.Cont
 	mch.ctrlMu.Unlock()
 }
 
-// UpdateOperatorsStatusMap updates the status of MesheryOperator in all the contexts
-// for whom MesheryControllers are attached
-// should be called after AddCtxControllerHandlers
-func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracker) *MesheryControllersHelper {
+// UpdateOperatorsStatusMap records the Meshery Operator status for k8sctx's
+// connection. It should be called after AddCtxControllerHandlers.
+//
+// An operator the user explicitly removed for this connection is reported as
+// Undeployed rather than read from the handler: the handler sees no release on
+// the cluster and reports NotDeployed, which DeployUndeployedOperators would
+// take as a reason to install it again.
+func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracker, k8sctx K8sContext) *MesheryControllersHelper {
 	// go func(mch *MesheryControllersHelper) {
 	if mch.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeOperator {
 		return mch
@@ -1518,8 +1510,7 @@ func (mch *MesheryControllersHelper) UpdateOperatorsStatusMap(ot *OperatorTracke
 		return mch
 	}
 
-	if ot.IsUndeployed(mch.contextID) {
-		// this code is probably never reached as mch.contextID is never set
+	if ot.IsUndeployed(k8sctx.ConnectionID) {
 		mch.setOperatorStatus(controllers.Undeployed)
 	} else {
 		if operatorHandler := mch.attachedOperatorHandler(); operatorHandler != nil {
@@ -1540,7 +1531,13 @@ type OperatorTracker struct {
 	// mx guards ctxIDtoDeploymentStatus and every operatorCluster's consumers.
 	// It is written from GraphQL resolver goroutines and read from connection
 	// FSM goroutines, so no access may bypass it.
-	mx                      sync.Mutex
+	mx sync.Mutex
+	// ctxIDtoDeploymentStatus records whether the user explicitly removed the
+	// operator for a connection. Despite its name it is keyed by the
+	// K8sContext's ConnectionID, not its ID: the connection ID is what the
+	// connection's state machine is tracked under, so it is the same value when
+	// the removal is recorded and at every later attach, whereas a context ID
+	// is a hash over the context's credentials and name.
 	ctxIDtoDeploymentStatus map[string]bool
 	clustersByKey           map[string]*operatorCluster
 	// departed holds, per consumer, cluster keys a successful context refresh
@@ -1559,7 +1556,9 @@ func NewOperatorTracker(disabled bool) *OperatorTracker {
 	}
 }
 
-func (ot *OperatorTracker) Undeployed(ctxID string, undeployed bool) {
+// Undeployed records whether the user explicitly removed the operator for a
+// connection.
+func (ot *OperatorTracker) Undeployed(connectionID string, undeployed bool) {
 	if ot.DisableOperator { //no-op when operator is disabled
 		return
 	}
@@ -1568,16 +1567,18 @@ func (ot *OperatorTracker) Undeployed(ctxID string, undeployed bool) {
 	if ot.ctxIDtoDeploymentStatus == nil {
 		ot.ctxIDtoDeploymentStatus = make(map[string]bool)
 	}
-	ot.ctxIDtoDeploymentStatus[ctxID] = undeployed
+	ot.ctxIDtoDeploymentStatus[connectionID] = undeployed
 }
 
-func (ot *OperatorTracker) IsUndeployed(ctxID string) bool {
+// IsUndeployed reports whether the user explicitly removed the operator for a
+// connection.
+func (ot *OperatorTracker) IsUndeployed(connectionID string) bool {
 	if ot.DisableOperator { //Return true everytime so that operators stay in undeployed state across all contexts
 		return true
 	}
 	ot.mx.Lock()
 	defer ot.mx.Unlock()
-	return ot.ctxIDtoDeploymentStatus[ctxID]
+	return ot.ctxIDtoDeploymentStatus[connectionID]
 }
 
 // attachedOperatorHandler returns the Meshery Operator controller handler for
@@ -1876,7 +1877,7 @@ func (mch *MesheryControllersHelper) attachLocked(
 	}
 	mch.SetMeshsyncDeploymentMode(mode).
 		AddCtxControllerHandlers(k8sctx).
-		UpdateOperatorsStatusMap(ot).
+		UpdateOperatorsStatusMap(ot, k8sctx).
 		DeployUndeployedOperators(ot, k8sctx).
 		AddMeshsyncDataHandlers(ctx, k8sctx, userID, mesheryInstanceID, provider)
 }
