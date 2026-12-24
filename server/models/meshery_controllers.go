@@ -136,6 +136,9 @@ type MesheryControllersHelper struct {
 	// brokerStartupRetry owns a pending first attachment while the broker is
 	// becoming ready. Guarded by meshsyncMutex.
 	brokerStartupRetry *brokerStartupRetry
+	// brokerStartFailureReported is set once a handler that failed to start was
+	// reported, so the startup retry does not report it on every attempt.
+	brokerStartFailureReported bool
 
 	// brokerRebuildCancel cancels the replacement wait of an in-flight broker
 	// rebuild, if one is running, and brokerRebuildStale is the old handler
@@ -463,6 +466,9 @@ func (mch *MesheryControllersHelper) AddMeshsyncDataHandlers(ctx context.Context
 		return mch
 	}
 	mch.stopForeignBrokerStartupRetryLocked(lifecycle)
+	if mch.brokerStartupRetry == nil {
+		mch.brokerStartFailureReported = false
+	}
 	// The HTTP request can finish while the operator is still provisioning
 	// the broker. Keep its values and use the connection lifetime to stop.
 	detached := context.WithoutCancel(ctx)
@@ -632,11 +638,19 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 			mch.recordPendingRetiredEmbeddedRunLocked(runDone)
 			mch.log.Warn(err)
 			mch.log.Info(fmt.Sprintf("Unable to connect MeshSync for Kubernetes context (%s) due to: %s", ctxID, err.Error()))
-			mch.emitErrorEvent("Unable to connect MeshSync", err, map[string]any{
-				"k8sContextID":   ctxID,
-				"k8sContextName": k8scontext.Name,
-				"connectionID":   k8scontext.ConnectionID,
-			}, userID)
+			if !mch.repeatedBrokerStartFailureLocked() {
+				mch.emitErrorEvent("Unable to connect MeshSync", err, map[string]any{
+					"k8sContextID":   ctxID,
+					"k8sContextName": k8scontext.Name,
+					"connectionID":   k8scontext.ConnectionID,
+				}, userID)
+			}
+			// In operator mode nothing watches the broker until a handler is
+			// attached, so the startup retry has to try again.
+			if target != nil {
+				mch.brokerStartFailureReported = true
+				return true
+			}
 			return false
 		}
 		// The lifecycle can end while the run was starting. Stop the handler
@@ -799,7 +813,8 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 			return nil, nil, true
 		}
 		// Nothing to connect through: no published endpoint and no managed
-		// port-forward to fall back on. Only now do we give up.
+		// port-forward to fall back on. Warn once and keep looking, the
+		// operator may still publish an endpoint.
 		if err != nil {
 			mch.log.Warn(err)
 		}
@@ -817,7 +832,7 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 			"LongDescription":      BrokerUnreachableLongDescription,
 			"SuggestedRemediation": BrokerUnreachableRemediation,
 		}, userID)
-		return nil, nil, false
+		return nil, nil, true
 	}
 	// The operator (>= 1.0.2) provisions NATS with token auth: without the token
 	// the connection is rejected with an authorization violation even when the
@@ -903,14 +918,16 @@ func (mch *MesheryControllersHelper) meshsyncDataHandlersNatsBroker(
 		// reachable — e.g. once a port-forward is up — with no restart. Surface the
 		// remediation; the status/diagnostics flip to Connected on their own.
 		mch.log.Info(fmt.Sprintf("Meshery Broker not reachable yet for Kubernetes context (%v); retrying in the background", ctxID))
-		mch.emitWarningEvent("Meshery Broker unreachable", nil, map[string]any{
-			"k8sContextID":         ctxID,
-			"k8sContextName":       k8scontext.Name,
-			"connectionID":         k8scontext.ConnectionID,
-			"brokerEndpoint":       brokerEndpoint,
-			"LongDescription":      BrokerUnreachableLongDescription,
-			"SuggestedRemediation": BrokerUnreachableRemediation,
-		}, userID)
+		if !mch.repeatedBrokerStartFailureLocked() {
+			mch.emitWarningEvent("Meshery Broker unreachable", nil, map[string]any{
+				"k8sContextID":         ctxID,
+				"k8sContextName":       k8scontext.Name,
+				"connectionID":         k8scontext.ConnectionID,
+				"brokerEndpoint":       brokerEndpoint,
+				"LongDescription":      BrokerUnreachableLongDescription,
+				"SuggestedRemediation": BrokerUnreachableRemediation,
+			}, userID)
+		}
 	}
 	return brokerHandler, newBrokerTarget(brokerController, brokerEndpoint, brokerToken), false
 }

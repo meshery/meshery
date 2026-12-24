@@ -235,6 +235,13 @@ func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle con
 	}()
 }
 
+// repeatedBrokerStartFailureLocked reports whether the running startup retry has
+// already reported that the handler failed to start. The caller holds
+// meshsyncMutex.
+func (mch *MesheryControllersHelper) repeatedBrokerStartFailureLocked() bool {
+	return mch.brokerStartupRetry != nil && mch.brokerStartFailureReported
+}
+
 func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRetry) bool {
 	if pending.ctx.Err() != nil {
 		return false

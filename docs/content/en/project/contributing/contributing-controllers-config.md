@@ -460,10 +460,12 @@ rules govern it:
   resource and the Secret: it needs no watch RBAC, holds no watch stream per
   remote cluster, and costs API calls only while the connection is already
   broken.
-- **A missing token is waited for within the connection.** When the first
-  attach finds the `meshery-nats-auth` token missing, it keeps one startup retry
+- **A broker that is not ready is waited for within the connection.** When the
+  first attach finds the `meshery-nats-auth` token or the broker endpoint
+  missing, or the data handler fails to start, it keeps one startup retry
   (`brokerStartupRetry`, `server/models/broker_supervisor.go`) that rereads the
-  token and endpoint outside the connection locks on each recheck. It attaches
+  token and endpoint outside the connection locks on each recheck. The problem
+  is reported once, not on every recheck. It attaches
   once both the token and a route to the broker are available, using the latest
   inputs of the same live session. The retry stops when its lifecycle ends, a new
   session starts, the deployment mode changes, the connection is removed, or an

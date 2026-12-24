@@ -434,7 +434,7 @@ func pendingBrokerStartup(t *testing.T, mch *MesheryControllersHelper, ctx conte
 }
 
 func TestBrokerStartupRetryWaitsForEndpoint(t *testing.T) {
-	t.Setenv("MESHERY_BROKER_PORTFORWARD", "false")
+	t.Setenv("MESHERY_MANAGED_BROKER_PORTFORWARD", "false")
 	mch, broker, dialer := supervisedConnection(t)
 	broker.recreate(oldBrokerEndpoint, "")
 	pending := pendingBrokerStartup(t, mch, context.Background())
@@ -453,6 +453,79 @@ func TestBrokerStartupRetryWaitsForEndpoint(t *testing.T) {
 	if len(opened) != 1 || tokenReads != 1 || opened[0].opts.Token != "ready-token" ||
 		!slices.Contains(opened[0].opts.URLS, newBrokerEndpoint) {
 		t.Fatalf("expected one token read and one connection to the restored endpoint, got %d reads and %d connections", tokenReads, len(opened))
+	}
+}
+
+// The first attempt can run after the token exists but before the broker has an
+// endpoint. Nothing else looks for the endpoint later, so the retry has to.
+func TestBrokerStartupRetryStartsWithoutAnEndpoint(t *testing.T) {
+	t.Setenv("MESHERY_MANAGED_BROKER_PORTFORWARD", "false")
+	mch, broker, dialer := supervisedConnection(t)
+	broker.recreate("", "ready-token")
+	published := subscribeSystemEvents(t, mch)
+	pending := pendingBrokerStartup(t, mch, context.Background())
+	if !mch.retryBrokerStartup(pending) || !mch.retryBrokerStartup(pending) {
+		t.Fatal("startup retry should keep waiting for an endpoint")
+	}
+	if got := eventDescriptions(t, published); !slices.Equal(got, []string{"Meshery Broker unreachable"}) {
+		t.Fatalf("events = %q, want one warning", got)
+	}
+
+	broker.recreate(oldBrokerEndpoint, "ready-token")
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("startup retry should end once the endpoint is usable")
+	}
+	if len(dialer.opened()) != 1 || mch.brokerTarget == nil {
+		t.Fatal("expected one supervised connection to the new endpoint")
+	}
+}
+
+// A handler that fails to start is closed and tried again. It is reported once,
+// not on every attempt.
+func TestBrokerStartupRetryContinuesAfterFailedStart(t *testing.T) {
+	mch, _, dialer := supervisedConnection(t)
+	dialer.publishErr = errors.New("publish failed")
+	published := subscribeSystemEvents(t, mch)
+	pending := pendingBrokerStartup(t, mch, context.Background())
+	if !mch.retryBrokerStartup(pending) || !mch.retryBrokerStartup(pending) {
+		t.Fatal("startup retry should continue after a failed start")
+	}
+	if got := eventDescriptions(t, published); !slices.Equal(got, []string{"Unable to connect MeshSync"}) {
+		t.Fatalf("events = %q, want the failure once", got)
+	}
+	for _, conn := range dialer.opened() {
+		if !conn.isClosed() {
+			t.Fatal("the connection of a failed start was left open")
+		}
+	}
+
+	dialer.mu.Lock()
+	dialer.publishErr = nil
+	dialer.mu.Unlock()
+	if mch.retryBrokerStartup(pending) {
+		t.Fatal("startup retry should end once the handler has started")
+	}
+	opened := dialer.opened()
+	if len(opened) != 4 || opened[3].isClosed() || mch.brokerTarget == nil || mch.brokerStartupRetry != nil {
+		t.Fatal("expected the fourth connection to be attached and supervised")
+	}
+}
+
+// eventDescriptions drains the events published so far.
+func eventDescriptions(t *testing.T, published <-chan any) []string {
+	t.Helper()
+	var got []string
+	for {
+		select {
+		case msg := <-published:
+			event, ok := msg.(*events.Event)
+			if !ok {
+				t.Fatalf("published %T, want an event", msg)
+			}
+			got = append(got, event.Description)
+		case <-time.After(100 * time.Millisecond):
+			return got
+		}
 	}
 }
 
