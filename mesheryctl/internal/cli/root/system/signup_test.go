@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/chzyer/readline"
 	"github.com/manifoldco/promptui"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -1246,7 +1247,7 @@ func assertProofOfWorkRefusal(t *testing.T, err error) {
 
 // Only Ctrl+C is a cancelled prompt; any other prompt failure keeps its cause.
 func TestSignupPromptErrorKeepsTheCause(t *testing.T) {
-	if got := meshkitErrors.GetCode(signupPromptError(promptui.ErrInterrupt)); got != utils.ErrPromptCancelledCode {
+	if got := meshkitErrors.GetCode(signupPromptError(readline.ErrInterrupt)); got != utils.ErrPromptCancelledCode {
 		t.Errorf("Ctrl+C: code = %q, want %q", got, utils.ErrPromptCancelledCode)
 	}
 	for _, cause := range []error{io.EOF, promptui.ErrEOF, stderrors.New("read /dev/stdin: bad file descriptor")} {
