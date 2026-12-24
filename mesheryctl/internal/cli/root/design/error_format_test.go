@@ -2,6 +2,7 @@ package design
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -71,6 +72,7 @@ func TestErrUndeployDesignDetail(t *testing.T) {
 // no part may run into the one before it ("corrupted.The YAML").
 func TestDesignErrorPartsAreSpaced(t *testing.T) {
 	cause := errors.New("boom")
+	runTogether := regexp.MustCompile(`\.[^ ]`)
 	for name, err := range map[string]error{
 		"ErrParseDesignFile":          ErrParseDesignFile(cause),
 		"ErrDeleteDesign":             ErrDeleteDesign(cause, "my-design"),
@@ -78,7 +80,7 @@ func TestDesignErrorPartsAreSpaced(t *testing.T) {
 		"ErrEvaluateDesignResponse":   ErrEvaluateDesignResponse(cause),
 	} {
 		for _, text := range []string{meshkiterrors.GetCause(err), meshkiterrors.GetRemedy(err)} {
-			if i := strings.Index(text, "."); i >= 0 && i+1 < len(text) && text[i+1] != ' ' {
+			if runTogether.MatchString(text) {
 				t.Errorf("%s: parts run together in %q", name, text)
 			}
 		}
