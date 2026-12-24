@@ -464,8 +464,10 @@ func TestBrokerStartupRetryStartsWithoutAnEndpoint(t *testing.T) {
 	broker.recreate("", "ready-token")
 	published := subscribeSystemEvents(t, mch)
 	pending := pendingBrokerStartup(t, mch, context.Background())
-	if !mch.retryBrokerStartup(pending) || !mch.retryBrokerStartup(pending) {
-		t.Fatal("startup retry should keep waiting for an endpoint")
+	for i := 0; i < 2; i++ {
+		if !mch.retryBrokerStartup(pending) {
+			t.Fatal("startup retry should keep waiting for an endpoint")
+		}
 	}
 	if got := eventDescriptions(t, published); !slices.Equal(got, []string{"Meshery Broker unreachable"}) {
 		t.Fatalf("events = %q, want one warning", got)
@@ -487,8 +489,10 @@ func TestBrokerStartupRetryContinuesAfterFailedStart(t *testing.T) {
 	dialer.publishErr = errors.New("publish failed")
 	published := subscribeSystemEvents(t, mch)
 	pending := pendingBrokerStartup(t, mch, context.Background())
-	if !mch.retryBrokerStartup(pending) || !mch.retryBrokerStartup(pending) {
-		t.Fatal("startup retry should continue after a failed start")
+	for i := 0; i < 2; i++ {
+		if !mch.retryBrokerStartup(pending) {
+			t.Fatal("startup retry should continue after a failed start")
+		}
 	}
 	if got := eventDescriptions(t, published); !slices.Equal(got, []string{"Unable to connect MeshSync"}) {
 		t.Fatalf("events = %q, want the failure once", got)
