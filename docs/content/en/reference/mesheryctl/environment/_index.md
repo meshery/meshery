@@ -77,6 +77,16 @@ mesheryctl environment connection list [environmentId]
 </div>
 </pre> 
 
+Rename an environment or change its description
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl environment update [environmentId] --name [name] --description [description]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>

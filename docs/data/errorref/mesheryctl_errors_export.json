@@ -2460,6 +2460,15 @@
         "probable_cause": "The final page has been reached, or the server returned an empty page after the first page because the result set changed during pagination.",
         "suggested_remediation": "Re-run the command to refresh the list, or narrow your search criteria."
       },
+      "1296": {
+        "name": "ErrUpdateEnvironmentCode",
+        "code": "1296",
+        "severity": "Alert",
+        "long_description": "There was an error while updating the environment",
+        "short_description": "Failed to update environment",
+        "probable_cause": "The environment does not exist or is not visible to you\n Meshery server is not running or not reachable",
+        "suggested_remediation": "Check the environment ID with `mesheryctl environment list --orgId [orgId]`\n Start Meshery server and try again"
+      },
       "1297": {
         "name": "ErrCloneDesignCode",
         "code": "1297",
