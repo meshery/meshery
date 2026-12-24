@@ -379,7 +379,7 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 	if err != nil {
 		return err
 	}
-	if pod == nil && !console.Supports(caps, console.KindTerminal) {
+	if pod == nil {
 		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, caps.Reason)
 	}
 	container, err := resolveContainer(target, caps, pod.Status.Phase)
