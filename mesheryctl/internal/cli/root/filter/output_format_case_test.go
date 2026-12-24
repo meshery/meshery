@@ -26,31 +26,33 @@ import (
 
 // runOutputFormatPreRun sets the output format, runs the command's real PreRunE
 // with the flag validator in its context, and returns the normalized value and
-// the PreRunE error.
+// the PreRunE error. The command context is restored when the test ends.
 func runOutputFormatPreRun(t *testing.T, cmd *cobra.Command, set func(string), get func() string, value string, args []string) (string, error) {
 	t.Helper()
+	prevCtx := cmd.Context()
+	t.Cleanup(func() { cmd.SetContext(prevCtx) })
 	cmd.SetContext(context.WithValue(context.Background(), mesheryctlflags.FlagValidatorKey, mesheryctlflags.GetFlagValidator()))
 	set(value)
 	err := cmd.PreRunE(cmd, args)
 	return get(), err
 }
 
-// isOutputFormatError reports whether err is about --output-format; other
-// required flags of a command may still fail and are not under test here.
+// isOutputFormatError reports whether err is about --output-format.
 func isOutputFormatError(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "--output-format")
 }
 
 func TestFilterViewOutputFormatIsCaseInsensitive(t *testing.T) {
-	prev := filterViewFlagsProvided.OutputFormat
-	t.Cleanup(func() { filterViewFlagsProvided.OutputFormat = prev })
+	// PreRunE may change other fields too, so the whole flag struct is restored.
+	prev := filterViewFlagsProvided
+	t.Cleanup(func() { filterViewFlagsProvided = prev })
 	set := func(v string) { filterViewFlagsProvided.OutputFormat = v }
 	get := func() string { return filterViewFlagsProvided.OutputFormat }
 
 	for _, in := range []string{"JSON", "Json", " YAML "} {
 		got, err := runOutputFormatPreRun(t, viewCmd, set, get, in, nil)
-		if isOutputFormatError(err) {
-			t.Fatalf("-o %q was rejected: %v", in, err)
+		if err != nil {
+			t.Fatalf("-o %q: PreRunE failed: %v", in, err)
 		}
 		if want := strings.ToLower(strings.TrimSpace(in)); got != want {
 			t.Errorf("-o %q normalized to %q, want %q", in, got, want)
