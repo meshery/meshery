@@ -324,6 +324,9 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
     if (pendingRef.current) return;
     pendingRef.current = true;
     setIsPending(true);
+    // Hide the previous outcome while the retry runs. `failedStep` is kept so
+    // the button label does not change until the new outcome is known.
+    setIsSuccess(null);
     try {
       if (from === 'verify') {
         try {
