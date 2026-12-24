@@ -17,6 +17,8 @@ import {
   controllersTags as caseTags,
   fieldByLabel,
   ensureConnectedConnection,
+  eventIds,
+  expectControllersConfigApplied,
   fieldIn,
   getConnectionConfig,
   getServerDefaults,
@@ -775,10 +777,11 @@ test.describe.serial('Operator, MeshSync & Broker Settings', () => {
   // API can decide without a cluster is asserted above; this asserts that the
   // apply against a live connection succeeds and leaves the connection connected.
   // Required in CI: it registers its own connected connection from the
-  // host kubeconfig when none is connected, and a green shard run proved
-  // the propagation apply itself. Locally it still self-skips when no
-  // cluster is in reach, so an infra-less run degrades to "skipped"
-  // rather than to a false pass.
+  // provisioned test context only, and asserts the apply outcome event
+  // (a fresh success, no error, no skipped targets), because the PUT
+  // response alone cannot prove propagation. Locally it still self-skips
+  // when the provisioned context is absent, so an infra-less run degrades
+  // to "skipped" rather than to a false pass.
   test(
     'Apply a watch-scope and broker service override to a connected cluster',
     { tag: [...caseTags('API/Connection Controllers Config'), REQUIRED_IN_CI_TAG] },
@@ -797,12 +800,17 @@ test.describe.serial('Operator, MeshSync & Broker Settings', () => {
       }
 
       try {
+        // Snapshot events first: the PUT returns 200 with the persisted
+        // document even when applying it fails, so propagation is proven
+        // by the fresh apply-outcome event, not by the response.
+        const eventsBefore = await eventIds(request);
         const applied = await putConnectionConfig(request, connection.id, {
           meshsync: { watchList: { blacklist: ['events.v1.'] } },
           broker: {
             service: { annotations: { 'meshery.io/managed-by': 'controllers-config-e2e' } },
           },
         });
+        await expectControllersConfigApplied(request, connection.id, eventsBefore);
         expect(applied.effective).toMatchObject({
           meshsync: { watchList: { blacklist: ['events.v1.'] } },
           broker: {
