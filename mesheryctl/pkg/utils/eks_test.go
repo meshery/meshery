@@ -322,6 +322,8 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 	caData := createTestCAData(t)
 	requestCount := 0
 	clusterStatus := "ACTIVE"
+	responseClusterName := testEKSCluster
+	responseClusterARN := testEKSClusterARN
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestCount++
 		if r.Method != http.MethodGet || r.URL.Path != "/clusters/"+testEKSCluster {
@@ -334,7 +336,7 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if _, err := fmt.Fprintf(w, `{"cluster":{"name":%q,"arn":%q,"endpoint":%q,"certificateAuthority":{"data":%q},"status":%q}}`,
-			testEKSCluster, testEKSClusterARN, testEKSEndpoint, caData, clusterStatus); err != nil {
+			responseClusterName, responseClusterARN, testEKSEndpoint, caData, clusterStatus); err != nil {
 			t.Errorf("write cluster response: %v", err)
 		}
 	}))
@@ -423,6 +425,21 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 		}
 		if _, err := os.Stat(rejectedPath); !os.IsNotExist(err) {
 			t.Fatalf("inactive cluster provisioning created kubeconfig: stat error = %v", err)
+		}
+	})
+
+	t.Run("rejects mismatched cluster identity without creating kubeconfig", func(t *testing.T) {
+		t.Setenv("AWS_ACCESS_KEY_ID", "")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+		clusterStatus = "ACTIVE"
+		responseClusterName = "different-cluster"
+		rejectedPath := filepath.Join(dir, "mismatched-cluster-kubeconfig")
+		err := ProvisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, rejectedPath)
+		if err == nil || !strings.Contains(err.Error(), "does not match requested cluster") {
+			t.Fatalf("ProvisionEKSCluster() mismatched cluster error = %v", err)
+		}
+		if _, err := os.Stat(rejectedPath); !os.IsNotExist(err) {
+			t.Fatalf("mismatched cluster provisioning created kubeconfig: stat error = %v", err)
 		}
 	})
 }
