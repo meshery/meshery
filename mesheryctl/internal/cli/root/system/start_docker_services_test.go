@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	pkgconstants "github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"gopkg.in/yaml.v2"
 )
@@ -112,6 +113,21 @@ func TestDockerMesheryServiceMatchesPublishedCompose(t *testing.T) {
 		}
 		if !injected[k] && gv != v {
 			t.Errorf("env %q = %q, want %q (from published compose)", k, gv, v)
+		}
+	}
+
+	// The comparison must also run the other way: a key the built-in service
+	// still sets after the published compose dropped it would otherwise pass.
+	// PROVIDER and MESHERY_SERVER_CALLBACK_URL are injected at start and are not
+	// part of the published compose, so exclude them from the reverse check.
+	runtimeInjected := map[string]bool{pkgconstants.ProviderENV: true, pkgconstants.CallbackURLENV: true}
+	wantKeys := envMap(wantEnv)
+	for k := range gotEnv {
+		if runtimeInjected[k] {
+			continue
+		}
+		if _, ok := wantKeys[k]; !ok {
+			t.Errorf("built-in meshery service sets env %q that is not in the published compose", k)
 		}
 	}
 
