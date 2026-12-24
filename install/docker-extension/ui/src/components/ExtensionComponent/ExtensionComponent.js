@@ -310,8 +310,12 @@ const ExtensionsComponent = () => {
 
   const handleImport = () => {
     const file = document.getElementById("upload-button").files[0];
-    // Create a reader
-    const type = String(file.name);
+    if (!/\.ya?ml$/i.test(file.name)) {
+      window.ddClient.desktopUI.toast.error(
+        "Please choose a .yaml or .yml compose file.",
+      );
+      return;
+    }
     const reader = new FileReader();
     reader.addEventListener("load", (event) => {
       const name = randomApplicationNameGenerator();
@@ -321,16 +325,12 @@ const ExtensionsComponent = () => {
         fileName: file.name,
         file: Array.from(new Uint8Array(event.target.result)),
       });
-      if (!(type.includes(".yaml") || type.includes(".yml"))) {
-        window.ddClient.desktopUI.toast.error(
-          "Some error occured while uploading the compose file. ",
-        );
-        return;
-      }
 
       fetch(proxyUrl + "/api/pattern/import", {
         method: "POST",
         headers: {
+          // The server decodes the body as JSON whatever this says. A JSON type would
+          // trigger a CORS preflight, which the server rejects on this route.
           "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
         },
         body,
