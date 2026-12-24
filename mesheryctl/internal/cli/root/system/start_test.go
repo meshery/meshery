@@ -18,7 +18,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -60,4 +62,70 @@ func TestStartCmdArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStartUsesEmptyConfigVersionInDockerImageTag(t *testing.T) {
+	setupContextTestEnv(t)
+
+	oldTempContext := tempContext
+	oldProviderFlag := providerFlag
+	oldPlatformFlag := utils.PlatformFlag
+	oldResetFlag := utils.ResetFlag
+
+	t.Cleanup(func() {
+		tempContext = oldTempContext
+		providerFlag = oldProviderFlag
+		utils.PlatformFlag = oldPlatformFlag
+		utils.ResetFlag = oldResetFlag
+	})
+
+	tempContext = ""
+	providerFlag = ""
+	utils.PlatformFlag = ""
+	utils.ResetFlag = false
+
+	oldMeshery := utils.Services["meshery"]
+	oldMeshery.Environment = append([]string(nil), oldMeshery.Environment...)
+	oldComponent := utils.Services["meshery-istio"]
+
+	t.Cleanup(func() {
+		utils.Services["meshery"] = oldMeshery
+		utils.Services["meshery-istio"] = oldComponent
+	})
+
+	viper.Set("contexts.local.version", "")
+
+	if err := viper.WriteConfig(); err != nil {
+		t.Fatalf("failed to write temporary config: %v", err)
+	}
+
+	cfg, err := config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+
+	ctx, err := cfg.GetCurrentContext()
+	if err != nil {
+		t.Fatalf("failed to get current context: %v", err)
+	}
+
+	if err := ctx.ValidateVersion(); err != nil {
+		t.Fatalf("failed to validate context version: %v", err)
+	}
+
+	assert.Equal(t, "latest", ctx.GetVersion())
+
+	_, currCtx, imageVersion, callbackURL, _, err := prepareStartContext()
+	if err != nil {
+		t.Fatalf("prepareStartContext failed: %v", err)
+	}
+
+	assert.Empty(t, currCtx.GetVersion())
+	assert.Equal(t, "latest", imageVersion)
+	services, err := buildAllowedDockerServices(currCtx, imageVersion, callbackURL)
+	if err != nil {
+		t.Fatalf("buildAllowedDockerServices failed: %v", err)
+	}
+
+	assert.Equal(t, "meshery/meshery:stable-latest", services["meshery"].Image)
 }
