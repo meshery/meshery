@@ -14,6 +14,9 @@ on:
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/shortcodes/integration-tests.html"
+      - "docs/tests/integration-tests-a11y.test.js"
       - "docs/layouts/shortcodes/adapters-table.html"
       - "docs/layouts/shortcodes/network-ports.html"
       - "docs/tests/adapter-tables.test.js"
@@ -45,6 +48,9 @@ on:
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/shortcodes/integration-tests.html"
+      - "docs/tests/integration-tests-a11y.test.js"
       - "docs/layouts/shortcodes/adapters-table.html"
       - "docs/layouts/shortcodes/network-ports.html"
       - "docs/tests/adapter-tables.test.js"
@@ -94,6 +100,7 @@ jobs:
             docs/tests
             docs/data/errorref
             docs/layouts/_default
+            docs/layouts/compatibility-matrix
             docs/layouts/partials
             docs/layouts/shortcodes
             docs/static/js
@@ -113,6 +120,9 @@ jobs:
 
       - name: Test docs sidebar landmarks
         run: node --test docs/tests/sidebar-landmarks.test.js
+
+      - name: Test integration test table accessibility
+        run: node --test docs/tests/integration-tests-a11y.test.js
 
       - name: Test adapter table accessibility
         run: node --test docs/tests/adapter-tables.test.js
