@@ -314,11 +314,12 @@ const ExtensionsComponent = () => {
     const type = String(file.name);
     const reader = new FileReader();
     reader.addEventListener("load", (event) => {
-      let body = { save: true };
-      let name = randomApplicationNameGenerator();
-      body = JSON.stringify({
-        ...body,
-        application_data: { name, application_file: event.target.result },
+      const name = randomApplicationNameGenerator();
+      // Meshery Server decodes `file` from an array of bytes, as Meshery UI sends it.
+      const body = JSON.stringify({
+        name,
+        fileName: file.name,
+        file: Array.from(new Uint8Array(event.target.result)),
       });
       if (!(type.includes(".yaml") || type.includes(".yml"))) {
         window.ddClient.desktopUI.toast.error(
@@ -327,7 +328,7 @@ const ExtensionsComponent = () => {
         return;
       }
 
-      fetch(proxyUrl + "/api/application", {
+      fetch(proxyUrl + "/api/pattern/import", {
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
@@ -335,6 +336,10 @@ const ExtensionsComponent = () => {
         body,
       })
         .then((res) => {
+          // fetch resolves on HTTP errors too, so a refused import needs its own check.
+          if (!res.ok) {
+            throw new Error(`Import failed with status ${res.status}`);
+          }
           window.ddClient.desktopUI.toast.success(
             "Compose file has been uploaded with name: " + name,
           );
@@ -345,7 +350,7 @@ const ExtensionsComponent = () => {
           ),
         );
     });
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   };
 
   const OpenDocs = () => {
