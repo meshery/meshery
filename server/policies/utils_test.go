@@ -80,7 +80,7 @@ func TestCompileRegexCacheBounded(t *testing.T) {
 		regexCacheMu.Unlock()
 	})
 
-	const maxEntries = regexCacheMaxEntries
+	const publicCacheLimit = 256
 
 	first, err := compileRegexCached("cache-reuse-pattern")
 	if err != nil {
@@ -94,7 +94,7 @@ func TestCompileRegexCacheBounded(t *testing.T) {
 		t.Fatal("compileRegexCached did not reuse the compiled regexp")
 	}
 
-	for i := 0; i < maxEntries*2; i++ {
+	for i := 0; i < publicCacheLimit*2; i++ {
 		pattern := fmt.Sprintf("cache-pattern-%d", i)
 		if _, err := compileRegexCached(pattern); err != nil {
 			t.Fatalf("compileRegexCached(%q) returned error: %v", pattern, err)
@@ -104,8 +104,8 @@ func TestCompileRegexCacheBounded(t *testing.T) {
 	regexCacheMu.Lock()
 	entryCount := len(regexCache)
 	regexCacheMu.Unlock()
-	if entryCount > maxEntries {
-		t.Errorf("regex cache has %d entries, maximum is %d", entryCount, maxEntries)
+	if entryCount > publicCacheLimit {
+		t.Errorf("regex cache has %d entries, public cache limit is %d", entryCount, publicCacheLimit)
 	}
 }
 
