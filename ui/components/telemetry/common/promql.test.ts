@@ -375,6 +375,58 @@ describe('label_replace in Grafana dashboards', () => {
     expect(resolveExpr('up{pod="$scope"}', vars, win)).toBe(String.raw`up{pod="a\"b\\c"}`);
   });
 
+  it('preserves outer delimiters supplied by inner and split custom All values', () => {
+    const cases: [Parameters<typeof buildVarValues>[0], string][] = [
+      [
+        [
+          { name: 'inner', type: 'query', current: ['"ok"'] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+        ],
+        '"ok"',
+      ],
+      [
+        [
+          { name: 'inner', type: 'query', current: ["'ok'"] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+        ],
+        "'ok'",
+      ],
+      [
+        [
+          { name: 'x', type: 'query', current: ['ok'] },
+          { name: 'inner', type: 'query', current: ['"$x"'] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+        ],
+        '"ok"',
+      ],
+      [
+        [
+          { name: 'x', type: 'query', current: ['ok'] },
+          { name: 'inner', type: 'query', current: ['`$x`'] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+        ],
+        '`ok`',
+      ],
+      [
+        [
+          { name: 'inner', type: 'query', current: ['"ok'] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner"' },
+        ],
+        '"ok"',
+      ],
+      [
+        [
+          { name: 'inner', type: 'query', current: ['`ok'] },
+          { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner`' },
+        ],
+        '`ok`',
+      ],
+    ];
+    for (const [vars, expected] of cases) {
+      expect(resolveExpr(query('$scope'), buildVarValues(vars), win)).toBe(query(expected));
+    }
+  });
+
   it('rejects embedded backticks in raw replacement strings', () => {
     expect(() => resolveExpr(query('`$q`'), { q: 'a`b' }, win)).toThrow(
       'PromQL raw string replacement cannot contain a backtick',
