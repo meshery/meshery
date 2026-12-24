@@ -50,9 +50,10 @@ type checkContext struct {
 	fix      bool
 }
 
-// check is one verification step that mirrors a job in go-testing-ci.yml. run
-// returns output that is shown only when the check fails. When fixable and
-// --fix is set, fix is called instead of run to auto-apply changes.
+// check is one verification step that mirrors a job in go-testing-ci.yml or
+// error-codes-updater.yaml. run returns output that is shown only when the
+// check fails. When fixable and --fix is set, fix is called instead of run to
+// auto-apply changes.
 type check struct {
 	order   int
 	name    string
