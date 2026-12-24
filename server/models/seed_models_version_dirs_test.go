@@ -57,10 +57,13 @@ func TestModelVersionDirsAreVersions(t *testing.T) {
 				seenUnversioned[key] = true
 				continue
 			}
-			if versionDirName.MatchString(name) {
+			// A name must look like a version and already be the name
+			// NormalizeVersion gives it, which is the name the generator writes.
+			version := meshkitUtils.NormalizeVersion(name)
+			if versionDirName.MatchString(name) && version == name {
 				continue
 			}
-			if version := meshkitUtils.NormalizeVersion(name); version != name {
+			if version != name {
 				t.Errorf("models/%s is not named after a version; rename it to %q", key, version)
 			} else {
 				t.Errorf("models/%s is not named after a version and carries none; point the model's source at a versioned release", key)
