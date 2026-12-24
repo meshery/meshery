@@ -129,6 +129,7 @@ const MainDesignsContent = ({
     sistentInfoModal.openModal({
       title: selectedDesignWithPatternFile?.data?.name?.trim() || design?.name,
     });
+
     setInfoModal({
       open: true,
       userId: selectedDesignWithPatternFile?.data?.userId,
