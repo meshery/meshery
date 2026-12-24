@@ -1,23 +1,19 @@
 services:
     meshery:
-        image: meshery/meshery:stable-latest
-        labels:
-            - com.centurylinklabs.watchtower.enable=true
         environment:
-            - PROVIDER_BASE_URLS=https://cloud.meshery.io,https://perf.smp-spec.io,https://cloud.layer5.io,https://platform.tata-consulting.co.uk,https://collab.eti.cisco.com,https://kickstart.metabit.com,https://provider.od10.in
+            - PROVIDER_BASE_URLS=https://cloud.meshery.io,https://cloud.acme.io
             - EVENT=mesheryLocal
             - KUBECONFIG_FOLDER=/home/appuser/.kube
             - PORT=9081
-            - MESHERY_SERVER_CALLBACK_URL=
-            - PROVIDER=
-            - ADAPTER_URLS=meshery-istio:10000
+        image: meshery/meshery:stable-latest
+        labels:
+            - com.centurylinklabs.watchtower.enable=true
+        ports:
+            - 9081:9081
         volumes:
             - $HOME/.kube:/home/appuser/.kube:ro
             - $HOME/.minikube:$HOME/.minikube:ro
             - /var/run/docker.sock:/var/run/docker.sock
-            - meshery-config:/home/appuser/.meshery/config
-        ports:
-            - 9081:9081
     meshery-istio:
         image: meshery/meshery-istio:stable-latest
         labels:
@@ -25,13 +21,10 @@ services:
         ports:
             - 10000:10000
     watchtower:
+        command: --label-enable
         image: containrrr/watchtower
         labels:
             - com.centurylinklabs.watchtower.enable=true
         volumes:
             - /var/run/docker.sock:/var/run/docker.sock
-        command:
-            - --label-enable
-volumes:
-    meshery-config:
-        driver: local
+version: "3"
