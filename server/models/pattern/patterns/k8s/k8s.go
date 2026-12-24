@@ -26,6 +26,13 @@ import (
 )
 
 func Deploy(ctx context.Context, kubeClient *meshkube.Client, comp component.ComponentDefinition, isDel bool) error {
+	return DeployWithOptions(ctx, kubeClient, comp, isDel, DeployOptions{})
+}
+
+// DeployWithOptions applies (or deletes) one component and, only when
+// opts.WaitForReady is set, polls it until ready or gone. Waiting is opt-in
+// and off by default, so existing callers keep apply-and-return behaviour.
+func DeployWithOptions(ctx context.Context, kubeClient *meshkube.Client, comp component.ComponentDefinition, isDel bool, opts DeployOptions) error {
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -49,9 +56,18 @@ func Deploy(ctx context.Context, kubeClient *meshkube.Client, comp component.Com
 		return meshkube.ErrApplyManifest(err)
 	}
 	if !isDel && comp.Component.Kind == "CustomResourceDefinition" {
-		return waitUntilServed(ctx, kubeClient.KubeClient.Discovery().RESTClient(), resource, crdServedTimeout)
+		if err := waitUntilServed(ctx, kubeClient.KubeClient.Discovery().RESTClient(), resource, crdServedTimeout); err != nil {
+			return err
+		}
 	}
-	return nil
+	if !opts.WaitForReady {
+		return nil
+	}
+	get, kind, name, err := getterFor(kubeClient, resource, namespace)
+	if err != nil {
+		return ErrWaitForReady(err, comp.DisplayName)
+	}
+	return waitForReady(ctx, get, kind, name, isDel, opts)
 }
 
 const (

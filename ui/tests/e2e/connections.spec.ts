@@ -6,6 +6,8 @@ import path from 'path';
 import { test } from './fixtures/project';
 import { DashboardPage } from './pages/DashboardPage';
 import { waitForSnackBar } from './utils/waitForSnackBar';
+import { REQUIRED_IN_CI_TAG } from './skipGate';
+import { requirePrecondition } from './utils/requiredInCi';
 import {
   annotateConnCase,
   annotateConnCaseUntracked,
@@ -22,9 +24,12 @@ import {
 // single-modal `connection-addKubernetesModal` / `connection-uploadKubeConfig`
 // testids no longer exist.
 //
-// Tests that need a live Meshery server and a reachable cluster self-skip when
-// the environment cannot provide one (mirroring the delete test), so an
-// infra-less run degrades to "skipped" rather than a false failure.
+// The discover and register tests are tagged @required-in-ci: CI provisions
+// Kind, the host kubeconfig and the server, so their precondition failures
+// fail the test there instead of skipping green, and only self-skip on a
+// local machine without a cluster (see skipGate.ts). Transition and delete
+// still self-skip without a connected cluster and are allowlisted there
+// with that reason until connected-state provisioning lands.
 
 // Test Plan Test Group (col B) for every case in this spec. Emitted once as an
 // Allure `testGroup` label in the describe's beforeEach so a single mechanism
@@ -138,17 +143,17 @@ test.describe.serial('Connection Management Tests', () => {
   // TC-1014 (matrix R3): uploading a multi-context kubeconfig lists every context
   // in the "Review contexts" step (one row per context). Uses a committed
   // 3-context fixture with unreachable servers, so it needs the discovery
-  // endpoint (a running server) but no real clusters. Self-skips if discovery is
-  // unavailable.
+  // endpoint (a running server) but no real clusters. Required in CI: a
+  // discovery failure fails there and only self-skips locally.
   test(
     'Discover multiple kubeconfig contexts in the wizard',
-    { tag: connTags('wizardDiscoverContexts') },
+    { tag: [...connTags('wizardDiscoverContexts'), REQUIRED_IN_CI_TAG] },
     async ({ page }, testInfo) => {
       await annotateConnCase(testInfo, 'wizardDiscoverContexts');
       test.slow();
 
       if (!fs.existsSync(MULTI_CONTEXT_KUBECONFIG)) {
-        test.skip(true, 'Multi-context kubeconfig fixture missing.');
+        requirePrecondition('Multi-context kubeconfig fixture missing.');
         return;
       }
 
@@ -168,7 +173,7 @@ test.describe.serial('Connection Management Tests', () => {
 
       const response = await discoverRes;
       if (!response) {
-        test.skip(true, 'Context discovery endpoint unavailable; skipping context listing.');
+        requirePrecondition('Context discovery endpoint unavailable.');
         return;
       }
       expect(
@@ -187,18 +192,18 @@ test.describe.serial('Connection Management Tests', () => {
   );
 
   // TC-1012 (matrix R1): register + connect a cluster by uploading a kubeconfig
-  // through the wizard. Requires a reachable cluster (the host/CI kubeconfig), so
-  // it self-skips when no kubeconfig is present or the import call does not
-  // succeed.
+  // through the wizard. Requires a reachable cluster (the host/CI kubeconfig).
+  // Required in CI: missing kubeconfig or a failed import fails there and
+  // only self-skips locally.
   test(
     'Register and connect a Kubernetes cluster via kubeconfig upload',
-    { tag: connTags('kubeconfigConnect') },
+    { tag: [...connTags('kubeconfigConnect'), REQUIRED_IN_CI_TAG] },
     async ({ page }, testInfo) => {
       await annotateConnCase(testInfo, 'kubeconfigConnect');
       test.slow();
 
       if (!fs.existsSync(HOST_KUBECONFIG)) {
-        test.skip(true, 'No host kubeconfig available to register a cluster.');
+        requirePrecondition('No host kubeconfig available to register a cluster.');
         return;
       }
 
@@ -217,7 +222,7 @@ test.describe.serial('Connection Management Tests', () => {
       await page.getByTestId('connection-wizard-next').click();
       const discovered = await discoverRes;
       if (!discovered || discovered.status() !== 200) {
-        test.skip(true, 'Context discovery failed; cannot register cluster.');
+        requirePrecondition('Context discovery failed; cannot register cluster.');
         return;
       }
       await expect(page.getByTestId('connection-wizard-context-row').first()).toBeVisible();
@@ -235,7 +240,7 @@ test.describe.serial('Connection Management Tests', () => {
       const imported = await importRes;
 
       if (!imported) {
-        test.skip(true, 'Kubeconfig import did not complete in this environment.');
+        requirePrecondition('Kubeconfig import did not complete in this environment.');
         return;
       }
       expect(

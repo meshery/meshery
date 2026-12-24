@@ -8,7 +8,8 @@ import (
 
 const (
 	ErrDryRunCode       = "meshery-server-1318"
-	ErrCRDNotServedCode = "meshery-server-1532"
+	ErrWaitForReadyCode = "meshery-server-1532"
+	ErrCRDNotServedCode = "meshery-server-1534"
 )
 
 func ErrDryRun(err error, obj string) error {
@@ -29,4 +30,8 @@ func ErrCRDNotServed(crd, groupVersion string, err error) error {
 		[]string{"The names in the definition are already used by another custom resource definition.", "The API server is overloaded."},
 		[]string{"Run `kubectl describe crd` for the definition and check its conditions.", "Deploy the design again."},
 	)
+}
+
+func ErrWaitForReady(err error, obj string) error {
+	return errors.New(ErrWaitForReadyCode, errors.Alert, []string{"error waiting for the design component to become ready"}, []string{err.Error()}, []string{obj}, []string{"Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness"})
 }
