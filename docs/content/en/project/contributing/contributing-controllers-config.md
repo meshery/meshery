@@ -527,6 +527,11 @@ write), when the deployment mode changes, when the connection is disconnected or
 deleted, or after an hour. After that the settings are applied on the next save
 or reconnect.
 
+Applies for one connection run one after another, and each one reads the saved
+settings when its turn comes. The retry reads them again for every attempt. The
+settings saved last are therefore the ones that stay on the cluster, also when a
+connect or a mode switch started before that save.
+
 ## Non-layered settings that govern the same components
 
 These are not part of `controllers_config` but govern the same three components.

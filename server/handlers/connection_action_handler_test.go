@@ -372,6 +372,42 @@ func TestSetMeshsyncMode_AppliesSettingsSavedDuringTheSwitch(t *testing.T) {
 	}
 }
 
+// A caller can hold metadata from before a newer save. The cluster has to get
+// what is saved, and nothing when that can't be read.
+func TestApplyControllersConfigToConnection_WritesWhatIsSavedNow(t *testing.T) {
+	stale := core.Map{connections.ControllersConfigMetadataKey: `{"meshsync":{"deploymentMode":"operator","outputNamespaces":["team-a"]}}`}
+	for name, readable := range map[string]bool{"newer save": true, "connection can't be read": false} {
+		t.Run(name, func(t *testing.T) {
+			s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+			s.machineCtx.OperatorTracker = models.NewOperatorTracker(true)
+			s.provider.stored[s.connID].Metadata[connections.ControllersConfigMetadataKey] = `{"meshsync":{"deploymentMode":"operator","outputNamespaces":["team-b"]}}`
+			if !readable {
+				delete(s.provider.stored, s.connID)
+			}
+			var applied []*controllersconfig.MesheryControllersConfig
+			s.handler.applyControllersConfigToCluster = func(_ context.Context, _ logger.Handler, _ *mesherykube.Client, merged *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+				applied = append(applied, merged)
+				return &models.ControllersConfigApplyResult{}, nil
+			}
+			s.handler.applyControllersConfigToConnection(context.Background(), s.connID, stale, "test-token", s.userID, s.provider, s.newEventBuilder())
+
+			persisted := s.provider.snapshot()
+			if len(persisted) != 1 {
+				t.Fatalf("events = %+v, want one", persisted)
+			}
+			if !readable {
+				if len(applied) != 0 || persisted[0].Severity != events.Error {
+					t.Fatalf("applied %d times with event %q, want no apply and an error", len(applied), persisted[0].Description)
+				}
+				return
+			}
+			if len(applied) != 1 || applied[0].Meshsync == nil || len(applied[0].Meshsync.OutputNamespaces) != 1 || applied[0].Meshsync.OutputNamespaces[0] != "team-b" {
+				t.Fatalf("applied %+v, want the saved output namespace", applied)
+			}
+		})
+	}
+}
+
 // A newer save that fails before it reaches the cluster must still end the
 // retry that carries the older settings.
 func TestApplyControllersConfigToConnection_FailedApplyEndsOlderRetry(t *testing.T) {

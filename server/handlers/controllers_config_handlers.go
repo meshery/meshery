@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/machines/kubernetes"
@@ -422,9 +421,10 @@ func (h *Handler) applyControllersConfigToConnection(
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
 			return
 		}
-		applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		result, err := machineCtx.ApplyControllersConfig(applyCtx, lifecycleCtx, kubeClient, merged, h.applyControllersConfigToCluster)
+		// metadata may be older than what is saved by now, so the apply reads the
+		// connection again when its turn comes.
+		readSaved := kubernetes.SavedControllersConfig(provider, token, connectionID, ctrlHelper)
+		result, err := machineCtx.ApplyControllersConfig(context.Background(), lifecycleCtx, kubeClient, readSaved, h.applyControllersConfigToCluster)
 		if err != nil {
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
 			return

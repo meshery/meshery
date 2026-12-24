@@ -143,6 +143,11 @@ type MachineCtx struct {
 	stopMeshSyncFn      func(context.Context, string) // hook to record MeshSync handler stops in tests
 	lastKnownServerID   *core.Uuid                    // last non-nil server ID, survives a refresh that drops it
 
+	// controllersConfigApplyLock makes applies of the controllers configuration
+	// run one after another. The retry and StopControllersConfigRetry never
+	// take it.
+	controllersConfigApplyLock sync.Mutex
+
 	// controllersConfigRetryLock guards the pending controllers configuration
 	// retry. It is not held across I/O or while taking another lock.
 	controllersConfigRetryLock     sync.Mutex

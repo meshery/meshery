@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -89,6 +90,15 @@ func (c *lateDeploymentCluster) machine() *MachineCtx {
 	}
 }
 
+// saved reads settings that keep only one output namespace.
+func saved(namespace string) ControllersConfigReadFunc {
+	return func() (*controllersconfig.MesheryControllersConfig, error) {
+		return &controllersconfig.MesheryControllersConfig{
+			Meshsync: &controllersconfig.MeshSyncConfig{OutputNamespaces: []string{namespace}},
+		}, nil
+	}
+}
+
 func applyOutputNamespace(t *testing.T, m *MachineCtx, namespace string) *models.ControllersConfigApplyResult {
 	t.Helper()
 	k8sCtx := m.K8sContextSnapshot()
@@ -96,9 +106,7 @@ func applyOutputNamespace(t *testing.T, m *MachineCtx, namespace string) *models
 	if err != nil {
 		t.Fatalf("kube client: %v", err)
 	}
-	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), client, &controllersconfig.MesheryControllersConfig{
-		Meshsync: &controllersconfig.MeshSyncConfig{OutputNamespaces: []string{namespace}},
-	}, nil)
+	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), client, saved(namespace), nil)
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -190,15 +198,12 @@ func TestApplyControllersConfig_RetryContinuesThroughApplyError(t *testing.T) {
 		}
 		return models.ApplyControllersConfigToCluster(ctx, log, client, merged)
 	}
-	merged := &controllersconfig.MesheryControllersConfig{
-		Meshsync: &controllersconfig.MeshSyncConfig{OutputNamespaces: []string{"team-a"}},
-	}
 	k8sCtx := m.K8sContextSnapshot()
 	client, err := k8sCtx.GenerateKubeHandler()
 	if err != nil {
 		t.Fatalf("kube client: %v", err)
 	}
-	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), client, merged, apply)
+	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), client, saved("team-a"), apply)
 	if err != nil || result == nil || !result.Pending {
 		t.Fatalf("result = %+v, err = %v, want the missing Deployment reported as pending", result, err)
 	}
@@ -316,6 +321,135 @@ func TestApplyControllersConfig_RetryGivesUpAndLogsARepeatedFailureOnce(t *testi
 	defer log.mu.Unlock()
 	if len(log.warnings) != 2 || !strings.Contains(log.warnings[0], "forbidden") || !strings.Contains(log.warnings[1], "gave up") {
 		t.Fatalf("warnings = %q, want the failure once and then that the retry gave up", log.warnings)
+	}
+}
+
+func TestApplyControllersConfig_NoRetryStartsAfterTheLimit(t *testing.T) {
+	log := &warnLog{}
+	m := &MachineCtx{
+		log:                            log,
+		controllersConfigRetryInterval: 50 * time.Millisecond,
+		controllersConfigRetryLimit:    time.Millisecond,
+	}
+	var calls atomic.Int32
+	apply := func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+		calls.Add(1)
+		return &models.ControllersConfigApplyResult{Pending: true}, nil
+	}
+	if _, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), nil, nil, apply); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	waitUntil(t, "the retry to give up", func() bool { return !m.controllersConfigRetryPending() })
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("apply calls = %d, want none after the limit", got)
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if len(log.warnings) != 1 || !strings.Contains(log.warnings[0], "gave up") {
+		t.Fatalf("warnings = %q, want one that the retry gave up", log.warnings)
+	}
+}
+
+// A save that lands while an older apply is writing to the cluster has to be
+// written after it. A caller that set off before the save, like a connect or a
+// mode switch, has to write the saved settings too.
+func TestApplyControllersConfig_LastApplyWritesTheNewestSettings(t *testing.T) {
+	m := &MachineCtx{}
+	var current atomic.Value
+	current.Store("team-a")
+	read := func() (*controllersconfig.MesheryControllersConfig, error) {
+		return saved(current.Load().(string))()
+	}
+	writing, release := make(chan struct{}), make(chan struct{})
+	written := make(chan string, 3)
+	var running, calls atomic.Int32
+	apply := func(_ context.Context, _ logger.Handler, _ *mesherykube.Client, merged *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+		if running.Add(1) != 1 {
+			t.Error("two applies ran at the same time")
+		}
+		defer running.Add(-1)
+		if calls.Add(1) == 1 {
+			close(writing)
+			<-release
+		}
+		written <- merged.Meshsync.OutputNamespaces[0]
+		return &models.ControllersConfigApplyResult{}, nil
+	}
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), nil, read, apply); err != nil {
+				t.Errorf("apply: %v", err)
+			}
+		}()
+	}
+	start()
+	<-writing
+	start()
+	time.Sleep(20 * time.Millisecond) // let it reach the queue before the save
+	current.Store("team-b")
+	start()
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(written)
+	var got []string
+	for namespace := range written {
+		got = append(got, namespace)
+	}
+	if want := []string{"team-a", "team-b", "team-b"}; !slices.Equal(got, want) {
+		t.Fatalf("written = %q, want %q", got, want)
+	}
+}
+
+// Settings can be saved without an apply that reaches this connection. The
+// retry must not write the ones from before.
+func TestApplyControllersConfig_RetryReadsTheSettingsAgain(t *testing.T) {
+	cluster := newLateDeploymentCluster(t)
+	m := cluster.machine()
+	t.Cleanup(m.StopControllersConfigRetry)
+	var current atomic.Value
+	current.Store("team-a")
+	k8sCtx := m.K8sContextSnapshot()
+	client, err := k8sCtx.GenerateKubeHandler()
+	if err != nil {
+		t.Fatalf("kube client: %v", err)
+	}
+	read := func() (*controllersconfig.MesheryControllersConfig, error) {
+		return saved(current.Load().(string))()
+	}
+	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), client, read, nil)
+	if err != nil || !result.Pending {
+		t.Fatalf("result = %+v, err = %v, want the missing Deployment reported as pending", result, err)
+	}
+
+	current.Store("team-b")
+	lookups, _ := cluster.state()
+	waitUntil(t, "an attempt with the new settings", func() bool { now, _ := cluster.state(); return now > lookups+2 })
+	cluster.deploy()
+	waitUntil(t, "the retry to finish", func() bool { return !m.controllersConfigRetryPending() })
+	if _, patches := cluster.state(); len(patches) != 1 || !strings.Contains(patches[0], "--outputNamespaces=team-b") {
+		t.Fatalf("patches = %v, want one with the settings saved last", patches)
+	}
+}
+
+func TestApplyControllersConfig_FailedReadKeepsThePendingRetry(t *testing.T) {
+	cluster := newLateDeploymentCluster(t)
+	m := cluster.machine()
+	t.Cleanup(m.StopControllersConfigRetry)
+	applyOutputNamespace(t, m, "team-a")
+
+	failure := errors.New("provider unreachable")
+	unread := func() (*controllersconfig.MesheryControllersConfig, error) { return nil, failure }
+	if _, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), nil, unread, nil); !errors.Is(err, failure) {
+		t.Fatalf("err = %v, want the failed read", err)
+	}
+	cluster.deploy()
+	waitUntil(t, "the retry to finish", func() bool { return !m.controllersConfigRetryPending() })
+	if _, patches := cluster.state(); len(patches) != 1 || !strings.Contains(patches[0], "--outputNamespaces=team-a") {
+		t.Fatalf("patches = %v, want the settings of the pending retry", patches)
 	}
 }
 

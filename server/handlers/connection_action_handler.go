@@ -240,7 +240,7 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 		// been saved while the mode switch ran, so read the connection again.
 		if newMode == connections.MeshsyncDeploymentModeOperator {
 			if current, _, err := provider.GetConnectionByID(token, connectionID); err != nil {
-				h.log.Warnf("controllers config: could not re-read connection %s, applying the settings from before the mode switch: %v", connectionID, err)
+				h.log.Warnf("controllers config: could not re-read connection %s after the mode switch: %v", connectionID, err)
 			} else if current != nil {
 				metadata = current.Metadata
 			}

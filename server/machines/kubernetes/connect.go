@@ -3,7 +3,6 @@ package kubernetes
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -214,11 +213,11 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				} else if lifecycleCtx.Err() == nil {
 					// Derive from the connection's lifecycle context so Disconnect/Delete
 					// cancels in-flight cluster applies without tying them to the HTTP request.
-					applyCtx, cancelApply := context.WithTimeout(lifecycleCtx, 2*time.Minute)
-					if _, errApply := machinectx.ApplyControllersConfig(applyCtx, lifecycleCtx, kubeClient, mergedControllersConfig, nil); errApply != nil {
+					// The settings may have been saved again since they were resolved above.
+					readSaved := SavedControllersConfig(provider, token, connectionID, machinectx.MesheryCtrlsHelper)
+					if _, errApply := machinectx.ApplyControllersConfig(lifecycleCtx, lifecycleCtx, kubeClient, readSaved, nil); errApply != nil {
 						machinectx.log.Error(errApply)
 					}
-					cancelApply()
 				}
 			}
 
