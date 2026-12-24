@@ -1283,75 +1283,126 @@ func TestPersistStoreUpdateFreshness(t *testing.T) {
 	}
 }
 
-// TestPersistStoreUpdateRepairsRowLeftByRecreate covers the rows #23837 leaves:
-// a live DELETED event keeps the object's child rows, so the ADDED event of the
-// object created again under the same name keeps the deleted object's metadata,
-// labels and annotations. The next snapshot, with the new UID and a newer version,
-// replaces all of it.
+// TestPersistStoreUpdateRepairsRowLeftByRecreate covers the rows #23837 left in
+// databases written before the live ADDED path cleared leftover child rows: a
+// DELETED event kept the object's child rows, so the object created again under
+// the same name kept the deleted object's metadata, labels and annotations. The
+// next snapshot, with the new UID and a newer version, replaces all of it.
 func TestPersistStoreUpdateRepairsRowLeftByRecreate(t *testing.T) {
-	db := newMeshSyncTestDB(t)
-	sqlDB, err := db.DB.DB()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	log, err := logger.New("test", logger.Options{})
-	require.NoError(t, err)
-	handler := &MeshsyncDataHandler{dbHandler: *db, log: log}
+	db, handler := newRecreateTestHandler(t)
 
-	configMap := func(uid, version, value string) *meshsyncmodel.KubernetesResource {
-		return &meshsyncmodel.KubernetesResource{
-			APIVersion: "v1", Kind: "ConfigMap", ClusterID: "cluster-a",
-			Data: `{"color":"` + value + `"}`,
-			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
-				Name: "web", Namespace: "default", UID: uid, ResourceVersion: version,
-				Labels: []*meshsyncmodel.KubernetesKeyValue{
-					{Kind: meshsyncmodel.KindLabel, Key: "color", Value: value},
-				},
-				Annotations: []*meshsyncmodel.KubernetesKeyValue{
-					{Kind: meshsyncmodel.KindAnnotation, Key: "color", Value: value},
-				},
-			},
-			Spec:   &meshsyncmodel.KubernetesResourceSpec{Attribute: value},
-			Status: &meshsyncmodel.KubernetesResourceStatus{Attribute: value},
-		}
-	}
-	send := func(eventType meshkitBroker.EventType, obj *meshsyncmodel.KubernetesResource) {
-		t.Helper()
-		require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{EventType: eventType, Object: obj}))
-	}
-
-	deleted := configMap("uid-red", "10", "red")
-	meshsyncmodel.SetID(deleted)
-	send(meshkitBroker.Add, deleted)
-	send(meshkitBroker.Delete, configMap("uid-red", "10", "red"))
-	send(meshkitBroker.Add, configMap("uid-blue", "12", "blue"))
+	// Build those rows as the earlier live path did: the DELETED event removed only
+	// the resource row, and the ADDED event's create skipped the child rows that
+	// already existed.
+	deleted := recreateTestConfigMap("uid-red", "10", "red")
+	require.NoError(t, db.Create(deleted).Error)
+	require.NoError(t, db.Where("id = ?", deleted.ID).Delete(&meshsyncmodel.KubernetesResource{}).Error)
+	require.NoError(t, db.Create(recreateTestConfigMap("uid-blue", "12", "blue")).Error)
 
 	var before meshsyncmodel.KubernetesResourceObjectMeta
 	require.NoError(t, db.First(&before, "id = ?", deleted.ID).Error)
 	require.Equal(t, "uid-red", before.UID, "expected the row #23837 leaves, holding the deleted object's UID")
 	require.Equal(t, "10", before.ResourceVersion, "expected the row #23837 leaves, holding the deleted object's resourceVersion")
 
-	require.NoError(t, handler.persistStoreUpdate(configMap("uid-blue", "12", "blue")))
+	require.NoError(t, handler.persistStoreUpdate(recreateTestConfigMap("uid-blue", "12", "blue")))
+	assertStoredConfigMap(t, db, deleted.ID, "uid-blue", "12", "blue")
+}
 
+// TestPersistStoreUpdateDropsDeletedObjectAfterSecondRecreate replays a snapshot of
+// an object that was deleted after it replaced another one: A is deleted, B is
+// created and deleted, and C is created, all through live events. A snapshot of B
+// sent while it existed can arrive after C is stored, as store replies carry no
+// freshness marker. It must be dropped, because C's version is newer than B's.
+func TestPersistStoreUpdateDropsDeletedObjectAfterSecondRecreate(t *testing.T) {
+	db, handler := newRecreateTestHandler(t)
+	send := func(eventType meshkitBroker.EventType, obj *meshsyncmodel.KubernetesResource) {
+		t.Helper()
+		require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{EventType: eventType, Object: obj}))
+	}
+
+	a := recreateTestConfigMap("uid-a", "10", "a")
+	meshsyncmodel.SetID(a)
+	send(meshkitBroker.Add, a)
+	send(meshkitBroker.Delete, recreateTestConfigMap("uid-a", "10", "a"))
+	send(meshkitBroker.Add, recreateTestConfigMap("uid-b", "12", "b"))
+	send(meshkitBroker.Delete, recreateTestConfigMap("uid-b", "12", "b"))
+	send(meshkitBroker.Add, recreateTestConfigMap("uid-c", "14", "c"))
+	assertStoredConfigMap(t, db, a.ID, "uid-c", "14", "c")
+
+	require.NoError(t, handler.persistStoreUpdate(recreateTestConfigMap("uid-b", "12", "b")))
+	assertStoredConfigMap(t, db, a.ID, "uid-c", "14", "c")
+}
+
+// TestPersistStoreUpdateCreatesOverLeftoverRows covers a snapshot of an object
+// whose row was deleted while its child rows were left behind (#23837): the
+// snapshot creates the object with only its own metadata, labels and annotations.
+func TestPersistStoreUpdateCreatesOverLeftoverRows(t *testing.T) {
+	db, handler := newRecreateTestHandler(t)
+
+	deleted := recreateTestConfigMap("uid-a", "10", "a")
+	require.NoError(t, db.Create(deleted).Error)
+	require.NoError(t, db.Where("id = ?", deleted.ID).Delete(&meshsyncmodel.KubernetesResource{}).Error)
+
+	require.NoError(t, handler.persistStoreUpdate(recreateTestConfigMap("uid-b", "12", "b")))
+	assertStoredConfigMap(t, db, deleted.ID, "uid-b", "12", "b")
+}
+
+func newRecreateTestHandler(t *testing.T) (*database.Handler, *MeshsyncDataHandler) {
+	t.Helper()
+	db := newMeshSyncTestDB(t)
+	sqlDB, err := db.DB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	log, err := logger.New("test", logger.Options{})
+	require.NoError(t, err)
+	return db, &MeshsyncDataHandler{dbHandler: *db, log: log}
+}
+
+// recreateTestConfigMap returns ConfigMap default/web with uid and version, and
+// value in its data, label, annotation, spec and status.
+func recreateTestConfigMap(uid, version, value string) *meshsyncmodel.KubernetesResource {
+	return &meshsyncmodel.KubernetesResource{
+		APIVersion: "v1", Kind: "ConfigMap", ClusterID: "cluster-a",
+		Data: `{"color":"` + value + `"}`,
+		KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+			Name: "web", Namespace: "default", UID: uid, ResourceVersion: version,
+			Labels: []*meshsyncmodel.KubernetesKeyValue{
+				{Kind: meshsyncmodel.KindLabel, Key: "color", Value: value},
+			},
+			Annotations: []*meshsyncmodel.KubernetesKeyValue{
+				{Kind: meshsyncmodel.KindAnnotation, Key: "color", Value: value},
+			},
+		},
+		Spec:   &meshsyncmodel.KubernetesResourceSpec{Attribute: value},
+		Status: &meshsyncmodel.KubernetesResourceStatus{Attribute: value},
+	}
+}
+
+// assertStoredConfigMap checks that the ConfigMap stored under id is exactly the
+// one recreateTestConfigMap(uid, version, value) returns, with no row left from
+// another object.
+func assertStoredConfigMap(t *testing.T, db *database.Handler, id, uid, version, value string) {
+	t.Helper()
 	var stored meshsyncmodel.KubernetesResource
 	require.NoError(t, db.Preload("KubernetesResourceMeta").Preload("Spec").Preload("Status").
-		First(&stored, "id = ?", deleted.ID).Error)
+		First(&stored, "id = ?", id).Error)
 	require.NotNil(t, stored.KubernetesResourceMeta)
-	assert.Equal(t, "uid-blue", stored.KubernetesResourceMeta.UID)
-	assert.Equal(t, "12", stored.KubernetesResourceMeta.ResourceVersion)
-	assert.Equal(t, `{"color":"blue"}`, stored.Data)
+	assert.Equal(t, uid, stored.KubernetesResourceMeta.UID)
+	assert.Equal(t, version, stored.KubernetesResourceMeta.ResourceVersion)
+	assert.Equal(t, `{"color":"`+value+`"}`, stored.Data)
 	require.NotNil(t, stored.Spec)
 	require.NotNil(t, stored.Status)
-	assert.Equal(t, "blue", stored.Spec.Attribute)
-	assert.Equal(t, "blue", stored.Status.Attribute)
+	assert.Equal(t, value, stored.Spec.Attribute)
+	assert.Equal(t, value, stored.Status.Attribute)
 
 	var metadata []meshsyncmodel.KubernetesKeyValue
-	require.NoError(t, db.Where("id = ?", deleted.ID).Find(&metadata).Error)
+	require.NoError(t, db.Where("id = ?", id).Find(&metadata).Error)
 	got := make(map[string]string)
 	for _, entry := range metadata {
 		got[entry.Kind+"/"+entry.Key] = entry.Value
 	}
 	assert.Len(t, metadata, 2)
-	assert.Equal(t, map[string]string{"label/color": "blue", "annotation/color": "blue"}, got)
+	assert.Equal(t, map[string]string{"label/color": value, "annotation/color": value}, got)
 }
 
 func TestPersistStoreUpdateRecoversMissingRegistryMetadata(t *testing.T) {

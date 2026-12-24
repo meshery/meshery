@@ -286,13 +286,23 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
-		result := mh.dbHandler.Create(&obj)
+		meshsyncmodel.SetID(&obj)
+		stored, err := mh.meshsyncResourceExists(obj.ID)
+		if err != nil {
+			return ErrDBRead(err)
+		}
 		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
-		// Try to update object if Create fails. If MeshSync is restarted, on initial sync the discovered data will have eventType as ADD, but the database would already have the data, leading to conflicts hence try to update the object in such cases.
-		if result.Error != nil {
-			if err := mh.replaceMeshsyncResource(&obj); err != nil {
+		if !stored {
+			// A DELETED event leaves the object's child rows behind (#23837). Clear
+			// them so this object does not keep the deleted object's metadata, which
+			// persistStoreUpdate compares a snapshot against.
+			if err := mh.recreateMeshsyncResource(&obj); err != nil {
 				return ErrDBPut(err)
 			}
+		} else if err := mh.replaceMeshsyncResource(&obj); err != nil {
+			// If MeshSync is restarted, its initial sync sends ADDED for objects
+			// already stored, so update them.
+			return ErrDBPut(err)
 		}
 	case broker.Update:
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
@@ -386,7 +396,8 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 			return ErrDBPut(err)
 		}
 		action = "Updated"
-	} else if err := mh.dbHandler.Create(object).Error; err != nil {
+	} else if err := mh.recreateMeshsyncResource(object); err != nil {
+		// No row is stored, but child rows a DELETED event left behind can be.
 		return ErrDBPut(err)
 	}
 
@@ -465,10 +476,18 @@ func (mh *MeshsyncDataHandler) replaceMeshsyncResource(obj *meshsyncmodel.Kubern
 	})
 }
 
-// recreateMeshsyncResource replaces the stored resource with obj, a different
-// object stored under the same row ID, in one transaction. It deletes the row and
-// every child row before creating obj: replaceMeshsyncResource would keep any
-// field obj leaves empty, so the deleted object's values could survive.
+// meshsyncResourceExists reports whether a resource row is stored under id.
+func (mh *MeshsyncDataHandler) meshsyncResourceExists(id string) (bool, error) {
+	var count int64
+	err := mh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", id).Count(&count).Error
+	return count > 0, err
+}
+
+// recreateMeshsyncResource stores obj in place of anything stored under its row
+// ID, in one transaction. It deletes the row and every child row before creating
+// obj, so nothing of an object deleted under the same name survives:
+// replaceMeshsyncResource would keep any field obj leaves empty, and creating
+// over child rows a DELETED event left behind keeps those rows (#23837).
 func (mh *MeshsyncDataHandler) recreateMeshsyncResource(obj *meshsyncmodel.KubernetesResource) error {
 	meshsyncmodel.SetID(obj)
 	if obj.ID == "" || obj.KubernetesResourceMeta == nil {
