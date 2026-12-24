@@ -24,12 +24,11 @@ import {
 // single-modal `connection-addKubernetesModal` / `connection-uploadKubeConfig`
 // testids no longer exist.
 //
-// The discover and register tests are tagged @required-in-ci: CI provisions
-// Kind, the host kubeconfig and the server, so their precondition failures
-// fail the test there instead of skipping green, and only self-skip on a
-// local machine without a cluster (see skipGate.ts). Transition and delete
-// still self-skip without a connected cluster and are allowlisted there
-// with that reason until connected-state provisioning lands.
+// The discover, register, transition and delete tests are tagged
+// @required-in-ci: CI provisions Kind, the host kubeconfig and the server
+// (on the host network, so registration reaches `connected`), so their
+// precondition failures fail the test there instead of skipping green, and
+// only self-skip on a local machine without a cluster (see skipGate.ts).
 
 // Test Plan Test Group (col B) for every case in this spec. Emitted once as an
 // Allure `testGroup` label in the describe's beforeEach so a single mechanism
@@ -257,10 +256,10 @@ test.describe.serial('Connection Management Tests', () => {
 
   // TC-1061 (matrix X1): transition a connected cluster to disconnected (and back),
   // via the table status dropdown and the shared confirmation modal. Requires a
-  // pre-connected cluster, so it self-skips in environments without one.
+  // pre-connected cluster; required in CI, self-skips only locally.
   test(
     'Transition a Kubernetes connection between lifecycle states',
-    { tag: connTags('stateTransition') },
+    { tag: [...connTags('stateTransition'), REQUIRED_IN_CI_TAG] },
     async ({ page, clusterMetaData }, testInfo) => {
       await annotateConnCase(testInfo, 'stateTransition');
       test.slow();
@@ -280,7 +279,7 @@ test.describe.serial('Connection Management Tests', () => {
         .first();
 
       if ((await row.count()) === 0) {
-        test.skip(true, 'No connected Kubernetes cluster found to transition. Skipping test.');
+        requirePrecondition('No connected Kubernetes cluster found to transition.');
         return;
       }
 
@@ -318,10 +317,10 @@ test.describe.serial('Connection Management Tests', () => {
 
   // TC-1063 (matrix X3): FSM delete (graceful) - the UI bulk-delete sets status
   // to `deleted` via the shared transition modal (PUT /connections/{id}), not the
-  // hard DELETE endpoint. Self-skips without a connected cluster.
+  // hard DELETE endpoint. Required in CI; self-skips only locally.
   test(
     'Delete Kubernetes cluster connections',
-    { tag: connTags('delete') },
+    { tag: [...connTags('delete'), REQUIRED_IN_CI_TAG] },
     async ({ page, clusterMetaData }, testInfo) => {
       await annotateConnCase(testInfo, 'delete');
       // The full search -> delete -> confirm -> snackbar flow can be slow in CI.
@@ -350,9 +349,8 @@ test.describe.serial('Connection Management Tests', () => {
         .filter({ has: page.getByText('connected', { exact: true }) })
         .first();
 
-      // Skip the test if no connected cluster is found (e.g., CI environments without a pre-connected cluster)
       if ((await row.count()) === 0) {
-        test.skip(true, 'No connected Kubernetes cluster found to delete. Skipping test.');
+        requirePrecondition('No connected Kubernetes cluster found to delete.');
         return;
       }
 
@@ -386,7 +384,11 @@ test.describe.serial('Connection Management Tests', () => {
         `connection update PUT returned ${response.status()} ${response.statusText()} - body: ${await response.text()}`,
       ).toBe(200);
 
-      await waitForSnackBar(page, 'Connection status updated');
+      // Bulk delete reports its own count ("1 Connection deleted"), unlike
+      // the single-connection status transition's "Connection status
+      // updated" - waiting for the latter here timed out even though the
+      // PUT above returned 200 and the connection was deleted.
+      await waitForSnackBar(page, '1 Connection deleted');
     },
   );
 });

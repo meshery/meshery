@@ -1,3 +1,6 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import {
   expect,
   type APIRequestContext,
@@ -172,13 +175,19 @@ export async function kubernetesConnections(
   if (response.status() !== 200) return [];
   const body = await response.json();
   const connections: Record<string, string>[] = body?.connections ?? [];
-  return connections
-    .filter((connection) => connection.kind === 'kubernetes')
-    .map((connection) => ({
-      id: connection.id,
-      name: connection.name,
-      status: connection.status,
-    }));
+  return (
+    connections
+      // A deleted connection stays listed with status `deleted` but has no
+      // state machine any more; resolving against it is what made the
+      // per-connection PUT fail with a 500 after the lifecycle delete test
+      // ran first on the same shard.
+      .filter((connection) => connection.kind === 'kubernetes' && connection.status !== 'deleted')
+      .map((connection) => ({
+        id: connection.id,
+        name: connection.name,
+        status: connection.status,
+      }))
+  );
 }
 
 // --- Locating controls in the rendered editor -------------------------------
@@ -276,4 +285,53 @@ export async function saveDefaults(page: Page): Promise<ConfigDoc> {
   ).toBeVisible();
   await resettled;
   return response.json();
+}
+
+/**
+ * A connected Kubernetes connection this spec owns, registering one from
+ * the host kubeconfig when none is connected.
+ *
+ * The per-connection cases must not depend on a connection another spec
+ * file created: shard assignment is not a contract (the files can land on
+ * different runners), and on the same shard the connection lifecycle
+ * delete test may already have deleted that connection, leaving a row
+ * with no state machine that the per-connection PUT then fails against
+ * with a 500. Registering here - the same kubeconfig import the wizard
+ * performs, through the API - makes each case self-sufficient wherever
+ * it lands. Returns null only when there is no host kubeconfig to
+ * register from (a local machine without a cluster).
+ */
+export async function ensureConnectedConnection(
+  request: APIRequestContext,
+): Promise<KubernetesConnection | null> {
+  const connected = (await kubernetesConnections(request)).find(
+    (connection) => connection.status === 'connected',
+  );
+  if (connected) return connected;
+
+  const kubeconfigPath = path.join(os.homedir(), '.kube', 'config');
+  if (!fs.existsSync(kubeconfigPath)) return null;
+
+  const imported = await request.post('/api/system/kubernetes', {
+    multipart: {
+      k8sfile: {
+        name: 'kubeconfig',
+        mimeType: 'application/octet-stream',
+        buffer: fs.readFileSync(kubeconfigPath),
+      },
+    },
+    timeout: 90_000,
+  });
+  if (imported.status() !== 200) return null;
+
+  // Registration transitions to `connected` asynchronously once the
+  // server probes the cluster; poll the list until it lands there.
+  for (let attempt = 0; attempt < 45; attempt++) {
+    const nowConnected = (await kubernetesConnections(request)).find(
+      (connection) => connection.status === 'connected',
+    );
+    if (nowConnected) return nowConnected;
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  return null;
 }
