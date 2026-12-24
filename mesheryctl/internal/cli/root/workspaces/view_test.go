@@ -630,6 +630,8 @@ func TestFindExactWorkspaceNameMatchesRejectsIncompletePaginationMetadata(t *tes
 		{name: "null response", firstPage: `null`},
 		{name: "missing total count", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}]}`},
 		{name: "unparseable total count", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}],"total_count":"invalid"}`},
+		{name: "fractional legacy total count", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}],"total_count":10.5}`},
+		{name: "fractional current total count", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}],"totalCount":10.5}`},
 		{name: "negative total count", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}],"total_count":-1}`},
 		{
 			name:       "total count changes between pages",
