@@ -307,12 +307,18 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestCount++
 		if r.Method != http.MethodGet || r.URL.Path != "/clusters/"+testEKSCluster {
-			http.Error(w, "unexpected request", http.StatusNotFound)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			if _, err := fmt.Fprint(w, `{"message":"unexpected request"}`); err != nil {
+				t.Errorf("write error response: %v", err)
+			}
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"cluster":{"name":%q,"arn":%q,"endpoint":%q,"certificateAuthority":{"data":%q},"status":%q}}`,
-			testEKSCluster, testEKSClusterARN, testEKSEndpoint, caData, clusterStatus)
+		if _, err := fmt.Fprintf(w, `{"cluster":{"name":%q,"arn":%q,"endpoint":%q,"certificateAuthority":{"data":%q},"status":%q}}`,
+			testEKSCluster, testEKSClusterARN, testEKSEndpoint, caData, clusterStatus); err != nil {
+			t.Errorf("write cluster response: %v", err)
+		}
 	}))
 	defer server.Close()
 
