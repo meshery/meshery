@@ -611,8 +611,10 @@ func askForConfirmation(input io.Reader, s string) (bool, error) {
 	for {
 		fmt.Printf("%s [y/n]? ", s)
 
+		// An answer typed just before the input ends, with no newline after
+		// it (printf y | ...), is still an answer.
 		response, err := reader.ReadString('\n')
-		if err != nil {
+		if err != nil && (response == "" || !errors.Is(err, io.EOF)) {
 			return false, ErrReadInput(err)
 		}
 
@@ -623,6 +625,9 @@ func askForConfirmation(input io.Reader, s string) (bool, error) {
 			return true, nil
 		case "n", "no":
 			return false, nil
+		}
+		if err != nil {
+			return false, ErrReadInput(err)
 		}
 	}
 }
@@ -1178,8 +1183,9 @@ func AskForInput(prompt string, allowed []string) (string, error) {
 	for {
 		fmt.Printf("%s %s: ", prompt, allowed)
 
+		// As in askForConfirmation, an answer before the end of input counts.
 		response, err := reader.ReadString('\n')
-		if err != nil {
+		if err != nil && (response == "" || !errors.Is(err, io.EOF)) {
 			return "", ErrReadInput(err)
 		}
 
@@ -1187,6 +1193,9 @@ func AskForInput(prompt string, allowed []string) (string, error) {
 
 		if StringInSlice(response, allowed) {
 			return response, nil
+		}
+		if err != nil {
+			return "", ErrReadInput(err)
 		}
 		fmt.Printf("Invalid response %q. Allowed responses: %s\n", response, allowed)
 	}
