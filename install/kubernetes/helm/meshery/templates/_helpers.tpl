@@ -52,12 +52,27 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{/*
-Create the name of the service account to use
+Whether the release creates the Server's ServiceAccount. Only an explicit false
+(a boolean, or the string from --set-string) turns creation off: `helm upgrade
+--reuse-values` renders with the previous chart's defaults, which have no
+serviceAccount.create, and must keep the account.
+*/}}
+{{- define "meshery.createServiceAccount" -}}
+{{- if ne (toString .Values.serviceAccount.create) "false" -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+Create the name of the service account to use. A created account without a name
+is named after the release. An existing account must be named: falling back to
+the namespace's default ServiceAccount would grant Meshery's ClusterRole to every
+pod that runs as it.
 */}}
 {{- define "meshery.serviceAccountName" -}}
-{{- if .Values.serviceAccount.create -}}
+{{- if include "meshery.createServiceAccount" . -}}
     {{ default (include "meshery.fullname" .) .Values.serviceAccount.name }}
 {{- else -}}
-    {{ default "default" .Values.serviceAccount.name }}
+    {{ required "serviceAccount.name is required when serviceAccount.create is false: name the existing ServiceAccount Meshery Server should use" .Values.serviceAccount.name }}
 {{- end -}}
 {{- end -}}

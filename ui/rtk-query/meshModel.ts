@@ -27,7 +27,7 @@ import {
   useRegisterRegistryEntitiesMutation,
 } from '@meshery/schemas/mesheryApi';
 import { api } from './index';
-import { initiateQuery } from './utils';
+import { appendInvalidatesTags, initiateQuery } from './utils';
 
 // Capabilities-registry endpoints are generated from the schemas registry
 // construct (schemas/constructs/v1beta1/registry/api.yml) and call the
@@ -44,12 +44,16 @@ const CONNECTION_DEFINITIONS_TAG = 'Connection_API_ConnectionDefinitions';
 // endpoints shared one blanket tag).
 api.enhanceEndpoints({
   endpoints: {
-    registerRegistryEntities: {
-      invalidatesTags: [REGISTRY_TAG, CONNECTION_DEFINITIONS_TAG],
-    },
-    updateRegistryEntityStatus: {
-      invalidatesTags: [REGISTRY_TAG, CONNECTION_DEFINITIONS_TAG],
-    },
+    registerRegistryEntities: appendInvalidatesTags(
+      'registerRegistryEntities',
+      REGISTRY_TAG,
+      CONNECTION_DEFINITIONS_TAG,
+    ),
+    updateRegistryEntityStatus: appendInvalidatesTags(
+      'updateRegistryEntityStatus',
+      REGISTRY_TAG,
+      CONNECTION_DEFINITIONS_TAG,
+    ),
   },
 });
 

@@ -36,7 +36,7 @@ var availableSubcommands []*cobra.Command
 // errEventStreamClosed is the cause when the stream ends without a result.
 var errEventStreamClosed = errors.New("event stream closed before the operation finished")
 
-// AdapterCmd represents the Performance Management CLI command
+// AdapterCmd represents the adapter CLI command
 var (
 	adapterURL string
 	namespace  string
@@ -45,13 +45,32 @@ var (
 		Use:   "adapter",
 		Short: "Connect and use Meshery adapters",
 		Long: `Provisioning, configuration, and on-going operational management of cloud and cloud native infrastructure.
-	Find more information at: https://docs.meshery.io/reference/mesheryctl#command-reference`,
-		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			// if `adapter` command is run without any subcommands, show Help and exit
-			if cmd.HasSubCommands() {
+Find more information at: https://docs.meshery.io/reference/mesheryctl/adapter`,
+		Example: `
+// Deploy infrastructure using an adapter
+mesheryctl adapter deploy [mesh-name]
+
+// Validate conformance to predefined standards
+mesheryctl adapter validate [mesh-name] --adapter [adapter-name] --spec smi
+
+// Remove deployed infrastructure
+mesheryctl adapter remove [mesh-name]
+`,
+		// Without RunE, cobra prints the help and exits 0 for any arguments,
+		// so an unknown subcommand such as "adapter deplyo" looked like success.
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
 				return cmd.Help()
 			}
-			return nil
+			msg := fmt.Sprintf("'%s' is an invalid subcommand. Use 'mesheryctl adapter --help' to display usage guide", args[0])
+			// SuggestionsFor does not apply cobra's default distance itself.
+			if cmd.SuggestionsMinimumDistance <= 0 {
+				cmd.SuggestionsMinimumDistance = 2
+			}
+			if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
+				msg += fmt.Sprintf(". Did you mean '%s'?", strings.Join(suggestions, "' or '"))
+			}
+			return utils.ErrInvalidArgument(errors.New(msg))
 		},
 	}
 )
@@ -173,7 +192,11 @@ func sendOperationRequest(mctlCfg *config.MesheryCtlConfig, query string, delete
 		}
 	case "istio-vet":
 		{
-			if adapterURL == "meshery-istio:10000" {
+			// istio-vet is supported by the Istio adapter wherever it runs, so
+			// check the selected mesh rather than the adapter location, which
+			// varies by platform (meshery-istio:10000 under Docker Compose,
+			// localhost:10000 locally, a service DNS name on Kubernetes).
+			if strings.EqualFold(meshName, "ISTIO") {
 				data.Set("query", "istio-vet")
 				break
 			}

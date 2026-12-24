@@ -47,7 +47,7 @@ page in this set translates that architecture into production topology
 decisions.
 
 <a href="{{< static "images/meshery-architecture.webp" >}}" class="lightbox-image">
-<img src="{{< static "images/meshery-architecture.webp" >}}" width="55%" /></a>
+<img src="{{< static "images/meshery-architecture.webp" >}}" alt="Meshery Server connecting to in-cluster and out-of-cluster Kubernetes deployments and adapters" width="55%" /></a>
 
 _Figure: Meshery deploys inside or outside of a Kubernetes cluster and manages one or more clusters._
 

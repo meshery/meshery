@@ -19,6 +19,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -29,6 +30,12 @@ type mockCloser struct {
 func (m mockCloser) Close() error {
 	return m.closeFunc()
 
+}
+
+type failOnCloseCloser struct{}
+
+func (f *failOnCloseCloser) Close() error {
+	panic("unexpected Close call on typed-nil closer")
 }
 
 type trackingTransport struct {
@@ -114,12 +121,36 @@ func TestIsLocalProvider(t *testing.T) {
 }
 
 func TestSafeClose(t *testing.T) {
+	logBuf := SetupMeshkitLoggerTesting(t, false)
+	Log.UpdateErrorLogOutput(logBuf)
 
-	SetupMeshkitLoggerTesting(t, false)
+	t.Run("nil closer does not panic", func(t *testing.T) {
+		assert.NotPanics(t, func() {
+			SafeClose(nil)
+		})
+	})
 
-	// testcases for SafeClose(co io.Closer)
-	t.Run("SafeClose", func(t *testing.T) {
-		// define a io.Closer for testing
+	t.Run("typed nil pointer closer skips close", func(t *testing.T) {
+		var f *failOnCloseCloser
+		assert.NotPanics(t, func() {
+			SafeClose(f)
+		})
+	})
+
+	t.Run("valid closer closes successfully", func(t *testing.T) {
+		closed := false
+		mc := &mockCloser{
+			closeFunc: func() error {
+				closed = true
+				return nil
+			},
+		}
+		SafeClose(mc)
+		assert.True(t, closed, "closer should have been closed")
+	})
+
+	t.Run("closer returning error logs when logger is initialized", func(t *testing.T) {
+		logBuf.Reset()
 		expectedErr := errors.New("close error")
 		mc := &mockCloser{
 			closeFunc: func() error {
@@ -127,7 +158,23 @@ func TestSafeClose(t *testing.T) {
 			},
 		}
 		SafeClose(mc)
+		assert.Contains(t, logBuf.String(), "close error")
+	})
 
+	t.Run("closer returning error does not panic when logger is nil", func(t *testing.T) {
+		origLog := Log
+		Log = nil
+		defer func() { Log = origLog }()
+
+		expectedErr := errors.New("close error with nil logger")
+		mc := &mockCloser{
+			closeFunc: func() error {
+				return expectedErr
+			},
+		}
+		assert.NotPanics(t, func() {
+			SafeClose(mc)
+		})
 	})
 }
 
@@ -334,6 +381,24 @@ func TestAskForConfirmation(t *testing.T) {
 			input:    "maybe\n",
 			wantErr:  true,
 		},
+		{
+			name:     "an answer without a newline before stdin closes is used",
+			question: "question?",
+			input:    "y",
+			want:     true,
+		},
+		{
+			name:     "a no without a newline before stdin closes is used",
+			question: "question?",
+			input:    "n",
+			want:     false,
+		},
+		{
+			name:     "an unrecognized answer without a newline returns an error",
+			question: "question?",
+			input:    "maybe",
+			wantErr:  true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -402,6 +467,26 @@ func TestValidateURL(t *testing.T) {
 			wantErr: ErrParsingUrl(fmt.Errorf("mqtt is not a supported protocol")),
 		},
 		{
+			name:    "host and port without a scheme",
+			url:     "localhost:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("localhost:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "scheme without a host",
+			url:     "http:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("http:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "port without a host",
+			url:     "http://:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("http://:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "scheme-relative URL",
+			url:     "//localhost:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("//localhost:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
 			name:    "invalid URL",
 			url:     "meshery.io",
 			wantErr: ErrParsingUrl(fmt.Errorf("parse \"meshery.io\": invalid URI for request")),
@@ -410,7 +495,11 @@ func TestValidateURL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := ValidateURL(tt.url)
-			if err != nil {
+			if tt.wantErr == nil {
+				assert.NoError(t, err)
+				return
+			}
+			if assert.Error(t, err) {
 				AssertMeshkitErrorsEqual(t, err, tt.wantErr)
 			}
 		})
@@ -538,6 +627,36 @@ func TestAskForInput(t *testing.T) {
 	}
 	if got != input {
 		t.Errorf("AskForInput got = %v want = %v", got, input)
+	}
+}
+
+func TestAskForInputAnswerWithoutNewline(t *testing.T) {
+	stdin := os.Stdin
+	t.Cleanup(func() { os.Stdin = stdin })
+	for input, wantErr := range map[string]bool{"data2": false, "nope": true} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.WriteString(input); err != nil {
+			_ = w.Close()
+			_ = r.Close()
+			t.Fatal(err)
+		}
+		_ = w.Close()
+		os.Stdin = r
+
+		got, err := AskForInput("Prompt", []string{"data1", "data2"})
+		_ = r.Close()
+		if wantErr {
+			if err == nil {
+				t.Errorf("AskForInput(%q) = %q, want an error", input, got)
+			}
+			continue
+		}
+		if err != nil || got != input {
+			t.Errorf("AskForInput(%q) = %q, %v; want %q", input, got, err, input)
+		}
 	}
 }
 
@@ -1419,6 +1538,77 @@ func TestGetCurrentK8sContext(t *testing.T) {
 	}
 }
 
+func TestIsValidSubcommand(t *testing.T) {
+	available := []*cobra.Command{
+		{Use: "apply"},
+		{Use: "profile [profile-name]", Aliases: []string{"prof"}},
+	}
+
+	tests := []struct {
+		name      string
+		available []*cobra.Command
+		sub       string
+		want      bool
+	}{
+		{
+			name:      "empty string is rejected with uninvoked subcommands",
+			available: available,
+			sub:       "",
+			want:      false,
+		},
+		{
+			name:      "empty string is rejected with empty Use command",
+			available: []*cobra.Command{{}},
+			sub:       "",
+			want:      false,
+		},
+		{
+			name:      "valid command name matches",
+			available: available,
+			sub:       "apply",
+			want:      true,
+		},
+		{
+			name:      "command name extracted from usage string matches",
+			available: available,
+			sub:       "profile",
+			want:      true,
+		},
+		{
+			name:      "command alias matches",
+			available: available,
+			sub:       "prof",
+			want:      true,
+		},
+		{
+			name:      "unknown command is rejected",
+			available: available,
+			sub:       "invalid",
+			want:      false,
+		},
+		{
+			name:      "whitespace command is rejected",
+			available: available,
+			sub:       "   ",
+			want:      false,
+		},
+		{
+			name:      "nil command entry is ignored",
+			available: []*cobra.Command{nil, {Use: "apply"}},
+			sub:       "apply",
+			want:      true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsValidSubcommand(tt.available, tt.sub); got != tt.want {
+				t.Errorf("IsValidSubcommand(%q) = %v, want %v", tt.sub, got, tt.want)
+			}
+		})
+	}
+}
+
 // TestSubcommandNames pins the contract that makes an "invalid subcommand"
 // message self-maintaining: the advertised list is derived from the same slice
 // the command validates against, so adding a subcommand cannot leave the error
@@ -1570,4 +1760,166 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		}
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
+
+	t.Run("non-200 status returns error and closes body", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"not found"}`)
+		}))
+		defer server.Close()
+		setupAuthenticatedContext(t, server.URL)
+		transport := installTrackingTransport(t)
+		err := DeleteConfiguration(server.URL, "test-id", "pattern")
+		if err == nil {
+			t.Fatal("expected error on non-200 response, got nil")
+		}
+		assertBodyClosed(t, transport, "expected response body to be closed on non-200 response")
+	})
+
+	// MakeRequest already turns 4xx/5xx responses into errors, so only the
+	// statuses it treats as success (201/204) reach DeleteConfiguration's own
+	// status check. 204 No Content is the canonical success answer for DELETE,
+	// so it must succeed and still close the body.
+	t.Run("204 status succeeds and closes body", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer server.Close()
+		setupAuthenticatedContext(t, server.URL)
+		transport := installTrackingTransport(t)
+		err := DeleteConfiguration(server.URL, "test-id", "pattern")
+		if err != nil {
+			t.Fatalf("expected no error on 204 response, got: %v", err)
+		}
+		assertBodyClosed(t, transport, "expected response body to be closed on 204 response")
+	})
+}
+
+func TestParseURLGithub(t *testing.T) {
+	tests := []struct {
+		name         string
+		url          string
+		wantRepoURL  string
+		wantFilePath string
+		wantErr      bool
+		wantErrMsg   string // defaults to "only github urls are supported"
+	}{
+		{
+			name:         "standard github blob URL",
+			url:          "https://github.com/meshery/meshery/blob/master/design.yaml",
+			wantRepoURL:  "https://github.com/meshery/meshery/master",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:         "github blob URL with explicit default HTTPS port 443",
+			url:          "https://github.com:443/meshery/meshery/blob/master/design.yaml",
+			wantRepoURL:  "https://github.com/meshery/meshery/master",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:         "raw github URL",
+			url:          "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantFilePath: "",
+		},
+		{
+			name:         "raw github URL with explicit default HTTPS port 443",
+			url:          "https://raw.githubusercontent.com:443/meshery/meshery/master/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantFilePath: "",
+		},
+		{
+			name:         "github blob URL keeps a directory named blob in the file path",
+			url:          "https://github.com/org/repo/blob/main/blob/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "blob/design.yaml",
+		},
+		{
+			name:         "github raw link form drops only the raw marker",
+			url:          "https://github.com/org/repo/raw/main/designs/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "designs/design.yaml",
+		},
+		{
+			name:         "github raw link form keeps a deeper directory named blob",
+			url:          "https://github.com/org/repo/raw/main/blob/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "blob/design.yaml",
+		},
+		{
+			name:         "github URL with a raw ref and a root file keeps raw as the ref",
+			url:          "https://github.com/org/repo/raw/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/raw",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:       "github blob URL with no file after the ref is rejected",
+			url:        "https://github.com/org/repo/blob/main",
+			wantErr:    true,
+			wantErrMsg: "failed to retrieve file from URL",
+		},
+		{
+			name:         "raw github URL keeps a directory named blob",
+			url:          "https://raw.githubusercontent.com/org/repo/main/blob/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/org/repo/main/blob/design.yaml",
+			wantFilePath: "",
+		},
+		{
+			name:    "github URL with non-default port is rejected",
+			url:     "https://github.com:8443/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+		{
+			name:    "http github URL with port 443 is rejected",
+			url:     "http://github.com:443/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+		{
+			name:    "non-github URL is rejected",
+			url:     "https://example.com/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repoURL, filePath, err := ParseURLGithub(tt.url)
+			if tt.wantErr {
+				assert.Error(t, err)
+				wantErrMsg := tt.wantErrMsg
+				if wantErrMsg == "" {
+					wantErrMsg = "only github urls are supported"
+				}
+				assert.Contains(t, err.Error(), wantErrMsg)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.wantRepoURL, repoURL)
+			assert.Equal(t, tt.wantFilePath, filePath)
+		})
+	}
+}
+
+// TestTrimKnownExtension checks that only a listed file suffix is removed, so a
+// display name that merely contains a dot is not cut.
+func TestTrimKnownExtension(t *testing.T) {
+	exts := []string{".yaml", ".yml", ".json"}
+	tests := []struct{ in, want string }{
+		{"nginx.yaml", "nginx"},
+		{"nginx.yml", "nginx"},
+		{"design.json", "design"},
+		{"Design.YAML", "Design"},
+		{"istio-1.20", "istio-1.20"},
+		{"app.v2", "app.v2"},
+		{"my.design", "my.design"},
+		{"archive.tar.yaml", "archive.tar"},
+		{"no-extension", "no-extension"},
+		{".yaml", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := TrimKnownExtension(tt.in, exts...); got != tt.want {
+			t.Errorf("TrimKnownExtension(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
 }

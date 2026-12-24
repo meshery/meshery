@@ -45,9 +45,12 @@ export default function LazyComponentForm({ component, disabled, ...otherprops }
 
     setExpanded(true);
     const {
-      component: { vesion: apiVersion, kind },
+      component: { version: componentApiVersion, kind },
       model,
     } = component;
+    // useMeshModelComponents picks the most recent apiVersion per API group and kind and
+    // stores it on the definition; fall back to the definition's own version.
+    const apiVersion = component.apiVersion || componentApiVersion;
     const {
       name: modelName,
       model: { version },
@@ -60,14 +63,20 @@ export default function LazyComponentForm({ component, disabled, ...otherprops }
           let parsedSchema = {};
           if (typeof rawSchema === 'string') {
             parsedSchema = rawSchema.trim() ? JSON.parse(rawSchema) : {};
-          } else if (rawSchema && typeof rawSchema === 'object') {
-            parsedSchema = rawSchema;
+          } else if (rawSchema && typeof rawSchema === 'object' && !Array.isArray(rawSchema)) {
+            parsedSchema = { ...rawSchema };
           }
           if (!parsedSchema || typeof parsedSchema !== 'object' || Array.isArray(parsedSchema)) {
             parsedSchema = {};
           }
-          if (!parsedSchema.properties || typeof parsedSchema.properties !== 'object') {
+          if (
+            !parsedSchema.properties ||
+            typeof parsedSchema.properties !== 'object' ||
+            Array.isArray(parsedSchema.properties)
+          ) {
             parsedSchema.properties = {};
+          } else {
+            parsedSchema.properties = { ...parsedSchema.properties };
           }
           if (!parsedSchema.type) {
             parsedSchema.type = 'object';

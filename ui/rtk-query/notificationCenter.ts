@@ -222,10 +222,6 @@ export const notificationCenterApi = api
             eventLogLevel: logLevel,
           },
         }),
-        onQueryStarted: async (logLevel, { dispatch, queryFulfilled }) => {
-          const res = await safeQueryResolve(queryFulfilled);
-          res && dispatch();
-        },
         invalidatesTags: [PROVIDER_TAGS.EVENT],
       }),
     }),

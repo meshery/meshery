@@ -20,7 +20,8 @@ func (da *DeleteAction) ExecuteOnEntry(ctx context.Context, machineCtx interface
 	return machines.NoOp, nil, nil
 }
 
-// Execute undeploys deployed operators, removes controller handlers, and flushes MeshSync cluster data.
+// Execute releases the connection's claim on the cluster's Meshery Operator (leaving it
+// installed), removes controller handlers, and flushes MeshSync cluster data.
 func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	logLevel := viper.GetInt("LOG_LEVEL")
 	if viper.GetBool("DEBUG") {
@@ -45,47 +46,31 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	machinectx.setupLock.Lock()
-	machinectx.disconnected = true
-	machinectx.retryPending = false
-	machinectx.setupLock.Unlock()
+	k8sCtx, detachEpoch := machinectx.disconnectForDetach()
 
 	// If no active user was found in context (e.g. background deletion), resolve the owner
 	// from the persisted context so event attribution and MeshSync cleanup remain accurate.
 	if userUUID == core.Uuid(uuid.Nil) {
-		if machinectx.K8sContext.Owner != nil && *machinectx.K8sContext.Owner != core.Uuid(uuid.Nil) {
-			userUUID = *machinectx.K8sContext.Owner
-		} else if machinectx.K8sContext.CreatedBy != nil && *machinectx.K8sContext.CreatedBy != core.Uuid(uuid.Nil) {
-			userUUID = *machinectx.K8sContext.CreatedBy
+		if k8sCtx.Owner != nil && *k8sCtx.Owner != core.Uuid(uuid.Nil) {
+			userUUID = *k8sCtx.Owner
+		} else if k8sCtx.CreatedBy != nil && *k8sCtx.CreatedBy != core.Uuid(uuid.Nil) {
+			userUUID = *k8sCtx.CreatedBy
 		}
 	}
 
-	contextID := machinectx.K8sContext.ID
+	contextID := k8sCtx.ID
 	if machinectx.K8sCompRegHelper != nil {
 		machinectx.K8sCompRegHelper.RemoveContext(contextID)
 	}
 
+	machinectx.detachFromClusterAsyncForEpoch(ctx, k8sCtx, detachEpoch)
+
+	flushBaseCtx := context.WithoutCancel(ctx)
 	go func() {
-		machinectx.setupLock.Lock()
-		defer machinectx.setupLock.Unlock()
-		if machinectx.MesheryCtrlsHelper != nil {
-			if machinectx.OperatorTracker != nil {
-				machinectx.MesheryCtrlsHelper.UpdateOperatorsStatusMap(machinectx.OperatorTracker).
-					UndeployDeployedOperators(machinectx.OperatorTracker, contextID)
-			}
-			machinectx.MesheryCtrlsHelper.RemoveCtxControllerHandler(ctx, contextID)
-
-			machinectx.MesheryCtrlsHelper.RemoveMeshSyncDataHandler(ctx, contextID)
-		}
+		flushCtx, cancelFlush := context.WithTimeout(flushBaseCtx, 30*time.Second)
+		defer cancelFlush()
+		models.FlushMeshSyncData(flushCtx, k8sCtx, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
 	}()
-
-	_ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	context.AfterFunc(_ctx, func() {
-		// machinectx.MesheryCtrlsHelper.UpdateOperatorsStatusMap(machinectx.OperatorTracker)
-	})
-
-	go models.FlushMeshSyncData(ctx, machinectx.K8sContext, provider, machinectx.EventBroadcaster, userUUID.String(), &systemID, log)
 
 	return machines.NoOp, nil, nil
 }

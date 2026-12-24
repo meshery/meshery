@@ -36,10 +36,15 @@ The resources that are present inside the cluster are discovered efficiently wit
 
 ### Greenfield: Tracking newly created resources
 
-Resources created through Meshery - by deploying a [Design]({{< ref "concepts/logical/designs.md" >}}) - are applied to the cluster carrying exactly the metadata their design declares, and MeshSync discovers them through the same watch pipeline as every other resource.
+Resources created through Meshery by deploying a [Design]({{< ref "concepts/logical/designs.md" >}}) are stamped with identifying metadata before they are applied, and MeshSync discovers them through the same watch pipeline as every other resource.
 
-{{% alert color="warning" title="Earmarking: not yet implemented" %}}
-Automatically earmarking Meshery-created resources - tagging them with an identifying label or annotation (for example, a design identifier) so that they can be positively attributed to the design that created them - is a design goal, not current behavior. Meshery Server does not currently inject identifying labels or annotations into the resources it deploys.
+{{% alert color="info" title="Earmarking: current behavior and limits" %}}
+During deployment, Meshery Server calls `orchestration.EnrichComponentWithMesheryMetadata` (`server/models/pattern/stages/provision.go`) to add the `design.meshery.io/id` label along with the `design.meshery.io/version` and `component.meshery.io/id` annotations to each top-level resource's `metadata`. MeshSync parses `design.meshery.io/id` into `KubernetesResource.PatternResource`.
+
+Three limits apply today:
+- Controller-created child resources (`ReplicaSet` and `Pod`) do not receive the `design.meshery.io/id` label (though `ReplicaSet` keeps the annotations copied by the Deployment controller, and `EndpointSlice` mirrors labels from its `Service`).
+- Dependent Helm charts installed through `HandleDependents` do not receive Meshery labels or annotations.
+- Until `meshery/meshery` bumps past `meshery/meshsync#649` (awaiting a release in `meshery/meshsync#806`), `model.ParseList` returns the nil UUID for valid `design.meshery.io/id` labels. Remove this bullet when that bump merges.
 {{% /alert %}}
 
 ## Identifying Infrastructure under Management
@@ -80,11 +85,9 @@ In operator (broker) mode, MeshSync publishes resource events to the NATS subjec
 When it starts, MeshSync serves two HTTP endpoints on port `11000`:
 
 - `GET /healthz` - liveness; always returns `200` while the process is alive.
-- `GET /readyz` - readiness; returns `200` once MeshSync has established its connection to the Broker (broker mode), and `503` before that.
-
-{{% alert color="info" title="Readiness caveat" %}}
-`/readyz` reflects that MeshSync has <strong>connected to the Broker</strong>, not that its informer caches have finished syncing. A <code>200</code> from <code>/readyz</code> therefore means "connected", not necessarily "cluster snapshot fully primed".
-{{% /alert %}}
+- `GET /readyz` - startup readiness; see the
+  [Broker configuration guide]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes" >}})
+  for its semantics.
 
 # Scalability and Performance
 
@@ -137,7 +140,7 @@ The user selects the deployment mode per context when creating a new Kubernetes 
 
 The user can switch the deployment mode per connection on the connections list page.
 
-When the deployment mode is switched from operator to embedded: the operator is undeployed from the managed cluster, and the MeshSync library routine is started inside the Meshery server for the managed cluster.
+When the deployment mode is switched from operator to embedded: Meshery Server stops consuming the in-cluster Broker for that connection, and the MeshSync library routine is started inside the Meshery server for the managed cluster. The operator stays installed, because it is shared by every connection to the cluster.
 
 When the deployment mode is switched from embedded to operator: the MeshSync library routine is stopped for the managed cluster, and the operator is deployed to the managed cluster.
 
@@ -164,7 +167,7 @@ kubectl -n meshery rollout status deploy/meshery-meshsync
 ```bash
 kubectl -n meshery port-forward deploy/meshery-meshsync 11000:11000 &
 curl -sS http://127.0.0.1:11000/healthz   # liveness: "ok"
-curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz   # 200 once connected to Broker
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz   # 200 after initial Broker connection
 ```
 
 **Verify which Broker MeshSync is connected to:**

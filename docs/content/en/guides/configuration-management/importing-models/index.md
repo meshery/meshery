@@ -18,6 +18,10 @@ You need [`mesheryctl` installed]({{< ref "installation/mesheryctl/_index.md" >}
 
 Run `mesheryctl model import -f` with any of these sources:
 
+Provide exactly one source: either with `-f` or as a single positional
+argument. The CLI trims surrounding whitespace and rejects blank values,
+multiple positional arguments, or both source forms.
+
 | Source | Example |
 | --- | --- |
 | OCI image from `model export` or `model build` | `mesheryctl model import -f istio-base.tar` |
@@ -41,4 +45,4 @@ A URL must point at the file itself, not at a web page that shows it.
     - **CSV Import**: step through uploading the model, component, and relationship CSV files. Each step offers a template to download.
 4. Click **Import**. The model appears in the **Models** list.
 
-<a href="./images/ImportModel.gif"><img alt="Import-Model" style="width:500px;height:auto;" src="./images/ImportModel.gif" /></a>
+<a href="./images/ImportModel.gif"><img alt="Import-Model" style="width:100%;max-width:600px;height:auto;" src="./images/ImportModel.gif" /></a>

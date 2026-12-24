@@ -49,6 +49,280 @@ func TestLocalUpdateUserCredential(t *testing.T) {
 		if got.Name != "after" {
 			t.Errorf("name = %q, want %q", got.Name, "after")
 		}
+		if got.Secret["token"] != "old" {
+			t.Errorf("secret[token] = %v, want %q", got.Secret["token"], "old")
+		}
+	})
+
+	t.Run("preserves omitted nested secret keys on partial update", func(t *testing.T) {
+		provider := newTestProviderWithCredentialDB(t)
+		cred, err := provider.SaveUserCredential("", &Credential{
+			Name:   "k8s-cred",
+			Type:   "kubernetes",
+			UserId: userID,
+			Secret: core.Map{
+				"clusterName": "prod",
+				"auth": map[string]interface{}{
+					"clusterUserName": "admin",
+					"clusterToken":    "keep-me",
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("save credential: %v", err)
+		}
+
+		got, err := provider.UpdateUserCredential(nil, &Credential{
+			ID:     cred.ID,
+			UserId: userID,
+			Name:   "k8s-cred-renamed",
+			Type:   "kubernetes",
+			Secret: core.Map{
+				"clusterName": "prod-2",
+				"auth": map[string]interface{}{
+					"clusterUserName": "ops",
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		auth, _ := got.Secret["auth"].(map[string]interface{})
+		if auth["clusterToken"] != "keep-me" || auth["clusterUserName"] != "ops" {
+			t.Errorf("unexpected merged auth secret: %#v", got.Secret)
+		}
+	})
+
+	t.Run("replaces stale secret keys when credential type changes", func(t *testing.T) {
+		provider := newTestProviderWithCredentialDB(t)
+		cred := saveTestCredential(t, provider, userID, "prom")
+
+		got, err := provider.UpdateUserCredential(nil, &Credential{
+			ID:     cred.ID,
+			UserId: userID,
+			Name:   "grafana",
+			Type:   "grafana",
+			Secret: core.Map{},
+		})
+		if err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		if _, exists := got.Secret["token"]; exists {
+			t.Errorf("expected old secret key to be cleared on type change, got %#v", got.Secret)
+		}
+	})
+
+	t.Run("preserves API key when partially updating a legacy-wrapped credential with canonical fields", func(t *testing.T) {
+		provider := newTestProviderWithCredentialDB(t)
+		cred, err := provider.SaveUserCredential("", &Credential{
+			Name:   "legacy-grafana",
+			Type:   "grafana",
+			UserId: userID,
+			Secret: core.Map{
+				"credentialName": "legacy-grafana",
+				"secret": map[string]interface{}{
+					"grafanaURL":    "https://old.grafana.example",
+					"grafanaAPIKey": "keep-api-key",
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("save credential: %v", err)
+		}
+
+		got, err := provider.UpdateUserCredential(nil, &Credential{
+			ID:     cred.ID,
+			UserId: userID,
+			Name:   "legacy-grafana-renamed",
+			Type:   "grafana",
+			Secret: core.Map{
+				"grafanaURL": "https://new.grafana.example",
+			},
+		})
+		if err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		if got.Secret["grafanaURL"] != "https://new.grafana.example" {
+			t.Errorf("grafanaURL = %v, want %q", got.Secret["grafanaURL"], "https://new.grafana.example")
+		}
+		if auth := CredentialAuthSecret(got.Secret); auth != "keep-api-key" {
+			t.Errorf("CredentialAuthSecret() = %q, want %q (merged=%#v)", auth, "keep-api-key", got.Secret)
+		}
+	})
+
+	t.Run("migrates legacy string auth when partially updating a credential", func(t *testing.T) {
+		provider := newTestProviderWithCredentialDB(t)
+		cred, err := provider.SaveUserCredential("", &Credential{
+			Name:   "legacy-grafana",
+			Type:   "grafana",
+			UserId: userID,
+			Secret: core.Map{
+				"credentialName": "legacy-grafana",
+				"secret":         "old-api-key",
+			},
+		})
+		if err != nil {
+			t.Fatalf("save credential: %v", err)
+		}
+
+		got, err := provider.UpdateUserCredential(nil, &Credential{
+			ID:     cred.ID,
+			UserId: userID,
+			Name:   "legacy-grafana",
+			Type:   "grafana",
+			Secret: core.Map{
+				"grafanaURL": "https://new.grafana.example",
+			},
+		})
+		if err != nil {
+			t.Fatalf("update: %v", err)
+		}
+
+		if got.Secret["grafanaAPIKey"] != "old-api-key" {
+			t.Errorf("grafanaAPIKey = %v, want %q (secret=%#v)", got.Secret["grafanaAPIKey"], "old-api-key", got.Secret)
+		}
+		if _, exists := got.Secret["secret"]; exists {
+			t.Errorf("legacy secret wrapper was retained: %#v", got.Secret)
+		}
+		if _, exists := got.Secret["credentialName"]; exists {
+			t.Errorf("legacy credentialName wrapper was retained: %#v", got.Secret)
+		}
+
+		var stored Credential
+		if err := provider.GetGenericPersister().Where("id = ?", cred.ID).First(&stored).Error; err != nil {
+			t.Fatalf("read persisted credential: %v", err)
+		}
+		if stored.Secret["grafanaAPIKey"] != "old-api-key" {
+			t.Errorf("persisted grafanaAPIKey = %v, want %q (secret=%#v)", stored.Secret["grafanaAPIKey"], "old-api-key", stored.Secret)
+		}
+	})
+
+	t.Run("preserves non-grafana legacy string secret on partial update", func(t *testing.T) {
+		provider := newTestProviderWithCredentialDB(t)
+		cred, err := provider.SaveUserCredential("", &Credential{
+			Name:   "legacy-prom",
+			Type:   "prometheus",
+			UserId: userID,
+			Secret: core.Map{
+				"credentialName": "legacy-prom",
+				"secret":         "user:pass",
+			},
+		})
+		if err != nil {
+			t.Fatalf("save credential: %v", err)
+		}
+
+		got, err := provider.UpdateUserCredential(nil, &Credential{
+			ID:     cred.ID,
+			UserId: userID,
+			Name:   "legacy-prom-renamed",
+			Type:   "prometheus",
+			Secret: core.Map{},
+		})
+		if err != nil {
+			t.Fatalf("update: %v", err)
+		}
+
+		if _, exists := got.Secret["grafanaAPIKey"]; exists {
+			t.Errorf("unexpected grafanaAPIKey on prometheus credential: %#v", got.Secret)
+		}
+		if got.Secret["secret"] != "user:pass" {
+			t.Errorf("secret = %v, want %q (secret=%#v)", got.Secret["secret"], "user:pass", got.Secret)
+		}
+
+		var stored Credential
+		if err := provider.GetGenericPersister().Where("id = ?", cred.ID).First(&stored).Error; err != nil {
+			t.Fatalf("read persisted credential: %v", err)
+		}
+		if _, exists := stored.Secret["grafanaAPIKey"]; exists {
+			t.Errorf("persisted unexpected grafanaAPIKey on prometheus credential: %#v", stored.Secret)
+		}
+		if stored.Secret["secret"] != "user:pass" {
+			t.Errorf("persisted secret = %v, want %q (secret=%#v)", stored.Secret["secret"], "user:pass", stored.Secret)
+		}
+	})
+
+	t.Run("clears empty legacy wrapper in DB when updating with empty secret", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			secret   core.Map
+			incoming core.Map
+		}{
+			{
+				name: "empty legacy string wrapper",
+				secret: core.Map{
+					"credentialName": "legacy-grafana",
+					"secret":         "",
+				},
+				incoming: core.Map{},
+			},
+			{
+				name: "empty legacy string wrapper with empty incoming secret",
+				secret: core.Map{
+					"credentialName": "legacy-grafana",
+					"secret":         "",
+				},
+				incoming: core.Map{
+					"secret": "",
+				},
+			},
+			{
+				name: "empty legacy string wrapper with null incoming secret",
+				secret: core.Map{
+					"credentialName": "legacy-grafana",
+					"secret":         "",
+				},
+				incoming: core.Map{
+					"secret": nil,
+				},
+			},
+			{
+				name: "empty legacy nested wrapper",
+				secret: core.Map{
+					"credentialName": "legacy-grafana",
+					"secret":         map[string]interface{}{},
+				},
+				incoming: core.Map{},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				provider := newTestProviderWithCredentialDB(t)
+				cred, err := provider.SaveUserCredential("", &Credential{
+					Name:   "legacy-grafana",
+					Type:   "grafana",
+					UserId: userID,
+					Secret: tc.secret,
+				})
+				if err != nil {
+					t.Fatalf("save credential: %v", err)
+				}
+
+				got, err := provider.UpdateUserCredential(nil, &Credential{
+					ID:     cred.ID,
+					UserId: userID,
+					Name:   "legacy-grafana-renamed",
+					Type:   "grafana",
+					Secret: tc.incoming,
+				})
+				if err != nil {
+					t.Fatalf("update: %v", err)
+				}
+				if got.Name != "legacy-grafana-renamed" {
+					t.Errorf("name = %q, want %q", got.Name, "legacy-grafana-renamed")
+				}
+				if len(got.Secret) != 0 {
+					t.Errorf("returned secret = %#v, want empty map", got.Secret)
+				}
+
+				var stored Credential
+				if err := provider.GetGenericPersister().Where("id = ?", cred.ID).First(&stored).Error; err != nil {
+					t.Fatalf("read persisted credential: %v", err)
+				}
+				if len(stored.Secret) != 0 {
+					t.Errorf("persisted secret = %#v, want empty map", stored.Secret)
+				}
+			})
+		}
 	})
 
 	t.Run("unknown id is not found", func(t *testing.T) {

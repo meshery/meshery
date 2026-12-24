@@ -1,0 +1,20 @@
+version: 0.0.19
+name: gemma-7b-sagemaker-inference-endpoint
+displayName: Gemma 7B SageMaker Inference Endpoint
+createdAt: "2026-11-08T18:45:40Z"
+description: A reference design for serving Gemma 7B on Amazon SageMaker. It models the three resources needed for a real-time inference endpoint (Model, EndpointConfig and Endpoint) and shows how each refers to the previous one.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/303a263a-13ec-49c1-a4a7-a617cc76bc6b/0.0.19/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "The components use placeholder values (role ARN, container image, S3 path) and have not been deployed or tested against a real AWS account. Replace the placeholders before use. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 2a7a04c8-3e23-4690-84d6-19f7d8b7aac8
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

@@ -1,6 +1,7 @@
 package utils
 
 import (
+	stdErrors "errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -85,11 +86,17 @@ var (
 	ErrDockerComposeStopCode          = "mesheryctl-1228"
 	ErrGitHubAPIResponseCode          = "mesheryctl-1255"
 	ErrAmbiguousIDCode                = "mesheryctl-1256"
+	ErrAmbiguousNameCode              = "mesheryctl-1284"
+	ErrDuplicateNameCode              = "mesheryctl-1285"
+	ErrIDLookupUnstableCode           = "mesheryctl-1286"
 	ErrProviderNotFoundCode           = "mesheryctl-1259"
 	ErrProviderAmbiguousCode          = "mesheryctl-1260"
 	ErrIDLookupIncompleteCode         = "mesheryctl-1261"
 	ErrIDLookupPageLimitCode          = "mesheryctl-1262"
 	ErrRedirectChangesMethodCode      = "mesheryctl-1263"
+	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
+	ErrReplaceTokenFileCode           = "mesheryctl-1267"
+	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at
@@ -497,6 +504,53 @@ func ErrAmbiguousID(prefix string, matches []string) error {
 		[]string{"Provide more characters of the ID, or the full ID."})
 }
 
+// ErrAmbiguousName reports a name prefix shared by more than one resource.
+// It mirrors ErrAmbiguousID for callers resolving names. names and ids must
+// describe the same resources in the same order.
+func ErrAmbiguousName(prefix string, names, ids []string) error {
+	limit := min(10, len(ids))
+	matches := make([]string, 0, limit)
+	for i := 0; i < limit; i++ {
+		name := ""
+		if i < len(names) {
+			name = names[i]
+		}
+		matches = append(matches, fmt.Sprintf("%s (%s)", strconv.Quote(name), strconv.Quote(ids[i])))
+	}
+	return errors.New(ErrAmbiguousNameCode, errors.Alert,
+		[]string{"Ambiguous name prefix"},
+		[]string{"More than one item matches the provided name prefix", fmt.Sprintf("%q matches %d items, including: %s", prefix, len(ids), strings.Join(matches, ", "))},
+		[]string{"The provided name prefix is shared by more than one item."},
+		[]string{"Provide more characters of the name, or the full ID."})
+}
+
+// ErrDuplicateName reports that several resources share the exact name the
+// user provided. No longer name can identify one of them, so the full ID is
+// the only way to choose.
+func ErrDuplicateName(name string, ids []string) error {
+	limit := min(10, len(ids))
+	quoted := make([]string, 0, limit)
+	for _, id := range ids[:limit] {
+		quoted = append(quoted, strconv.Quote(id))
+	}
+	return errors.New(ErrDuplicateNameCode, errors.Alert,
+		[]string{"Duplicate name"},
+		[]string{"More than one item shares the provided name", fmt.Sprintf("%q is the name of %d items, including: %s", name, len(ids), strings.Join(quoted, ", "))},
+		[]string{"Several items share this name, so the name alone cannot identify one."},
+		[]string{"Provide the full ID of the item to use, instead of its name."})
+}
+
+// ErrIDLookupUnstable reports that the item list changed while mesheryctl was
+// reading it, so the pages do not describe one consistent list and a name
+// cannot be proven unique from them.
+func ErrIDLookupUnstable(fetched int64) error {
+	return errors.New(ErrIDLookupUnstableCode, errors.Alert,
+		[]string{"Item list changed during lookup"},
+		[]string{"The item list changed while mesheryctl was reading it", fmt.Sprintf("%d items fetched; the lookup may be incomplete", fetched)},
+		[]string{"Another client modified the list between page requests."},
+		[]string{"Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."})
+}
+
 // ErrIDLookupIncomplete reports that a paginated ID lookup stopped before
 // fetching every item the server reported, so the returned list may be incomplete.
 func ErrIDLookupIncomplete(total, fetched int64) error {
@@ -779,19 +833,25 @@ func ErrHandlePagination(err error) error {
 }
 
 func ErrCreateFile(filepath string, err error) error {
-	return errors.New(ErrCreateFileCode, errors.Alert,
+	e := errors.New(ErrCreateFileCode, errors.Alert,
 		[]string{"Error creating file"},
-		[]string{fmt.Sprintf("Failed to create the file at path: %s", filepath), err.Error()},
+		[]string{"Failed to create the file at path"},
 		[]string{"Insufficient disk space", " Filepath could be invalid", " Lack of permissions to create file at the specified path"},
 		[]string{"Verify that the file path is valid", " Ensure there is sufficient disk space available", " Check your permissions for the specified path"})
+	// Path and cause go into the same part: MeshKit joins parts with "." and
+	// no space, and errorutil reads only the literal above.
+	e.LongDescription[0] += fmt.Sprintf(" %s: %v", filepath, err)
+	return e
 }
 
 func ErrRetrieveHomeDir(err error) error {
-	return errors.New(ErrRetrieveHomeDirCode, errors.Alert,
+	e := errors.New(ErrRetrieveHomeDirCode, errors.Alert,
 		[]string{"Error retrieving user home/root directory"},
-		[]string{"Failed to retrieve the home/root directory,", err.Error()},
+		[]string{"Failed to retrieve the home/root directory"},
 		[]string{"Operating system environment issue or insufficient permissions."},
 		[]string{"Ensure that the operating system environment is set up correctly and run the application with elevated privileges."})
+	e.LongDescription[0] += fmt.Sprintf(": %v", err)
+	return e
 }
 
 func ErrMarkFlagRequire(flagName string, err error) error {
@@ -1053,4 +1113,88 @@ func ErrRedirectChangesMethod(method, from string, statusCode int, to string) er
 		[]string{fmt.Sprintf("The server answered %s %s with %d %s, redirecting to %s. Following it would re-send the request as a GET without its body, so it was not followed.", method, from, statusCode, http.StatusText(statusCode), to)},
 		[]string{"The current context's endpoint is not the address Meshery Server answers on directly (for example an http:// endpoint behind a proxy that redirects to https), or the request path is not in the form the server routes (for example it contains a doubled slash)"},
 		[]string{"Set the current context's endpoint to the Meshery server base URL (scheme, host, and port), not the redirected resource path; check it with `mesheryctl system context view`"})
+}
+
+// meshkitWrappedError pairs a structured MeshKit *errors.Error with the original
+// underlying cause error, allowing errors.Is() and errors.As() traversal to inspect
+// the underlying cause while preserving MeshKit structured error inspection and codes.
+type meshkitWrappedError struct {
+	meshErr error
+	cause   error
+}
+
+func (e *meshkitWrappedError) Error() string {
+	if e.meshErr != nil {
+		return e.meshErr.Error()
+	}
+	if e.cause != nil {
+		return e.cause.Error()
+	}
+	return ""
+}
+
+func (e *meshkitWrappedError) Unwrap() error {
+	return e.cause
+}
+
+func (e *meshkitWrappedError) As(target interface{}) bool {
+	if e.meshErr != nil && stdErrors.As(e.meshErr, target) {
+		return true
+	}
+	if e.cause != nil && stdErrors.As(e.cause, target) {
+		return true
+	}
+	return false
+}
+
+// ErrAcquireTokenFileLock is returned when the Windows per-destination cross-process
+// mutex protecting the token file cannot be acquired within the timeout period.
+// The underlying OS error is preserved so callers can inspect it with errors.Is / errors.As.
+func ErrAcquireTokenFileLock(err error) error {
+	errMsg := "unknown lock acquisition error"
+	if err != nil {
+		errMsg = err.Error()
+	}
+	meshErr := errors.New(ErrAcquireTokenFileLockCode, errors.Alert,
+		[]string{"Failed to acquire token file lock"},
+		[]string{errMsg},
+		[]string{"Another process may be holding the token file lock longer than expected", "The named mutex may be inaccessible"},
+		[]string{"Retry the operation", "Run `mesheryctl system login` to re-authenticate"})
+	return &meshkitWrappedError{meshErr: meshErr, cause: err}
+}
+
+// ErrReplaceTokenFile is returned when the atomic handle-based rename that installs
+// the written token file fails. The underlying OS error is preserved so callers
+// can inspect it with errors.Is / errors.As.
+func ErrReplaceTokenFile(err error) error {
+	errMsg := "unknown replacement error"
+	if err != nil {
+		errMsg = err.Error()
+	}
+	meshErr := errors.New(ErrReplaceTokenFileCode, errors.Alert,
+		[]string{"Failed to replace token file"},
+		[]string{errMsg},
+		[]string{"The destination path may be locked by another process", "The filesystem may not support atomic rename"},
+		[]string{"Retry the operation", "Run `mesheryctl system login` to re-authenticate"})
+	return &meshkitWrappedError{meshErr: meshErr, cause: err}
+}
+
+// ErrVerifyTokenFileACL is returned when the Windows token file DACL verification fails.
+// It preserves the token file path, access masks, and underlying cause.
+func ErrVerifyTokenFileACL(path string, actualMask, expectedMask uint32, err error) error {
+	errMsg := "token file ACL verification failed"
+	if err != nil {
+		errMsg = err.Error()
+	}
+	details := fmt.Sprintf("Token file %q ACL verification failed: %s", path, errMsg)
+	if actualMask != 0 || expectedMask != 0 {
+		details = fmt.Sprintf("%s (actual access mask: %#x, expected access mask: %#x)", details, actualMask, expectedMask)
+	}
+
+	meshErr := errors.New(ErrVerifyTokenFileACLCode, errors.Alert,
+		[]string{"Failed to verify token file ACL restrictions"},
+		[]string{details},
+		[]string{"The token file access control list may have been modified by another process", "The token file may inherit insecure permissions from its parent directory"},
+		[]string{"Retry the operation", "Ensure the directory containing the token file is secure", "Run `mesheryctl system login` to re-authenticate"})
+	return &meshkitWrappedError{meshErr: meshErr, cause: err}
 }
