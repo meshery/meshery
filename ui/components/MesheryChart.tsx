@@ -102,13 +102,13 @@ function MesheryChart(props) {
   };
 
   const handleSocialExpandClick = (e, chartData) => {
+    const percentile = chartData?.percentiles?.[4]?.Value;
+    const qps = chartData?.options?.metadata?.qps?.display?.value?.split(' ')[1];
+    if (qps === undefined || percentile === undefined) {
+      return;
+    }
     setAnchorEl(e.currentTarget);
-    setSocialMessage(
-      getSocialMessageForPerformanceTest(
-        chartData.options.metadata.qps.display.value.split(' ')[1],
-        chartData.percentiles[4].Value,
-      ),
-    );
+    setSocialMessage(getSocialMessageForPerformanceTest(qps, percentile));
     e.stopPropagation();
     setSocialExpand((prevState) => !prevState);
   };
@@ -370,6 +370,13 @@ function MesheryChart(props) {
     [chartData, props.data, props.hideTitle],
   );
 
+  const noSamplesLabels = (props.data || []).reduce((labels, result, index) => {
+    if (!Array.isArray(result?.DurationHistogram?.Data) || result.DurationHistogram.Data.length === 0) {
+      labels.push(props.data.length === 2 ? `Result ${index + 1}: No latency samples` : 'No latency samples');
+    }
+    return labels;
+  }, []);
+
   return (
     <NoSsr>
       <ShareIconContainer>
@@ -419,6 +426,11 @@ function MesheryChart(props) {
             </Grid2>
           ))}
         </Grid2>
+        {noSamplesLabels.length > 0 && (
+          <Typography role="status" aria-live="polite" align="center" sx={{ width: '100%', py: 1 }}>
+            {noSamplesLabels.join(' • ')}
+          </Typography>
+        )}
         <ChartWrapper>
           <ChartContainer ref={chartRef}></ChartContainer>
           <ChartPercentiles ref={handleChartPercentilesRef}>
