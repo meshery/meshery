@@ -33,14 +33,16 @@ func TestResetCmd(t *testing.T) {
 	org := constants.GetMesheryGitHubOrg()
 	repo := constants.GetMesheryGitHubRepo()
 	const releaseTag = "v1.0.0"
+	releasesURL := "https://github.com/" + org + "/" + repo + "/releases"
+	composeURL := "https://raw.githubusercontent.com/" + org + "/" + repo + "/" + releaseTag + "/install/docker/docker-compose.yaml"
 	httpmock.RegisterResponder(
 		http.MethodGet,
-		"https://github.com/"+org+"/"+repo+"/releases",
+		releasesURL,
 		httpmock.NewStringResponder(http.StatusOK, `<a href="/releases/tag/`+releaseTag+`">`+releaseTag+`</a>`),
 	)
 	httpmock.RegisterResponder(
 		http.MethodGet,
-		"https://raw.githubusercontent.com/"+org+"/"+repo+"/"+releaseTag+"/install/docker/docker-compose.yaml",
+		composeURL,
 		httpmock.NewStringResponder(http.StatusOK, "services: {}\n"),
 	)
 	for _, manifestURL := range []string{utils.OperatorURL, utils.BrokerURL, utils.MeshsyncURL} {
@@ -50,6 +52,7 @@ func TestResetCmd(t *testing.T) {
 			httpmock.NewStringResponder(http.StatusOK, "apiVersion: v1\n"),
 		)
 	}
+	expectedURLs := []string{releasesURL, composeURL, utils.OperatorURL, utils.BrokerURL, utils.MeshsyncURL}
 
 	tests := []utils.CmdTestInput{
 		//Test for platform docker
@@ -92,6 +95,11 @@ func TestResetCmd(t *testing.T) {
 
 			//Comparing the expected response with the actual response
 			assert.Equal(t, expectedResponse, actualResponse)
+
+			callCounts := httpmock.GetCallCountInfo()
+			for _, u := range expectedURLs {
+				assert.GreaterOrEqual(t, callCounts[http.MethodGet+" "+u], 1, "expected %s to be fetched", u)
+			}
 		})
 	}
 	//Removing the files and directory that were created during the test
