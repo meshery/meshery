@@ -14,6 +14,9 @@ on:
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/shortcodes/integration-tests.html"
+      - "docs/tests/integration-tests-a11y.test.js"
       - "docs/layouts/_default/search.html"
       - "docs/static/js/search-page.js"
       - "docs/assets/scss/_search.scss"
@@ -46,6 +49,9 @@ on:
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/shortcodes/integration-tests.html"
+      - "docs/tests/integration-tests-a11y.test.js"
       - "docs/layouts/_default/search.html"
       - "docs/static/js/search-page.js"
       - "docs/assets/scss/_search.scss"
@@ -96,6 +102,7 @@ jobs:
             docs/tests
             docs/data/errorref
             docs/layouts/_default
+            docs/layouts/compatibility-matrix
             docs/layouts/partials
             docs/layouts/shortcodes
             docs/static/js
@@ -115,6 +122,9 @@ jobs:
 
       - name: Test docs sidebar landmarks
         run: node --test docs/tests/sidebar-landmarks.test.js
+
+      - name: Test integration test table accessibility
+        run: node --test docs/tests/integration-tests-a11y.test.js
 
       - name: Test search results accessibility
         run: node --test docs/tests/search-results-a11y.test.js
