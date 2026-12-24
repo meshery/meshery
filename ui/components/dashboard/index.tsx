@@ -40,6 +40,7 @@ import UnsavedChangesModal from '@/components/shared/Modal/UnsavedChangesModal';
 
 const ResponsiveReactGridLayout = debounceWidthProvider(Responsive);
 
+// Grid column count per breakpoint. Also caps the minimum widget width in applyMinSizeConstraints.
 const cols = { lg: 12, md: 10, sm: 6, xs: 4, xxs: 2 };
 
 const getQueryParamValue = (value: string | string[] | undefined, fallback?: string) => {
@@ -50,6 +51,11 @@ const getQueryParamValue = (value: string | string[] | undefined, fallback?: str
   return value ?? fallback;
 };
 
+/**
+ * Keeps the selected tab and resource in the URL (`resourceCategory` and `resource` query
+ * params), so a dashboard view can be linked to and survives a reload. Switching category
+ * drops the `resource` param, because a resource belongs to a single category.
+ */
 const useDashboardRouter = () => {
   const router = useRouter();
   const { query, push: pushRoute, route, isReady } = router;
@@ -85,6 +91,7 @@ const useDashboardRouter = () => {
 
 const ResourceCategoryTabs = ['Overview', ...Object.keys(ResourcesConfig)];
 
+// Kubernetes kind whose icon represents each category tab.
 const CATEGORY_ICON_KIND: Record<string, string> = {
   Node: 'Node',
   Namespace: 'Namespace',
@@ -96,6 +103,14 @@ const CATEGORY_ICON_KIND: Record<string, string> = {
   CRDS: 'CustomResourceDefinition',
 };
 
+/**
+ * Meshery's landing page: an "Overview" tab with a customizable widget grid, followed by one
+ * tab per Kubernetes resource category in `ResourcesConfig`.
+ *
+ * Layout edits stay in local state until they are saved to the user's preferences. Navigating
+ * within the app in edit mode with unsaved edits prompts the user to save or discard them;
+ * reloading or closing the tab only triggers the browser's own warning.
+ */
 const Dashboard = () => {
   const { data: userData, isLoading } = useGetUserPrefQuery();
   const [updateUserPref] = useUpdateUserPrefMutation();
@@ -126,6 +141,7 @@ const Dashboard = () => {
   const { selectedK8sContexts, k8sConfig } = useSelector((state) => state.ui);
   const [isEditMode, setIsEditMode] = useState(false);
 
+  // Send unknown categories, such as a mistyped or outdated link, back to Overview.
   useEffect(() => {
     if (!ResourceCategoryTabs.includes(resourceCategory)) {
       changeResourceTab('Overview');
@@ -249,6 +265,7 @@ const Dashboard = () => {
     return updateLayout(dashboardLayout);
   };
 
+  // Saves immediately, so unlike other edits a reset can't be undone with Cancel.
   const resetLayout = () => {
     setDashboardLayout(defaultLayout);
     updateLayout(defaultLayout);
@@ -313,6 +330,7 @@ const Dashboard = () => {
   }, [orgDashboardLayout]);
 
   const onLayoutChange = (layout, layouts) => {
+    // The grid also reports layout changes the user didn't make; only keep edits from edit mode.
     if (!isEditMode) {
       return;
     }
@@ -328,6 +346,7 @@ const Dashboard = () => {
       .filter((widget) => widget?.isEnabled?.());
   };
 
+  // Removes the widget from the current breakpoint only; other screen sizes keep it.
   const removeWidget = (key) => {
     setDashboardLayout((currentLayouts) =>
       removeWidgetFromLayout(currentLayouts, currentBreakPoint, key),
