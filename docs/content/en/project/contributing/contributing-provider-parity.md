@@ -2,6 +2,7 @@
 title: Provider Parity
 description: How the local and remote Provider implementations are kept in sync, and the parity test suite that guards them
 categories: [contributing]
+weight: 28
 ---
 
 Meshery's `Provider` interface (`server/models/providers.go`) has two implementations that callers treat as interchangeable:
@@ -13,7 +14,7 @@ Because callers depend on both behaving the same way, an input that one implemen
 
 ## The parity suite
 
-`server/models/provider_parity_test.go` is a parity harness. For each list method it runs the same inputs against both implementations and asserts each one lets the input take effect, so a divergence fails in CI instead of in production.
+`server/models/provider_parity_test.go` is a parity harness. For each list method it runs the same inputs against both implementations and asserts each one lets the input take effect, so a divergence fails in CI instead of in production. The suite and the `GetPerformanceProfiles` fix it guards are added in [#26733](https://github.com/meshery/meshery/pull/26733); this page documents the suite once that lands.
 
 The two implementations are observed differently by necessity:
 
@@ -22,23 +23,23 @@ The two implementations are observed differently by necessity:
 
 ### Adding a domain
 
-1. Seed the local provider through the matching persister, reusing `newMigratedDB` or an existing `newTestLocalProviderWith...` helper.
-2. Add the method's case to the shared behaviour table (`listParitySearchOrderCases`), or a method-specific table if its inputs differ.
-3. For the remote side, call `assertRemoteForwardsSearchOrder` with the method's capability `Feature` and a closure that invokes the method.
+1. Seed the local provider through the matching persister, reusing `newMigratedDB` (and `stampUpdatedAt` to give records a deterministic order).
+2. Reuse the shared `listParityCases` table: the same `search` and `order` cases drive every domain. Only add a method-specific case when the method takes inputs that table does not cover.
+3. Run both sides: `runLocalParity` reads whether the input took effect from the returned set, and `runRemoteParity` asserts the method forwarded the inputs by recording the query a fake backend receives (capability `Feature` plus a closure that invokes the method).
 
 ## Input-handling inventory
 
-List methods on the `Provider` interface and how each implementation handles the list inputs. For the remote provider, "both" means it forwards the input as a query param; for the local provider, it means the input is passed through to its persister.
+List methods on the `Provider` interface and how each implementation handles the list inputs. For the remote provider, "both" means it forwards the input as a query param; for the local provider, it means the input is passed through to its persister. The "Enforced by" column says whether the parity suite asserts the row ("suite") or the row rests on reading the code ("inspection").
 
-| Method | `search` | `order` | Other inputs |
-| --- | --- | --- | --- |
-| `GetPerformanceProfiles` | both | both | fixed in [#26733](https://github.com/meshery/meshery/pull/26733) |
-| `GetEnvironments` | both | both | `filter` both |
-| `GetMesheryPatterns` | both | both | `updatedAfter`, `visibility` both; `includeMetrics`, `populate` remote only |
-| `GetMesheryFilters` | both | both | `visibility` both |
-| `GetMesheryApplications` | both | both | `updatedAfter` both |
-| `GetConnections` | both | both | `filter`, `status`, `kind`, `connType`, `name` both |
-| `GetK8sContexts` | both | both | `withStatus`, `withCredentials` both |
+| Method | `search` | `order` | Other inputs | Enforced by |
+| --- | --- | --- | --- | --- |
+| `GetPerformanceProfiles` | both | both | fixed in [#26733](https://github.com/meshery/meshery/pull/26733) | suite |
+| `GetEnvironments` | both | both | `filter` both | suite |
+| `GetMesheryPatterns` | both | both | `updatedAfter`, `visibility` both; `includeMetrics`, `populate` remote only | suite |
+| `GetMesheryFilters` | both | both | `visibility` both | suite |
+| `GetMesheryApplications` | both | both | `updatedAfter` both | suite |
+| `GetConnections` | both | both | `filter`, `status`, `kind`, `connType`, `name` both | inspection |
+| `GetK8sContexts` | both | both | `withStatus` both; `withCredentials` remote only | inspection |
 
 ### Known asymmetries
 
