@@ -621,8 +621,9 @@ failed attachment). `reconcileMeshsyncDeploymentMode` callers
 (`setMeshsyncDeploymentModeAction`, `UpdateConnectionControllersConfig`, and
 `reconcileInheritedDeploymentMode`) suppress their mode-changed event when
 reconciliation is skipped (or fails) and defer reconciliation to the next
-connect. Operator-mode `ApplyControllersConfigToCluster` runs
-outside that lifecycle lock because it can take up to two minutes. The handler
+connect. Operator-mode `MachineCtx.ApplyControllersConfig` runs
+outside that lifecycle lock because it can take up to two minutes; the
+two-minute limit starts when the apply's turn comes, not while it waits. The handler
 checks `IsDisconnected` before starting the apply, but a disconnect can race
 after that check, so an in-flight cluster apply may still complete after
 disconnect. Its success event is published only if a subsequent
