@@ -1,6 +1,7 @@
 package workspaces
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -45,11 +46,19 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 		query.Set("pagesize", fmt.Sprintf("%d", pageSize))
 		query.Set("search", name)
 
-		data, err := api.Fetch[workspace.WorkspacePage](fmt.Sprintf("%s?%s", workspacesApiPath, query.Encode()))
+		response, err := api.FetchData(fmt.Sprintf("%s?%s", workspacesApiPath, query.Encode()))
 		if err != nil {
 			return nil, err
 		}
-		if data == nil || len(data.Workspaces) == 0 {
+		var data workspace.WorkspacePage
+		if err := json.Unmarshal(response, &data); err != nil {
+			return nil, utils.ErrUnmarshal(err)
+		}
+		var metadata map[string]interface{}
+		if err := json.Unmarshal(response, &metadata); err != nil {
+			return nil, utils.ErrUnmarshal(err)
+		}
+		if metadata == nil {
 			break
 		}
 
@@ -66,7 +75,8 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 			matches = append(matches, candidate)
 		}
 
-		if len(data.Workspaces) < pageSize {
+		totalCount, hasTotalCount := utils.ParseTotalCount(metadata)
+		if !hasTotalCount || int64((page+1)*pageSize) >= totalCount {
 			break
 		}
 	}
