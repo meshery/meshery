@@ -18,7 +18,11 @@ import (
 // mapped to the GraphQL models. The two use different field names, so decoding
 // straight into the GraphQL models silently drops fields.
 
-func catalogPatternsToModel(page *design.MesheryPatternPage) ([]*model.CatalogPattern, error) {
+func decodeCatalogPatterns(body []byte) ([]*model.CatalogPattern, error) {
+	var page design.MesheryPatternPage
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, err
+	}
 	patterns := []*model.CatalogPattern{}
 	if page.Patterns == nil {
 		return patterns, nil
@@ -29,9 +33,9 @@ func catalogPatternsToModel(page *design.MesheryPatternPage) ([]*model.CatalogPa
 			return nil, err
 		}
 		pattern := &model.CatalogPattern{
-			ID:          p.ID.String(),
+			ID:          catalogUUID(p.ID),
 			Name:        p.Name,
-			Owner:       catalogOwner(p.UserId),
+			Owner:       catalogUUID(p.UserId),
 			Location:    catalogLocation(p.Location),
 			CatalogData: catalogData,
 			CreatedAt:   catalogTimestamp(p.CreatedAt),
@@ -48,7 +52,11 @@ func catalogPatternsToModel(page *design.MesheryPatternPage) ([]*model.CatalogPa
 	return patterns, nil
 }
 
-func catalogFiltersToModel(page *filter.MesheryFilterPage) ([]*model.CatalogFilter, error) {
+func decodeCatalogFilters(body []byte) ([]*model.CatalogFilter, error) {
+	var page filter.MesheryFilterPage
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, err
+	}
 	filters := []*model.CatalogFilter{}
 	if page.Filters == nil {
 		return filters, nil
@@ -59,9 +67,9 @@ func catalogFiltersToModel(page *filter.MesheryFilterPage) ([]*model.CatalogFilt
 			return nil, err
 		}
 		catalogFilter := &model.CatalogFilter{
-			ID:          f.ID.String(),
+			ID:          catalogUUID(f.ID),
 			Name:        f.Name,
-			Owner:       catalogOwner(f.Owner),
+			Owner:       catalogUUID(f.Owner),
 			Location:    catalogLocation(f.Location),
 			Visibility:  string(f.Visibility),
 			CatalogData: catalogData,
@@ -80,7 +88,9 @@ func catalogFiltersToModel(page *filter.MesheryFilterPage) ([]*model.CatalogFilt
 	return filters, nil
 }
 
-func catalogOwner(id core.Uuid) string {
+// catalogUUID maps an ID the provider omitted to an empty string rather than the
+// all-zero UUID.
+func catalogUUID(id core.Uuid) string {
 	if id.IsNil() {
 		return ""
 	}
@@ -187,13 +197,13 @@ func (r *queryResolver) fetchCatalogPattern(ctx context.Context, provider models
 		r.Log.Error(err)
 		return nil, err
 	}
-	var page design.MesheryPatternPage
-	err = json.Unmarshal(resp, &page)
+	patterns, err := decodeCatalogPatterns(resp)
 	if err != nil {
-		r.Log.Error(models.ErrUnmarshal(err, "catalog data"))
+		err = models.ErrUnmarshal(err, "catalog data")
+		r.Log.Error(err)
 		return nil, err
 	}
-	return catalogPatternsToModel(&page)
+	return patterns, nil
 }
 
 func (r *queryResolver) fetchCatalogFilter(ctx context.Context, provider models.Provider, selector *model.CatalogSelector) ([]*model.CatalogFilter, error) {
@@ -211,12 +221,11 @@ func (r *queryResolver) fetchCatalogFilter(ctx context.Context, provider models.
 		return nil, err
 	}
 
-	var page filter.MesheryFilterPage
-
-	err = json.Unmarshal(resp, &page)
+	filters, err := decodeCatalogFilters(resp)
 	if err != nil {
-		r.Log.Error(models.ErrUnmarshal(err, "catalog data"))
+		err = models.ErrUnmarshal(err, "catalog data")
+		r.Log.Error(err)
 		return nil, err
 	}
-	return catalogFiltersToModel(&page)
+	return filters, nil
 }

@@ -1,12 +1,17 @@
 package resolver
 
 import (
+	"bytes"
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	"github.com/meshery/meshery/server/models"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/logger"
+	"github.com/sirupsen/logrus"
 )
 
 // catalogStubProvider serves fixed catalog pages in the provider's REST format.
@@ -139,6 +144,66 @@ func TestFetchCatalogContentWithoutRowsReturnsEmptyList(t *testing.T) {
 		if err != nil || patterns == nil || len(patterns) != 0 {
 			t.Errorf("patterns for %s: got %v, %v; want empty list", body, patterns, err)
 		}
+	}
+}
+
+func TestFetchCatalogContentMapsMissingIDsToEmptyStrings(t *testing.T) {
+	ctx := catalogTestContext(&catalogStubProvider{
+		filters:  `{"filters": [{"name": "no-ids"}]}`,
+		patterns: `{"patterns": [{"name": "no-ids"}]}`,
+	})
+	q := &queryResolver{&Resolver{}}
+
+	filters, err := q.FetchFilterCatalogContent(ctx, &model.CatalogSelector{})
+	if err != nil {
+		t.Fatalf("filters: unexpected error: %v", err)
+	}
+	assertCatalogRows(t, filters, []*model.CatalogFilter{{Name: "no-ids", Location: &model.Location{}}})
+
+	patterns, err := q.FetchPatternCatalogContent(ctx, &model.CatalogSelector{})
+	if err != nil {
+		t.Fatalf("patterns: unexpected error: %v", err)
+	}
+	assertCatalogRows(t, patterns, []*model.CatalogPattern{{Name: "no-ids", Location: &model.Location{}}})
+}
+
+// One malformed row fails the whole query, and the failure is logged and
+// returned as a structured error.
+func TestFetchCatalogContentReportsMalformedCatalogData(t *testing.T) {
+	const row = `[{"name": "valid"}, {"name": "malformed", "catalogData": {"imageURL": "not-a-list"}}]`
+	ctx := catalogTestContext(&catalogStubProvider{
+		filters:  `{"filters": ` + row + `}`,
+		patterns: `{"patterns": ` + row + `}`,
+	})
+
+	for name, fetch := range map[string]func(*queryResolver) (int, error){
+		"filters": func(q *queryResolver) (int, error) {
+			rows, err := q.FetchFilterCatalogContent(ctx, &model.CatalogSelector{})
+			return len(rows), err
+		},
+		"patterns": func(q *queryResolver) (int, error) {
+			rows, err := q.FetchPatternCatalogContent(ctx, &model.CatalogSelector{})
+			return len(rows), err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			log, err := logger.New("test", logger.Options{LogLevel: int(logrus.ErrorLevel), Output: &logs})
+			if err != nil {
+				t.Fatalf("failed to create logger: %v", err)
+			}
+
+			rows, err := fetch(&queryResolver{&Resolver{Log: log}})
+			if rows != 0 {
+				t.Errorf("got %d rows, want none", rows)
+			}
+			if code := meshkiterrors.GetCode(err); code != models.ErrUnmarshalCode {
+				t.Errorf("got error code %q (%v), want %q", code, err, models.ErrUnmarshalCode)
+			}
+			if !strings.Contains(logs.String(), "imageURL") {
+				t.Errorf("log does not name the malformed field: %q", logs.String())
+			}
+		})
 	}
 }
 
