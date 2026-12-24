@@ -560,6 +560,25 @@ describe('buildVarValues', () => {
     }
   });
 
+  it('escapes literal backslash escape sequences verbatim in exact custom All matchers', () => {
+    for (const seq of [
+      String.raw`a\x22b`,
+      String.raw`a\x24b`,
+      String.raw`a\u0041b`,
+      String.raw`a\U00000041b`,
+      String.raw`a\044b`,
+    ]) {
+      const vars = buildVarValues([
+        { name: 'inner', current: [seq] },
+        { name: 'scope', current: ['$__all'], allValue: '$inner' },
+      ]);
+      const escaped = seq.replaceAll('\\', '\\\\');
+      expect(resolveExpr('up{pod="$scope"}', vars, win)).toBe(`up{pod="${escaped}"}`);
+      expect(resolveExpr("up{pod='$scope'}", vars, win)).toBe(`up{pod='${escaped}'}`);
+      expect(resolveExpr('up{pod=`$scope`}', vars, win)).toBe(`up{pod=\`${seq}\`}`);
+    }
+  });
+
   it('does not throw the replacement backtick error for backtick-quoted matchers', () => {
     const vars = buildVarValues([
       { name: 'inner', type: 'query', current: ['a`b'] },

@@ -16,7 +16,7 @@ export { resolveExpr } from '../common/promql';
 // Grafana's "all" sentinel for template variables.
 const ALL_VALUE = '$__all';
 
-type CustomAllPart = string | { glob: string } | { literal: string; escaped: string };
+type CustomAllPart = string | { glob: string } | { literal: string };
 
 // Escapes regex metacharacters so multi-value selections match literally inside
 // PromQL regex matchers (`=~` / `!~`). Character classes (`[.]`, `[$]`, ...)
@@ -99,26 +99,22 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
         const expanded = withWindow(source);
         if (!escapeLiteral) return interpolate(expanded, references, render);
         const parts: CustomAllPart[] = [];
-        const literalPart = (literal: string): CustomAllPart => ({
-          literal,
-          escaped: quote === '`' ? literal : escapeStringDelimiter(literal, quote),
-        });
         let offset = 0;
         for (const match of expanded.matchAll(references)) {
-          if (match.index > offset) parts.push(literalPart(expanded.slice(offset, match.index)));
+          if (match.index > offset) parts.push({ literal: expanded.slice(offset, match.index) });
           parts.push(...render(match));
           offset = match.index + match[0].length;
         }
-        if (offset < expanded.length) parts.push(literalPart(expanded.slice(offset)));
+        if (offset < expanded.length) parts.push({ literal: expanded.slice(offset) });
         return parts;
       };
       const formatParts = (parts: CustomAllPart[]) =>
         parts
           .map((part) => {
             if (typeof part === 'string') return part;
-            if ('literal' in part) return part.escaped;
-            if (quote !== '"' && quote !== "'") return part.glob;
-            const escaped = JSON.stringify(part.glob).slice(1, -1);
+            const text = 'literal' in part ? part.literal : part.glob;
+            if (quote !== '"' && quote !== "'") return text;
+            const escaped = JSON.stringify(text).slice(1, -1);
             return quote === '"' ? escaped : escaped.replaceAll('\\"', '"').replaceAll("'", "\\'");
           })
           .join('');
@@ -128,9 +124,7 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
         .map((part) =>
           typeof part === 'string'
             ? part
-            : 'literal' in part
-              ? quotedRegexValue(part.literal, quote)
-              : quotedRegexValue(part.glob, quote),
+            : quotedRegexValue('literal' in part ? part.literal : part.glob, quote),
         )
         .join('');
       const pattern = parts.some(
