@@ -347,7 +347,11 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
     () =>
       filterEmptyFields({
         ...catalogData,
-        type: _.startCase(catalogData?.type),
+        type:
+          publishCatalogItemSchema.properties?.type?.enum?.find(
+            (option): option is string =>
+              typeof option === 'string' && _.toLower(option) === _.toLower(catalogData?.type),
+          ) ?? _.startCase(catalogData?.type),
         compatibility: initialCompatibility,
       }),
     [catalogData, initialCompatibility],

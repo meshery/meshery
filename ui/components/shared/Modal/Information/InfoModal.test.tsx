@@ -1203,4 +1203,36 @@ describe('InfoModal', () => {
       vi.useRealTimers();
     }
   });
+
+  it.each(['Traffic-management', 'traffic-management'])(
+    'maps saved catalog type %s to its schema enum value for Publish',
+    async (savedType) => {
+      const user = userEvent.setup();
+      render(
+        <InfoModal
+          infoModalOpen={true}
+          handleInfoModalClose={vi.fn()}
+          resourceOwnerID="u1"
+          selectedResource={{
+            ...baseSelectedResource,
+            catalogData: {
+              ...baseSelectedResource.catalogData,
+              type: savedType,
+            },
+          }}
+          patternFetcher={vi.fn()}
+        />,
+      );
+      await waitFor(() =>
+        expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+          'Kubernetes',
+        ]),
+      );
+      await user.click(screen.getByTestId('publish-btn'));
+      await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
+      expect(JSON.parse(publishMock.mock.calls[0]![0].publishBody)).toMatchObject({
+        catalogData: { type: 'traffic-management' },
+      });
+    },
+  );
 });
