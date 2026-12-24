@@ -6,9 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,38 +31,6 @@ import (
 // images. The design name becomes the image's repository name, so a name with
 // characters a repository name does not allow used to fail the export.
 func TestDownloadMesheryPatternHandler_OCIExportDesignNames(t *testing.T) {
-	log, err := logger.New("test", logger.Options{})
-	require.NoError(t, err)
-
-	db, err := database.New(database.Options{
-		Engine:   database.SQLITE,
-		Filename: filepath.Join(t.TempDir(), "oci-export.db"),
-	})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(events.Event{}, models.MesheryPattern{}))
-
-	rm, err := registry.NewRegistryManager(&db)
-	require.NoError(t, err)
-
-	systemID := uuid.Must(uuid.NewV4())
-	h := &Handler{
-		config: &models.HandlerConfig{
-			EventBroadcaster: models.NewBroadcaster("Events"),
-		},
-		log:             log,
-		SystemID:        &systemID,
-		registryManager: rm,
-	}
-	user := &models.User{
-		ID:        uuid.Must(uuid.NewV4()),
-		FirstName: "Test",
-		LastName:  "User",
-	}
-	baseProvider := &models.DefaultLocalProvider{
-		EventsPersister:  &models.EventsPersister{DB: &db},
-		GenericPersister: &db,
-	}
-
 	tests := []struct {
 		name           string
 		designName     string
@@ -79,31 +49,9 @@ func TestDownloadMesheryPatternHandler_OCIExportDesignNames(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			patID := uuid.Must(uuid.NewV4())
 			designFile := fmt.Sprintf("name: %q\nschemaVersion: designs.meshery.io/v1beta1\nversion: 0.0.1\ncomponents: []\n", tt.designName)
-			prov := &roundtripProvider{
-				DefaultLocalProvider: baseProvider,
-				patterns: map[string]*models.MesheryPattern{
-					patID.String(): {
-						ID:            &patID,
-						Name:          tt.designName,
-						PatternFile:   designFile,
-						SourceContent: []byte(designFile),
-						Type:          sql.NullString{String: "design", Valid: true},
-					},
-				},
-			}
-
-			req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+patID.String()+"?oci=true", nil)
-			req = mux.SetURLVars(req, map[string]string{"id": patID.String()})
-			req.Header.Set("token", "test-token")
-			rec := httptest.NewRecorder()
-
-			h.DownloadMesheryPatternHandler(rec, req, nil, user, prov)
-
-			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			assert.Equal(t, "application/tar", rec.Header().Get("Content-Type"))
-			assert.Equal(t, []string{tt.wantRepository + ":latest"}, ociTarballRepoTags(t, rec.Body.Bytes()))
+			tarball := exportDesignAsOCI(t, tt.designName, designFile)
+			assert.Equal(t, []string{tt.wantRepository + ":latest"}, ociTarballRepoTags(t, tarball))
 		})
 	}
 }
@@ -663,6 +611,317 @@ func TestDesignFileAsYAML_LargeMetadata(t *testing.T) {
 	}
 }
 
+// allocatedBy returns the bytes run allocated, live or not.
+func allocatedBy(run func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	run()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// TestYAMLNodeCopier_ByteBudget covers the bytes a copy may take when written
+// out. The node budget does not bound them: one long string, a few aliases to
+// it, or a list under many levels of indentation are few nodes and many bytes.
+func TestYAMLNodeCopier_ByteBudget(t *testing.T) {
+	long := strings.Repeat("x", 1000)
+	aliases := func(n int) string {
+		return "big: &big " + long + "\ncopies: [" + strings.TrimSuffix(strings.Repeat("*big, ", n), ", ") + "]\n"
+	}
+	deep := strings.Repeat("{k: ", 200) + "[" + strings.TrimSuffix(strings.Repeat("x, ", 1000), ", ") + "]" + strings.Repeat("}", 200)
+
+	tests := []struct {
+		name         string
+		document     string
+		nodes, bytes int
+		wantErr      string
+	}{
+		{"long string over the budget", "big: " + strings.Repeat("x", 4096) + "\n", 100, 1024, errDesignYAMLTooLarge.Error()},
+		{"long string within the budget", "big: " + strings.Repeat("x", 4096) + "\n", 100, 8192, ""},
+		{"aliases to a long string over the budget", aliases(20), 100, 8192, errDesignAliasExpansion.Error()},
+		{"aliases to a long string within the budget", aliases(20), 100, 32 << 10, ""},
+		{"bytes hold but nodes do not", aliases(20), 10, 32 << 10, errDesignAliasExpansion.Error()},
+		{"indentation over the budget", "deep: " + deep + "\n", 2000, 100 << 10, errDesignYAMLTooLarge.Error()},
+		{"explicit tag over the budget", "tagged: !" + long + " x\n", 100, 500, errDesignYAMLTooLarge.Error()},
+		{"merge key within the budget", "base: &base {tier: gold}\nplan: {<<: *base, revision: 5}\n", 100, 1024, ""},
+		{"merge key over the budget", "base: &base {tier: " + long + "}\na: {<<: *base}\nb: {<<: *base}\nc: {<<: *base}\n", 100, 3000, errDesignAliasExpansion.Error()},
+		{"anchor that contains itself", "loop: &loop [*loop]\n", 100, 1024, `anchor "loop" contains itself`},
+		{"anchors that contain each other", "a: &a {b: &b [*a]}\n", 100, 1024, `anchor "a" contains itself`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parsed, err := designFileAsYAMLNode(tt.document)
+			require.NoError(t, err)
+
+			copier := yamlNodeCopier{budget: tt.nodes, bytes: int64(tt.bytes), expanding: make(map[*yaml.Node]bool)}
+			copied, err := copier.copy(parsed, nil, 0)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.ErrorContains(t, err, tt.wantErr)
+				assert.Nil(t, copied)
+				return
+			}
+			require.NoError(t, err)
+
+			// The copy has no aliases left and reads as the document does.
+			var got, want any
+			require.NoError(t, copied.Decode(&got))
+			require.NoError(t, yaml.Unmarshal([]byte(tt.document), &want))
+			assert.Equal(t, want, got)
+			out, err := yaml.Marshal(copied)
+			require.NoError(t, err)
+			assert.NotContains(t, string(out), "*")
+			// The budget is an estimate that the written copy stays within.
+			assert.LessOrEqual(t, len(out), tt.bytes)
+		})
+	}
+}
+
+// TestYAMLNodeCopier_ByteBudgetDoesNotOverflow covers sizes whose product or
+// sum does not fit an int64.
+func TestYAMLNodeCopier_ByteBudgetDoesNotOverflow(t *testing.T) {
+	copier := yamlNodeCopier{bytes: math.MaxInt64}
+	assert.False(t, copier.take(math.MaxInt, math.MaxInt))
+	assert.False(t, copier.take(1, 1), "a refused charge leaves nothing to take")
+
+	copier = yamlNodeCopier{bytes: 10}
+	assert.True(t, copier.take(2, 5))
+	assert.True(t, copier.take(math.MaxInt, 0))
+	assert.False(t, copier.take(1, 1))
+
+	assert.Equal(t, int64(yamlAliasByteAllowance), designYAMLByteBudget(0))
+	assert.Equal(t, int64(yamlBytesPerDesignByte<<20+yamlAliasByteAllowance), designYAMLByteBudget(1<<20))
+	assert.Equal(t, int64(math.MaxInt64), designYAMLByteBudget(math.MaxInt))
+}
+
+// TestMarshalYAMLWithin covers the exact limit on the YAML an export writes:
+// within it the result is what yaml.Marshal gives, and past it the encoding
+// stops instead of building the whole document.
+func TestMarshalYAMLWithin(t *testing.T) {
+	var doc yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte("name: web\nmetadata: {team: blue, ids: [1, 2]}\n"), &doc))
+	want, err := yaml.Marshal(doc.Content[0])
+	require.NoError(t, err)
+
+	got, err := marshalYAMLWithin(doc.Content[0], int64(len(want)))
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(got))
+
+	got, err = marshalYAMLWithin(doc.Content[0], int64(len(want))-1)
+	assert.ErrorIs(t, err, errDesignYAMLTooLarge)
+	assert.Nil(t, got)
+
+	// One 1 MiB string held 256 times is a small tree and 256 MiB of YAML.
+	big := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: strings.Repeat("x", 1<<20)}
+	list := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+	for range 256 {
+		list.Content = append(list.Content, big)
+	}
+	allocated := allocatedBy(func() { got, err = marshalYAMLWithin(list, 2<<20) })
+	assert.ErrorIs(t, err, errDesignYAMLTooLarge)
+	assert.Nil(t, got)
+	assert.Less(t, allocated, uint64(32<<20))
+}
+
+// yamlFlowList returns a YAML flow sequence of n copies of item.
+func yamlFlowList(item string, n int) string {
+	return "[" + strings.TrimSuffix(strings.Repeat(item+", ", n), ", ") + "]"
+}
+
+// TestDesignFileAsYAML_AliasExpansion covers designs whose aliases repeat one
+// long anchored string. Such a design is few values, so the node budget holds,
+// and the YAML decoder accepts its aliases, but written out it is far longer
+// than the design. Past the byte budget the export fails without building that
+// YAML. That holds for values the export does not restore too: decoding the
+// design still expands them, so the whole design is measured first and refused
+// before it is decoded. Aliases within the budgets are written out as the
+// values they name.
+func TestDesignFileAsYAML_AliasExpansion(t *testing.T) {
+	big := strings.Repeat("x", 256<<10)
+	// 90 copies of the string are 22 MiB, and 8100 are 2 GiB. The plain values
+	// keep the share of aliased ones under what the decoder refuses as
+	// excessive aliasing.
+	bomb := "big: &big " + big + "\npadding: " + yamlFlowList("p", 500) + "\n"
+	row, rows := "row: &row "+yamlFlowList("*big", 90), "rows: "+yamlFlowList("*row", 90)
+	deep := strings.Repeat("{k: ", 5000) + yamlFlowList("x", 2000) + strings.Repeat("}", 5000)
+	withComponents := strings.Replace(designYAMLFormat, "components: []\n", "", 1)
+
+	tests := []struct {
+		name       string
+		designFile string
+		wantErr    error
+	}{
+		// Values the export restores.
+		{"metadata, many aliases to the string", bomb + fmt.Sprintf(designYAMLFormat, "metadata:\n  copies: "+yamlFlowList("*big", 90)+"\n"), errDesignAliasExpansion},
+		{"metadata, aliases to a list of aliases", bomb + fmt.Sprintf(designYAMLFormat, "metadata:\n  "+row+"\n  "+rows+"\n"), errDesignAliasExpansion},
+		{"a component's configuration", bomb + fmt.Sprintf(withComponents, "components:\n- configuration:\n    "+row+"\n    "+rows+"\n"), errDesignAliasExpansion},
+		// Values it does not restore.
+		{"preferences, which the design type decodes", bomb + fmt.Sprintf(designYAMLFormat, "preferences:\n  layers:\n    "+row+"\n    "+rows+"\n"), errDesignAliasExpansion},
+		{"preferences, through a merge key", bomb + row + "\nlayers: &layers {rows: " + yamlFlowList("*row", 80) + "}\n" + fmt.Sprintf(designYAMLFormat, "preferences:\n  layers: {<<: *layers}\n"), errDesignAliasExpansion},
+		{"a key the design type does not name", fmt.Sprintf(designYAMLFormat, "") + bomb + row + "\n" + rows + "\n", errDesignAliasExpansion},
+		{"a long list under thousands of levels", fmt.Sprintf(designYAMLFormat, "") + "extra: " + deep + "\n", errDesignYAMLTooLarge},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out []byte
+			var err error
+			allocated := allocatedBy(func() { out, err = designFileAsYAML(tt.designFile) })
+			require.Error(t, err)
+			assert.ErrorIs(t, err, tt.wantErr)
+			assert.Nil(t, out)
+			assert.Less(t, allocated, uint64(64<<20))
+		})
+	}
+
+	t.Run("restored values within the budget", func(t *testing.T) {
+		designFile := "big: &big " + big + "\n" + fmt.Sprintf(designYAMLFormat, "metadata:\n  <<: {team: blue}\n  revision: 9007199254740993\n  copies: "+yamlFlowList("*big", 8)+"\n")
+		out, err := designFileAsYAML(designFile)
+		require.NoError(t, err)
+
+		var got struct {
+			Metadata struct {
+				Team     string   `yaml:"team"`
+				Revision int64    `yaml:"revision"`
+				Copies   []string `yaml:"copies"`
+			} `yaml:"metadata"`
+		}
+		require.NoError(t, yaml.Unmarshal(out, &got))
+		assert.Equal(t, "blue", got.Metadata.Team)
+		assert.Equal(t, int64(9007199254740993), got.Metadata.Revision)
+		require.Len(t, got.Metadata.Copies, 8)
+		for _, copied := range got.Metadata.Copies {
+			require.Equal(t, big, copied)
+		}
+	})
+
+	t.Run("other values within the budgets", func(t *testing.T) {
+		designFile := "shared: &shared {tier: gold, revision: 9007199254740993}\n" +
+			"scratch: &loop [*loop]\n" +
+			fmt.Sprintf(designYAMLFormat, "preferences:\n  layers: {plan: *shared, merged: {<<: *shared, tier: silver}}\nmetadata: {<<: *shared}\n")
+		out, err := designFileAsYAML(designFile)
+		require.NoError(t, err)
+
+		var got struct {
+			Preferences struct {
+				Layers map[string]map[string]any `yaml:"layers"`
+			} `yaml:"preferences"`
+			Metadata map[string]any `yaml:"metadata"`
+		}
+		require.NoError(t, yaml.Unmarshal(out, &got), string(out))
+		assert.Equal(t, "gold", got.Preferences.Layers["plan"]["tier"], string(out))
+		assert.Equal(t, "silver", got.Preferences.Layers["merged"]["tier"], string(out))
+		assert.Equal(t, map[string]any{"tier": "gold", "revision": 9007199254740993}, got.Metadata, string(out))
+	})
+}
+
+// TestFlattenYAMLMapping covers which keys of a mapping are the same key. Two
+// scalar keys are when their type and text are, so the integer 1 and the
+// string "1" both stay; two keys that are mappings or sequences are when they
+// hold the same values in the same order. Of a repeated key the last value
+// wins, a key of the mapping wins over a merged one, and of merged mappings the
+// earlier one wins.
+func TestFlattenYAMLMapping(t *testing.T) {
+	long := strings.Repeat("x", yamlKeyIDLimit)
+	tests := []struct {
+		name    string
+		mapping string
+		want    []string
+	}{
+		{"integer and string keys with the same text", "1: integer-key\n\"1\": string-key\n", []string{"!!int 1: integer-key", "!!str 1: string-key"}},
+		{"keys of other types with the same text", "true: bool\n\"true\": string\nnull: null-key\n\"null\": string\n1.5: float\n\"1.5\": string\n", []string{"!!bool true: bool", "!!str true: string", "!!null null: null-key", "!!str null: string", "!!float 1.5: float", "!!str 1.5: string"}},
+		{"quoted and plain strings are one key", "a: first\nb: other\n\"a\": last\n", []string{"!!str a: last", "!!str b: other"}},
+		{"repeated integer key", "1: first\n\"1\": string-key\n1: last\n", []string{"!!int 1: last", "!!str 1: string-key"}},
+		{"key of the mapping over a merged one", "<<: {a: merged, b: merged}\na: own\n", []string{"!!str a: own", "!!str b: merged"}},
+		{"earlier merged mapping over a later one", "<<: [{a: first, b: first}, {b: second, c: second}]\nc: own\n", []string{"!!str c: own", "!!str a: first", "!!str b: first"}},
+		{"merged integer key beside a string key", "<<: {1: merged-int, \"1\": merged-str}\n\"1\": own-str\n", []string{"!!str 1: own-str", "!!int 1: merged-int"}},
+		{"keys that are not scalars", "? [a, b]\n: list\n? {c: d}\n: map\n? [e]\n: other-list\n\"\": empty\n", []string{"!!seq : list", "!!map : map", "!!seq : other-list", "!!str : empty"}},
+		{"merged keys that are not scalars", "<<: {? [a]: merged-list, \"\": merged-empty}\n? [b]\n: own-list\n", []string{"!!seq : own-list", "!!seq : merged-list", "!!str : merged-empty"}},
+		{"sequence and mapping keys of the mapping over merged ones", "<<: {? [a]: merged-list, ? {c: d}: merged-map, ? [b]: merged-other}\n? [a]\n: own-list\n? {c: d}\n: own-map\n", []string{"!!seq : own-list", "!!map : own-map", "!!seq : merged-other"}},
+		{"earlier merged sequence key over a later one", "<<: [{? [a]: first}, {? [a]: second, ? [b]: second}]\n", []string{"!!seq : first", "!!seq : second"}},
+		{"repeated sequence key", "? [a]\n: first\n? [b]\n: other\n? [a]\n: last\n", []string{"!!seq : last", "!!seq : other"}},
+		{"sequence keys that differ in order or type", "? [a, b]\n: ab\n? [b, a]\n: ba\n? [1]\n: int\n? [\"1\"]\n: str\n? [[a], b]\n: nested\n? [[a, b]]\n: other-nested\n", []string{"!!seq : ab", "!!seq : ba", "!!seq : int", "!!seq : str", "!!seq : nested", "!!seq : other-nested"}},
+		{"mapping keys that differ in a value or in order", "<<: {? {a: 1, b: 3}: merged-value, ? {b: 2, a: 1}: merged-order}\n? {a: 1, b: 2}\n: own\n", []string{"!!map : own", "!!map : merged-value", "!!map : merged-order"}},
+		{"keys written in another style", "<<: {? [a, 'b']: merged}\n? - a\n  - b\n: own\n", []string{"!!seq : own"}},
+		{"keys whose texts would run together", "? [ab, c]\n: first\n? [a, bc]\n: second\n? [abc]\n: third\n? abc\n: scalar\n", []string{"!!seq : first", "!!seq : second", "!!seq : third", "!!str abc: scalar"}},
+		{"keys too long to compare", "<<: {? [" + long + "]: merged}\n? [" + long + "]\n: own\n", []string{"!!seq : own", "!!seq : merged"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var doc yaml.Node
+			require.NoError(t, yaml.Unmarshal([]byte(tt.mapping), &doc))
+			require.Len(t, doc.Content, 1)
+
+			flat := flattenYAMLMapping(doc.Content[0].Content)
+			require.Zero(t, len(flat)%2)
+			var got []string
+			for i := 0; i+1 < len(flat); i += 2 {
+				got = append(got, fmt.Sprintf("%s %s: %s", flat[i].ShortTag(), flat[i].Value, flat[i+1].Value))
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestFlattenYAMLMapping_NestedKeys covers a key that holds a key that holds a
+// key, in a mapping and in the one it merges. A few levels deep the two are
+// compared, and the mapping's own entry wins. Thousands of levels deep they are
+// too long to compare: both entries stay, and the comparison stops at
+// yamlKeyIDLimit instead of reading the whole key.
+func TestFlattenYAMLMapping_NestedKeys(t *testing.T) {
+	// entries returns the content of a mapping that has a key nested to the
+	// given depth and merges a mapping with the same key, and that key's node
+	// in each.
+	entries := func(t *testing.T, levels int) (content []*yaml.Node, own, merged *yaml.Node) {
+		key := strings.Repeat("{? ", levels-1) + "{k: v}" + strings.Repeat(" : v}", levels-1)
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte("<<: {? "+key+" : merged}\n? "+key+"\n: own\n"), &doc))
+		require.Len(t, doc.Content, 1)
+		content = doc.Content[0].Content
+		require.Len(t, content, 4)
+		require.Len(t, content[1].Content, 2)
+		return content, content[2], content[1].Content[0]
+	}
+
+	t.Run("within the limit", func(t *testing.T) {
+		content, own, merged := entries(t, 5)
+
+		ownID, comparable := yamlKeyID(own)
+		require.True(t, comparable)
+		mergedID, comparable := yamlKeyID(merged)
+		require.True(t, comparable)
+		assert.Equal(t, ownID, mergedID)
+		assert.LessOrEqual(t, len(ownID), yamlKeyIDLimit)
+
+		flat := flattenYAMLMapping(content)
+		require.Len(t, flat, 2)
+		assert.Same(t, own, flat[0])
+		assert.Equal(t, "own", flat[1].Value)
+	})
+
+	t.Run("past the limit", func(t *testing.T) {
+		const levels = 4000
+		content, own, merged := entries(t, levels)
+
+		// The text of the whole key would be far longer than the limit.
+		var id string
+		var comparable bool
+		allocated := allocatedBy(func() { id, comparable = yamlKeyID(own) })
+		assert.False(t, comparable)
+		assert.Less(t, len(id), 2*yamlKeyIDLimit)
+		assert.Less(t, allocated, uint64(16<<10))
+
+		var flat []*yaml.Node
+		allocated = allocatedBy(func() { flat = flattenYAMLMapping(content) })
+		require.Len(t, flat, 4)
+		assert.Same(t, own, flat[0])
+		assert.Equal(t, "own", flat[1].Value)
+		assert.Same(t, merged, flat[2])
+		assert.Equal(t, "merged", flat[3].Value)
+		assert.Less(t, allocated, uint64(16<<10))
+
+	})
+}
+
 // exportDesignAsOCI stores a design, downloads it as an OCI image and returns
 // the image tarball.
 func exportDesignAsOCI(t *testing.T, designName, designFile string) []byte {
@@ -706,6 +965,7 @@ func exportDesignAsOCI(t *testing.T, designName, designFile string) []byte {
 	rec := httptest.NewRecorder()
 	h.DownloadMesheryPatternHandler(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, prov)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "application/tar", rec.Header().Get("Content-Type"))
 
 	return rec.Body.Bytes()
 }
