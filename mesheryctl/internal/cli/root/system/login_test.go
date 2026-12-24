@@ -30,6 +30,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
 )
 
 const existingAuth = `{"meshery-provider":"Meshery","token":"EXISTING-VALID-TOKEN"}`
@@ -243,6 +244,24 @@ func assertLoginRejected(t *testing.T, loginErr error, authPath string, logs *by
 	}
 }
 
+// TestLoginReturnsStructuredErrorWithoutLoggingIt checks that a MeshKit error
+// from the login flow is returned for the root command to print, and is not
+// also logged, which printed it twice.
+func TestLoginReturnsStructuredErrorWithoutLoggingIt(t *testing.T) {
+	valid := respond(http.StatusOK, "application/json", `{"meshery-provider":"Local","token":""}`)
+	authPath, logs, redirectHits := setupLoginEnv(t, valid, existingAuth, 0o600)
+	errLogs := &bytes.Buffer{}
+	utils.Log.UpdateErrorLogOutput(errLogs)
+	t.Cleanup(func() { utils.Log.UpdateErrorLogOutput(os.Stderr) })
+
+	SystemCmd.SetArgs([]string{"login", "-p", "Bogus"})
+	err := SystemCmd.Execute()
+
+	assertLoginRejected(t, err, authPath, logs, redirectHits)
+	assert.Equal(t, utils.ErrProviderNotFoundCode, meshkiterrors.GetCode(err))
+	assert.NotContains(t, errLogs.String(), "is not offered by this Meshery Server")
+}
+
 // TestLoginDoesNotReportSuccessWhenTokenCannotBeWritten checks that a valid
 // response whose token cannot be persisted fails without claiming success.
 func TestLoginDoesNotReportSuccessWhenTokenCannotBeWritten(t *testing.T) {
@@ -269,18 +288,49 @@ func TestLoginDoesNotReportSuccessWhenTokenCannotBeWritten(t *testing.T) {
 	}
 }
 
-// TestLoginCmdArgs pins the argument validator of `system login`:
-// the command takes no positional arguments, so any supplied argument
-// must be rejected before the login handler runs.
+// TestLoginCmdArgs pins the argument validator of `system login`: the command
+// takes no positional arguments, so any supplied argument must be rejected
+// with a structured utils.ErrInvalidArgument naming the rejected arguments and
+// carrying usage guidance, before the browser-based login handler runs. The
+// validator is exercised directly so the test stays offline and deterministic.
 func TestLoginCmdArgs(t *testing.T) {
-	if err := loginCmd.Args(loginCmd, []string{"unexpected-arg"}); err == nil {
-		t.Error("expected an error when passing a positional argument to 'system login', got nil")
+	expectedUsage := "Usage: mesheryctl system login [flags]\nRun 'mesheryctl system login --help' to see detailed help message"
+
+	tests := []struct {
+		Name          string
+		Args          []string
+		ExpectError   bool
+		ExpectedError error
+	}{
+		{
+			Name:        "valid with no positional arguments",
+			Args:        []string{},
+			ExpectError: false,
+		},
+		{
+			Name:          "invalid with unexpected positional argument",
+			Args:          []string{"extra_arg"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", []string{"extra_arg"}, expectedUsage)),
+		},
+		{
+			Name:          "invalid with multiple unexpected positional arguments",
+			Args:          []string{"arg1", "arg2"},
+			ExpectError:   true,
+			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", []string{"arg1", "arg2"}, expectedUsage)),
+		},
 	}
-	if err := loginCmd.Args(loginCmd, []string{"unexpected-arg-1", "unexpected-arg-2"}); err == nil {
-		t.Error("expected an error when passing multiple positional arguments to 'system login', got nil")
-	}
-	if err := loginCmd.Args(loginCmd, []string{}); err != nil {
-		t.Errorf("expected no error when passing no arguments to 'system login', got %v", err)
+
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			err := loginCmd.Args(loginCmd, tt.Args)
+			if tt.ExpectError {
+				assert.Error(t, err)
+				utils.AssertMeshkitErrorsEqual(t, err, tt.ExpectedError)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
 	}
 }
 

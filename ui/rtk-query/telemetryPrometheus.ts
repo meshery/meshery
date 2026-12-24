@@ -16,6 +16,24 @@ const TAGS = {
 };
 
 const base = (connectionID: string) => `telemetry/prometheus/${connectionID}`;
+// Mirrors maxPrometheusBatchQueries in server/handlers/telemetry_prometheus_handler.go.
+const MAX_BATCH_QUERIES = 200;
+const PANEL_LOAD_ERROR = 'Failed to load panel data';
+
+export interface PrometheusBatchResult {
+  id: string;
+  response?: unknown;
+  error?: string;
+}
+
+interface PrometheusBatchArgs {
+  connectionID: string;
+  start: string;
+  end: string;
+  step: string;
+  queries: { id: string; query: string }[];
+}
+
 const isPanelListResponse = (response: Response, body: unknown) =>
   response.ok && Array.isArray(body);
 
@@ -71,16 +89,54 @@ const telemetryPrometheusApi = taggedApi.injectEndpoints({
       }),
     }),
 
-    // Batch-proxy every saved panel's query in one request; the backend fans out
-    // to Prometheus concurrently and returns one result per query id.
-    queryPrometheusRangeBatch: builder.query({
-      query: ({ connectionID, start, end, step, queries }) => ({
-        url: mesheryApiPath(`${base(connectionID)}/query_range_batch`),
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: { start, end, step, queries },
-      }),
+    // Batch-proxy saved panel queries in sequential chunks within the backend's
+    // per-request limit; the backend fans each chunk out to Prometheus
+    // concurrently and returns one result per query id.
+    queryPrometheusRangeBatch: builder.query<
+      { results: PrometheusBatchResult[] },
+      PrometheusBatchArgs
+    >({
+      async queryFn({ connectionID, start, end, step, queries }, { signal }, _extra, baseQuery) {
+        const fetchBatch = (batch: PrometheusBatchArgs['queries']) =>
+          baseQuery({
+            url: mesheryApiPath(`${base(connectionID)}/query_range_batch`),
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: { start, end, step, queries: batch },
+          });
+
+        const results: PrometheusBatchResult[] = [];
+        let firstError;
+        let hasResult = false;
+        // Each request already fans out on the server. Send batches sequentially.
+        for (let offset = 0; offset < queries.length; offset += MAX_BATCH_QUERIES) {
+          signal.throwIfAborted();
+          const batch = queries.slice(offset, offset + MAX_BATCH_QUERIES);
+          const response = await fetchBatch(batch);
+          const items = (response.data as { results?: PrometheusBatchResult[] } | null)?.results;
+          const byId = new Map(
+            !response.error && Array.isArray(items)
+              ? items.map((item) => [item?.id, item] as const)
+              : [],
+          );
+          for (const { id } of batch) {
+            const item = byId.get(id);
+            if (item?.response != null || (typeof item?.error === 'string' && item.error.trim())) {
+              hasResult = true;
+              results.push(item);
+            } else {
+              firstError ??= response.error ?? {
+                status: 'CUSTOM_ERROR' as const,
+                error: 'Invalid Prometheus batch response',
+              };
+              results.push({ id, error: PANEL_LOAD_ERROR });
+            }
+          }
+        }
+        if (firstError && !hasResult) return { error: firstError };
+        return { data: { results } };
+      },
     }),
 
     // Read the user's saved panels for a connection.

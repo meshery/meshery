@@ -76,13 +76,37 @@ func AutoMigrateSystemTables(db *database.Handler) error {
 	if err := migrateConnectionTypeColumn(db); err != nil {
 		return err
 	}
+	if err := migrateMesheryResultsProfileIndex(db); err != nil {
+		return err
+	}
 	if err := migrateEventCorrelationIndex(db); err != nil {
 		return err
 	}
 	if err := migrateEventQueryIndexes(db); err != nil {
 		return err
 	}
-	return migrateMeshSyncIndexes(db)
+	if err := migrateMeshSyncIndexes(db); err != nil {
+		return err
+	}
+	return migrateWorkspaceDesignMappingIndex(db)
+}
+
+// migrateWorkspaceDesignMappingIndex backs workspace-scoped design listing and mapping mutations.
+// Keep deleted_at out: lookup/deletion paths without an active-row predicate also use this smaller index (see #26141).
+func migrateWorkspaceDesignMappingIndex(db *database.Handler) error {
+	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_workspaces_designs_mappings_workspace_design ON workspaces_designs_mappings (workspace_id, design_id)").Error; err != nil {
+		return ErrWorkspaceDesignMappingIndex(err)
+	}
+	return nil
+}
+
+// migrateMesheryResultsProfileIndex backs profile-scoped result reads and the
+// correlated result aggregates in GetPerformanceProfiles on boot and reset.
+func migrateMesheryResultsProfileIndex(db *database.Handler) error {
+	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_meshery_results_performance_profile ON meshery_results (performance_profile)").Error; err != nil {
+		return ErrResultsProfileIndex(err)
+	}
+	return nil
 }
 
 // openEventCorrelationIndex is the partial unique index that keeps at most one

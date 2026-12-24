@@ -245,8 +245,11 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		return
 	}
 
+	respPref := *prefObj
+	respPref.UpdatedAt = time.Now()
+
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(prefObj); err != nil {
+	if err := json.NewEncoder(w).Encode(&respPref); err != nil {
 		obj := "user preferences"
 		if h != nil && h.log != nil {
 			h.log.Error(models.ErrEncoding(err, obj))

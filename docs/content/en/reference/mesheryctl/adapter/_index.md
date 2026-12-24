@@ -16,6 +16,15 @@ Connect and use Meshery adapters
 
 Provisioning, configuration, and on-going operational management of cloud and cloud native infrastructure.
 
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl adapter [flags]
+
+</div>
+</div>
+</pre> 
+
 ## Examples
 
 Deploy infrastructure using an adapter

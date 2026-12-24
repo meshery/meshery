@@ -49,6 +49,7 @@ FROM base-node AS meshery-ui-builder
 WORKDIR /app
 COPY --from=meshery-ui-deps /app/node_modules ./node_modules
 COPY ui .
+COPY models/meshery-core/0.7.2/v1.0.0/connections/ /models/meshery-core/0.7.2/v1.0.0/connections/
 # Stage the relationship/policy engine wasm + Go wasm runtime glue into the UI's
 # public assets *before* the build so `next build` (output: 'export') emits them
 # to out/static/wasm -- the path Meshery serves the UI from

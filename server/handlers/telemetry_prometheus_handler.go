@@ -35,7 +35,7 @@ func (h *Handler) prometheusTelemetryClientForConnection(token string, connectio
 	if connectionID.IsNil() {
 		return nil, nil, http.StatusBadRequest, models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
 	}
-	if p == nil {
+	if isNilProvider(p) {
 		return nil, nil, http.StatusInternalServerError, errors.New("provider not initialized")
 	}
 	connection, statusCode, err := p.GetConnectionByID(token, connectionID)
@@ -74,7 +74,7 @@ func (h *Handler) PrometheusTelemetryPingHandler(w http.ResponseWriter, req *htt
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if p == nil {
+	if isNilProvider(p) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -412,7 +412,7 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 		writeMeshkitError(w, invalidID, http.StatusBadRequest)
 		return
 	}
-	if p == nil {
+	if isNilProvider(p) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
