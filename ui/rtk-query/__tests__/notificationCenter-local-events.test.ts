@@ -142,4 +142,18 @@ describe('notificationCenter – events that exist only in the browser', () => {
     ]);
     expect(visibleIds()).toContain(SERVER_ID);
   });
+
+  it('still changes local events when the server refuses a mixed bulk request', async () => {
+    responseStatus = 500;
+    const serverStatus = statusOf(SERVER_ID);
+
+    await store.dispatch(
+      updateEvents.initiate({ ids: [localId, SERVER_ID], updatedFields: { status: 'read' } }),
+    );
+    expect([statusOf(localId), statusOf(SERVER_ID)]).toEqual(['read', serverStatus]);
+
+    await store.dispatch(deleteEvents.initiate({ ids: [localId, SERVER_ID] }));
+    expect(visibleIds()).not.toContain(localId);
+    expect(visibleIds()).toContain(SERVER_ID);
+  });
 });

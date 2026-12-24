@@ -82,6 +82,11 @@ const safeQueryResolve = async (queryFulfilled) => {
 // Local events are unknown to the server, so changing them succeeds without a request.
 const LOCAL_ONLY_RESULT = { data: null };
 
+const splitEventIds = (ids) => ({
+  localIds: ids.filter((id) => isLocalEventId(id)),
+  serverIds: ids.filter((id) => !isLocalEventId(id)),
+});
+
 export const notificationCenterApi = api
   .enhanceEndpoints({
     addTagTypes: Object.values(PROVIDER_TAGS),
@@ -171,7 +176,7 @@ export const notificationCenterApi = api
       //Bulk Operations
       updateEvents: builder.mutation({
         queryFn: ({ ids, updatedFields }, _api, _extraOptions, baseQuery) => {
-          const serverIds = ids.filter((id) => !isLocalEventId(id));
+          const { serverIds } = splitEventIds(ids);
           if (serverIds.length === 0) return LOCAL_ONLY_RESULT;
           return baseQuery({
             url: `/api/system/events/status/bulk`,
@@ -184,11 +189,11 @@ export const notificationCenterApi = api
         },
 
         async onQueryStarted({ ids, updatedFields }, { dispatch, queryFulfilled }) {
-          const res = await safeQueryResolve(queryFulfilled);
-          res &&
+          const { localIds, serverIds } = splitEventIds(ids);
+          const applyTo = (eventIds) =>
             dispatch(
               updateEvents(
-                ids.map((id) => ({
+                eventIds.map((id) => ({
                   id,
                   changes: {
                     ...updatedFields,
@@ -196,6 +201,11 @@ export const notificationCenterApi = api
                 })),
               ),
             );
+
+          // Local events don't depend on the server accepting the request.
+          if (localIds.length > 0) applyTo(localIds);
+          const res = await safeQueryResolve(queryFulfilled);
+          if (res && serverIds.length > 0) applyTo(serverIds);
         },
 
         invalidatesTags: (_result, _error, { ids }) =>
@@ -204,7 +214,7 @@ export const notificationCenterApi = api
 
       deleteEvents: builder.mutation({
         queryFn: ({ ids }, _api, _extraOptions, baseQuery) => {
-          const serverIds = ids.filter((id) => !isLocalEventId(id));
+          const { serverIds } = splitEventIds(ids);
           if (serverIds.length === 0) return LOCAL_ONLY_RESULT;
           return baseQuery({
             url: `/api/system/events/bulk`,
@@ -215,8 +225,12 @@ export const notificationCenterApi = api
           });
         },
         async onQueryStarted({ ids }, { dispatch, queryFulfilled }) {
+          const { localIds, serverIds } = splitEventIds(ids);
+
+          // Local events don't depend on the server accepting the request.
+          if (localIds.length > 0) dispatch(deleteEvents({ ids: localIds }));
           const res = await safeQueryResolve(queryFulfilled);
-          res && dispatch(deleteEvents({ ids }));
+          if (res && serverIds.length > 0) dispatch(deleteEvents({ ids: serverIds }));
         },
         invalidatesTags: (_result, _error, { ids }) =>
           ids.some((id) => !isLocalEventId(id)) ? [PROVIDER_TAGS.EVENT] : [],
