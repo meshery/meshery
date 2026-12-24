@@ -109,9 +109,9 @@ The dashboard library remains available for browsing while pin edits are disable
   `.*`. Inside a `label_replace` replacement string, Meshery escapes quotes and
   backslashes in ordinary variable values for the surrounding delimiter
   (preserving hex, Unicode, and octal escapes after an odd number of
-  backslashes) and avoids double-escaping multi-value selections; a backtick in
-  a raw backtick-quoted replacement fails that target with an error instead of
-  breaking the dashboard.
+  backslashes) and avoids double-escaping multi-value selections; an embedded
+  backtick in a raw backtick-quoted replacement (including Custom all values)
+  fails that target with an error instead of breaking the dashboard.
 - For exact label matchers, a plain Custom all value such as `api.v1` keeps `=`
   or `!=`. Values with regex operators such as `prod-.*` use `=~` or `!~`. Fixed
   text around the variable still matches literally, including in matchers with
