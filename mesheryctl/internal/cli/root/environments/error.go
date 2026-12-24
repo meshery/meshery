@@ -9,6 +9,7 @@ import (
 var (
 	ErrCreateEnvironmentCode     = "mesheryctl-1195"
 	ErrEnvironmentConnectionCode = "mesheryctl-1299"
+	ErrUpdateEnvironmentCode     = "mesheryctl-1296"
 )
 
 // errCreateEnvironment keeps the status code and the message the server sent
@@ -49,6 +50,24 @@ func errEnvironmentConnection(action, environmentID, connectionID string, cause 
 		e.LongDescription[0] += ": " + description
 	} else if cause != nil {
 		e.LongDescription[0] += ": " + cause.Error()
+	}
+	return e
+}
+
+// errUpdateEnvironment keeps the message the server or the request sent back
+// (carried by cause), such as a missing environment.
+func errUpdateEnvironment(environmentID string, cause error) error {
+	// MeshKit joins the parts of each list with "." and no space, so the
+	// later parts start with a space and the details go into the first part.
+	e := errors.New(ErrUpdateEnvironmentCode, errors.Alert,
+		[]string{"Failed to update environment"},
+		[]string{"There was an error while updating the environment"},
+		[]string{"The environment does not exist or is not visible to you", " Meshery server is not running or not reachable"},
+		[]string{"Check the environment ID with `mesheryctl environment list --orgId [orgId]`", " Start Meshery server and try again"},
+	)
+	e.ShortDescription[0] += " " + environmentID
+	if description := errors.GetLDescription(cause); description != "" {
+		e.LongDescription[0] += ": " + description
 	}
 	return e
 }
