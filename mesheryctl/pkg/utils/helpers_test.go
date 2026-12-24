@@ -15,6 +15,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/constants"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -422,6 +423,9 @@ func TestAskForConfirmation(t *testing.T) {
 				if err == nil {
 					t.Fatalf("AskForConfirmation error = nil, want an error")
 				}
+				if code := meshkiterrors.GetCode(err); code != ErrReadInputCode {
+					t.Errorf("AskForConfirmation error code = %q, want %q", code, ErrReadInputCode)
+				}
 				if got {
 					t.Errorf("AskForConfirmation got = true on error, want false")
 				}
@@ -485,6 +489,25 @@ func TestValidateURL(t *testing.T) {
 			name:    "scheme-relative URL",
 			url:     "//localhost:9081",
 			wantErr: ErrParsingUrl(fmt.Errorf("//localhost:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "port 0",
+			url:     "http://localhost:0",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 0 is not between 1 and 65535")),
+		},
+		{
+			name:    "port above 65535",
+			url:     "http://localhost:99999",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 99999 is not between 1 and 65535")),
+		},
+		{
+			name:    "credentials stay out of the port error",
+			url:     "http://user:secret@localhost:0",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 0 is not between 1 and 65535")),
+		},
+		{
+			name: "highest port",
+			url:  "https://[::1]:65535",
 		},
 		{
 			name:    "invalid URL",
@@ -649,8 +672,8 @@ func TestAskForInputAnswerWithoutNewline(t *testing.T) {
 		got, err := AskForInput("Prompt", []string{"data1", "data2"})
 		_ = r.Close()
 		if wantErr {
-			if err == nil {
-				t.Errorf("AskForInput(%q) = %q, want an error", input, got)
+			if err == nil || meshkiterrors.GetCode(err) != ErrReadInputCode {
+				t.Errorf("AskForInput(%q) = %q, %v; want an error with code %q", input, got, err, ErrReadInputCode)
 			}
 			continue
 		}

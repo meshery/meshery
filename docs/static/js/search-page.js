@@ -36,7 +36,14 @@
     }
 
     function escapeLunrSearch(string) {
-        return string.replace(/[+\-&|!(){}\[\]^"~*?:\\]/g, '\\$&');
+        // Lunr splits indexed text on spaces and hyphens, so "cert-manager" is
+        // stored as "cert" and "manager". Split the query the same way: an
+        // escaped hyphen would search for one term that is never in the index.
+        return string
+            .split(lunr.tokenizer.separator)
+            .filter(Boolean)
+            .map(term => term.replace(/[+&|!(){}\[\]^"~*?:\\]/g, '\\$&'))
+            .join(' ');
     }
 
     function getSafeHighlightedText(text, query) {
@@ -71,7 +78,10 @@
 
     function performSearch(query, $status) {
         const safeLunrQuery = escapeLunrSearch(query);
-        const results = searchIndex.search(`${safeLunrQuery} ${safeLunrQuery}*`);
+        // A query made only of separators ("--") must not become a bare "*".
+        const results = safeLunrQuery
+            ? searchIndex.search(`${safeLunrQuery} ${safeLunrQuery}*`)
+            : [];
 
         const $list = $('<div class="search-results-list">');
 

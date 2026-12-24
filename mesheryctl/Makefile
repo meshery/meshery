@@ -159,10 +159,11 @@ e2e: build e2e-libs
 	@echo "\n\n#### MESHERYCTL END-TO-END TESTING - START ####\n\n"; \
 	temp_data_dir="$$(mktemp -d)"; \
 	cd tests/e2e || { rm -rf "$$temp_data_dir"; exit 1; }; \
+	export TEMP_DATA_DIR="$$temp_data_dir"; \
+	source ./setup_suite.bash; \
 	BATS_LIB_PATH="$(shell pwd)/tests/e2e/$(BATS_LIB_PATH)" \
 	E2E_HELPERS_PATH=$(shell pwd)/tests/e2e/helpers \
 	E2E_TESTDATA_PATH=$(shell pwd)/tests/e2e/testdata \
-	TEMP_DATA_DIR="$$temp_data_dir" \
 	MESHERY_CONFIG_FILE_PATH="${HOME}/.meshery/config.yaml" \
 	MESHERY_AUTH_FILE="${HOME}/.meshery/auth.json" \
 	MESHERYCTL_BIN="../../$(BINARY)" bats --formatter $(BATS_FORMATTER) $(BATS_FOLDER_PATTERN)/$(BATS_FILE_PATTERN).bats; \
@@ -189,15 +190,16 @@ e2e-no-build: e2e-libs
 	temp_data_dir="$(BATS_TEMP_DATA_DIR)"; \
 	remove_temp_data_dir=$(if $(filter file,$(origin BATS_TEMP_DATA_DIR)),true,false); \
 	cd tests/e2e || { if $$remove_temp_data_dir; then rm -rf "$$temp_data_dir"; fi; exit 1; }; \
+	export TEMP_DATA_DIR="$$temp_data_dir"; \
+	source ./setup_suite.bash; \
 	BATS_LIB_PATH="$(shell pwd)/tests/e2e/$(BATS_LIB_PATH)" \
 	E2E_HELPERS_PATH=$(shell pwd)/tests/e2e/helpers \
 	E2E_TESTDATA_PATH=$(shell pwd)/tests/e2e/testdata \
-	TEMP_DATA_DIR="$$temp_data_dir" \
 	MESHERY_CONFIG_FILE_PATH="${HOME}/.meshery/config.yaml" \
 	MESHERY_AUTH_FILE="${HOME}/.meshery/auth.json" \
 	MESHERYCTL_BIN="../../$(BINARY)" bats --formatter $(BATS_FORMATTER) $(BATS_FOLDER_PATTERN)/$(BATS_FILE_PATTERN).bats; \
 	status=$$?; \
-	if $$remove_temp_data_dir; then rm -rf "$$temp_data_dir"; fi; \
+	if $$remove_temp_data_dir; then rm -rf "$$TEMP_DATA_DIR"; fi; \
 	echo "\n\n#### MESHERYCTL END-TO-END TESTING - DONE ####\n\n"; \
 	exit $$status
 

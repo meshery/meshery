@@ -97,7 +97,7 @@ var (
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
 	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
-	ErrGenerateModelDocsCode          = "mesheryctl-1292"
+	ErrGenerateModelDocsCode          = "mesheryctl-1296"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at
@@ -814,12 +814,15 @@ func ErrFlagsInvalid(err error) error {
 		[]string{"Provide valid flag value and try again."})
 }
 
+// MeshKit joins the parts of each list with "." and no space
+// (errors.GetCause, errors.GetRemedy), so every part after the first starts
+// with a space. Keep those spaces unless that join changes.
 func ErrMesheryServerNotRunning(platform string) error {
 	return errors.New(ErrMesheryServerNotRunningCode, errors.Alert,
 		[]string{"Meshery Server is not running"},
 		[]string{fmt.Sprintf("Meshery Server is not available on platform: %s", platform)},
-		[]string{"Meshery Server is not running or is unreachable", "Docker or Kubernetes environment is not ready", "Network connectivity issues"},
-		[]string{"Start Meshery Server with `mesheryctl system start`", "Verify system readiness with `mesheryctl system check --preflight`", "Check your network connection and firewall settings"})
+		[]string{"Meshery Server is not running or is unreachable", " Docker or Kubernetes environment is not ready", " Network connectivity issues"},
+		[]string{"Start Meshery Server with `mesheryctl system start`", " Verify system readiness with `mesheryctl system check --preflight`", " Check your network connection and firewall settings"})
 }
 
 func ErrHandlePagination(err error) error {
@@ -1063,14 +1066,17 @@ func ErrDockerComposeLog(err error) error {
 		[]string{"Please ensure Docker is installed and running, and that the docker-compose file is present in the Meshery folder. If the issue persists, check the Docker and Docker Compose configuration and logs for more details."})
 }
 
+// MeshKit joins the parts of each list with "." and no space
+// (errors.GetCause, errors.GetRemedy), so every part after the first starts
+// with a space. Keep those spaces unless that join changes.
 func ErrMesheryCheckRunningStatus(err error) error {
 	return errors.New(
 		ErrMesheryCheckRunningStatusCode,
 		errors.Alert,
 		[]string{"Failed to check if Meshery is running"},
 		[]string{err.Error()},
-		[]string{"You are not on correct context. ", "Meshery is not reachable. ", "There might be some issue with your Docker or Kubernetes environment. "},
-		[]string{"Please ensure Meshery is installed. ", "Validate that you are in the correct context. "})
+		[]string{"You are not on correct context", " Meshery is not reachable", " There might be some issue with your Docker or Kubernetes environment"},
+		[]string{"Please ensure Meshery is installed", " Validate that you are in the correct context"})
 }
 func ErrDockerComposeStop(err error) error {
 	return errors.New(

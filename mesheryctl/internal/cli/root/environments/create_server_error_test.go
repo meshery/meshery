@@ -56,6 +56,21 @@ func TestCreateEnvironment_KeepsStatusAndMessageFromServer(t *testing.T) {
 			if !strings.Contains(description, tt.body) {
 				t.Errorf("the error should repeat the server's message %q, got: %q", tt.body, description)
 			}
+			// The parts must not run together, as in "environment.Response".
+			want := "There was an error while creating the environment: Response Status Code " + tt.wantStatus
+			if msg := err.Error(); !strings.HasPrefix(msg, want) || strings.Contains(msg, "reachable.Check") || strings.Contains(msg, "again.Provide") {
+				t.Errorf("the error should read %q and keep its causes apart, got: %q", want, msg)
+			}
 		})
+	}
+}
+
+// A cause without a long description must not leave a dangling ": ".
+func TestErrCreateEnvironmentWithoutCauseDescription(t *testing.T) {
+	cause := errors.New("test-code", errors.Alert, []string{"short"}, []string{}, []string{}, []string{})
+
+	got := errors.GetLDescription(errCreateEnvironment("dev", "org-1", cause))
+	if want := "There was an error while creating the environment"; got != want {
+		t.Errorf("long description = %q, want %q", got, want)
 	}
 }

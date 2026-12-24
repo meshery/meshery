@@ -8250,12 +8250,43 @@
     },
     {
       "code": "meshery-server-1532",
-      "moniker": "ErrPublishedVisibilityCode",
+      "moniker": "ErrWaitForReadyCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
       "numericCode": "1532",
+      "severity": "alert",
+      "shortDescription": "error waiting for the design component to become ready",
+      "suggestedRemediation": [
+        "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness"
+      ]
+    },
+    {
+      "code": "meshery-server-1533",
+      "moniker": "ErrInvalidWaitTimeoutCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1533",
+      "severity": "alert",
+      "shortDescription": "Invalid waitTimeout query parameter",
+      "probableCause": [
+        "The value is not a recognized positive duration within the maximum wait"
+      ],
+      "suggestedRemediation": [
+        "Use a duration such as 90s or 2m, up to 30m, or omit the parameter"
+      ]
+    },
+    {
+      "code": "meshery-server-1534",
+      "moniker": "ErrPublishedVisibilityCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1534",
       "severity": "alert",
       "shortDescription": "The published visibility is reserved for catalog designs",
       "longDescription": "Local provider user saves can only use the private or public visibility",
@@ -8267,13 +8298,13 @@
       ]
     },
     {
-      "code": "meshery-server-1533",
+      "code": "meshery-server-1535",
       "moniker": "ErrNilPatternCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
-      "numericCode": "1533",
+      "numericCode": "1535",
       "severity": "alert",
       "shortDescription": "The pattern passed to the save is nil",
       "longDescription": "A pattern save requires a pattern",

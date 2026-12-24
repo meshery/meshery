@@ -92,9 +92,12 @@ func collectConnectionDiagnostics(id uuid.UUID) (connectionDiagnosticsReport, er
 	}
 	query := "?" + url.Values{"connectionId": {id.String()}}.Encode()
 
+	// Request errors are returned as they are: they say why the request failed
+	// (server unreachable, session expired, the server's own error) and go to
+	// stderr, so nothing from them reaches the report.
 	operator, err := api.Fetch[system.ControllerStatus](controllersAPI + "operator/status" + query)
 	if err != nil {
-		return report, utils.ErrFailRequest(fmt.Errorf("could not read Operator status from Meshery Server"))
+		return report, err
 	}
 	if component := newDiagnosticComponent(string(operator.Status), operator.Version); component != (diagnosticComponent{}) {
 		report.Components["operator"] = component
@@ -103,7 +106,7 @@ func collectConnectionDiagnostics(id uuid.UUID) (connectionDiagnosticsReport, er
 	for _, controller := range []struct{ route, key string }{{"meshsync", "meshSync"}, {"broker", "broker"}} {
 		info, err := api.Fetch[system.ControllerInfo](controllersAPI + controller.route + "/status" + query)
 		if err != nil {
-			return report, utils.ErrFailRequest(fmt.Errorf("could not read %s status from Meshery Server", controller.key))
+			return report, err
 		}
 		if component := newDiagnosticComponent(info.Status, info.Version); component != (diagnosticComponent{}) {
 			report.Components[controller.key] = component
@@ -112,7 +115,7 @@ func collectConnectionDiagnostics(id uuid.UUID) (connectionDiagnosticsReport, er
 
 	diagnostics, err := api.Fetch[system.ConnectionDiagnostics](controllersAPI + "diagnostics" + query)
 	if err != nil {
-		return report, utils.ErrFailRequest(fmt.Errorf("could not read connection diagnostics from Meshery Server"))
+		return report, err
 	}
 	for _, diagnostic := range diagnostics.Diagnostics {
 		if nextStep, ok := diagnosticNextSteps[diagnostic.Code]; ok {
@@ -129,7 +132,7 @@ func resolveDiagnosticConnection(target string) (uuid.UUID, error) {
 	if id, err := uuid.FromString(target); err == nil && id != uuid.Nil {
 		conn, err := fetchConnectionByID(id.String())
 		if err != nil {
-			return uuid.Nil, lookupFailed
+			return uuid.Nil, err
 		}
 		if conn != nil {
 			if conn.ID != id {
@@ -150,7 +153,7 @@ func resolveDiagnosticConnection(target string) (uuid.UUID, error) {
 	}
 	result, err := api.Fetch[connection.ConnectionPage](connectionApiPath + "?" + query.Encode())
 	if err != nil {
-		return uuid.Nil, lookupFailed
+		return uuid.Nil, err
 	}
 	// Offset pages are not a consistent snapshot. Use a UUID if a single
 	// response cannot establish that the exact name is unique.

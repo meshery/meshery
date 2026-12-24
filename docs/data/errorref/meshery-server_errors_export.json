@@ -4662,17 +4662,35 @@
         "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
       },
       "1532": {
-        "name": "ErrPublishedVisibilityCode",
+        "name": "ErrWaitForReadyCode",
         "code": "1532",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "error waiting for the design component to become ready",
+        "probable_cause": "",
+        "suggested_remediation": "Check the component's status and events in the cluster, or retry without wait to deploy without waiting for readiness"
+      },
+      "1533": {
+        "name": "ErrInvalidWaitTimeoutCode",
+        "code": "1533",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid waitTimeout query parameter",
+        "probable_cause": "The value is not a recognized positive duration within the maximum wait",
+        "suggested_remediation": "Use a duration such as 90s or 2m, up to 30m, or omit the parameter"
+      },
+      "1534": {
+        "name": "ErrPublishedVisibilityCode",
+        "code": "1534",
         "severity": "Alert",
         "long_description": "Local provider user saves can only use the private or public visibility",
         "short_description": "The published visibility is reserved for catalog designs",
         "probable_cause": "The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider",
         "suggested_remediation": "Save the design as private or public instead of published"
       },
-      "1533": {
+      "1535": {
         "name": "ErrNilPatternCode",
-        "code": "1533",
+        "code": "1535",
         "severity": "Alert",
         "long_description": "A pattern save requires a pattern",
         "short_description": "The pattern passed to the save is nil",
