@@ -631,6 +631,8 @@ func TestAskForInputAnswerWithoutNewline(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err = w.WriteString(input); err != nil {
+			_ = w.Close()
+			_ = r.Close()
 			t.Fatal(err)
 		}
 		_ = w.Close()
@@ -639,6 +641,7 @@ func TestAskForInputAnswerWithoutNewline(t *testing.T) {
 
 		got, err := AskForInput("Prompt", []string{"data1", "data2"})
 		os.Stdin = stdin
+		_ = r.Close()
 		if wantErr {
 			if err == nil {
 				t.Errorf("AskForInput(%q) = %q, want an error", input, got)
