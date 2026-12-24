@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach, afterAll } from 'vitest';
+import { renderHook } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { mesheryApiPath } from '../index';
 
@@ -37,6 +38,7 @@ const {
   lazyTriggerRef,
   lazyResult,
   lazyLastInfo,
+  lazyOperatorTriggerRef,
 } = vi.hoisted(() => ({
   schemasGetConnections: vi.fn(),
   schemasGetUserCredentials: vi.fn(),
@@ -45,6 +47,7 @@ const {
   lazyTriggerRef: { current: vi.fn() },
   lazyResult: { isFetching: false },
   lazyLastInfo: { lastArg: null },
+  lazyOperatorTriggerRef: { current: vi.fn() },
 }));
 
 vi.mock('@meshery/schemas/mesheryApi', async () => {
@@ -68,6 +71,10 @@ vi.mock('@meshery/schemas/mesheryApi', async () => {
           ...mesheryApi.endpoints.getConnections,
           useLazyQuery: () => [lazyTriggerRef.current, lazyResult, lazyLastInfo],
         },
+        getOperatorControllerStatus: {
+          ...mesheryApi.endpoints.getOperatorControllerStatus,
+          useLazyQuery: () => [lazyOperatorTriggerRef.current, lazyResult, lazyLastInfo],
+        },
       },
     },
   };
@@ -77,6 +84,7 @@ import {
   useGetConnectionsQuery,
   useGetCredentialsQuery,
   useLazyGetConnectionsQuery,
+  useLazyGetOperatorStatusQuery,
   useUpdateConnectionByIdMutation,
 } from '../connection';
 
@@ -225,6 +233,30 @@ describe('useLazyGetConnectionsQuery wrapper', () => {
       },
       true,
     );
+  });
+});
+
+describe('useLazyGetOperatorStatusQuery wrapper', () => {
+  beforeEach(() => {
+    lazyOperatorTriggerRef.current = vi.fn();
+  });
+
+  it('forwards the bare connection id as { connectionId } and returns the trigger result untouched', () => {
+    // The wrapped trigger must hand back RTK's promise so callers keep
+    // .unwrap(); collapsing its type to `unknown` broke that access.
+    const promise = { unwrap: () => Promise.resolve({ status: 'DEPLOYED' }) };
+    lazyOperatorTriggerRef.current.mockReturnValue(promise);
+
+    const { result } = renderHook(() => useLazyGetOperatorStatusQuery());
+    const [trigger] = result.current;
+    const returned = trigger('conn-1');
+
+    expect(lazyOperatorTriggerRef.current).toHaveBeenCalledWith(
+      { connectionId: 'conn-1' },
+      undefined,
+    );
+    expect(returned).toBe(promise);
+    expect(typeof returned.unwrap).toBe('function');
   });
 });
 
