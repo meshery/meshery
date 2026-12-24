@@ -1373,13 +1373,14 @@ func TestWriteEventStream_RespectsMaxBatchBytes(t *testing.T) {
 	waitForSignal(t, done, "writeEventStream shutdown")
 }
 
-func TestWriteEventStream_CancelsDuringBatchWindow(t *testing.T) {
+func TestWriteEventStream_FlushesBufferedFrameOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	log := newTestLogger(t)
-	respChan := make(chan []byte, 1)
-	flusher := &testFlusher{flushCh: make(chan struct{}, 1)}
-	body := &safeBuffer{writeCh: make(chan struct{}, 1)}
+	// Unbuffered channel guarantees the frame has been dequeued before cancel runs.
+	respChan := make(chan []byte)
+	flusher := &testFlusher{flushCh: make(chan struct{}, 2)}
+	body := &safeBuffer{writeCh: make(chan struct{}, 2)}
 	done := make(chan struct{})
 
 	w := &sseRecorder{header: make(http.Header), body: body, testFlusher: flusher}
@@ -1391,7 +1392,13 @@ func TestWriteEventStream_CancelsDuringBatchWindow(t *testing.T) {
 	respChan <- []byte(`{"status":"pending"}`)
 	cancel()
 
-	waitForSignal(t, done, "writeEventStream cancellation during batch window")
+	waitForSignal(t, done, "writeEventStream shutdown after cancel")
+	if got := body.String(); got != "data: {\"status\":\"pending\"}\n\n" {
+		t.Fatalf("expected buffered frame to be flushed on cancel, got %q", got)
+	}
+	if got := flusher.flushes.Load(); got != 1 {
+		t.Fatalf("flushes = %d, want 1", got)
+	}
 }
 
 func TestWriteEventStream_FlushesOversizedFrameImmediately(t *testing.T) {

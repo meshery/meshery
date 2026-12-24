@@ -153,11 +153,14 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 				continue
 			}
 
+			batchDeadline := time.Now().Add(eventStreamBatchWindow)
 			batchTimer.Reset(eventStreamBatchWindow)
+		// Keep in sync with the drain loop in writeEventStream (events_streamer.go).
 		drain:
 			for batchCount < eventStreamMaxBatchSize && bw.Buffered() < eventStreamMaxBatchBytes {
 				select {
 				case <-ctx.Done():
+					_ = flushSSEBuffer(bw, flusher, responseController)
 					return
 				case next, ok := <-ch:
 					if !ok {
@@ -166,6 +169,9 @@ func (h *Handler) SubscribeEventsHandler(w http.ResponseWriter, req *http.Reques
 					}
 					nextID, nextPayload, valid := h.formatEventFrame(next)
 					if !valid {
+						if time.Now().After(batchDeadline) {
+							break drain
+						}
 						continue
 					}
 					flushed, err := writeSSEFrame(bw, flusher, responseController, nextID, nextPayload)

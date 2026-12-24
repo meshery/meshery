@@ -537,6 +537,7 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 			}
 
 			batchTimer.Reset(eventStreamBatchWindow)
+		// Keep in sync with the drain loop in SubscribeEventsHandler (events_stream_handler.go).
 		drain:
 			for batchCount < eventStreamMaxBatchSize && bw.Buffered() < eventStreamMaxBatchBytes {
 				select {
@@ -558,7 +559,10 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 				case <-batchTimer.C:
 					break drain
 				case <-ctx.Done():
-					log.Debug("client disconnected, stopping flusher loop")
+					log.Debug("client disconnected, flushing buffered events before stopping")
+					if err := flushSSEBuffer(bw, flusher, responseController); err != nil {
+						log.Error(fmt.Errorf("failed to write event stream: %w", err))
+					}
 					return
 				}
 			}

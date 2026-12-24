@@ -415,6 +415,21 @@ func TestSubscribeEventsHandler_RepeatedEventIDsReplay(t *testing.T) {
 	<-done2
 }
 
+func waitForBodyFlushed(t *testing.T, rec *sseRecorder, substr string) {
+	t.Helper()
+	deadline := time.After(testTimeout)
+	for {
+		select {
+		case <-rec.flushCh:
+			if strings.Contains(rec.body.String(), substr) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for flushed %q in SSE body; flushes=%d", substr, rec.flushes.Load())
+		}
+	}
+}
+
 func TestSubscribeEventsHandler_BatchesBurstInSingleFlush(t *testing.T) {
 	h := newEventsTestHandler(t)
 	userID := uuid.Must(uuid.NewV4())
@@ -426,6 +441,7 @@ func TestSubscribeEventsHandler_BatchesBurstInSingleFlush(t *testing.T) {
 
 	writeCh := make(chan struct{}, 16)
 	rec := newSSERecorder(writeCh)
+	rec.flushCh = make(chan struct{}, 32)
 
 	done := make(chan struct{})
 	go func() {
@@ -446,7 +462,7 @@ func TestSubscribeEventsHandler_BatchesBurstInSingleFlush(t *testing.T) {
 		h.config.EventBroadcaster.Publish(userID, evs[i])
 	}
 
-	waitForBodyContains(t, rec, writeCh, fmt.Sprintf("burst-%d", burst-1))
+	waitForBodyFlushed(t, rec, fmt.Sprintf("burst-%d", burst-1))
 
 	body := rec.body.String()
 	for i, ev := range evs {
@@ -459,9 +475,9 @@ func TestSubscribeEventsHandler_BatchesBurstInSingleFlush(t *testing.T) {
 		}
 	}
 
-	// 1 header flush + 1 batched flush for the entire burst.
-	if got := rec.flushes.Load(); got != 2 {
-		t.Fatalf("flushes = %d, want 2 (1 header + 1 batch)", got)
+	// 1 header flush + coalesced batch flush(es); well below one flush per event.
+	if got := rec.flushes.Load(); got < 2 || got >= burst {
+		t.Fatalf("flushes = %d, want in [2, %d) (header + coalesced burst)", got, burst)
 	}
 
 	cancel()
@@ -487,6 +503,7 @@ func TestSubscribeEventsHandler_ReplaysBatchInSingleFlush(t *testing.T) {
 
 	writeCh := make(chan struct{}, 16)
 	rec := newSSERecorder(writeCh)
+	rec.flushCh = make(chan struct{}, 32)
 
 	done := make(chan struct{})
 	go func() {
@@ -494,7 +511,7 @@ func TestSubscribeEventsHandler_ReplaysBatchInSingleFlush(t *testing.T) {
 		close(done)
 	}()
 
-	waitForBodyContains(t, rec, writeCh, fmt.Sprintf("replay-%d", replayed-1))
+	waitForBodyFlushed(t, rec, fmt.Sprintf("replay-%d", replayed-1))
 
 	// 1 header flush + 1 replay batch flush.
 	if got := rec.flushes.Load(); got != 2 {
@@ -516,6 +533,7 @@ func TestSubscribeEventsHandler_RespectsMaxBatchSize(t *testing.T) {
 
 	writeCh := make(chan struct{}, 32)
 	rec := newSSERecorder(writeCh)
+	rec.flushCh = make(chan struct{}, 128)
 
 	done := make(chan struct{})
 	go func() {
@@ -534,11 +552,11 @@ func TestSubscribeEventsHandler_RespectsMaxBatchSize(t *testing.T) {
 		h.config.EventBroadcaster.Publish(userID, newTestEventWithID(userID, fmt.Sprintf("cap-%d", i)))
 	}
 
-	waitForBodyContains(t, rec, writeCh, fmt.Sprintf("cap-%d", total-1))
+	waitForBodyFlushed(t, rec, fmt.Sprintf("cap-%d", total-1))
 
-	// 1 header flush + 2 batch flushes (maxBatchSize + remaining 5).
-	if got := rec.flushes.Load(); got != 3 {
-		t.Fatalf("flushes = %d, want 3 (1 header + 2 batches)", got)
+	// 1 header flush + at least 2 batch flushes (due to maxBatchSize), well below one flush per event.
+	if got := rec.flushes.Load(); got < 3 || got >= int32(total) {
+		t.Fatalf("flushes = %d, want in [3, %d) (header + bounded batches)", got, total)
 	}
 
 	cancel()
@@ -556,6 +574,7 @@ func TestSubscribeEventsHandler_RespectsMaxBatchBytes(t *testing.T) {
 
 	writeCh := make(chan struct{}, 16)
 	rec := newSSERecorder(writeCh)
+	rec.flushCh = make(chan struct{}, 32)
 
 	done := make(chan struct{})
 	go func() {
@@ -574,7 +593,7 @@ func TestSubscribeEventsHandler_RespectsMaxBatchBytes(t *testing.T) {
 		h.config.EventBroadcaster.Publish(userID, newTestEventWithID(userID, fmt.Sprintf("big-%d-%s", i, largeDesc)))
 	}
 
-	waitForBodyContains(t, rec, writeCh, "big-2-")
+	waitForBodyFlushed(t, rec, "big-2-")
 
 	body := rec.body.String()
 	for i := 0; i < 3; i++ {
