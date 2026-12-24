@@ -213,12 +213,13 @@ function alignPreviousItems(value, previousItems, itemSchema) {
   // identical to the same previous row (or one new row matches several
   // previous rows): we cannot tell which row is the edited one, so keep every
   // exact candidate and let per-array comparison preserve untouched arrays.
-  const exactCandidates = value.map((item) =>
-    previousItems.reduce((indices, candidate, candidateIndex) => {
+  const exactCandidates = value.map((item, index) => {
+    if (index >= previousItems.length) return [];
+    return previousItems.reduce((indices, candidate, candidateIndex) => {
       if (deepEqual(item, candidate)) indices.push(candidateIndex);
       return indices;
-    }, []),
-  );
+    }, []);
+  });
   const claimCounts = previousItems.map(() => 0);
   exactCandidates.forEach((indices) => {
     indices.forEach((candidateIndex) => {
@@ -227,6 +228,7 @@ function alignPreviousItems(value, previousItems, itemSchema) {
   });
 
   value.forEach((item, index) => {
+    if (index >= previousItems.length) return;
     const candidates = exactCandidates[index];
     if (candidates.length === 0) return;
     if (candidates.length === 1 && claimCounts[candidates[0]] === 1) {
@@ -241,7 +243,7 @@ function alignPreviousItems(value, previousItems, itemSchema) {
   });
 
   value.forEach((item, index) => {
-    if (resolved[index]) return;
+    if (resolved[index] || index >= previousItems.length) return;
     const changedCandidates = [];
     const unchangedCandidates = [];
     uniqueCandidates(previousItems, used).forEach((candidateIndex) => {
@@ -269,7 +271,7 @@ function alignPreviousItems(value, previousItems, itemSchema) {
     // position is an edited row whose non-numeric and numeric content both
     // changed; keep its previous item so untouched arrays can still be
     // recognized per array. Items beyond the previous length are genuinely new.
-    if (index < previousItems.length && !used[index]) {
+    if (!used[index]) {
       used[index] = true;
       aligned[index] = [previousItems[index]];
     }
