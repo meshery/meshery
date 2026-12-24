@@ -14,6 +14,11 @@ on:
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/shortcodes/vulnerabilities-table.html"
+      - "docs/layouts/shortcodes/error-codes-index.html"
+      - "docs/layouts/releases/list.html"
+      - "docs/assets/scss/_table.scss"
+      - "docs/tests/reference-tables.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/tests/theme-toggle.test.js"
@@ -42,6 +47,11 @@ on:
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
+      - "docs/layouts/shortcodes/vulnerabilities-table.html"
+      - "docs/layouts/shortcodes/error-codes-index.html"
+      - "docs/layouts/releases/list.html"
+      - "docs/assets/scss/_table.scss"
+      - "docs/tests/reference-tables.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/tests/theme-toggle.test.js"
@@ -89,6 +99,7 @@ jobs:
             docs/data/errorref
             docs/layouts/_default
             docs/layouts/partials
+            docs/layouts/releases
             docs/layouts/shortcodes
             docs/static/js
             docs/assets/scss
@@ -107,6 +118,9 @@ jobs:
 
       - name: Test docs sidebar landmarks
         run: node --test docs/tests/sidebar-landmarks.test.js
+
+      - name: Test reference table accessibility
+        run: node --test docs/tests/reference-tables.test.js
 
       - name: Install Hugo Extended
         uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3

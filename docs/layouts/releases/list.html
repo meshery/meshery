@@ -1,7 +1,7 @@
 {{ define "main" }}
 {{ $sorted := partial "sort-releases.html" .Pages }}
 {{ .Content }}
-<table>
+<table class="reference-table-legacy-stripe">
 <thead>
 <tr><th scope="col"> Version </th><th scope="col"> Date </th></tr>
 </thead>
