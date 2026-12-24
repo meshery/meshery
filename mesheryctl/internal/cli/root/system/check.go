@@ -341,8 +341,17 @@ func isDockerAccessError(err error) bool {
 		return true
 	}
 	// crypto/tls sets this when the server rejects the certificate.
-	var opErr *net.OpError
-	return errors.As(err, &opErr) && opErr.Op == "remote error"
+	for err != nil {
+		var opErr *net.OpError
+		if !errors.As(err, &opErr) {
+			return false
+		}
+		if opErr.Op == "remote error" {
+			return true
+		}
+		err = opErr.Err
+	}
+	return false
 }
 
 // Run healthchecks to verify if docker is running and active
@@ -371,12 +380,13 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 		defer cancel()
 		_, err = dockerCli.Ping(ctx)
 		if err != nil {
+			connFailed := dockerclient.IsErrConnectionFailed(err)
 			// Docker answered with an error, timed out or refused access, so starting it won't help
-			startWontHelp := !dockerclient.IsErrConnectionFailed(err) || isDockerAccessError(err)
+			startWontHelp := !connFailed || isDockerAccessError(err)
 			if hc.Options.IsPreRunE && startWontHelp {
 				return ErrDockerContext(err)
 			}
-			if !isLocalhost && (!hc.Options.PrintLogs || !startWontHelp) {
+			if !isLocalhost && (!hc.Options.PrintLogs || connFailed) {
 				return wrapDockerContextError(err, hc)
 			}
 			if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation

@@ -1,8 +1,10 @@
 package system
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
 	"flag"
@@ -11,15 +13,18 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	dockerconfig "github.com/docker/cli/cli/config"
+	dockerclient "github.com/docker/docker/client"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
@@ -476,6 +481,121 @@ func TestDockerCheckAccess(t *testing.T) {
 			reachable := !tt.wantPrompt && tt.wantErr == ""
 			assert.Equal(t, reachable, strings.Contains(buf.String(), "Docker is running"))
 			assert.Equal(t, reachable, failure == 0)
+		})
+	}
+}
+
+func TestIsDockerAccessError(t *testing.T) {
+	remoteErr := &net.OpError{Op: "remote error", Err: fmt.Errorf("tls: bad certificate")}
+
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "permission", err: &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.EACCES)}, want: true},
+		{name: "certificate verification", err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}, want: true},
+		{name: "remote error", err: remoteErr, want: true},
+		{name: "remote error inside another OpError", err: &net.OpError{Op: "read", Err: remoteErr}, want: true},
+		{name: "certificate rejected by an HTTPS proxy", err: pingThroughRejectingProxy(t), want: true},
+		{name: "connection refused", err: &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, isDockerAccessError(fmt.Errorf("error during connect: %w", tt.err)))
+		})
+	}
+}
+
+// pingThroughRejectingProxy returns the error from pinging Docker through an HTTPS
+// proxy that needs a client certificate.
+func pingThroughRejectingProxy(t *testing.T) error {
+	t.Helper()
+	proxy := httptest.NewUnstartedServer(http.NotFoundHandler())
+	// With TLS 1.2 the rejection is always part of the handshake.
+	proxy.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MaxVersion: tls.VersionTLS12}
+	proxy.StartTLS()
+	t.Cleanup(proxy.Close)
+
+	proxyURL, err := url.Parse(proxy.URL)
+	assert.NoError(t, err)
+	roots := x509.NewCertPool()
+	roots.AddCert(proxy.Certificate())
+	cli, err := dockerclient.NewClientWithOpts(
+		dockerclient.WithHost("tcp://docker.invalid:2376"),
+		dockerclient.WithHTTPClient(&http.Client{Transport: &http.Transport{
+			Proxy:           http.ProxyURL(proxyURL),
+			TLSClientConfig: &tls.Config{RootCAs: roots},
+		}}),
+	)
+	assert.NoError(t, err)
+	t.Cleanup(func() { _ = cli.Close() })
+
+	_, err = cli.Ping(context.Background())
+	assert.ErrorContains(t, err, "proxyconnect")
+	return err
+}
+
+// With a remote Meshery endpoint, `system check` fails when Docker refuses access.
+// If Docker answers with an error or times out, the check carries on.
+func TestSystemCheckRemoteEndpoint(t *testing.T) {
+	if utils.RerunWithoutDockerTLSEnv(t) {
+		return
+	}
+
+	tests := []struct {
+		name     string
+		setup    func(t *testing.T)
+		want     string
+		wantFail bool
+	}{
+		{name: "no permission on the socket", want: "permission denied", wantFail: true, setup: func(t *testing.T) {
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				t.Skip("needs a user that socket permissions apply to")
+			}
+			host := startFakeDockerDaemon(t)
+			assert.NoError(t, os.Chmod(strings.TrimPrefix(host, "unix://"), 0))
+			t.Setenv("DOCKER_HOST", host)
+		}},
+		{name: "missing client certificate", want: "remote error: tls", wantFail: true, setup: func(t *testing.T) {
+			requireClientCert(t, tls.VersionTLS12)
+		}},
+		{name: "Docker answers with an error", want: "Client sent an HTTP request to an HTTPS server", setup: func(t *testing.T) {
+			server := httptest.NewTLSServer(http.NotFoundHandler())
+			t.Cleanup(server.Close)
+			t.Setenv("DOCKER_HOST", "tcp://"+server.Listener.Addr().String())
+		}},
+		{name: "Docker never answers", want: "context deadline exceeded", setup: func(t *testing.T) {
+			silent, err := net.Listen("tcp", "127.0.0.1:0")
+			assert.NoError(t, err)
+			t.Cleanup(func() { _ = silent.Close() })
+			t.Setenv("DOCKER_HOST", "tcp://"+silent.Addr().String())
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupContextTestEnv(t)
+			t.Setenv("DOCKER_CONTEXT", "")
+			tt.setup(t)
+			buf := setupSystemOutCmdTest(t)
+			previousTimeout, previousFailure := dockerPingTimeout, failure
+			dockerPingTimeout = 500 * time.Millisecond
+			t.Cleanup(func() { dockerPingTimeout, failure = previousTimeout, previousFailure })
+
+			hc, err := NewHealthChecker(&HealthCheckOptions{PrintLogs: true, RunDockerChecks: true})
+			assert.NoError(t, err)
+			hc.context.Endpoint = "http://203.0.113.5:9081"
+
+			err = hc.Run()
+			if tt.wantFail {
+				assert.Equal(t, ErrDockerContextCode, errors.GetCode(err))
+				assert.ErrorContains(t, err, tt.want)
+			} else {
+				assert.NoError(t, err)
+				assert.Contains(t, buf.String(), tt.want)
+			}
 		})
 	}
 }
