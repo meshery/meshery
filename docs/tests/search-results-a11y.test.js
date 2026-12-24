@@ -120,18 +120,24 @@ function runSearchRender() {
 
 test('search page renders h2 result headings under h1 and hides decorative bullets', () => {
   assert.match(searchHtml, /<h1\b[^>]*id="search-title"/);
-  const { created, statusTexts } = runSearchRender();
+  const { resultsAppended, statusTexts } = runSearchRender();
 
   assert.deepEqual(statusTexts, ['1 result found.']);
-  const titles = created.filter(el => el.spec.includes('search-result-title'));
-  assert.equal(titles.length, 1);
+  assert.equal(resultsAppended.length, 1, 'expected results list to be appended to #search-results');
+
+  const listItems = resultsAppended[0].items.filter(el => el.spec.includes('search-result-item'));
+  assert.equal(listItems.length, 1, 'expected one rendered .search-result-item');
+
+  const titles = listItems[0].items.filter(el => el.spec.includes('search-result-title'));
+  assert.equal(titles.length, 1, 'expected title heading attached inside .search-result-item');
   assert.match(titles[0].spec, /^<h2\b[^>]*>$/);
   assert.doesNotMatch(titles[0].spec, /^<h3\b/);
 
-  const bullets = created.filter(el => el.spec.includes('search-result-bullet'));
-  assert.equal(bullets.length, 1);
+  const bullets = titles[0].items.filter(el => el.spec.includes('search-result-bullet'));
+  assert.equal(bullets.length, 1, 'expected decorative bullet attached inside <h2>');
   assert.match(bullets[0].spec, /\baria-hidden="true"/);
 
   assert.match(searchCss, /\.search-result-title\s*\{[^}]*font-weight:\s*400;/);
   assert.match(searchCss, /\.search-result-title\s*\{[^}]*margin-top:\s*1\.2rem;/);
+  assert.match(searchCss, /\.search-result-title\s*\{[^}]*margin-bottom:\s*1\.6rem;/);
 });
