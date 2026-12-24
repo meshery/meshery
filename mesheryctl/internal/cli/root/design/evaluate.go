@@ -65,6 +65,9 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 	`,
 	Args: cobra.MaximumNArgs(1),
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		evaluateFlags.OutputFormat = strings.ToLower(strings.TrimSpace(evaluateFlags.OutputFormat))
 		if err := mesheryctlflags.ValidateCmdFlags(cmd, evaluateFlags); err != nil {
 			return err
 		}
