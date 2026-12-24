@@ -1,0 +1,518 @@
+=== RUN   TestPublishCmd_PreRunEArgCount
+--- PASS: TestPublishCmd_PreRunEArgCount (0.00s)
+=== RUN   TestPublishCmd_InvalidCredentials
+--- PASS: TestPublishCmd_InvalidCredentials (0.00s)
+=== RUN   TestPublishCmdReportsWhyTheCredentialWasRejected
+--- PASS: TestPublishCmdReportsWhyTheCredentialWasRejected (0.00s)
+PASS
+ok  	github.com/meshery/meshery/mesheryctl/internal/cli/root/registry	0.280s
+=== RUN   TestErrGenerateComponentFormat
+--- PASS: TestErrGenerateComponentFormat (0.00s)
+=== RUN   TestRegistryErrors_NilErrorPanicGuards
+=== RUN   TestRegistryErrors_NilErrorPanicGuards/ErrUpdateRegistry_with_nil_error
+=== RUN   TestRegistryErrors_NilErrorPanicGuards/ErrGenerateModel_with_nil_error
+=== RUN   TestRegistryErrors_NilErrorPanicGuards/ErrGenerateComponent_with_nil_error
+=== RUN   TestRegistryErrors_NilErrorPanicGuards/ErrUpdateModel_with_nil_error
+=== RUN   TestRegistryErrors_NilErrorPanicGuards/ErrUpdateComponent_with_nil_error
+=== RUN   TestRegistryErrors_NilErrorPanicGuards/ErrParsingSheet_with_nil_error
+=== RUN   TestRegistryErrors_NilErrorPanicGuards/ErrParsingRelationship_with_nil_error
+=== RUN   TestRegistryErrors_NilErrorPanicGuards/ErrPublish_with_nil_error
+=== RUN   TestRegistryErrors_NilErrorPanicGuards/ErrModelGenerationFailed_with_nil_error
+=== RUN   TestRegistryErrors_NilErrorPanicGuards/ErrPurgeReadModelsDir_with_nil_error
+=== RUN   TestRegistryErrors_NilErrorPanicGuards/ErrPurgeRemove_with_nil_error
+--- PASS: TestRegistryErrors_NilErrorPanicGuards (0.00s)
+    --- PASS: TestRegistryErrors_NilErrorPanicGuards/ErrUpdateRegistry_with_nil_error (0.00s)
+    --- PASS: TestRegistryErrors_NilErrorPanicGuards/ErrGenerateModel_with_nil_error (0.00s)
+    --- PASS: TestRegistryErrors_NilErrorPanicGuards/ErrGenerateComponent_with_nil_error (0.00s)
+    --- PASS: TestRegistryErrors_NilErrorPanicGuards/ErrUpdateModel_with_nil_error (0.00s)
+    --- PASS: TestRegistryErrors_NilErrorPanicGuards/ErrUpdateComponent_with_nil_error (0.00s)
+    --- PASS: TestRegistryErrors_NilErrorPanicGuards/ErrParsingSheet_with_nil_error (0.00s)
+    --- PASS: TestRegistryErrors_NilErrorPanicGuards/ErrParsingRelationship_with_nil_error (0.00s)
+    --- PASS: TestRegistryErrors_NilErrorPanicGuards/ErrPublish_with_nil_error (0.00s)
+    --- PASS: TestRegistryErrors_NilErrorPanicGuards/ErrModelGenerationFailed_with_nil_error (0.00s)
+    --- PASS: TestRegistryErrors_NilErrorPanicGuards/ErrPurgeReadModelsDir_with_nil_error (0.00s)
+    --- PASS: TestRegistryErrors_NilErrorPanicGuards/ErrPurgeRemove_with_nil_error (0.00s)
+=== RUN   TestErrUpdateRegistry_NilAndCustomErrors
+--- PASS: TestErrUpdateRegistry_NilAndCustomErrors (0.00s)
+=== RUN   TestErrParsingSheetFormat
+--- PASS: TestErrParsingSheetFormat (0.00s)
+=== RUN   TestGenerateCmdFlags
+=== RUN   TestGenerateCmdFlags/timeout_flag_exists_with_correct_default
+=== RUN   TestGenerateCmdFlags/latest-only_flag_exists_with_correct_default
+=== RUN   TestGenerateCmdFlags/model_flag_exists
+=== RUN   TestGenerateCmdFlags/output_flag_exists_with_correct_default
+--- PASS: TestGenerateCmdFlags (0.00s)
+    --- PASS: TestGenerateCmdFlags/timeout_flag_exists_with_correct_default (0.00s)
+    --- PASS: TestGenerateCmdFlags/latest-only_flag_exists_with_correct_default (0.00s)
+    --- PASS: TestGenerateCmdFlags/model_flag_exists (0.00s)
+    --- PASS: TestGenerateCmdFlags/output_flag_exists_with_correct_default (0.00s)
+=== RUN   TestGenerateCmdTimeoutFlagParsing
+=== RUN   TestGenerateCmdTimeoutFlagParsing/Parse_5_minutes
+=== RUN   TestGenerateCmdTimeoutFlagParsing/Parse_10_minutes
+=== RUN   TestGenerateCmdTimeoutFlagParsing/Parse_1_hour
+=== RUN   TestGenerateCmdTimeoutFlagParsing/Parse_30_seconds
+=== RUN   TestGenerateCmdTimeoutFlagParsing/Parse_complex_duration
+--- PASS: TestGenerateCmdTimeoutFlagParsing (0.00s)
+    --- PASS: TestGenerateCmdTimeoutFlagParsing/Parse_5_minutes (0.00s)
+    --- PASS: TestGenerateCmdTimeoutFlagParsing/Parse_10_minutes (0.00s)
+    --- PASS: TestGenerateCmdTimeoutFlagParsing/Parse_1_hour (0.00s)
+    --- PASS: TestGenerateCmdTimeoutFlagParsing/Parse_30_seconds (0.00s)
+    --- PASS: TestGenerateCmdTimeoutFlagParsing/Parse_complex_duration (0.00s)
+=== RUN   TestGenerateCmdLatestOnlyFlagParsing
+=== RUN   TestGenerateCmdLatestOnlyFlagParsing/Parse_true
+=== RUN   TestGenerateCmdLatestOnlyFlagParsing/Parse_false
+--- PASS: TestGenerateCmdLatestOnlyFlagParsing (0.00s)
+    --- PASS: TestGenerateCmdLatestOnlyFlagParsing/Parse_true (0.00s)
+    --- PASS: TestGenerateCmdLatestOnlyFlagParsing/Parse_false (0.00s)
+=== RUN   TestGenerateCmdMutualExclusivity
+--- PASS: TestGenerateCmdMutualExclusivity (0.00s)
+=== RUN   TestGenerateCmdRequiredTogether
+--- PASS: TestGenerateCmdRequiredTogether (0.00s)
+=== RUN   TestGenerateCmdHelp
+--- PASS: TestGenerateCmdHelp (0.00s)
+=== RUN   TestGenerateCmdExamples
+--- PASS: TestGenerateCmdExamples (0.00s)
+=== RUN   TestDefaultModelTimeoutConstant
+--- PASS: TestDefaultModelTimeoutConstant (0.00s)
+=== RUN   TestGenerationOptionsCreation
+=== RUN   TestGenerationOptionsCreation/Default_options
+=== RUN   TestGenerationOptionsCreation/Custom_timeout_with_latest_only
+=== RUN   TestGenerationOptionsCreation/Short_timeout
+--- PASS: TestGenerationOptionsCreation (0.00s)
+    --- PASS: TestGenerationOptionsCreation/Default_options (0.00s)
+    --- PASS: TestGenerationOptionsCreation/Custom_timeout_with_latest_only (0.00s)
+    --- PASS: TestGenerationOptionsCreation/Short_timeout (0.00s)
+=== RUN   TestPreRunEValidation
+=== RUN   TestPreRunEValidation/No_input_source_specified
+--- PASS: TestPreRunEValidation (0.22s)
+    --- PASS: TestPreRunEValidation/No_input_source_specified (0.22s)
+=== RUN   TestCheckRegistryPrerequisites
+=== RUN   TestCheckRegistryPrerequisites/not_in_a_git_repository
+=== RUN   TestCheckRegistryPrerequisites/remote_URL_does_not_contain_meshery
+=== RUN   TestCheckRegistryPrerequisites/nonmatching_repository_under_meshery_organization_is_rejected
+=== RUN   TestCheckRegistryPrerequisites/nonmatching_origin_with_matching_upstream_is_accepted
+=== RUN   TestCheckRegistryPrerequisites/valid_meshery_origin_remote_at_repository_root
+=== RUN   TestCheckRegistryPrerequisites/valid_upstream_remote_with_origin_missing
+=== RUN   TestCheckRegistryPrerequisites/immediate_subdirectory_of_fork_with_models_folder
+=== RUN   TestCheckRegistryPrerequisites/child_directory_whose_default_output_does_not_resolve_to_root_models_is_rejected
+=== RUN   TestCheckRegistryPrerequisites/deep_nested_subdirectory_outside_allowed_locations
+--- PASS: TestCheckRegistryPrerequisites (0.04s)
+    --- PASS: TestCheckRegistryPrerequisites/not_in_a_git_repository (0.00s)
+    --- PASS: TestCheckRegistryPrerequisites/remote_URL_does_not_contain_meshery (0.00s)
+    --- PASS: TestCheckRegistryPrerequisites/nonmatching_repository_under_meshery_organization_is_rejected (0.00s)
+    --- PASS: TestCheckRegistryPrerequisites/nonmatching_origin_with_matching_upstream_is_accepted (0.00s)
+    --- PASS: TestCheckRegistryPrerequisites/valid_meshery_origin_remote_at_repository_root (0.00s)
+    --- PASS: TestCheckRegistryPrerequisites/valid_upstream_remote_with_origin_missing (0.00s)
+    --- PASS: TestCheckRegistryPrerequisites/immediate_subdirectory_of_fork_with_models_folder (0.01s)
+    --- PASS: TestCheckRegistryPrerequisites/child_directory_whose_default_output_does_not_resolve_to_root_models_is_rejected (0.00s)
+    --- PASS: TestCheckRegistryPrerequisites/deep_nested_subdirectory_outside_allowed_locations (0.01s)
+=== RUN   TestPreRunEPrerequisiteFailure
+--- PASS: TestPreRunEPrerequisiteFailure (0.06s)
+=== RUN   TestCheckRegistryPrerequisites_GoModFallbackAndCredentialRedaction
+--- PASS: TestCheckRegistryPrerequisites_GoModFallbackAndCredentialRedaction (0.03s)
+=== RUN   TestIsMesheryRepoURL
+=== RUN   TestIsMesheryRepoURL/https://github.com/meshery/meshery.git
+=== RUN   TestIsMesheryRepoURL/https://github.com/meshery/meshery
+=== RUN   TestIsMesheryRepoURL/git@github.com:meshery/meshery.git
+=== RUN   TestIsMesheryRepoURL/git@github.com:myfork/meshery.git
+=== RUN   TestIsMesheryRepoURL/git@github.com:myfork/meshery
+=== RUN   TestIsMesheryRepoURL/ssh://git@github.com/meshery/meshery.git
+=== RUN   TestIsMesheryRepoURL/https://github.com/meshery/meshkit.git
+=== RUN   TestIsMesheryRepoURL/https://github.com/meshery/schemas.git
+=== RUN   TestIsMesheryRepoURL/https://github.com/someone/other-project.git
+=== RUN   TestIsMesheryRepoURL/#00
+--- PASS: TestIsMesheryRepoURL (0.00s)
+    --- PASS: TestIsMesheryRepoURL/https://github.com/meshery/meshery.git (0.00s)
+    --- PASS: TestIsMesheryRepoURL/https://github.com/meshery/meshery (0.00s)
+    --- PASS: TestIsMesheryRepoURL/git@github.com:meshery/meshery.git (0.00s)
+    --- PASS: TestIsMesheryRepoURL/git@github.com:myfork/meshery.git (0.00s)
+    --- PASS: TestIsMesheryRepoURL/git@github.com:myfork/meshery (0.00s)
+    --- PASS: TestIsMesheryRepoURL/ssh://git@github.com/meshery/meshery.git (0.00s)
+    --- PASS: TestIsMesheryRepoURL/https://github.com/meshery/meshkit.git (0.00s)
+    --- PASS: TestIsMesheryRepoURL/https://github.com/meshery/schemas.git (0.00s)
+    --- PASS: TestIsMesheryRepoURL/https://github.com/someone/other-project.git (0.00s)
+    --- PASS: TestIsMesheryRepoURL/#00 (0.00s)
+=== RUN   TestIsMesheryGoMod
+=== RUN   TestIsMesheryGoMod/exact_module_match
+=== RUN   TestIsMesheryGoMod/prefix_match_is_rejected
+=== RUN   TestIsMesheryGoMod/match_inside_comment_is_rejected
+=== RUN   TestIsMesheryGoMod/different_module
+--- PASS: TestIsMesheryGoMod (0.00s)
+    --- PASS: TestIsMesheryGoMod/exact_module_match (0.00s)
+    --- PASS: TestIsMesheryGoMod/prefix_match_is_rejected (0.00s)
+    --- PASS: TestIsMesheryGoMod/match_inside_comment_is_rejected (0.00s)
+    --- PASS: TestIsMesheryGoMod/different_module (0.00s)
+=== RUN   TestGenerateCmdArgs
+=== RUN   TestGenerateCmdArgs/Zero_arguments_succeeds
+=== RUN   TestGenerateCmdArgs/One_unexpected_argument_returns_error
+=== RUN   TestGenerateCmdArgs/Multiple_unexpected_arguments_returns_error
+--- PASS: TestGenerateCmdArgs (0.00s)
+    --- PASS: TestGenerateCmdArgs/Zero_arguments_succeeds (0.00s)
+    --- PASS: TestGenerateCmdArgs/One_unexpected_argument_returns_error (0.00s)
+    --- PASS: TestGenerateCmdArgs/Multiple_unexpected_arguments_returns_error (0.00s)
+=== RUN   TestGenerateCmd_InvalidCredentials
+
+⏱️ Starting model generation at 20:02:51
+   Output directory: C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01MAM6AA275Y2D3PZ6PNMM5JTE\mesheryctl\internal\cli\root\registry\models
+   Logs directory: C:\Users\poona\.meshery\logs\registry
+   Per-model timeout: 5m0s
+
+📊 Connecting to Google Spreadsheet...
+--- PASS: TestGenerateCmd_InvalidCredentials (0.01s)
+=== RUN   TestRequiredGenerationTabIDsAcceptZero
+=== RUN   TestRequiredGenerationTabIDsAcceptZero/Models=0_Components=7_Relationships=9
+=== RUN   TestRequiredGenerationTabIDsAcceptZero/Models=7_Components=0_Relationships=9
+=== RUN   TestRequiredGenerationTabIDsAcceptZero/Models=7_Components=9_Relationships=0
+--- PASS: TestRequiredGenerationTabIDsAcceptZero (0.00s)
+    --- PASS: TestRequiredGenerationTabIDsAcceptZero/Models=0_Components=7_Relationships=9 (0.00s)
+    --- PASS: TestRequiredGenerationTabIDsAcceptZero/Models=7_Components=0_Relationships=9 (0.00s)
+    --- PASS: TestRequiredGenerationTabIDsAcceptZero/Models=7_Components=9_Relationships=0 (0.00s)
+=== RUN   TestGenerateCmdMissingRequiredSpreadsheetTab
+=== RUN   TestGenerateCmdMissingRequiredSpreadsheetTab/missing_Models
+
+⏱️ Starting model generation at 20:02:51
+   Output directory: C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01MAM6AA275Y2D3PZ6PNMM5JTE\mesheryctl\internal\cli\root\registry\models
+   Logs directory: C:\Users\poona\.meshery\logs\registry
+   Per-model timeout: 5m0s
+
+📊 Connecting to Google Spreadsheet...
+✅ Connected to spreadsheet successfully
+=== RUN   TestGenerateCmdMissingRequiredSpreadsheetTab/missing_Components
+
+⏱️ Starting model generation at 20:02:51
+   Output directory: C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01MAM6AA275Y2D3PZ6PNMM5JTE\mesheryctl\internal\cli\root\registry\models
+   Logs directory: C:\Users\poona\.meshery\logs\registry
+   Per-model timeout: 5m0s
+
+📊 Connecting to Google Spreadsheet...
+✅ Connected to spreadsheet successfully
+=== RUN   TestGenerateCmdMissingRequiredSpreadsheetTab/missing_Relationships
+
+⏱️ Starting model generation at 20:02:51
+   Output directory: C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01MAM6AA275Y2D3PZ6PNMM5JTE\mesheryctl\internal\cli\root\registry\models
+   Logs directory: C:\Users\poona\.meshery\logs\registry
+   Per-model timeout: 5m0s
+
+📊 Connecting to Google Spreadsheet...
+✅ Connected to spreadsheet successfully
+--- PASS: TestGenerateCmdMissingRequiredSpreadsheetTab (0.04s)
+    --- PASS: TestGenerateCmdMissingRequiredSpreadsheetTab/missing_Models (0.00s)
+    --- PASS: TestGenerateCmdMissingRequiredSpreadsheetTab/missing_Components (0.00s)
+    --- PASS: TestGenerateCmdMissingRequiredSpreadsheetTab/missing_Relationships (0.00s)
+=== RUN   TestGenerateCmdReportsFailureOnce
+
+⏱️ Starting model generation at 20:02:51
+   Output directory: C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01MAM6AA275Y2D3PZ6PNMM5JTE\mesheryctl\internal\cli\root\registry\models
+   Logs directory: C:\Users\poona\.meshery\logs\registry
+   Per-model timeout: 5m0s
+
+📁 Using individual CSV files for generation:
+   Model CSV: C:\Users\poona\AppData\Local\Temp\TestGenerateCmdReportsFailureOnce1259440389\001\empty.csv
+   Component CSV: C:\Users\poona\AppData\Local\Temp\TestGenerateCmdReportsFailureOnce1259440389\001\empty.csv
+
+🔄 Generating models and components...
+   (Each model has a timeout of 5m0s )
+
+
+❌ Model generation completed with errors after 0s
+   Check error logs at: C:\Users\poona\.meshery\logs\registry\registry-errors.log
+
+📋 Generation Summary:
+   Output: C:\Users\poona\.no-mistakes\worktrees\5d12af8e6f36\01MAM6AA275Y2D3PZ6PNMM5JTE\mesheryctl\internal\cli\root\registry\models
+   Logs: C:\Users\poona\.meshery\logs\registry
+   Total time: 0s
+
+    testing.go:1619: TempDir RemoveAll cleanup: unlinkat C:\Users\poona\AppData\Local\Temp\TestGenerateCmdReportsFailureOnce1259440389\001\empty.csv: The process cannot access the file because it is being used by another process.
+--- FAIL: TestGenerateCmdReportsFailureOnce (1.73s)
+=== RUN   TestHandleSpreadsheetResponseError
+=== RUN   TestHandleSpreadsheetResponseError/Direct_network_or_request_error_preserved
+=== RUN   TestHandleSpreadsheetResponseError/Non-200_HTTP_status_code_403_preserved
+=== RUN   TestHandleSpreadsheetResponseError/Non-200_HTTP_status_code_404_preserved
+=== RUN   TestHandleSpreadsheetResponseError/Nil_response_with_nil_error_formats_empty_response_diagnostic
+=== RUN   TestHandleSpreadsheetResponseError/Non-nil_error_with_non-200_HTTP_status_code_appends_status
+--- PASS: TestHandleSpreadsheetResponseError (0.00s)
+    --- PASS: TestHandleSpreadsheetResponseError/Direct_network_or_request_error_preserved (0.00s)
+    --- PASS: TestHandleSpreadsheetResponseError/Non-200_HTTP_status_code_403_preserved (0.00s)
+    --- PASS: TestHandleSpreadsheetResponseError/Non-200_HTTP_status_code_404_preserved (0.00s)
+    --- PASS: TestHandleSpreadsheetResponseError/Nil_response_with_nil_error_formats_empty_response_diagnostic (0.00s)
+    --- PASS: TestHandleSpreadsheetResponseError/Non-nil_error_with_non-200_HTTP_status_code_appends_status (0.00s)
+=== RUN   TestValidateModelSourceName
+=== RUN   TestValidateModelSourceName/lowercase_with_hyphens
+=== RUN   TestValidateModelSourceName/digits
+=== RUN   TestValidateModelSourceName/empty
+=== RUN   TestValidateModelSourceName/uppercase
+=== RUN   TestValidateModelSourceName/underscore
+=== RUN   TestValidateModelSourceName/path_separator
+=== RUN   TestValidateModelSourceName/too_long
+--- PASS: TestValidateModelSourceName (0.00s)
+    --- PASS: TestValidateModelSourceName/lowercase_with_hyphens (0.00s)
+    --- PASS: TestValidateModelSourceName/digits (0.00s)
+    --- PASS: TestValidateModelSourceName/empty (0.00s)
+    --- PASS: TestValidateModelSourceName/uppercase (0.00s)
+    --- PASS: TestValidateModelSourceName/underscore (0.00s)
+    --- PASS: TestValidateModelSourceName/path_separator (0.00s)
+    --- PASS: TestValidateModelSourceName/too_long (0.00s)
+=== RUN   TestDetectSourceKind
+=== RUN   TestDetectSourceKind/github_https
+=== RUN   TestDetectSourceKind/github_www
+=== RUN   TestDetectSourceKind/git_scheme
+=== RUN   TestDetectSourceKind/git_scheme_on_another_host
+=== RUN   TestDetectSourceKind/artifact_hub
+=== RUN   TestDetectSourceKind/http_manifest
+=== RUN   TestDetectSourceKind/unsupported_scheme
+=== RUN   TestDetectSourceKind/not_a_url
+=== RUN   TestDetectSourceKind/empty
+--- PASS: TestDetectSourceKind (0.00s)
+    --- PASS: TestDetectSourceKind/github_https (0.00s)
+    --- PASS: TestDetectSourceKind/github_www (0.00s)
+    --- PASS: TestDetectSourceKind/git_scheme (0.00s)
+    --- PASS: TestDetectSourceKind/git_scheme_on_another_host (0.00s)
+    --- PASS: TestDetectSourceKind/artifact_hub (0.00s)
+    --- PASS: TestDetectSourceKind/http_manifest (0.00s)
+    --- PASS: TestDetectSourceKind/unsupported_scheme (0.00s)
+    --- PASS: TestDetectSourceKind/not_a_url (0.00s)
+    --- PASS: TestDetectSourceKind/empty (0.00s)
+=== RUN   TestBuildModelSource
+=== RUN   TestBuildModelSource/derives_kind,_registrant_and_display_name
+=== RUN   TestBuildModelSource/explicit_flags_override_the_derived_values
+=== RUN   TestBuildModelSource/http_source_defaults_the_registrant_to_meshery
+=== RUN   TestBuildModelSource/explicit_kind_matching_the_source
+=== RUN   TestBuildModelSource/explicit_kind_with_a_malformed_source
+=== RUN   TestBuildModelSource/explicit_artifacthub_kind_with_a_different_host
+=== RUN   TestBuildModelSource/explicit_github_kind_with_a_non-GitHub_git_URL
+=== RUN   TestBuildModelSource/invalid_source_kind
+=== RUN   TestBuildModelSource/missing_description
+=== RUN   TestBuildModelSource/missing_category
+=== RUN   TestBuildModelSource/description_over_the_schema_limit
+=== RUN   TestBuildModelSource/multibyte_description_at_the_schema_limit
+=== RUN   TestBuildModelSource/multibyte_description_over_the_schema_limit
+--- PASS: TestBuildModelSource (0.03s)
+    --- PASS: TestBuildModelSource/derives_kind,_registrant_and_display_name (0.00s)
+    --- PASS: TestBuildModelSource/explicit_flags_override_the_derived_values (0.00s)
+    --- PASS: TestBuildModelSource/http_source_defaults_the_registrant_to_meshery (0.00s)
+    --- PASS: TestBuildModelSource/explicit_kind_matching_the_source (0.00s)
+    --- PASS: TestBuildModelSource/explicit_kind_with_a_malformed_source (0.00s)
+    --- PASS: TestBuildModelSource/explicit_artifacthub_kind_with_a_different_host (0.00s)
+    --- PASS: TestBuildModelSource/explicit_github_kind_with_a_non-GitHub_git_URL (0.00s)
+    --- PASS: TestBuildModelSource/invalid_source_kind (0.00s)
+    --- PASS: TestBuildModelSource/missing_description (0.00s)
+    --- PASS: TestBuildModelSource/missing_category (0.00s)
+    --- PASS: TestBuildModelSource/description_over_the_schema_limit (0.00s)
+    --- PASS: TestBuildModelSource/multibyte_description_at_the_schema_limit (0.00s)
+    --- PASS: TestBuildModelSource/multibyte_description_over_the_schema_limit (0.00s)
+=== RUN   TestRegistryInitCreatesScaffold
+--- PASS: TestRegistryInitCreatesScaffold (0.05s)
+=== RUN   TestRegistryInitExistingManifest
+=== RUN   TestRegistryInitExistingManifest/refuses_to_overwrite_without_--force
+=== RUN   TestRegistryInitExistingManifest/overwrites_with_--force
+--- PASS: TestRegistryInitExistingManifest (0.05s)
+    --- PASS: TestRegistryInitExistingManifest/refuses_to_overwrite_without_--force (0.03s)
+    --- PASS: TestRegistryInitExistingManifest/overwrites_with_--force (0.02s)
+=== RUN   TestRegistryInitExistingModelWithoutManifest
+--- PASS: TestRegistryInitExistingModelWithoutManifest (0.03s)
+=== RUN   TestRegistryInitPlaceholderFailureLeavesNoManifest
+--- PASS: TestRegistryInitPlaceholderFailureLeavesNoManifest (0.02s)
+=== RUN   TestWriteManifest
+--- PASS: TestWriteManifest (0.02s)
+=== RUN   TestRegistryInitModelPathIsAFile
+--- PASS: TestRegistryInitModelPathIsAFile (0.00s)
+=== RUN   TestRegistryInitArgs
+=== RUN   TestRegistryInitArgs/one_valid_name
+=== RUN   TestRegistryInitArgs/no_name
+=== RUN   TestRegistryInitArgs/two_names
+=== RUN   TestRegistryInitArgs/invalid_name
+--- PASS: TestRegistryInitArgs (0.00s)
+    --- PASS: TestRegistryInitArgs/one_valid_name (0.00s)
+    --- PASS: TestRegistryInitArgs/no_name (0.00s)
+    --- PASS: TestRegistryInitArgs/two_names (0.00s)
+    --- PASS: TestRegistryInitArgs/invalid_name (0.00s)
+=== RUN   TestRegistryInitRequiredFlags
+=== RUN   TestRegistryInitRequiredFlags/source
+=== RUN   TestRegistryInitRequiredFlags/category
+=== RUN   TestRegistryInitRequiredFlags/sub-category
+=== RUN   TestRegistryInitRequiredFlags/description
+--- PASS: TestRegistryInitRequiredFlags (0.20s)
+    --- PASS: TestRegistryInitRequiredFlags/source (0.04s)
+    --- PASS: TestRegistryInitRequiredFlags/category (0.05s)
+    --- PASS: TestRegistryInitRequiredFlags/sub-category (0.06s)
+    --- PASS: TestRegistryInitRequiredFlags/description (0.04s)
+=== RUN   TestFailedWritesLeaveNoPartialFiles
+=== RUN   TestFailedWritesLeaveNoPartialFiles/placeholder
+=== RUN   TestFailedWritesLeaveNoPartialFiles/new_manifest
+=== RUN   TestFailedWritesLeaveNoPartialFiles/forced_manifest
+--- PASS: TestFailedWritesLeaveNoPartialFiles (0.02s)
+    --- PASS: TestFailedWritesLeaveNoPartialFiles/placeholder (0.00s)
+    --- PASS: TestFailedWritesLeaveNoPartialFiles/new_manifest (0.01s)
+    --- PASS: TestFailedWritesLeaveNoPartialFiles/forced_manifest (0.01s)
+=== RUN   TestParseSourceURLRequiresHostname
+--- PASS: TestParseSourceURLRequiresHostname (0.00s)
+=== RUN   TestWriteIfMissingRejectsDanglingSymlink
+--- PASS: TestWriteIfMissingRejectsDanglingSymlink (0.00s)
+=== RUN   TestCreateNewFailureKeepsAFileMovedIntoPlace
+    init_test.go:559: this platform can't rename over an open file: rename C:\Users\poona\AppData\Local\Temp\TestCreateNewFailureKeepsAFileMovedIntoPlace1982403522\001\other.yaml C:\Users\poona\AppData\Local\Temp\TestCreateNewFailureKeepsAFileMovedIntoPlace1982403522\001\model-source.yaml: Access is denied.
+--- SKIP: TestCreateNewFailureKeepsAFileMovedIntoPlace (0.01s)
+=== RUN   TestDefaultModelsLocation
+=== RUN   TestDefaultModelsLocation/from_repo_root
+=== RUN   TestDefaultModelsLocation/from_repo_root_without_models_dir_when_parent_has_models_dir
+=== RUN   TestDefaultModelsLocation/from_subdirectory
+=== RUN   TestDefaultModelsLocation/from_subdirectory_containing_go.mod_resolves_to_parent_models
+=== RUN   TestDefaultModelsLocation/no_models_directory_falls_back_to_repo-root_assumption
+--- PASS: TestDefaultModelsLocation (0.02s)
+    --- PASS: TestDefaultModelsLocation/from_repo_root (0.00s)
+    --- PASS: TestDefaultModelsLocation/from_repo_root_without_models_dir_when_parent_has_models_dir (0.00s)
+    --- PASS: TestDefaultModelsLocation/from_subdirectory (0.00s)
+    --- PASS: TestDefaultModelsLocation/from_subdirectory_containing_go.mod_resolves_to_parent_models (0.00s)
+    --- PASS: TestDefaultModelsLocation/no_models_directory_falls_back_to_repo-root_assumption (0.00s)
+=== RUN   TestResolveOutputLocation
+=== RUN   TestResolveOutputLocation/absolute_location_is_used_as_given
+=== RUN   TestResolveOutputLocation/absolute_location_is_cleaned
+=== RUN   TestResolveOutputLocation/relative_location_resolves_against_the_working_directory
+=== RUN   TestResolveOutputLocation/relative_parent_location_resolves_against_the_working_directory
+--- PASS: TestResolveOutputLocation (0.00s)
+    --- PASS: TestResolveOutputLocation/absolute_location_is_used_as_given (0.00s)
+    --- PASS: TestResolveOutputLocation/absolute_location_is_cleaned (0.00s)
+    --- PASS: TestResolveOutputLocation/relative_location_resolves_against_the_working_directory (0.00s)
+    --- PASS: TestResolveOutputLocation/relative_parent_location_resolves_against_the_working_directory (0.00s)
+=== RUN   TestPublishCmd_PreRunEArgCount
+--- PASS: TestPublishCmd_PreRunEArgCount (0.00s)
+=== RUN   TestPublishCmd_InvalidCredentials
+--- PASS: TestPublishCmd_InvalidCredentials (0.00s)
+=== RUN   TestWebsiteSystem_WriteFailure
+open C:\nonexistent\invalid\dir\that\cannot\exist\data.js: The system cannot find the path specified. | Short Description: error creating file at C:\nonexistent\invalid\dir\that\cannot\exist\data.js | Probable Cause: invalid path provided.insufficient permissions | Suggested Remediation: provide a valid path.retry by using an absolute path.check for sufficient permissions for the user
+--- PASS: TestWebsiteSystem_WriteFailure (0.00s)
+=== RUN   TestSpreadsheetRequestError_Non200Status
+--- PASS: TestSpreadsheetRequestError_Non200Status (0.00s)
+=== RUN   TestSpreadsheetRequestError_EmptyResponse
+--- PASS: TestSpreadsheetRequestError_EmptyResponse (0.00s)
+=== RUN   TestMesherySystem_Unsupported
+--- PASS: TestMesherySystem_Unsupported (0.00s)
+=== RUN   TestErrPublish_MesherySystem
+--- PASS: TestErrPublish_MesherySystem (0.00s)
+=== RUN   TestResolveRemoteProviderModelsDir
+--- PASS: TestResolveRemoteProviderModelsDir (0.00s)
+=== RUN   TestRemoteProviderSystem_AbsoluteModelsOutputPath
+--- PASS: TestRemoteProviderSystem_AbsoluteModelsOutputPath (0.02s)
+=== RUN   TestPlanModelVersions
+=== RUN   TestPlanModelVersions/prereleases_sort_by_real_semver,_not_lexically
+=== RUN   TestPlanModelVersions/retain_N_keeps_the_N_most_recent
+=== RUN   TestPlanModelVersions/mixed_v-prefix_and_bare_versions_parse_together
+=== RUN   TestPlanModelVersions/non-version_file_and_directory_entries_are_left_untouched
+=== RUN   TestPlanModelVersions/single_version_model_is_left_untouched
+=== RUN   TestPlanModelVersions/zero_parseable_version_directories
+--- PASS: TestPlanModelVersions (0.10s)
+    --- PASS: TestPlanModelVersions/prereleases_sort_by_real_semver,_not_lexically (0.03s)
+    --- PASS: TestPlanModelVersions/retain_N_keeps_the_N_most_recent (0.02s)
+    --- PASS: TestPlanModelVersions/mixed_v-prefix_and_bare_versions_parse_together (0.02s)
+    --- PASS: TestPlanModelVersions/non-version_file_and_directory_entries_are_left_untouched (0.01s)
+    --- PASS: TestPlanModelVersions/single_version_model_is_left_untouched (0.01s)
+    --- PASS: TestPlanModelVersions/zero_parseable_version_directories (0.01s)
+=== RUN   TestPurgeIgnoresNotesDirectory
+--- PASS: TestPurgeIgnoresNotesDirectory (0.01s)
+=== RUN   TestPlanModelVersionsRequiresDefinition
+--- PASS: TestPlanModelVersionsRequiresDefinition (0.03s)
+=== RUN   TestPlanModelVersionsUnreadableNestedDirectory
+    purge_test.go:182: directory permissions are not enforced
+--- SKIP: TestPlanModelVersionsUnreadableNestedDirectory (0.02s)
+=== RUN   TestPlanModelVersionsUnreadableVersionDirectory
+    purge_test.go:200: directory permissions are not enforced
+--- SKIP: TestPlanModelVersionsUnreadableVersionDirectory (0.01s)
+=== RUN   TestPlanModelVersionsIgnoresSymlinks
+--- PASS: TestPlanModelVersionsIgnoresSymlinks (0.02s)
+=== RUN   TestBuildExcludeSet
+=== RUN   TestBuildExcludeSet/defaults_only
+=== RUN   TestBuildExcludeSet/additions_appended,_not_replacing_defaults
+=== RUN   TestBuildExcludeSet/whitespace_and_empty_entries_are_ignored
+--- PASS: TestBuildExcludeSet (0.00s)
+    --- PASS: TestBuildExcludeSet/defaults_only (0.00s)
+    --- PASS: TestBuildExcludeSet/additions_appended,_not_replacing_defaults (0.00s)
+    --- PASS: TestBuildExcludeSet/whitespace_and_empty_entries_are_ignored (0.00s)
+=== RUN   TestBuildPurgePlan
+=== RUN   TestBuildPurgePlan/default_exclusions_honoured,_retain=1
+=== RUN   TestBuildPurgePlan/retain=2_keeps_two_most_recent
+=== RUN   TestBuildPurgePlan/--exclude_adds_to,_not_replaces,_default_exclusions
+--- PASS: TestBuildPurgePlan (0.04s)
+    --- PASS: TestBuildPurgePlan/default_exclusions_honoured,_retain=1 (0.00s)
+    --- PASS: TestBuildPurgePlan/retain=2_keeps_two_most_recent (0.00s)
+    --- PASS: TestBuildPurgePlan/--exclude_adds_to,_not_replaces,_default_exclusions (0.00s)
+=== RUN   TestPurgeCmdRunE_DryRunRemovesNothing
+--- PASS: TestPurgeCmdRunE_DryRunRemovesNothing (0.02s)
+=== RUN   TestPurgeCmdRunE_RemovesOldVersions
+--- PASS: TestPurgeCmdRunE_RemovesOldVersions (0.03s)
+=== RUN   TestPurgeCmdRunE_PropagatesRemovalFailures
+    purge_test.go:390: 
+        	Error Trace:	C:/Users/poona/.no-mistakes/worktrees/5d12af8e6f36/01MAM6AA275Y2D3PZ6PNMM5JTE/mesheryctl/internal/cli/root/registry/purge_test.go:390
+        	Error:      	An error is expected but got nil.
+        	Test:       	TestPurgeCmdRunE_PropagatesRemovalFailures
+--- FAIL: TestPurgeCmdRunE_PropagatesRemovalFailures (0.02s)
+=== RUN   TestPurgeCmdRunE_InvalidRetain
+--- PASS: TestPurgeCmdRunE_InvalidRetain (0.00s)
+=== RUN   TestApplyPurgePlanRefusesPathOutsideModelsDir
+--- PASS: TestApplyPurgePlanRefusesPathOutsideModelsDir (0.01s)
+=== RUN   TestPluralize
+--- PASS: TestPluralize (0.00s)
+=== RUN   TestPurgeCmdRunE_MissingModelsDirDoesNotCrash
+--- PASS: TestPurgeCmdRunE_MissingModelsDirDoesNotCrash (0.00s)
+=== RUN   TestPurgeCmdFlags
+=== RUN   TestPurgeCmdFlags/retain
+=== RUN   TestPurgeCmdFlags/exclude
+=== RUN   TestPurgeCmdFlags/dry-run
+=== RUN   TestPurgeCmdFlags/yes
+--- PASS: TestPurgeCmdFlags (0.00s)
+    --- PASS: TestPurgeCmdFlags/retain (0.00s)
+    --- PASS: TestPurgeCmdFlags/exclude (0.00s)
+    --- PASS: TestPurgeCmdFlags/dry-run (0.00s)
+    --- PASS: TestPurgeCmdFlags/yes (0.00s)
+=== RUN   TestPurgeCmdArgs
+--- PASS: TestPurgeCmdArgs (0.00s)
+=== RUN   TestErrSheetCredentialKeepsTheCause
+--- PASS: TestErrSheetCredentialKeepsTheCause (0.00s)
+=== RUN   TestPublishCmdReportsWhyTheCredentialWasRejected
+--- PASS: TestPublishCmdReportsWhyTheCredentialWasRejected (0.00s)
+=== RUN   TestInvokeCompUpdate_ComponentsSheetError
+--- PASS: TestInvokeCompUpdate_ComponentsSheetError (0.00s)
+=== RUN   TestUpdateCmd_InvalidCredentials
+--- PASS: TestUpdateCmd_InvalidCredentials (0.00s)
+=== RUN   TestErrUpdateRegistry_WithNon200Status
+--- PASS: TestErrUpdateRegistry_WithNon200Status (0.00s)
+=== RUN   TestInvokeCompUpdate_Summary
+open C:\Users\poona\AppData\Local\Temp\TestInvokeCompUpdate_Summary1892002165\001\models\aerokube\2.8.1\v1.0.0\components\Missing.json: The system cannot find the file specified. | Short Description: error updating component Missing of model aerokube  | Probable Cause: Component does not exist.Component definition is corrupted | Suggested Remediation: Ensure existence of component, check for typo in component name.Regenerate corrupted component
+open C:\Users\poona\AppData\Local\Temp\TestInvokeCompUpdate_Summary1892002165\001\models\aerokube\2.8.2\v1.0.0\components\Missing.json: The system cannot find the file specified. | Short Description: error updating component Missing of model aerokube  | Probable Cause: Component does not exist.Component definition is corrupted | Suggested Remediation: Ensure existence of component, check for typo in component name.Regenerate corrupted component
+open C:\Users\poona\AppData\Local\Temp\TestInvokeCompUpdate_Summary1892002165\001\models\aerokube\2.8.3\v1.0.0\components\Missing.json: The system cannot find the file specified. | Short Description: error updating component Missing of model aerokube  | Probable Cause: Component does not exist.Component definition is corrupted | Suggested Remediation: Ensure existence of component, check for typo in component name.Regenerate corrupted component
+open C:\Users\poona\AppData\Local\Temp\TestInvokeCompUpdate_Summary1892002165\001\models\ghost\1.0.0\v1.0.0\components\Missing.json: The system cannot find the file specified. | Short Description: error updating component Missing of model ghost  | Probable Cause: Component does not exist.Component definition is corrupted | Suggested Remediation: Ensure existence of component, check for typo in component name.Regenerate corrupted component
+--- PASS: TestInvokeCompUpdate_Summary (0.13s)
+=== RUN   TestUpdateCmd_RejectsUnexpectedArguments
+=== RUN   TestUpdateCmd_RejectsUnexpectedArguments/no_arguments_is_accepted
+=== RUN   TestUpdateCmd_RejectsUnexpectedArguments/a_model_name_is_not_a_positional_argument
+=== RUN   TestUpdateCmd_RejectsUnexpectedArguments/several_arguments_are_rejected
+--- PASS: TestUpdateCmd_RejectsUnexpectedArguments (0.00s)
+    --- PASS: TestUpdateCmd_RejectsUnexpectedArguments/no_arguments_is_accepted (0.00s)
+    --- PASS: TestUpdateCmd_RejectsUnexpectedArguments/a_model_name_is_not_a_positional_argument (0.00s)
+    --- PASS: TestUpdateCmd_RejectsUnexpectedArguments/several_arguments_are_rejected (0.00s)
+=== RUN   TestRegistryUpdate_ExecuteFailsBeforeRunningOnUnexpectedArgument
+Error: unexpected argument(s) ["my-model"]: registry update takes no arguments; select a model with --model | Short Description: Invalid Argument | Probable Cause: Invalid Argument | Suggested Remediation: Please check the arguments passed
+Usage:
+  registry update [flags]
+
+Examples:
+
+// Update models from Meshery Integration Spreadsheet
+mesheryctl registry update --spreadsheet-id [id] --spreadsheet-cred "$CRED" -i [path to the directory containing models].
+
+// Updating models in the meshery/meshery repository based on the spreadsheet
+mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw --spreadsheet-cred "$CRED"
+
+// Updating models in the meshery/meshery repository based on flag
+mesheryctl registry update --spreadsheet-id 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw --spreadsheet-cred "$CRED" --model "[model-name]"
+	
+
+Flags:
+  -h, --help                      help for update
+  -i, --input string              relative or absolute input path to the models directory; when unset, the repo-root models directory is auto-detected (models from the repo root, ../models from a subdirectory) (default "./models")
+  -m, --model string              specific model name to be generated
+      --spreadsheet-cred string   base64 encoded credential to download the spreadsheet
+      --spreadsheet-id string     spreadsheet ID for the integration spreadsheet
+
+--- PASS: TestRegistryUpdate_ExecuteFailsBeforeRunningOnUnexpectedArgument (0.04s)
+FAIL
+FAIL	github.com/meshery/meshery/mesheryctl/internal/cli/root/registry	3.442s
+FAIL
