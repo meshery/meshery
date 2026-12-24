@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -228,49 +229,49 @@ func getAllAIConnections(req *http.Request, provider models.Provider, userID str
 	const pageSize = 100
 	var all []*connections.Connection
 	seenIDs := make(map[string]struct{})
-	seenPages := make(map[string]struct{})
+	expectedTotal := -1
 	for pageNum := 0; ; pageNum++ {
 		page, err := provider.GetConnections(req, userID, pageNum, pageSize, "", "", "", nil, []string{aiConnectionKind}, []string{aiConnectionType}, "")
 		if err != nil {
 			return nil, err
 		}
-		if page == nil || len(page.Connections) == 0 {
-			break
+		if page == nil {
+			return nil, fmt.Errorf("provider returned no AI connections page")
 		}
-
-		pageJSON, err := json.Marshal(page.Connections)
-		if err != nil {
-			return nil, err
+		if expectedTotal == -1 {
+			expectedTotal = page.TotalCount
+		} else if page.TotalCount != expectedTotal {
+			return nil, fmt.Errorf("AI connection total changed during pagination: expected %d, got %d", expectedTotal, page.TotalCount)
 		}
-		pageKey := string(pageJSON)
-		if _, seen := seenPages[pageKey]; seen {
-			break
+		if expectedTotal < 0 {
+			return nil, fmt.Errorf("provider returned a negative AI connection total")
 		}
-		seenPages[pageKey] = struct{}{}
-
-		pageAdvanced := false
+		added := 0
 		for _, conn := range page.Connections {
 			if conn == nil {
+				return nil, fmt.Errorf("provider returned a nil AI connection")
+			}
+			if conn.ID == uuid.Nil {
+				return nil, fmt.Errorf("provider returned an AI connection without a stable ID")
+			}
+			id := conn.ID.String()
+			if _, seen := seenIDs[id]; seen {
 				continue
 			}
-			if conn.ID != uuid.Nil {
-				id := conn.ID.String()
-				if _, seen := seenIDs[id]; seen {
-					continue
-				}
-				seenIDs[id] = struct{}{}
-			}
+			seenIDs[id] = struct{}{}
+			added++
 			all = append(all, conn)
-			pageAdvanced = true
 		}
-		if !pageAdvanced {
-			break
+		if len(seenIDs) > expectedTotal {
+			return nil, fmt.Errorf("provider returned more than %d AI connections", expectedTotal)
 		}
-		if len(all) >= page.TotalCount || len(page.Connections) < pageSize {
-			break
+		if len(seenIDs) >= expectedTotal {
+			return all, nil
+		}
+		if len(page.Connections) < pageSize || added == 0 {
+			return nil, fmt.Errorf("provider stopped after %d of %d AI connections: page %d returned %d rows, %d new", len(seenIDs), expectedTotal, pageNum, len(page.Connections), added)
 		}
 	}
-	return all, nil
 }
 
 func (h *Handler) buildProviderConfigFromConnection(token string, userID uuid.UUID, slug string, conn *connections.Connection, provider models.Provider) (ai.ProviderConfig, error) {

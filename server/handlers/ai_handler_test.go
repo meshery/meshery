@@ -82,7 +82,7 @@ func TestGetAIModelsAuthAndProviderGuards(t *testing.T) {
 	}
 }
 
-func TestGetAllAIConnectionsStopsOnRepeatedPage(t *testing.T) {
+func TestGetAllAIConnectionsRejectsRepeatedPage(t *testing.T) {
 	firstID := uuid.Must(uuid.NewV4())
 	secondID := uuid.Must(uuid.NewV4())
 	repeated := []*connections.Connection{
@@ -95,15 +95,36 @@ func TestGetAllAIConnectionsStopsOnRepeatedPage(t *testing.T) {
 	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/ai/models", nil)
-	got, err := getAllAIConnections(req, p, uuid.Must(uuid.NewV4()).String())
-	if err != nil {
-		t.Fatalf("get all AI connections: %v", err)
+	_, err := getAllAIConnections(req, p, uuid.Must(uuid.NewV4()).String())
+	if err == nil {
+		t.Fatal("expected repeated AI connection page to fail")
 	}
-	if len(got) != 2 {
-		t.Fatalf("expected repeated page to yield 2 unique connections, got %d", len(got))
+}
+
+func TestGetAllAIConnectionsRejectsCyclicPages(t *testing.T) {
+	ids := make([]uuid.UUID, 6)
+	pages := make(map[int]*connections.ConnectionPage)
+	for i := range ids {
+		ids[i] = uuid.Must(uuid.NewV4())
 	}
-	if got[0].ID != firstID || got[1].ID != secondID {
-		t.Fatalf("unexpected connection IDs: %+v", got)
+	for i := range 3 {
+		start := i
+		if i == 2 {
+			start = 0
+		}
+		pages[i] = &connections.ConnectionPage{
+			Connections: []*connections.Connection{
+				{ID: ids[start*2], Kind: aiConnectionKind, ConnectionType: aiConnectionType},
+				{ID: ids[start*2+1], Kind: aiConnectionKind, ConnectionType: aiConnectionType},
+			},
+			TotalCount: 6,
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/ai/models", nil)
+	_, err := getAllAIConnections(req, &aiTestProvider{pages: pages}, uuid.Must(uuid.NewV4()).String())
+	if err == nil {
+		t.Fatal("expected cyclic AI connection pages to fail")
 	}
 }
 
