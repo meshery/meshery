@@ -8247,6 +8247,114 @@
       "suggestedRemediation": [
         "Make sure Meshery Server can write to its database, then restart Meshery Server"
       ]
+    },
+    {
+      "code": "meshery-server-1532",
+      "moniker": "ErrProviderUnreachableCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1532",
+      "severity": "alert",
+      "shortDescription": "AI provider endpoint is unreachable",
+      "longDescription": "The AI provider endpoint could not be reached or returned an invalid response",
+      "probableCause": [
+        "The provider endpoint is down, misconfigured, or blocked by the network"
+      ],
+      "suggestedRemediation": [
+        "Verify the provider base URL and that the endpoint is reachable from Meshery"
+      ]
+    },
+    {
+      "code": "meshery-server-1533",
+      "moniker": "ErrUnauthorizedCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1533",
+      "severity": "alert",
+      "shortDescription": "AI provider authentication failed",
+      "longDescription": "The AI provider rejected the configured credentials",
+      "probableCause": [
+        "The API key is missing, invalid, or lacks access to the requested resource"
+      ],
+      "suggestedRemediation": [
+        "Update the provider credential and verify it is valid"
+      ]
+    },
+    {
+      "code": "meshery-server-1534",
+      "moniker": "ErrRateLimitedCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1534",
+      "severity": "alert",
+      "shortDescription": "AI provider rate limit exceeded",
+      "longDescription": "The AI provider returned a rate-limit response",
+      "probableCause": [
+        "Too many requests were sent to the provider"
+      ],
+      "suggestedRemediation": [
+        "Retry later or reduce the request frequency"
+      ]
+    },
+    {
+      "code": "meshery-server-1535",
+      "moniker": "ErrInvalidConfigCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1535",
+      "severity": "alert",
+      "shortDescription": "AI provider configuration is invalid",
+      "longDescription": "The AI provider configuration or request is invalid",
+      "probableCause": [
+        "The provider base URL, credential, model, or request payload is invalid"
+      ],
+      "suggestedRemediation": [
+        "Correct the provider configuration and try again"
+      ]
+    },
+    {
+      "code": "meshery-server-1536",
+      "moniker": "ErrProviderNotFoundCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1536",
+      "severity": "alert",
+      "shortDescription": "AI provider or model not found",
+      "longDescription": "The requested AI provider or model could not be found",
+      "probableCause": [
+        "The provider is not registered or the requested model does not exist"
+      ],
+      "suggestedRemediation": [
+        "Verify the provider name and model identifier"
+      ]
+    },
+    {
+      "code": "meshery-server-1537",
+      "moniker": "ErrContextCanceledCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1537",
+      "severity": "alert",
+      "shortDescription": "AI provider request timed out or was canceled",
+      "longDescription": "The AI provider request was canceled or exceeded its deadline",
+      "probableCause": [
+        "The caller canceled the request or the provider did not respond in time"
+      ],
+      "suggestedRemediation": [
+        "Retry the request or raise the timeout within the allowed limit"
+      ]
     }
   ],
   "schemaVersion": 2

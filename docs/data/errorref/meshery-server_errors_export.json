@@ -4660,6 +4660,60 @@
         "short_description": "Meshery Server could not index workspace design mappings",
         "probable_cause": "The database is read-only, locked by another process or not reachable",
         "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1532": {
+        "name": "ErrProviderUnreachableCode",
+        "code": "1532",
+        "severity": "Alert",
+        "long_description": "The AI provider endpoint could not be reached or returned an invalid response",
+        "short_description": "AI provider endpoint is unreachable",
+        "probable_cause": "The provider endpoint is down, misconfigured, or blocked by the network",
+        "suggested_remediation": "Verify the provider base URL and that the endpoint is reachable from Meshery"
+      },
+      "1533": {
+        "name": "ErrUnauthorizedCode",
+        "code": "1533",
+        "severity": "Alert",
+        "long_description": "The AI provider rejected the configured credentials",
+        "short_description": "AI provider authentication failed",
+        "probable_cause": "The API key is missing, invalid, or lacks access to the requested resource",
+        "suggested_remediation": "Update the provider credential and verify it is valid"
+      },
+      "1534": {
+        "name": "ErrRateLimitedCode",
+        "code": "1534",
+        "severity": "Alert",
+        "long_description": "The AI provider returned a rate-limit response",
+        "short_description": "AI provider rate limit exceeded",
+        "probable_cause": "Too many requests were sent to the provider",
+        "suggested_remediation": "Retry later or reduce the request frequency"
+      },
+      "1535": {
+        "name": "ErrInvalidConfigCode",
+        "code": "1535",
+        "severity": "Alert",
+        "long_description": "The AI provider configuration or request is invalid",
+        "short_description": "AI provider configuration is invalid",
+        "probable_cause": "The provider base URL, credential, model, or request payload is invalid",
+        "suggested_remediation": "Correct the provider configuration and try again"
+      },
+      "1536": {
+        "name": "ErrProviderNotFoundCode",
+        "code": "1536",
+        "severity": "Alert",
+        "long_description": "The requested AI provider or model could not be found",
+        "short_description": "AI provider or model not found",
+        "probable_cause": "The provider is not registered or the requested model does not exist",
+        "suggested_remediation": "Verify the provider name and model identifier"
+      },
+      "1537": {
+        "name": "ErrContextCanceledCode",
+        "code": "1537",
+        "severity": "Alert",
+        "long_description": "The AI provider request was canceled or exceeded its deadline",
+        "short_description": "AI provider request timed out or was canceled",
+        "probable_cause": "The caller canceled the request or the provider did not respond in time",
+        "suggested_remediation": "Retry the request or raise the timeout within the allowed limit"
       }
     }
   }

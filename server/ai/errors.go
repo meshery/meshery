@@ -2,19 +2,31 @@ package ai
 
 import (
 	"context"
-	"errors"
+	stderrors "errors"
 	"fmt"
 	"net/http"
+
+	"github.com/meshery/meshkit/errors"
+)
+
+// MeshKit error codes for AI provider failures.
+const (
+	ErrProviderUnreachableCode = "meshery-server-1532"
+	ErrUnauthorizedCode        = "meshery-server-1533"
+	ErrRateLimitedCode         = "meshery-server-1534"
+	ErrInvalidConfigCode       = "meshery-server-1535"
+	ErrProviderNotFoundCode    = "meshery-server-1536"
+	ErrContextCanceledCode     = "meshery-server-1537"
 )
 
 // Typed sentinel errors mapped from provider transport and HTTP failures.
 var (
-	ErrProviderUnreachable = errors.New("ai provider unreachable")
-	ErrUnauthorized        = errors.New("ai provider unauthorized")
-	ErrRateLimited         = errors.New("ai provider rate limited")
-	ErrInvalidConfig       = errors.New("ai provider invalid configuration")
-	ErrProviderNotFound    = errors.New("ai provider not found")
-	ErrContextCanceled     = errors.New("ai request canceled")
+	ErrProviderUnreachable = errors.New(ErrProviderUnreachableCode, errors.Alert, []string{"AI provider endpoint is unreachable"}, []string{"The AI provider endpoint could not be reached or returned an invalid response"}, []string{"The provider endpoint is down, misconfigured, or blocked by the network"}, []string{"Verify the provider base URL and that the endpoint is reachable from Meshery"})
+	ErrUnauthorized        = errors.New(ErrUnauthorizedCode, errors.Alert, []string{"AI provider authentication failed"}, []string{"The AI provider rejected the configured credentials"}, []string{"The API key is missing, invalid, or lacks access to the requested resource"}, []string{"Update the provider credential and verify it is valid"})
+	ErrRateLimited         = errors.New(ErrRateLimitedCode, errors.Alert, []string{"AI provider rate limit exceeded"}, []string{"The AI provider returned a rate-limit response"}, []string{"Too many requests were sent to the provider"}, []string{"Retry later or reduce the request frequency"})
+	ErrInvalidConfig       = errors.New(ErrInvalidConfigCode, errors.Alert, []string{"AI provider configuration is invalid"}, []string{"The AI provider configuration or request is invalid"}, []string{"The provider base URL, credential, model, or request payload is invalid"}, []string{"Correct the provider configuration and try again"})
+	ErrProviderNotFound    = errors.New(ErrProviderNotFoundCode, errors.Alert, []string{"AI provider or model not found"}, []string{"The requested AI provider or model could not be found"}, []string{"The provider is not registered or the requested model does not exist"}, []string{"Verify the provider name and model identifier"})
+	ErrContextCanceled     = errors.New(ErrContextCanceledCode, errors.Alert, []string{"AI provider request timed out or was canceled"}, []string{"The AI provider request was canceled or exceeded its deadline"}, []string{"The caller canceled the request or the provider did not respond in time"}, []string{"Retry the request or raise the timeout within the allowed limit"})
 )
 
 // ProviderError wraps a sanitized failure for a specific provider without
@@ -42,17 +54,17 @@ func ErrorCode(err error) string {
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, ErrInvalidConfig):
+	case stderrors.Is(err, ErrInvalidConfig):
 		return "invalid_config"
-	case errors.Is(err, ErrUnauthorized):
+	case stderrors.Is(err, ErrUnauthorized):
 		return "unauthorized"
-	case errors.Is(err, ErrRateLimited):
+	case stderrors.Is(err, ErrRateLimited):
 		return "rate_limited"
-	case errors.Is(err, ErrProviderNotFound):
+	case stderrors.Is(err, ErrProviderNotFound):
 		return "not_found"
-	case errors.Is(err, ErrContextCanceled), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case stderrors.Is(err, ErrContextCanceled), stderrors.Is(err, context.Canceled), stderrors.Is(err, context.DeadlineExceeded):
 		return "timeout_or_canceled"
-	case errors.Is(err, ErrProviderUnreachable):
+	case stderrors.Is(err, ErrProviderUnreachable):
 		return "unreachable"
 	default:
 		return "provider_error"
@@ -64,17 +76,17 @@ func SanitizedMessage(err error) string {
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, ErrInvalidConfig):
+	case stderrors.Is(err, ErrInvalidConfig):
 		return "provider configuration is invalid"
-	case errors.Is(err, ErrUnauthorized):
+	case stderrors.Is(err, ErrUnauthorized):
 		return "provider authentication failed"
-	case errors.Is(err, ErrRateLimited):
+	case stderrors.Is(err, ErrRateLimited):
 		return "provider rate limit exceeded"
-	case errors.Is(err, ErrProviderNotFound):
+	case stderrors.Is(err, ErrProviderNotFound):
 		return "provider or model not found"
-	case errors.Is(err, ErrContextCanceled), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case stderrors.Is(err, ErrContextCanceled), stderrors.Is(err, context.Canceled), stderrors.Is(err, context.DeadlineExceeded):
 		return "provider request timed out or was canceled"
-	case errors.Is(err, ErrProviderUnreachable):
+	case stderrors.Is(err, ErrProviderUnreachable):
 		return "provider endpoint is unreachable"
 	default:
 		return "provider request failed"
@@ -104,10 +116,10 @@ func MapTransportError(provider string, err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, context.Canceled) {
+	if stderrors.Is(err, context.Canceled) {
 		return &ProviderError{Provider: provider, Sentinel: ErrContextCanceled, Message: "request canceled"}
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if stderrors.Is(err, context.DeadlineExceeded) {
 		return &ProviderError{Provider: provider, Sentinel: ErrContextCanceled, Message: "request deadline exceeded"}
 	}
 	return &ProviderError{Provider: provider, Sentinel: ErrProviderUnreachable, Message: "request failed"}
