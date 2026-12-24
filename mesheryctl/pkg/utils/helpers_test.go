@@ -653,7 +653,7 @@ func TestAskForInputAnswerWithoutNewline(t *testing.T) {
 		got, err := AskForInput("Prompt", []string{"data1", "data2"})
 		_ = r.Close()
 		if wantErr {
-			if code := meshkiterrors.GetCode(err); err == nil || code != ErrReadInputCode {
+			if err == nil || meshkiterrors.GetCode(err) != ErrReadInputCode {
 				t.Errorf("AskForInput(%q) = %q, %v; want an error with code %q", input, got, err, ErrReadInputCode)
 			}
 			continue
