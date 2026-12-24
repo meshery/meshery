@@ -20,6 +20,8 @@ func TestErrorDescriptionsSeparateCause(t *testing.T) {
 		{"ErrLoadConfig", ErrLoadConfig(cause), "Error processing config: connection refused"},
 		{"ErrParseGithubFile", ErrParseGithubFile(cause, "https://github.com/meshery/meshery"), "Failed to parse github file: connection refused"},
 		{"ErrRequestResponse", ErrRequestResponse(cause), "Unable to create a response from request: connection refused"},
+		{"ErrCreateFile", ErrCreateFile("out/design.yaml", cause), "Failed to create the file at path out/design.yaml: connection refused"},
+		{"ErrRetrieveHomeDir", ErrRetrieveHomeDir(cause), "Failed to retrieve the home/root directory: connection refused"},
 	}
 
 	for _, tt := range tests {

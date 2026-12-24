@@ -835,7 +835,7 @@ func ErrHandlePagination(err error) error {
 func ErrCreateFile(filepath string, err error) error {
 	return errors.New(ErrCreateFileCode, errors.Alert,
 		[]string{"Error creating file"},
-		[]string{fmt.Sprintf("Failed to create the file at path: %s", filepath), err.Error()},
+		[]string{fmt.Sprintf("Failed to create the file at path %s: %v", filepath, err)},
 		[]string{"Insufficient disk space", " Filepath could be invalid", " Lack of permissions to create file at the specified path"},
 		[]string{"Verify that the file path is valid", " Ensure there is sufficient disk space available", " Check your permissions for the specified path"})
 }
@@ -843,7 +843,7 @@ func ErrCreateFile(filepath string, err error) error {
 func ErrRetrieveHomeDir(err error) error {
 	return errors.New(ErrRetrieveHomeDirCode, errors.Alert,
 		[]string{"Error retrieving user home/root directory"},
-		[]string{"Failed to retrieve the home/root directory,", err.Error()},
+		[]string{"Failed to retrieve the home/root directory: " + err.Error()},
 		[]string{"Operating system environment issue or insufficient permissions."},
 		[]string{"Ensure that the operating system environment is set up correctly and run the application with elevated privileges."})
 }
