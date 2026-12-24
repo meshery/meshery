@@ -461,11 +461,12 @@ rules govern it:
   remote cluster, and costs API calls only while the connection is already
   broken.
 - **A broker that is not ready is waited for within the connection.** When the
-  first attach finds the `meshery-nats-auth` token or the broker endpoint
-  missing, or the data handler fails to start, it keeps one startup retry
+  first attach finds the `meshery-nats-auth` token missing, finds neither a
+  published broker endpoint nor a managed port-forward, or sees its data handler
+  fail to start (which closes that broker connection), it keeps one startup retry
   (`brokerStartupRetry`, `server/models/broker_supervisor.go`) that rereads the
   token and endpoint outside the connection locks on each recheck. The problem
-  is reported once, not on every recheck. It attaches
+  is reported once per retry, not on every recheck. It attaches
   once both the token and a route to the broker are available, using the latest
   inputs of the same live session. The retry stops when its lifecycle ends, a new
   session starts, the deployment mode changes, the connection is removed, or an
