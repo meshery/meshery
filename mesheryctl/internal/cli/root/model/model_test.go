@@ -12,6 +12,7 @@ import (
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -49,23 +50,41 @@ func captureStdout(t *testing.T, fn func()) string {
 func TestModelCount(t *testing.T) {
 	tests := []struct {
 		name           string
+		statusCode     int
 		responseBody   string
 		expectedOutput string
+		expectErrCode  string
 	}{
 		{
 			name:           "displays total model count from first page",
+			statusCode:     http.StatusOK,
 			responseBody:   `{"page":0,"page_size":1,"total_count":42,"models":[]}`,
 			expectedOutput: "Total number of models: 42\n",
 		},
 		{
 			name:           "displays zero when total_count is omitted",
+			statusCode:     http.StatusOK,
 			responseBody:   `{"page":0,"page_size":1,"models":[]}`,
 			expectedOutput: "No models found\n",
 		},
 		{
 			name:           "displays zero when total_count is null",
+			statusCode:     http.StatusOK,
 			responseBody:   `{"page":0,"page_size":1,"total_count":null,"models":[]}`,
 			expectedOutput: "No models found\n",
+		},
+		{
+			name:           "displays zero when response body is null",
+			statusCode:     http.StatusOK,
+			responseBody:   `null`,
+			expectedOutput: "No models found\n",
+		},
+		{
+			name:           "returns error and prints no count on server error",
+			statusCode:     http.StatusInternalServerError,
+			responseBody:   `internal server error`,
+			expectedOutput: "",
+			expectErrCode:  utils.ErrMesheryServerInternalErrorCode,
 		},
 	}
 
@@ -100,7 +119,7 @@ func TestModelCount(t *testing.T) {
 				gotPage = q.Get("page")
 				gotPageSize = q.Get("pageSize")
 				hasLegacy = q.Has("pagesize")
-				return httpmock.NewStringResponse(http.StatusOK, tt.responseBody), nil
+				return httpmock.NewStringResponse(tt.statusCode, tt.responseBody), nil
 			})
 
 			var execErr error
@@ -109,12 +128,18 @@ func TestModelCount(t *testing.T) {
 				execErr = ModelCmd.Execute()
 			})
 
-			require.NoError(t, execErr)
 			assert.Equal(t, 1, callCount)
 			assert.Equal(t, "0", gotPage)
 			assert.Equal(t, "1", gotPageSize)
 			assert.False(t, hasLegacy, "expected canonical camelCase pageSize, not legacy pagesize")
-			assert.Equal(t, tt.expectedOutput, output)
+			if tt.expectErrCode != "" {
+				require.Error(t, execErr)
+				assert.Equal(t, tt.expectErrCode, meshkiterrors.GetCode(execErr))
+				assert.Empty(t, output)
+			} else {
+				require.NoError(t, execErr)
+				assert.Equal(t, tt.expectedOutput, output)
+			}
 		})
 	}
 }
