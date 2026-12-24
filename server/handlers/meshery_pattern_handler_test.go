@@ -1049,6 +1049,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 		err          error
 		eventBuilder *_events.EventBuilder
 		provider     models.Provider
+		wantStatus   int
 		wantCode     string
 	}{
 		{
@@ -1057,6 +1058,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 			err:          saveErr,
 			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
 			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantStatus:   http.StatusBadRequest,
 			wantCode:     models.ErrInvalidDesignVersionCode,
 		},
 		{
@@ -1065,6 +1067,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 			err:          fmt.Errorf("storage unavailable"),
 			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
 			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantStatus:   http.StatusInternalServerError,
 			wantCode:     ErrSavePatternCode,
 		},
 		{
@@ -1073,6 +1076,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 			err:          nil,
 			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
 			provider:     &mockPatternHandlerProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}},
+			wantStatus:   http.StatusInternalServerError,
 			wantCode:     ErrSavePatternCode,
 		},
 		{
@@ -1081,6 +1085,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 			err:          saveErr,
 			eventBuilder: nil,
 			provider:     nil,
+			wantStatus:   http.StatusBadRequest,
 			wantCode:     models.ErrInvalidDesignVersionCode,
 		},
 		{
@@ -1089,6 +1094,7 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 			err:          fmt.Errorf("storage unavailable"),
 			eventBuilder: _events.NewEvent().FromOwner(userID).WithCategory("pattern").WithAction(models.Create),
 			provider:     typedNilProvider,
+			wantStatus:   http.StatusInternalServerError,
 			wantCode:     ErrSavePatternCode,
 		},
 	}
@@ -1108,8 +1114,8 @@ func TestHandleProviderPatternSaveError_NilDependencies_DoesNotPanic(t *testing.
 
 			h.handleProviderPatternSaveError(rec, tc.eventBuilder, userID, tc.body, tc.err, tc.provider, "test-token")
 
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("expected status 400 Bad Request, got %d (body: %s)", rec.Code, rec.Body.String())
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("expected status %d, got %d (body: %s)", tc.wantStatus, rec.Code, rec.Body.String())
 			}
 			if !strings.Contains(rec.Body.String(), tc.wantCode) {
 				t.Errorf("expected response to contain %q, got %s", tc.wantCode, rec.Body.String())
