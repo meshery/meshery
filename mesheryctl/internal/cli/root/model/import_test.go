@@ -8,11 +8,14 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 
 	// this import will be kept during the /api/meshmodels deprecation window
 	// https://github.com/meshery/schemas/blob/1ff443e239d14d2a4415e4dca2bdfa4e306b52e2/build/lib/config.js#L116
@@ -559,5 +562,24 @@ func TestBuildEntityTypeLineHandlesBothUnknownCasings(t *testing.T) {
 					"Error encountered while importing model broken-model")
 			})
 		}
+	}
+}
+
+// A path that does not exist is a mesheryctl file read error, not a server one.
+func TestImportModelMissingPathIsFileReadError(t *testing.T) {
+	setupModelImportTest(t)
+	missing := filepath.Join(t.TempDir(), "nosuch.tar")
+	ModelCmd.SetArgs([]string{"import", "-f", missing})
+
+	err := ModelCmd.Execute()
+	if err == nil {
+		t.Fatal("expected an error for a path that does not exist")
+	}
+	if code := meshkiterrors.GetCode(err); code != utils.ErrFileReadCode {
+		t.Errorf("got error code %q, want %q", code, utils.ErrFileReadCode)
+	}
+	// The user needs the path to fix the command, so it must stay in the text.
+	if !strings.Contains(err.Error(), missing) {
+		t.Errorf("error %q does not name the missing path %q", err.Error(), missing)
 	}
 }
