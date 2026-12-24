@@ -9,14 +9,8 @@ on:
         type: string
     
     outputs:
-      test-report-artifact:
-        value: ${{ jobs.test-e2e.outputs.test-report-artifact }}
       allure-results-artifact:
         value: ${{ jobs.test-e2e.outputs.allure-results-artifact }}
-      playwright-traces-artifact:
-        value: ${{ jobs.test-e2e.outputs.playwright-traces-artifact }}
-      playwright-report-artifact:
-        value: ${{ jobs.test-e2e.outputs.playwright-report-artifact }}
     
     secrets:
       # Named for the organization secret it is fed from, deliberately. This
@@ -47,14 +41,17 @@ permissions:
 
 jobs:
   test-e2e:
-    name: E2E Tests
+    name: E2E Tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
 
     outputs:
-      test-report-artifact: e2e-test-report
       allure-results-artifact: allure-results
-      playwright-traces-artifact: playwright-traces
-      playwright-report-artifact: playwright-report
     
     steps:
       - name: Harden Runner
@@ -144,8 +141,19 @@ jobs:
   
       - name: Run Meshery UI and Server
         run: |
+          # Host networking is deliberate: Kind writes a kubeconfig whose API
+          # server is https://127.0.0.1:<port> on this runner, and the
+          # connection tests upload that kubeconfig to Meshery Server. In a
+          # bridge-networked container 127.0.0.1 is the container itself, so
+          # the server can register the cluster but can never reach its API
+          # server, the connection never reaches `connected`, and the
+          # transition/delete/propagation tests self-skip. On the host
+          # network the uploaded kubeconfig works as written (the API server
+          # certificate already covers 127.0.0.1), and PORT keeps the server
+          # on the 9081 the Playwright config expects.
           docker run -d \
-            -p 9081:8080 \
+            --network host \
+            -e PORT=9081 \
             --name meshery \
             meshery-server:ci
 
@@ -167,10 +175,16 @@ jobs:
           # static token last refreshed 2024-03-08 and has expired.
           PROVIDER_TOKEN: ${{ secrets.REMOTE_PROVIDER_TEST_USER_TOKEN }}
         run: |
+          # Invoke Playwright directly (not via `make ui-test-e2e-*`) so this
+          # job can thread Playwright's --shard through to the matrix shard.
+          # Replicates the make recipe's empty-.env sourcing exactly.
+          touch .env
+          set -a; . ./.env; set +a
+          cd ui
           if [ "${{ github.event_name }}" = "push" ]; then
-            make ui-test-e2e-full
+            npm run test:e2e:ci:full -- --shard=${{ matrix.shard }}/4
           else
-            make ui-test-e2e-local
+            npm run test:e2e:ci:local -- --shard=${{ matrix.shard }}/4
           fi
         # Deliberately tolerated here so the artifact upload below still runs on
         # a failing suite; the verdict is enforced by the gate at the end of the
@@ -181,6 +195,7 @@ jobs:
         uses: ./.github/actions/upload-test-artifacts
         with:
           include-pr-metadata: ${{ github.event_name == 'pull_request' }}
+          artifact-suffix: -${{ matrix.shard }}
 
       # The gate. Without it this job reported success no matter what Playwright
       # said: across the 20 "Meshery Build And Test" runs to 2026-08-05 the E2E

@@ -372,6 +372,20 @@ describe('ConnectionTable', () => {
     });
   });
 
+  it('passes a search containing a literal % to the connections query as typed', async () => {
+    // Regression for #22148: decoding the already-decoded query threw URIError.
+    router.query = { con_q: '100%' };
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(getConnectionsQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: '100%' }),
+        undefined,
+      );
+    });
+  });
+
   it('goes back to the first page in the same URL update when rows per page changes', async () => {
     router.query = { con_page: '2' };
 

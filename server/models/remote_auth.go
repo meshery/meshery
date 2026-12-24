@@ -614,7 +614,10 @@ func (l *RemoteProvider) VerifyToken(tokenString string) (*jwt.MapClaims, error)
 	}
 
 	var jtk map[string]interface{}
-	t, _ := base64.RawStdEncoding.DecodeString(x[1])
+	t, err := base64.RawURLEncoding.DecodeString(x[1])
+	if err != nil {
+		return nil, ErrPraseUnverified(err)
+	}
 	if err := json.Unmarshal(t, &jtk); err != nil {
 		return nil, ErrPraseUnverified(err)
 	}

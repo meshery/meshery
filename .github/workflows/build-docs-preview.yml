@@ -21,14 +21,12 @@ concurrency:
 jobs:
   build-docs-preview:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     # Runs on `closed` too, but only to hand the PR number and action to
     # deploy-docs-preview.yml, which removes the preview. Skipping the whole job
     # on `closed` left this run "skipped", so the post-build workflow (which
     # needs a successful run) never fired and closed PRs' previews were never
     # removed. Build steps are skipped individually instead.
-    env:
-      HUGO_VERSION: 0.157.0
-
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
@@ -46,12 +44,6 @@ jobs:
           # docs-only previews triggered from pull_request.
           sparse-checkout: |
             docs
-
-      - name: Install Hugo CLI
-        if: github.event.action != 'closed'
-        run: |
-          wget -O ${{ runner.temp }}/hugo.deb https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.deb \
-          && sudo dpkg -i ${{ runner.temp }}/hugo.deb
 
       - name: Install Dart Sass
         if: github.event.action != 'closed'
@@ -109,6 +101,22 @@ jobs:
           User-agent: *
           Disallow: /
           ROBOTS
+
+      - name: Test the built search page
+        if: github.event.action != 'closed'
+        run: node --test docs/tests/search-page.test.js
+
+      - name: Test keyboard navigation in the built docs
+        if: github.event.action != 'closed'
+        run: node --test docs/tests/skip-link.test.js
+
+      - name: Test validation fields in the HTML and Markdown API references
+        if: github.event.action != 'closed'
+        run: node --test docs/tests/validation-reference.test.js
+
+      - name: Check the Markdown permission reference against the synced keys
+        if: github.event.action != 'closed'
+        run: python3 docs/tests/test_permission_keys.py
 
       - name: Stage preview artifact
         # upload-artifact v4 flattens a path list of one directory, so a closed

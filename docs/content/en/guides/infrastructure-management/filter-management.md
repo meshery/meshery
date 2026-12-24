@@ -57,7 +57,7 @@ The `--name` flag applies only to local file imports. Remote URL imports do not 
 The Filters page lists every filter you own, in grid or table view. Filter the list by **Visibility** (Public, Private, and, when the Catalog is enabled, Published). Each filter offers these actions:
 
 - **Config**: edit the filter's configuration.
-- **Download**: download the filter binary.
+- **Download**: download the filter binary. The progress indicator stays visible while Meshery retrieves the file, then clears on success or failure. A failed download shows an error notification.
 - **Filter Information**: view the filter's details.
 - **Clone**: copy a published filter into your own filters.
 {{% /tab %}}
@@ -93,7 +93,7 @@ If your provider enables the [Meshery Catalog](https://meshery.io/catalog) and y
 Select one or more filters in table view and click the delete icon, then confirm **Delete**.
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
-Delete by name, ID, or a unique prefix of either. If the prefix matches more than one filter, Meshery deletes the first match, so use the full name or ID when in doubt.
+Delete by name, ID, or a unique prefix of either. ID prefixes are resolved first: when exactly one filter ID starts with the argument, that filter is deleted without consulting names. Otherwise the argument is matched against names, and an exact name match takes precedence over longer names sharing the prefix. If an ID prefix or name matches more than one filter (for example, two filters with the same name), the command fails and lists the matches, so use the full ID to select a filter unambiguously.
 
 ```bash
 mesheryctl filter delete "rate-limit"

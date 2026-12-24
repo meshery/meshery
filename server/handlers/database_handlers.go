@@ -11,12 +11,25 @@ import (
 	"time"
 
 	"github.com/meshery/meshery/server/models"
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	system "github.com/meshery/schemas/models/v1beta1/system"
 	"github.com/spf13/viper"
 )
 
 func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
+	if h == nil || h.dbHandler == nil || h.dbHandler.DB == nil {
+		err := ErrObtainDatabaseHandler()
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(w, err, http.StatusInternalServerError)
+		return
+	}
+	if r == nil || r.URL == nil {
+		writeJSONError(w, "request cannot be nil", http.StatusBadRequest)
+		return
+	}
 	var tables []system.SystemDatabaseTable
 	var recordCount int
 	var totalTables int64
@@ -73,7 +86,7 @@ func (h *Handler) GetSystemDatabase(w http.ResponseWriter, r *http.Request, _ *m
 	if err != nil {
 		fmt.Println(err)
 	}
-	if _, err := fmt.Fprint(w, string(val)); err != nil {
+	if _, err := fmt.Fprint(w, string(val)); err != nil && h.log != nil {
 		h.log.Error(err)
 	}
 }
@@ -321,7 +334,11 @@ func (h *Handler) ResetSystemDatabase(w http.ResponseWriter, r *http.Request, _ 
 			// recreated, so GetConnections (which LEFT JOINs
 			// environment_connection_mappings) returned 500 until a restart.
 			if err := models.AutoMigrateSystemTables(dbHandler); err != nil {
-				return ErrMigrateDatabaseTables(err)
+				if mkerrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode {
+					return ErrMigrateDatabaseTables(err)
+				}
+				// This optional lookup index must not prevent reset completion.
+				h.log.Error(err)
 			}
 
 			rm, err := registry.NewRegistryManager(dbHandler)

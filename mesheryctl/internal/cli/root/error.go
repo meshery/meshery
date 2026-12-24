@@ -41,17 +41,27 @@ var (
 )
 
 func ErrProcessingConfig(err error) error {
-	return errors.New(ErrProcessingConfigCode, errors.Alert, []string{"Error processing config"}, []string{"Error processing config", err.Error()}, []string{}, []string{})
+	e := errors.New(ErrProcessingConfigCode, errors.Alert, []string{"Error processing config"}, []string{"Error processing config"}, []string{}, []string{})
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrConnectingToServer(err error) error {
-	return errors.New(ErrConnectingToServerCode, errors.Fatal, []string{"Unable to communicate with Meshery server"}, []string{"Unable to communicate with Meshery server", err.Error(), "See https://docs.meshery.io for help getting started with Meshery"}, []string{}, []string{"See https://docs.meshery.io for help getting started with Meshery"})
+	e := errors.New(ErrConnectingToServerCode, errors.Fatal, []string{"Unable to communicate with Meshery server"}, []string{"Unable to communicate with Meshery server"}, []string{}, []string{"See https://docs.meshery.io for help getting started with Meshery"})
+	// The cause goes into the same part: MeshKit joins parts with "." and no
+	// space, and errorutil reads only the literal above.
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrGettingRequestContext(err error) error {
-	return errors.New(ErrGettingRequestContextCode, errors.Fatal, []string{"Unable to get request context"}, []string{"Unable to get request context", err.Error()}, []string{}, []string{})
+	e := errors.New(ErrGettingRequestContextCode, errors.Fatal, []string{"Unable to get request context"}, []string{"Unable to get request context"}, []string{}, []string{})
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrUnmarshallingAPIData(err error) error {
-	return errors.New(ErrUnmarshallingAPIDataCode, errors.Fatal, []string{"Error processing json API data"}, []string{"Error processing json API data", err.Error()}, []string{}, []string{})
+	e := errors.New(ErrUnmarshallingAPIDataCode, errors.Fatal, []string{"Error processing json API data"}, []string{"Error processing json API data"}, []string{}, []string{})
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }

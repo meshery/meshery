@@ -16,6 +16,7 @@ import (
 	"time"
 	"unsafe"
 
+	meshErrors "github.com/meshery/meshkit/errors"
 	"golang.org/x/sys/windows"
 )
 
@@ -292,6 +293,31 @@ func TestTokenFileLongPathProducesNTNamespace(t *testing.T) {
 	}
 }
 
+func TestTokenFileErrorPath(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "NT drive path",
+			input: `\??\C:\Users\test\.meshery\token.json`,
+			want:  `C:\Users\test\.meshery\token.json`,
+		},
+		{
+			name:  "NT UNC path",
+			input: `\??\UNC\server\share\token.json`,
+			want:  `\\server\share\token.json`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tokenFileErrorPath(tc.input); got != tc.want {
+				t.Fatalf("tokenFileErrorPath(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTokenFileWin32PathPreservesShortPaths(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -474,6 +500,34 @@ func TestWriteTokenFileFallbackIdentityPreserved(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "fallback token" {
 		t.Fatalf("read fallback token: %q, %v", data, err)
+	}
+}
+
+func TestWriteTokenFileFallbackPreservesACLError(t *testing.T) {
+	orig := replaceTokenFileFunc
+	replaceTokenFileFunc = func(file *os.File, destination string) error {
+		grantEveryoneRead(t, file.Name())
+		return windows.ERROR_NOT_SUPPORTED
+	}
+	defer func() { replaceTokenFileFunc = orig }()
+
+	path := filepath.Join(t.TempDir(), "token")
+	err := WriteTokenFile(path, []byte("fallback token"))
+	if err == nil {
+		t.Fatal("expected fallback ACL verification to fail")
+	}
+	if code := meshErrors.GetCode(err); code != "mesheryctl-1283" {
+		t.Fatalf("expected error code mesheryctl-1283, got %s", code)
+	}
+	if !errors.Is(err, windows.ERROR_NOT_SUPPORTED) {
+		t.Fatalf("expected original replacement failure to be preserved: %v", err)
+	}
+	quotedPath := fmt.Sprintf("%q", path)
+	if !strings.Contains(err.Error(), quotedPath) {
+		t.Fatalf("expected error to preserve token path %q: %v", path, err)
+	}
+	if !strings.Contains(err.Error(), "token file ACL is not restricted") {
+		t.Fatalf("expected error to preserve ACL verification cause: %v", err)
 	}
 }
 
@@ -837,7 +891,7 @@ func TestVerifyDestinationTokenFile_DetectsReplacement(t *testing.T) {
 	tamperedInfo := info
 	tamperedInfo.FileIndexLow++
 
-	if err := verifyDestinationTokenFile(file, tamperedInfo, []byte("token")); err == nil {
+	if err := verifyDestinationTokenFile(file, tamperedInfo, []byte("token"), file.Name()); err == nil {
 		t.Fatal("expected verification to fail on file index mismatch")
 	}
 }
@@ -859,7 +913,7 @@ func TestVerifyDestinationTokenFile_DetectsContentMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := verifyDestinationTokenFile(file, info, []byte("forged token")); err == nil {
+	if err := verifyDestinationTokenFile(file, info, []byte("forged token"), file.Name()); err == nil {
 		t.Fatal("expected verification to fail on content mismatch")
 	}
 }
@@ -996,7 +1050,7 @@ func TestWriteTokenFileRemovesExistingBroadAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyTokenFileACL(f, mustCurrentUserSID(t)); err == nil {
+	if err := verifyTokenFileACL(f, mustCurrentUserSID(t), path); err == nil {
 		f.Close()
 		t.Fatal("setup failed: file is already owner-only before WriteTokenFile")
 	}
@@ -1097,5 +1151,34 @@ func TestWriteTokenFileRenameStopsAtDestinationName(t *testing.T) {
 				t.Fatalf("destination content = %q, err = %v, want %q", got, err, "new")
 			}
 		})
+	}
+}
+
+func TestVerifyTokenFileACLReturnsMeshKitError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "insecure_auth.json")
+	if err := os.WriteFile(path, []byte("token"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	grantEveryoneRead(t, path)
+
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	displayPath := filepath.Join(filepath.Dir(path), "auth.json")
+	err = verifyTokenFileACL(f, mustCurrentUserSID(t), displayPath)
+	if err == nil {
+		t.Fatal("expected verifyTokenFileACL to fail for insecure file")
+	}
+	if code := meshErrors.GetCode(err); code != "mesheryctl-1283" {
+		t.Fatalf("expected error code mesheryctl-1283, got %s", code)
+	}
+	if !strings.Contains(err.Error(), fmt.Sprintf("%q", displayPath)) {
+		t.Fatalf("expected error to preserve display path %q: %v", displayPath, err)
+	}
+	if strings.Contains(err.Error(), fmt.Sprintf("%q", path)) {
+		t.Fatalf("expected error not to report temporary path %q: %v", path, err)
 	}
 }

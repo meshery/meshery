@@ -46,9 +46,7 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	machinectx.SetDisconnected(true)
-
-	k8sCtx := machinectx.K8sContextSnapshot()
+	k8sCtx, detachEpoch := machinectx.disconnectForDetach()
 
 	// If no active user was found in context (e.g. background deletion), resolve the owner
 	// from the persisted context so event attribution and MeshSync cleanup remain accurate.
@@ -65,7 +63,7 @@ func (da *DeleteAction) Execute(ctx context.Context, machineCtx interface{}, dat
 		machinectx.K8sCompRegHelper.RemoveContext(contextID)
 	}
 
-	machinectx.detachFromClusterAsync(ctx, k8sCtx)
+	machinectx.detachFromClusterAsyncForEpoch(ctx, k8sCtx, detachEpoch)
 
 	flushBaseCtx := context.WithoutCancel(ctx)
 	go func() {

@@ -33,6 +33,7 @@ var knownUnsettledCatalogDesigns = map[string]string{
 	"8f7e1431-3885-4ebf-9ef7-d2ec64bd4eb5": "EC2-CONTROLLER-DESIGN: RBAC rename",
 	"e958fd44-4a43-4096-9cd5-ef1e9204996f": "KEDA Setup: RBAC rename",
 	"b304db7a-0d0d-4a4b-8e1d-cf6d578229d7": "Meshery Ingress TLS with cert-manager: RBAC rename",
+	"f176d529-767d-485b-a68d-79db3f6e8dd2": "Multi tenancy Virtual Cluster: RBAC rename",
 	"bef1a2a2-9ae0-4d43-a277-13e8acd8149d": "Rajshree: RBAC rename",
 	"a674263f-2e62-49e5-a986-2585b13c6591": "Understanding Relationships: RBAC rename",
 	"f4328c69-513c-4fa9-af37-27a2f1475cdf": "Understanding Relationships: RBAC rename",
@@ -45,10 +46,6 @@ var knownUnsettledCatalogDesigns = map[string]string{
 	// Only 100 identified relationships are approved per policy per pass, so alias
 	// Containers are added and deleted on alternate passes.
 	"bbd15978-2924-48be-bac2-cdfc5331bfb2": "Bank of Anthos: approval limit",
-
-	// An update that sets a value the component already has counts as a change.
-	"fde9c2da-e402-4f53-b7cd-02036ac65043": "ZooKeeper Cluster: no-op namespace update",
-	"e92dba43-813f-4490-9b1b-541009d61ff8": "[Tutorial] Exploring Kubernetes Deployments with Meshery: no-op namespace update",
 
 	// Configuration alternates between two values; cause not found yet.
 	"c266e87c-48c4-48f7-9b01-b26de6c5c6ed": "TierGate API Gateway Architecture: containerPort alternates with \"TCP\"",

@@ -279,7 +279,7 @@ export default function DesignConfigurator() {
             >
               {Object.values(designJson.services).map(
                 function renderAvatarFromServices(service, idx) {
-                  const metadata = service.traits?.['meshmodel-metadata'];
+                  const metadata = service?.traits?.['meshmodel-metadata'];
                   if (metadata) {
                     const { primaryColor, svgWhite } = metadata;
                     return (

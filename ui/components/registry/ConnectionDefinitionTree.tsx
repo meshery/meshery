@@ -36,7 +36,7 @@ const ConnectionDefinitionTree = ({
 }: ConnectionDefinitionTreeProps) => {
   return (
     <SimpleTreeView
-      aria-label="controlled"
+      aria-label="Connection definitions"
       slots={{ collapseIcon: MinusSquare, expandIcon: PlusSquare, endIcon: DotSquare }}
       onExpandedItemsChange={handleToggle}
       onSelectedItemsChange={handleSelect}
