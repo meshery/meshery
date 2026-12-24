@@ -156,7 +156,7 @@ describe('WorkspaceActionList', () => {
     const user = userEvent.setup();
     renderComponent();
 
-    const trigger = screen.getByRole('button', { name: 'Actions for devspace' });
+    const trigger = screen.getByRole('button', { name: 'Actions for workspace devspace' });
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
     expect(trigger).not.toHaveAttribute('aria-expanded');
     expect(screen.queryByTestId('menu')).not.toBeInTheDocument();

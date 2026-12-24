@@ -81,7 +81,7 @@ const WorkspaceActionList = ({
         {isMobile ? (
           <>
             <IconButton
-              aria-label={workspaceName ? `Actions for ${workspaceName}` : 'Workspace actions'}
+              aria-label={workspaceName ? `Actions for workspace ${workspaceName}` : 'Workspace actions'}
               aria-haspopup="menu"
               aria-expanded={open ? 'true' : undefined}
               onClick={handleClick}
