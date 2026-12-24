@@ -186,4 +186,23 @@ describe('WorkspaceActionList', () => {
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
     expect(trigger).not.toHaveAttribute('aria-expanded');
   });
+
+  it('uses the fallback aria-label when workspaceName is whitespace-only', () => {
+    width = 800;
+    render(
+      <WorkspaceActionList
+        handleTeamsModalOpen={handleTeamsModalOpen}
+        handleActivityModalOpen={handleActivityModalOpen}
+        handleWorkspaceModalOpen={handleWorkspaceModalOpen}
+        handleDeleteWorkspaceConfirm={handleDeleteWorkspaceConfirm}
+        workspaceId={workspace.id}
+        workspaceName="   "
+        selectedWorkspace={workspace}
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Workspace actions' });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+    expect(trigger).not.toHaveAttribute('aria-expanded');
+  });
 });
