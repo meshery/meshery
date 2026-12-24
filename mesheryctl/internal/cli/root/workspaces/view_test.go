@@ -613,6 +613,66 @@ func TestViewWorkspace_UUIDShapedNameContinuesAfterEmptyPage(t *testing.T) {
 	}
 }
 
+func TestFindExactWorkspaceNameMatchesRejectsIncompletePaginationMetadata(t *testing.T) {
+	uuidName := "550e8400-e29b-41d4-a716-446655440000"
+	orgID := "da154170-4582-46d7-8c0f-ea5f1964776d"
+	row := workspaceSearchPageRow{
+		ID:             "0dd47d1a-d1c9-47dc-897c-40bf4a71d96b",
+		Name:           uuidName,
+		OrganizationID: orgID,
+	}
+
+	tests := []struct {
+		name       string
+		firstPage  string
+		secondPage string
+	}{
+		{name: "null response", firstPage: `null`},
+		{name: "missing total count", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}]}`},
+		{name: "unparseable total count", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}],"total_count":"invalid"}`},
+		{name: "negative total count", firstPage: `{"workspaces":[{"id":"` + row.ID + `","name":"` + uuidName + `","organizationId":"` + orgID + `"}],"total_count":-1}`},
+		{
+			name:       "total count changes between pages",
+			firstPage:  workspaceSearchPageJSON(t, []workspaceSearchPageRow{row}, 11),
+			secondPage: workspaceSearchPageJSON(t, []workspaceSearchPageRow{row}, 12),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			utils.SetupContextEnv(t)
+			utils.SetupMeshkitLoggerTesting(t, false)
+
+			prevToken := utils.TokenFlag
+			utils.TokenFlag = utils.GetToken(t)
+			defer func() { utils.TokenFlag = prevToken }()
+
+			utils.StartMockery(t)
+			defer utils.StopMockery(t)
+
+			httpmock.RegisterRegexpResponder(
+				"GET",
+				regexp.MustCompile(`/`+workspacesApiPath+`\?`),
+				func(req *http.Request) (*http.Response, error) {
+					if req.URL.Query().Get("page") == "0" {
+						return httpmock.NewStringResponse(http.StatusOK, tt.firstPage), nil
+					}
+					if tt.secondPage != "" && req.URL.Query().Get("page") == "1" {
+						return httpmock.NewStringResponse(http.StatusOK, tt.secondPage), nil
+					}
+					t.Errorf("unexpected page request: %s", req.URL.Query().Get("page"))
+					return httpmock.NewStringResponse(http.StatusBadRequest, "unexpected page"), nil
+				},
+			)
+
+			matches, err := findExactWorkspaceNameMatches(uuidName, orgID)
+			if err == nil {
+				t.Fatalf("expected invalid pagination metadata error, got matches: %#v", matches)
+			}
+		})
+	}
+}
+
 func TestViewWorkspace_UUIDShapedNameCountsExactMatchesAcrossPages(t *testing.T) {
 	utils.SetupContextEnv(t)
 	defer utils.ResetCommandFlags(WorkSpaceCmd, t)
