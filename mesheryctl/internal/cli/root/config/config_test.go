@@ -970,6 +970,9 @@ func TestValidateEndpointRequiresEndpoint(t *testing.T) {
 		{name: "endpoint empty", ctx: Context{Platform: "docker", Token: "default"}, wantErr: true},
 		{name: "endpoint is only slashes", ctx: Context{Endpoint: "///", Platform: "docker", Token: "default"}, wantErr: true},
 		{name: "endpoint is only whitespace", ctx: Context{Endpoint: "  \t", Platform: "docker", Token: "default"}, wantErr: true},
+		{name: "endpoint is slashes then whitespace", ctx: Context{Endpoint: "/// ", Platform: "docker", Token: "default"}, wantErr: true},
+		{name: "endpoint mixes slashes and whitespace", ctx: Context{Endpoint: " // \t/ ", Platform: "docker", Token: "default"}, wantErr: true},
+		{name: "scheme-less endpoint is left alone", ctx: Context{Endpoint: "localhost:9081", Platform: "docker", Token: "default"}, wantErr: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := MesheryCtlConfig{
