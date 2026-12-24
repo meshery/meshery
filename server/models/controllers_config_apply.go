@@ -59,8 +59,9 @@ type ControllersConfigApplyResult struct {
 	DeploymentOverlayApplied bool     `json:"deploymentOverlayApplied"`
 	MeshSyncRestarted        bool     `json:"meshSyncRestarted"`
 	Skipped                  []string `json:"skipped,omitempty"`
-	// Pending is set when there are settings to apply but the MeshSync
-	// Deployment does not exist yet, so the apply has to run again.
+	// Pending is set when a target does not exist yet and there are settings
+	// for that target, so the apply has to run again. It can be set together
+	// with an error from another target.
 	Pending bool `json:"pending,omitempty"`
 }
 
@@ -83,8 +84,8 @@ type ControllersConfigApplyResult struct {
 // watch-list at startup only, so a watch-list change also triggers a rolling
 // restart of the MeshSync Deployment. Absent CRs or Deployment (operator not
 // deployed yet, or embedded-mode cluster) are skipped and reported, not
-// treated as errors. Pending tells the caller to apply again once the
-// Deployment exists.
+// treated as errors. Pending tells the caller to apply again when a skipped
+// target has settings waiting for it.
 func ApplyControllersConfigToCluster(
 	ctx context.Context,
 	log logger.Handler,
@@ -112,8 +113,6 @@ func ApplyControllersConfigToCluster(
 
 	if err := applyMeshSyncDeploymentOverlay(ctx, kubeClient, merged.Meshsync, watchListChanged, result); err != nil {
 		applyErrs = append(applyErrs, err)
-	} else if !result.DeploymentOverlayApplied {
-		result.Pending = merged.Meshsync != nil || merged.Broker != nil
 	}
 
 	if len(applyErrs) > 0 {
@@ -143,6 +142,9 @@ func applyMeshSyncCR(
 	if err != nil {
 		if k8serrors.IsNotFound(err) || isNoKindMatch(err) {
 			result.Skipped = append(result.Skipped, "MeshSync custom resource not present; watch-list, version, and replica settings apply when the Meshery Operator is deployed")
+			if cfg != nil && (cfg.Version != nil || cfg.Replicas != nil || cfg.WatchList != nil) {
+				result.Pending = true
+			}
 			return false, nil
 		}
 		return false, err
@@ -279,6 +281,9 @@ func applyBrokerCR(
 	if _, err := crClient.Get(ctx, brokerCRName, metav1.GetOptions{}); err != nil {
 		if k8serrors.IsNotFound(err) || isNoKindMatch(err) {
 			result.Skipped = append(result.Skipped, "Broker custom resource not present; broker settings apply when the Meshery Operator is deployed")
+			if cfg != nil && (cfg.Version != nil || cfg.Replicas != nil || cfg.Service != nil) {
+				result.Pending = true
+			}
 			return nil
 		}
 		return err
@@ -336,16 +341,6 @@ func applyBrokerCR(
 	return nil
 }
 
-// MeshSyncDeploymentExists reports whether Meshery Operator has created the
-// MeshSync Deployment.
-func MeshSyncDeploymentExists(ctx context.Context, kubeClient *mesherykube.Client) (bool, error) {
-	_, err := kubeClient.KubeClient.AppsV1().Deployments(controllersNamespace).Get(ctx, meshSyncDeploymentName, metav1.GetOptions{})
-	if k8serrors.IsNotFound(err) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
 // applyMeshSyncDeploymentOverlay server-side-applies Meshery Server's
 // env/args overlay onto the MeshSync Deployment. The applied configuration
 // always describes the complete set of fields this field manager owns, so
@@ -365,6 +360,10 @@ func applyMeshSyncDeploymentOverlay(
 	if err != nil {
 		if k8serrors.IsNotFound(err) {
 			result.Skipped = append(result.Skipped, "MeshSync deployment not present; env and output-filter settings apply when the Meshery Operator has deployed MeshSync")
+			if cfg != nil && (cfg.RedactSecrets != nil || cfg.BrokerContentDedup != nil || cfg.DebugLogging != nil ||
+				len(cfg.OutputNamespaces) > 0 || len(cfg.OutputResources) > 0) {
+				result.Pending = true
+			}
 			return nil
 		}
 		return err

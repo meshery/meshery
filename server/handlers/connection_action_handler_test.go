@@ -5,6 +5,7 @@ import (
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -281,6 +282,8 @@ func TestSetMeshsyncMode_AppliesSavedSettingsInOperatorMode(t *testing.T) {
 				applied <- merged
 				return &models.ControllersConfigApplyResult{}, nil
 			}
+			sub, unsubscribe := s.handler.config.EventBroadcaster.Subscribe(s.userID)
+			defer unsubscribe()
 
 			req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/"+s.connID.String()+"/actions",
 				strings.NewReader(`{"action":"setMeshsyncMode","mode":"`+string(tt.to)+`"}`))
@@ -291,20 +294,107 @@ func TestSetMeshsyncMode_AppliesSavedSettingsInOperatorMode(t *testing.T) {
 				t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
 			}
 
+			// The settings are applied right after the switch reports success.
+			select {
+			case msg := <-sub:
+				event, ok := msg.(*events.Event)
+				if !ok {
+					t.Fatalf("broadcast %T, want an event", msg)
+				}
+				if event.Severity != events.Informational || !strings.Contains(event.Description, "mode changed") {
+					t.Fatalf("event = %s %q, want the successful mode switch", event.Severity, event.Description)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the mode switch did not finish")
+			}
+			if !tt.wantApply {
+				select {
+				case <-applied:
+					t.Fatal("embedded mode wrote settings to the cluster")
+				case <-time.After(100 * time.Millisecond):
+				}
+				return
+			}
 			select {
 			case merged := <-applied:
-				if !tt.wantApply {
-					t.Fatal("embedded mode wrote settings to the cluster")
-				}
 				if merged.Meshsync == nil || len(merged.Meshsync.OutputNamespaces) != 1 || merged.Meshsync.OutputNamespaces[0] != "team-a" {
 					t.Fatalf("applied %+v, want the saved output namespace", merged.Meshsync)
 				}
-			case <-time.After(2 * time.Second):
-				if tt.wantApply {
-					t.Fatal("the saved settings were not applied after the switch to operator mode")
-				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the saved settings were not applied after the switch to operator mode")
 			}
 		})
+	}
+}
+
+// saveDuringSwitchProvider saves newer settings while the mode switch reports
+// its success, which is before the switch applies the settings.
+type saveDuringSwitchProvider struct {
+	*lockedEventsProvider
+	connID core.Uuid
+	saved  sync.Once
+}
+
+func (p *saveDuringSwitchProvider) PersistEvent(event events.Event, token string) (models.PersistedEvent, error) {
+	p.saved.Do(func() {
+		p.stored[p.connID].Metadata[connections.ControllersConfigMetadataKey] = `{"meshsync":{"deploymentMode":"operator","outputNamespaces":["team-b"]}}`
+	})
+	return p.lockedEventsProvider.PersistEvent(event, token)
+}
+
+func TestSetMeshsyncMode_AppliesSettingsSavedDuringTheSwitch(t *testing.T) {
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeEmbedded)
+	s.machineCtx.OperatorTracker = models.NewOperatorTracker(true)
+	s.provider.stored[s.connID].Metadata[connections.ControllersConfigMetadataKey] = `{"meshsync":{"outputNamespaces":["team-a"]}}`
+	applied := make(chan *controllersconfig.MesheryControllersConfig, 1)
+	s.handler.applyControllersConfigToCluster = func(_ context.Context, _ logger.Handler, _ *mesherykube.Client, merged *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+		applied <- merged
+		return &models.ControllersConfigApplyResult{}, nil
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/"+s.connID.String()+"/actions",
+		strings.NewReader(`{"action":"setMeshsyncMode","mode":"operator"}`))
+	req = withToken(mux.SetURLVars(req, map[string]string{"connectionId": s.connID.String()}))
+	rec := httptest.NewRecorder()
+	s.handler.PerformConnectionAction(rec, req, nil, &models.User{ID: s.userID},
+		&saveDuringSwitchProvider{lockedEventsProvider: s.provider, connID: s.connID})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+	}
+
+	select {
+	case merged := <-applied:
+		if merged.Meshsync == nil || len(merged.Meshsync.OutputNamespaces) != 1 || merged.Meshsync.OutputNamespaces[0] != "team-b" {
+			t.Fatalf("applied %+v, want the settings saved during the switch", merged.Meshsync)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the settings were not applied after the switch to operator mode")
+	}
+}
+
+// A newer save that fails before it reaches the cluster must still end the
+// retry that carries the older settings.
+func TestApplyControllersConfigToConnection_FailedApplyEndsOlderRetry(t *testing.T) {
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+	t.Cleanup(s.machineCtx.StopControllersConfigRetry)
+	retryPending := func() bool {
+		return !reflect.ValueOf(s.machineCtx).Elem().FieldByName("controllersConfigRetry").IsNil()
+	}
+	pending := func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+		return &models.ControllersConfigApplyResult{Pending: true}, nil
+	}
+	if _, err := s.machineCtx.ApplyControllersConfig(context.Background(), s.machineCtx.LifecycleContext(), nil, nil, pending); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !retryPending() {
+		t.Fatal("no retry to end")
+	}
+
+	s.handler.applyControllersConfigToConnection(context.Background(), s.connID,
+		core.Map{connections.ControllersConfigMetadataKey: "not json"}, "", s.userID, s.provider,
+		func() *events.EventBuilder { return events.NewEvent().ActedUpon(s.connID).FromOwner(s.userID) })
+	if retryPending() {
+		t.Fatal("the retry with the older settings is still pending")
 	}
 }
 

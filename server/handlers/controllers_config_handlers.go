@@ -345,6 +345,10 @@ func (h *Handler) applyControllersConfigToConnection(
 		return
 	}
 
+	// A pending retry carries older settings. Stop it here, so it also ends
+	// when this apply fails before it reaches the cluster.
+	machineCtx.StopControllersConfigRetry()
+
 	merged, _, err := ctrlHelper.ResolveControllersConfigForConnection(metadata)
 	if err != nil {
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to resolve the connection's controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
@@ -430,7 +434,7 @@ func (h *Handler) applyControllersConfigToConnection(
 		// cannot produce a misleading completion event.
 		description := "Controllers configuration applied to the cluster."
 		if result != nil && result.Pending {
-			description = "Controllers configuration saved. The remaining settings will be applied when Meshery Operator has deployed MeshSync."
+			description = "Controllers configuration saved. The remaining settings will be applied when Meshery Operator has finished deploying."
 		}
 		stillConnected, guardErr := machineCtx.WithConnectedK8sContext(func(_ models.K8sContext) error {
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, description, map[string]interface{}{"connectionId": connectionID, "result": result})

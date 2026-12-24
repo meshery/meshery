@@ -149,6 +149,7 @@ type MachineCtx struct {
 	controllersConfigRetry         *controllersConfigRetry
 	controllersConfigGeneration    uint64
 	controllersConfigRetryInterval time.Duration // tests shorten it, zero means the default
+	controllersConfigRetryLimit    time.Duration // tests shorten it, zero means the default
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.

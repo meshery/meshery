@@ -14,6 +14,7 @@ import (
 const (
 	controllersConfigRetryInterval    = 5 * time.Second
 	controllersConfigMaxRetryInterval = time.Minute
+	controllersConfigRetryLimit       = time.Hour
 	controllersConfigApplyTimeout     = 2 * time.Minute
 )
 
@@ -25,11 +26,12 @@ type controllersConfigRetry struct {
 	done   chan struct{}
 }
 
-// ApplyControllersConfig applies merged to the connection's cluster. When the
-// MeshSync Deployment does not exist yet, it keeps retrying in the background
-// until the settings are applied. The retry ends with lifecycle, when a newer
-// apply replaces it, or on StopControllersConfigRetry. A nil apply uses
-// models.ApplyControllersConfigToCluster.
+// ApplyControllersConfig applies merged to the connection's cluster. When a
+// target the settings need does not exist yet, it keeps retrying in the
+// background until the settings are applied, also when another target failed.
+// The retry ends with lifecycle, when a newer apply replaces it, on
+// StopControllersConfigRetry, or after controllersConfigRetryLimit. A nil apply
+// uses models.ApplyControllersConfigToCluster.
 func (m *MachineCtx) ApplyControllersConfig(
 	ctx, lifecycle context.Context,
 	kubeClient *mesherykube.Client,
@@ -41,26 +43,28 @@ func (m *MachineCtx) ApplyControllersConfig(
 	}
 	generation := m.replaceControllersConfigRetry()
 	result, err := apply(ctx, m.log, kubeClient, merged)
-	if err == nil && result != nil && result.Pending {
+	if result != nil && result.Pending {
 		m.startControllersConfigRetry(lifecycle, generation, merged, apply)
 	}
 	return result, err
 }
 
-// StopControllersConfigRetry ends a pending retry and waits for it to exit. An
-// apply that is still running will not start a new one.
+// StopControllersConfigRetry ends a pending retry and waits for it to exit, so
+// it cannot write to the cluster after this returns. The wait is short because
+// the retry's cluster requests are cancelled. An apply that is still running
+// will not start a new retry.
 func (m *MachineCtx) StopControllersConfigRetry() {
 	m.replaceControllersConfigRetry()
 }
 
 // replaceControllersConfigRetry stops the pending retry and returns the
-// generation a new one has to carry to be started.
+// generation a new one has to carry to be started. The retry stays registered
+// until it has exited, so every concurrent caller waits for it.
 func (m *MachineCtx) replaceControllersConfigRetry() uint64 {
 	m.controllersConfigRetryLock.Lock()
 	m.controllersConfigGeneration++
 	generation := m.controllersConfigGeneration
 	pending := m.controllersConfigRetry
-	m.controllersConfigRetry = nil
 	m.controllersConfigRetryLock.Unlock()
 
 	if pending != nil {
@@ -88,19 +92,23 @@ func (m *MachineCtx) startControllersConfigRetry(
 	if interval <= 0 {
 		interval = controllersConfigRetryInterval
 	}
+	limit := m.controllersConfigRetryLimit
+	if limit <= 0 {
+		limit = controllersConfigRetryLimit
+	}
+	deadline := time.Now().Add(limit)
 
 	go func() {
 		defer func() {
 			cancel()
 			m.controllersConfigRetryLock.Lock()
-			if m.controllersConfigRetry == retry {
-				m.controllersConfigRetry = nil
-			}
+			m.controllersConfigRetry = nil
 			m.controllersConfigRetryLock.Unlock()
 			close(retry.done)
 		}()
 		timer := time.NewTimer(interval)
 		defer timer.Stop()
+		lastFailure := ""
 		for {
 			select {
 			case <-ctx.Done():
@@ -110,7 +118,23 @@ func (m *MachineCtx) startControllersConfigRetry(
 			if m.MesheryCtrlsHelper != nil && m.MesheryCtrlsHelper.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeOperator {
 				return
 			}
-			if m.retryControllersConfig(ctx, merged, apply) {
+			applied, err := m.retryControllersConfig(ctx, merged, apply)
+			if applied || ctx.Err() != nil {
+				return
+			}
+			// Log a failure once, not on every attempt that repeats it.
+			failure := ""
+			if err != nil {
+				failure = err.Error()
+			}
+			if failure != "" && failure != lastFailure && m.log != nil {
+				m.log.Warnf("controllers config: retry failed for Kubernetes context %s: %v", m.K8sContextSnapshot().Name, err)
+			}
+			lastFailure = failure
+			if !time.Now().Before(deadline) {
+				if m.log != nil {
+					m.log.Warnf("controllers config: gave up applying the saved settings to Kubernetes context %s after %s; they apply on the next save or reconnect", m.K8sContextSnapshot().Name, limit)
+				}
 				return
 			}
 			interval = min(interval*2, controllersConfigMaxRetryInterval)
@@ -119,40 +143,27 @@ func (m *MachineCtx) startControllersConfigRetry(
 	}()
 }
 
-// retryControllersConfig reports whether the settings were applied. It uses the
-// connection's current credentials and leaves the cluster alone until the
-// MeshSync Deployment exists.
+// retryControllersConfig reports whether all settings were applied. It uses the
+// connection's current credentials.
 func (m *MachineCtx) retryControllersConfig(
 	ctx context.Context,
 	merged *controllersconfig.MesheryControllersConfig,
 	apply ControllersConfigApplyFunc,
-) bool {
+) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, controllersConfigApplyTimeout)
 	defer cancel()
 
 	k8sCtx := m.K8sContextSnapshot()
-	result, err := func() (*models.ControllersConfigApplyResult, error) {
-		kubeClient, err := k8sCtx.GenerateKubeHandler()
-		if err != nil {
-			return nil, err
-		}
-		exists, err := models.MeshSyncDeploymentExists(ctx, kubeClient)
-		if err != nil || !exists {
-			return nil, err
-		}
-		return apply(ctx, m.log, kubeClient, merged)
-	}()
+	kubeClient, err := k8sCtx.GenerateKubeHandler()
 	if err != nil {
-		if ctx.Err() == nil && m.log != nil {
-			m.log.Warnf("controllers config: retry failed for Kubernetes context %s: %v", k8sCtx.Name, err)
-		}
-		return false
+		return false, err
 	}
-	if result == nil || result.Pending {
-		return false
+	result, err := apply(ctx, m.log, kubeClient, merged)
+	if err != nil || result == nil || result.Pending {
+		return false, err
 	}
 	if m.log != nil {
-		m.log.Infof("controllers config: applied saved settings to the MeshSync Deployment for Kubernetes context %s", k8sCtx.Name)
+		m.log.Infof("controllers config: applied the saved settings to Kubernetes context %s", k8sCtx.Name)
 	}
-	return true
+	return true, nil
 }

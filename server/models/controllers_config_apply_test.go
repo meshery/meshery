@@ -767,6 +767,53 @@ func TestApplyControllersConfigReportsAbsentTargetsAsSkipped(t *testing.T) {
 		}
 	})
 
+	// Only the targets that have settings are worth waiting for.
+	for _, tt := range []struct {
+		name        string
+		present     []string
+		cfg         *controllersconfig.MesheryControllersConfig
+		wantPending bool
+	}{
+		{
+			name:    "broker settings, only the deployment missing",
+			present: []string{ccMeshSyncCRPath, ccBrokerCRPath},
+			cfg:     &controllersconfig.MesheryControllersConfig{Broker: &controllersconfig.MesheryBrokerConfig{Replicas: ccInt(2)}},
+		},
+		{
+			name:        "broker settings, broker missing",
+			present:     []string{ccMeshSyncCRPath, ccDeploymentPath},
+			cfg:         &controllersconfig.MesheryControllersConfig{Broker: &controllersconfig.MesheryBrokerConfig{Replicas: ccInt(2)}},
+			wantPending: true,
+		},
+		{
+			name:    "custom resource settings, only the deployment missing",
+			present: []string{ccMeshSyncCRPath, ccBrokerCRPath},
+			cfg:     &controllersconfig.MesheryControllersConfig{Meshsync: &controllersconfig.MeshSyncConfig{Replicas: ccInt(3)}},
+		},
+		{
+			name:        "custom resource settings, custom resource missing",
+			present:     []string{ccBrokerCRPath, ccDeploymentPath},
+			cfg:         &controllersconfig.MesheryControllersConfig{Meshsync: &controllersconfig.MeshSyncConfig{Replicas: ccInt(3)}},
+			wantPending: true,
+		},
+		{
+			name:        "deployment settings, only the deployment missing",
+			present:     []string{ccMeshSyncCRPath, ccBrokerCRPath},
+			cfg:         &controllersconfig.MesheryControllersConfig{Meshsync: &controllersconfig.MeshSyncConfig{DebugLogging: ccBool(true)}},
+			wantPending: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := newCCFakeCluster(t, tt.present...).apply(tt.cfg)
+			if err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			if result.Pending != tt.wantPending {
+				t.Errorf("Pending = %v, want %v: %+v", result.Pending, tt.wantPending, result)
+			}
+		})
+	}
+
 	t.Run("custom resources absent, deployment present", func(t *testing.T) {
 		cluster := newCCFakeCluster(t, ccDeploymentPath)
 

@@ -236,8 +236,14 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 		h.log.Info(description)
 
 		// Embedded MeshSync was started with the saved settings. In operator
-		// mode they still have to be written to the cluster.
+		// mode they still have to be written to the cluster. Settings may have
+		// been saved while the mode switch ran, so read the connection again.
 		if newMode == connections.MeshsyncDeploymentModeOperator {
+			if current, _, err := provider.GetConnectionByID(token, connectionID); err != nil {
+				h.log.Warnf("controllers config: could not re-read connection %s, applying the settings from before the mode switch: %v", connectionID, err)
+			} else if current != nil {
+				metadata = current.Metadata
+			}
 			h.applyControllersConfigToConnection(detachedCtx, connectionID, metadata, token, userID, provider, func() *events.EventBuilder {
 				return events.NewEvent().ActedUpon(connectionID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory("connection").WithAction("update")
 			})

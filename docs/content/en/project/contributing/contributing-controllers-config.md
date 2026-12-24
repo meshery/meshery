@@ -518,12 +518,13 @@ these env names, args, or the restart annotation, so ownership stays disjoint.
 
 Absent custom resources or Deployment (operator not deployed yet, embedded-mode
 cluster) are **skipped and reported** in `ControllersConfigApplyResult.Skipped`,
-not treated as errors. When the MeshSync Deployment is missing and there are
-settings to apply, `Pending` is also set and `MachineCtx.ApplyControllersConfig`
-keeps retrying in the background until Meshery Operator has created the
-Deployment and the settings are applied. Each connection has at most one such
-retry. It ends when a newer apply replaces it, when the deployment mode changes,
-or when the connection is disconnected or deleted.
+not treated as errors. When a skipped target has settings waiting for it,
+`Pending` is also set and `MachineCtx.ApplyControllersConfig` keeps retrying in
+the background until Meshery Operator has created the target and the settings
+are applied. Each connection has at most one such retry. It ends when a newer
+apply replaces it, when the deployment mode changes, when the connection is
+disconnected or deleted, or after an hour. After that the settings are applied
+on the next save or reconnect.
 
 ## Non-layered settings that govern the same components
 
@@ -761,8 +762,9 @@ Unit coverage that exists today:
   event suppression when redeploy fails or the connection is disconnected, and
   applying the saved settings after a switch to `operator`.
 - `server/machines/kubernetes/controllers_config_test.go` - the retry for a
-  missing MeshSync Deployment: it applies once the Deployment exists, newer
-  settings replace it, and it stops on disconnect or a mode change.
+  missing target: it applies once the target exists, starts even when another
+  target failed, newer settings replace it, and it stops on disconnect, a mode
+  change, or its time limit.
 
 End-to-end coverage lives in `ui/tests/e2e/controllers-config.spec.ts`, keyed to
 the **Operator, MeshSync & Broker Settings** Test Plan Test Group via the Allure

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -251,4 +252,121 @@ func TestApplyControllersConfig_StopDuringApplyPreventsRetry(t *testing.T) {
 	if m.controllersConfigRetryPending() {
 		t.Fatal("a stopped apply scheduled a retry")
 	}
+}
+
+// A missing target is retried even when another target failed in the same apply.
+func TestApplyControllersConfig_RetriesWhenAnotherTargetFailed(t *testing.T) {
+	cluster := newLateDeploymentCluster(t)
+	m := cluster.machine()
+	t.Cleanup(m.StopControllersConfigRetry)
+
+	failure := errors.New("broker apply failed")
+	var calls atomic.Int32
+	apply := func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+		if calls.Add(1) == 1 {
+			return &models.ControllersConfigApplyResult{Pending: true}, failure
+		}
+		return &models.ControllersConfigApplyResult{}, nil
+	}
+	if _, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), nil, nil, apply); !errors.Is(err, failure) {
+		t.Fatalf("err = %v, want the failure of the first apply", err)
+	}
+	waitUntil(t, "the retry to finish", func() bool { return !m.controllersConfigRetryPending() })
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("apply calls = %d, want the failed one and one retry", got)
+	}
+}
+
+// warnLog records warnings and drops everything else.
+type warnLog struct {
+	logger.Handler
+	mu       sync.Mutex
+	warnings []string
+}
+
+func (l *warnLog) Warnf(format string, args ...interface{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.warnings = append(l.warnings, fmt.Sprintf(format, args...))
+}
+
+func TestApplyControllersConfig_RetryGivesUpAndLogsARepeatedFailureOnce(t *testing.T) {
+	cluster := newLateDeploymentCluster(t)
+	m := cluster.machine()
+	m.controllersConfigRetryLimit = 100 * time.Millisecond
+	log := &warnLog{}
+	m.log = log
+	t.Cleanup(m.StopControllersConfigRetry)
+
+	var calls atomic.Int32
+	apply := func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+		if calls.Add(1) == 1 {
+			return &models.ControllersConfigApplyResult{Pending: true}, nil
+		}
+		return nil, errors.New("forbidden")
+	}
+	if _, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), nil, nil, apply); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	waitUntil(t, "the retry to give up", func() bool { return !m.controllersConfigRetryPending() })
+	if got := calls.Load(); got < 3 {
+		t.Fatalf("apply calls = %d, want the failure repeated", got)
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if len(log.warnings) != 2 || !strings.Contains(log.warnings[0], "forbidden") || !strings.Contains(log.warnings[1], "gave up") {
+		t.Fatalf("warnings = %q, want the failure once and then that the retry gave up", log.warnings)
+	}
+}
+
+// Every concurrent stop has to wait until the running attempt has exited, so
+// none of them returns while it can still write to the cluster.
+func TestStopControllersConfigRetry_ConcurrentStopsWaitForRunningAttempt(t *testing.T) {
+	cluster := newLateDeploymentCluster(t)
+	m := cluster.machine()
+
+	var calls atomic.Int32
+	attempt := make(chan struct{})
+	cancelled := make(chan struct{})
+	release := make(chan struct{})
+	apply := func(ctx context.Context, _ logger.Handler, _ *mesherykube.Client, _ *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+		if calls.Add(1) == 1 {
+			return &models.ControllersConfigApplyResult{Pending: true}, nil
+		}
+		close(attempt)
+		<-ctx.Done()
+		close(cancelled)
+		<-release
+		return nil, ctx.Err()
+	}
+	if _, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), nil, nil, apply); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	receive := func(what string, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+	stopped := make(chan struct{}, 2)
+	stop := func() {
+		m.StopControllersConfigRetry()
+		stopped <- struct{}{}
+	}
+
+	receive("the retry to run", attempt)
+	go stop()
+	receive("the first stop to cancel the attempt", cancelled)
+	go stop()
+	select {
+	case <-stopped:
+		close(release)
+		t.Fatal("a stop returned while the attempt was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	receive("the first stop", stopped)
+	receive("the second stop", stopped)
 }
