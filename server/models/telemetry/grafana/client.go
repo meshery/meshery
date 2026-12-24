@@ -493,9 +493,17 @@ func normalizeBoard(d rawDashboard) *Board {
 	return board
 }
 
+// defaultPanelHeight matches the gridRow span fallback in the Meshery renderer,
+// ui/components/telemetry/dashboards/BoardView.tsx.
+const defaultPanelHeight = 8
+
 func renderedPanelHeight(p rawPanel) int {
+	if p.Type == "row" && p.GridPos == (GridPos{}) {
+		// Reserve one grid row for an inferred section header.
+		return 1
+	}
 	if p.Type != "row" && p.GridPos.H == 0 {
-		return 8
+		return defaultPanelHeight
 	}
 	return p.GridPos.H
 }
@@ -562,11 +570,8 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 			top = min(top, child.GridPos.Y)
 			bottom = max(bottom, child.GridPos.Y+renderedPanelHeight(child))
 		}
-		headerBottom := headerY[i] + p.GridPos.H + offset
+		headerBottom := headerY[i] + renderedPanelHeight(p) + offset
 		anchor := max(headerBottom, previousBottom, groupBottom)
-		if p.GridPos == (GridPos{}) {
-			anchor = max(anchor, top+offset)
-		}
 		for j := range children {
 			children[j].GridPos.Y += anchor - top
 		}

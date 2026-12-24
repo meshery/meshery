@@ -312,6 +312,37 @@ func TestNormalizeBoardCollapsedRow(t *testing.T) {
 	}
 }
 
+func TestConsecutiveUnpositionedGrafanaRows(t *testing.T) {
+	const body = `{"dashboard":{"panels":[
+		{"id":1,"gridPos":{"w":24,"h":8}},
+		{"type":"row","collapsed":true,"panels":[
+			{"id":2,"gridPos":{"x":0,"y":700,"w":12,"h":3}},
+			{"id":3,"gridPos":{"x":12,"y":702,"w":12,"h":2}}]},
+		{"type":"row","collapsed":true,"panels":[
+			{"id":4,"gridPos":{"x":0,"y":9000,"w":24,"h":5}}]},
+		{"id":5,"gridPos":{"y":10,"w":24,"h":2}}
+	]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each missing header occupies one grid row. The first group spans four
+	// rows (including the two-row offset of its right-hand child).
+	want := []int{0, 9, 11, 14, 19}
+	if len(board.Panels) != len(want) {
+		t.Fatalf("got %d panels, want %d", len(board.Panels), len(want))
+	}
+	for i, y := range want {
+		if panel := board.Panels[i]; panel.ID != i+1 || panel.GridPos.Y != y {
+			t.Errorf("panel %d: got id %d at y=%d, want id %d at y=%d", i, panel.ID, panel.GridPos.Y, i+1, y)
+		}
+	}
+}
+
 // Collapsed groups can store children at identical or stale absolute Y positions.
 func TestNormalizeBoardCollapsedRowLayout(t *testing.T) {
 	const body = `{"dashboard":{"panels":[
