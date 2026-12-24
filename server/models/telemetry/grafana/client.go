@@ -505,6 +505,18 @@ func renderedPanelHeight(p rawPanel) int {
 // "panels" array, whereas an expanded row's children are top-level siblings;
 // without descending, panels under a collapsed row would be silently lost.
 func flattenPanels(panels []rawPanel) []rawPanel {
+	out := make([]rawPanel, 0, len(panels))
+	if !slices.ContainsFunc(panels, func(p rawPanel) bool {
+		return p.Type == "row" && len(p.Panels) > 0
+	}) {
+		for _, p := range panels {
+			if p.Type != "row" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+
 	order := make([]int, len(panels))
 	headerY := make([]int, len(panels))
 	previousBottom := 0
@@ -527,10 +539,12 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 		children []rawPanel
 	}, len(panels))
 	offset := 0
+	groupBottom := 0
 	previousBottom = 0
 	for _, i := range order {
 		p := panels[i]
 		if p.Type != "row" {
+			offset = max(offset, groupBottom-p.GridPos.Y)
 			placements[i].offset = offset
 			previousBottom = max(previousBottom, p.GridPos.Y+offset+renderedPanelHeight(p))
 			continue
@@ -549,7 +563,7 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 			bottom = max(bottom, child.GridPos.Y+renderedPanelHeight(child))
 		}
 		headerBottom := headerY[i] + p.GridPos.H + offset
-		anchor := max(headerBottom, previousBottom)
+		anchor := max(headerBottom, previousBottom, groupBottom)
 		if p.GridPos == (GridPos{}) {
 			anchor = max(anchor, top+offset)
 		}
@@ -557,11 +571,10 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 			children[j].GridPos.Y += anchor - top
 		}
 		placements[i].children = children
-		previousBottom = anchor + bottom - top
-		offset += previousBottom - headerBottom
+		groupBottom = anchor + bottom - top
+		offset += groupBottom - headerBottom
 	}
 
-	out := make([]rawPanel, 0, len(panels))
 	for i, p := range panels {
 		if p.Type == "row" {
 			out = append(out, placements[i].children...)

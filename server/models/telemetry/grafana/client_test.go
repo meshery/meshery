@@ -391,6 +391,42 @@ func TestNormalizeBoardCollapsedRowDefaultPanelHeight(t *testing.T) {
 	}
 }
 
+func TestNormalizeBoardCollapsedRowWithTiedSibling(t *testing.T) {
+	const body = `{"dashboard":{"panels":[
+		{"id":4,"gridPos":{"x":12,"y":8,"w":12,"h":2}},
+		{"type":"row","collapsed":true,"gridPos":{"y":0,"h":1},"panels":[
+			{"id":1,"gridPos":{"x":0,"y":9,"w":6,"h":4}}]},
+		{"id":2,"type":"timeseries"},
+		{"id":3,"gridPos":{"x":0,"y":8,"w":12,"h":2}}
+	]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	if err != nil {
+		t.Fatalf("GetBoard: %v", err)
+	}
+	want := []struct {
+		id  int
+		pos GridPos
+	}{
+		{4, GridPos{X: 12, Y: 13, W: 12, H: 2}},
+		{1, GridPos{Y: 1, W: 6, H: 4}},
+		{2, GridPos{Y: 5}},
+		{3, GridPos{Y: 13, W: 12, H: 2}},
+	}
+	if len(board.Panels) != len(want) {
+		t.Fatalf("got %d panels, want %d", len(board.Panels), len(want))
+	}
+	for i, expected := range want {
+		if panel := board.Panels[i]; panel.ID != expected.id || panel.GridPos != expected.pos {
+			t.Errorf("panel %d: got id %d at %+v, want id %d at %+v", i, panel.ID, panel.GridPos, expected.id, expected.pos)
+		}
+	}
+}
+
 // TestNormalizeBoardTemplateVars exercises multi-value, include-all, and
 // single-value template variable normalization end to end.
 func TestNormalizeBoardTemplateVars(t *testing.T) {
