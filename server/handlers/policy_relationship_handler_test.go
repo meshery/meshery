@@ -1571,8 +1571,8 @@ func TestEvaluateRelationshipPolicy_EndpointSliceUsesServiceName(t *testing.T) {
 	epID := uuid.Must(uuid.FromString("00000000-0000-0000-0000-000000000001"))
 	svcID := uuid.Must(uuid.FromString("00000000-0000-0000-0000-000000000002"))
 	ep := &component.ComponentDefinition{
-		Component:   component.Component{Kind: "EndpointSlice"},
-		DisplayName: "web-1",
+		Component:      component.Component{Kind: "EndpointSlice"},
+		DisplayName:    "web-1",
 		ModelReference: model.ModelReference{Name: "kubernetes"},
 		Configuration: map[string]interface{}{
 			"metadata": map[string]interface{}{
@@ -1585,8 +1585,8 @@ func TestEvaluateRelationshipPolicy_EndpointSliceUsesServiceName(t *testing.T) {
 	ep.ID = epID
 
 	svc := &component.ComponentDefinition{
-		Component:   component.Component{Kind: "Service"},
-		DisplayName: "web",
+		Component:      component.Component{Kind: "Service"},
+		DisplayName:    "web",
 		ModelReference: model.ModelReference{Name: "kubernetes"},
 		Configuration: map[string]interface{}{
 			"metadata": map[string]interface{}{"name": "web"},
