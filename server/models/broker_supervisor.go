@@ -159,9 +159,19 @@ func (mch *MesheryControllersHelper) brokerConnectWaitTimeout() time.Duration {
 }
 
 type brokerStartupRetry struct {
-	stop          chan struct{}
-	lifecycleDone <-chan struct{}
-	attach        func() bool // Updated under meshsyncMutex.
+	lifecycle context.Context
+	ctx       context.Context
+	cancel    context.CancelFunc
+	attach    func(*brokerStartupInputs) bool // Updated under meshsyncMutex.
+}
+
+// brokerStartupInputs holds the endpoint and token read by the startup worker
+// before it takes the connection locks.
+type brokerStartupInputs struct {
+	controller  controllers.IMesheryController
+	endpoint    string
+	endpointErr error
+	token       string
 }
 
 // stopForeignBrokerStartupRetryLocked stops a pending retry that belongs to a
@@ -176,27 +186,29 @@ func (mch *MesheryControllersHelper) stopForeignBrokerStartupRetryLocked(lifecyc
 	if lifecycle != nil {
 		lifecycleDone = lifecycle.Done()
 	}
-	if pending.lifecycleDone != lifecycleDone {
+	if pending.lifecycle.Done() != lifecycleDone {
 		mch.stopBrokerStartupRetryLocked()
 	}
 }
 
-// startBrokerStartupRetryLocked schedules one retry while the token is missing.
+// startBrokerStartupRetryLocked schedules a retry while the broker is still
+// becoming ready.
 // A pending retry of the same lifecycle keeps running and takes the latest attach.
 // The caller holds meshsyncMutex and has called stopForeignBrokerStartupRetryLocked.
-func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func() bool) {
+func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle context.Context, attach func(*brokerStartupInputs) bool) {
 	if pending := mch.brokerStartupRetry; pending != nil {
 		pending.attach = attach
 		return
 	}
-	var lifecycleDone <-chan struct{}
-	if lifecycle != nil {
-		lifecycleDone = lifecycle.Done()
+	if lifecycle == nil {
+		lifecycle = context.Background()
 	}
+	ctx, cancel := context.WithCancel(lifecycle)
 	pending := &brokerStartupRetry{
-		stop:          make(chan struct{}),
-		lifecycleDone: lifecycleDone,
-		attach:        attach,
+		lifecycle: lifecycle,
+		ctx:       ctx,
+		cancel:    cancel,
+		attach:    attach,
 	}
 	mch.brokerStartupRetry = pending
 	interval, _ := mch.brokerTimings()
@@ -212,19 +224,10 @@ func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle con
 		}()
 		for {
 			select {
-			case <-pending.stop:
-				return
-			case <-pending.lifecycleDone:
+			case <-pending.ctx.Done():
 				return
 			case <-ticker.C:
-				// Read the token outside the connection locks. The normal
-				// attach path re-resolves the broker once it can proceed.
-				controller := mch.attachedBrokerHandler()
-				if controller == nil {
-					continue
-				}
-				token, err := brokerAuthToken(controller)
-				if err == nil && token != "" && !mch.retryBrokerStartup(pending) {
+				if !mch.retryBrokerStartup(pending) {
 					return
 				}
 			}
@@ -233,20 +236,47 @@ func (mch *MesheryControllersHelper) startBrokerStartupRetryLocked(lifecycle con
 }
 
 func (mch *MesheryControllersHelper) retryBrokerStartup(pending *brokerStartupRetry) bool {
+	if pending.ctx.Err() != nil {
+		return false
+	}
+
+	controller := mch.attachedBrokerHandler()
+	if controller == nil {
+		return true
+	}
+	token, err := brokerAuthToken(controller)
+	if err != nil || token == "" {
+		return true
+	}
+	endpoint, endpointErr := controller.GetPublicEndpoint()
+	inputs := brokerStartupInputs{controller: controller, endpoint: endpoint, endpointErr: endpointErr, token: token}
+
 	// Serialize with mode reconciliation and detach before checking that this
-	// is still the current retry.
+	// is still the current retry and the broker reads still apply.
 	mch.lifecycleMu.Lock()
 	defer mch.lifecycleMu.Unlock()
 	mch.meshsyncMutex.Lock()
 	defer mch.meshsyncMutex.Unlock()
-	return mch.brokerStartupRetry == pending && pending.attach()
+	if mch.brokerStartupRetry != pending || pending.ctx.Err() != nil {
+		return false
+	}
+	if mch.attachedBrokerHandler() != controller {
+		return true
+	}
+	if pending.attach(&inputs) {
+		return true
+	}
+	// Clear the slot before releasing the locks so a new caller cannot refresh
+	// a retry whose worker has already decided to exit.
+	mch.stopBrokerStartupRetryLocked()
+	return false
 }
 
 // stopBrokerStartupRetryLocked invalidates any pending attachment retry.
 // The caller holds meshsyncMutex.
 func (mch *MesheryControllersHelper) stopBrokerStartupRetryLocked() {
 	if mch.brokerStartupRetry != nil {
-		close(mch.brokerStartupRetry.stop)
+		mch.brokerStartupRetry.cancel()
 		mch.brokerStartupRetry = nil
 	}
 }
@@ -317,6 +347,15 @@ func (mch *MesheryControllersHelper) recheckBrokerWithWait(
 		return true
 	}
 	if handler.IsConnected() {
+		if !mch.meshsyncConnectedEventEmitted.Load() {
+			mch.meshsyncMutex.Lock()
+			if mch.brokerTarget != target || mch.ctxMeshsyncDataHandler != handler {
+				mch.meshsyncMutex.Unlock()
+				return true
+			}
+			mch.emitMeshsyncConnectedEventLocked(target.k8scontext, target.userID)
+			mch.meshsyncMutex.Unlock()
+		}
 		*disconnectedSince = time.Time{}
 		return false
 	}

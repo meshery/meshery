@@ -464,8 +464,9 @@ rules govern it:
 - **A missing token is waited for within the connection.** When the first
   attach finds the `meshery-nats-auth` token missing, it keeps one startup retry
   (`brokerStartupRetry`, `server/models/broker_supervisor.go`) that rereads the
-  token on each recheck and attaches once it appears, using the latest inputs of
-  the same live session. The retry stops when its lifecycle ends, a new session
+  token and endpoint outside the connection locks on each recheck. It attaches
+  once both the token and a route to the broker are available, using the latest
+  inputs of the same live session. The retry stops when its lifecycle ends, a new session
   starts, the deployment mode changes, or the connection is removed. A new
   lifecycle that arrives while the token is still missing replaces the pending
   retry's inputs, so MeshSync attaches once under that lifecycle with its own
@@ -677,7 +678,7 @@ Unit coverage that exists today:
   handler that fails to start closing its broker connection, and the startup
   token wait (`TestBrokerStartup*`): attaching once the token appears,
   a replacement lifecycle taking over, the stop conditions, and a mode change
-  not blocked by a pending token read.
+  not blocked by a pending token or endpoint read.
 - `server/models/operator_chart_version_test.go` - `operator.version` selecting
   the operator Helm chart version, the layering it resolves through, and the
   cases where a chart-version reconcile must not touch the cluster.
