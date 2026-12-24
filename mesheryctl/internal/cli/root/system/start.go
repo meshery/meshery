@@ -327,6 +327,7 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 		return nil, err
 	}
 
+	var adapterURLs []string
 	for _, component := range currCtx.GetComponents() {
 		service := utils.Services[component]
 
@@ -334,6 +335,14 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 		service.Image = fmt.Sprintf("%s:%s-%s", spliter[0], currCtx.GetChannel(), "latest")
 		utils.Services[component] = service
 		allowedServices[component] = utils.Services[component]
+
+		// Point the server at the adapters that are actually started. The
+		// built-in service no longer hardcodes ADAPTER_URLS, matching the
+		// published compose when no adapter components are selected.
+		if len(service.Ports) > 0 {
+			ports := strings.Split(service.Ports[0], ":")
+			adapterURLs = append(adapterURLs, component+":"+ports[len(ports)-1])
+		}
 	}
 
 	for _, serviceName := range requiredServices {
@@ -357,6 +366,9 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 				providerEnvVar = providerFlag
 			}
 			service.Environment = upsertServiceEnvVar(service.Environment, pkgconstants.ProviderENV, providerEnvVar)
+			if len(adapterURLs) > 0 {
+				service.Environment = upsertServiceEnvVar(service.Environment, "ADAPTER_URLS", strings.Join(adapterURLs, " "))
+			}
 			service.Image = fmt.Sprintf("%s:%s-%s", spliter[0], currCtx.GetChannel(), mesheryImageVersion)
 
 			for key, value := range currCtx.GetEnvs() {
