@@ -37,6 +37,7 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 	const pageSize = 10
 
 	matches := []workspace.AvailableWorkspace{}
+	seenWorkspaceIDs := make(map[uuid.UUID]struct{})
 	for page := 0; ; page++ {
 		query := url.Values{}
 		query.Set("orgId", orgID)
@@ -53,9 +54,16 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 		}
 
 		for _, candidate := range data.Workspaces {
-			if candidate.Name == name {
-				matches = append(matches, candidate)
+			if candidate.Name != name {
+				continue
 			}
+
+			if _, exists := seenWorkspaceIDs[candidate.ID]; exists {
+				continue
+			}
+
+			seenWorkspaceIDs[candidate.ID] = struct{}{}
+			matches = append(matches, candidate)
 		}
 
 		if len(data.Workspaces) < pageSize {
