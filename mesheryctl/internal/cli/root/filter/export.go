@@ -15,7 +15,9 @@
 package filter
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -58,6 +60,9 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 		case 0:
 			return utils.ErrInvalidArgument(fmt.Errorf("%s\n\n%s", errFilterNameOrIDNotProvided, usage))
 		case 1:
+			if cmd.Flags().Changed("output-file") && strings.TrimSpace(filterExportFlags.OutputFile) == "" {
+				return utils.ErrInvalidArgument(fmt.Errorf("--output-file cannot be blank\n\n%s", usage))
+			}
 			return nil
 		default:
 			return utils.ErrInvalidArgument(fmt.Errorf("expected exactly one positional argument, got %d\n\n%s", len(args), usage))
@@ -87,7 +92,7 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 			if !isValidName {
 				return ErrFilterNotFound(args[0], subCmdUsed)
 			}
-		} else if strings.TrimSpace(filterExportFlags.OutputFile) == "" {
+		} else if filterExportFlags.OutputFile == "" {
 			// An ID does not carry the name the default file name is built
 			// from; with --output-file the name is not needed.
 			filter, err := api.Fetch[models.MesheryFilter]("api/filter/" + filterID)
@@ -97,10 +102,10 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 			filterName = filter.Name
 		}
 
-		// Name the filter the way it was given, as filter delete does.
+		// Name the filter the way it was typed, as filter delete does.
 		label := filterID
 		if !isValidID {
-			label = filterName
+			label = args[0]
 		}
 
 		data, err := api.FetchData("api/filter/download/" + filterID)
@@ -112,17 +117,28 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 		}
 
 		outputFile := filterExportFlags.OutputFile
-		if strings.TrimSpace(outputFile) == "" {
+		if outputFile == "" {
 			outputFile = exportFileName(filterName, filterID)
 		}
 
-		if !filterExportFlags.Force {
-			if _, err := os.Stat(outputFile); err == nil {
-				return ErrFilterFileExists(outputFile, subCmdUsed)
-			}
+		// Without --force the file is created exclusively, so a file that
+		// appears after the download is never truncated.
+		flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+		if filterExportFlags.Force {
+			flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 		}
-
-		if err := os.WriteFile(outputFile, data, 0o644); err != nil {
+		f, err := os.OpenFile(outputFile, flags, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			return ErrFilterFileExists(outputFile, subCmdUsed)
+		}
+		if err != nil {
+			return utils.ErrCreateFile(outputFile, err)
+		}
+		_, err = f.Write(data)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
 			return utils.ErrCreateFile(outputFile, err)
 		}
 
@@ -134,7 +150,7 @@ mesheryctl filter export [filter-name] -o my-filter.wasm --force
 // exportFileName builds the default output file name from the filter name.
 // Anything other than letters, digits, '.', '-' and '_' becomes '-', so a name
 // cannot point the file at another directory. A name with nothing usable
-// falls back to the filter ID.
+// falls back to the filter ID, and so does one too long for a file name.
 func exportFileName(name, id string) string {
 	var b strings.Builder
 	for _, r := range strings.TrimSpace(name) {
@@ -151,6 +167,10 @@ func exportFileName(name, id string) string {
 	}
 	if !strings.HasSuffix(strings.ToLower(base), ".wasm") {
 		base += ".wasm"
+	}
+	// 255 bytes is the usual limit for one path component.
+	if len(base) > 255 {
+		return id + ".wasm"
 	}
 	return base
 }

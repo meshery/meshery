@@ -59,6 +59,8 @@ func TestExportCmd(t *testing.T) {
 		args []string
 		// existing is written to existingFile before the command runs.
 		existingFile string
+		// danglingLink is a symlink to a missing file, made before the run.
+		danglingLink string
 		mocks        []mock
 		wantErrCode  string
 		wantErrText  string
@@ -154,6 +156,36 @@ func TestExportCmd(t *testing.T) {
 			wantErrText: "failed to download the WASM file of filter RolloutAndIstio: filter not found",
 		},
 		{
+			name: "download failure names a name prefix as typed",
+			args: []string{"export", "Rollout"},
+			mocks: []mock{
+				{url: listURL, fixture: "delete.filter.list.api.response.golden", code: 200},
+				{url: listURL + "&search=Rollout", fixture: "delete.filter.list.api.response.golden", code: 200},
+				{url: base + "/api/filter/download/" + exportRolloutID, rawBody: &notFound, code: 404},
+			},
+			wantErrCode: ErrExportFilterCode,
+			wantErrText: "failed to download the WASM file of filter Rollout: filter not found",
+		},
+		{
+			// The file is opened with O_EXCL, so not even a link is followed.
+			name:         "a dangling symlink at the output path is not followed without --force",
+			args:         []string{"export", "RolloutAndIstio", "-o", "link.wasm"},
+			danglingLink: "link.wasm",
+			mocks: []mock{
+				{url: listURL, fixture: "delete.filter.list.api.response.golden", code: 200},
+				{url: listURL + "&search=RolloutAndIstio", fixture: "delete.filter.list.api.response.golden", code: 200},
+				{url: base + "/api/filter/download/" + exportRolloutID, rawBody: &wasm, code: 200},
+			},
+			wantErrCode: ErrFilterFileExistsCode,
+			wantErrText: "link.wasm",
+		},
+		{
+			name:        "blank --output-file is rejected",
+			args:        []string{"export", "RolloutAndIstio", "--output-file", " "},
+			wantErrCode: utils.ErrInvalidArgumentCode,
+			wantErrText: "--output-file cannot be blank",
+		},
+		{
 			name: "unknown name",
 			args: []string{"export", "no-such-filter"},
 			mocks: []mock{
@@ -191,6 +223,12 @@ func TestExportCmd(t *testing.T) {
 			if tt.existingFile != "" {
 				require.NoError(t, os.WriteFile(tt.existingFile, []byte("keep me"), 0o644))
 			}
+			if tt.danglingLink != "" {
+				if runtime.GOOS == "windows" {
+					t.Skip("symlinks need extra privileges on Windows")
+				}
+				require.NoError(t, os.Symlink("missing-target.wasm", tt.danglingLink))
+			}
 
 			httpmock.Reset()
 			for _, m := range tt.mocks {
@@ -219,7 +257,7 @@ func TestExportCmd(t *testing.T) {
 				}
 				entries, _ := os.ReadDir(dir)
 				for _, e := range entries {
-					if e.Name() != "out" && e.Name() != tt.existingFile {
+					if e.Name() != "out" && e.Name() != tt.existingFile && e.Name() != tt.danglingLink {
 						t.Errorf("unexpected file %q written on error", e.Name())
 					}
 				}
@@ -246,6 +284,8 @@ func TestExportFileName(t *testing.T) {
 		{"already.wasm", "id", "already.wasm"},
 		{"  ", "c0c6035a", "c0c6035a.wasm"},
 		{"...", "c0c6035a", "c0c6035a.wasm"},
+		{strings.Repeat("a", 250), "c0c6035a", strings.Repeat("a", 250) + ".wasm"},
+		{strings.Repeat("a", 251), "c0c6035a", "c0c6035a.wasm"},
 	}
 	for _, tt := range tests {
 		got := exportFileName(tt.name, tt.id)
