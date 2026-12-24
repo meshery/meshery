@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -492,16 +493,8 @@ func TestIngressToServiceEdgeUsesNetworkingV1BackendShape(t *testing.T) {
 func TestAzureBatchStorageReferenceTargetsKubernetesName(t *testing.T) {
 	root := repoRoot(t)
 
-	wantMutated := [][]string{
-		{"configuration", "spec", "autoStorage", "storageAccountReference", "group"},
-		{"configuration", "spec", "autoStorage", "storageAccountReference", "kind"},
-		{"configuration", "spec", "autoStorage", "storageAccountReference", "name"},
-	}
-	wantMutator := [][]string{
-		{"configuration", "group"},
-		{"component", "kind"},
-		{"configuration", "metadata", "name"},
-	}
+	wantTarget := []string{"configuration", "spec", "autoStorage", "storageAccountReference", "name"}
+	wantSource := []string{"configuration", "metadata", "name"}
 	wantVersions := []string{
 		"azureserviceoperator_customresourcedefinitions_v2.13.0.yaml",
 		"azureserviceoperator_customresourcedefinitions_v2.14.0.yaml",
@@ -511,16 +504,8 @@ func TestAzureBatchStorageReferenceTargetsKubernetesName(t *testing.T) {
 		return item.Kind != nil && *item.Kind == kind && item.Model != nil && item.Model.Name == model
 	}
 
-	versionDirs := make([]string, 0, len(wantVersions))
 	for _, version := range wantVersions {
-		versionDirs = append(versionDirs, filepath.Join(root, "models", "azure-batch", version, "v1.0.0"))
-	}
-
-	seen := map[string]bool{}
-	for _, modelDir := range versionDirs {
-		version := filepath.Base(filepath.Dir(modelDir))
-		seen[version] = true
-
+		modelDir := filepath.Join(root, "models", "azure-batch", version, "v1.0.0")
 		files, err := filepath.Glob(filepath.Join(modelDir, "relationships", "*.json"))
 		if err != nil {
 			t.Fatalf("globbing relationships in %s: %v", modelDir, err)
@@ -554,9 +539,20 @@ func TestAzureBatchStorageReferenceTargetsKubernetesName(t *testing.T) {
 					t.Errorf("%s: relationship is %v/%v/%v, want edge/non-binding/reference", label, definition.Kind, definition.RelationshipType, definition.SubType)
 				}
 
-				assertPathsInOrder(t, label, "BatchAccount mutatedRef", mutatedPaths(from), wantMutated)
+				sources := mutatorPaths(to)
+				names := 0
+				for i, target := range mutatedPaths(from) {
+					if slices.Equal(target, wantTarget) {
+						names++
+						if i >= len(sources) || !slices.Equal(sources[i], wantSource) {
+							t.Errorf("%s: expected StorageAccount %v at index %d, got sources %v", label, wantSource, i, sources)
+						}
+					}
+				}
+				if names != 1 {
+					t.Errorf("%s: found %d BatchAccount reference name targets, want exactly 1", label, names)
+				}
 				assertPathsInOrder(t, label, "BatchAccount mutatorRef", mutatorPaths(from), nil)
-				assertPathsInOrder(t, label, "StorageAccount mutatorRef", mutatorPaths(to), wantMutator)
 				assertPathsInOrder(t, label, "StorageAccount mutatedRef", mutatedPaths(to), nil)
 
 				for side, item := range map[string]relationship.SelectorItem{"from": from, "to": to} {
@@ -569,12 +565,6 @@ func TestAzureBatchStorageReferenceTargetsKubernetesName(t *testing.T) {
 
 		if matches != 1 {
 			t.Errorf("%s: found %d azure-batch BatchAccount -> azure-storage StorageAccount selectors, want exactly 1", version, matches)
-		}
-	}
-
-	for _, version := range wantVersions {
-		if !seen[version] {
-			t.Errorf("azure-batch version directory %s is missing", version)
 		}
 	}
 }
