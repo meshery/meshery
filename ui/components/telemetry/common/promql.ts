@@ -497,11 +497,20 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     const seenClose = new Set<string>();
     const quoted = new RegExp('^(?:' + stringLiteral + ')$');
     let whole: RenderCustomAll | undefined;
+    let hasExpanded = false;
     for (;;) {
       // Only a string outside a comment can supply the replacement argument.
       const masked = source.replace(strings, (s) => (s.startsWith('#') ? ' '.repeat(s.length) : s));
       const argument = masked.trim();
       if (quoted.test(argument)) break;
+      if (
+        hasExpanded &&
+        argument.length >= 2 &&
+        argument.startsWith('`') &&
+        argument.endsWith('`')
+      ) {
+        rejectEmbeddedRawStringBacktick(argument.slice(1, -1), '`');
+      }
       const start = masked.length - masked.trimStart().length;
       const end = start + argument.length;
       let expanded = false;
@@ -522,6 +531,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
         return raw;
       });
       if (!expanded) break;
+      hasExpanded = true;
     }
     return source.replace(strings, (literal) => {
       if (literal.startsWith('#')) return literal;

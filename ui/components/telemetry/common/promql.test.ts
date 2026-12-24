@@ -331,15 +331,39 @@ describe('label_replace in Grafana dashboards', () => {
       { name: 'inner', type: 'query', current: ['`ok`'] },
       { name: 'scope', type: 'query', current: ['$__all'], allValue: '`$inner`' },
     ]);
+    const invalidLiteralAll = buildVarValues([
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`a`b`' },
+    ]);
+    const invalidInnerLiteral = buildVarValues([
+      { name: 'inner', type: 'query', current: ['`a`b`'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '$inner' },
+    ]);
+    const invalidCommentedLiteral = buildVarValues([
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`a`b` # comment' },
+    ]);
 
     expect(resolveExpr(query('$scope'), validNested, win)).toBe(query('`ok`'));
     expect(resolveExpr(query('$scope'), validFixed, win)).toBe(query('`fixed`'));
     expect(resolveExpr(query('$scope'), validEmpty, win)).toBe(query('``'));
     expect(resolveExpr(query('$scope'), validInnerQuoted, win)).toBe(query('`ok`'));
+    expect(resolveExpr(query('"$scope"'), invalidLiteralAll, win)).toBe(query('"`a`b`"'));
+    expect(resolveExpr(query('`a`b`'), {}, win)).toBe(query('`a`b`'));
     expect(() => resolveExpr(query('$scope'), invalidEmbedded, win)).toThrow(
       'PromQL raw string replacement cannot contain a backtick',
     );
     expect(() => resolveExpr(query('$scope'), invalidDoubleWrapped, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+    expect(() => resolveExpr(query('$scope'), invalidLiteralAll, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+    expect(() => resolveExpr(query('$scope'), invalidInnerLiteral, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+    expect(() => resolveExpr(query('$scope'), invalidCommentedLiteral, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+    expect(() => resolveExpr(query('$q'), { q: '`a`b`' }, win)).toThrow(
       'PromQL raw string replacement cannot contain a backtick',
     );
   });
