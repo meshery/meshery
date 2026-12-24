@@ -303,6 +303,9 @@ func TestNormalizeBoardCollapsedRow(t *testing.T) {
 	if len(board.Panels) != 2 {
 		t.Fatalf("expected row dropped and its child recovered (2 panels), got %d: %+v", len(board.Panels), board.Panels)
 	}
+	if got := board.Panels[1].GridPos; got != (GridPos{X: 0, Y: 9, W: 6, H: 4}) {
+		t.Errorf("child of unpositioned header moved from its saved location: %+v", got)
+	}
 	titles := []string{board.Panels[0].Title, board.Panels[1].Title}
 	if !reflect.DeepEqual(titles, []string{"Top", "Hidden"}) {
 		t.Errorf("unexpected panel titles: %v", titles)

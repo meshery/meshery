@@ -499,11 +499,20 @@ func normalizeBoard(d rawDashboard) *Board {
 // without descending, panels under a collapsed row would be silently lost.
 func flattenPanels(panels []rawPanel) []rawPanel {
 	order := make([]int, len(panels))
-	for i := range order {
+	headerY := make([]int, len(panels))
+	previousBottom := 0
+	for i, p := range panels {
 		order[i] = i
+		headerY[i] = p.GridPos.Y
+		if p.Type == "row" && p.GridPos == (GridPos{}) {
+			// A provisioned row may omit its header coordinates. In that case
+			// its position in the saved panel list locates the section.
+			headerY[i] = previousBottom
+		}
+		previousBottom = max(previousBottom, headerY[i]+p.GridPos.H)
 	}
 	slices.SortStableFunc(order, func(i, j int) int {
-		return cmp.Compare(panels[i].GridPos.Y, panels[j].GridPos.Y)
+		return cmp.Compare(headerY[i], headerY[j])
 	})
 
 	placements := make([]struct {
@@ -534,11 +543,15 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 			}
 			bottom = max(bottom, child.GridPos.Y+height)
 		}
+		anchor := headerY[i] + p.GridPos.H
+		if p.GridPos == (GridPos{}) {
+			anchor = max(anchor, top)
+		}
 		for j := range children {
-			children[j].GridPos.Y += p.GridPos.Y + offset + p.GridPos.H - top
+			children[j].GridPos.Y += anchor + offset - top
 		}
 		placements[i].children = children
-		offset += bottom - top
+		offset += anchor - (headerY[i] + p.GridPos.H) + bottom - top
 	}
 
 	out := make([]rawPanel, 0, len(panels))
