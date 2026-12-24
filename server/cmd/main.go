@@ -24,6 +24,7 @@ import (
 	"github.com/meshery/meshery/server/helpers"
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/internal/graphql"
+	"github.com/meshery/meshery/server/internal/metrics"
 	"github.com/meshery/meshery/server/internal/store"
 	"github.com/meshery/meshery/server/machines"
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
@@ -31,6 +32,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/router"
 	"github.com/meshery/meshkit/broker/nats"
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/tracing"
@@ -59,6 +61,13 @@ const (
 	DefaultProviderURL = models.PrimaryProviderURL
 	RelationshipsPath  = "../../models/kubernetes/"
 )
+
+// fatalSystemMigrationError reports whether a boot-time system migration error
+// must stop startup. The workspace design mapping index is a lookup
+// optimization; every other migration is required.
+func fatalSystemMigrationError(err error) bool {
+	return err != nil && mkerrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode
+}
 
 func main() {
 	if code := run(); code != 0 {
@@ -122,6 +131,7 @@ func run() int {
 	viper.AutomaticEnv()
 
 	viper.SetDefault("PORT", 8080)
+	viper.SetDefault("METRICS_PORT", 0)
 	viper.SetDefault("ADAPTER_URLS", "")
 	viper.SetDefault("BUILD", version)
 	viper.SetDefault("OS", "meshery")
@@ -269,8 +279,14 @@ func run() int {
 	// models.SystemDatabaseModels.
 	err = models.AutoMigrateSystemTables(dbHandler)
 	if err != nil {
-		log.Error(ErrDatabaseAutoMigration(err))
-		return 1
+		if fatalSystemMigrationError(err) {
+			log.Error(ErrDatabaseAutoMigration(err))
+			return 1
+		}
+		// The workspace design mapping index is a lookup optimization, not a
+		// prerequisite: serve without it and retry on the next boot instead of
+		// taking the server out of service.
+		log.Error(err)
 	}
 
 	meshsyncDefaultDeploymentMode := connections.MeshsyncDeploymentModeFromString(
@@ -477,7 +493,45 @@ func run() int {
 	})
 
 	port := viper.GetInt("PORT")
-	r := router.NewRouter(ctx, h, port, g, gp, router.WithLogger(log))
+	metricsPort := viper.GetInt("METRICS_PORT")
+
+	var m *metrics.Metrics
+	routerOpts := []router.Option{router.WithLogger(log)}
+	if metricsPort > 0 {
+		m = metrics.New(version, commitsha, releasechannel)
+		routerOpts = append(routerOpts, router.WithPreRecoveryMiddleware(m.HTTPMiddleware()))
+	}
+
+	r := router.NewRouter(ctx, h, port, g, gp, routerOpts...)
+
+	var metricsSrv *http.Server
+	if m != nil {
+		log.Info("Initializing opt-in Prometheus metrics on port: ", metricsPort)
+
+		notFound := r.S.NotFoundHandler
+		if notFound == nil {
+			notFound = http.NotFoundHandler()
+		}
+		r.S.NotFoundHandler = m.HTTPMiddleware()(notFound)
+
+		methodNotAllowed := r.S.MethodNotAllowedHandler
+		if methodNotAllowed == nil {
+			methodNotAllowed = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+			})
+		}
+		r.S.MethodNotAllowedHandler = m.HTTPMiddleware()(methodNotAllowed)
+
+		srv, err := metrics.StartServer(metricsPort, m, log)
+		if err != nil {
+			log.Error(ErrStartingMetricsServer(err))
+		} else {
+			metricsSrv = srv
+		}
+	} else {
+		log.Info("METRICS_PORT not set; Prometheus metrics server disabled")
+	}
+
 	shutdown, stopShutdownNotify := notifyShutdown()
 
 	listenErr := make(chan error, 1)
@@ -526,6 +580,14 @@ func run() int {
 	defer cancelShutdown()
 	if err := r.Shutdown(shutdownCtx); err != nil {
 		log.Error(fmt.Errorf("failed to shut down HTTP server gracefully: %w", err))
+	}
+	if metricsSrv != nil {
+		log.Info("Shutting down Prometheus metrics server...")
+		metricsShutdownCtx, cancelMetrics := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := metricsSrv.Shutdown(metricsShutdownCtx); err != nil {
+			log.Error(err)
+		}
+		cancelMetrics()
 	}
 	models.GetMeshSyncRegistrationQueue().Close()
 	if arh := mhelpers.GetAutoRegistrationSingleton(); arh != nil {

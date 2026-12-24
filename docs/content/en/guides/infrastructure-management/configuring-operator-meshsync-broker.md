@@ -108,6 +108,8 @@ MeshSync's discovery never creates, modifies, or deletes anything in your cluste
 
 The watch-list is MeshSync's primary discovery-scope control. It lives on the `MeshSync` custom resource (`meshery-meshsync` in the `meshery` namespace) under `spec.watch-list`, and it is read by the MeshSync agent itself at startup. Note that the Operator deploys MeshSync but does not act on the watch-list; the agent reads its own custom resource, which is why changes require a pod restart rather than waiting for operator reconciliation.
 
+MeshSync v1.0.3 always reads `meshery/meshery-meshsync`. A standalone Helm release in another namespace or with a different MeshSync resource name can publish to a working Broker without creating that fixed resource. A watch-list on the release's own resource does not configure the agent in this case. If the fixed resource is absent, the agent uses its built-in list, which includes Secrets.
+
 The watch-list holds exactly one of two keys:
 
 - **`whitelist`** - a JSON array of objects, each naming a resource type and the event types to publish for it. Only listed types are watched.
@@ -137,15 +139,17 @@ spec:
       whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"deployments.v1.apps","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["MODIFIED"]}]'
 ```
 
-Then restart MeshSync for the new scope to take effect:
+For an operator-managed MeshSync, restart the running Deployment for the new scope to take effect. Set `release_ns` and `meshsync` to the namespace and name of the MeshSync resource that owns the Deployment:
 
 ```bash
-kubectl -n meshery rollout restart deploy/meshery-meshsync
+release_ns=observability
+meshsync=meshery-meshsync
+kubectl -n "$release_ns" rollout restart "deploy/$meshsync"
 ```
 
 Behavioral details worth knowing:
 
-- **Whitelist and blacklist are mutually exclusive.** Setting both, or supplying a list that fails to parse, is a configuration error: MeshSync logs a warning and runs with its full built-in pipeline set - it watches *more*, not less, when the watch-list is invalid. Check MeshSync's logs after changing the watch-list.
+- **Exactly one list must contain entries.** Two populated lists, two empty or omitted lists, and malformed JSON are configuration errors. With both lists populated, MeshSync v1.0.3 logs a conflict on startup and can fail to initialize discovery with `gvr not found` even when the Deployment becomes ready. Correct the watch-list, restart the running Deployment, and verify event delivery to its Broker.
 - **An explicit whitelist is authoritative.** If a whitelist matches nothing, MeshSync watches nothing; it does not silently fall back to defaults.
 - **Custom resources are handled dynamically.** Independent of the watch-list, MeshSync watches the cluster's CustomResourceDefinitions and rebuilds its discovery pipeline when a CRD is added or removed, so newly installed CRD-backed resource types begin to be tracked without a restart.
 - **The default watch list covers common types** such as namespaces, pods, deployments, services, nodes, secrets, configmaps, persistent volumes, and more. When no `meshery-meshsync` custom resource exists at all (standalone and typical embedded-mode runs), MeshSync uses this built-in default list.
@@ -153,7 +157,7 @@ Behavioral details worth knowing:
 
 <a id="watch-list-in-embedded-mode"></a>
 {{% alert color="info" title="Watch-list in embedded mode" %}}
-MeshSync looks for its watch-list in the <code>meshery-meshsync</code> custom resource of the target cluster, in <em>any</em> deployment mode. In embedded mode against a cluster that has never run Meshery Operator, that custom resource (and its CRD) does not exist, so MeshSync uses its built-in default watch list. To customize discovery scope for an embedded-mode connection, install the MeshSync CRD and create the <code>meshery-meshsync</code> resource in the target cluster.
+In embedded mode against a cluster that has never run Meshery Operator, the MeshSync custom resource and its CRD are absent, so MeshSync uses its built-in default watch list. To customize discovery scope for an embedded-mode connection, install the MeshSync CRD in the target cluster and create the <code>meshery-meshsync</code> resource in that cluster's <code>meshery</code> namespace.
 {{% /alert %}}
 
 ### Filtering output by namespace or resource type
@@ -163,14 +167,15 @@ Two CLI flags narrow what MeshSync emits, and they behave differently:
 - `--outputResources` - a comma-separated list of resource types to include (for example, `pod,deployment,service`). Matching is case-insensitive, and singular or plural forms both match. This filter is applied *before informers are registered*: excluded resource types are never watched at all, so it reduces API server watch load and MeshSync memory as well as publish volume. Functionally it is a flag-based counterpart to a watch-list whitelist.
 - `--outputNamespaces` - a comma-separated list of namespaces to include (for example, `default,production`). Namespace matching is case-sensitive. This is a *publish-time* filter: informers still watch all namespaces, and events from other namespaces are dropped just before writing. Note that when this filter is set, cluster-scoped resources (nodes, namespaces, persistent volumes, and so on) are also filtered out of the output, because they belong to no namespace in the list.
 
-These flags are most commonly used with MeshSync's file output mode and the [`kubectl meshsync snapshot`]({{< ref "extensions/extensions/kubectl-meshsync-snapshot/index.md" >}}) plugin. In operator mode, the MeshSync Deployment runs the binary without arguments by default; to apply output filters there, add container args to the Deployment:
+These flags are most commonly used with MeshSync's file output mode and the [`kubectl meshsync snapshot`]({{< ref "extensions/extensions/kubectl-meshsync-snapshot/index.md" >}}) plugin. To set a filter directly on a MeshSync Deployment you manage, substitute the running Deployment's namespace and name:
 
 ```bash
-kubectl -n meshery patch deploy meshery-meshsync --type json -p '[
-  {"op":"add","path":"/spec/template/spec/containers/0/args",
-   "value":["--outputNamespaces","default,production"]}
-]'
+release_ns=observability
+meshsync=meshery-meshsync
+kubectl -n "$release_ns" edit "deploy/$meshsync"
 ```
+
+Under `spec.template.spec.containers`, find the container running MeshSync. Add the filter as one entry in its `args` list, creating the list if needed. For example, use `--outputResources=configmap,pod` to allow only ConfigMaps and Pods, or `--outputNamespaces=default,production` to filter by namespace. If the flag is already present, replace it, including its value if specified as a separate argument. Keep one entry for the flag you are setting and preserve all other arguments. Save the same change in any deployment configuration you manage, and wait for the updated pods with `kubectl -n "$release_ns" rollout status "deploy/$meshsync"`.
 
 {{% alert color="dark" title="The Operator owns the MeshSync Deployment" %}}
 Meshery Operator reconciles the MeshSync Deployment with Server-Side Apply. Fields the Operator manages (image, command, resources, probes) are converged back to the declared state of the <code>MeshSync</code> custom resource, so do not hand-edit those. Fields the Operator does not manage, such as extra environment variables and container args, persist across reconciliation. Prefer expressing intent through the custom resource wherever a field exists for it.
@@ -178,13 +183,24 @@ Meshery Operator reconciles the MeshSync Deployment with Server-Side Apply. Fiel
 
 ### Redacting Secret contents
 
-MeshSync watches `secrets.v1.` by default, and Secret objects are published to the Broker and persisted in Meshery's database with their payloads intact. In security-sensitive environments you have two options:
+MeshSync watches `secrets.v1.` by default, and Secret objects are published to the Broker and persisted in Meshery's database with their payloads intact. For embedded connections, use a kubeconfig identity without permission to get, list, or watch Secrets. The following procedures apply to operator-managed MeshSync Deployments.
 
-1. **Do not discover Secrets at all**: blacklist `secrets.v1.` in the [watch-list](#scoping-discovery-with-the-watch-list).
-2. **Discover Secrets but redact their values**: set `MESHSYNC_REDACT_SECRETS=true` on the MeshSync Deployment.
+1. **Exclude Secrets from discovery.** First check for the [fixed watch-list resource](#scoping-discovery-with-the-watch-list) with `kubectl -n meshery get meshsync meshery-meshsync`. For a standalone Helm installation, if that command returns `NotFound` or reports that the MeshSync resource type is absent, configure the running MeshSync container with a nonempty [resource allowlist](#filtering-output-by-namespace-or-resource-type). For example, `--outputResources=configmap,pod` allows ConfigMaps and Pods. Include every resource type you intend to discover and omit Secrets. Run the Broker verification below after the rollout.
+
+   If Meshery Server manages the watch-list, save a nonempty whitelist of approved non-Secret types and events in [Meshery's controller configuration](#configuring-from-meshery-ui). Set it in the server-wide defaults for connections that inherit the watch-list and in the connection settings for any that override it. Check that the effective `meshsync.watchList` for every connection that manages the same publisher excludes Secrets, including for disconnected connections. Saving connection settings, reconnecting, or reapplying server-wide defaults can write that connection's watch-list to the shared custom resource and restart the same Deployment. The server skips the watch-list update if the fixed resource is absent. When the resource exists, check it after a reapply with `kubectl -n meshery get meshsync meshery-meshsync -o yaml` and confirm the live `spec.watch-list.data` has the intended nonempty whitelist and an empty or absent blacklist. Wait for the running Deployment's rollout and verify event delivery on its Broker as described below.
+
+   If you manage the fixed resource directly, remove `secrets.v1.` from the existing whitelist on `meshery/meshery-meshsync`. If that was its only entry, populate the whitelist with the non-Secret resource types and events you intend to discover. Use a populated whitelist of those types and events if you are switching from a blacklist, and clear the blacklist in the same edit. On MeshSync v1.0.3, a blacklist containing only `secrets.v1.` can stall discovery with `gvr not found` even when the Deployment becomes ready. Before applying the edit, save the proposed whitelist value (the JSON array inside the YAML string) as `whitelist.json` and run `jq -es 'length == 1 and (.[0] | type == "array" and length > 0)' whitelist.json`. Proceed only if it succeeds and the entries list the intended non-Secret resources and events. [Restart the running agent](#scoping-discovery-with-the-watch-list), wait for its rollout, and check its startup logs for watch-list parsing or pipeline initialization errors.
+
+   To verify exclusion, confirm that your event subscription is active on that Deployment's Broker before creating a uniquely named disposable empty Secret and triggering an allowed event on a uniquely named disposable control resource. With the standalone `--outputResources=configmap,pod` example, create a disposable ConfigMap. Create the Secret in a namespace that MeshSync can read and that its namespace filters allow. Use that same namespace for a namespaced control resource. For example, create a ConfigMap if the whitelist allows `ADDED` for `configmaps.v1.`, change an annotation on a disposable Pod if it allows `MODIFIED` for `pods.v1.`, or delete a disposable control object if it allows `DELETED` for that object's type.
+
+   Keep the same subscription active throughout both operations and for an observation period after both succeed. An event for the test Secret means exclusion failed. Otherwise, the check passes only if both operations succeed, the expected control event arrives, and the subscription stays active for the entire window. Treat any other result as inconclusive. Delete any remaining test objects afterward.
+2. **Discover Secrets but redact their values**: set `MESHSYNC_REDACT_SECRETS=true` on the MeshSync Deployment. Set `release_ns` and `meshsync` to the namespace and name of that Deployment.
 
 ```bash
-kubectl -n meshery set env deploy/meshery-meshsync MESHSYNC_REDACT_SECRETS=true
+release_ns=observability
+meshsync=meshery-meshsync
+kubectl -n "$release_ns" set env "deploy/$meshsync" MESHSYNC_REDACT_SECRETS=true
+kubectl -n "$release_ns" rollout status "deploy/$meshsync"
 ```
 
 With redaction enabled, MeshSync replaces every value in a Secret's `data` and `stringData` fields with the placeholder `[REDACTED]` before publishing. Keys are preserved, so Meshery still shows that a Secret exists and which keys it defines - only the sensitive values are withheld. ConfigMaps are not affected. Redaction is off by default; accepted truthy values are `true` and `1`. Changing an environment variable on the Deployment triggers a rollout automatically. (Requires MeshSync v1.0.2 or newer; older images ignore the variable.)
@@ -234,9 +250,13 @@ spec:
 - **`spec.size`** sets Deployment replicas, validated to the range 1-10, defaulting to 1. MeshSync replicas do not coordinate: there is no leader election or work sharding, so every replica watches the entire cluster and publishes its own copy of every event, multiplying API server watch load, Broker traffic, and Meshery Server's ingest and database write load without adding discovery capacity. Keep `size: 1` for normal operation; the [work-queue design](#what-is-coming) is the roadmap direction for scaling discovery throughput.
 - **`spec.broker`** selects where MeshSync publishes: `native` points at a `Broker` resource by name and namespace (the Operator resolves its endpoint and injects `BROKER_URL`), while `custom.url` points MeshSync at an externally managed NATS verbatim.
 
+When installing the standalone `meshery-operator` chart, an empty `meshery-meshsync.broker.namespace` uses the release namespace. An upgrade that retains the older value `meshery` continues to look for the Broker in `meshery`. To switch to the release namespace, clear the value with `--set-string meshery-meshsync.broker.namespace=` or explicitly set it to the release namespace. To use an existing Broker elsewhere, set `meshery-meshsync.broker.namespace` to its namespace and `meshery-broker.enabled=false` to avoid creating a second Broker. If the existing Broker has a different name, set `meshery-meshsync.broker.name` to that name. The parent `meshery` chart still bundles the operator 1.0.7 archive with the old default.
+
 The `MeshSync` resource's `status` reports where MeshSync is publishing (`publishing-to`) and reconciliation `conditions`. MeshSync deliberately does not write its running version back into `spec.version`: the spec is your (and the Operator's) declaration of desired state, and the running version is advertised over the Broker instead.
 
 ### Health endpoints and probes
+
+Set `release_ns` and `meshsync` in the examples to the running MeshSync Deployment's namespace and name.
 
 MeshSync serves two HTTP endpoints on port `11000` from the moment the process starts:
 
@@ -244,7 +264,9 @@ MeshSync serves two HTTP endpoints on port `11000` from the moment the process s
 - `GET /readyz` - startup readiness; see below for its semantics.
 
 ```bash
-kubectl -n meshery port-forward deploy/meshery-meshsync 11000:11000 &
+release_ns=observability
+meshsync=meshery-meshsync
+kubectl -n "$release_ns" port-forward "deploy/$meshsync" 11000:11000 &
 curl -sS http://127.0.0.1:11000/healthz
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz
 ```
@@ -271,12 +293,16 @@ that comes up late is tolerated.
 
 After a successful connection, reconnection is handled by the NATS client automatically (2-second reconnect intervals, up to 60 attempts). None of these timings are configurable.
 
-If MeshSync stays not-ready, check the injected Broker address and its reachability:
+If MeshSync stays not-ready, check the injected Broker address. For a named native Broker reference, check the referenced Broker's endpoint as well. An omitted Broker namespace uses the MeshSync resource's namespace.
 
 ```bash
-kubectl -n meshery get deploy meshery-meshsync \
+release_ns=observability
+meshsync=meshery-meshsync
+kubectl -n "$release_ns" get "deploy/$meshsync" \
   -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BROKER_URL")].value}{"\n"}'
-kubectl -n meshery get broker meshery-broker -o jsonpath='{.status.endpoint}{"\n"}'
+broker_ns=$(kubectl -n "$release_ns" get meshsync "$meshsync" -o jsonpath='{.spec.broker.native.namespace}')
+broker_name=$(kubectl -n "$release_ns" get meshsync "$meshsync" -o jsonpath='{.spec.broker.native.name}')
+kubectl -n "${broker_ns:-$release_ns}" get "broker/$broker_name" -o jsonpath='{.status.endpoint}{"\n"}'
 ```
 
 ## Configuring Meshery Broker
@@ -371,25 +397,26 @@ On large or busy clusters, tune in this order:
 | `Broker` `spec.service.*` (type, annotations, override) | Live; Service updated in place, endpoint re-derived, MeshSync reconnected |
 | `Broker` `spec.size`, `spec.version` | Operator-driven StatefulSet rollout |
 | `MeshSync` `spec.version`, `spec.size`, `spec.broker` | Operator-driven Deployment update/rollout |
-| `MeshSync` `spec.watch-list` | Requires a MeshSync pod restart (`kubectl -n meshery rollout restart deploy/meshery-meshsync`) |
+| `MeshSync` `spec.watch-list` | Edit the [resource the agent reads](#scoping-discovery-with-the-watch-list), then restart the running MeshSync Deployment by name and namespace |
 | Env vars (`DEBUG`, `MESHSYNC_REDACT_SECRETS`, `MESHSYNC_BROKER_CONTENT_DEDUP`) | Setting them on the Deployment triggers an automatic rollout |
 | CRDs added/removed in the cluster | Live; MeshSync rebuilds its pipeline automatically |
 | Deployment mode (operator/embedded) | Meshery Server tears down and re-establishes MeshSync for that connection; the cluster's shared Operator stays installed |
 
 ## Verifying behavior
 
-After any configuration change, confirm the components are healthy and data is flowing:
+For MeshSync with a named native Broker reference, check the running Deployment and the referenced Broker. Use the MeshSync resource's namespace if the Broker reference omits it. Readiness confirms the initial Broker connection. Verify Secret redaction separately.
 
 ```bash
-# Check the Operator first, then MeshSync and the Broker
-mesheryctl system check --operator
-
-# Custom resource health
-kubectl -n meshery get broker meshery-broker -o jsonpath='{.status.conditions}{"\n"}'
-kubectl -n meshery get meshsync meshery-meshsync -o jsonpath='{.status.conditions}{"\n"}'
+# Set the MeshSync resource name and release namespace for your installation.
+release_ns=observability
+meshsync=meshery-meshsync
+broker_ns=$(kubectl -n "$release_ns" get meshsync "$meshsync" -o jsonpath='{.spec.broker.native.namespace}')
+broker_name=$(kubectl -n "$release_ns" get meshsync "$meshsync" -o jsonpath='{.spec.broker.native.name}')
+kubectl -n "${broker_ns:-$release_ns}" get "broker/$broker_name" -o jsonpath='{.status.conditions}{"\n"}'
+kubectl -n "$release_ns" get meshsync "$meshsync" -o jsonpath='{.status.conditions}{"\n"}'
 
 # MeshSync startup readiness (after initial Broker connection)
-kubectl -n meshery port-forward deploy/meshery-meshsync 11000:11000 &
+kubectl -n "$release_ns" port-forward "deploy/$meshsync" 11000:11000 &
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz
 ```
 

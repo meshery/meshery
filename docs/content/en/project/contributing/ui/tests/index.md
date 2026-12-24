@@ -5,7 +5,7 @@ categories: [contributing]
 aliases: [/project/contributing/contributing-ui-tests]
 ---
 
-To automate functional integration and end-to-end testing Meshery uses [Playwright](https://playwright.dev/) as one of the tools to automate browser testing. End-to-end tests run with each pull request to ensure that the changes do not break the existing functionality.
+To automate functional integration and end-to-end testing Meshery uses [Playwright](https://playwright.dev/) as one of the tools to automate browser testing. The **Meshery Build And Test** workflow runs these tests on pull requests that target `master` and match its path filters.
 
 ## Prerequisites:
 
@@ -200,20 +200,15 @@ The tell that it is load rather than a defect is that a *different*, unrelated t
 
 `ui/tests/playwrightWorkers.test.ts` pins the resolved value in the `ui-unit-tests` job, because the previous setting was wrong in a way reading could not catch: `process.env.CI ? 4 : 4` is a ternary whose branches are the same number, and it survived under the comment describing the opposite behavior.
 
-## Debugging Test on Github Actions
+## Debugging tests on GitHub Actions {#debugging-test-on-github-actions}
 
-End-to-end test results are stored as artifacts on every PR in Github Actions. In case you need to debug a failed test:
+For results from `master`, open the [Meshery report](https://qa.meshery.io/meshery/) and expand `meshery-ui` under **Results**.
 
-- Visit the PR in question. Go to the bottom of PR directly above the comment.
-- Wait until all Github Actions completed, and scroll until you see `Meshery UI and Server / UI end-to-end tests`  
-- Click details and it will redirect you to the actions workflow
-- Go to summary tab, scroll down until you see artifact, and check the artifact `playwright-report`
-- Download the artifact
-- Extract the file into a folder
-- Go to [Playwright Trace Page](https://trace.playwright.dev/)
-- From the test folder pick one folder which represents the test, you want to check
-- Upload the trace file
+To investigate a pull request that ran Playwright:
 
+1. Open **Meshery Build And Test** from the pull request's **Checks** tab. Note the failing shard number.
+2. In the workflow run's **Summary**, find **Artifacts**. For example, if shard 2 failed, download `playwright-report-2` for the HTML report.
+3. If a trace was captured, download `playwright-traces-2` for the same shard. Extract the artifact and open the failing test's `trace.zip` in the [Playwright Trace Viewer](https://trace.playwright.dev/).
 
 Watch the training session on Playwright testing and trace debugging.
 

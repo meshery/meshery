@@ -1712,6 +1712,39 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		}
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
+
+	t.Run("non-200 status returns error and closes body", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"not found"}`)
+		}))
+		defer server.Close()
+		setupAuthenticatedContext(t, server.URL)
+		transport := installTrackingTransport(t)
+		err := DeleteConfiguration(server.URL, "test-id", "pattern")
+		if err == nil {
+			t.Fatal("expected error on non-200 response, got nil")
+		}
+		assertBodyClosed(t, transport, "expected response body to be closed on non-200 response")
+	})
+
+	// MakeRequest already turns 4xx/5xx responses into errors, so only the
+	// statuses it treats as success (201/204) reach DeleteConfiguration's own
+	// status check. 204 No Content is the canonical success answer for DELETE,
+	// so it must succeed and still close the body.
+	t.Run("204 status succeeds and closes body", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer server.Close()
+		setupAuthenticatedContext(t, server.URL)
+		transport := installTrackingTransport(t)
+		err := DeleteConfiguration(server.URL, "test-id", "pattern")
+		if err != nil {
+			t.Fatalf("expected no error on 204 response, got: %v", err)
+		}
+		assertBodyClosed(t, transport, "expected response body to be closed on 204 response")
+	})
 }
 
 func TestParseURLGithub(t *testing.T) {
@@ -1721,6 +1754,7 @@ func TestParseURLGithub(t *testing.T) {
 		wantRepoURL  string
 		wantFilePath string
 		wantErr      bool
+		wantErrMsg   string // defaults to "only github urls are supported"
 	}{
 		{
 			name:         "standard github blob URL",
@@ -1747,6 +1781,42 @@ func TestParseURLGithub(t *testing.T) {
 			wantFilePath: "",
 		},
 		{
+			name:         "github blob URL keeps a directory named blob in the file path",
+			url:          "https://github.com/org/repo/blob/main/blob/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "blob/design.yaml",
+		},
+		{
+			name:         "github raw link form drops only the raw marker",
+			url:          "https://github.com/org/repo/raw/main/designs/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "designs/design.yaml",
+		},
+		{
+			name:         "github raw link form keeps a deeper directory named blob",
+			url:          "https://github.com/org/repo/raw/main/blob/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "blob/design.yaml",
+		},
+		{
+			name:         "github URL with a raw ref and a root file keeps raw as the ref",
+			url:          "https://github.com/org/repo/raw/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/raw",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:       "github blob URL with no file after the ref is rejected",
+			url:        "https://github.com/org/repo/blob/main",
+			wantErr:    true,
+			wantErrMsg: "failed to retrieve file from URL",
+		},
+		{
+			name:         "raw github URL keeps a directory named blob",
+			url:          "https://raw.githubusercontent.com/org/repo/main/blob/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/org/repo/main/blob/design.yaml",
+			wantFilePath: "",
+		},
+		{
 			name:    "github URL with non-default port is rejected",
 			url:     "https://github.com:8443/meshery/meshery/blob/master/design.yaml",
 			wantErr: true,
@@ -1768,12 +1838,40 @@ func TestParseURLGithub(t *testing.T) {
 			repoURL, filePath, err := ParseURLGithub(tt.url)
 			if tt.wantErr {
 				assert.Error(t, err)
-				assert.Contains(t, err.Error(), "only github urls are supported")
+				wantErrMsg := tt.wantErrMsg
+				if wantErrMsg == "" {
+					wantErrMsg = "only github urls are supported"
+				}
+				assert.Contains(t, err.Error(), wantErrMsg)
 				return
 			}
 			assert.NoError(t, err)
 			assert.Equal(t, tt.wantRepoURL, repoURL)
 			assert.Equal(t, tt.wantFilePath, filePath)
 		})
+	}
+}
+
+// TestTrimKnownExtension checks that only a listed file suffix is removed, so a
+// display name that merely contains a dot is not cut.
+func TestTrimKnownExtension(t *testing.T) {
+	exts := []string{".yaml", ".yml", ".json"}
+	tests := []struct{ in, want string }{
+		{"nginx.yaml", "nginx"},
+		{"nginx.yml", "nginx"},
+		{"design.json", "design"},
+		{"Design.YAML", "Design"},
+		{"istio-1.20", "istio-1.20"},
+		{"app.v2", "app.v2"},
+		{"my.design", "my.design"},
+		{"archive.tar.yaml", "archive.tar"},
+		{"no-extension", "no-extension"},
+		{".yaml", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := TrimKnownExtension(tt.in, exts...); got != tt.want {
+			t.Errorf("TrimKnownExtension(%q) = %q, want %q", tt.in, got, tt.want)
+		}
 	}
 }

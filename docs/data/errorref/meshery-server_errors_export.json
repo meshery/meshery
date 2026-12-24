@@ -568,7 +568,7 @@
         "long_description": "",
         "short_description": "invalid load test url: ",
         "probable_cause": "URL for load test could be invalid.",
-        "suggested_remediation": "Please refer to: https://docs.meshery.io/tasks/performance-management"
+        "suggested_remediation": "Please refer to: https://docs.meshery.io/guides/performance-management/performance-management/"
       },
       "1064": {
         "name": "ErrVersionCompareCode",
@@ -4640,6 +4640,24 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Meshery Server could not index saved performance results by profile",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1530": {
+        "name": "ErrStartingMetricsServerCode",
+        "code": "1530",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Error starting Prometheus metrics server",
+        "probable_cause": "Check if METRICS_PORT is already bound to another process",
+        "suggested_remediation": "Specify an open port for METRICS_PORT or unset it to disable"
+      },
+      "1531": {
+        "name": "ErrWorkspaceDesignMappingIndexCode",
+        "code": "1531",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not index workspace design mappings",
         "probable_cause": "The database is read-only, locked by another process or not reachable",
         "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
       }

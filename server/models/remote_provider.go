@@ -66,6 +66,21 @@ func statusOf(resp *http.Response) int {
 	return resp.StatusCode
 }
 
+func parseAbsoluteHTTPURL(rawURL string) (*url.URL, error) {
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
+
+	if !parsedURL.IsAbs() ||
+		(!strings.EqualFold(parsedURL.Scheme, "http") && !strings.EqualFold(parsedURL.Scheme, "https")) ||
+		parsedURL.Hostname() == "" {
+		return nil, errors.New("URL must be an absolute HTTP(S) URL with a hostname")
+	}
+
+	return parsedURL, nil
+}
+
 func shouldPropagateProviderVersion(version string) bool {
 	normalized := strings.TrimSpace(version)
 	if normalized == "" {
@@ -880,8 +895,20 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 		return
 	}
 
+	serverURL, ok := req.Context().Value(MesheryServerURL).(string)
+	if !ok || serverURL == "" {
+		l.Log.Error(fmt.Errorf("unable to initiate anonymous session: missing or invalid Meshery server URL"))
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
+	if _, err := parseAbsoluteHTTPURL(serverURL); err != nil {
+		l.Log.Error(ErrUrlParse(err))
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
+
 	credential := make(map[string]interface{}, 0)
-	connectionPayload := connections.BuildMesheryConnectionPayload(req.Context().Value(MesheryServerURL).(string), credential)
+	connectionPayload := connections.BuildMesheryConnectionPayload(serverURL, credential)
 
 	anonnymouseUserEp := providerURL.JoinPath(ep)
 
@@ -1017,16 +1044,23 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 	l.Log.Info(fmt.Sprintf("[AUTH_FLOW] step=InitiateLogin action=start path=%s", r.URL.Path))
 
 	_, supportsAnonymousUserSessions := l.GetProviderProperties().Capabilities.GetEndpointForFeature(PersistAnonymousUser)
-	baseCallbackURL := r.Context().Value(MesheryServerCallbackURL).(string)
+	baseCallbackURL, ok := r.Context().Value(MesheryServerCallbackURL).(string)
+	if !ok || baseCallbackURL == "" {
+		l.Log.Error(fmt.Errorf("unable to initiate login: missing or invalid Meshery server callback URL"))
+		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
+		return
+	}
+	parsedCallbackURL, err := parseAbsoluteHTTPURL(baseCallbackURL)
+	if err != nil {
+		l.Log.Error(ErrUrlParse(err))
+		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
+		return
+	}
 
 	// Support for deep-link and redirection to land user on their originally requested page post authentication instead of dropping user on the root (home) page.
 	refURLqueryParam := r.URL.Query().Get("ref")
 
 	mesheryVersion := viper.GetString("BUILD")
-
-	callbackURL, _ := url.Parse(baseCallbackURL)
-	callbackURL = callbackURL.JoinPath(r.URL.EscapedPath())
-	callbackURL.RawQuery = r.URL.RawQuery
 
 	ck, err := r.Cookie(TokenCookieName)
 	if err != nil || ck.Value == "" {
@@ -1058,13 +1092,10 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 			httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
 			return
 		}
-		stateCallbackURL := baseCallbackURL
-		if callbackURLWithState, err := url.Parse(baseCallbackURL); err == nil {
-			q := callbackURLWithState.Query()
-			q.Set(LoginStateQueryParam, state)
-			callbackURLWithState.RawQuery = q.Encode()
-			stateCallbackURL = callbackURLWithState.String()
-		}
+		q := parsedCallbackURL.Query()
+		q.Set(LoginStateQueryParam, state)
+		parsedCallbackURL.RawQuery = q.Encode()
+		stateCallbackURL := parsedCallbackURL.String()
 		queryParams := url.Values{
 			"source": []string{base64.RawURLEncoding.EncodeToString([]byte(stateCallbackURL))},
 		}
@@ -3593,11 +3624,13 @@ func (l *RemoteProvider) RemotePatternFile(req *http.Request, resourceURL, path 
 	l.Log.Info("attempting to save design to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 
 	tokenString, err := l.GetToken(req)
@@ -3655,7 +3688,10 @@ func (l *RemoteProvider) SaveMesheryFilter(tokenString string, filter *MesheryFi
 	l.Log.Info("attempting to save filter to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
+	if err != nil {
+		return nil, ErrUrlParse(err)
+	}
 	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
 	if err != nil {
 		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
@@ -4112,11 +4148,13 @@ func (l *RemoteProvider) RemoteFilterFile(req *http.Request, resourceURL, path s
 	l.Log.Info("attempting to save filter to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 
 	tokenString, err := l.GetToken(req)
@@ -4421,11 +4459,13 @@ func (l *RemoteProvider) SavePerformanceProfile(tokenString string, pp *Performa
 	l.Log.Info("attempting to save performance profile to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
@@ -4600,11 +4640,13 @@ func (l *RemoteProvider) SaveSchedule(tokenString string, s *Schedule) ([]byte, 
 	l.Log.Info("attempting to save schedule to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
@@ -4925,8 +4967,8 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 
 	l.setProviderPropertiesAndReconcile(providerProperties)
 
-	// Download the package for the user only if they have extension capability
-	if len(providerProperties.Extensions.Navigator) > 0 {
+	// Download the package when the provider exposes Navigator or GraphQL extensions.
+	if len(providerProperties.Extensions.Navigator) > 0 || len(providerProperties.Extensions.GraphQL) > 0 {
 		providerProperties.DownloadProviderExtensionPackage(l.Log)
 	}
 
@@ -4947,20 +4989,26 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// stale value can't override the next login flow.
 	l.clearRefCookie(w)
 
-	l.postLoginWG.Add(1)
-	go func() {
-		defer l.postLoginWG.Done()
-		credential := make(map[string]interface{}, 0)
-		var temp *core.Uuid
-		credential["token"] = temp
+	serverURL, hasServerURL := r.Context().Value(MesheryServerURL).(string)
+	_, serverURLErr := parseAbsoluteHTTPURL(serverURL)
+	if hasServerURL && serverURLErr == nil {
+		l.postLoginWG.Add(1)
+		go func() {
+			defer l.postLoginWG.Done()
+			credential := make(map[string]interface{}, 0)
+			var temp *core.Uuid
+			credential["token"] = temp
 
-		connectionPayload := connections.BuildMesheryConnectionPayload(r.Context().Value(MesheryServerURL).(string), credential)
+			connectionPayload := connections.BuildMesheryConnectionPayload(serverURL, credential)
 
-		_, err := l.SaveConnection(connectionPayload, tokenString, true)
-		if err != nil {
-			l.Log.Error(ErrSaveConnection(err))
-		}
-	}()
+			_, err := l.SaveConnection(connectionPayload, tokenString, true)
+			if err != nil {
+				l.Log.Error(ErrSaveConnection(err))
+			}
+		}()
+	} else {
+		l.Log.Error(fmt.Errorf("[TokenHandler] skipping connection persistence: missing or invalid Meshery server URL"))
+	}
 
 	// Pre-warm the per-user capabilities cache so that the first client hit
 	// to /api/provider/capabilities after login doesn't pay for a full

@@ -1380,14 +1380,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 			writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 			return
 		}
-		var ymlDesign []byte
-		var designObj interface{}
-		if unmarshalErr := yaml.Unmarshal([]byte(pattern.PatternFile), &designObj); unmarshalErr == nil {
-			ymlDesign, err = yaml.Marshal(designObj)
-		} else {
-			err = nil
-			ymlDesign = []byte(pattern.PatternFile)
-		}
+		ymlDesign, err := packagedDesignYAML([]byte(pattern.PatternFile))
 		if err != nil {
 			err = ErrEncodePattern(err)
 			h.log.Error(err)
@@ -2377,6 +2370,99 @@ func (h *Handler) GetMesheryPatternSourceHandler(
 	}
 }
 
+// packagedDesignYAML puts the design identity before potentially large component
+// lists without sorting the remaining fields or decoding their scalar values.
+func packagedDesignYAML(data []byte) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 {
+		return data, nil
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return data, nil
+	}
+
+	prepareDesignYAML(root, 0)
+
+	// A mapping stores alternating key and value nodes. Move each pair together.
+	fields := root.Content
+	var effective map[string]yaml.Node
+	for i := 0; i < len(fields); i += 2 {
+		if fields[i].ShortTag() == "!!merge" {
+			if err := root.Decode(&effective); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+
+	next := 0
+	for _, key := range []string{"name", "schemaVersion", "version"} {
+		i := next
+		for i < len(fields) && designScalar(fields[i]).Value != key {
+			i += 2
+		}
+		var k, v *yaml.Node
+		if i == len(fields) {
+			value, ok := effective[key]
+			if !ok {
+				continue
+			}
+			value.Anchor = ""
+			k = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}
+			v = designScalar(&value)
+		} else {
+			k, v = designScalar(fields[i]), designScalar(fields[i+1])
+		}
+		// Moving a collection can place nested aliases before their anchors.
+		// Leave it in its original position or inherit it through the merge.
+		if v.Kind != yaml.ScalarNode {
+			continue
+		}
+		if i == len(fields) {
+			fields = append(fields, k, v)
+		}
+		copy(fields[next+2:i+2], fields[next:i])
+		fields[next], fields[next+1] = k, v
+		next += 2
+	}
+	root.Content = fields
+
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(root); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func designScalar(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.AliasNode && node.Alias.Kind == yaml.ScalarNode {
+		value := *node.Alias
+		value.Anchor = ""
+		return &value
+	}
+	return node
+}
+
+func prepareDesignYAML(node *yaml.Node, anchors int) int {
+	node.Style &^= yaml.FlowStyle
+	if node.Kind == yaml.AliasNode {
+		node.Value = node.Alias.Anchor
+	} else if node.Anchor != "" {
+		anchors++
+		node.Anchor = "anchor" + strconv.Itoa(anchors)
+	}
+	for _, child := range node.Content {
+		anchors = prepareDesignYAML(child, anchors)
+	}
+	return anchors
+}
+
 func createArtifactHubPkg(pattern *models.MesheryPattern, user string) ([]byte, error) {
 	isCatalogItem := pattern.Visibility == models.Published
 	var version string
@@ -2467,16 +2553,19 @@ func mapModelRelatedData(reg *meshmodel.RegistryManager, patternFile *design.Pat
 				return err
 			}
 
-			entities, _, _, _ := reg.GetEntities(&regv1beta1.ComponentFilter{
+			entities, _, _, regErr := reg.GetEntities(&regv1beta1.ComponentFilter{
 				Name:       comp.Component.Kind,
 				APIVersion: comp.Component.Version,
 			})
+			if regErr != nil {
+				return regErr
+			}
 			comp, found := selector.FindCompDefinitionWithVersion(entities, comp.Model.Model.Version)
 
-			if found {
-				wc = *comp
+			if !found {
+				return err
 			}
-
+			wc = *comp
 		}
 
 		comp.Model = wc.Model

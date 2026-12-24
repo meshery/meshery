@@ -60,8 +60,9 @@ rbac:
   nodes: false
 
 serviceAccount:
-  # The name of the service account to use.
-  # If not set and create is true, a name is generated using the fullname template
+  # -- Create the Meshery Server ServiceAccount. Set false to use an existing account named by serviceAccount.name.
+  create: true
+  # -- ServiceAccount Meshery Server runs as. When empty and create is true, it is named after the release (the fullname template).
   name: "meshery-server"
 
 podSecurityContext:
