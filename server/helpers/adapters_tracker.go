@@ -311,6 +311,8 @@ func (a *AdaptersTracker) deployAdapter(ctx context.Context, adapter models.Adap
 		}
 
 	case "kubernetes":
+		mesheryReleaseLock.Lock()
+		defer mesheryReleaseLock.Unlock()
 		if err := setAdapterInMesheryRelease(ctx, adapter.Name, true); err != nil {
 			return ErrDeployingAdapterInK8s(err)
 		}
@@ -481,6 +483,8 @@ func (a *AdaptersTracker) undeployAdapter(ctx context.Context, adapter models.Ad
 		}
 
 	case "kubernetes":
+		mesheryReleaseLock.Lock()
+		defer mesheryReleaseLock.Unlock()
 		if err := setAdapterInMesheryRelease(ctx, adapter.Name, false); err != nil {
 			return ErrUnDeployingAdapterInK8s(err)
 		}
@@ -500,46 +504,47 @@ const (
 )
 
 var (
-	// chartRepository is where the Meshery chart is downloaded from. Tests replace it.
+	// chartRepository is a variable so that tests can replace it.
 	chartRepository = utils.HelmChartURL
 
-	// mesheryReleaseLock is held from reading the release until it is upgraded, so that
-	// two adapter changes at the same time can't undo each other.
+	// mesheryReleaseLock covers the release and the tracker update, so that concurrent
+	// adapter changes can't undo each other or leave the two out of sync.
 	mesheryReleaseLock sync.Mutex
 )
 
-// setAdapterInMesheryRelease turns one adapter on or off in the Helm release that Meshery itself
-// is part of. It upgrades the release with the values and chart version it already has, so the
-// server, the other adapters and custom values stay as they are.
+// setAdapterInMesheryRelease enables or disables one adapter in the deployed Meshery release,
+// keeping its other values and chart version. Callers must hold mesheryReleaseLock.
 func setAdapterInMesheryRelease(ctx context.Context, name string, enabled bool) error {
 	allContexts, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext)
 	if !ok || len(allContexts) == 0 {
 		return fmt.Errorf("no context found")
 	}
 	var k8scontext models.K8sContext
+	found := false
 	for _, k8sctx := range allContexts {
 		if k8sctx != nil && k8sctx.Name == "in-cluster" {
 			k8scontext = *k8sctx
+			found = true
 			break
 		}
+	}
+	if !found {
+		return fmt.Errorf("no in-cluster context found")
 	}
 	kubeclient, err := k8scontext.GenerateKubeHandler()
 	if err != nil {
 		return err
 	}
 
-	mesheryReleaseLock.Lock()
-	defer mesheryReleaseLock.Unlock()
-
+	// Meshery's Helm installs use MeshKit's default driver, Secrets, as does ApplyHelmChart below.
 	releases := storage.Init(driver.NewSecrets(kubeclient.KubeClient.CoreV1().Secrets(mesheryNamespace)))
 	current, err := releases.Deployed(mesheryReleaseName)
 	if err != nil {
-		return fmt.Errorf("reading Helm release %q in namespace %q: %w", mesheryReleaseName, mesheryNamespace, err)
+		return fmt.Errorf("reading release %q from Helm's Secrets storage in namespace %q: %w", mesheryReleaseName, mesheryNamespace, err)
 	}
 	version := current.Chart.Metadata.Version
 
-	// Helm ignores values for a subchart that doesn't exist, so an unknown adapter would look
-	// like a success. The chart's default values have an entry for every adapter.
+	// Helm silently ignores values for unknown subcharts.
 	known := slices.ContainsFunc(models.ListAvailableAdapters, func(a models.Adapter) bool { return a.Name == name })
 	if _, inChart := current.Chart.Values[name]; !known || !inChart {
 		return fmt.Errorf("%q is not an adapter in the installed Meshery chart %s", name, version)
@@ -551,12 +556,15 @@ func setAdapterInMesheryRelease(ctx context.Context, name string, enabled bool) 
 	}
 	adapterValues, ok := values[name].(map[string]any)
 	if !ok {
+		if existing := values[name]; existing != nil {
+			return fmt.Errorf("values for %q are %T, not a map; refusing to replace them", name, existing)
+		}
 		adapterValues = map[string]any{}
 		values[name] = adapterValues
 	}
 	adapterValues["enabled"] = enabled
 
-	// The chart is downloaded again because the copy in the release has no subcharts.
+	// The chart is downloaded again because the stored release has no subcharts.
 	return kubeclient.ApplyHelmChart(meshkitkube.ApplyHelmChartConfig{
 		Namespace:   mesheryNamespace,
 		ReleaseName: mesheryReleaseName,

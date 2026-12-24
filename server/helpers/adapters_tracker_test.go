@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
@@ -692,13 +693,13 @@ const (
 	linkerdPath    = "/apis/apps/v1/namespaces/meshery/deployments/meshery-linkerd"
 )
 
-// fakeCluster is a small in-memory Kubernetes API that stores whatever Helm sends it.
+// fakeCluster is an in-memory Kubernetes API.
 type fakeCluster struct {
 	t        *testing.T
 	mu       sync.Mutex
 	objects  map[string]map[string]any
-	deleted  []string // paths of deleted objects
-	failPath string   // creating this object fails
+	deleted  []string
+	failPath string // creating this object fails
 	client   *meshkitkube.Client
 	ctx      context.Context
 }
@@ -715,7 +716,7 @@ func (f *fakeCluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(code, metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: "Failure", Code: int32(code), Reason: reason, Message: string(reason)})
 	}
 	if r.URL.Path == "/openapi/v2" {
-		return // An empty body is a valid, empty protobuf schema, so Helm validates nothing.
+		return // An empty body is a valid protobuf schema.
 	}
 	if doc, ok := discovery[r.URL.Path]; ok {
 		reply(http.StatusOK, doc)
@@ -810,7 +811,6 @@ func (f *fakeCluster) check(err error) {
 	}
 }
 
-// decode reads an object sent as JSON or protobuf.
 func (f *fakeCluster) decode(body []byte) map[string]any {
 	typed, gvk, err := scheme.Codecs.UniversalDeserializer().Decode(body, nil, nil)
 	f.check(err)
@@ -838,17 +838,30 @@ func (f *fakeCluster) snapshot() map[string]map[string]any {
 	return maps.Clone(f.objects)
 }
 
+func (f *fakeCluster) releases() *storage.Storage {
+	return storage.Init(driver.NewSecrets(f.client.KubeClient.CoreV1().Secrets("meshery")))
+}
+
 func (f *fakeCluster) release() *release.Release {
 	f.t.Helper()
-	rel, err := storage.Init(driver.NewSecrets(f.client.KubeClient.CoreV1().Secrets("meshery"))).Deployed("meshery")
+	rel, err := f.releases().Deployed("meshery")
 	if err != nil {
 		f.t.Fatalf("reading the meshery release: %v", err)
 	}
 	return rel
 }
 
-// newFakeCluster starts a fake Kubernetes API and a local chart repository that has the real
-// Meshery chart, without Cilium, in two versions. Nothing here needs a cluster or the internet.
+// setReleaseValue edits the stored release because Helm won't install non-map adapter values.
+func (f *fakeCluster) setReleaseValue(name string, value any) {
+	f.t.Helper()
+	rel := f.release()
+	rel.Config[name] = value
+	if err := f.releases().Update(rel); err != nil {
+		f.t.Fatalf("updating the meshery release: %v", err)
+	}
+}
+
+// newFakeCluster also serves two versions of the Meshery chart from a local repository.
 func newFakeCluster(t *testing.T) *fakeCluster {
 	t.Helper()
 	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "none"))
@@ -868,7 +881,7 @@ func newFakeCluster(t *testing.T) *fakeCluster {
 			t.Fatal(err)
 		}
 		ch.Metadata.Version = version
-		// Leave out Cilium, like a chart from before that adapter existed.
+		// Without Cilium, like a chart that predates it.
 		ch.Metadata.Dependencies = slices.DeleteFunc(ch.Metadata.Dependencies, func(d *chart.Dependency) bool { return d.Name == "meshery-cilium" })
 		ch.SetDependencies(slices.DeleteFunc(ch.Dependencies(), func(c *chart.Chart) bool { return c.Name() == "meshery-cilium" })...)
 		for _, file := range ch.Raw {
@@ -880,7 +893,7 @@ func newFakeCluster(t *testing.T) *fakeCluster {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// MeshKit caches downloads in the temp folder by file name, so the name must be unique.
+		// MeshKit caches charts by file name, so the name must be unique.
 		name := fmt.Sprintf("meshery-%s-%s", filepath.Base(filepath.Dir(archives)), filepath.Base(file))
 		if err := os.Rename(file, filepath.Join(archives, name)); err != nil {
 			t.Fatal(err)
@@ -911,7 +924,6 @@ func newFakeCluster(t *testing.T) *fakeCluster {
 	return f
 }
 
-// install installs Meshery the way a user would, with custom values and two adapters.
 func (f *fakeCluster) install() {
 	f.t.Helper()
 	err := f.client.ApplyHelmChart(meshkitkube.ApplyHelmChartConfig{
@@ -936,8 +948,8 @@ func TestKubernetesAdapterChangeTouchesOnlyThatAdapter(t *testing.T) {
 		name        string
 		deploy      bool
 		adapter     models.Adapter
-		changed     string         // the adapter's Deployment
-		wantValues  map[string]any // the adapter's values after the change
+		changed     string
+		wantValues  map[string]any
 		wantTracked []models.Adapter
 	}{
 		{
@@ -955,7 +967,7 @@ func TestKubernetesAdapterChangeTouchesOnlyThatAdapter(t *testing.T) {
 			before, wantConfig := cluster.snapshot(), cluster.release().Config
 			wantConfig[tc.adapter.Name] = tc.wantValues
 
-			// Consul runs in the cluster but the tracker doesn't know about it.
+			// Consul is deployed but not tracked.
 			tracker := NewAdaptersTracker(nil)
 			tracker.AddAdapter(cluster.ctx, istio)
 			change := tracker.undeployAdapter
@@ -971,7 +983,7 @@ func TestKubernetesAdapterChangeTouchesOnlyThatAdapter(t *testing.T) {
 				t.Errorf("%s running = %t, want %t", tc.adapter.Name, running, tc.deploy)
 			}
 			for key, obj := range before {
-				// The adapter's own objects change, and Helm adds a release secret per revision.
+				// Helm adds a release secret per revision.
 				if strings.Contains(key, tc.adapter.Name) || strings.Contains(key, "/secrets/") {
 					continue
 				}
@@ -1004,10 +1016,14 @@ func TestKubernetesAdapterChangeFailures(t *testing.T) {
 		name      string
 		adapter   string
 		noRelease bool
+		context   string
+		value     any
 		failPath  string
 		wantErr   string
 	}{
-		{name: "no release", adapter: "meshery-linkerd", noRelease: true, wantErr: `"meshery" has no deployed releases`},
+		{name: "no release", adapter: "meshery-linkerd", noRelease: true, wantErr: `reading release "meshery" from Helm's Secrets storage`},
+		{name: "no in-cluster context", adapter: "meshery-linkerd", context: "other", wantErr: "no in-cluster context found"},
+		{name: "adapter values are not a map", adapter: "meshery-linkerd", value: true, wantErr: `values for "meshery-linkerd" are bool, not a map`},
 		{name: "unknown adapter", adapter: "meshery-nginx", wantErr: `"meshery-nginx" is not an adapter`},
 		{name: "adapter missing from the installed chart", adapter: "meshery-cilium", wantErr: `"meshery-cilium" is not an adapter`},
 		{name: "chart value that is not an adapter", adapter: "ingress", wantErr: `"ingress" is not an adapter`},
@@ -1017,6 +1033,12 @@ func TestKubernetesAdapterChangeFailures(t *testing.T) {
 			cluster := newFakeCluster(t)
 			if !tc.noRelease {
 				cluster.install()
+			}
+			if tc.value != nil {
+				cluster.setReleaseValue(tc.adapter, tc.value)
+			}
+			if tc.context != "" {
+				cluster.ctx = context.WithValue(cluster.ctx, models.AllKubeClusterKey, []*models.K8sContext{{Name: tc.context}})
 			}
 			cluster.failPath = tc.failPath
 			before := cluster.snapshot()
@@ -1046,7 +1068,19 @@ func TestKubernetesAdapterChangeFailures(t *testing.T) {
 	}
 }
 
-// Two changes at the same time must not undo each other.
+func TestKubernetesAdapterNullValues(t *testing.T) {
+	cluster := newFakeCluster(t)
+	cluster.install()
+	cluster.setReleaseValue("meshery-linkerd", nil)
+	linkerd := models.Adapter{Name: "meshery-linkerd", Location: "meshery-linkerd:10001"}
+	if err := NewAdaptersTracker(nil).deployAdapter(cluster.ctx, linkerd, "kubernetes"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cluster.release().Config["meshery-linkerd"], (map[string]any{"enabled": true}); !reflect.DeepEqual(got, want) {
+		t.Errorf("linkerd values = %v, want %v", got, want)
+	}
+}
+
 func TestKubernetesAdapterChangesAtTheSameTime(t *testing.T) {
 	cluster := newFakeCluster(t)
 	cluster.install()
@@ -1069,5 +1103,51 @@ func TestKubernetesAdapterChangesAtTheSameTime(t *testing.T) {
 		if _, running := objects[key]; running != want {
 			t.Errorf("%s running = %t, want %t", key, running, want)
 		}
+	}
+}
+
+func TestKubernetesAdapterTrackerMatchesRelease(t *testing.T) {
+	cluster := newFakeCluster(t)
+	cluster.install()
+	linkerd := models.Adapter{Name: "meshery-linkerd", Location: "meshery-linkerd:10001"}
+	tracker := NewAdaptersTracker(nil)
+	running := func() bool {
+		_, ok := cluster.snapshot()[linkerdPath]
+		return ok
+	}
+	becomes := func(want bool, within time.Duration) bool {
+		for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if running() == want {
+				return true
+			}
+		}
+		return false
+	}
+	var wg sync.WaitGroup
+	start := func(change func(context.Context, models.Adapter, string) error) {
+		wg.Go(func() {
+			if err := change(cluster.ctx, linkerd, "kubernetes"); err != nil {
+				t.Errorf("changing linkerd: %v", err)
+			}
+		})
+	}
+
+	// Holding adaptersLock pauses deploy between its upgrade and its tracker update.
+	tracker.adaptersLock.Lock()
+	start(tracker.deployAdapter)
+	deployed := becomes(true, 10*time.Second)
+	start(tracker.undeployAdapter)
+	undeployedEarly := becomes(false, time.Second)
+	tracker.adaptersLock.Unlock()
+	wg.Wait()
+
+	if !deployed {
+		t.Fatal("linkerd was not deployed")
+	}
+	if undeployedEarly {
+		t.Error("undeploy changed the release before deploy had updated the tracker")
+	}
+	if tracked := len(tracker.GetAdapters(cluster.ctx)) == 1; tracked != running() {
+		t.Errorf("linkerd tracked = %t, running = %t", tracked, running())
 	}
 }
