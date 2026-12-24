@@ -226,10 +226,8 @@ func TestProviderParity_GetEnvironments_Remote(t *testing.T) {
 // GetMesheryPatterns, GetMesheryFilters and GetMesheryApplications already
 // forward search and order on both providers: the local side passes them to its
 // persister, and these tests pin the remote forwarding contract against
-// regression. The local behaviour is recorded in the parity inventory that
-// ships with the docs. GetMesheryPatterns additionally drops includeMetrics and
-// populate on the local provider; that gap is tracked in the inventory rather
-// than asserted here, since this change carries no fix for it.
+// regression. GetMesheryPatterns additionally drops includeMetrics and
+// populate on the local provider; this change does not assert those inputs.
 
 func TestProviderParity_GetMesheryPatterns_Remote(t *testing.T) {
 	for _, tc := range listParitySearchOrderCases {
