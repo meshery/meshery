@@ -66,3 +66,21 @@ func TestErrUndeployDesignDetail(t *testing.T) {
 		}
 	})
 }
+
+// MeshKit joins the parts of a cause or remediation with "." and no space, so
+// no part may run into the one before it ("corrupted.The YAML").
+func TestDesignErrorPartsAreSpaced(t *testing.T) {
+	cause := errors.New("boom")
+	for name, err := range map[string]error{
+		"ErrParseDesignFile":          ErrParseDesignFile(cause),
+		"ErrDeleteDesign":             ErrDeleteDesign(cause, "my-design"),
+		"ErrDesignInvalidApiResponse": ErrDesignInvalidApiResponse("empty response"),
+		"ErrEvaluateDesignResponse":   ErrEvaluateDesignResponse(cause),
+	} {
+		for _, text := range []string{meshkiterrors.GetCause(err), meshkiterrors.GetRemedy(err)} {
+			if i := strings.Index(text, "."); i >= 0 && i+1 < len(text) && text[i+1] != ' ' {
+				t.Errorf("%s: parts run together in %q", name, text)
+			}
+		}
+	}
+}
