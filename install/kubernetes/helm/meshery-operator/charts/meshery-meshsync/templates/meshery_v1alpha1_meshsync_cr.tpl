@@ -12,8 +12,11 @@ spec:
   watch-list:
     data:
       {{- $whitelist := .Values.watchConfig.whitelist }}
-      {{- if or (not (kindIs "string" $whitelist)) (eq (trim $whitelist) "") }}
-      {{- fail "meshery-meshsync.watchConfig.whitelist must be a nonempty string containing a JSON array; use '[]' for an empty array" }}
+      {{- $whitelistError := "meshery-meshsync.watchConfig.whitelist must be a nonempty string containing a JSON array; use '[]' for an empty array" }}
+      {{- if not (kindIs "string" $whitelist) }}
+      {{- fail $whitelistError }}
+      {{- else if eq (trim $whitelist) "" }}
+      {{- fail $whitelistError }}
       {{- end }}
       {{- /* Legacy values supply their own YAML quotes; ordinary JSON arrays need quoting here. */}}
       {{- if hasPrefix "[" (trim $whitelist) }}
