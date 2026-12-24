@@ -48,9 +48,9 @@ func TestPortForwardErrorsKeepPartsApart(t *testing.T) {
 	runErr := ErrRunPortForward(cause)
 	assert.Equal(t, `Error running port-forward for Meshery: pods "meshery" not found`, errors.GetLDescription(runErr))
 	assert.Equal(t, "Meshery pod is not in running phase. mesheryctl can't connect to kubernetes with client-go", errors.GetCause(runErr))
-	assert.Contains(t, errors.GetRemedy(runErr), "running state. Check if")
+	assert.Equal(t, "Make sure Meshery pod exists and is in running state. Check if mesheryctl is connected to kubernetes with `mesheryctl system check`", errors.GetRemedy(runErr))
 
 	portErr := ErrFailedGetEphemeralPort(cause)
 	assert.Equal(t, `Failed to start port-forwarding: pods "meshery" not found`, errors.GetLDescription(portErr))
-	assert.Contains(t, errors.GetRemedy(portErr), "is running. Ensure mesheryctl")
+	assert.Equal(t, "Ensure your Meshery Server is running. Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`", errors.GetRemedy(portErr))
 }
