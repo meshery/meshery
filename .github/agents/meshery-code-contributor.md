@@ -176,8 +176,8 @@ const MyComponent = () => {
 
 # Example: Good command design
 mesheryctl design apply -f my-design.yaml
-mesheryctl pattern delete my-pattern
-mesheryctl system context list --all
+mesheryctl design delete my-pattern
+mesheryctl system context view --all
 
 # Rational defaults with flag overrides
 mesheryctl system context create mycontext  # Uses default platform
