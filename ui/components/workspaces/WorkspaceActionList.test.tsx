@@ -158,7 +158,7 @@ describe('WorkspaceActionList', () => {
 
     const trigger = screen.getByRole('button', { name: 'Actions for workspace devspace' });
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
-    expect(trigger).not.toHaveAttribute('aria-expanded');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('menu')).not.toBeInTheDocument();
 
     await user.click(trigger);
@@ -184,7 +184,7 @@ describe('WorkspaceActionList', () => {
 
     const trigger = screen.getByRole('button', { name: 'Workspace actions' });
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
-    expect(trigger).not.toHaveAttribute('aria-expanded');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('uses the fallback aria-label when workspaceName is whitespace-only', () => {
@@ -203,6 +203,6 @@ describe('WorkspaceActionList', () => {
 
     const trigger = screen.getByRole('button', { name: 'Workspace actions' });
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
-    expect(trigger).not.toHaveAttribute('aria-expanded');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 });

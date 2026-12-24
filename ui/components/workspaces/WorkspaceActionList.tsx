@@ -87,7 +87,7 @@ const WorkspaceActionList = ({
                   : 'Workspace actions'
               }
               aria-haspopup="menu"
-              aria-expanded={open ? 'true' : undefined}
+              aria-expanded={open}
               onClick={handleClick}
             >
               <MoreVertIcon />
