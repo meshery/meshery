@@ -62,11 +62,16 @@ function stringValue(literal: string, offsets?: number[]): string {
   return value;
 }
 
-function escapeStringDelimiter(value: string, quote: string): string {
-  // Backtick strings are raw and cannot represent an embedded backtick.
+function rejectEmbeddedRawStringBacktick(value: string, quote: string): string {
   if (quote === '`' && value.includes('`')) {
     throw new Error('PromQL raw string replacement cannot contain a backtick');
   }
+  return value;
+}
+
+function escapeStringDelimiter(value: string, quote: string): string {
+  // Backtick strings are raw and cannot represent an embedded backtick.
+  rejectEmbeddedRawStringBacktick(value, quote);
   if (quote !== '"' && quote !== "'") return value;
 
   let result = '';
@@ -530,11 +535,14 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
           render,
         ).slice(1, -1);
       if (whole)
-        return whole(quote, macrosIn, (raw, pattern, render) =>
-          raw === literal
-            ? quote + nested(literal.slice(1, -1), pattern, render) + quote
-            : nested(raw, pattern, render),
-        ).value;
+        return rejectEmbeddedRawStringBacktick(
+          whole(quote, macrosIn, (raw, pattern, render) =>
+            raw === literal
+              ? quote + nested(literal.slice(1, -1), pattern, render) + quote
+              : nested(raw, pattern, render),
+          ).value,
+          quote,
+        );
       const body = (raw: string, parents: string[]): string =>
         expandReplacement(quote + raw + quote, macrosIn, captures, refs, (match) => {
           const macro = macrosIn(match[0]);
@@ -544,7 +552,8 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
           if (!Object.hasOwn(varValues, key))
             return match[0].startsWith('$__') || match[0].startsWith('${__') ? match[0] : '.*';
           const v = varValues[key]!;
-          if (typeof v !== 'string') return v(quote, macrosIn, nested).value;
+          if (typeof v !== 'string')
+            return rejectEmbeddedRawStringBacktick(v(quote, macrosIn, nested).value, quote);
           const text =
             preEscaped?.get(key) === v
               ? quote === '"'

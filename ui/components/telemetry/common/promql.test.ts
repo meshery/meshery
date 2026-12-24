@@ -298,6 +298,27 @@ describe('label_replace in Grafana dashboards', () => {
     );
   });
 
+  it('rejects embedded backticks in nested custom All values', () => {
+    const vars = buildVarValues([
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: 'a`b' },
+    ]);
+
+    expect(() => resolveExpr(query('`$scope`'), vars, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+  });
+
+  it('rejects embedded backticks in whole custom All values', () => {
+    const vars = buildVarValues([
+      { name: 'inner', type: 'query', current: ['a`b'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`$inner`' },
+    ]);
+
+    expect(() => resolveExpr(query('$scope'), vars, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+  });
+
   it.each([
     { quote: '"', value: '"', expected: String.raw`\"` },
     { quote: '"', value: 'a"b', expected: String.raw`a\"b` },
