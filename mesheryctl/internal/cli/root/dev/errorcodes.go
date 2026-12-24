@@ -15,7 +15,9 @@
 package dev
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,14 +34,15 @@ const errorutilPackage = "github.com/meshery/meshkit/cmd/errorutil"
 
 // errorutilTarget is one "Run Utility For ..." step of error-codes-updater.yaml.
 type errorutilTarget struct {
-	name     string // label shown when this component fails
-	dir      string // working directory, relative to the repository root
-	helpers  string // directory holding component_info.json, relative to dir
-	skipDirs string // value for --skip-dirs, if any
+	name           string // label shown when this component fails
+	dir            string // working directory, relative to the repository root
+	helpers        string // directory holding component_info.json, relative to dir
+	updateSkipDirs string // --skip-dirs the workflow passes to update, if any
+	analyzeSkip    string // --skip-dirs the workflow passes to analyze, if any
 }
 
 var errorutilTargets = []errorutilTarget{
-	{name: "server", dir: ".", helpers: "./server/helpers", skipDirs: "mesheryctl"},
+	{name: "server", dir: ".", helpers: "./server/helpers", updateSkipDirs: "mesheryctl,docs", analyzeSkip: "mesheryctl"},
 	{name: "mesheryctl", dir: "mesheryctl", helpers: "./helpers"},
 }
 
@@ -47,13 +50,16 @@ var errorutilTargets = []errorutilTarget{
 // it so they do not need the Meshery tree or a Go toolchain.
 var runErrorutil = runAt
 
-// runErrorCodes mirrors the pull request gate of error-codes-updater.yaml: it
-// runs `errorutil analyze` for the server and for mesheryctl and fails when
-// the tool exits non-zero or prints anything. errorutil reports duplicate
-// codes or names and a next_error_code that was not bumped as log lines while
-// still exiting 0, and the workflow fails on any output, so this does too.
-// The analysis files go to a temporary directory instead of helpers/ so the
-// check leaves the working tree untouched.
+// runErrorCodes mirrors the pull request gate of error-codes-updater.yaml.
+// For the server and for mesheryctl the workflow runs `errorutil update`,
+// which gives placeholder codes such as "replace_me" real numbers, and then
+// `errorutil analyze`, and it fails when analyze prints anything: errorutil
+// reports duplicate codes or names and a next_error_code that was not bumped
+// as log lines while still exiting 0.
+//
+// update rewrites source files, so both commands run in a disposable copy of
+// the tree's Go files and component_info.json files. The checkout is never
+// touched, and paths in the output are mapped back to it.
 func runErrorCodes(ctx checkContext) (string, error) {
 	tmp, err := os.MkdirTemp("", "mesheryctl-dev-check-errorutil-")
 	if err != nil {
@@ -67,25 +73,36 @@ func runErrorCodes(ctx checkContext) (string, error) {
 	}
 	// Build first so "go: downloading" lines are not mistaken for findings.
 	if out, err := runErrorutil(ctx.repoRoot, "go", "build", "-o", bin, errorutilPackage); err != nil {
-		return cmdFailure(ctx.repoRoot, out, err), fmt.Errorf("cannot build errorutil")
+		return cmdFailure(ctx.repoRoot, out, err), errBuildErrorutil
+	}
+
+	copyRoot := filepath.Join(tmp, "src")
+	if err := copyErrorutilSources(ctx.repoRoot, copyRoot); err != nil {
+		return "", fmt.Errorf("cannot copy the sources errorutil reads: %w", err)
 	}
 
 	var sb strings.Builder
 	failed := false
 	for _, t := range errorutilTargets {
-		outDir := filepath.Join(tmp, t.name)
-		if err := os.MkdirAll(outDir, 0o755); err != nil {
-			return "", fmt.Errorf("cannot create a temporary directory for errorutil: %w", err)
+		dir := filepath.Join(copyRoot, t.dir)
+		update := []string{"-d", ".", "update", "-i", t.helpers, "-o", t.helpers}
+		if t.updateSkipDirs != "" {
+			update = append(update, "--skip-dirs", t.updateSkipDirs)
 		}
-		args := []string{"-d", ".", "analyze", "-i", t.helpers, "-o", outDir}
-		if t.skipDirs != "" {
-			args = append(args, "--skip-dirs", t.skipDirs)
+		analyze := []string{"-d", ".", "analyze", "-i", t.helpers, "-o", t.helpers}
+		if t.analyzeSkip != "" {
+			analyze = append(analyze, "--skip-dirs", t.analyzeSkip)
 		}
-		dir := filepath.Join(ctx.repoRoot, t.dir)
-		out, err := runErrorutil(dir, bin, args...)
+
+		// Like the workflow, update fails the check only by its exit status.
+		out, err := runErrorutil(dir, bin, update...)
+		if err == nil {
+			out, err = runErrorutil(dir, bin, analyze...)
+		}
 		if err != nil || strings.TrimSpace(out) != "" {
 			failed = true
-			_, _ = fmt.Fprintf(&sb, "[%s]\n%s\n", t.name, cmdFailure(dir, out, err))
+			report := cmdFailure(filepath.Join(ctx.repoRoot, t.dir), out, err)
+			_, _ = fmt.Fprintf(&sb, "[%s]\n%s\n", t.name, strings.ReplaceAll(report, copyRoot, ctx.repoRoot))
 		}
 	}
 	if failed {
@@ -93,4 +110,41 @@ func runErrorCodes(ctx checkContext) (string, error) {
 		return sb.String(), fmt.Errorf("errorutil reported problems")
 	}
 	return "", nil
+}
+
+// errBuildErrorutil reports that errorutil could not be built, for example
+// because the MeshKit module is neither cached nor downloadable.
+var errBuildErrorutil = errors.New("cannot build errorutil")
+
+// copyErrorutilSources copies what errorutil reads - every Go file and each
+// component_info.json - from root to dst, keeping relative paths. It skips
+// .git and node_modules, which hold no Meshery sources.
+func copyErrorutilSources(root, dst string) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != root && (d.Name() == ".git" || d.Name() == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || (!strings.HasSuffix(d.Name(), ".go") && d.Name() != "component_info.json") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
 }

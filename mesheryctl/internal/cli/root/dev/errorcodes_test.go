@@ -30,6 +30,16 @@ type errorutilCall struct {
 	args []string
 }
 
+func (c errorutilCall) step() string {
+	if c.name == "go" {
+		return "build"
+	}
+	if len(c.args) > 2 {
+		return c.args[2] // "-d . <update|analyze> ..."
+	}
+	return ""
+}
+
 // stubErrorutil replaces runErrorutil for the test. respond returns the
 // output and error for each call; every call is recorded in the result.
 func stubErrorutil(t *testing.T, respond func(c errorutilCall) (string, error)) *[]errorutilCall {
@@ -45,7 +55,7 @@ func stubErrorutil(t *testing.T, respond func(c errorutilCall) (string, error)) 
 	return calls
 }
 
-func TestRunErrorCodesPassesWhenAnalysisIsQuiet(t *testing.T) {
+func TestRunErrorCodesRunsUpdateThenAnalyzeInACopy(t *testing.T) {
 	calls := stubErrorutil(t, func(errorutilCall) (string, error) { return "", nil })
 	root := t.TempDir()
 
@@ -53,60 +63,56 @@ func TestRunErrorCodesPassesWhenAnalysisIsQuiet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v (output %q)", err, out)
 	}
-	if len(*calls) != 3 {
-		t.Fatalf("got %d calls, want a build and two analyze runs: %+v", len(*calls), *calls)
+	if len(*calls) != 5 {
+		t.Fatalf("got %d calls, want a build and update+analyze for two components: %+v", len(*calls), *calls)
 	}
 
 	build := (*calls)[0]
-	if build.name != "go" || build.dir != root || strings.Join(build.args[:3], " ") != "build -o "+build.args[2] || build.args[3] != errorutilPackage {
+	if build.step() != "build" || build.dir != root || build.args[3] != errorutilPackage {
 		t.Errorf("unexpected build call: %+v", build)
 	}
 	bin := build.args[2]
+	copyRoot := filepath.Join(filepath.Dir(bin), "src")
 
-	wantDirs := []string{root, filepath.Join(root, "mesheryctl")}
-	wantHelpers := []string{"./server/helpers", "./helpers"}
-	for i, c := range (*calls)[1:] {
+	want := []struct{ step, dir, args string }{
+		{"update", copyRoot, "-d . update -i ./server/helpers -o ./server/helpers --skip-dirs mesheryctl,docs"},
+		{"analyze", copyRoot, "-d . analyze -i ./server/helpers -o ./server/helpers --skip-dirs mesheryctl"},
+		{"update", filepath.Join(copyRoot, "mesheryctl"), "-d . update -i ./helpers -o ./helpers"},
+		{"analyze", filepath.Join(copyRoot, "mesheryctl"), "-d . analyze -i ./helpers -o ./helpers"},
+	}
+	for i, w := range want {
+		c := (*calls)[i+1]
 		if c.name != bin {
-			t.Errorf("analyze %d ran %q, want the built binary %q", i, c.name, bin)
+			t.Errorf("call %d ran %q, want the built binary %q", i+1, c.name, bin)
 		}
-		if c.dir != wantDirs[i] {
-			t.Errorf("analyze %d ran in %q, want %q", i, c.dir, wantDirs[i])
+		if c.dir != w.dir {
+			t.Errorf("%s ran in %q, want the copy %q, never the checkout", w.step, c.dir, w.dir)
 		}
-		joined := strings.Join(c.args, " ")
-		if !strings.HasPrefix(joined, "-d . analyze -i "+wantHelpers[i]+" -o ") {
-			t.Errorf("analyze %d args = %q", i, joined)
+		if got := strings.Join(c.args, " "); got != w.args {
+			t.Errorf("%s args = %q, want the workflow's %q", w.step, got, w.args)
 		}
-		// Output must go to the temporary directory, never into helpers/.
-		outDir := c.args[6]
-		if !strings.HasPrefix(outDir, filepath.Dir(bin)) {
-			t.Errorf("analyze %d writes to %q, want a directory next to %q", i, outDir, bin)
-		}
-	}
-	if got := strings.Join((*calls)[1].args, " "); !strings.HasSuffix(got, "--skip-dirs mesheryctl") {
-		t.Errorf("server analysis must skip mesheryctl, args %q", got)
-	}
-	if got := strings.Join((*calls)[2].args, " "); strings.Contains(got, "--skip-dirs") {
-		t.Errorf("mesheryctl analysis must not skip directories, args %q", got)
 	}
 }
 
 // errorutil logs duplicates and a stale next_error_code but still exits 0, so
-// any output has to fail the check, as it fails the workflow.
-func TestRunErrorCodesFailsOnOutputEvenWithExitZero(t *testing.T) {
-	const dup = `level=error msg="duplicate error code '1167', name: 'ErrDeleteFilterCode'"`
+// any analyze output has to fail the check, as it fails the workflow.
+func TestRunErrorCodesFailsOnAnalyzeOutputEvenWithExitZero(t *testing.T) {
+	root := t.TempDir()
 	stubErrorutil(t, func(c errorutilCall) (string, error) {
-		if c.name != "go" && strings.HasSuffix(c.dir, "mesheryctl") {
-			return dup + "\n", nil
+		if c.step() == "analyze" && strings.HasSuffix(c.dir, "mesheryctl") {
+			// Paths in the output point into the copy.
+			return `level=error msg="duplicate error code '1167' in ` + filepath.Join(c.dir, "error.go") + `"` + "\n", nil
 		}
 		return "", nil
 	})
 
-	out, err := runErrorCodes(checkContext{repoRoot: t.TempDir()})
+	out, err := runErrorCodes(checkContext{repoRoot: root})
 	if err == nil {
 		t.Fatal("expected the check to fail when errorutil prints a finding")
 	}
-	if !strings.Contains(out, "[mesheryctl]\n"+dup) {
-		t.Errorf("finding not shown under the component label, output:\n%s", out)
+	want := "[mesheryctl]\nlevel=error msg=\"duplicate error code '1167' in " + filepath.Join(root, "mesheryctl", "error.go") + "\""
+	if !strings.Contains(out, want) {
+		t.Errorf("finding not shown with the checkout path, want %q in:\n%s", want, out)
 	}
 	if strings.Contains(out, "[server]") {
 		t.Errorf("quiet server analysis should not be reported, output:\n%s", out)
@@ -116,9 +122,39 @@ func TestRunErrorCodesFailsOnOutputEvenWithExitZero(t *testing.T) {
 	}
 }
 
+// update allocates placeholder codes and its own log lines are not findings;
+// the workflow only fails when update exits non-zero.
+func TestRunErrorCodesIgnoresUpdateOutputButNotItsExitStatus(t *testing.T) {
+	calls := stubErrorutil(t, func(c errorutilCall) (string, error) {
+		switch {
+		case c.step() == "update" && strings.HasSuffix(c.dir, "mesheryctl"):
+			return "next_error_code is lower than or equal to highest used code", errors.New("exit status 1")
+		case c.step() == "update":
+			return "level=info msg=\"allocated code 1536 for ErrNewCode\"", nil
+		}
+		return "", nil
+	})
+
+	out, err := runErrorCodes(checkContext{repoRoot: t.TempDir()})
+	if err == nil {
+		t.Fatal("expected a failed update to fail the check")
+	}
+	if strings.Contains(out, "[server]") || strings.Contains(out, "allocated code") {
+		t.Errorf("successful update output must not be reported, output:\n%s", out)
+	}
+	if !strings.Contains(out, "[mesheryctl]\nnext_error_code is lower") {
+		t.Errorf("failed update not reported, output:\n%s", out)
+	}
+	for _, c := range *calls {
+		if c.step() == "analyze" && strings.HasSuffix(c.dir, "mesheryctl") {
+			t.Error("analyze ran for mesheryctl after its update failed")
+		}
+	}
+}
+
 func TestRunErrorCodesFailsOnNonZeroExit(t *testing.T) {
 	stubErrorutil(t, func(c errorutilCall) (string, error) {
-		if c.name != "go" && !strings.HasSuffix(c.dir, "mesheryctl") {
+		if c.step() == "analyze" && !strings.HasSuffix(c.dir, "mesheryctl") {
 			return "", errors.New("exit status 1")
 		}
 		return "", nil
@@ -140,14 +176,38 @@ func TestRunErrorCodesStopsWhenBuildFails(t *testing.T) {
 	})
 
 	out, err := runErrorCodes(checkContext{repoRoot: t.TempDir()})
-	if err == nil {
-		t.Fatal("expected an error when errorutil cannot be built")
+	if !errors.Is(err, errBuildErrorutil) {
+		t.Fatalf("got %v, want errBuildErrorutil", err)
 	}
 	if len(*calls) != 1 {
-		t.Errorf("analysis ran after a failed build: %+v", *calls)
+		t.Errorf("errorutil ran after a failed build: %+v", *calls)
 	}
 	if !strings.Contains(out, "cannot find module") {
 		t.Errorf("build output not shown, got %q", out)
+	}
+}
+
+func TestCopyErrorutilSources(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "server", "helpers", "component_info.json"), "{}")
+	writeFile(t, filepath.Join(root, "server", "handlers", "error.go"), "package handlers")
+	writeFile(t, filepath.Join(root, "mesheryctl", "README.md"), "docs")
+	writeFile(t, filepath.Join(root, ".git", "x.go"), "package x")
+	writeFile(t, filepath.Join(root, "ui", "node_modules", "pkg", "y.go"), "package y")
+
+	dst := filepath.Join(t.TempDir(), "src")
+	if err := copyErrorutilSources(root, dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"server/helpers/component_info.json", "server/handlers/error.go"} {
+		if _, err := os.Stat(filepath.Join(dst, p)); err != nil {
+			t.Errorf("%s was not copied: %v", p, err)
+		}
+	}
+	for _, p := range []string{"mesheryctl/README.md", ".git/x.go", "ui/node_modules/pkg/y.go"} {
+		if _, err := os.Stat(filepath.Join(dst, p)); err == nil {
+			t.Errorf("%s should not be copied", p)
+		}
 	}
 }
 
@@ -161,11 +221,12 @@ func TestSelectChecksErrorsGroup(t *testing.T) {
 	}
 }
 
-// TestRunErrorCodesOnRealTree runs the real errorutil against a copy of the
-// mesheryctl error files with a duplicated code, the failure the workflow
-// reports. It needs the Go toolchain and the MeshKit module, so it is skipped
-// under -short.
-func TestRunErrorCodesOnRealTree(t *testing.T) {
+// realTree builds a minimal Meshery-shaped tree (root module files, both
+// component_info.json files and one mesheryctl error file) for running the
+// real errorutil. It is skipped under -short, without a Go toolchain, or
+// outside the repository.
+func realTree(t *testing.T, errFile string) string {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("builds errorutil; skipped in -short mode")
 	}
@@ -179,20 +240,34 @@ func TestRunErrorCodesOnRealTree(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(src, "go.mod")); err != nil {
 		t.Skipf("repository root not found at %s", src)
 	}
-
-	// A minimal tree: the root module files and a mesheryctl/ with only its
-	// helpers and one error file whose two codes are made identical.
 	root := t.TempDir()
 	copyFile(t, filepath.Join(src, "go.mod"), filepath.Join(root, "go.mod"))
 	copyFile(t, filepath.Join(src, "go.sum"), filepath.Join(root, "go.sum"))
-	copyFile(t, filepath.Join(src, "mesheryctl", "helpers", "component_info.json"), filepath.Join(root, "mesheryctl", "helpers", "component_info.json"))
-	errFile := `package demo
+	writeFile(t, filepath.Join(root, "mesheryctl", "helpers", "component_info.json"), `{"name": "mesheryctl", "type": "client", "next_error_code": 1003}`)
+	writeFile(t, filepath.Join(root, "server", "helpers", "component_info.json"), `{"name": "meshery-server", "type": "component", "next_error_code": 1001}`)
+	writeFile(t, filepath.Join(root, "mesheryctl", "demo", "error.go"), errFile)
+	return root
+}
+
+// runOnRealTree runs the check and skips, rather than fails, when errorutil
+// cannot be built, e.g. offline with the MeshKit module not cached: that is an
+// environment limit, not an error code finding.
+func runOnRealTree(t *testing.T, root string) (string, error) {
+	t.Helper()
+	out, err := runErrorCodes(checkContext{repoRoot: root})
+	if errors.Is(err, errBuildErrorutil) {
+		t.Skipf("errorutil could not be built here:\n%s", out)
+	}
+	return out, err
+}
+
+const demoErrorFile = `package demo
 
 import "github.com/meshery/meshkit/errors"
 
 const (
-	ErrFirstCode  = "mesheryctl-1001"
-	ErrSecondCode = "mesheryctl-1001"
+	ErrFirstCode  = "%s"
+	ErrSecondCode = "%s"
 )
 
 func ErrFirst() error {
@@ -203,19 +278,38 @@ func ErrSecond() error {
 	return errors.New(ErrSecondCode, errors.Alert, []string{"second"}, []string{"second"}, []string{}, []string{})
 }
 `
-	writeFile(t, filepath.Join(root, "mesheryctl", "demo", "error.go"), errFile)
-	writeFile(t, filepath.Join(root, "server", "helpers", "component_info.json"), `{"name": "meshery-server", "type": "component", "next_error_code": 1001}`)
 
-	old := errorutilTargets
-	errorutilTargets = []errorutilTarget{{name: "mesheryctl", dir: "mesheryctl", helpers: "./helpers"}}
-	t.Cleanup(func() { errorutilTargets = old })
+func demoErrors(first, second string) string {
+	return strings.Replace(strings.Replace(demoErrorFile, "%s", first, 1), "%s", second, 1)
+}
 
-	out, err := runErrorCodes(checkContext{repoRoot: root})
+func TestRunErrorCodesOnRealTreeReportsDuplicate(t *testing.T) {
+	root := realTree(t, demoErrors("mesheryctl-1001", "mesheryctl-1001"))
+	out, err := runOnRealTree(t, root)
 	if err == nil {
 		t.Fatalf("expected the duplicated code to fail the check, output:\n%s", out)
 	}
 	if !strings.Contains(out, "duplicate error code '1001'") {
 		t.Errorf("duplicate not reported, output:\n%s", out)
+	}
+}
+
+// Placeholders are what the contributing guide tells people to write; the
+// workflow's update step numbers them, so they must not fail the check, and
+// the checkout must keep them.
+func TestRunErrorCodesOnRealTreeAcceptsPlaceholders(t *testing.T) {
+	file := demoErrors("replace_me", "replace_me")
+	root := realTree(t, file)
+	out, err := runOnRealTree(t, root)
+	if err != nil {
+		t.Fatalf("placeholder codes failed the check: %v\n%s", err, out)
+	}
+	got, readErr := os.ReadFile(filepath.Join(root, "mesheryctl", "demo", "error.go"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(got) != file {
+		t.Errorf("the check changed the checkout:\n%s", got)
 	}
 }
 
