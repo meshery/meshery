@@ -97,6 +97,13 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 	}
 
 	cluster := describeOutput.Cluster
+	if aws.ToString(cluster.Name) != clusterName {
+		return fmt.Errorf(
+			"EKS response cluster name %q does not match requested cluster %q",
+			aws.ToString(cluster.Name),
+			clusterName,
+		)
+	}
 	if cluster.Status != types.ClusterStatusActive &&
 		cluster.Status != types.ClusterStatusUpdating {
 		return fmt.Errorf(
@@ -160,6 +167,13 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 			"EKS cluster %q has invalid cluster ARN %q",
 			clusterName,
 			clusterARN,
+		)
+	}
+	if arnClusterName := strings.TrimPrefix(parsedARN.Resource, "cluster/"); arnClusterName != clusterName {
+		return fmt.Errorf(
+			"EKS cluster ARN %q does not match requested cluster %q",
+			clusterARN,
+			clusterName,
 		)
 	}
 

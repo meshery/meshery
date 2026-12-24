@@ -202,6 +202,15 @@ func TestProvisionEKSCluster(t *testing.T) {
 			wantErr: "is not ACTIVE or UPDATING",
 		},
 		{
+			name: "response cluster name mismatch",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validEKSCluster(caData)
+				cluster.Name = aws.String("different-cluster")
+				return cluster
+			}()},
+			wantErr: "does not match requested cluster",
+		},
+		{
 			name: "missing endpoint",
 			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
 				cluster := validEKSCluster(caData)
@@ -263,6 +272,15 @@ func TestProvisionEKSCluster(t *testing.T) {
 				return cluster
 			}()},
 			wantErr: "has invalid cluster ARN",
+		},
+		{
+			name: "cluster ARN name mismatch",
+			output: &eks.DescribeClusterOutput{Cluster: func() *types.Cluster {
+				cluster := validEKSCluster(caData)
+				cluster.Arn = aws.String("arn:aws:eks:us-west-2:123456789012:cluster/different-cluster")
+				return cluster
+			}()},
+			wantErr: "does not match requested cluster",
 		},
 		{
 			name: "invalid local cluster ID",
