@@ -144,7 +144,8 @@ export const notificationCenterApi = api
           const res = await safeQueryResolve(queryFulfilled);
           res && dispatch(updateEventStatus({ id, status }));
         },
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        invalidatesTags: (_result, _error, { id }) =>
+          isLocalEventId(id) ? [] : [PROVIDER_TAGS.EVENT],
       }),
 
       deleteEvent: builder.mutation({
@@ -159,7 +160,8 @@ export const notificationCenterApi = api
           const res = await safeQueryResolve(queryFulfilled);
           res && dispatch(deleteEvent({ id }));
         },
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        invalidatesTags: (_result, _error, { id }) =>
+          isLocalEventId(id) ? [] : [PROVIDER_TAGS.EVENT],
       }),
 
       getEventFilters: builder.query({
@@ -196,7 +198,8 @@ export const notificationCenterApi = api
             );
         },
 
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        invalidatesTags: (_result, _error, { ids }) =>
+          ids.some((id) => !isLocalEventId(id)) ? [PROVIDER_TAGS.EVENT] : [],
       }),
 
       deleteEvents: builder.mutation({
@@ -215,7 +218,8 @@ export const notificationCenterApi = api
           const res = await safeQueryResolve(queryFulfilled);
           res && dispatch(deleteEvents({ ids }));
         },
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        invalidatesTags: (_result, _error, { ids }) =>
+          ids.some((id) => !isLocalEventId(id)) ? [PROVIDER_TAGS.EVENT] : [],
       }),
 
       // Event Configuration Endpoints

@@ -15,7 +15,7 @@ import eventsReducer, {
 import { createLocalEventId } from '../../utils/localEvents';
 
 const SERVER_ID = '3f0c4a0e-3f5b-4c43-9a55-0d6d1c0f0001';
-const { deleteEvent, deleteEvents, updateEvents, updateStatus } =
+const { deleteEvent, deleteEvents, getEventsSummary, updateEvents, updateStatus } =
   notificationCenterApi.endpoints as any;
 
 describe('notificationCenter – events that exist only in the browser', () => {
@@ -110,6 +110,25 @@ describe('notificationCenter – events that exist only in the browser', () => {
 
     expect(requests).toEqual([]);
     expect(visibleIds()).toEqual([SERVER_ID]);
+  });
+
+  it('refetches the summary only when a server event changes', async () => {
+    const summary = store.dispatch(getEventsSummary.initiate({ status: 'unread' }));
+    await summary;
+    requests.length = 0;
+
+    await store.dispatch(updateStatus.initiate({ id: localId, status: 'read' }));
+    await store.dispatch(
+      updateEvents.initiate({ ids: [localId], updatedFields: { status: 'unread' } }),
+    );
+    await store.dispatch(deleteEvents.initiate({ ids: [localId] }));
+    await store.dispatch(deleteEvent.initiate({ id: localId }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(requests).toEqual([]);
+
+    await store.dispatch(deleteEvents.initiate({ ids: [localId, SERVER_ID] }));
+    await vi.waitFor(() => expect(requests.map(({ method }) => method)).toEqual(['DELETE', 'GET']));
+    summary.unsubscribe();
   });
 
   it('still asks the server for its own events and keeps them when it refuses', async () => {
