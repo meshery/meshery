@@ -132,7 +132,7 @@ func TestExportCmd(t *testing.T) {
 			wantErrText: "Meshery Server returned an empty WASM file for filter RolloutAndIstio",
 		},
 		{
-			name: "download failure is reported with the filter ID",
+			name: "download failure names the filter as given",
 			args: []string{"export", "RolloutAndIstio"},
 			mocks: []mock{
 				{url: listURL, fixture: "delete.filter.list.api.response.golden", code: 200},
