@@ -69,17 +69,9 @@
         });
     }
 
-    function performSearch(query) {
-        const $resultsContainer = $('#search-results');
-        const $loading = $('#search-loading');
+    function performSearch(query, $status) {
         const safeLunrQuery = escapeLunrSearch(query);
         const results = searchIndex.search(`${safeLunrQuery} ${safeLunrQuery}*`);
-        $loading.hide();
-
-        if (results.length === 0) {
-            $resultsContainer.html('<p>No results found.</p>');
-            return;
-        }
 
         const $list = $('<div class="search-results-list">');
 
@@ -105,20 +97,21 @@
             $list.append($item);
         });
 
-        if ($list.children().length === 0) {
-            $resultsContainer.html('<p>No results found.</p>');
+        const count = $list.children().length;
+        if (count === 0) {
+            $status.text('No results found.');
             return;
         }
 
-        $resultsContainer.append($list);
+        $('#search-results').append($list);
+        $status.text(`${count} ${count === 1 ? 'result' : 'results'} found.`);
     }
 
     $(document).ready(function () {
         const urlParams = new URLSearchParams(window.location.search);
         const rawQuery = urlParams.get('q');
         const searchQuery = rawQuery ? rawQuery.trim() : '';
-        const $resultsContainer = $('#search-results');
-        const $loading = $('#search-loading');
+        const $status = $('#search-status');
         const $title = $('#search-title');
 
         const el = document.querySelector('[data-search-index]');
@@ -127,19 +120,17 @@
             : resolveSitePath("/offline-search-index.json");
 
         if (!searchQuery) {
-            $loading.hide();
-            $resultsContainer.html('<p>Please enter a search term.</p>');
+            $status.text('Please enter a search term.');
             return;
         }
 
         $title.text(`Showing results for "${searchQuery}"`);
 
         initSearchIndex(searchIndexUrl).then(function () {
-            performSearch(searchQuery);
+            performSearch(searchQuery, $status);
         }).catch(function (err) {
             console.error("Error loading search index:", err);
-            $loading.hide();
-            $resultsContainer.html('<p>Error loading search index. Please check the console.</p>');
+            $status.text('Error loading search index. Please check the console.');
         });
     });
 })(jQuery);

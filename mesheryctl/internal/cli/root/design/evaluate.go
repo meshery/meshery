@@ -24,6 +24,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -36,7 +37,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
 )
 
 type evaluateDesignFlag struct {
@@ -176,16 +176,21 @@ func sendEvaluationRequest(designPayload pattern.PatternFile) (*pattern.Evaluati
 }
 
 func saveEvaluatedDesign(design pattern.PatternFile, outputFile string, format string) error {
-	var content []byte
-	var err error
-
-	switch format {
-	case "json":
-		content, err = encoding.Marshal(design)
-	case "yaml":
-		content, err = yaml.Marshal(design)
-	default:
-		content, err = yaml.Marshal(design)
+	content, err := encoding.Marshal(design)
+	if err == nil && format != "json" {
+		// Schema types keep open-ended keys (styles.x, metadata.whiteboardData, ...) in
+		// AdditionalProperties, which only their MarshalJSON writes; yaml.v3 skips them.
+		// encoding/json leaves U+007F-U+009F, U+FFFE and U+FFFF raw (only possible inside
+		// strings); the YAML reader folds U+0085 to a space and rejects the rest, so escape them.
+		var escaped bytes.Buffer
+		for _, r := range string(content) {
+			if (r >= 0x7f && r <= 0x9f) || r == 0xfffe || r == 0xffff {
+				fmt.Fprintf(&escaped, `\u%04x`, r)
+			} else {
+				escaped.WriteRune(r)
+			}
+		}
+		content, err = yaml.JSONToYAML(escaped.Bytes())
 	}
 	if err != nil {
 		return utils.ErrMarshal(err)
@@ -287,22 +292,32 @@ func printActionGroup(label, op string, actions []pattern.Action) {
 	fmt.Println()
 }
 
+// printAddComponentAction prints an added component, leaving out a display
+// name the server did not send.
 func printAddComponentAction(action pattern.Action) {
-	item := action.Value["item"]
-	kind, displayName := extractComponentInfo(item)
-	if kind != "" {
+	kind, displayName := extractComponentInfo(action.Value["item"])
+	switch {
+	case kind != "" && displayName != "":
 		fmt.Printf("  + %s %q\n", kind, displayName)
-	} else {
+	case kind != "":
+		fmt.Printf("  + %s\n", kind)
+	default:
 		fmt.Printf("  + component (id: %s)\n", extractID(action.Value))
 	}
 }
 
+// printDeleteComponentAction prints a removed component. The server sends the
+// component as an object in value.component, or only value.id when the
+// component is no longer in the design.
 func printDeleteComponentAction(action pattern.Action) {
-	kind := extractStringField(action.Value, "component")
+	kind, displayName := extractComponentInfo(action.Value["component"])
 	id := extractID(action.Value)
-	if kind != "" {
+	switch {
+	case kind != "" && displayName != "":
+		fmt.Printf("  - %s %q (id: %s)\n", kind, displayName, id)
+	case kind != "":
 		fmt.Printf("  - %s (id: %s)\n", kind, id)
-	} else {
+	default:
 		fmt.Printf("  - component (id: %s)\n", id)
 	}
 }
@@ -319,23 +334,33 @@ func printUpdateComponentAction(action pattern.Action) {
 }
 
 func printAddRelationshipAction(action pattern.Action) {
-	item := action.Value["item"]
-	kind, subType, from, to := extractRelationshipInfo(item)
-	if kind != "" {
-		fmt.Printf("  + %s-%s relationship from %s to %s\n", kind, subType, from, to)
-	} else {
+	kind, subType, from, to := extractRelationshipInfo(action.Value["item"])
+	if kind == "" {
 		fmt.Printf("  + relationship (id: %s)\n", extractID(action.Value))
+		return
 	}
+	fmt.Printf("  + %s relationship from %s to %s\n", relationshipType(kind, subType), from, to)
 }
 
-func printDeleteRelationshipAction(action pattern.Action) {
-	relType := extractStringField(action.Value, "relationship")
-	id := extractID(action.Value)
-	if relType != "" {
-		fmt.Printf("  - %s (id: %s)\n", relType, id)
-	} else {
-		fmt.Printf("  - relationship (id: %s)\n", id)
+// relationshipType joins kind and subType, as in hierarchical-alias, or
+// returns kind alone when the server sent no subType.
+func relationshipType(kind, subType string) string {
+	if subType == "" {
+		return kind
 	}
+	return kind + "-" + subType
+}
+
+// printDeleteRelationshipAction prints a removed relationship. The server sends
+// the relationship as an object in value.relationship.
+func printDeleteRelationshipAction(action pattern.Action) {
+	kind, subType, from, to := extractRelationshipInfo(action.Value["relationship"])
+	id := extractID(action.Value)
+	if kind == "" {
+		fmt.Printf("  - relationship (id: %s)\n", id)
+		return
+	}
+	fmt.Printf("  - %s relationship from %s to %s (id: %s)\n", relationshipType(kind, subType), from, to, id)
 }
 
 func printUpdateRelationshipAction(action pattern.Action) {
@@ -369,7 +394,8 @@ func extractStringField(value map[string]interface{}, key string) string {
 	return s
 }
 
-// extractComponentInfo pulls kind and displayName from an add_component action's "item" field.
+// extractComponentInfo pulls kind and displayName from a component object, such as an
+// add_component action's "item" or a delete_component action's "component" field.
 func extractComponentInfo(item interface{}) (kind, displayName string) {
 	m, ok := item.(map[string]interface{})
 	if !ok {
@@ -385,7 +411,8 @@ func extractComponentInfo(item interface{}) (kind, displayName string) {
 	return kind, displayName
 }
 
-// extractRelationshipInfo pulls kind, subType, from, and to from an add_relationship action's "item" field.
+// extractRelationshipInfo pulls kind, subType, from, and to from a relationship object, such as an
+// add_relationship action's "item" or a delete_relationship action's "relationship" field.
 func extractRelationshipInfo(item interface{}) (kind, subType, from, to string) {
 	m, ok := item.(map[string]interface{})
 	if !ok {

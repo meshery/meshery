@@ -167,7 +167,7 @@ Use the UI, or `mesheryctl`, or both.
 mesheryctl design import -f kubecon-design.yaml -n kubecon-<your-handle>-design
 ```
 
-`-f` is a local path or a direct URL. `-n` names the design; without it, `mesheryctl` uses the file name. `-s` is optional because Meshery Server detects the format. If you pass it, use `-s "Kubernetes Manifest"` (the value is case-insensitive). Confirm the import:
+`-f` is a local path or a direct URL. `-n` names the design; without it, `mesheryctl` uses the file name. Meshery Server detects the format automatically. Confirm the import:
 
 ```sh
 mesheryctl design list
@@ -424,7 +424,7 @@ The Design Configurator lists your model under *Uncategorized*, but shows the co
    `mesheryctl design import` always creates a **new** design (it posts to `/api/pattern/import` and does not update an existing ID). If you re-import the edited file, give it a new name, for example:
 
    ```sh
-   mesheryctl design import -f kubecon-<your-handle>-design-with-logo.yaml -s design -n kubecon-<your-handle>-design-with-logo
+   mesheryctl design import -f kubecon-<your-handle>-design-with-logo.yaml -n kubecon-<your-handle>-design-with-logo
    ```
 
 4. Confirm the logo component is in the design:
@@ -488,7 +488,7 @@ Room-level target: at least 80% of attendees complete both labs. Track it with a
 | Model shows version `v0.0.1` | `model init` from `mesheryctl` v1.0.76 and earlier does not write `--version` into the files. Setting `version` and `model.version` in step 3 fixes it. |
 | Model not in the Kanvas component list | Refresh the Kanvas tab, then search by display name (`KubeCon Logo`). If you used Import Model, confirm the model is listed in the Registry first. |
 | KubeCon Logo shows "(contains invalid schema)" in the Design Configurator | Expected: an annotation component has no configuration form. Use the export-and-update path in Lab 2, Path B. |
-| `design import` says "Invalid design source type" | Use `-s design` (or `kubernetes manifest`, `helm chart`, `docker compose`), or leave `-s` out and let Meshery Server detect the format. |
+| `design import` says "Invalid design source type" (older `mesheryctl`) | Leave `-s` out and let Meshery Server detect the format, or upgrade `mesheryctl` (`--source-type` is deprecated and ignored). |
 | Validate Design or Design Information is not in the menu | You are in grid view. Click **Switch View**, or use the card's **Action** menu and info icon. |
 | Service does not target the Deployment | The Service selector must match a label on the Deployment, for example `app: kubecon-<your-handle>` or `app: kubecon-demo` if you imported the ready-made manifest unchanged. Port and targetPort should both be `80`. |
 | Publish to Catalog is disabled | Sign in again and reopen **Design Information**. Publish requires a signed-in account that owns the design and has the Publish Design permission. |

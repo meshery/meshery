@@ -4,33 +4,7 @@
   <h3>{{ .Params.subheading }} Integration Tests</h3>
   <p>This page shows all the integration test run on {{ .Params.subheading }} in the past.</p>
 
-  {{- /* Load all test results from project/compatibility section */ -}}
-  {{- $test_results := slice -}}
-  {{- range site.AllPages -}}
-    {{- if and (strings.Contains .Path "project/compatibility") (ne .Kind "section") -}}
-      {{- $test_results = $test_results | append . -}}
-    {{- end -}}
-  {{- end -}}
-
-  {{- /* Filter by service-mesh from frontmatter */ -}}
-  {{- $service_mesh := .Params.serviceMesh | default (index .Params "service-mesh") | default "" -}}
-  {{- $filtered := slice -}}
-  {{- range $test_results -}}
-    {{- $mesh := index .Params "service-mesh" | lower -}}
-    {{- if eq $mesh ($service_mesh | lower) -}}
-      {{- $filtered = $filtered | append . -}}
-    {{- end -}}
-  {{- end -}}
-
-  {{- /* Group by meshery-component */ -}}
-  {{- $grouped := dict -}}
-  {{- range $filtered -}}
-    {{- $comp := index .Params "meshery-component" -}}
-    {{- if $comp -}}
-      {{- $items := index $grouped $comp | default slice -}}
-      {{- $grouped = merge $grouped (dict $comp ($items | append .)) -}}
-    {{- end -}}
-  {{- end -}}
+  {{- $runs := partialCached "compatibility/test-runs.html" . .RelPermalink -}}
 
   <style>
     .edge_visible{
@@ -40,6 +14,11 @@
     .stable_visible{
       display: table-row !important;
       visibility: visible !important;
+    }
+    /* Keep expanded details with their run when filtering channels. */
+    #test-table .edge:not(.edge_visible) + .hidden-details,
+    #test-table .stable:not(.stable_visible) + .hidden-details {
+      display: none !important;
     }
     .checkbox{
       display: flex;
@@ -118,12 +97,9 @@
       </tr>
     </thead>
     <tbody>
-      {{- range $comp, $items := $grouped -}}
-        {{- /* Sort by timestamp descending for edge tests */ -}}
-        {{- $edge_sorted := sort $items "Params.timestamp" "desc" -}}
-        {{- range $edge_sorted -}}
+      {{- range $runs.edge -}}
+          {{- $comp := index .Params "meshery-component" -}}
           {{- $version := index .Params "meshery-component-version" -}}
-          {{- if eq $version "edge" -}}
             {{- $status := trim (index .Params "overall-status" | default "") " " -}}
             {{- $status_class := "status-default" -}}
             {{- if eq $status "passing" -}}
@@ -133,7 +109,7 @@
             {{- else if eq $status "failing" -}}
               {{- $status_class = "status-failing" -}}
             {{- end -}}
-            <tr style="visibility: hidden; display: none;" class="test-details edge edge_visible" onclick="toggle_visibility('{{ $comp }}-edge');">
+            <tr style="visibility: hidden; display: none;" class="test-details edge edge_visible" onclick="toggle_visibility(this);">
               <td class="{{ $status_class }}">{{ index .Params "timestamp" }}</td>
               <td style="white-space:nowrap;"><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}">{{ $comp }}</a></td>
               <td><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}/releases">{{ $version }}</a></td>
@@ -143,7 +119,7 @@
               <td style="white-space: nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
               <td>{{ index .Params "service-mesh-version" }}</td>
             </tr>
-            <tr class="hidden-details" id="{{ $comp }}-edge" style="visibility:hidden; display:none;">
+            <tr class="hidden-details" style="visibility:hidden; display:none;">
               <td colspan="2" class="details">
                 <i>Platform:</i>
                 <ul style="margin: 5px 0;">
@@ -172,22 +148,11 @@
                 </table>
               </td>
             </tr>
-          {{- end -}}
-        {{- end -}}
       {{- end -}}
 
       {{- /* Stable channel tests */ -}}
-      {{- range $comp, $items := $grouped -}}
-        {{- /* Sort by component version descending for stable tests */ -}}
-        {{- $stable_items := slice -}}
-        {{- range $items -}}
-          {{- $version := index .Params "meshery-component-version" -}}
-          {{- if ne $version "edge" -}}
-            {{- $stable_items = $stable_items | append . -}}
-          {{- end -}}
-        {{- end -}}
-        {{- $stable_sorted := sort $stable_items "Params.meshery-component-version" "desc" -}}
-        {{- range $stable_sorted -}}
+      {{- range $runs.stable -}}
+          {{- $comp := index .Params "meshery-component" -}}
           {{- $status := trim (index .Params "overall-status" | default "") " " -}}
           {{- $status_class := "status-default" -}}
           {{- if eq $status "passing" -}}
@@ -197,7 +162,7 @@
           {{- else if eq $status "failing" -}}
             {{- $status_class = "status-failing" -}}
           {{- end -}}
-          <tr style="visibility: hidden; display: none;" class="test-details stable stable_visible" onclick="toggle_visibility('{{ $comp }}-stable');">
+          <tr style="visibility: hidden; display: none;" class="test-details stable stable_visible" onclick="toggle_visibility(this);">
             <td class="{{ $status_class }}">{{ index .Params "timestamp" }}</td>
             <td style="white-space:nowrap;"><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}">{{ $comp }}</a></td>
             <td><a href="https://github.com/meshery/meshery-{{ index .Params "service-mesh" | lower }}/releases/tag/{{ index .Params "meshery-component-version" }}">{{ index .Params "meshery-component-version" }}</a></td>
@@ -207,7 +172,7 @@
             <td style="white-space:nowrap;"><img style="height: 2rem; vertical-align: text-bottom; margin-right: 8px;" src="{{ printf "project/compatibility-matrix/images/service-meshes/%s.svg" $service_mesh | relURL }}" alt="" />{{ if $adapter_page }}<a href="{{ $adapter_page.RelPermalink }}">{{ index .Params "service-mesh" }}</a>{{ else }}{{ index .Params "service-mesh" }}{{ end }}</td>
             <td>{{ index .Params "service-mesh-version" }}</td>
           </tr>
-          <tr class="hidden-details" id="{{ $comp }}-stable" style="visibility:hidden; display:none;">
+          <tr class="hidden-details" style="visibility:hidden; display:none;">
             <td colspan="2" class="details">
               <i>Platform:</i>
               <ul style="margin: 5px 0;">
@@ -236,14 +201,14 @@
               </table>
             </td>
           </tr>
-        {{- end -}}
       {{- end -}}
     </tbody>
   </table>
 
   <script>
-    function toggle_visibility(id) {
-      var e = document.getElementById(id);
+    function toggle_visibility(row) {
+      var e = row.nextElementSibling;
+      if (!e || !e.classList.contains("hidden-details")) return;
       if (e.style.visibility == "visible") {
         e.style.display = "none";
         e.style.visibility = "hidden";

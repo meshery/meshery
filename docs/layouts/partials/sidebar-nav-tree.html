@@ -45,10 +45,8 @@
         true false
   -}}
   {{ $mid := printf "m-%s" ($s.RelPermalink | anchorize) -}}
-  {{ $pages_tmp := where (union $s.Pages $s.Sections) ".Params.toc_hide" "!=" true -}}
-  {{ $pages_tmp = sort $pages_tmp "Title" "asc" -}}
-  {{ $pages_tmp = sort $pages_tmp "Weight" "asc" -}}
-  {{ $pages := $pages_tmp -}}
+  {{ $section := partialCached "section-children.html" $s $s.Path -}}
+  {{ $pages := $section.navigation -}}
 
   {{ $withChild := gt (len $pages) 0 -}}
   {{ $manualLink := $s.RelPermalink -}}
@@ -68,6 +66,7 @@
       {{ $manualLink = .RelPermalink -}}
     {{ end -}}
   {{ end -}}
+  {{ $isCurrentPage := and $active (eq $manualLink $p.RelPermalink) -}}
   <li class="td-sidebar-nav__section-title td-sidebar-nav__section
         {{- if $withChild }} with-child{{ else }} without-child{{ end -}}
         {{ if $activePath }} active-path{{ end -}}
@@ -91,6 +90,7 @@
           {{- else }} td-sidebar-link__section
           {{- end }}
           {{- if $treeRoot }} tree-root{{ end }}" {{/**/ -}}
+        {{ if $isCurrentPage }}aria-current="page"{{ end }}
         id="{{ $mid }}" {{- /**/ -}}
       >
         {{- with $s.Params.Icon -}}
@@ -113,6 +113,7 @@
           td-sidebar-link
           {{- if $s.IsPage }} td-sidebar-link__page{{ else }} td-sidebar-link__section{{ end }}
           {{- if $treeRoot }} tree-root{{ end }}" {{/**/ -}}
+        {{ if $isCurrentPage }}aria-current="page"{{ end }}
         id="{{ $mid }}" {{- /**/ -}}
       >
       {{- with $s.Params.Icon -}}

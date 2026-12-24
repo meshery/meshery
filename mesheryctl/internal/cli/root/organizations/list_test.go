@@ -91,3 +91,13 @@ func TestListOrganizations(t *testing.T) {
 	mesheryctlflags.InitValidators(OrgCmd)
 	utils.InvokeMesheryctlTestListCommand(t, update, OrgCmd, tests, currentDirectory, "organization")
 }
+
+func TestProcessOrgData_NilResponse(t *testing.T) {
+	rows, total := processOrgData(nil)
+	if len(rows) != 0 {
+		t.Fatalf("expected 0 rows, got %d", len(rows))
+	}
+	if total != 0 {
+		t.Fatalf("expected total 0, got %d", total)
+	}
+}

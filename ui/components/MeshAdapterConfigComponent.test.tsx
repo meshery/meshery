@@ -5,10 +5,25 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const showPrompt = vi.fn();
 const manageAdapterMutator = vi.fn();
+const getUserPrefTrigger = vi.fn();
 const pingAdapterTrigger = vi.fn();
 const notify = vi.fn();
 const updateProgress = vi.fn();
 const dispatch = vi.fn();
+
+const makeAdapterPrefSavedLocallyError = () => ({
+  status: 503,
+  data: {
+    error: 'unable to save user config data',
+    code: 'meshery-server-1016',
+    severity: 'ALERT',
+    probableCause: ['User token might be invalid', 'db might be corrupted'],
+    suggestedRemediation: ['Relogin to Meshery'],
+    longDescription: [
+      'preference saved locally but remote synchronization was not queued: remote preference queue is full',
+    ],
+  },
+});
 
 const defaultAdapters = [
   {
@@ -29,6 +44,14 @@ vi.mock('@/rtk-query/system', () => ({
   useLazyPingAdapterQuery: () => [pingAdapterTrigger],
   useManageAdapterMutation: () => [manageAdapterMutator],
 }));
+
+vi.mock('@/rtk-query/user', async () => {
+  const { isPreferenceSavedLocallyError } = await import('@/rtk-query/preferenceSyncError');
+  return {
+    useLazyGetUserPrefQuery: () => [getUserPrefTrigger],
+    isPreferenceSavedLocallyError,
+  };
+});
 
 vi.mock('react-redux', () => ({
   useDispatch: () => dispatch,
@@ -61,7 +84,15 @@ vi.mock('./general/PromptComponent', () => ({
 }));
 
 vi.mock('./general/ReactSelectWrapper', () => ({
-  default: ({ label, value }: any) => <div data-testid={`select-${label}`}>{value}</div>,
+  default: ({ label, value, onChange }: any) => (
+    <div data-testid={`select-${label}`}>
+      <input
+        data-testid={`select-input-${label}`}
+        value={value?.value ?? value ?? ''}
+        onChange={(e) => onChange?.({ value: e.target.value, label: e.target.value })}
+      />
+    </div>
+  ),
 }));
 
 vi.mock('./general/CustomAvatar', () => ({
@@ -318,5 +349,157 @@ describe('MeshAdapterConfigComponent - Adapter Deletion Confirmation', () => {
     expect(pingAdapterTrigger).toHaveBeenCalledWith('localhost:10000');
     expect(manageAdapterMutator).not.toHaveBeenCalled();
     expect(showPrompt).not.toHaveBeenCalled();
+  });
+});
+
+describe('MeshAdapterConfigComponent - Adapter Configuration & Partial Save', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    manageAdapterMutator.mockReturnValue({
+      unwrap: () => Promise.resolve(defaultAdapters),
+    });
+    getUserPrefTrigger.mockResolvedValue({
+      isError: false,
+      data: { meshAdapters: defaultAdapters },
+    });
+  });
+
+  it('configures adapter on 200 OK and updates UI and Redux state', async () => {
+    const newAdapter = {
+      name: 'Cilium',
+      adapterLocation: 'localhost:10012',
+      uniqueID: 'adapter-cilium-3',
+    };
+    const updated = [...defaultAdapters, newAdapter];
+    manageAdapterMutator.mockReturnValue({
+      unwrap: () => Promise.resolve(updated),
+    });
+
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+
+    await user.type(screen.getByTestId('select-input-Mesh Adapter URL'), 'localhost:10012');
+    await user.click(screen.getByTestId('adapter-connect-button'));
+
+    expect(manageAdapterMutator).toHaveBeenCalledWith({
+      meshLocationURL: 'localhost:10012',
+    });
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Adapter configured.',
+        event_type: { type: 'success' },
+      }),
+    );
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'adapter/updateAdaptersInfo',
+      payload: { meshAdapters: updated },
+    });
+    expect(screen.getByTestId('adapter-chip-localhost:10012')).toBeInTheDocument();
+  });
+
+  it('updates UI and Redux from GET /api/user/prefs when POST returns 503 local-save envelope', async () => {
+    const newAdapter = {
+      name: 'Cilium',
+      adapterLocation: 'localhost:10012',
+      uniqueID: 'adapter-cilium-3',
+    };
+    const persisted = [...defaultAdapters, newAdapter];
+    manageAdapterMutator.mockReturnValue({
+      unwrap: () => Promise.reject(makeAdapterPrefSavedLocallyError()),
+    });
+    getUserPrefTrigger.mockResolvedValue({
+      isError: false,
+      data: { meshAdapters: persisted },
+    });
+
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+
+    await user.type(screen.getByTestId('select-input-Mesh Adapter URL'), 'localhost:10012');
+    await user.click(screen.getByTestId('adapter-connect-button'));
+
+    expect(getUserPrefTrigger).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Adapter configured locally, but remote synchronization was not queued.',
+        event_type: { type: 'warning' },
+      }),
+    );
+    expect(notify).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Adapter was not configured due to an error',
+      }),
+    );
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'adapter/updateAdaptersInfo',
+      payload: { meshAdapters: persisted },
+    });
+    expect(screen.getByTestId('adapter-chip-localhost:10012')).toBeInTheDocument();
+    expect(screen.getByTestId('select-input-Mesh Adapter URL')).toHaveValue('');
+  });
+
+  it('falls back to local merge when GET /api/user/prefs resolves with isError and stale data after 503', async () => {
+    manageAdapterMutator.mockReturnValue({
+      unwrap: () => Promise.reject(makeAdapterPrefSavedLocallyError()),
+    });
+    getUserPrefTrigger.mockResolvedValue({
+      isError: true,
+      error: { status: 500 },
+      data: { meshAdapters: defaultAdapters },
+    });
+
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+
+    await user.type(screen.getByTestId('select-input-Mesh Adapter URL'), 'localhost:10012');
+    await user.click(screen.getByTestId('adapter-connect-button'));
+
+    expect(getUserPrefTrigger).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Adapter configured locally, but remote synchronization was not queued.',
+        event_type: { type: 'warning' },
+      }),
+    );
+    const expectedMerged = [
+      ...defaultAdapters,
+      {
+        adapterLocation: 'localhost:10012',
+        name: '',
+        version: '',
+        uniqueID: 'localhost:10012',
+      },
+    ];
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'adapter/updateAdaptersInfo',
+      payload: { meshAdapters: expectedMerged },
+    });
+    expect(screen.getByTestId('adapter-chip-localhost:10012')).toBeInTheDocument();
+  });
+
+  it('shows error toast and does not update state for non-local-save errors', async () => {
+    const err = {
+      status: 503,
+      data: { error: 'service unavailable' },
+    };
+    manageAdapterMutator.mockReturnValue({
+      unwrap: () => Promise.reject(err),
+    });
+
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+
+    await user.type(screen.getByTestId('select-input-Mesh Adapter URL'), 'localhost:10012');
+    await user.click(screen.getByTestId('adapter-connect-button'));
+
+    expect(getUserPrefTrigger).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Adapter was not configured due to an error',
+        event_type: { type: 'error' },
+      }),
+    );
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('adapter-chip-localhost:10012')).not.toBeInTheDocument();
   });
 });

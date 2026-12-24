@@ -289,8 +289,29 @@ and Broker as connected under **Settings → Environment**.
 
 ## Rolling back
 
+If you're on revision 3 and you want to get back to 1, keep that number
+handy. You'll need it twice. Without it `helm rollback` would take you
+back to 2.
+
 ```bash
-helm rollback meshery --namespace meshery    # Kubernetes deployments
+helm history meshery -n meshery
+revision=1
+helm get manifest meshery -n meshery --revision "$revision"
+```
+
+Did you install Istio in between? Say you've since used Meshery to deploy
+a VirtualService. Can you find `networking.istio.io` in the Server's
+ClusterRole in revision 1? If you can't, have a look at the other rules.
+You may well have the old one with `*` for all three of `apiGroups`,
+`resources` and `verbs`. That'll let you delete the VirtualService too.
+
+Otherwise you can give the Server permission to delete it ahead of time
+with a Role and a RoleBinding in the same namespace. If you've already
+rolled back and you're getting a 403, you can still do a `helm upgrade` to
+the very version you just rolled back to.
+
+```bash
+helm rollback meshery "$revision" -n meshery
 ```
 
 Rolling back the Server is low-risk for data: durable state lives with your

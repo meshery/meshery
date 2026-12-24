@@ -76,7 +76,7 @@ subjects:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ $fullname }}-cr-cleanup
+  name: {{ include "meshery-operator.hookJobName" (dict "fullname" $fullname "hook" "cr-cleanup") }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "meshery-operator.labels" . | nindent 4 }}

@@ -36,10 +36,7 @@ Grant only what is needed.
   ServiceAccount. Bind it to the narrowest roles that still allow your intended
   use. A read-only/discovery deployment needs far less than one performing
   lifecycle management (create/update/delete) of workloads.
-- **Enable node watching only where required.** The chart's `rbac.nodes`
-  defaults to `false`. Some managed platforms (AKS, AWS, GCP) require permission
-  to watch nodes for full discovery; enable `rbac.nodes: true` **only** on the
-  clusters that need it rather than globally.
+- **Node discovery.** See [Node access](#node-access) before upgrading.
 - **Know the operator-mode identities.** On clusters running Meshery
   Operator, the operator's `meshery-operator` ServiceAccount manages the
   Broker and MeshSync workloads (and the configmaps, secrets, and services
@@ -57,6 +54,56 @@ Grant only what is needed.
   ServiceAccount's permissions. If you deploy adapters, consider distinct,
   scoped ServiceAccounts (`serviceAccountNameOverride`) so an adapter does not
   inherit broader rights than it needs.
+
+### Node access
+
+| `rbac.nodes` | Direct permissions on `nodes` | Node subresources |
+| --- | --- | --- |
+| `false` (default) | None | None |
+| `true` | `get`, `list`, `watch` | None |
+
+**I have `rbac.nodes` set to `false`. Shouldn't that keep me from seeing any of
+the nodes in my cluster?**
+
+Which account are you using to watch the nodes? Is it the server's service
+account, your own kubeconfig or the service account that the Operator set up for
+MeshSync? Only the first of the three gets its permissions from this role, and
+it may well have more than one role. It can even bind other roles to itself, so
+this alone won't isolate the nodes.
+
+**What if it's the other way round? I used to see the nodes and now I don't.**
+
+Did you leave `rbac.nodes` out of your values file? Or did you put it in there
+and set it to `false`? Neither used to matter. If embedded MeshSync is using the
+server's account, you'll need `rbac.nodes: true` or it'll keep waiting for the
+list of nodes.
+
+**Where's the list of nodes in my load test results? I can see them in
+MeshSync.**
+
+Can you list the nodes with the credentials you used for the load test?
+Try it before you run the test. MeshSync may be using a separate service
+account altogether.
+
+```text
+kubectl --context <load-test-context> auth can-i list nodes
+```
+
+If the answer is no, the test can still go through. You'll have to run it
+again once you have access if you want the nodes in the results.
+
+### API groups in the server role
+
+**I installed Istio after I installed Meshery. Do I have to install Meshery all
+over again?**
+
+No, a `helm upgrade` will do. Helm had no way of knowing about Istio's API
+groups the first time round. It gets the list again on each upgrade.
+
+| API group | Helm command |
+| --- | --- |
+| Added after installation | `helm upgrade` |
+| Custom group offline | `helm template --api-versions <group/version>` |
 
 ## Pod and container security context
 
@@ -329,14 +376,16 @@ a private network path and apply the controls in
 ## Remote URL imports
 
 Meshery Server accepts HTTP and HTTPS URLs for design, filter, and pattern
-imports. It refuses connections to non-public addresses, including loopback,
-private, link-local, and cloud metadata addresses. The address check applies to
-each connection, including redirects. Filter and pattern fetches allow at most
-five redirects; design URL imports stop redirect chains at ten. The server
-reads at most 10 MiB from a response. Design URL imports have a 60-second
-request timeout; filter and pattern URL fetches have a 30-second timeout.
-These limits apply to server-side imports; they do not replace an egress policy
-for controlling which public hosts the Server can reach.
+imports. It refuses connections to restricted IP ranges, including loopback,
+private, link-local, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4
+(`2002::/16`), discard-only (`100::/64`), and cloud metadata addresses. The
+address check applies to each connection, including redirects. Filter and
+pattern fetches allow at most five redirects; design URL imports stop redirect
+chains at ten. The server reads at most 10 MiB from a response. Design URL
+imports have a 60-second request timeout; filter and pattern URL fetches have a
+30-second timeout. These limits apply to server-side imports; they do not
+replace an egress policy for controlling which public hosts the Server can
+reach.
 
 See [Importing and Exporting Designs]({{< ref "guides/configuration-management/import-export-designs.md" >}})
 and [Envoy WASM Filter Management]({{< ref "guides/infrastructure-management/filter-management.md" >}})
@@ -497,7 +546,9 @@ environment permits**:
 - **Pin the capabilities document.** `PROVIDER_CAPABILITIES_FILEPATH` loads capabilities
   from a local file instead of the provider's endpoint, which fixes the extension set for a
   deployment. Use it deliberately: it pins capabilities rather than tracking the provider's
-  current set. See
+  current set. Every remote registered from `PROVIDER_BASE_URLS` loads the same file, so
+  list only the provider you pin there; with more than one remote registered, a `PROVIDER`
+  naming the file's `providerName` stops the server from starting. See
   [PROVIDER_CAPABILITIES_FILEPATH]({{< ref "reference/extensibility/providers/index.md#provider_capabilities_filepath" >}}).
 - **Pre-package for air-gapped and regulated environments.** Ship a reviewed extension
   package in your own container image with

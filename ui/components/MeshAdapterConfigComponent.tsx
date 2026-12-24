@@ -26,6 +26,7 @@ import {
   useLazyPingAdapterQuery,
   useManageAdapterMutation,
 } from '@/rtk-query/system';
+import { isPreferenceSavedLocallyError, useLazyGetUserPrefQuery } from '@/rtk-query/user';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { useDispatch, useSelector } from 'react-redux';
 import { updateAdaptersInfo } from '@/store/slices/adapter';
@@ -88,6 +89,7 @@ const MeshAdapterConfigComponent = () => {
   const { data: availableAdaptersData } = useGetAvailableAdaptersQuery();
   const [pingAdapter] = useLazyPingAdapterQuery();
   const [manageAdapter] = useManageAdapterMutation();
+  const [getUserPref] = useLazyGetUserPrefQuery();
   const dispatch = useDispatch();
 
   const setAdapterURLs =
@@ -184,23 +186,69 @@ const MeshAdapterConfigComponent = () => {
     submitConfig();
   };
 
+  const applyConfiguredAdapters = (updatedAdapters, message, eventType) => {
+    updateProgress({ showProgress: false });
+    setMeshAdapters(updatedAdapters);
+    setMeshLocationURL('');
+    notify({ message, event_type: eventType });
+    dispatch(updateAdaptersInfo({ meshAdapters: updatedAdapters }));
+  };
+
   const submitConfig = async () => {
+    const submittedLocation = meshLocationURL.value;
     updateProgress({ showProgress: true });
 
     try {
       const result = await manageAdapter({
-        meshLocationURL: meshLocationURL.value,
+        meshLocationURL: submittedLocation,
       }).unwrap();
 
-      updateProgress({ showProgress: false });
-
       if (result) {
-        setMeshAdapters(result);
-        setMeshLocationURL('');
-        notify({ message: 'Adapter configured.', event_type: EVENT_TYPES.SUCCESS });
-        dispatch(updateAdaptersInfo({ meshAdapters: result }));
+        applyConfiguredAdapters(result, 'Adapter configured.', EVENT_TYPES.SUCCESS);
+      } else {
+        updateProgress({ showProgress: false });
       }
     } catch (error) {
+      if (isPreferenceSavedLocallyError(error)) {
+        let updatedAdapters;
+        try {
+          const refreshed = await getUserPref();
+          if (
+            !refreshed?.isError &&
+            !refreshed?.error &&
+            Array.isArray(refreshed?.data?.meshAdapters)
+          ) {
+            updatedAdapters = refreshed.data.meshAdapters;
+          }
+        } catch {
+          updatedAdapters = undefined;
+        }
+
+        if (!updatedAdapters) {
+          const alreadyPresent = meshAdapters.some(
+            (adapter) => adapter.adapterLocation === submittedLocation,
+          );
+          updatedAdapters = alreadyPresent
+            ? meshAdapters
+            : [
+                ...meshAdapters,
+                {
+                  adapterLocation: submittedLocation,
+                  name: '',
+                  version: '',
+                  uniqueID: submittedLocation,
+                },
+              ];
+        }
+
+        applyConfiguredAdapters(
+          updatedAdapters,
+          'Adapter configured locally, but remote synchronization was not queued.',
+          EVENT_TYPES.WARNING,
+        );
+        return;
+      }
+
       handleError('Adapter was not configured due to an error')(error);
     }
   };

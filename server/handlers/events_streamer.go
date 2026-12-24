@@ -14,11 +14,13 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	_events "github.com/meshery/meshkit/utils/events"
 	"github.com/meshery/schemas/models/core"
+	eventv1beta3 "github.com/meshery/schemas/models/v1beta3/event"
 )
 
 // subscribeFunc registers ch to receive events published on eb. Pulled out
@@ -49,11 +51,15 @@ type statusIDs struct {
 }
 
 func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
+	if h == nil {
+		writeJSONError(w, "handler not initialized", http.StatusInternalServerError)
+		return
+	}
 	if user == nil {
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -62,7 +68,7 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 		search, order, sortOnCol, status := getPaginationParams(req)
 	// eventCategory :=
 	filter, err := getEventFilter(req)
-	if err != nil {
+	if err != nil && h.log != nil {
 		h.log.Warn(err)
 	}
 	filter.Limit = limit
@@ -83,8 +89,14 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 	e, err := provider.GetEvents(token, filter, page, userID, sysID)
 
 	if err != nil || e == nil {
-		h.log.Error(ErrGetEvents(err))
-		writeMeshkitError(w, ErrGetEvents(err), http.StatusInternalServerError)
+		if err == nil {
+			err = fmt.Errorf("provider returned no events")
+		}
+		_err := ErrGetEvents(err)
+		if h.log != nil {
+			h.log.Error(_err)
+		}
+		writeMeshkitError(w, _err, http.StatusInternalServerError)
 		return
 	}
 
@@ -96,7 +108,9 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 		// Content-Type: application/json is committed and a partial JSON
 		// envelope is on the wire. A fresh error response would corrupt
 		// it, so log only.
-		h.log.Error(models.ErrMarshal(err, "events response"))
+		if h.log != nil {
+			h.log.Error(models.ErrMarshal(err, "events response"))
+		}
 		return
 	}
 
@@ -164,7 +178,14 @@ func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, pr
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
-	eventID := uuid.FromStringOrNil(mux.Vars(req)["id"])
+	eventIDParam := mux.Vars(req)["id"]
+	eventID, err := uuid.FromString(eventIDParam)
+	if err != nil || eventID == uuid.Nil {
+		idErr := ErrInvalidEventID(eventIDParam)
+		h.log.Error(idErr)
+		writeMeshkitError(w, idErr, http.StatusBadRequest)
+		return
+	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 
 	defer func() {
@@ -244,6 +265,39 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 
 }
 
+func (h *Handler) MarkAllEventsRead(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
+	if provider == nil {
+		markAllErr := ErrMarkAllRead(fmt.Errorf("provider not initialized"))
+		h.log.Error(markAllErr)
+		writeMeshkitError(w, markAllErr, http.StatusInternalServerError)
+		return
+	}
+	if user == nil {
+		markAllErr := ErrMarkAllRead(fmt.Errorf("authenticated user not initialized"))
+		h.log.Error(markAllErr)
+		writeMeshkitError(w, markAllErr, http.StatusInternalServerError)
+		return
+	}
+
+	token, _ := req.Context().Value(models.TokenCtxKey).(string)
+	if err := provider.MarkAllEventsRead(req.Context(), token, user.ID); err != nil {
+		status := providerStatusOrInternal(err)
+		markAllErr := httputil.PreserveProviderResponseMetadata(ErrMarkAllRead(err), err)
+		h.log.Error(markAllErr)
+		writeMeshkitError(w, markAllErr, status)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(eventv1beta3.MarkAllEventsReadResponse{
+		Message: "All user-owned events marked as read",
+	}); err != nil {
+		// The response has already started streaming, so a fresh error response
+		// would corrupt the JSON body. Log the encoding failure only.
+		h.log.Error(models.ErrMarshal(err, "mark all events read response"))
+	}
+}
+
 func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
 	if provider == nil {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
@@ -289,9 +343,16 @@ func (h *Handler) DeleteEvent(w http.ResponseWriter, req *http.Request, prefObj 
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
-	eventID := uuid.FromStringOrNil(mux.Vars(req)["id"])
+	eventIDParam := mux.Vars(req)["id"]
+	eventID, err := uuid.FromString(eventIDParam)
+	if err != nil || eventID == uuid.Nil {
+		idErr := ErrInvalidEventID(eventIDParam)
+		h.log.Error(idErr)
+		writeMeshkitError(w, idErr, http.StatusBadRequest)
+		return
+	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
-	err := provider.DeleteEvent(token, eventID)
+	err = provider.DeleteEvent(token, eventID)
 
 	if err != nil {
 		_err := ErrDeleteEvent(err, eventID.String())

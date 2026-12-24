@@ -1,6 +1,8 @@
 package policies
 
 import (
+	"context"
+
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
@@ -53,17 +55,26 @@ func ConvertRelationships(registeredRelationships []interface{}) []*relationship
 }
 
 // EvaluateDesign evaluates a design file using the Go policy engine.
+// It returns ctx.Err() if ctx is cancelled before or during evaluation.
 func (e *GoEngine) EvaluateDesign(
+	ctx context.Context,
 	design pattern.PatternFile,
 	registeredRelationships []*relationship.RelationshipDefinition,
 ) (pattern.EvaluationResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return pattern.EvaluationResponse{}, err
+	}
+
 	var resp pattern.EvaluationResponse
 
-	// Ensure ModelReference.Name is populated for all components.
-	// Some designs from cloud only have Model.Name set, not ModelReference.Name.
+	// Ensure ModelReference fields are populated for all components.
+	// Some designs from cloud only have Model set, not ModelReference.
 	for _, comp := range design.Components {
 		if comp.ModelReference.Name == "" && comp.Model != nil {
 			comp.ModelReference.Name = comp.Model.Name
+		}
+		if comp.ModelReference.Registrant.Kind == "" && comp.Model != nil {
+			comp.ModelReference.Registrant.Kind = comp.Model.Registrant.Kind
 		}
 	}
 
@@ -72,7 +83,10 @@ func (e *GoEngine) EvaluateDesign(
 
 	e.log.Info("models in design: ", len(modelsInDesign), ", registered rels: ", len(registeredRelationships), ", rels in scope: ", len(relsInScope))
 
-	resultDesign, allActions := e.evaluate(&design, relsInScope)
+	resultDesign, allActions, err := e.evaluate(ctx, &design, relsInScope)
+	if err != nil {
+		return pattern.EvaluationResponse{}, err
+	}
 
 	resp.Design = *resultDesign
 
@@ -82,57 +96,95 @@ func (e *GoEngine) EvaluateDesign(
 
 	resp.Trace = buildTrace(allActions, &design, resultDesign)
 
+	if err := ctx.Err(); err != nil {
+		return pattern.EvaluationResponse{}, err
+	}
+
 	return resp, nil
 }
 
 // evaluate runs the full evaluation pipeline on a design.
-func (e *GoEngine) evaluate(design *pattern.PatternFile, relsInScope []*relationship.RelationshipDefinition) (*pattern.PatternFile, []PolicyAction) {
+func (e *GoEngine) evaluate(ctx context.Context, design *pattern.PatternFile, relsInScope []*relationship.RelationshipDefinition) (*pattern.PatternFile, []PolicyAction, error) {
 	var allActions []PolicyAction
 
 	// Phase 1: Validate existing relationships.
 	for _, policy := range e.policies {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		validationActions := validateRelationshipsInDesign(design, policy)
 		allActions = append(allActions, validationActions...)
 	}
 
-	designWithValidatedRels := applyActionsToDesign(design, allActions)
+	designWithValidatedRels, errs := applyActionsToDesign(design, allActions)
+	e.logPatchErrors(errs)
 
 	// Phase 2: Identify new relationships.
 	var identifyActions []PolicyAction
 	for _, policy := range e.policies {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		actions := identifyRelationshipsInDesign(designWithValidatedRels, relsInScope, policy)
 		identifyActions = append(identifyActions, actions...)
 	}
 
 	combinedActions := append(allActions, identifyActions...)
-	designWithIdentified := applyActionsToDesign(design, combinedActions)
+	designWithIdentified, errs := applyActionsToDesign(design, combinedActions)
+	e.logPatchErrors(errs)
 
-	// Phase 2.5: Identify inventory parents the design is missing. Mirrors
-	// identify_additions.rego — without this the Go engine silently skips
-	// auto-creating Namespaces for namespaced resources, diverging from the
-	// Rego engine's behavior.
+	// Phase 2.5: Identify inventory parents the design is missing,
+	// such as the Namespace of a namespaced resource.
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	inventoryActions := identifyInventoryAdditions(designWithIdentified, relsInScope)
 	if len(inventoryActions) > 0 {
 		combinedActions = append(combinedActions, inventoryActions...)
-		designWithIdentified = applyActionsToDesign(design, combinedActions)
+		designWithIdentified, errs = applyActionsToDesign(design, combinedActions)
+		e.logPatchErrors(errs)
 	}
 
 	// Phase 3: Generate and apply actions.
 	var phaseActions []PolicyAction
 	for _, policy := range e.policies {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		actions := generateActionsToApplyOnDesign(designWithIdentified, policy)
 		phaseActions = append(phaseActions, actions...)
+	}
+	phaseActions, errs = dropUnholdableEnvelopeUpdates(designWithIdentified, phaseActions)
+	e.logPatchErrors(errs)
+
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 
 	allActions = append(allActions, identifyActions...)
 	allActions = append(allActions, inventoryActions...)
 	allActions = append(allActions, phaseActions...)
 
-	finalDesign := applyActionsToDesign(designWithIdentified, phaseActions)
+	finalDesign, errs := applyActionsToDesign(designWithIdentified, phaseActions)
+	e.logPatchErrors(errs)
+
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 
 	e.log.Info("evaluation complete: ", len(finalDesign.Relationships), " relationships, ", len(allActions), " actions")
 
-	return finalDesign, allActions
+	return finalDesign, allActions, nil
+}
+
+// logPatchErrors reports patches that could not be applied. A failed patch
+// leaves the mutated field at its previous value, so the next evaluation
+// re-emits the same action; without this the only symptom is an evaluation that
+// never converges, with the underlying cause lost.
+func (e *GoEngine) logPatchErrors(errs []error) {
+	for _, err := range errs {
+		e.log.Warnf("relationship mutation not applied: %v", err)
+	}
 }
 
 // buildTrace constructs a Trace from the actions produced during evaluation.

@@ -31,6 +31,7 @@ import (
 
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	apiCorev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -69,6 +70,13 @@ func printLogStream(stream io.Reader, source string) error {
 			return err
 		}
 	}
+}
+
+// streamPodLogs opens the log stream of a container in a pod. The request is
+// bound to ctx: cancelling ctx aborts it, including any read still pending on
+// a followed stream.
+func streamPodLogs(ctx context.Context, client kubernetes.Interface, namespace, podName string, opts *apiCorev1.PodLogOptions) (io.ReadCloser, error) {
+	return client.CoreV1().Pods(namespace).GetLogs(podName, opts).Stream(ctx)
 }
 
 func formatLogSource(podName, containerName string) string {
@@ -168,7 +176,7 @@ mesheryctl system logs meshery
 				return utils.ErrDockerComposeClient(err)
 			}
 
-			if err := composeClient.Logs(context.Background(), utils.DockerComposeFile, systemLogsFlags.Follow, os.Stdout, args...); err != nil {
+			if err := composeClient.Logs(cmd.Context(), utils.DockerComposeFile, systemLogsFlags.Follow, os.Stdout, args...); err != nil {
 				return errors.Wrap(err, utils.SystemError("failed to get logs"))
 			}
 		case platformKubernetes:
@@ -245,25 +253,23 @@ mesheryctl system logs meshery
 						Follow:    systemLogsFlags.Follow,
 					}
 
-					req := client.KubeClient.CoreV1().Pods(utils.MesheryNamespace).GetLogs(name, &podLogOpts)
-
-					logs, err := req.Stream(context.TODO())
+					logs, err := streamPodLogs(cmd.Context(), client.KubeClient, utils.MesheryNamespace, name, &podLogOpts)
 					if err != nil {
 						return err
 					}
 					if !systemLogsFlags.Follow {
-						logBuf, err := io.ReadAll(logs)
+						err := printLogStream(logs, formatLogSource(name, containerName))
 						_ = logs.Close()
 						if err != nil {
 							return utils.ErrReadResponseBody(err)
 						}
-						printLogs(string(logBuf), formatLogSource(name, containerName))
 					} else {
 						wg.Add(1)
 						go func(stream io.ReadCloser, source string) {
 							defer wg.Done()
 							defer func() { _ = stream.Close() }()
-							if err := printLogStream(stream, source); err != nil {
+							// A cancelled command context ends the stream; it is not a failure.
+							if err := printLogStream(stream, source); err != nil && !errors.Is(err, context.Canceled) {
 								utils.Log.Errorf("error occurred while processing logs %v", err)
 							}
 						}(logs, formatLogSource(name, containerName))

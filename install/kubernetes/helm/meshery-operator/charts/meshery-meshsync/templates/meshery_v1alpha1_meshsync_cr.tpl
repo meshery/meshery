@@ -8,7 +8,7 @@ spec:
   broker:
     native:
       name: {{ .Values.broker.name }}
-      namespace: {{ .Values.broker.namespace }}
+      namespace: {{ default .Release.Namespace .Values.broker.namespace | quote }}
   watch-list:
     data:
       whitelist: {{ .Values.watchConfig.whitelist }}

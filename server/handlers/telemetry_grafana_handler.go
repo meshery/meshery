@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
@@ -31,7 +32,7 @@ func (h *Handler) grafanaClientForConnection(token string, connectionID uuid.UUI
 	if connectionID.IsNil() {
 		return nil, nil, http.StatusBadRequest, models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
 	}
-	if p == nil {
+	if isNilProvider(p) {
 		return nil, nil, http.StatusInternalServerError, errors.New("provider not initialized")
 	}
 	connection, statusCode, err := p.GetConnectionByID(token, connectionID)
@@ -103,7 +104,7 @@ func (h *Handler) GrafanaTelemetryPingHandler(w http.ResponseWriter, req *http.R
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if p == nil {
+	if isNilProvider(p) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -304,18 +305,17 @@ type grafanaBatchRequest struct {
 	Queries []grafanaBatchQuery `json:"queries"`
 }
 
-// grafanaBatchResultItem is one entry in a batch response. It always carries the
-// originating id and exactly one of Response (the raw Prometheus query_range
-// JSON, unmodified) or Error (a concise, classified failure message).
+// grafanaBatchResultItem pairs the query ID with raw Prometheus JSON or a
+// classified query error. A successful upstream call with an empty body leaves
+// only the ID on the wire.
 type grafanaBatchResultItem struct {
 	ID       string          `json:"id"`
 	Response json.RawMessage `json:"response,omitempty"`
 	Error    string          `json:"error,omitempty"`
 }
 
-// GrafanaTelemetryQueryRangeBatchHandler runs many Prometheus range queries for a
-// board in a single request, fanning them out to Grafana concurrently. The UI
-// sends one request per board instead of one per panel-target.
+// GrafanaTelemetryQueryRangeBatchHandler runs a batch of Prometheus range queries
+// concurrently through Grafana.
 //
 // A per-query failure is reported inline on that result item (never failing the
 // whole batch) and, like the single query_range path, is NOT emitted as a
@@ -407,7 +407,7 @@ func (h *Handler) GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req
 		writeMeshkitError(w, invalidID, http.StatusBadRequest)
 		return
 	}
-	if p == nil {
+	if isNilProvider(p) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -440,6 +440,13 @@ func (h *Handler) GrafanaTelemetryPinnedBoardsHandler(w http.ResponseWriter, req
 	if err := json.Unmarshal(body, &boards); err != nil {
 		writeMeshkitError(w, models.ErrUnmarshal(err, "pinned boards"), http.StatusBadRequest)
 		return
+	}
+
+	for _, board := range boards {
+		if strings.TrimSpace(board.UID) == "" {
+			writeMeshkitError(w, ErrRequestBody(fmt.Errorf("pinned dashboard UID must not be blank")), http.StatusBadRequest)
+			return
+		}
 	}
 
 	if connection.Metadata == nil {

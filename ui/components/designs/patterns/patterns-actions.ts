@@ -343,7 +343,7 @@ export function createPatternsActions(deps) {
     const jsonPatterns = JSON.stringify(patterns);
 
     updateProgress({ showProgress: true });
-    deletePattern({
+    return deletePattern({
       deleteBody: jsonPatterns,
     })
       .unwrap()
@@ -357,14 +357,16 @@ export function createPatternsActions(deps) {
           getPatterns();
           resetSelectedRowData()();
         }, 1200);
+        return true;
       })
       .catch((error) => {
         updateProgress({ showProgress: false });
         handleError(ACTION_TYPES.DELETE_PATTERN)(error);
+        return false;
       });
   }
 
-  const handleDownload = (e, design, source_type, params) => {
+  const handleDownload = async (e, design, source_type, params) => {
     e.stopPropagation();
     updateProgress({ showProgress: true });
     try {
@@ -373,7 +375,7 @@ export function createPatternsActions(deps) {
       }
       let id = design.id;
       let name = design.name;
-      downloadContent({ id, name, type: 'pattern', source_type, params });
+      await downloadContent({ id, name, type: 'pattern', source_type, params });
       notify({ message: `"${name}" design downloaded`, event_type: EVENT_TYPES.INFO });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

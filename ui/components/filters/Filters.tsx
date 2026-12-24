@@ -455,7 +455,7 @@ function MesheryFilters() {
                         </Button>
                       </CreateButton>
                     )}
-                    <ViewSwitchButton style={{ jdisplay: 'flex' }}>
+                    <ViewSwitchButton style={{ display: 'flex' }}>
                       {/* <CatalogFilter
                       catalogVisibility={catalogVisibility}
                       handleCatalogVisibility={handleCatalogVisibility}
@@ -464,7 +464,9 @@ function MesheryFilters() {
                     </ViewSwitchButton>
                   </div>
                 )}
-                <div style={{ display: 'flex', alignItems: 'center' }}>
+                <div
+                  style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}
+                >
                   <SearchBar
                     onSearch={(value) => {
                       setSearch(value);

@@ -130,6 +130,35 @@ describe('CustomBaseInput', () => {
     expect(onChange).toHaveBeenCalledWith(encodeURIComponent('foo bar'));
   });
 
+  it('displays the decoded value when x-encode-in-uri is enabled', () => {
+    render(
+      <BaseInput
+        id="input1"
+        label="Info"
+        value={encodeURIComponent('100% uptime')}
+        schema={{ 'x-encode-in-uri': true }}
+        options={{}}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('textfield')).toHaveValue('100% uptime');
+  });
+
+  it('displays a stored value that was never encoded instead of crashing', () => {
+    // Catalog data written by another client may hold plain text with a `%`.
+    render(
+      <BaseInput
+        id="input1"
+        label="Info"
+        value="100% uptime"
+        schema={{ 'x-encode-in-uri': true }}
+        options={{}}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('textfield')).toHaveValue('100% uptime');
+  });
+
   it('shows error tooltip when rawErrors are present', () => {
     render(
       <BaseInput

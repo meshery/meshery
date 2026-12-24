@@ -9,6 +9,7 @@ permissions:
 jobs:
   triage:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
     - uses: actions/labeler@v6
       with:

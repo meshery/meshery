@@ -13,18 +13,12 @@ import (
 )
 
 // identifyInventoryAdditions emits add_component actions for inventory
-// parents the relationship implies but the design lacks. Direct port of
-// identify_additions.rego (the rule that auto-creates a Namespace when the
-// design contains a Pod referencing one by metadata.namespace but no such
-// Namespace component exists).
-//
-// Why this exists: the OPA/Rego policy engine ships this behavior, the Go
-// policy engine did not. Same input design produced different results
-// depending on USE_GO_POLICY_ENGINE — a real parity break that surfaced as
-// "Meshery designs are missing components when the Go engine is used."
+// parents the relationship implies but the design lacks. For example, it
+// creates a Namespace when the design contains a Pod referencing one by
+// metadata.namespace but no such Namespace component exists.
 //
 // Fires only on hierarchical/parent/inventory relationships; everything
-// else returns no actions, matching the rego rule's guard clauses.
+// else returns no actions.
 func identifyInventoryAdditions(
 	design *pattern.PatternFile,
 	relsInScope []*relationship.RelationshipDefinition,
@@ -55,12 +49,11 @@ func isHierarchicalParentInventory(rel *relationship.RelationshipDefinition) boo
 		strings.EqualFold(rel.SubType, "inventory")
 }
 
-// identifyInventoryAdditionsForRel runs the per-relationship branch of
-// identify_additions.rego: split the from/to selectors into mutated/mutator
-// pools, find existing components matching the mutated selectors, and for
-// each (mutated_component, mutator_selector) pair emit a new component
-// unless one already exists with matching mutatorRef values or an
-// equivalent candidate is already in emitted.
+// identifyInventoryAdditionsForRel handles one relationship: split the
+// from/to selectors into mutated/mutator pools, find existing components
+// matching the mutated selectors, and for each (mutated component, mutator
+// selector) pair emit a new component unless one already exists with matching
+// mutatorRef values or an equivalent candidate is already in emitted.
 func identifyInventoryAdditionsForRel(
 	rel *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
@@ -97,8 +90,8 @@ func identifyInventoryAdditionsForRel(
 					if candidate == nil {
 						continue
 					}
-					// The rego runs feasibility against the relationship-as-a-whole;
-					// re-use the existing helper so cross-model relationships
+					// Check feasibility against the relationship as a whole, using
+					// the existing helper, so cross-model relationships
 					// (azure EventSubscription→azure-storage StorageAccount) are
 					// treated identically here.
 					if feasibleRelationshipSelectorBetween(mutatedComp, candidate, rel) == nil {
@@ -118,9 +111,7 @@ func identifyInventoryAdditionsForRel(
 }
 
 // partitionByPatchRole walks both allow.from and allow.to and returns
-// selectors with mutatedRef separately from those with mutatorRef. Mirrors
-// the rego helpers `mutated_selectors` / `mutator_selectors` over the union
-// of from+to.
+// selectors with mutatedRef separately from those with mutatorRef.
 func partitionByPatchRole(ss relationship.SelectorSetItem) (mutated, mutator []relationship.SelectorItem) {
 	classify := func(s relationship.SelectorItem) {
 		if s.RelationshipDefinitionSelectorsPatch == nil {
@@ -145,8 +136,7 @@ func partitionByPatchRole(ss relationship.SelectorSetItem) (mutated, mutator []r
 }
 
 // extractValuesAtPaths returns one value per path; a path that resolves to
-// nil disqualifies the whole list (matching the rego's
-// `count(values) == count(refs)` guard via `value != null` filter).
+// nil disqualifies the whole list.
 func extractValuesAtPaths(
 	comp *component.ComponentDefinition,
 	paths [][]string,
@@ -168,8 +158,7 @@ func extractValuesAtPaths(
 
 // existsMatchingMutatorComponent answers "is there already a parent in the
 // design with values at mutatorRef matching the mutated child's values?" If
-// yes, the rego skips emitting the add_component action — duplicates aren't
-// wanted.
+// yes, no add_component action is emitted — duplicates aren't wanted.
 func existsMatchingMutatorComponent(
 	design *pattern.PatternFile,
 	mutatorSel relationship.SelectorItem,
@@ -195,9 +184,8 @@ func existsMatchingMutatorComponent(
 }
 
 // equalValueLists compares two value lists element-wise via JSON
-// equality. The rego match_object uses set-equality but in practice
-// mutated/mutator pairs are 1:1 in current relationship JSONs; element-wise
-// is sufficient and avoids a quadratic permutation match.
+// equality. Mutated/mutator pairs are 1:1 in current relationship JSONs, so
+// element-wise is sufficient and avoids a quadratic permutation match.
 func equalValueLists(a, b []interface{}) bool {
 	if len(a) != len(b) {
 		return false
@@ -211,8 +199,7 @@ func equalValueLists(a, b []interface{}) bool {
 }
 
 // jsonValuesEqual compares two configuration values using their JSON
-// serialization, matching how the rego compares values across types
-// (strings, numbers, nested maps).
+// serialization, so that strings, numbers and nested maps compare by value.
 func jsonValuesEqual(a, b interface{}) bool {
 	if a == nil && b == nil {
 		return true
@@ -270,8 +257,7 @@ func inventoryCandidateKey(candidate *component.ComponentDefinition) string {
 }
 
 // buildInventoryParentCandidate constructs the new component that would be
-// added to the design — the equivalent of the rego's `declaration_with_id`
-// at the end of process_comps_to_add.
+// added to the design.
 //
 // The candidate's model comes from the mutator selector (the to-side of an
 // inventory relationship), which is always concrete in shipped relationship
@@ -297,13 +283,12 @@ func buildInventoryParentCandidate(
 		Component: component.Component{Kind: kind},
 	}
 
-	// Populate both Model and ModelReference. The rego sets only the
-	// `model` JSON field (which unmarshals into Go's .Model). Callers
-	// downstream of this (registry hydration in
+	// Populate both Model and ModelReference. Callers downstream of this
+	// (registry hydration in
 	// policy_relationship_handler.processEvaluationResponse) read .Model
-	// first and fall back to .ModelReference; populating both keeps the
-	// candidate consistent with what rego emits AND with engine.go's
-	// pre-evaluation normalization invariant.
+	// first and fall back to .ModelReference; populating both also keeps the
+	// candidate consistent with engine.go's pre-evaluation normalization
+	// invariant.
 	if mutatorSel.Model != nil {
 		candidate.ModelReference = *mutatorSel.Model
 		candidate.Model = &modelv1beta1.ModelDefinition{
@@ -332,8 +317,7 @@ func buildInventoryParentCandidate(
 // applyPathToCandidate writes value at path on the candidate. Supports the
 // two path shapes inventory relationship JSONs actually emit today:
 // top-level [displayName] and configuration.<...>. Anything else is
-// dropped silently — same fail-mode as the rego when json.patch is given a
-// path that doesn't match the target object.
+// dropped silently.
 func applyPathToCandidate(comp *component.ComponentDefinition, path []string, value interface{}) {
 	if len(path) == 0 {
 		return

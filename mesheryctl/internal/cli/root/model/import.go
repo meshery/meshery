@@ -479,6 +479,7 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 				entityType = et
 			}
 		}
+		entityType = strings.ToLower(entityType)
 		nameStr, ok := name.(string)
 		if !ok {
 			continue
@@ -488,7 +489,7 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 				continue
 			}
 		} else if modelName == "" {
-			if entityType != "Unknown" {
+			if entityType != "unknown" {
 				continue
 			}
 		}
