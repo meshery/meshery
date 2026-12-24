@@ -3,6 +3,7 @@ package utils
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,52 @@ import (
 	"github.com/stretchr/testify/assert"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestParseTotalCountFloat64Bounds(t *testing.T) {
+	tests := []struct {
+		name   string
+		value  float64
+		want   int64
+		wantOK bool
+	}{
+		{
+			name:   "largest representable count below int64 limit",
+			value:  math.Nextafter(float64(1<<63), 0),
+			want:   1<<63 - 1024,
+			wantOK: true,
+		},
+		{
+			name:   "positive int64 limit is out of range",
+			value:  float64(1 << 63),
+			wantOK: false,
+		},
+		{
+			name:   "positive count above int64 range is rejected",
+			value:  1e20,
+			wantOK: false,
+		},
+		{
+			name:   "negative int64 limit is representable",
+			value:  -float64(1 << 63),
+			want:   -1 << 63,
+			wantOK: true,
+		},
+		{
+			name:   "value below int64 range is rejected",
+			value:  math.Nextafter(-float64(1<<63), math.Inf(-1)),
+			wantOK: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := ParseTotalCount(map[string]interface{}{"totalCount": tt.value})
+			if got != tt.want || ok != tt.wantOK {
+				t.Fatalf("ParseTotalCount(%v) = (%d, %t), want (%d, %t)", tt.value, got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
 
 type mockCloser struct {
 	closeFunc func() error
@@ -1141,6 +1188,19 @@ func TestGetID_Pagination(t *testing.T) {
 	if requests != 2 {
 		t.Errorf("GetID made %d requests, want 2", requests)
 	}
+}
+
+func TestGetID_RejectsOutOfRangeTotalCount(t *testing.T) {
+	server := newValidNameTestServer(t, `{"patterns":[{"id":"11111111-0000-4000-8000-000000000001"}],"totalCount":1e20}`)
+
+	ids, err := GetID(server.URL, "pattern")
+	if err == nil {
+		t.Fatalf("expected invalid total count error, got IDs %v", ids)
+	}
+	if len(ids) != 0 {
+		t.Fatalf("expected no partial IDs for invalid total count, got %v", ids)
+	}
+	AssertMeshkitErrorsEqual(t, err, ErrInvalidAPIResponse(errors.New("invalid total count")))
 }
 
 func TestGetID_PageLimitReturnsError(t *testing.T) {
