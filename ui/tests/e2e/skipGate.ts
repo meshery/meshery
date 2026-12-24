@@ -39,16 +39,6 @@ export interface SkipAllowlistEntry {
  * precondition through `requirePrecondition` in the same change.
  */
 export const SKIP_ALLOWLIST: SkipAllowlistEntry[] = [
-  // The controllers-config propagation case needs a connected cluster. It
-  // registers its own connection from the host kubeconfig when none is
-  // connected, so it runs in CI; it stays allowlisted until a green CI run
-  // proves the propagation apply itself, then it graduates like the
-  // connection lifecycle tests did.
-  {
-    title: 'Apply a watch-scope and broker service override to a connected cluster',
-    reason:
-      'Propagation apply not yet proven in CI; self-registers a connected cluster when available.',
-  },
   // Provider-dependent sections: the Local provider in CI renders none of
   // these, so there is nothing to assert against.
   {

@@ -774,11 +774,14 @@ test.describe.serial('Operator, MeshSync & Broker Settings', () => {
   // change additionally rolls the MeshSync pods. Everything the browser and the
   // API can decide without a cluster is asserted above; this asserts that the
   // apply against a live connection succeeds and leaves the connection connected.
-  // Self-skips when no connected Kubernetes cluster is in reach, so an
-  // infra-less run degrades to "skipped" rather than to a false pass.
+  // Required in CI: it registers its own connected connection from the
+  // host kubeconfig when none is connected, and a green shard run proved
+  // the propagation apply itself. Locally it still self-skips when no
+  // cluster is in reach, so an infra-less run degrades to "skipped"
+  // rather than to a false pass.
   test(
     'Apply a watch-scope and broker service override to a connected cluster',
-    { tag: caseTags('API/Connection Controllers Config') },
+    { tag: [...caseTags('API/Connection Controllers Config'), REQUIRED_IN_CI_TAG] },
     async ({ page, request }, testInfo) => {
       annotateCase(testInfo, {
         feature: 'Cluster propagation',
@@ -789,7 +792,7 @@ test.describe.serial('Operator, MeshSync & Broker Settings', () => {
 
       const connection = await ensureConnectedConnection(request);
       if (!connection) {
-        test.skip(true, 'No connected Kubernetes cluster in reach; skipping cluster propagation.');
+        requirePrecondition('No connected Kubernetes connection could be registered.');
         return;
       }
 
