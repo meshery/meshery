@@ -169,7 +169,9 @@ mesheryctl filter view "filter name"
 }
 
 // fetchFilterPages collects pages in provider order, preserving first-seen
-// order and deduplicating IDs. Nil IDs are never deduplicated. With --all the
+// order and deduplicating IDs. With --all a filter without an ID is an invalid
+// response: it cannot be told apart from a repeat, so counting it could make a
+// short export look complete. Name search keeps such filters. With --all the
 // zero UUID is deduplicated like any other ID, because the local provider can
 // persist a filter under it; name search keeps its existing zero-UUID handling.
 // Offset pagination cannot guarantee a consistent snapshot during concurrent
@@ -219,6 +221,9 @@ func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*mode
 		for _, filter := range page.Filters {
 			if filter == nil {
 				continue
+			}
+			if viewAll && filter.ID == nil {
+				return nil, display.ErrPagination(errors.New("invalid filter response: received a filter without an ID"), pageNum)
 			}
 			// SaveMesheryFilter assigns an ID only when the input ID is nil, so a
 			// filter can be stored under the zero UUID. If --all skipped it here,
