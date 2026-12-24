@@ -493,6 +493,13 @@ func normalizeBoard(d rawDashboard) *Board {
 	return board
 }
 
+func renderedPanelHeight(p rawPanel) int {
+	if p.Type != "row" && p.GridPos.H == 0 {
+		return 8
+	}
+	return p.GridPos.H
+}
+
 // flattenPanels drops row separators while recovering panels nested inside a
 // collapsed row. Grafana stores a collapsed row's children in the row's own
 // "panels" array, whereas an expanded row's children are top-level siblings;
@@ -509,7 +516,7 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 			// its position in the saved panel list locates the section.
 			headerY[i] = previousBottom
 		}
-		previousBottom = max(previousBottom, headerY[i]+p.GridPos.H)
+		previousBottom = max(previousBottom, headerY[i]+renderedPanelHeight(p))
 	}
 	slices.SortStableFunc(order, func(i, j int) int {
 		return cmp.Compare(headerY[i], headerY[j])
@@ -520,10 +527,12 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 		children []rawPanel
 	}, len(panels))
 	offset := 0
+	previousBottom = 0
 	for _, i := range order {
 		p := panels[i]
 		if p.Type != "row" {
 			placements[i].offset = offset
+			previousBottom = max(previousBottom, p.GridPos.Y+offset+renderedPanelHeight(p))
 			continue
 		}
 		children := flattenPanels(p.Panels)
@@ -537,21 +546,19 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 		bottom := top
 		for _, child := range children {
 			top = min(top, child.GridPos.Y)
-			height := child.GridPos.H
-			if height == 0 {
-				height = 8 // BoardView's default panel height.
-			}
-			bottom = max(bottom, child.GridPos.Y+height)
+			bottom = max(bottom, child.GridPos.Y+renderedPanelHeight(child))
 		}
-		anchor := headerY[i] + p.GridPos.H
+		headerBottom := headerY[i] + p.GridPos.H + offset
+		anchor := max(headerBottom, previousBottom)
 		if p.GridPos == (GridPos{}) {
-			anchor = max(anchor, top)
+			anchor = max(anchor, top+offset)
 		}
 		for j := range children {
-			children[j].GridPos.Y += anchor + offset - top
+			children[j].GridPos.Y += anchor - top
 		}
 		placements[i].children = children
-		offset += anchor - (headerY[i] + p.GridPos.H) + bottom - top
+		previousBottom = anchor + bottom - top
+		offset += previousBottom - headerBottom
 	}
 
 	out := make([]rawPanel, 0, len(panels))
