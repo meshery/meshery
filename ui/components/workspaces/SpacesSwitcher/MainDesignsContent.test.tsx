@@ -193,6 +193,7 @@ describe('MainDesignsContent info modal title', () => {
     await waitFor(() => expect(openModalMock).toHaveBeenCalledTimes(1));
     expect(openModalMock).toHaveBeenCalledWith({ title: 'List Design' });
   });
+
   it('falls back to the list design name when the fetched name is only whitespace', async () => {
     getDesignMock.mockResolvedValue({ data: { id: 'design-1', name: '   ', userId: 'user-1' } });
 
