@@ -521,40 +521,47 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 		return out
 	}
 
-	order := make([]int, len(panels))
-	headerY := make([]int, len(panels))
-	previousBottom := 0
-	for i, p := range panels {
-		order[i] = i
-		headerY[i] = p.GridPos.Y
-		if p.Type == "row" && p.GridPos == (GridPos{}) {
-			// A provisioned row may omit its header coordinates. In that case
-			// its position in the saved panel list locates the section.
-			headerY[i] = previousBottom
-			continue
-		}
-		previousBottom = max(previousBottom, headerY[i]+renderedPanelHeight(p))
-	}
-	slices.SortStableFunc(order, func(i, j int) int {
-		return cmp.Compare(headerY[i], headerY[j])
-	})
-
 	placements := make([]struct {
 		offset   int
 		children []rawPanel
 	}, len(panels))
+	order := make([]int, len(panels))
+	bySavedY := func(i, j int) int {
+		return cmp.Compare(panels[i].GridPos.Y, panels[j].GridPos.Y)
+	}
+	start := 0
+	for i, p := range panels {
+		order[i] = i
+		if p.Type == "row" {
+			placements[i].children = flattenPanels(p.Panels)
+			if len(placements[i].children) > 0 && p.GridPos == (GridPos{}) {
+				slices.SortStableFunc(order[start:i], bySavedY)
+				start = i + 1
+			}
+		}
+	}
+	slices.SortStableFunc(order[start:], bySavedY)
+
 	offset := 0
 	groupBottom := 0
-	previousBottom = 0
+	previousBottom := 0
+	savedBottom := 0
 	for _, i := range order {
 		p := panels[i]
+		headerY := p.GridPos.Y
+		inferred := p.Type == "row" && p.GridPos == (GridPos{})
+		if inferred {
+			headerY = savedBottom
+		} else {
+			savedBottom = max(savedBottom, headerY+renderedPanelHeight(p))
+		}
 		if p.Type != "row" {
 			offset = max(offset, groupBottom-p.GridPos.Y)
 			placements[i].offset = offset
 			previousBottom = max(previousBottom, p.GridPos.Y+offset+renderedPanelHeight(p))
 			continue
 		}
-		children := flattenPanels(p.Panels)
+		children := placements[i].children
 		if len(children) == 0 {
 			continue
 		}
@@ -567,9 +574,9 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 			top = min(top, child.GridPos.Y)
 			bottom = max(bottom, child.GridPos.Y+renderedPanelHeight(child))
 		}
-		headerBottom := headerY[i] + renderedPanelHeight(p) + offset
+		headerBottom := headerY + renderedPanelHeight(p) + offset
 		occupiedBottom := max(previousBottom, groupBottom)
-		if p.GridPos == (GridPos{}) {
+		if inferred {
 			headerBottom = max(headerBottom, groupBottom) + 1
 			occupiedBottom++
 		}
@@ -577,7 +584,6 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 		for j := range children {
 			children[j].GridPos.Y += anchor - top
 		}
-		placements[i].children = children
 		groupBottom = anchor + bottom - top
 		offset += groupBottom - headerBottom
 	}
