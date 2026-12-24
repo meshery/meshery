@@ -58,7 +58,12 @@ The dashboard library remains available for browsing while pin edits are disable
 ## Render and read panels
 
 - Meshery follows the dashboard's grid and renders panels as native
-  time-series charts or stat values.
+  time-series charts or stat values. Panels from a collapsed Grafana row
+  appear together and keep their relative spacing even if their saved vertical
+  positions are stale. When a collapsed row with panels has no saved header
+  position, Meshery uses the saved panel order and leaves one grid row between
+  the end of the preceding content and the start of that group. Empty row
+  separators take up no space. Meshery moves later panels down as needed.
 - In Grafana stat panels, Meshery applies a single saved Minimum, Maximum,
   Last, or Last (not null) calculation to each series returned by range queries
   in Calculate mode. Samples of `3 → 0 → 3` show `0` for Minimum and `3` for Last.
