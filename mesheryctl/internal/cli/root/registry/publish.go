@@ -16,6 +16,7 @@ package registry
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -206,12 +207,27 @@ func mesherySystem() error {
 	return fmt.Errorf("publishing directly to system 'meshery' is not supported; use 'remote-provider' or 'website'")
 }
 
+// resolveRemoteProviderModelsDir resolves the destination directory for
+// remote-provider publishing. Absolute paths are honored as given, while
+// relative paths preserve the existing resolution against the parent of cwd.
+func resolveRemoteProviderModelsDir(cwd, outputPath string) (string, error) {
+	if filepath.IsAbs(outputPath) {
+		return filepath.Clean(outputPath), nil
+	}
+	return filepath.Abs(filepath.Join(cwd, "..", outputPath))
+}
+
 // Create models definitions to remote provider path
 // and add models icons to image output path
 func remoteProviderSystem() error {
-	// Construct absolute path to store models
-	outputPath, _ := filepath.Abs(filepath.Join("../", modelsOutputPath))
-	modelDir := filepath.Join(outputPath)
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	modelDir, err := resolveRemoteProviderModelsDir(cwd, modelsOutputPath)
+	if err != nil {
+		return err
+	}
 	totalModelsPublished := 0
 	for _, model := range models {
 		comps, ok := components[model.Registrant][model.Model]

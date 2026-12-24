@@ -1,12 +1,16 @@
 package registry
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/api/sheets/v4"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 )
 
 func TestPublishCmd_PreRunEArgCount(t *testing.T) {
@@ -65,4 +69,63 @@ func TestErrPublish_MesherySystem(t *testing.T) {
 	pubErr := ErrPublish(err, "meshery")
 	assert.Error(t, pubErr)
 	assert.Contains(t, pubErr.Error(), "publishing directly to system 'meshery' is not supported")
+}
+
+func TestResolveRemoteProviderModelsDir(t *testing.T) {
+	cwd := filepath.Join(t.TempDir(), "work", "mesheryctl")
+	absOut := filepath.Join(t.TempDir(), "out", "models")
+
+	resolvedAbs, err := resolveRemoteProviderModelsDir(cwd, absOut+string(os.PathSeparator)+"sub"+string(os.PathSeparator)+"..")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Clean(absOut), resolvedAbs)
+
+	resolvedRel, err := resolveRemoteProviderModelsDir(cwd, filepath.Join("out", "models"))
+	require.NoError(t, err)
+	expectedRel, err := filepath.Abs(filepath.Join(cwd, "..", "out", "models"))
+	require.NoError(t, err)
+	assert.Equal(t, expectedRel, resolvedRel)
+}
+
+func TestRemoteProviderSystem_AbsoluteModelsOutputPath(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origModels := models
+	origComponents := components
+	origModelsOutputPath := modelsOutputPath
+	origImgsOutputPath := imgsOutputPath
+	origDefVersion := defVersion
+	t.Cleanup(func() {
+		models = origModels
+		components = origComponents
+		modelsOutputPath = origModelsOutputPath
+		imgsOutputPath = origImgsOutputPath
+		defVersion = origDefVersion
+	})
+
+	workDir := t.TempDir()
+	outDir := filepath.Join(t.TempDir(), "models-out")
+	imgsDir := "imgs-out"
+	require.NoError(t, os.MkdirAll(outDir, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, imgsDir), 0o755))
+	t.Chdir(workDir)
+
+	models = []meshkitRegistryUtils.ModelCSV{
+		{
+			Model:            "test-abs-model",
+			ModelDisplayName: "Test Abs Model",
+			Registrant:       "test",
+			Category:         "Tools",
+		},
+	}
+	components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+	modelsOutputPath = outDir
+	imgsOutputPath = imgsDir
+	defVersion = "models.meshery.io/v1beta1"
+
+	err := remoteProviderSystem()
+	require.NoError(t, err)
+
+	modelJSON := filepath.Join(outDir, "test-abs-model", "model.json")
+	_, statErr := os.Stat(modelJSON)
+	assert.NoError(t, statErr, "expected model.json to be written to the absolute modelsOutputPath")
 }
