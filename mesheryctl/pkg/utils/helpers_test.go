@@ -208,6 +208,37 @@ func TestBackupConfigFile(t *testing.T) {
 		defer func() { _ = os.Remove(backupFilePath) }()
 	}
 }
+
+func TestBackupConfigFileKeepsExistingBackups(t *testing.T) {
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "config.yaml")
+	writeFile := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readFile := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	writeFile("config.bak.yaml", "first backup\n")
+	writeFile("config.yaml", "second config\n")
+	BackupConfigFile(cfgFile)
+
+	writeFile("config.yaml", "third config\n")
+	BackupConfigFile(cfgFile)
+
+	assert.Equal(t, "first backup\n", readFile("config.bak.yaml"), "an existing backup must not be replaced")
+	assert.Equal(t, "second config\n", readFile("config.bak.1.yaml"))
+	assert.Equal(t, "third config\n", readFile("config.bak.2.yaml"))
+	assert.Empty(t, readFile("config.yaml"), "the config file is left empty to fill in")
+}
 func TestStringWithCharset(t *testing.T) {
 	// checking the length, since this function returns random strings everytime
 	strLength := 10

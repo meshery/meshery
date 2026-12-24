@@ -381,10 +381,21 @@ var TemplateToken = config.Token{
 	Location: AuthConfigFile,
 }
 
+// BackupConfigFile moves cfgFile to <name>.bak.yaml next to it and leaves an
+// empty file at cfgFile to fill in. An existing backup is never replaced: the
+// next free <name>.bak.<n>.yaml is used instead.
 func BackupConfigFile(cfgFile string) {
 	dir, file := filepath.Split(cfgFile)
 	extension := filepath.Ext(file)
-	bakLocation := filepath.Join(dir, file[:len(file)-len(extension)]+".bak.yaml")
+	stem := file[:len(file)-len(extension)]
+	bakLocation := filepath.Join(dir, stem+".bak.yaml")
+	for n := 1; ; n++ {
+		// Stop at the first free name. Any other error is reported by Rename below.
+		if _, err := os.Lstat(bakLocation); err != nil {
+			break
+		}
+		bakLocation = filepath.Join(dir, fmt.Sprintf("%s.bak.%d.yaml", stem, n))
+	}
 	err := os.Rename(cfgFile, bakLocation)
 	if err != nil {
 		Log.Fatal(err)
