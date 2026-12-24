@@ -813,6 +813,9 @@ func ErrFlagsInvalid(err error) error {
 		[]string{"Provide valid flag value and try again."})
 }
 
+// MeshKit joins the parts of each list with "." and no space
+// (errors.GetCause, errors.GetRemedy), so every part after the first starts
+// with a space. Keep those spaces unless that join changes.
 func ErrMesheryServerNotRunning(platform string) error {
 	return errors.New(ErrMesheryServerNotRunningCode, errors.Alert,
 		[]string{"Meshery Server is not running"},
@@ -1062,6 +1065,9 @@ func ErrDockerComposeLog(err error) error {
 		[]string{"Please ensure Docker is installed and running, and that the docker-compose file is present in the Meshery folder. If the issue persists, check the Docker and Docker Compose configuration and logs for more details."})
 }
 
+// MeshKit joins the parts of each list with "." and no space
+// (errors.GetCause, errors.GetRemedy), so every part after the first starts
+// with a space. Keep those spaces unless that join changes.
 func ErrMesheryCheckRunningStatus(err error) error {
 	return errors.New(
 		ErrMesheryCheckRunningStatusCode,
