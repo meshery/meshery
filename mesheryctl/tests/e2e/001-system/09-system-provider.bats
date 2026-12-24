@@ -20,6 +20,7 @@ assert_provider_set_error() {
     assert_failure 1
     assert_output --partial "$1"
     assert_output --partial "Usage: mesheryctl system provider set [provider]"
+    assert_file_contains "$config" '^[[:space:]]*provider: Meshery$'
 }
 
 # bats test_tags=system:provider
