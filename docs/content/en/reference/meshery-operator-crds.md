@@ -142,10 +142,10 @@ The following section outlines the fields and their descriptions
     - **custom**:
       Alternatively, one can supply the url to an already running instance of the broker. \* **url**: The URL to the external broker instance.
   - **watch-list**:
-    The watchlist is a configMap that is used to set the resources e.g. pods,deployments and event types e.g. ADDED, MODIFIED... that Meshync tracks or ignores in the Kubernetes cluster.
+    The watch-list configures the resource types and events that MeshSync tracks or ignores in the Kubernetes cluster.
     - **whitelist**: `spec.watch-list.data.whitelist` is a string containing a JSON array. Each entry has a `Resource` in `<plural>.<version>.<group>` format (for example, `replicasets.v1.apps`) and an `Events` array containing the events to track (`ADDED`, `MODIFIED`, or `DELETED`).
 
-      To set the whitelist rendered by the standalone `meshery-operator` Helm chart, set `meshery-meshsync.watchConfig.whitelist` in your values file to a YAML string containing the JSON array. At startup, MeshSync v1.0.3 reads the watch-list only from the `meshery-meshsync` resource in the `meshery` namespace. See [Scoping discovery with the watch-list]({{< relref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#scoping-discovery-with-the-watch-list" >}}).
+      To set the whitelist rendered by the standalone `meshery-operator` Helm chart, set `meshery-meshsync.watchConfig.whitelist` in your values file to a YAML string containing the JSON array. For this override to take effect, the release must render it on the [MeshSync resource read by the agent at startup]({{< relref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#scoping-discovery-with-the-watch-list" >}}).
 
       ```yaml
       meshery-meshsync:
@@ -153,7 +153,9 @@ The following section outlines the fields and their descriptions
           whitelist: '[{"Resource":"configmaps.v1.","Events":["ADDED"]}]'
       ```
 
-      The chart renders the array as a string in the MeshSync resource. Legacy values with an extra layer of quotes, including the chart default, are still accepted. You can also reuse a whitelist string saved from a rendered MeshSync resource as a Helm value. To render an empty array, set `whitelist: '[]'`. Helm 3.6 can replace an explicit YAML `null` with the chart default before the subchart renders.
+      The chart renders the array as a string in the MeshSync resource. You can reuse a whitelist string saved from a rendered resource. Legacy array strings with an extra layer of single or double quotes, including the chart default, are also accepted.
+
+      During rendering, the chart rejects non-string values, blank strings, and strings that lack the surrounding array brackets after unwrapping any legacy quotes. The bracket check leaves JSON parsing to MeshSync. To render an empty array, set `whitelist: '[]'`. MeshSync requires exactly one populated watch-list, so an empty whitelist alone does not configure discovery. Helm 3.6 can replace an explicit YAML `null` with the chart default before the subchart renders.
     - **blacklist**:
       Alternatively one can use the blacklist field to define resources that should be ignored by MeshSync. The resources and their respective events will not be tracked.
       The blacklist is an array of resources of the format **_resource.version.group_** format
