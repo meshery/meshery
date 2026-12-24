@@ -310,6 +310,7 @@ func configureDockerServices(currCtx *config.Context, mesheryImageVersion, callb
 	}
 
 	for name, service := range allowedServices {
+		service.Volumes = utils.HostVolumes(service.Volumes)
 		utils.ViperCompose.Set(fmt.Sprintf("services.%s", name), service)
 		if err := utils.ViperCompose.WriteConfig(); err != nil {
 			return "", "", ErrWriteConfig(err)

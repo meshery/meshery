@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -98,6 +99,62 @@ volumes:
 				mounts[mount.Target] = mount.Source
 			}
 			require.Equal(t, "meshery-config", mounts["/home/appuser/.meshery/config"])
+		})
+	}
+}
+
+// TestConfigureDockerServicesMountsKubeconfig verifies that the compose file
+// mesheryctl writes on start mounts the user's .kube folder. Windows normally
+// has no HOME, but some shells there set it, so both are covered.
+func TestConfigureDockerServicesMountsKubeconfig(t *testing.T) {
+	for _, homeSet := range []bool{true, false} {
+		name := "HOME set"
+		if !homeSet {
+			name = "HOME not set"
+		}
+		t.Run(name, func(t *testing.T) {
+			if !homeSet && runtime.GOOS != "windows" {
+				t.Skip("only Windows finds the home folder without HOME")
+			}
+			isolateComposeGlobals(t)
+
+			home := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(home, ".kube"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(home, ".kube", "config"), nil, 0o600))
+			t.Setenv("HOMEDRIVE", "")
+			t.Setenv("HOMEPATH", "")
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("HOME", home)
+			if !homeSet {
+				require.NoError(t, os.Unsetenv("HOME"))
+			}
+
+			composeFile := filepath.Join(t.TempDir(), "meshery.yaml")
+			require.NoError(t, os.WriteFile(composeFile, []byte("services:\n  meshery:\n    image: meshery/meshery:stable-latest\n"), 0o600))
+			utils.ViperCompose.SetConfigFile(composeFile)
+			require.NoError(t, utils.ViperCompose.ReadInConfig())
+
+			_, _, err := configureDockerServices(&config.Context{
+				Endpoint: "http://localhost:9081",
+				Channel:  "stable",
+			}, "latest", "")
+			require.NoError(t, err)
+
+			project, err := utils.LoadProject(context.Background(), composeFile)
+			require.NoError(t, err)
+
+			mounts := map[string]string{}
+			for _, mount := range project.Services["meshery"].Volumes {
+				mounts[mount.Target] = filepath.Clean(mount.Source)
+			}
+			want := map[string]string{
+				"/home/appuser/.kube":           filepath.Join(home, ".kube"),
+				"/home/appuser/.meshery/config": "meshery-config",
+			}
+			if runtime.GOOS != "windows" {
+				want[filepath.Join(home, ".minikube")] = filepath.Join(home, ".minikube")
+			}
+			require.Equal(t, want, mounts)
 		})
 	}
 }
