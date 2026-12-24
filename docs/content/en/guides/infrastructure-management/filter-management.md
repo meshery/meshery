@@ -25,20 +25,28 @@ Meshery stores Envoy WebAssembly (WASM) filters alongside your designs, so you c
    - **File Upload**: select the `.wasm` file on your machine.
    - **URL Upload**: paste the URL that serves the file.
 5. Click **Import**.
+
+URL import restrictions and limits are documented in
+[Remote URL imports]({{< ref "installation/production/security-hardening.md#remote-url-imports" >}}).
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
 Import from a local file or a URL:
 
 ```bash
 mesheryctl filter import /path/to/filter.wasm
+mesheryctl filter import ./filter.wasm
 mesheryctl filter import https://example.com/myfilter.wasm
 ```
+
+Local paths are resolved from the current working directory, so you can pass either a relative or absolute path.
 
 Set a name, and pass the filter's configuration either as a file path or as an inline string:
 
 ```bash
 mesheryctl filter import /path/to/filter.wasm --name "rate-limit" --wasm-config ./config.json
 ```
+
+The `--name` flag applies only to local file imports. Remote URL imports do not support a name override.
 {{% /tab %}}
 {{< /tabpane >}}
 
@@ -49,7 +57,7 @@ mesheryctl filter import /path/to/filter.wasm --name "rate-limit" --wasm-config 
 The Filters page lists every filter you own, in grid or table view. Filter the list by **Visibility** (Public, Private, and, when the Catalog is enabled, Published). Each filter offers these actions:
 
 - **Config**: edit the filter's configuration.
-- **Download**: download the filter binary.
+- **Download**: download the filter binary. The progress indicator stays visible while Meshery retrieves the file, then clears on success or failure. A failed download shows an error notification.
 - **Filter Information**: view the filter's details.
 - **Clone**: copy a published filter into your own filters.
 {{% /tab %}}
@@ -85,7 +93,7 @@ If your provider enables the [Meshery Catalog](https://meshery.io/catalog) and y
 Select one or more filters in table view and click the delete icon, then confirm **Delete**.
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
-Delete by name, ID, or a unique prefix of either. If the prefix matches more than one filter, Meshery deletes the first match, so use the full name or ID when in doubt.
+Delete by name, ID, or a unique prefix of either. ID prefixes are resolved first: when exactly one filter ID starts with the argument, that filter is deleted without consulting names. Otherwise the argument is matched against names, and an exact name match takes precedence over longer names sharing the prefix. If an ID prefix or name matches more than one filter (for example, two filters with the same name), the command fails and lists the matches, so use the full ID to select a filter unambiguously.
 
 ```bash
 mesheryctl filter delete "rate-limit"

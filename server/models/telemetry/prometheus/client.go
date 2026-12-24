@@ -6,19 +6,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
+	"github.com/meshery/meshery/server/models/telemetry"
 	"github.com/meshery/meshkit/logger"
+	"github.com/prometheus/common/model"
 )
 
 // defaultTimeout bounds every outbound call to Prometheus so a slow or
 // unreachable instance can never hang a Meshery request indefinitely.
 const defaultTimeout = 30 * time.Second
+
+// ErrResponseTooLarge identifies an upstream response that cannot be returned intact.
+var ErrResponseTooLarge = telemetry.ErrResponseTooLarge
 
 // Client is a minimal, dependency-light Prometheus HTTP API client. A Client is
 // scoped to a single Prometheus instance + credential and is safe for concurrent
@@ -66,11 +71,14 @@ type apiError struct {
 	Method     string
 	Path       string
 	Body       string
+	Cause      error
 }
 
 func (e *apiError) Error() string {
 	return fmt.Sprintf("prometheus: %s %s returned %d: %s", e.Method, e.Path, e.StatusCode, e.Body)
 }
+
+func (e *apiError) Unwrap() error { return e.Cause }
 
 // StatusCode returns the HTTP status carried by a Prometheus API error, or 0 when
 // err is not one. It lets callers classify failures without depending on the
@@ -108,7 +116,13 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20)) // cap at 16MiB
+	body, err := telemetry.ReadBody(resp.Body)
+	if errors.Is(err, ErrResponseTooLarge) {
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, &apiError{StatusCode: resp.StatusCode, Method: method, Path: path, Body: ErrResponseTooLarge.Error(), Cause: ErrResponseTooLarge}
+		}
+		return nil, fmt.Errorf("prometheus: %w from %s; reduce the query time range or number of series", ErrResponseTooLarge, path)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("prometheus: read response from %s: %w", path, err)
 	}
@@ -123,24 +137,35 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	return body, nil
 }
 
+type buildInfo struct {
+	HealthInfo
+	Application string `json:"application"`
+}
+
 // Health verifies the instance is reachable and returns its reported version. A
 // nil error means the instance answered successfully.
 func (c *Client) Health(ctx context.Context) (*HealthInfo, error) {
+	info, err := c.buildInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &info.HealthInfo, nil
+}
+
+func (c *Client) buildInfo(ctx context.Context) (*buildInfo, error) {
 	body, err := c.do(ctx, http.MethodGet, "/api/v1/status/buildinfo", nil)
 	if err != nil {
 		return nil, err
 	}
 	var raw struct {
-		Data struct {
-			Version string `json:"version"`
-		} `json:"data"`
+		Data buildInfo `json:"data"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		// Reachable, but the body wasn't the expected shape — report reachable
 		// with an unknown version rather than failing the ping.
-		return &HealthInfo{}, nil
+		return &buildInfo{}, nil
 	}
-	return &HealthInfo{Version: raw.Data.Version}, nil
+	return &raw.Data, nil
 }
 
 // QueryRange runs a Prometheus range query and returns the raw response body
@@ -197,6 +222,10 @@ func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, q
 			}
 			defer func() { <-sem }()
 			body, err := c.QueryRange(ctx, q.Query, start, end, step)
+			if err == nil && !telemetry.IsJSONObject(body) {
+				body = nil
+				err = fmt.Errorf("prometheus: invalid JSON object response from query_range")
+			}
 			results[i] = BatchResult{ID: q.ID, Body: body, Err: err}
 		}(i, q)
 	}
@@ -255,6 +284,8 @@ func (c *Client) LabelNames(ctx context.Context, match string) ([]string, error)
 	return resp.Data, nil
 }
 
+var minLabelValuesEncodingVersion = semver.MustParse("3.0.1")
+
 // LabelValues returns the values of a single label, optionally constrained to a
 // series selector (match[]) when match is non-empty.
 func (c *Client) LabelValues(ctx context.Context, label, match string) ([]string, error) {
@@ -265,7 +296,11 @@ func (c *Client) LabelValues(ctx context.Context, label, match string) ([]string
 	if strings.TrimSpace(match) != "" {
 		q.Set("match[]", match)
 	}
-	body, err := c.do(ctx, http.MethodGet, "/api/v1/label/"+url.PathEscape(label)+"/values", q)
+	segment, err := c.labelValuesSegment(ctx, label)
+	if err != nil {
+		return nil, err
+	}
+	body, err := c.do(ctx, http.MethodGet, "/api/v1/label/"+url.PathEscape(segment)+"/values", q)
 	if err != nil {
 		return nil, err
 	}
@@ -274,6 +309,68 @@ func (c *Client) LabelValues(ctx context.Context, label, match string) ([]string
 		return nil, fmt.Errorf("prometheus: decode label values: %w", err)
 	}
 	return resp.Data, nil
+}
+
+func (c *Client) labelValuesSegment(ctx context.Context, label string) (string, error) {
+	encoded := model.EscapeName(label, model.ValueEncodingEscaping)
+	// Some legacy-valid names are themselves encoded spellings of other labels.
+	decoded := model.UnescapeName(label, model.ValueEncodingEscaping)
+	if encoded == label && decoded == label {
+		return label, nil
+	}
+	var version *semver.Version
+	if info, err := c.buildInfo(ctx); err == nil && (info.Application == "" || strings.EqualFold(info.Application, "prometheus")) {
+		version, _ = semver.StrictNewVersion(strings.TrimPrefix(info.Version, "v"))
+	}
+	requiresEncoding := strings.Contains(label, "/") || label == "." || label == ".."
+	if version == nil {
+		if requiresEncoding {
+			if model.UnescapeName(encoded, model.ValueEncodingEscaping) != label {
+				return "", fmt.Errorf("prometheus: cannot safely look up label %q: its encoded path does not decode to the requested name", label)
+			}
+			return encoded, nil
+		}
+		if decoded != label {
+			return "", fmt.Errorf("prometheus: cannot safely look up label %q without knowing whether the backend decodes label names", label)
+		}
+		return label, nil
+	}
+	if version.LessThan(minLabelValuesEncodingVersion) {
+		if requiresEncoding {
+			return "", fmt.Errorf("prometheus: looking up values for label %q requires Prometheus %s or newer (server reports %s)", label, minLabelValuesEncodingVersion, version)
+		}
+		return label, nil
+	}
+	if decodeLabelSegment(encoded, version) == label {
+		return encoded, nil
+	}
+	if encoded == label {
+		// EscapeName passes legacy names through; quote their underscores for a decoding server.
+		return "U__" + strings.ReplaceAll(label, "_", "__"), nil
+	}
+	if !requiresEncoding && decodeLabelSegment(label, version) == label {
+		return label, nil
+	}
+	return "", fmt.Errorf("prometheus: version %s cannot decode a path segment for label %q", version, label)
+}
+
+func decodeLabelSegment(segment string, version *semver.Version) string {
+	decoded := model.UnescapeName(segment, model.ValueEncodingEscaping)
+	if decoded == segment || !version.Equal(minLabelValuesEncodingVersion) {
+		return decoded
+	}
+	rest := strings.TrimPrefix(segment, "U__")
+	for {
+		_, escape, found := strings.Cut(rest, "_")
+		if !found {
+			return decoded
+		}
+		digits, tail, _ := strings.Cut(escape, "_")
+		if len(digits) > 4 {
+			return segment
+		}
+		rest = tail
+	}
 }
 
 // Metadata returns Prometheus' metric metadata response for metric (or all

@@ -6,6 +6,10 @@ import React, { useEffect } from 'react';
 import { iconSmall } from '../../css/icons.styles';
 import PatternServiceFormCore from './PatternServiceFormCore';
 
+// Stacking order for the sticky Settings bar. It must stay above the form fields
+// rendered below it, otherwise they overlap the bar while scrolling.
+const SETTINGS_BAR_Z_INDEX = 2;
+
 /**
  * PatternServiceForm renders a form from the workloads schema
  * @param {{
@@ -36,9 +40,16 @@ function PatternServiceForm({
   const theme = useTheme();
 
   useEffect(() => {
+    if (!schemaSet?.workload) return;
+    const properties = schemaSet.workload.properties;
+    if (!properties || typeof properties !== 'object' || Array.isArray(properties)) {
+      schemaSet.workload.properties = {};
+    }
     schemaSet.workload.properties.name = {
       description: 'A descriptive label for this component. Must be unique within this design.',
-      default: '<Name of the Component>',
+      // A hint, not a value: a default here would ship the literal placeholder
+      // text as the component's name whenever the user never edits the field.
+      'x-rjsf-placeholder': '<Name of the Component>',
       type: 'string',
     };
     schemaSet.workload.properties.namespace = {
@@ -84,7 +95,8 @@ function PatternServiceForm({
                 boxShadow: `0px 2px 4px -1px "#677E88"`,
                 background: `${theme.palette.mode === 'dark' ? '#202020' : '#647881'}`,
                 position: 'sticky',
-                zIndex: 'auto',
+                // Prevent form fields from overlapping the sticky Settings bar.
+                zIndex: SETTINGS_BAR_Z_INDEX,
               }}
             >
               <Toolbar

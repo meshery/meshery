@@ -20,6 +20,14 @@ Any toolchain at or above the version in `go.mod` works - `go 1.26.4` there does
 
 Stage explicit paths rather than `git add -A`, and run `git checkout -- ui/tsconfig.tsbuildinfo` before committing.
 
+## `next build` exports every page, then exits 1 with `SecurityFatalError`
+
+A production build of `ui/` or `provider-ui/` that compiles and exports all its pages, then ends in `SecurityFatalError: Your version of Next.js is affected by a known security vulnerability`, has not failed on the code. After the build, Next.js checks its own version against published security advisories, and the installed release is affected. Whether that check ends the command depends on where the build runs, so the same commit can pass in CI.
+
+Running the same build again may pass. That is not a fix. Upgrade `next` in both `ui/` and `provider-ui/` to a release that `npm audit` no longer lists.
+
+Regenerate the two lock files with npm 11, such as `npx npm@11 install next@<version>`. npm 10 silently drops the `libc` fields from every platform-specific package.
+
 ## A locally built sibling package makes a green run meaningless
 
 When a change depends on an unreleased `@sistent/sistent` (or any sibling-repo package), `ui/node_modules/@sistent/sistent` is often overwritten in place with a locally built dist. A local test run is then green against code that is not published, and CI fails on the same commit.
@@ -42,7 +50,7 @@ Sistent's peers (`@mui/x-date-pickers`, `date-fns`, the `@rjsf/*` set, `xstate`/
 
 A docs build that ends in `TOCSS-DART: failed to transform "/scss/_styles_project.scss" (text/x-scss): got unexpected EOF when executing "sass"` is not a stylesheet problem and not a permissions problem, whatever the message says. The site transpiles its SCSS with `transpiler: "dartsass"`, which shells out to the *first* `sass` on `PATH` and speaks the Dart Sass embedded protocol to it. Anything else on `PATH` under that name - most often a Ruby `sass` gem, or the `sass-embedded` npm package installed in pure-JS mode - answers with nothing and the build dies rendering every page.
 
-`make -C docs check-deps` does not catch this: it only checks that *a* `sass` exists.
+`make -C docs check-deps` verifies that the `sass` on `PATH` speaks the embedded protocol.
 
 Confirm which one you have, and that it speaks the protocol:
 

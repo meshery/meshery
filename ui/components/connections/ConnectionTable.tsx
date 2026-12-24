@@ -39,6 +39,7 @@ import {
 } from './ConnectionTable.constants';
 import type { ConnectionTransitionMap } from './ConnectionTable.constants';
 import { useConnectionActions } from './ConnectionTable.hooks';
+import { normalizeStaticImagePath } from '@/utils/fallback';
 import { useConnectionColumns } from './ConnectionTable.columns';
 import { useConnectionTableOptions } from './ConnectionTable.options';
 import { ConnectionActionMenu } from './ConnectionActionMenu';
@@ -107,8 +108,10 @@ const ConnectionTable = ({
 
   const { page, pageSize, sortOrder, search } = tableState;
   const setPage = useCallback((p: number) => updateTableState({ page: p }), [updateTableState]);
+  // Reset the page in the same URL update: a separate setPage(0) would be a
+  // second router.replace built from the same query and could drop the new size.
   const setPageSize = useCallback(
-    (ps: number) => updateTableState({ pageSize: ps }),
+    (ps: number) => updateTableState({ pageSize: ps, page: 0 }),
     [updateTableState],
   );
   const setSortOrder = useCallback(
@@ -231,7 +234,9 @@ const ConnectionTable = ({
     isError: isEnvironmentsError,
     error: environmentsError,
   } = useGetEnvironmentsQuery(
-    { orgId: organization?.id },
+    // Without a page size the server returns only its default first page of
+    // 10, which would hide every later environment from this select.
+    { orgId: organization?.id, pagesize: 'all' },
     {
       skip: !organization?.id,
     },
@@ -300,7 +305,9 @@ const ConnectionTable = ({
     return connectionData.connections.filter(Boolean).map((connection) => ({
       ...connection,
       nextStatus: connection.nextStatus || connectionMetadataState?.[connection.kind]?.transitions,
-      kindLogo: connection.kindLogo || connectionMetadataState?.[connection.kind]?.icon,
+      kindLogo: normalizeStaticImagePath(connection.kindLogo)
+        ? connection.kindLogo
+        : connectionMetadataState?.[connection.kind]?.icon,
     }));
   }, [connectionData?.connections, connectionMetadataState]) as ConnectionRow[];
 
@@ -619,11 +626,9 @@ const ConnectionTable = ({
     pingPrometheus,
     pingMeshery,
     transitionMapByKind,
+    connectionMetadataState,
   });
-  const columnNames = useMemo(
-    () => columns.map((column) => column.name),
-    [columns, isEnvironmentsSuccess],
-  );
+  const columnNames = useMemo(() => columns.map((column) => column.name), [columns]);
 
   const options = useConnectionTableOptions({
     totalCount: connectionData?.totalCount,
@@ -641,6 +646,7 @@ const ConnectionTable = ({
     columns,
     filteredConnections,
     meshsyncControllerState,
+    connectionMetadataState,
     selectedConnectionId,
     updateUrlWithConnectionId,
     expansionFlags,

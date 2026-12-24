@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -80,7 +80,7 @@ vi.mock('@sistent/sistent', () => ({
       <input
         data-testid="duration-input"
         value={inputValue || ''}
-        onChange={(e) => onInputChange?.(e, e.target.value)}
+        onChange={(e) => onInputChange?.(e, e.target.value, 'input')}
       />
       <button onClick={() => onChange?.({}, value)}>autocomplete-change</button>
       {renderInput && renderInput({})}
@@ -117,10 +117,16 @@ vi.mock('@/store/slices/prefTest', () => ({
   updateLoadTestPref: vi.fn((arg: any) => arg),
 }));
 
-vi.mock('../../lib/load-test-prefs', () => ({
-  normalizeLoadTestPrefs: (p: any) => p,
-}));
+vi.mock('../../lib/load-test-prefs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/load-test-prefs')>();
+  return {
+    normalizeLoadTestPrefs: (p: any) => p,
+    isValidLoadTestDuration: actual.isValidLoadTestDuration,
+    isZeroLoadTestDuration: actual.isZeroLoadTestDuration,
+  };
+});
 
+import { updateProgress } from '@/store/slices/mesheryUi';
 import MesherySettingsPerformanceComponent from './MesherySettingsPerformanceComponent';
 
 describe('MesherySettingsPerformanceComponent', () => {
@@ -128,6 +134,7 @@ describe('MesherySettingsPerformanceComponent', () => {
     notify.mockReset();
     dispatch.mockReset();
     updateLoadTestPrefs.mockClear();
+    (updateProgress as ReturnType<typeof vi.fn>).mockClear();
     isSaving = false;
     selectedStore = {
       prefTest: {
@@ -186,5 +193,108 @@ describe('MesherySettingsPerformanceComponent', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save/ }));
 
     expect(updateLoadTestPrefs).not.toHaveBeenCalled();
+  });
+
+  it.each(['1d', '1d1h', '24H', '1H30m', '0s', '0h0m'])(
+    'does not submit an unsupported duration (%s)',
+    (duration) => {
+      render(<MesherySettingsPerformanceComponent />);
+
+      fireEvent.change(screen.getByTestId('duration-input'), { target: { value: duration } });
+      fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+      expect(updateLoadTestPrefs).not.toHaveBeenCalled();
+    },
+  );
+
+  it('saves other changes with an unchanged stored zero duration', () => {
+    selectedStore.prefTest.loadTestPref.t = '0s';
+    render(<MesherySettingsPerformanceComponent />);
+
+    fireEvent.change(screen.getByTestId('textfield-qps'), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    expect(updateLoadTestPrefs).toHaveBeenCalledWith(
+      expect.objectContaining({ loadTestPrefs: expect.objectContaining({ t: '0s', qps: 20 }) }),
+    );
+  });
+
+  it('rejects a zero duration entered after editing a stored zero', () => {
+    selectedStore.prefTest.loadTestPref.t = '0s';
+    render(<MesherySettingsPerformanceComponent />);
+
+    fireEvent.change(screen.getByTestId('duration-input'), { target: { value: '1s' } });
+    fireEvent.change(screen.getByTestId('duration-input'), { target: { value: '0s' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    expect(updateLoadTestPrefs).not.toHaveBeenCalled();
+  });
+
+  it.each(['30s', '500ms', '1s500ms', '5m', '1h', '24h', '1h30m', '1h.5m', '0h30m', '1.5h'])(
+    'submits the supported duration %s',
+    (duration) => {
+      render(<MesherySettingsPerformanceComponent />);
+
+      fireEvent.change(screen.getByTestId('duration-input'), { target: { value: duration } });
+      fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+      expect(updateLoadTestPrefs).toHaveBeenCalledWith(
+        expect.objectContaining({
+          loadTestPrefs: expect.objectContaining({ t: duration }),
+        }),
+      );
+    },
+  );
+
+  it('clears progress indicator when saving preferences fails', async () => {
+    updateLoadTestPrefs.mockImplementationOnce(() => ({
+      unwrap: () => Promise.reject(new Error('network failure')),
+    }));
+
+    render(<MesherySettingsPerformanceComponent />);
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    await waitFor(() => {
+      expect(updateProgress).toHaveBeenNthCalledWith(1, { showProgress: true });
+      expect(updateProgress).toHaveBeenNthCalledWith(2, { showProgress: false });
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'error' }));
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+  });
+
+  it('rejects negative and fractional values for c and qps', () => {
+    render(<MesherySettingsPerformanceComponent />);
+    const cInput = screen.getByTestId('textfield-c') as HTMLInputElement;
+    const qpsInput = screen.getByTestId('textfield-qps') as HTMLInputElement;
+
+    for (const invalid of ['-5', '-0.5', '-0', '1.5', '1e21']) {
+      fireEvent.change(cInput, { target: { value: invalid } });
+      expect(cInput).toHaveValue(5);
+    }
+    for (const invalid of ['-10', '-0.5', '-0', '2.5', '1e21']) {
+      fireEvent.change(qpsInput, { target: { value: invalid } });
+      expect(qpsInput).toHaveValue(10);
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+    expect(updateLoadTestPrefs).toHaveBeenCalledWith(
+      expect.objectContaining({
+        loadTestPrefs: expect.objectContaining({ c: 5, qps: 10 }),
+      }),
+    );
+  });
+
+  it('resets c and qps to 0 when cleared', () => {
+    render(<MesherySettingsPerformanceComponent />);
+
+    fireEvent.change(screen.getByTestId('textfield-c'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('textfield-qps'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    expect(updateLoadTestPrefs).toHaveBeenCalledWith(
+      expect.objectContaining({
+        loadTestPrefs: expect.objectContaining({ c: 0, qps: 0 }),
+      }),
+    );
   });
 });

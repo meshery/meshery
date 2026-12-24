@@ -24,6 +24,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -36,7 +37,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
 )
 
 type evaluateDesignFlag struct {
@@ -176,16 +176,21 @@ func sendEvaluationRequest(designPayload pattern.PatternFile) (*pattern.Evaluati
 }
 
 func saveEvaluatedDesign(design pattern.PatternFile, outputFile string, format string) error {
-	var content []byte
-	var err error
-
-	switch format {
-	case "json":
-		content, err = encoding.Marshal(design)
-	case "yaml":
-		content, err = yaml.Marshal(design)
-	default:
-		content, err = yaml.Marshal(design)
+	content, err := encoding.Marshal(design)
+	if err == nil && format != "json" {
+		// Schema types keep open-ended keys (styles.x, metadata.whiteboardData, ...) in
+		// AdditionalProperties, which only their MarshalJSON writes; yaml.v3 skips them.
+		// encoding/json leaves U+007F-U+009F, U+FFFE and U+FFFF raw (only possible inside
+		// strings); the YAML reader folds U+0085 to a space and rejects the rest, so escape them.
+		var escaped bytes.Buffer
+		for _, r := range string(content) {
+			if (r >= 0x7f && r <= 0x9f) || r == 0xfffe || r == 0xffff {
+				fmt.Fprintf(&escaped, `\u%04x`, r)
+			} else {
+				escaped.WriteRune(r)
+			}
+		}
+		content, err = yaml.JSONToYAML(escaped.Bytes())
 	}
 	if err != nil {
 		return utils.ErrMarshal(err)

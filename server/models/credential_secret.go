@@ -1,5 +1,7 @@
 package models
 
+import "strings"
+
 // credential_secret.go is the single place Meshery decides what a persisted
 // credential's `secret` map actually contains. Four shapes exist in production
 // and every one of them has to keep reading:
@@ -123,4 +125,113 @@ func authSecretFromPayload(payload map[string]interface{}) string {
 	// tolerance is never narrower than the pre-existing behaviour.
 	value, _ := payload["secret"].(string)
 	return value
+}
+
+func legacyAuthMigrationKey(credentialType string) (string, bool) {
+	if strings.EqualFold(credentialType, "grafana") {
+		return "grafanaAPIKey", true
+	}
+	return "", false
+}
+
+// MergeCredentialSecrets returns a new map containing existing secret entries
+// overlaid recursively with incoming entries. Keys omitted by incoming (such as
+// unchanged writeOnly password fields) remain intact at every nesting level.
+func MergeCredentialSecrets(existing, incoming map[string]interface{}) map[string]interface{} {
+	merged, _ := mergeCredentialSecretsForType("", existing, incoming)
+	return merged
+}
+
+func mergeCredentialSecretsForType(credentialType string, existing, incoming map[string]interface{}) (map[string]interface{}, bool) {
+	if existing == nil && incoming == nil {
+		return nil, false
+	}
+	resolvedExisting := existing
+	if unwrapped := CredentialPayload(existing); unwrapped != nil {
+		resolvedExisting = unwrapped
+	}
+	resolvedIncoming := incoming
+	if unwrapped := CredentialPayload(incoming); unwrapped != nil {
+		resolvedIncoming = unwrapped
+	}
+	merged := cloneSecretMap(resolvedExisting)
+	migratedLegacyString := false
+	migrationAuthKey, isGrafana := legacyAuthMigrationKey(credentialType)
+	if isGrafana && existing != nil && isLegacyWrapper(existing) {
+		if legacyToken, ok := existing["secret"].(string); ok {
+			merged = make(map[string]interface{})
+			if legacyToken != "" {
+				merged[migrationAuthKey] = legacyToken
+				migratedLegacyString = true
+			}
+		}
+	}
+	if incoming != nil && isLegacyWrapper(incoming) {
+		if secretStr, ok := incoming["secret"].(string); ok {
+			rotated := false
+			for _, authKey := range canonicalAuthSecretKeys {
+				if _, exists := merged[authKey]; exists {
+					merged[authKey] = secretStr
+					rotated = true
+				}
+			}
+			if rotated {
+				if isGrafana {
+					delete(merged, "secret")
+				}
+				return merged, migratedLegacyString
+			}
+		}
+	}
+	legacySecretReplaced := false
+	if isGrafana {
+		_, hasExplicitCanonical := resolvedIncoming[migrationAuthKey]
+		_, hasExistingCanonical := merged[migrationAuthKey]
+		if hasExplicitCanonical {
+			delete(merged, "secret")
+			legacySecretReplaced = true
+		} else {
+			incomingSecret, exists := resolvedIncoming["secret"]
+			secretStr, isString := incomingSecret.(string)
+			if exists && (incomingSecret == nil || isString) {
+				if hasExistingCanonical || secretStr != "" {
+					merged[migrationAuthKey] = secretStr
+				}
+				delete(merged, "secret")
+				legacySecretReplaced = true
+			}
+		}
+	}
+	for k, v := range resolvedIncoming {
+		if legacySecretReplaced {
+			if _, isLegacyWrapperKey := legacyWrapperKeys[k]; isLegacyWrapperKey {
+				continue
+			}
+		}
+		if inMap, ok := v.(map[string]interface{}); ok {
+			if exMap, ok := merged[k].(map[string]interface{}); ok {
+				merged[k] = MergeCredentialSecrets(exMap, inMap)
+				continue
+			}
+			merged[k] = cloneSecretMap(inMap)
+			continue
+		}
+		merged[k] = v
+	}
+	return merged, migratedLegacyString
+}
+
+func cloneSecretMap(src map[string]interface{}) map[string]interface{} {
+	if src == nil {
+		return map[string]interface{}{}
+	}
+	dst := make(map[string]interface{}, len(src))
+	for k, v := range src {
+		if nested, ok := v.(map[string]interface{}); ok {
+			dst[k] = cloneSecretMap(nested)
+			continue
+		}
+		dst[k] = v
+	}
+	return dst
 }

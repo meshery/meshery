@@ -1,0 +1,20 @@
+version: 0.0.16
+name: cloud-native-web-service-stack
+displayName: Cloud-Native Web Service Stack
+createdAt: "2026-12-02T07:10:20Z"
+description: A clean, validated three-component Kubernetes web application stack consisting of an Nginx Deployment (2 replicas on port 80), a Kubernetes Service connected via a network relationship, and a ConfigMap referenced by the Deployment.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/133a7ef9-0fa9-48a9-818f-589510933915/0.0.16/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Ensure container image nginx:alpine is accessible and adjust Service type or Ingress rules for external cluster traffic as needed. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: d9dd65cb-623f-49a8-9eea-9b32e01e0be0
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

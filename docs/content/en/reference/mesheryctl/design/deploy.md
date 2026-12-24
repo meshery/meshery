@@ -15,7 +15,12 @@ Deploy design
 ## Synopsis
 
 Command will trigger deploy of design.
-	
+
+The --source-type (-s) flag is deprecated and accepted only for backward compatibility:
+its value is ignored and the source type is detected automatically. It will be removed in
+a future release.
+
+
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -31,7 +36,17 @@ Deploy design by providing file path
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design deploy -f [filepath] -s [source type]
+mesheryctl design deploy -f [filepath]
+
+</div>
+</div>
+</pre> 
+
+Deploy a saved design by name
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design deploy [design-name]
 
 </div>
 </div>
@@ -41,10 +56,9 @@ mesheryctl design deploy -f [filepath] -s [source type]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string          Path to design file
-  -h, --help                 help for deploy
-      --skip-save            Skip saving a design
-  -s, --source-type string   Type of source file (ex. manifest / compose / helm)
+  -f, --file string   Path to design file
+  -h, --help          help for deploy
+      --skip-save     Skip saving a design
 
 </div>
 </pre>
@@ -53,7 +67,7 @@ mesheryctl design deploy -f [filepath] -s [source type]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -t, --token string    Path to token file default from current context
   -v, --verbose         verbose output
 
@@ -67,4 +81,4 @@ Usage of mesheryctl design deploy
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

@@ -1,0 +1,141 @@
+# CloudNativePG and the project-tracker sample app, adapted for the
+# Meshery Playground tutorial in index.md.
+#
+# Sample app: https://github.com/deepak4566/HTTPS-k8s-CloudnativePg
+# Prerequisite: the CloudNativePG operator is installed (Lab 1).
+#
+# Import this file as a Design in Meshery, then deploy it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cnpg-lab
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: my-postgresql-credentials
+  namespace: cnpg-lab
+type: kubernetes.io/basic-auth
+data:
+  # Demo values only: goals_user / new_password
+  username: Z29hbHNfdXNlcg==
+  password: bmV3X3Bhc3N3b3Jk
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: my-postgresql
+  namespace: cnpg-lab
+spec:
+  instances: 3
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+  storage:
+    size: 1Gi
+  bootstrap:
+    initdb:
+      database: openproject
+      owner: goals_user
+      secret:
+        name: my-postgresql-credentials
+      # The sample app queries a goals table that its repository does not
+      # create. Create it during bootstrap and give it to the app user.
+      postInitApplicationSQL:
+        - |
+          CREATE TABLE IF NOT EXISTS goals (
+            id SERIAL PRIMARY KEY,
+            goal_name TEXT NOT NULL
+          );
+          ALTER TABLE goals OWNER TO goals_user;
+          ALTER SEQUENCE goals_id_seq OWNER TO goals_user;
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: my-app
+  namespace: cnpg-lab
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: my-app
+  template:
+    metadata:
+      labels:
+        app: my-app
+    spec:
+      containers:
+        - name: my-app
+          image: deepak8934/project-tracker:1
+          imagePullPolicy: Always
+          env:
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: my-postgresql-credentials
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: my-postgresql-credentials
+                  key: password
+            - name: DB_HOST
+              value: my-postgresql-rw.cnpg-lab.svc.cluster.local
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: openproject
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-app-service
+  namespace: cnpg-lab
+spec:
+  type: ClusterIP
+  selector:
+    app: my-app
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8080
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: my-app-hpa
+  namespace: cnpg-lab
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: my-app
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 80
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: AverageValue
+          averageValue: 350Mi

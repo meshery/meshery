@@ -5,12 +5,13 @@ import (
 	stderrors "errors"
 	"fmt"
 	"net/http"
-	"path"
+	"path/filepath"
 	"plugin"
 	"sync"
 
 	"github.com/meshery/meshery/server/extensions"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/errors"
 )
 
 var (
@@ -48,11 +49,12 @@ func (h *Handler) ExtensionsEndpointHandler(w http.ResponseWriter, req *http.Req
 func (h *Handler) LoadExtensionFromPackage(_ http.ResponseWriter, _ *http.Request, provider models.Provider) error {
 	mx.Lock()
 	defer mx.Unlock()
+	props := provider.GetProviderProperties()
 	packagePath := ""
-	if len(provider.GetProviderProperties().Extensions.GraphQL) > 0 {
-		packagePath = provider.GetProviderProperties().Extensions.GraphQL[0].Path
+	if len(props.Extensions.GraphQL) > 0 {
+		packagePath = props.Extensions.GraphQL[0].Path
 	}
-	pluginPath := path.Join(provider.PackageLocation(), packagePath)
+	pluginPath := filepath.Join(props.PackageLocation(), packagePath)
 
 	if err, loaded := loadedExtensionPackages[pluginPath]; loaded {
 		return err
@@ -126,6 +128,12 @@ func (h *Handler) ExtensionsVersionHandler(w http.ResponseWriter, _ *http.Reques
 func (h *Handler) ExtensionsHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, provider models.Provider) {
 	resp, err := provider.ExtensionProxy(req)
 	if err != nil {
+		if errors.GetCode(err) == models.ErrInvalidExtensionProxyPathCode {
+			h.log.Warn(err)
+			writeMeshkitError(w, err, http.StatusBadRequest)
+			return
+		}
+
 		// ExtensionProxy can fail for two distinct classes of reasons:
 		//   1. The active provider doesn't support the call at all — the
 		//      local provider always returns ErrLocalProviderSupport,

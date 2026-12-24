@@ -1,0 +1,85 @@
+name: Require no-mistakes
+run-name: "PR #${{ github.event.pull_request.number || 'merge-queue' }} no-mistakes gate - ${{ github.event.action || github.event_name }} - event ${{ github.run_number }} (run ${{ github.run_id }})"
+
+# Not a reusable workflow. Other repositories must not `uses:` this file.
+# A pull request is exempt only when every changed path is documentation,
+# the docs website, or CI. Classification runs inside the job (not as an
+# on.pull_request path filter) so the required check still reports success
+# on exempt pull requests. Any other path must carry a green no-mistakes
+# run bound to the current head.
+# On merge_group events (GitHub merge queue) there is no pull request payload,
+# so every PR-dependent step is skipped and the job reports success under the
+# same name. A pull request can only enter the queue after this required check
+# was green on its own head.
+# See docs/content/en/project/contributing/build-and-release.md.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+    branches:
+      - master
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+# GitHub concurrency groups retain at most one pending run, replacing older
+# pending runs even when cancel-in-progress is false. Give body-bearing events
+# an immutable per-event group so first-time-fork approvals can never collapse
+# opened/edited checks. Keep synchronize/reopened coalescing as before.
+# Merge queue runs have no PR number, so they get a per-run group and never
+# cancel one another.
+concurrency:
+  group: no-mistakes-required-${{ github.event.pull_request.number || github.run_id }}-${{ (github.event.action == 'opened' || github.event.action == 'edited') && github.run_id || 'head-change' }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: PR must be raised via no-mistakes
+    runs-on: ubuntu-24.04
+    steps:
+      # Sparse-checkout the classifier only. The logic lives in the repository
+      # so it can be unit-tested. Like the workflow file itself, the script
+      # comes from this pull_request event's revision.
+      - name: Check out exemption classifier
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/no_mistakes_exemption.py
+            .github/scripts/no_mistakes_exemption_test.py
+          sparse-checkout-cone-mode: false
+
+      # Run tests in this same required job. A separate job that this job
+      # `needs` would skip this check when the tests fail, and branch
+      # protection treats a skipped required check as passing.
+      - name: Run classifier unit tests
+        if: github.event_name == 'pull_request'
+        working-directory: .github/scripts
+        run: python3 -m unittest no_mistakes_exemption_test.py -v
+
+      - name: Classify documentation, website, and CI pull requests
+        if: github.event_name == 'pull_request'
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          changed=$(gh api "/repos/${REPO}/pulls/${PR_NUMBER}" --jq '.changed_files')
+          files=$(mktemp)
+          gh api --paginate "/repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | {filename, previous_filename}' > "$files"
+          CHANGED_FILES="$changed" FILES_JSON="$files" python3 .github/scripts/no_mistakes_exemption.py
+
+      - name: Verify no-mistakes signature and pipeline attestation
+        if: github.event_name == 'pull_request' && steps.scope.outputs.exempt != 'true'
+        uses: kunchenguid/no-mistakes/.github/actions/require-no-mistakes@5732d1ed88a1572fa6115d6ede5d69bfec097946 # v1.106.1
+
+      # Report success under the same job name so the required check is
+      # satisfied in the merge queue.
+      - name: Merge queue pass-through
+        if: github.event_name == 'merge_group'
+        run: echo "Merge queue run - queued pull requests passed the no-mistakes gate on their own heads before entering the queue."

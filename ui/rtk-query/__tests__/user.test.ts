@@ -67,6 +67,19 @@ const okResponse = (body: unknown = {}) => ({
   },
 });
 
+const jsonErrorResponse = (body: unknown, status = 500) => ({
+  ok: false,
+  status,
+  redirected: false,
+  headers: new Headers({ 'content-type': 'application/json; charset=utf-8' }),
+  url: '',
+  text: () => Promise.resolve(JSON.stringify(body)),
+  json: () => Promise.resolve(body),
+  clone() {
+    return this;
+  },
+});
+
 const textResponse = (text: string, status = 500) => ({
   ok: status < 400,
   status,
@@ -115,6 +128,7 @@ describe('user endpoints', () => {
     expect(mod.useHandleUserInviteMutation).toBeTypeOf('function');
     expect(mod.useLazyGetTokenQuery).toBeTypeOf('function');
     expect(mod.useGetUserPrefQuery).toBeTypeOf('function');
+    expect(mod.useLazyGetUserPrefQuery).toBeTypeOf('function');
     expect(mod.useUpdateUserPrefMutation).toBeTypeOf('function');
     expect(mod.useGetUserPrefWithContextQuery).toBeTypeOf('function');
     expect(mod.useUpdateUserPrefWithContextMutation).toBeTypeOf('function');
@@ -137,6 +151,137 @@ describe('user endpoints', () => {
     expect(mod.getUserProfile).toBeTypeOf('function');
     expect(mod.getSystemVersion).toBeTypeOf('function');
     expect(mod.getAllUsers).toBeTypeOf('function');
+  });
+
+  it('recognizes locally saved preferences from the WriteMeshkitError 503 envelope and rejects simplified payloads', async () => {
+    const { userMod } = await setupStore();
+    const detail = 'preference saved locally but remote synchronization was not queued: queue full';
+    const userPrefEnvelope = {
+      error: 'Error saving user preference.',
+      code: 'meshery-server-1077',
+      severity: 'ALERT',
+      probableCause: ['Invalid data passed', 'Unable to connect with provider'],
+      suggestedRemediation: [
+        'Pass valid values for preferences',
+        'Make sure provider supports saving user preferences',
+        "Make sure you're connected with provider",
+        'Make sure extension provides these preferences',
+      ],
+      longDescription: [detail],
+    };
+    const adapterPrefEnvelope = {
+      error: 'unable to save user config data',
+      code: 'meshery-server-1016',
+      severity: 'ALERT',
+      probableCause: ['User token might be invalid', 'db might be corrupted'],
+      suggestedRemediation: ['Relogin to Meshery'],
+      longDescription: [detail],
+    };
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        status: 503,
+        data: userPrefEnvelope,
+      }),
+    ).toBe(true);
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        error: {
+          status: 503,
+          data: userPrefEnvelope,
+        },
+      }),
+    ).toBe(true);
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        status: 503,
+        data: adapterPrefEnvelope,
+      }),
+    ).toBe(true);
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        status: 503,
+        data: { error: detail },
+      }),
+    ).toBe(false);
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        status: 503,
+        data: {
+          error: 'Error saving user preference.',
+          code: 'meshery-server-1077',
+          severity: 'ALERT',
+        },
+      }),
+    ).toBe(false);
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        status: 503,
+        data: { error: 'an unrelated service error' },
+      }),
+    ).toBe(false);
+
+    expect(
+      userMod.isPreferenceSavedLocallyError({
+        status: 500,
+        data: userPrefEnvelope,
+      }),
+    ).toBe(false);
+
+    expect(userMod.isPreferenceSavedLocallyError(null)).toBe(false);
+    expect(userMod.isPreferenceSavedLocallyError('service unavailable')).toBe(false);
+  });
+
+  it('updateUserPref invalidates userPref cache on 503 local-save envelope but not on unrelated 503', async () => {
+    const { api, store, userMod } = await setupStore();
+    fetchMock
+      .mockResolvedValueOnce(okResponse({ usersExtensionPreferences: { catalogContent: true } }))
+      .mockResolvedValueOnce(
+        jsonErrorResponse(
+          {
+            error: 'Error saving user preference.',
+            code: 'meshery-server-1077',
+            severity: 'ALERT',
+            longDescription: [
+              'preference saved locally but remote synchronization was not queued: queue full',
+            ],
+          },
+          503,
+        ),
+      )
+      .mockResolvedValueOnce(okResponse({ usersExtensionPreferences: { catalogContent: false } }))
+      .mockResolvedValueOnce(jsonErrorResponse({ error: 'service unavailable' }, 503));
+
+    const sub = store.dispatch(api.endpoints.getUserPref.initiate(undefined));
+    await sub;
+    expect(api.endpoints.getUserPref.select(undefined)(store.getState()).data).toEqual({
+      usersExtensionPreferences: { catalogContent: true },
+    });
+
+    const partialSaveRes = await store.dispatch(
+      userMod.userApi.endpoints.updateUserPref.initiate({
+        usersExtensionPreferences: { catalogContent: false },
+      }),
+    );
+    expect('error' in partialSaveRes).toBe(true);
+    await vi.waitFor(() => {
+      expect(api.endpoints.getUserPref.select(undefined)(store.getState()).data).toEqual({
+        usersExtensionPreferences: { catalogContent: false },
+      });
+    });
+
+    await store.dispatch(
+      userMod.userApi.endpoints.updateUserPref.initiate({
+        usersExtensionPreferences: { catalogContent: true },
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    sub.unsubscribe();
   });
 
   it('getLoadTestPrefs GETs /api/user/prefs with context query and coerces legacy wrk2 to fortio', async () => {
@@ -535,7 +680,6 @@ describe('user endpoints', () => {
     expect(utilsMod.initiateQuery).toHaveBeenCalledWith(
       userMod.userApi.endpoints.getAccessToken,
       {},
-      {},
     );
   });
 
@@ -555,22 +699,32 @@ describe('user endpoints', () => {
     expect(utilsMod.initiateQuery).toHaveBeenCalledWith(userMod.userApi.endpoints.getSystemVersion);
   });
 
-  it('getAllUsers helper delegates to initiateQuery with skip when search is empty', async () => {
+  it('getAllUsers returns an empty result without dispatching when search is empty', async () => {
     const utilsMod = await import('../utils');
     const userMod = await import('../user');
     (utilsMod.initiateQuery as ReturnType<typeof vi.fn>).mockClear();
-    await userMod.getAllUsers({ page: 0, pagesize: 10, search: '' });
-    expect(utilsMod.initiateQuery).toHaveBeenCalledWith(
-      userMod.userApi.endpoints.getAllUsers,
-      { page: 0, pagesize: 10, search: '' },
-      { skip: true },
-    );
+    const result = await userMod.getAllUsers({ page: 0, pagesize: 10, search: '' });
+    // `skip` is a hook option, not honored by the imperative initiate call,
+    // so the helper returns early instead of dispatching a users request.
+    expect(utilsMod.initiateQuery).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      data: { data: [] },
+      isSuccess: true,
+      isError: false,
+      isLoading: false,
+      isFetching: false,
+    });
+  });
+
+  it('getAllUsers delegates to initiateQuery without a skip option when search is provided', async () => {
+    const utilsMod = await import('../utils');
+    const userMod = await import('../user');
     (utilsMod.initiateQuery as ReturnType<typeof vi.fn>).mockClear();
     await userMod.getAllUsers({ page: 0, pagesize: 10, search: 'a' });
-    expect(utilsMod.initiateQuery).toHaveBeenCalledWith(
-      userMod.userApi.endpoints.getAllUsers,
-      { page: 0, pagesize: 10, search: 'a' },
-      { skip: false },
-    );
+    expect(utilsMod.initiateQuery).toHaveBeenCalledWith(userMod.userApi.endpoints.getAllUsers, {
+      page: 0,
+      pagesize: 10,
+      search: 'a',
+    });
   });
 });

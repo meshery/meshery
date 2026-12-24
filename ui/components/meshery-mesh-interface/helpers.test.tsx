@@ -133,4 +133,77 @@ describe('buildUiSchema', () => {
     const uiSchema = buildUiSchema({});
     expect(uiSchema['ui:order']).toBeDefined();
   });
+
+  it('sets ui:emptyValue on string fields that carry a non-empty default', () => {
+    const schema = {
+      type: 'object',
+      properties: { namespace: { type: 'string', default: 'default' } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.namespace['ui:emptyValue']).toBe('');
+  });
+
+  it('sets ui:emptyValue on numeric fields that carry a non-empty default', () => {
+    // 7,326 numeric fields across the model catalog have defaults and hit the
+    // same restore bug.
+    const schema = {
+      type: 'object',
+      properties: {
+        replicas: { type: 'integer', default: 4096 },
+        ratio: { type: 'number', default: 0.5 },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.replicas['ui:emptyValue']).toBe('');
+    expect(uiSchema.ratio['ui:emptyValue']).toBe('');
+  });
+
+  it('leaves numeric fields without a default alone', () => {
+    const schema = {
+      type: 'object',
+      properties: { count: { type: 'integer' } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.count).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves string fields without a default alone', () => {
+    const schema = {
+      type: 'object',
+      properties: { plain: { type: 'string' } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.plain).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves string fields with an empty-string default alone', () => {
+    // These already clear correctly; adding ui:emptyValue would turn an
+    // omitted key into `field: ""` in the design.
+    const schema = {
+      type: 'object',
+      properties: { provisioner: { type: 'string', default: '' } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.provisioner).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('leaves enum fields alone so select widgets keep their own empty value', () => {
+    const schema = {
+      type: 'object',
+      properties: { mode: { type: 'string', enum: ['a', 'b'], default: 'a' } },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.mode).not.toHaveProperty('ui:emptyValue');
+  });
+
+  it('translates x-rjsf-placeholder into ui:placeholder', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        name: { type: 'string', 'x-rjsf-placeholder': '<Name of the Component>' },
+      },
+    };
+    const uiSchema = buildUiSchema(schema);
+    expect(uiSchema.name['ui:placeholder']).toBe('<Name of the Component>');
+  });
 });

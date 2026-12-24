@@ -15,6 +15,7 @@ export const StyledToolbar = styled(Toolbar, {
   backgroundColor: theme.palette.mode === 'dark' ? theme.palette.background.card : darkTeal.main,
   boxShadow: `3px 0px 4px ${theme.palette.background.brand.default}`,
   [theme.breakpoints.down('sm')]: {
+    paddingLeft: isDrawerCollapsed ? 0 : 8,
     paddingRight: 8,
   },
   ...(isDrawerCollapsed
@@ -36,8 +37,8 @@ export const UserContainer = styled('div')(({ theme }) => ({
   paddingLeft: 1,
   display: 'flex',
   alignItems: 'center',
+  flexShrink: 0,
   [theme.breakpoints.down('sm')]: {
-    width: '100%',
     justifyContent: 'flex-end',
     marginBlock: '0.5rem',
   },
@@ -52,6 +53,8 @@ export const PageTitleWrapper = styled('div')({
   marginRight: 'auto',
   flexWrap: 'nowrap',
   marginBlock: '0.5rem',
+  minWidth: 0,
+  overflow: 'hidden',
 });
 
 export const MenuIconButton = styled(IconButton)(({ theme }) => ({
@@ -60,6 +63,9 @@ export const MenuIconButton = styled(IconButton)(({ theme }) => ({
 
 export const UserSpan = styled('span')(({ theme }) => ({
   marginLeft: theme.spacing(1),
+  [theme.breakpoints.down('sm')]: {
+    marginLeft: 0,
+  },
 }));
 
 export const HeaderIcons = styled(MenuIcon)(({ theme }) => ({
@@ -102,6 +108,14 @@ export const CMenuContainer = styled(Paper)(({ theme }) => ({
   boxShadow: '20px #979797',
   transition: 'linear .2s',
   transitionProperty: 'height',
+  maxWidth: 'calc(100vw - 32px)',
+  boxSizing: 'border-box',
+  [theme.breakpoints.down('sm')]: {
+    padding: '0.75rem',
+    '& .MuiChip-root': {
+      maxWidth: '100%',
+    },
+  },
 }));
 
 export const IconButtonAvatar = styled(IconButton)(({ theme }) => ({
@@ -117,7 +131,20 @@ export const IconButtonMenu = styled(IconButton)(({ theme }) => ({
 export const UserInfoContainer = styled('div')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
-  [theme.breakpoints.down('399')]: {
-    gap: '0.3rem',
+  '& .k8s-icon-button': {
+    marginRight: theme.spacing(1),
+  },
+  [theme.breakpoints.down('sm')]: {
+    gap: theme.spacing(0.5),
+    '& .MuiIconButton-root': {
+      padding: theme.spacing(0.5),
+    },
+    '& .k8s-icon-button': {
+      marginRight: theme.spacing(0.5),
+    },
+    '& .MuiAvatar-root': {
+      width: 30,
+      height: 30,
+    },
   },
 }));

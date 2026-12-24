@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -20,6 +21,28 @@ import (
 // legacyProviderConfigWarnOnce gates the one-shot deprecation warning emitted
 // when GetMesheryCtl rewrites a legacy "None" provider entry to "Local".
 var legacyProviderConfigWarnOnce sync.Once
+var writeMeshConfig = viper.WriteConfig
+
+func WriteConfigWithContextRollback(cfg *MesheryCtlConfig, mutate func()) error {
+	configCurrentContext := viper.Get("current-context")
+	var snapshot MesheryCtlConfig
+	if err := viper.Unmarshal(&snapshot); err != nil {
+		return err
+	}
+	currentContext := snapshot.CurrentContext
+
+	mutate()
+	if err := writeMeshConfig(); err != nil {
+		if cfg != nil {
+			cfg.Contexts = snapshot.Contexts
+			cfg.CurrentContext = currentContext
+		}
+		viper.Set("contexts", snapshot.Contexts)
+		viper.Set("current-context", configCurrentContext)
+		return err
+	}
+	return nil
+}
 
 // Version unmarshals the json response from the server's version api
 type Version struct {
@@ -85,9 +108,13 @@ func GetMesheryCtl(v *viper.Viper) (*MesheryCtlConfig, error) {
 
 // UpdateContextInConfig write the given context in meshconfig
 func UpdateContextInConfig(context *Context, name string) error {
-	viper.Set("contexts."+name, context)
-	err := viper.WriteConfig()
+	cfg, err := GetMesheryCtl(viper.GetViper())
 	if err != nil {
+		return ErrUpdateConfig(err)
+	}
+	if err := WriteConfigWithContextRollback(cfg, func() {
+		viper.Set("contexts."+name, context)
+	}); err != nil {
 		return ErrUpdateConfig(err)
 	}
 
@@ -123,7 +150,7 @@ func (mc *MesheryCtlConfig) GetBaseMesheryURL() string {
 		mesheryctllogger.Log.Fatal(err)
 	}
 
-	return currentContext.Endpoint
+	return currentContext.GetEndpoint()
 }
 
 func (mc *MesheryCtlConfig) GetCurrentContextName() string {
@@ -156,11 +183,6 @@ func (mc *MesheryCtlConfig) SetCurrentContext(contextName string) error {
 		mc.CurrentContext = contextName
 	}
 	_, err := mc.CheckIfCurrentContextIsValid()
-	if err != nil {
-		mesheryctllogger.Log.Errorf("Error: %v", err.Error())
-
-	}
-
 	return err
 }
 
@@ -186,9 +208,13 @@ func (mc *MesheryCtlConfig) GetTokens() *[]Token {
 	return &mc.Tokens
 }
 
-// GetEndpoint returns the endpoint of the current context
+// GetEndpoint returns the endpoint of the current context, without trailing slashes.
+// Request paths are appended as "<endpoint>/api/...", so a stored endpoint ending in "/" (which
+// `system context create --url` accepts) produced "//api/...". Meshery Server redirects that path, and
+// Go's HTTP client re-sends a redirected DELETE, POST or PUT as a GET, so the request silently did
+// something else. Trimming here covers existing configs as well as new ones.
 func (ctx *Context) GetEndpoint() string {
-	return ctx.Endpoint
+	return strings.TrimRight(ctx.Endpoint, "/")
 }
 
 // SetEndpoint sets the endpoint of the current context
@@ -424,6 +450,19 @@ func DeleteTokenFromConfig(tokenName string, configPath string) error {
 
 	for i := range mctlCfg.Tokens {
 		if mctlCfg.Tokens[i].Name == tokenName {
+			// A context left naming a deleted token makes later requests fall
+			// back to the default auth.json, so its token would be sent to
+			// that context's server.
+			var inUse []string
+			for name, ctx := range mctlCfg.Contexts {
+				if ctx.Token == tokenName {
+					inUse = append(inUse, name)
+				}
+			}
+			if len(inUse) > 0 {
+				slices.Sort(inUse)
+				return fmt.Errorf("token %q is still used by context(s) %s; set another token on them first with `mesheryctl system token set <token-name> -c <context>`", tokenName, strings.Join(inUse, ", "))
+			}
 			mctlCfg.Tokens = append(mctlCfg.Tokens[:i], mctlCfg.Tokens[i+1:]...)
 			viper.Set("contexts", mctlCfg.Contexts)
 			viper.Set("current-context", mctlCfg.CurrentContext)
@@ -454,9 +493,14 @@ func SetTokenToConfig(tokenName string, configPath string, ctxName string) error
 	if err != nil {
 		return errors.Wrap(err, "error processing config")
 	}
-	context, err := mctlCfg.GetContext(ctxName)
+	context, err := mctlCfg.CheckIfGivenContextIsValid(ctxName)
 	if err != nil {
 		return err
+	}
+	// Without this check a mistyped name is saved, and requests made with the
+	// context then fall back to the default auth.json instead of failing.
+	if !slices.ContainsFunc(mctlCfg.Tokens, func(t Token) bool { return t.Name == tokenName }) {
+		return fmt.Errorf("token %q does not exist in meshconfig", tokenName)
 	}
 	context.Token = tokenName
 	err = UpdateContextInConfig(context, ctxName)
@@ -469,6 +513,10 @@ func SetTokenToConfig(tokenName string, configPath string, ctxName string) error
 // AddContextToConfig adds context passed to it to mesheryctl config file. If overwrite is set to true, existing
 // context with the contextName is overwritten
 func AddContextToConfig(contextName string, context Context, configPath string, set bool, overwrite bool) error {
+	if strings.Contains(contextName, ".") {
+		return fmt.Errorf("context name cannot contain %q", ".")
+	}
+
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		return err
 	}
@@ -493,16 +541,15 @@ func AddContextToConfig(contextName string, context Context, configPath string, 
 		return ErrDuplicateContext(errors.New("error adding context: a context with same name already exists"))
 	}
 
-	mctlCfg.Contexts[contextName] = context
-	if set {
-		mctlCfg.CurrentContext = contextName
-	}
-
-	viper.Set("contexts", mctlCfg.Contexts)
-	viper.Set("current-context", mctlCfg.CurrentContext)
-	viper.Set("tokens", mctlCfg.Tokens)
-
-	err = viper.WriteConfig()
+	err = WriteConfigWithContextRollback(mctlCfg, func() {
+		mctlCfg.Contexts[contextName] = context
+		if set {
+			mctlCfg.CurrentContext = contextName
+		}
+		viper.Set("contexts", mctlCfg.Contexts)
+		viper.Set("current-context", mctlCfg.CurrentContext)
+		viper.Set("tokens", mctlCfg.Tokens)
+	})
 	if err != nil {
 		return ErrWriteMeshConfig(err)
 	}

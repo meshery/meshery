@@ -16,6 +16,12 @@ Prune old model version directories
 
 Prune older versions of Meshery Models under ./models, retaining only the most recent --retain versions of each model.
 
+Only version directories containing a model definition are counted toward retention or removed.
+The definition must be a regular model.json or model.yaml file directly in the version directory
+or one level below it in a directory named with a full semantic version (such as v1.0.0).
+Outer version directory names must also be full semantic versions. Unrelated names, permission-denied
+outer version directories, and unreadable nested version directories are ignored.
+
 Prerequisite: Execute this command from the root of a meshery/meshery repo fork; it operates on the "./models" directory relative to the current working directory.
 
 The "kubernetes" and "meshery-core" models are always excluded from purging, regardless of flags. Use --exclude to skip additional models.
@@ -98,7 +104,7 @@ mesheryctl registry purge --retain 2 -y
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -106,4 +112,4 @@ mesheryctl registry purge --retain 2 -y
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

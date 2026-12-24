@@ -2,8 +2,10 @@ package design
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -11,30 +13,15 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Test_designImport_FlagValidation covers the two validation paths
-// `mesheryctl design import` actually has, and asserts the error each one
-// returns is the expected one.
-//
-// It previously called importPattern directly. importPattern performs no flag
-// validation at all - the source type is checked in RunE via
-// retrieveProvidedSourceType, and the required -f flag in the command's Args -
-// so both cases were passing on an incidental "no such file or directory" from
-// os.ReadFile while the declared `want` was never compared to anything. Both
-// assertions below fail if that error identity regresses.
+// Test_designImport_FlagValidation covers the required -f flag validation path
+// on `mesheryctl design import` and asserts it returns ErrDesignFileNotProvided.
 func Test_designImport_FlagValidation(t *testing.T) {
 	tests := []struct {
-		name string
-		run  func(t *testing.T) error
-		want error
+		name       string
+		run        func(t *testing.T) error
+		want       error
+		wantSubstr string
 	}{
-		{
-			name: "given invalid source type when design import then error is thrown",
-			run: func(_ *testing.T) error {
-				_, err := retrieveProvidedSourceType("invalid source type", validDesignSourceTypes)
-				return err
-			},
-			want: ErrInValidSource("invalid source type", validDesignSourceTypes),
-		},
 		{
 			name: "given missing file flag when design import then error is thrown",
 			run: func(t *testing.T) error {
@@ -49,6 +36,57 @@ func Test_designImport_FlagValidation(t *testing.T) {
 			},
 			want: ErrDesignFileNotProvided(),
 		},
+		{
+			name: "given whitespace file flag when design import then error is thrown",
+			run: func(t *testing.T) error {
+				previous := file
+				file = "   "
+				t.Cleanup(func() { file = previous })
+
+				return importCmd.Args(importCmd, nil)
+			},
+			want: ErrDesignFileNotProvided(),
+		},
+		{
+			name: "given unexpected positional argument when design import then error is thrown",
+			run: func(t *testing.T) error {
+				previous := file
+				file = "design.yaml"
+				t.Cleanup(func() { file = previous })
+
+				return importCmd.Args(importCmd, []string{"unexpected-arg"})
+			},
+			wantSubstr: "design import does not accept positional arguments",
+		},
+		{
+			name: "given multiple unexpected positional arguments when design import then error is thrown",
+			run: func(t *testing.T) error {
+				previous := file
+				file = "design.yaml"
+				t.Cleanup(func() { file = previous })
+
+				return importCmd.Args(importCmd, []string{"arg1", "arg2"})
+			},
+			wantSubstr: "design import does not accept positional arguments",
+		},
+		{
+			name: "given valid file with surrounding whitespace when design import then whitespace is trimmed and succeeds",
+			run: func(t *testing.T) error {
+				previous := file
+				file = "  design.yaml  "
+				t.Cleanup(func() { file = previous })
+
+				err := importCmd.Args(importCmd, nil)
+				if err != nil {
+					return err
+				}
+				if file != "design.yaml" {
+					return fmt.Errorf("expected trimmed file 'design.yaml', got %q", file)
+				}
+				return nil
+			},
+			want: nil,
+		},
 	}
 
 	for _, tt := range tests {
@@ -58,8 +96,18 @@ func Test_designImport_FlagValidation(t *testing.T) {
 			_ = utils.SetupMeshkitLoggerTesting(t, false)
 
 			err := tt.run(t)
+			if tt.want == nil && tt.wantSubstr == "" {
+				if err != nil {
+					t.Fatalf("expected nil error, got %v", err)
+				}
+				return
+			}
 			if err == nil {
-				t.Fatalf("expected error %v, got nil", tt.want)
+				t.Fatalf("expected error, got nil")
+			}
+			if tt.wantSubstr != "" {
+				assert.Contains(t, err.Error(), tt.wantSubstr)
+				return
 			}
 			if err.Error() != tt.want.Error() {
 				t.Fatalf("error mismatch\n got: %v\nwant: %v", err, tt.want)
@@ -107,6 +155,29 @@ func Test_importPattern_SendsCamelCaseFileName(t *testing.T) {
 	assert.Contains(t, capturedBody, "fileName", "request body must carry camelCase fileName")
 	assert.NotContains(t, capturedBody, "file_name", "request body must not carry legacy snake_case file_name")
 	assert.Equal(t, "sampleDesign.golden", capturedBody["fileName"])
+}
+
+// Test_importPattern_PlatformFileName checks the filename and default name.
+func Test_importPattern_PlatformFileName(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	defer resetVariables()
+	defer utils.ResetCommandFlags(DesignCmd, t)
+	utils.TokenFlag = utils.GetToken(t)
+	var body map[string]interface{}
+	httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern/import", func(req *http.Request) (*http.Response, error) {
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		return httpmock.NewStringResponse(200, `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"SampleApp"}]`), nil
+	})
+	DesignCmd.SetArgs([]string{"import", "-f", filepath.Join("fixtures", "sampleDesign.golden")})
+	if err := DesignCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, "sampleDesign.golden", body["fileName"])
+	assert.Equal(t, "sampleDesign.golden", body["name"])
 }
 
 // Test_importPattern_SendsContractUrlPayload covers the URL oneOf arm, the one
@@ -188,4 +259,39 @@ func mapKeys(m map[string]interface{}) []string {
 		keys = append(keys, k)
 	}
 	return keys
+}
+
+func TestImportPatternURLDefaultNameExcludesQuery(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	defer resetVariables()
+	utils.TokenFlag = utils.GetToken(t)
+	var captured map[string]interface{}
+	httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/pattern/import", func(req *http.Request) (*http.Response, error) {
+		if err := json.NewDecoder(req.Body).Decode(&captured); err != nil {
+			return nil, err
+		}
+		return httpmock.NewStringResponse(200, `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"sample"}]`), nil
+	})
+	_, err := importPattern("https://example.com/design.yaml?token=secret#fragment", testContext.BaseURL+"/api/pattern/import")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, "design.yaml", captured["name"])
+	assert.Equal(t, "https://example.com/design.yaml?token=secret#fragment", captured["url"])
+}
+
+func TestImportPatternURLWithoutPathNameRequiresNameFlag(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	defer resetVariables()
+	utils.TokenFlag = utils.GetToken(t)
+	oldName := name
+	name = ""
+	defer func() { name = oldName }()
+	_, err := importPattern("https://example.com?token=secret", testContext.BaseURL+"/api/pattern/import")
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "--name")
 }

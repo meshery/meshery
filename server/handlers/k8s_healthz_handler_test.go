@@ -270,3 +270,144 @@ func TestK8sHealthzHandler_ExtensionInfo(t *testing.T) {
 
 	t.Logf("Extension check response (verbose): %s", body)
 }
+
+func TestK8sHealthzHandler_NilGuards(t *testing.T) {
+	t.Run("nil handler receiver returns 503 without panicking", func(t *testing.T) {
+		var h *Handler
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready", nil)
+		w := httptest.NewRecorder()
+
+		h.K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Expected status %d, got %d", http.StatusServiceUnavailable, w.Code)
+		}
+		if !strings.Contains(w.Body.String(), "provider capabilities not loaded") {
+			t.Errorf("Expected capabilities failure message, got: %s", w.Body.String())
+		}
+	})
+
+	t.Run("nil handler config returns 503 without panicking", func(t *testing.T) {
+		h := &Handler{}
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready", nil)
+		w := httptest.NewRecorder()
+
+		h.K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Expected status %d, got %d", http.StatusServiceUnavailable, w.Code)
+		}
+	})
+
+	t.Run("nil provider entry in config.Providers is skipped without panicking", func(t *testing.T) {
+		h := &Handler{
+			config: &models.HandlerConfig{
+				Providers: map[string]models.Provider{
+					"nil-provider": nil,
+				},
+			},
+		}
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+
+		h.K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Expected status %d, got %d", http.StatusServiceUnavailable, w.Code)
+		}
+	})
+
+	t.Run("nil logger with healthy provider returns 200 without panicking", func(t *testing.T) {
+		provider := newMockProvider(models.ProviderProperties{
+			Capabilities: models.Capabilities{
+				{
+					Feature:  models.SyncPrefs,
+					Endpoint: "/user/preferences",
+				},
+			},
+		})
+		h := &Handler{
+			config: &models.HandlerConfig{
+				Providers: map[string]models.Provider{
+					"test": provider,
+				},
+			},
+		}
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready", nil)
+		w := httptest.NewRecorder()
+
+		h.K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("Expected status %d, got %d", http.StatusOK, w.Code)
+		}
+		if w.Body.String() != "ok" {
+			t.Errorf("Expected 'ok', got: %s", w.Body.String())
+		}
+	})
+
+	t.Run("typed nil provider entry in config.Providers is skipped without panicking", func(t *testing.T) {
+		var typedNilProvider *mockProvider
+		h := &Handler{
+			config: &models.HandlerConfig{
+				Providers: map[string]models.Provider{
+					"typed-nil-provider": typedNilProvider,
+				},
+			},
+		}
+		req := httptest.NewRequest(http.MethodGet, "/healthz/ready?verbose=1", nil)
+		w := httptest.NewRecorder()
+
+		h.K8sHealthzHandler(w, req)
+
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Expected status %d, got %d", http.StatusServiceUnavailable, w.Code)
+		}
+	})
+
+	t.Run("nil logger with failing ResponseWriter returns 200 without panicking", func(t *testing.T) {
+		provider := newMockProvider(models.ProviderProperties{
+			Capabilities: models.Capabilities{
+				{
+					Feature:  models.SyncPrefs,
+					Endpoint: "/user/preferences",
+				},
+			},
+		})
+		h := &Handler{
+			config: &models.HandlerConfig{
+				Providers: map[string]models.Provider{
+					"test": provider,
+				},
+			},
+		}
+
+		for _, target := range []string{"/healthz/ready", "/healthz/ready?verbose=1"} {
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			w := &failingHealthzResponseWriter{header: make(http.Header)}
+
+			h.K8sHealthzHandler(w, req)
+
+			if w.statusCode != http.StatusOK {
+				t.Fatalf("Expected status %d for %s, got %d", http.StatusOK, target, w.statusCode)
+			}
+		}
+	})
+}
+
+type failingHealthzResponseWriter struct {
+	header     http.Header
+	statusCode int
+}
+
+func (f *failingHealthzResponseWriter) Header() http.Header {
+	return f.header
+}
+
+func (f *failingHealthzResponseWriter) WriteHeader(statusCode int) {
+	f.statusCode = statusCode
+}
+
+func (f *failingHealthzResponseWriter) Write(_ []byte) (int, error) {
+	return 0, http.ErrHandlerTimeout
+}

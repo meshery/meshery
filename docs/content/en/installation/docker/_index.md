@@ -13,7 +13,7 @@ weight: 10
 
 ## Deploying Meshery on Docker
 
-Follow these steps to run Meshery with Docker and Docker Compose, a common way to run Meshery on your local machine. To install Docker, see [Getting Started with Docker](https://docs.docker.com/get-started/). To install Docker Compose, see [Installing Docker Compose](https://docs.docker.com/compose/install/).
+Follow these steps to run Meshery with Docker and Docker Compose, a common way to run Meshery on your local machine. To install Docker, see [Getting Started with Docker](https://docs.docker.com/get-started/). On Windows, Docker Desktop requires WSL 2 when using the WSL 2 backend. For setup steps, see [Install Docker Desktop on Windows](https://docs.docker.com/desktop/setup/install/windows-install/). To install Docker Compose, see [Installing Docker Compose](https://docs.docker.com/compose/install/).
 
 Start Meshery:
 

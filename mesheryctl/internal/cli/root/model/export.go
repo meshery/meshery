@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -20,7 +21,7 @@ type exportModelFlags struct {
 	OutputLocation       string `json:"output-location" validate:"required,dirpath"`
 	OutputType           string `json:"output-type" validate:"required,oneof=oci tar"`
 	Page                 int    `json:"page" validate:"omitempty,min=1"`
-	Version              string `json:"version" validate:"omitempty,semver"`
+	Version              string `json:"version" validate:"omitempty,registrysemver"`
 }
 
 type outputDetail struct {
@@ -33,9 +34,9 @@ var (
 	exportModelFlagsProvided exportModelFlags
 )
 
-// mesheryctl model export <designname>
+// mesheryctl model export [model-name]
 var exportModelCmd = &cobra.Command{
-	Use:   "export",
+	Use:   "export [model-name]",
 	Short: "Export registered models",
 	Long: `Export the registered model to the specified output type
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/export`,
@@ -53,35 +54,29 @@ mesheryctl model export [model-name] -l [path-to-location]
 mesheryctl model export [model-name] --discard-components --discard-relationships
 
 // Export a model version by name in YAML type
-mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
+mesheryctl model export meshery-core --version 0.7.2
 `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-		flagValidator, ok := cmd.Context().Value(mesheryctlflags.FlagValidatorKey).(*mesheryctlflags.FlagValidator)
-		if !ok || flagValidator == nil {
-			return utils.ErrCommandContextMissing("flags-validator")
-		}
-		err := flagValidator.Validate(exportModelFlagsProvided)
-		if err != nil {
-			return utils.ErrFlagsInvalid(err)
-		}
-		return nil
+		return mesheryctlflags.ValidateCmdFlags(cmd, &exportModelFlagsProvided)
 	},
 	Args: func(_ *cobra.Command, args []string) error {
 		const errMsg = "Usage: mesheryctl model export [model-name]\nRun 'mesheryctl model export --help' to see detailed help message"
-		if len(args) == 0 {
+		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
 			return utils.ErrInvalidArgument(errors.New("Please provide a model name. " + errMsg))
+		}
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", errMsg))
 		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		modelName := args[0]
+		modelName := strings.TrimSpace(args[0])
 		queryParams := url.Values{}
 		queryParams.Set("name", modelName)
 		queryParams.Set("outputFormat", exportModelFlagsProvided.OutputFormat)
 		queryParams.Set("fileType", exportModelFlagsProvided.OutputType)
 		queryParams.Set("components", fmt.Sprintf("%t", !exportModelFlagsProvided.DiscardComponents))
 		queryParams.Set("relationships", fmt.Sprintf("%t", !exportModelFlagsProvided.DiscardRelationships))
-		queryParams.Set("page", fmt.Sprintf("%d", exportModelFlagsProvided.Page))
 		if exportModelFlagsProvided.Version != "" {
 			queryParams.Set("version", exportModelFlagsProvided.Version)
 		}
@@ -106,9 +101,9 @@ mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
 			extension = "tar.gz"
 		}
 
-		exportedModelPath = filepath.Join(output.Path, fmt.Sprintf("%s.%s", modelName, extension))
+		exportedModelPath = filepath.Join(output.Path, buildModelCompileImageName(modelName, exportModelFlagsProvided.Version, extension))
 
-		err = os.WriteFile(exportedModelPath, exportedModelData, 0o644)
+		err = writeExportAtomically(exportedModelPath, exportedModelData)
 		if err != nil {
 			return utils.ErrCreateFile(exportedModelPath, err)
 		}
@@ -119,6 +114,35 @@ mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
 	},
 }
 
+// writeExportAtomically writes the export beside the destination and replaces
+// the destination only after the complete archive has been written. This keeps
+// a previous export intact when a write (or close) fails partway through.
+func writeExportAtomically(path string, data []byte) (err error) {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".meshery-model-export-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		_ = os.Remove(tmpPath)
+	}()
+
+	if err = tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err = tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+
+	return os.Rename(tmpPath, path)
+}
+
 func init() {
 	exportModelCmd.Flags().BoolVarP(&exportModelFlagsProvided.DiscardComponents, "discard-components", "c", false, "(optional) whether to discard components in the exported model definition (default = false)")
 	exportModelCmd.Flags().BoolVarP(&exportModelFlagsProvided.DiscardRelationships, "discard-relationships", "r", false, "(optional) whether to discard relationships in the exported model definition (default = false)")
@@ -126,5 +150,8 @@ func init() {
 	exportModelCmd.Flags().StringVarP(&exportModelFlagsProvided.OutputLocation, "output-location", "l", "./", "(optional) output location (default = current directory)")
 	exportModelCmd.Flags().StringVarP(&exportModelFlagsProvided.OutputType, "output-type", "o", "oci", "(optional) format to display in [oci|tar] (default = oci)")
 	exportModelCmd.Flags().IntVarP(&exportModelFlagsProvided.Page, "page", "p", 1, "(optional) page number for paginated results (default = 1)")
-	exportModelCmd.Flags().StringVarP(&exportModelFlagsProvided.Version, "version", "", "", "(optional) model version to export (default = \"\", format: vX.X.X)")
+	// The export API does not paginate: it always exports a single model, so
+	// --page never had an effect. Keep it, deprecated, so existing scripts keep working.
+	_ = exportModelCmd.Flags().MarkDeprecated("page", "it has no effect, because model export always exports a single model; it will be removed in a future release")
+	exportModelCmd.Flags().StringVarP(&exportModelFlagsProvided.Version, "version", "", "", "(optional) exact registered model version (e.g. 0.7.2 or v0.7.2)")
 }
