@@ -56,6 +56,11 @@ func TestCreateEnvironment_KeepsStatusAndMessageFromServer(t *testing.T) {
 			if !strings.Contains(description, tt.body) {
 				t.Errorf("the error should repeat the server's message %q, got: %q", tt.body, description)
 			}
+			// The parts must not run together, as in "environment.Response".
+			want := "There was an error while creating the environment: Response Status Code " + tt.wantStatus
+			if msg := err.Error(); !strings.HasPrefix(msg, want) || strings.Contains(msg, "reachable.Check") || strings.Contains(msg, "again.Provide") {
+				t.Errorf("the error should read %q and keep its causes apart, got: %q", want, msg)
+			}
 		})
 	}
 }
