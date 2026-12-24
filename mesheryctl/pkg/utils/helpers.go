@@ -382,8 +382,9 @@ var TemplateToken = config.Token{
 }
 
 // BackupConfigFile moves cfgFile to <name>.bak.yaml next to it and leaves an
-// empty file at cfgFile to fill in. An existing backup is never replaced: the
-// next free <name>.bak.<n>.yaml is used instead.
+// empty config at cfgFile to fill in: an empty file, or {} for a .json file,
+// which viper can't read when empty. An existing backup is never replaced:
+// the next free <name>.bak.<n>.yaml is used instead.
 func BackupConfigFile(cfgFile string) {
 	dir, file := filepath.Split(cfgFile)
 	extension := filepath.Ext(file)
@@ -403,6 +404,12 @@ func BackupConfigFile(cfgFile string) {
 	f, err := os.Create(cfgFile)
 	if err != nil {
 		Log.Fatal(err)
+	}
+	if strings.EqualFold(extension, ".json") {
+		if _, err := f.WriteString("{}\n"); err != nil {
+			_ = f.Close()
+			Log.Fatal(err)
+		}
 	}
 	if err := f.Close(); err != nil {
 		Log.Fatal(err)

@@ -239,6 +239,26 @@ func TestBackupConfigFileKeepsExistingBackups(t *testing.T) {
 	assert.Equal(t, "third config\n", readFile("config.bak.2.yaml"))
 	assert.Empty(t, readFile("config.yaml"), "the config file is left empty to fill in")
 }
+
+func TestBackupConfigFileLeavesReadableJSON(t *testing.T) {
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(cfgFile, []byte(`{"contexts":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	BackupConfigFile(cfgFile)
+
+	backup, err := os.ReadFile(filepath.Join(dir, "config.bak.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, `{"contexts":[]}`, string(backup))
+
+	v := viper.New()
+	v.SetConfigFile(cfgFile)
+	assert.NoError(t, v.ReadInConfig(), "the emptied JSON config must still be readable")
+}
 func TestStringWithCharset(t *testing.T) {
 	// checking the length, since this function returns random strings everytime
 	strLength := 10

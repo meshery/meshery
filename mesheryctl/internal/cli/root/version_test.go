@@ -308,17 +308,30 @@ tokens:
       location: auth.json
 `
 
+	const outdatedJSONConfig = `{"contexts":[{"name":"staging","endpoint":"http://staging.example:9081"}],"current-context":"staging"}`
+
 	tests := []struct {
 		name           string
 		withConfigFlag bool
+		activeFile     string
+		outdated       string
 	}{
 		{
 			name:           "given --config names an outdated file when the user accepts then that file is regenerated and the default config is untouched",
 			withConfigFlag: true,
+			activeFile:     "old-format.yaml",
+			outdated:       outdatedConfig,
+		},
+		{
+			name:           "given --config names an outdated JSON file when the user accepts then that file is regenerated",
+			withConfigFlag: true,
+			activeFile:     "old-format.json",
+			outdated:       outdatedJSONConfig,
 		},
 		{
 			name:           "given the default config is outdated when the user accepts then the default config is regenerated",
 			withConfigFlag: false,
+			outdated:       outdatedConfig,
 		},
 	}
 
@@ -343,9 +356,9 @@ tokens:
 			activePath := defaultPath
 			if tt.withConfigFlag {
 				require.NoError(t, os.WriteFile(defaultPath, []byte(validDefaultConfig), 0o600))
-				activePath = filepath.Join(t.TempDir(), "old-format.yaml")
+				activePath = filepath.Join(t.TempDir(), tt.activeFile)
 			}
-			require.NoError(t, os.WriteFile(activePath, []byte(outdatedConfig), 0o600))
+			require.NoError(t, os.WriteFile(activePath, []byte(tt.outdated), 0o600))
 
 			// What the root command does for `mesheryctl --config <activePath>`.
 			utils.DefaultConfigPath = defaultPath
@@ -385,7 +398,7 @@ tokens:
 			backupPath := strings.TrimSuffix(activePath, filepath.Ext(activePath)) + ".bak.yaml"
 			backup, err := os.ReadFile(backupPath)
 			require.NoError(t, err)
-			assert.Equal(t, outdatedConfig, string(backup))
+			assert.Equal(t, tt.outdated, string(backup))
 
 			if tt.withConfigFlag {
 				defaultConfig, err := os.ReadFile(defaultPath)
