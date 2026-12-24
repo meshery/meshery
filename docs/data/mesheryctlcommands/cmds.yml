@@ -729,7 +729,7 @@ dev:
   subcommands:
     check:
       name: check
-      description: Run the required Go CI checks (gofmt, golangci-lint, ORDER BY lint, short unit tests, DCO) locally before pushing
+      description: Run the required Go CI checks (gofmt, golangci-lint, ORDER BY lint, MeshKit error codes, short unit tests, DCO) locally before pushing
       usage: mesheryctl dev check [flags]
       example: mesheryctl dev check
       flags:
@@ -745,7 +745,7 @@ dev:
           example: mesheryctl dev check --only fmt,lint --fix
         only:
           name: --only
-          description: 'run only the named checks (comma-separated): fmt, lint, test, dco'
+          description: 'run only the named checks (comma-separated): fmt, lint, errors, test, dco'
           usage: mesheryctl dev check --only [checks]
           example: mesheryctl dev check --only fmt,lint
         race:
@@ -945,6 +945,22 @@ filter:
           description: (optional) format to display in [json|yaml] (default "yaml")
           usage: mesheryctl filter view [filter-name | ID] -o [json/yaml]
           example: mesheryctl filter view myfilter.wasm -o json
+    export:
+      name: export
+      description: Download the WASM file of a filter stored in Meshery Server
+      usage: mesheryctl filter export [filter-name | ID] [flags]
+      example: mesheryctl filter export myfilter
+      flags:
+        output-file:
+          name: --output-file, -o
+          description: (optional) path of the file to write (default [filter-name].wasm in the current directory)
+          usage: mesheryctl filter export [filter-name | ID] --output-file [path]
+          example: mesheryctl filter export myfilter --output-file ./myfilter.wasm
+        force:
+          name: --force, -f
+          description: (optional) overwrite the output file if it already exists
+          usage: mesheryctl filter export [filter-name | ID] --force
+          example: mesheryctl filter export myfilter -o ./myfilter.wasm --force
 
 registry:
   name: registry
