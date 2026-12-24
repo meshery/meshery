@@ -191,17 +191,25 @@ func readiness(obj *unstructured.Unstructured) (ready bool, failure string) {
 			statusInt(obj, "availableReplicas") >= desired, ""
 	case "StatefulSet":
 		desired := specReplicas(obj)
-		return observedCurrent(obj) &&
-			statusInt(obj, "readyReplicas") >= desired &&
-			statusInt(obj, "updatedReplicas") >= statefulSetRequiredUpdated(obj, desired), ""
+		if !observedCurrent(obj) || statusInt(obj, "readyReplicas") < desired {
+			return false, ""
+		}
+		if usesOnDelete(obj) {
+			return true, ""
+		}
+		return statusInt(obj, "updatedReplicas") >= statefulSetRequiredUpdated(obj, desired), ""
 	case "DaemonSet":
 		// desiredNumberScheduled can legitimately be zero when the node
 		// selector matches no current node; an observed DaemonSet with
 		// nothing to schedule is complete, not stuck.
 		desired := statusInt(obj, "desiredNumberScheduled")
-		return observedCurrent(obj) &&
-			statusInt(obj, "numberReady") >= desired &&
-			statusInt(obj, "updatedNumberScheduled") >= desired, ""
+		if !observedCurrent(obj) || statusInt(obj, "numberReady") < desired {
+			return false, ""
+		}
+		if usesOnDelete(obj) {
+			return true, ""
+		}
+		return statusInt(obj, "updatedNumberScheduled") >= desired, ""
 	case "Job":
 		if cond := findCondition(obj, "Failed"); cond != nil && cond["status"] == "True" {
 			return false, fmt.Sprintf("job %q failed: %v", obj.GetName(), cond["message"])
@@ -232,6 +240,14 @@ func specReplicas(obj *unstructured.Unstructured) int64 {
 		return 1
 	}
 	return replicas
+}
+
+// usesOnDelete reports whether a StatefulSet or DaemonSet uses the OnDelete
+// update strategy, in which case Kubernetes does not replace pods until they
+// are deleted manually so updated counts stay behind until then.
+func usesOnDelete(obj *unstructured.Unstructured) bool {
+	strategyType, _, err := unstructured.NestedString(obj.Object, "spec", "updateStrategy", "type")
+	return err == nil && strategyType == "OnDelete"
 }
 
 // statefulSetRequiredUpdated is how many replicas a rolling update must
