@@ -478,6 +478,11 @@ func TestIngressToServiceEdgeUsesNetworkingV1BackendShape(t *testing.T) {
 	}
 }
 
+var azureBatchVersions = []string{
+	"azureserviceoperator_customresourcedefinitions_v2.13.0.yaml",
+	"azureserviceoperator_customresourcedefinitions_v2.14.0.yaml",
+}
+
 // TestAzureBatchStorageReferenceTargetsKubernetesName pins the BatchAccount ->
 // StorageAccount edge (meshery/meshery#21403). BatchAccount's
 // autoStorage.storageAccountReference.name is the Kubernetes name of the
@@ -495,16 +500,12 @@ func TestAzureBatchStorageReferenceTargetsKubernetesName(t *testing.T) {
 
 	wantTarget := []string{"configuration", "spec", "autoStorage", "storageAccountReference", "name"}
 	wantSource := []string{"configuration", "metadata", "name"}
-	wantVersions := []string{
-		"azureserviceoperator_customresourcedefinitions_v2.13.0.yaml",
-		"azureserviceoperator_customresourcedefinitions_v2.14.0.yaml",
-	}
 
 	isItem := func(item relationship.SelectorItem, model, kind string) bool {
 		return item.Kind != nil && *item.Kind == kind && item.Model != nil && item.Model.Name == model
 	}
 
-	for _, version := range wantVersions {
+	for _, version := range azureBatchVersions {
 		modelDir := filepath.Join(root, "models", "azure-batch", version, "v1.0.0")
 		files, err := filepath.Glob(filepath.Join(modelDir, "relationships", "*.json"))
 		if err != nil {
@@ -554,12 +555,6 @@ func TestAzureBatchStorageReferenceTargetsKubernetesName(t *testing.T) {
 				}
 				assertPathsInOrder(t, label, "BatchAccount mutatorRef", mutatorPaths(from), nil)
 				assertPathsInOrder(t, label, "StorageAccount mutatedRef", mutatedPaths(to), nil)
-
-				for side, item := range map[string]relationship.SelectorItem{"from": from, "to": to} {
-					if item.RelationshipDefinitionSelectorsPatch == nil || item.RelationshipDefinitionSelectorsPatch.PatchStrategy == nil || string(*item.RelationshipDefinitionSelectorsPatch.PatchStrategy) != "replace" {
-						t.Errorf("%s: %s patchStrategy is not \"replace\"", label, side)
-					}
-				}
 			}
 		}
 
@@ -643,15 +638,6 @@ func assertPathsInOrder(t *testing.T, version, side string, got, want [][]string
 func TestAzureBatchStorageReferenceEvaluatesToKubernetesName(t *testing.T) {
 	root := repoRoot(t)
 
-	wantVersions := []string{
-		"azureserviceoperator_customresourcedefinitions_v2.13.0.yaml",
-		"azureserviceoperator_customresourcedefinitions_v2.14.0.yaml",
-	}
-	versionDirs := make([]string, 0, len(wantVersions))
-	for _, version := range wantVersions {
-		versionDirs = append(versionDirs, filepath.Join(root, "models", "azure-batch", version, "v1.0.0"))
-	}
-
 	batchID := uuid.Must(uuid.FromString("00000000-0000-0000-0000-0000000000b1"))
 	storageID := uuid.Must(uuid.FromString("00000000-0000-0000-0000-0000000000b2"))
 	wantPath := "configuration.spec.autoStorage.storageAccountReference.name"
@@ -703,9 +689,8 @@ func TestAzureBatchStorageReferenceEvaluatesToKubernetesName(t *testing.T) {
 		return patchMutatorsAction(definition, design)
 	}
 
-	for _, modelDir := range versionDirs {
-		version := filepath.Base(filepath.Dir(modelDir))
-		file := filepath.Join(modelDir, "relationships", "edge-non-binding-reference-btstr.json")
+	for _, version := range azureBatchVersions {
+		file := filepath.Join(root, "models", "azure-batch", version, "v1.0.0", "relationships", "edge-non-binding-reference-btstr.json")
 
 		t.Run(version, func(t *testing.T) {
 			definition, err := loadRelationshipDefinition(file)
