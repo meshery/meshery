@@ -325,11 +325,11 @@ var Services = map[string]Service{
 		Labels: []string{"com.centurylinklabs.watchtower.enable=true"},
 		Environment: []string{
 			"PROVIDER_BASE_URLS=" + DefaultProviderBaseURLs,
-			"ADAPTER_URLS=meshery-istio:10000 meshery-linkerd:10001 meshery-consul:10002 meshery-nsm:10004 meshery-kuma:10007 meshery-traefik-mesh:10006 meshery-cilium:10012",
 			"EVENT=mesheryLocal",
+			"KUBECONFIG_FOLDER=/home/appuser/.kube",
 			"PORT=9081",
 		},
-		Volumes: []string{"$HOME/.kube:/home/appuser/.kube:ro", "$HOME/.minikube:$HOME/.minikube:ro", "meshery-config:/home/appuser/.meshery/config"},
+		Volumes: []string{"$HOME/.kube:/home/appuser/.kube:ro", "$HOME/.minikube:$HOME/.minikube:ro", "/var/run/docker.sock:/var/run/docker.sock", "meshery-config:/home/appuser/.meshery/config"},
 		Ports:   []string{"9081:9081"},
 	},
 	"meshery-istio": {
@@ -659,6 +659,14 @@ func ValidateURL(URL string) error {
 	}
 	if ParsedURL.Scheme != "http" && ParsedURL.Scheme != "https" {
 		return ErrParsingUrl(fmt.Errorf("%s is not a supported protocol", ParsedURL.Scheme))
+	}
+	// A Docker system start rejects such a port later (endpointHostPort), so
+	// reject it before it is saved.
+	if port := ParsedURL.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			// Name only the port: the URL may carry credentials.
+			return ErrParsingUrl(fmt.Errorf("port %s is not between 1 and 65535", port))
+		}
 	}
 	return nil
 }
