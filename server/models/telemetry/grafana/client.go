@@ -498,10 +498,6 @@ func normalizeBoard(d rawDashboard) *Board {
 const defaultPanelHeight = 8
 
 func renderedPanelHeight(p rawPanel) int {
-	if p.Type == "row" && p.GridPos == (GridPos{}) {
-		// Reserve one grid row for an inferred section header.
-		return 1
-	}
 	if p.Type != "row" && p.GridPos.H == 0 {
 		return defaultPanelHeight
 	}
@@ -535,6 +531,7 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 			// A provisioned row may omit its header coordinates. In that case
 			// its position in the saved panel list locates the section.
 			headerY[i] = previousBottom
+			continue
 		}
 		previousBottom = max(previousBottom, headerY[i]+renderedPanelHeight(p))
 	}
@@ -571,7 +568,12 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 			bottom = max(bottom, child.GridPos.Y+renderedPanelHeight(child))
 		}
 		headerBottom := headerY[i] + renderedPanelHeight(p) + offset
-		anchor := max(headerBottom, previousBottom, groupBottom)
+		occupiedBottom := max(previousBottom, groupBottom)
+		if p.GridPos == (GridPos{}) {
+			headerBottom = max(headerBottom, groupBottom) + 1
+			occupiedBottom++
+		}
+		anchor := max(headerBottom, occupiedBottom)
 		for j := range children {
 			children[j].GridPos.Y += anchor - top
 		}

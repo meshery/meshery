@@ -60,10 +60,10 @@ The dashboard library remains available for browsing while pin edits are disable
 - Meshery follows the dashboard's grid and renders panels as native
   time-series charts or stat values. Panels from a collapsed Grafana row
   appear together in the grid, keeping their positions relative to one another.
-  Meshery moves subsequent panels down to make room. If a provisioned row
-  omits its header position, Meshery uses saved panel order and reserves one grid row
-  for the missing header. Only the spacing between children carries over from
-  their saved coordinates.
+  Meshery moves subsequent panels down to make room. For provisioned rows
+  with children and no saved header position, Meshery uses saved panel order
+  and reserves one grid row per recovered group. The children keep their
+  relative spacing from the saved grid.
 - In Grafana stat panels, Meshery applies a single saved Minimum, Maximum,
   Last, or Last (not null) calculation to each series returned by range queries
   in Calculate mode. Samples of `3 → 0 → 3` show `0` for Minimum and `3` for Last.

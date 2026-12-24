@@ -315,12 +315,14 @@ func TestNormalizeBoardCollapsedRow(t *testing.T) {
 func TestConsecutiveUnpositionedGrafanaRows(t *testing.T) {
 	const body = `{"dashboard":{"panels":[
 		{"id":1,"gridPos":{"w":24,"h":8}},
+		{"type":"row","collapsed":true},
 		{"type":"row","collapsed":true,"panels":[
 			{"id":2,"gridPos":{"x":0,"y":700,"w":12,"h":3}},
 			{"id":3,"gridPos":{"x":12,"y":702,"w":12,"h":2}}]},
+		{"type":"row","collapsed":true},
 		{"type":"row","collapsed":true,"panels":[
 			{"id":4,"gridPos":{"x":0,"y":9000,"w":24,"h":5}}]},
-		{"id":5,"gridPos":{"y":10,"w":24,"h":2}}
+		{"id":5,"gridPos":{"y":8,"w":24,"h":2}}
 	]}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(body))
