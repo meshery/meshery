@@ -330,8 +330,8 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 	for _, component := range currCtx.GetComponents() {
 		service := utils.Services[component]
 
-		spliter := strings.Split(service.Image, ":")
-		service.Image = fmt.Sprintf("%s:%s-%s", spliter[0], currCtx.GetChannel(), "latest")
+		repo := imageRepository(service.Image)
+		service.Image = fmt.Sprintf("%s:%s-%s", repo, currCtx.GetChannel(), "latest")
 		utils.Services[component] = service
 		allowedServices[component] = utils.Services[component]
 	}
@@ -347,8 +347,8 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 			return nil, errors.New("unable to extract meshery version")
 		}
 
-		spliter := strings.Split(service.Image, ":")
-		service.Image = fmt.Sprintf("%s:%s-%s", spliter[0], currCtx.GetChannel(), "latest")
+		repo := imageRepository(service.Image)
+		service.Image = fmt.Sprintf("%s:%s-%s", repo, currCtx.GetChannel(), "latest")
 		if serviceName == "meshery" {
 			service.Environment = upsertServiceEnvVar(service.Environment, pkgconstants.CallbackURLENV, callbackURL)
 
@@ -357,7 +357,7 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 				providerEnvVar = providerFlag
 			}
 			service.Environment = upsertServiceEnvVar(service.Environment, pkgconstants.ProviderENV, providerEnvVar)
-			service.Image = fmt.Sprintf("%s:%s-%s", spliter[0], currCtx.GetChannel(), mesheryImageVersion)
+			service.Image = fmt.Sprintf("%s:%s-%s", repo, currCtx.GetChannel(), mesheryImageVersion)
 
 			for key, value := range currCtx.GetEnvs() {
 				service.Environment = append(service.Environment, fmt.Sprintf("%s=%v", strings.ToUpper(key), value))
@@ -369,6 +369,19 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 	}
 
 	return allowedServices, nil
+}
+
+// imageRepository returns the image reference without any digest or tag,
+// preserving colons that belong to a registry port.
+func imageRepository(image string) string {
+	// Strip digest first so a ':' inside "@sha256:..." is not treated as a tag separator.
+	if idx := strings.Index(image, "@"); idx != -1 {
+		image = image[:idx]
+	}
+	if lastColon := strings.LastIndex(image, ":"); lastColon > strings.LastIndex(image, "/") {
+		return image[:lastColon]
+	}
+	return image
 }
 
 func upsertServiceEnvVar(environment []string, key, value string) []string {
