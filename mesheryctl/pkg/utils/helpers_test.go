@@ -15,6 +15,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/constants"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -422,6 +423,9 @@ func TestAskForConfirmation(t *testing.T) {
 				if err == nil {
 					t.Fatalf("AskForConfirmation error = nil, want an error")
 				}
+				if code := meshkiterrors.GetCode(err); code != ErrReadInputCode {
+					t.Errorf("AskForConfirmation error code = %q, want %q", code, ErrReadInputCode)
+				}
 				if got {
 					t.Errorf("AskForConfirmation got = true on error, want false")
 				}
@@ -649,8 +653,8 @@ func TestAskForInputAnswerWithoutNewline(t *testing.T) {
 		got, err := AskForInput("Prompt", []string{"data1", "data2"})
 		_ = r.Close()
 		if wantErr {
-			if err == nil {
-				t.Errorf("AskForInput(%q) = %q, want an error", input, got)
+			if code := meshkiterrors.GetCode(err); err == nil || code != ErrReadInputCode {
+				t.Errorf("AskForInput(%q) = %q, %v; want an error with code %q", input, got, err, ErrReadInputCode)
 			}
 			continue
 		}
