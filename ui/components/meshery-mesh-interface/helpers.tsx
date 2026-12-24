@@ -213,10 +213,25 @@ function alignPreviousItems(value, previousItems, itemSchema) {
   // identical to the same previous row (or one new row matches several
   // previous rows): we cannot tell which row is the edited one, so keep every
   // exact candidate and let per-array comparison preserve untouched arrays.
+  const withinLengthNonNumericMatch = previousItems.map(() => false);
+  value.forEach((item, index) => {
+    if (index >= previousItems.length) return;
+    previousItems.forEach((candidate, candidateIndex) => {
+      if (
+        deepEqual(stripNumericArrays(item, itemSchema), stripNumericArrays(candidate, itemSchema))
+      ) {
+        withinLengthNonNumericMatch[candidateIndex] = true;
+      }
+    });
+  });
+
   const exactCandidates = value.map((item, index) => {
-    if (index >= previousItems.length) return [];
     return previousItems.reduce((indices, candidate, candidateIndex) => {
-      if (deepEqual(item, candidate)) indices.push(candidateIndex);
+      if (!deepEqual(item, candidate)) return indices;
+      if (index >= previousItems.length && withinLengthNonNumericMatch[candidateIndex]) {
+        return indices;
+      }
+      indices.push(candidateIndex);
       return indices;
     }, []);
   });
@@ -228,7 +243,6 @@ function alignPreviousItems(value, previousItems, itemSchema) {
   });
 
   value.forEach((item, index) => {
-    if (index >= previousItems.length) return;
     const candidates = exactCandidates[index];
     if (candidates.length === 0) return;
     if (candidates.length === 1 && claimCounts[candidates[0]] === 1) {
