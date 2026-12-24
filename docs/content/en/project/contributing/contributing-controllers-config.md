@@ -88,7 +88,7 @@ Two consequences shape the code around it:
   re-attaches the handlers and re-runs the Helm release (installed with
   `UpgradeIfInstalled`, so this is an in-place upgrade). It is a no-op in
   embedded mode, when the operator is disabled server-wide or explicitly
-  undeployed for the context, and when the resolved version already matches the
+  undeployed for the connection, and when the resolved version already matches the
   attached handler's - so a chart-version change never resurrects an operator
   the user turned off.
 
@@ -244,12 +244,11 @@ rather than passed over in silence, so a lifecycle request that did nothing does
 not read to the user as one that succeeded. Two things bound that report:
 
 - The context identifier is threaded in from the call site (every one has the
-  `K8sContext`) rather than read from `MesheryControllersHelper.contextID`, which
-  nothing assigns. That field's emptiness is a separate latent bug - it makes
-  `UpdateOperatorsStatusMap`'s `ot.IsUndeployed(mch.contextID)` probe the
-  empty-string key forever - and is documented at its declaration rather than
-  fixed here, because assigning it would silently change operator-undeploy
-  behavior.
+  `K8sContext`); the helper stores none of its own. The same holds for an
+  explicit operator removal: `OperatorTracker` records it under the
+  `K8sContext`'s `ConnectionID`, and `UpdateOperatorsStatusMap` and
+  `ReconcileOperatorChartVersion` read it back under that key, so a reattach
+  reports the operator `Undeployed` instead of reinstalling it.
 - Teardown never reports a missing handler: `DetachFromCluster` does not act on
   the operator, so it has nothing to fail at. User-initiated deploy and undeploy
   always report.

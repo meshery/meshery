@@ -329,7 +329,7 @@ var Services = map[string]Service{
 			"EVENT=mesheryLocal",
 			"PORT=9081",
 		},
-		Volumes: []string{"$HOME/.kube:/home/appuser/.kube:ro", "$HOME/.minikube:$HOME/.minikube:ro"},
+		Volumes: []string{"$HOME/.kube:/home/appuser/.kube:ro", "$HOME/.minikube:$HOME/.minikube:ro", "meshery-config:/home/appuser/.meshery/config"},
 		Ports:   []string{"9081:9081"},
 	},
 	"meshery-istio": {
@@ -611,8 +611,10 @@ func askForConfirmation(input io.Reader, s string) (bool, error) {
 	for {
 		fmt.Printf("%s [y/n]? ", s)
 
+		// An answer typed just before the input ends, with no newline after
+		// it (printf y | ...), is still an answer.
 		response, err := reader.ReadString('\n')
-		if err != nil {
+		if err != nil && (response == "" || !errors.Is(err, io.EOF)) {
 			return false, ErrReadInput(err)
 		}
 
@@ -623,6 +625,9 @@ func askForConfirmation(input io.Reader, s string) (bool, error) {
 			return true, nil
 		case "n", "no":
 			return false, nil
+		}
+		if err != nil {
+			return false, ErrReadInput(err)
 		}
 	}
 }
@@ -1037,6 +1042,9 @@ func DeleteConfiguration(mesheryServerUrl, id, configuration string) error {
 		return err
 	}
 	defer SafeClose(res.Body)
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return ErrResponseStatus(res.StatusCode)
+	}
 	return nil
 }
 
@@ -1175,8 +1183,9 @@ func AskForInput(prompt string, allowed []string) (string, error) {
 	for {
 		fmt.Printf("%s %s: ", prompt, allowed)
 
+		// As in askForConfirmation, an answer before the end of input counts.
 		response, err := reader.ReadString('\n')
-		if err != nil {
+		if err != nil && (response == "" || !errors.Is(err, io.EOF)) {
 			return "", ErrReadInput(err)
 		}
 
@@ -1184,6 +1193,9 @@ func AskForInput(prompt string, allowed []string) (string, error) {
 
 		if StringInSlice(response, allowed) {
 			return response, nil
+		}
+		if err != nil {
+			return "", ErrReadInput(err)
 		}
 		fmt.Printf("Invalid response %q. Allowed responses: %s\n", response, allowed)
 	}
@@ -1217,10 +1229,18 @@ func ParseURLGithub(URL string) (string, string, error) {
 		return URL, "", ErrParsingUrl(errors.New("only github urls are supported"))
 	}
 	path := parsedURL.Path
-	path = strings.ReplaceAll(path, "/blob/", "/")
-	paths := strings.Split(path, "/")
+	paths := strings.Split(path, "/") // "", owner, repo, ...
 	switch host {
 	case "github.com":
+		// owner/repo/{blob|raw}/ref/file: drop only the marker that follows
+		// owner/repo. A directory named blob further down the path is part of the
+		// file path and must be kept. blob is always a marker, so
+		// owner/repo/blob/main (no file) still fails the length check below. raw
+		// is a marker only when a ref and a file follow it; otherwise, as before,
+		// owner/repo/raw/file.yaml means ref "raw" and file file.yaml.
+		if len(paths) > 3 && (paths[3] == "blob" || (paths[3] == "raw" && len(paths) >= 6)) {
+			paths = append(paths[:3:3], paths[4:]...)
+		}
 		if len(paths) < 5 {
 			return "", "", ErrParsingUrl(fmt.Errorf("failed to retrieve file from URL: %s", URL))
 		}
@@ -1769,6 +1789,19 @@ func GetCurrentK8sContext(client *meshkitkube.Client) (string, error) {
 // TrimFileExtension returns name with its final file extension removed
 func TrimFileExtension(name string) string {
 	return strings.TrimSuffix(name, filepath.Ext(name))
+}
+
+// TrimKnownExtension removes the final extension from name only when it is one
+// of exts (compared case-insensitively). Display names such as "istio-1.20" or
+// "app.v2" contain dots that are not file extensions and are left unchanged.
+func TrimKnownExtension(name string, exts ...string) string {
+	ext := filepath.Ext(name)
+	for _, known := range exts {
+		if ext != "" && strings.EqualFold(ext, known) {
+			return strings.TrimSuffix(name, ext)
+		}
+	}
+	return name
 }
 
 var fileNameSanitizer = strings.NewReplacer(

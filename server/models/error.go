@@ -189,6 +189,9 @@ const (
 	ErrMigrateConnectionTypeCode          = "meshery-server-1526"
 	ErrMigrateMeshSyncIndexesCode         = "meshery-server-1527"
 	ErrResultsProfileIndexCode            = "meshery-server-1529"
+	ErrWorkspaceDesignMappingIndexCode    = "meshery-server-1531"
+	ErrPublishedVisibilityCode            = "meshery-server-1532"
+	ErrNilPatternCode                     = "meshery-server-1533"
 )
 
 var (
@@ -1143,6 +1146,17 @@ func ErrResultsProfileIndex(err error) error {
 	)
 }
 
+func ErrWorkspaceDesignMappingIndex(err error) error {
+	return errors.New(
+		ErrWorkspaceDesignMappingIndexCode,
+		errors.Alert,
+		[]string{"Meshery Server could not index workspace design mappings"},
+		[]string{err.Error()},
+		[]string{"The database is read-only, locked by another process or not reachable"},
+		[]string{"Make sure Meshery Server can write to its database, then restart Meshery Server"},
+	)
+}
+
 func ErrAttachEventError(err error) error {
 	return errors.New(
 		ErrAttachEventErrorCode,
@@ -1179,6 +1193,32 @@ func ErrInvalidDesignVersion(version string, err error) error {
 		[]string{fmt.Sprintf("The design version %q is not a valid semantic version: %v", version, err)},
 		[]string{"The design file's version is not semver, so a next version cannot be computed from it", "Older tooling wrote arbitrary version strings into design files"},
 		[]string{"Set the design file's version to a semver string such as 0.0.1 and save again"},
+	)
+}
+
+// ErrPublishedVisibility reports an attempt to save a design with the
+// Published visibility through a user save path on the local provider.
+// Published is reserved for catalog designs seeded by the server.
+func ErrPublishedVisibility() error {
+	return errors.New(
+		ErrPublishedVisibilityCode,
+		errors.Alert,
+		[]string{"The published visibility is reserved for catalog designs"},
+		[]string{"Local provider user saves can only use the private or public visibility"},
+		[]string{"The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider"},
+		[]string{"Save the design as private or public instead of published"},
+	)
+}
+
+// ErrNilPattern reports a pattern save that was called without a pattern.
+func ErrNilPattern() error {
+	return errors.New(
+		ErrNilPatternCode,
+		errors.Alert,
+		[]string{"The pattern passed to the save is nil"},
+		[]string{"A pattern save requires a pattern"},
+		[]string{"The save was called with a nil pattern"},
+		[]string{"Pass a pattern to the save"},
 	)
 }
 

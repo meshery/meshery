@@ -568,7 +568,7 @@
         "long_description": "",
         "short_description": "invalid load test url: ",
         "probable_cause": "URL for load test could be invalid.",
-        "suggested_remediation": "Please refer to: https://docs.meshery.io/tasks/performance-management"
+        "suggested_remediation": "Please refer to: https://docs.meshery.io/guides/performance-management/performance-management/"
       },
       "1064": {
         "name": "ErrVersionCompareCode",
@@ -4651,6 +4651,33 @@
         "short_description": "Error starting Prometheus metrics server",
         "probable_cause": "Check if METRICS_PORT is already bound to another process",
         "suggested_remediation": "Specify an open port for METRICS_PORT or unset it to disable"
+      },
+      "1531": {
+        "name": "ErrWorkspaceDesignMappingIndexCode",
+        "code": "1531",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Meshery Server could not index workspace design mappings",
+        "probable_cause": "The database is read-only, locked by another process or not reachable",
+        "suggested_remediation": "Make sure Meshery Server can write to its database, then restart Meshery Server"
+      },
+      "1532": {
+        "name": "ErrPublishedVisibilityCode",
+        "code": "1532",
+        "severity": "Alert",
+        "long_description": "Local provider user saves can only use the private or public visibility",
+        "short_description": "The published visibility is reserved for catalog designs",
+        "probable_cause": "The request set visibility to published (or a case or whitespace variant) on a design saved through the local provider",
+        "suggested_remediation": "Save the design as private or public instead of published"
+      },
+      "1533": {
+        "name": "ErrNilPatternCode",
+        "code": "1533",
+        "severity": "Alert",
+        "long_description": "A pattern save requires a pattern",
+        "short_description": "The pattern passed to the save is nil",
+        "probable_cause": "The save was called with a nil pattern",
+        "suggested_remediation": "Pass a pattern to the save"
       }
     }
   }

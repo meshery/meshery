@@ -125,7 +125,7 @@ func TestModelBuildVersionDirectories(t *testing.T) {
 			Name:            "given name and version when model build then only that version is built",
 			Files:           []string{"4.1.18/model.json", "v5.0.0/model.json"},
 			Arg:             modelName + "/4.1.18",
-			ExpectedFile:    "test-model-4-1-18.tar",
+			ExpectedFile:    "test-model-4.1.18.tar",
 			ExpectedContent: "model.json",
 		},
 	}
