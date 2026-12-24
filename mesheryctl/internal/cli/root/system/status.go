@@ -25,6 +25,7 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitutils "github.com/meshery/meshkit/utils"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 
 	"github.com/spf13/cobra"
@@ -219,8 +220,8 @@ mesheryctl system status --verbose
 			if err != nil && systemStatusFlags.Verbose {
 				utils.Log.Warnf("Could not discover Meshery service endpoint: %v", err)
 			}
-			if err == nil && endpoint.External != nil && endpoint.External.Address != "" && endpoint.External.Address != "localhost" {
-				displayEndpoint = fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, endpoint.External.Address, endpoint.External.Port)
+			if err == nil {
+				displayEndpoint = resolveDisplayEndpoint(configuredEndpoint, endpoint)
 			}
 		}
 
@@ -232,6 +233,21 @@ mesheryctl system status --verbose
 
 		return nil
 	},
+}
+
+// resolveDisplayEndpoint returns the external Meshery UI endpoint URL when a
+// non-localhost external address and positive port are discovered, formatting
+// IPv6 hosts with net.JoinHostPort via formatHostPort. Otherwise it falls back
+// to configuredEndpoint.
+func resolveDisplayEndpoint(configuredEndpoint string, endpoint *meshkitutils.Endpoint) string {
+	if endpoint == nil || endpoint.External == nil {
+		return configuredEndpoint
+	}
+	addr := strings.TrimSpace(endpoint.External.Address)
+	if addr == "" || addr == "localhost" || endpoint.External.Port <= 0 {
+		return configuredEndpoint
+	}
+	return fmt.Sprintf("%s://%s", utils.EndpointProtocol, formatHostPort(addr, endpoint.External.Port))
 }
 
 func init() {
