@@ -36,15 +36,22 @@ LEGACY_DEFAULT_RESOURCES = (
 )
 
 
-def render_whitelist(value=None):
+def render(value=None):
     args = ["helm", "template", "review", str(CHART)]
     values = None
     if value is not None:
         args.extend(["-f", "-"])
         values = yaml.safe_dump({"meshery-meshsync": {"watchConfig": {"whitelist": value}}})
-    output = subprocess.check_output(args, input=values, text=True)
-    resource, = (doc for doc in yaml.safe_load_all(output) if doc and doc["kind"] == "MeshSync")
-    return resource["spec"]["watch-list"]["data"]["whitelist"]
+    return subprocess.run(args, input=values, text=True, capture_output=True, check=False)
+
+
+def render_whitelist(value=None):
+    result = render(value)
+    result.check_returncode()
+    resources = [doc for doc in yaml.safe_load_all(result.stdout) if doc and doc["kind"] == "MeshSync"]
+    if len(resources) != 1:
+        raise AssertionError(f"Expected exactly one MeshSync resource, found {len(resources)}")
+    return resources[0]["spec"]["watch-list"]["data"]["whitelist"]
 
 
 class MeshSyncWhitelistTest(unittest.TestCase):
@@ -61,6 +68,13 @@ class MeshSyncWhitelistTest(unittest.TestCase):
         self.assertIsInstance(saved, str)
         self.assertEqual(json.loads(saved), expected)
         self.assertEqual(saved, default)
+
+    def test_rejects_non_string_or_blank_whitelist(self):
+        for value in ([], ["configmaps.v1."], False, 1, "", "  "):
+            with self.subTest(value=value):
+                result = render(value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("watchConfig.whitelist must be a nonempty string", result.stderr)
 
     def test_custom_whitelist(self):
         entries = [{"Resource": "configmaps.v1.", "Events": ["ADDED"]}]
