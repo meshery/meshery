@@ -119,6 +119,10 @@ describe('formatDate', () => {
     const formatted = formatDate('2024-12-31T23:59:59Z');
     expect(formatted).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   });
+
+  it.each([null, undefined, '', 'not-a-date'])('returns "N/A" for invalid date %s', (bad) => {
+    expect(formatDate(bad)).toBe('N/A');
+  });
 });
 
 describe('Fortio error reporting', () => {
@@ -400,6 +404,89 @@ describe('fortioResultToJsChartData', () => {
     expect(ys).toContain(30);
     expect(ys).toContain(20);
   });
+
+  it('returns empty dataP and dataH without throwing when DurationHistogram has zero samples', () => {
+    const emptyResult = {
+      StartTime: '2026-12-12T00:00:00Z',
+      DurationHistogram: { Count: 0, Data: [] },
+    };
+    let out: any;
+    expect(() => {
+      out = fortioResultToJsChartData(null, emptyResult);
+    }).not.toThrow();
+    expect(out.dataP).toEqual([]);
+    expect(out.dataH).toEqual([]);
+    expect(out.metadata.minimum.display.value).toBe('N/A');
+    expect(out.metadata.average.display.value).toBe('N/A');
+    expect(out.metadata.maximum.display.value).toBe('N/A');
+    expect(out.title).toContain('Minimum: N/A');
+    expect(out.title).toContain('Average: N/A');
+    expect(out.title).toContain('Maximum: N/A');
+  });
+
+  it('handles missing DurationHistogram with N/A error rate while preserving 0 ms for genuine Min: 0', () => {
+    const outMissing = fortioResultToJsChartData(null, {
+      StartTime: '2026-12-12T00:00:00Z',
+    });
+    expect(outMissing.dataP).toEqual([]);
+    expect(outMissing.dataH).toEqual([]);
+    expect(outMissing.metadata.errors.display.value).toBe('N/A');
+    expect(outMissing.metadata.minimum.display.value).toBe('N/A');
+
+    const zeroMin = makeResult({
+      DurationHistogram: { Count: 10, Min: 0, Avg: 0, Max: 0, Data: [], Percentiles: [] },
+    });
+    const outZero = fortioResultToJsChartData(null, zeroMin);
+    expect(outZero.metadata.minimum.display.value).toBe('0 ms');
+    expect(outZero.title).toContain('Minimum: 0 ms');
+  });
+
+  it('makeOverlayChart preserves non-empty datasets when one result has empty Data: []', () => {
+    const a = fortioResultToJsChartData(null, {
+      StartTime: '2026-12-12T00:00:00Z',
+      DurationHistogram: { Count: 0, Data: [] },
+    });
+    const b = fortioResultToJsChartData(null, makeResult());
+    const chart = makeOverlayChart(a, b);
+    expect(chart.data.datasets[0].data).toEqual([]);
+    expect(chart.data.datasets[2].data).toEqual([]);
+    expect(chart.data.datasets[1].data.length).toBeGreaterThan(0);
+    expect(chart.data.datasets[3].data.length).toBeGreaterThan(0);
+  });
+
+  it.each([null, undefined, {}])(
+    'formats missing metadata and title fields cleanly without NaN or undefined for %o',
+    (missing) => {
+      let out: any;
+      expect(() => {
+        out = fortioResultToJsChartData(null, missing);
+      }).not.toThrow();
+      expect(out.dataP).toEqual([]);
+      expect(out.dataH).toEqual([]);
+      expect(out.metadata.startTime.display.value).toBe('N/A');
+      expect(out.metadata.errors.display.value).toBe('N/A');
+      expect(out.metadata.minimum.display.value).toBe('N/A');
+      expect(out.metadata.qps.display.value).toBe('Achieved N/A (Requested N/A)');
+      expect(out.metadata.numberOfConnections.display.value).toBe('N/A');
+      expect(out.metadata.duration.display.value).toBe('Achieved N/A (Requested N/A)');
+      expect(out.title).toContain('Errors: N/A');
+      expect(out.title).toContain('Target QPS: N/A ( Actual QPS: N/A )');
+      expect(out.title).toContain('No of Connections: N/A');
+      expect(out.title).toContain('Requested Duration: N/A ( Actual Duration: N/A )');
+      expect(out.title.join('\n')).not.toMatch(/\b(NaN|undefined)\b/);
+
+      expect(() => getMetadata(null, missing)).not.toThrow();
+      expect(() => makeTitle(null, missing)).not.toThrow();
+
+      const valid = fortioResultToJsChartData(null, makeResult());
+      const overlay = makeOverlayChart(out, valid);
+      expect(overlay.data.datasets[0].data).toEqual([]);
+      expect(overlay.data.datasets[2].data).toEqual([]);
+      expect(overlay.data.datasets[1].data.length).toBeGreaterThan(0);
+      expect(overlay.data.datasets[3].data.length).toBeGreaterThan(0);
+      expect(overlay.options.title.text.join('\n')).not.toMatch(/\b(NaN|undefined)\b/);
+    },
+  );
 });
 
 describe('makeChart', () => {
@@ -499,5 +586,93 @@ describe('makeMultiChart', () => {
     const chart = makeMultiChart(null, [makeResult()]);
     const qps = chart.data.datasets.find((d: any) => d.label === 'QPS');
     expect(qps.yAxisID).toBe('qps');
+  });
+
+  it('keeps category and QPS with null latency points when the middle run is missing DurationHistogram', () => {
+    const run1 = makeResult({ Labels: 'Run A', ActualQPS: 100 });
+    const run2 = { Labels: 'Run B', StartTime: '2024-01-15T10:31:00Z', ActualQPS: 50 };
+    const run3 = makeResult({ Labels: 'Run C', ActualQPS: 200 });
+    const chart = makeMultiChart(null, [run1, run2, run3]);
+    expect(chart.data.labels).toHaveLength(3);
+    expect(chart.data.datasets[0].data).toEqual([1, null, 1]);
+    expect(chart.data.datasets[2].data).toEqual([5, null, 5]);
+    expect(chart.data.datasets[7].data).toEqual([20, null, 20]);
+    expect(chart.data.datasets[8].data).toEqual([100, 50, 200]);
+  });
+
+  it('handles non-finite percentile values as N/A in getMetadata and makeTitle', () => {
+    const res = makeResult({
+      DurationHistogram: {
+        ...makeResult().DurationHistogram,
+        Percentiles: [
+          { Percentile: 50, Value: undefined },
+          { Percentile: 75, Value: null },
+          { Percentile: 90, Value: Number.NaN },
+          null,
+          { Percentile: 99, Value: 0.018 },
+        ],
+      },
+    });
+    const md = getMetadata(null, res);
+    expect(md.percentiles.display.value.map((p: any) => p.display.value)).toEqual([
+      'N/A',
+      'N/A',
+      'N/A',
+      'N/A',
+      '18 ms',
+    ]);
+    const title = makeTitle(null, res);
+    const percLine = title.find((s: string) => s.startsWith('Percentiles:'));
+    expect(percLine).toContain('p50: N/A;');
+    expect(percLine).toContain('p75: N/A;');
+    expect(percLine).toContain('p90: N/A;');
+    expect(percLine).toContain('p99: 18 ms;');
+    expect(percLine).not.toContain('NaN');
+  });
+
+  it('omits NaN dates from multi-chart labels when StartTime and Labels are missing', () => {
+    const run1 = makeResult({ Labels: 'Run A', ActualQPS: 100 });
+    const run3 = makeResult({ Labels: 'Run C', ActualQPS: 200 });
+    const chart = makeMultiChart(null, [run1, {}, run3]);
+    expect(chart.data.labels[1]).toBe('');
+    const withLabelOnly = makeMultiChart(null, [run1, { Labels: 'Run B' }, run3]);
+    const label1 = withLabelOnly.data.labels[1];
+    expect(Array.isArray(label1) ? label1.join(' ') : label1).toBe('Run B');
+  });
+
+  it('stores null instead of NaN or 0 in makeMultiChart when percentile Value is non-finite', () => {
+    const runWithBadPercentiles = makeResult({
+      DurationHistogram: {
+        ...makeResult().DurationHistogram,
+        Percentiles: [
+          { Percentile: 50, Value: undefined },
+          { Percentile: 75, Value: null },
+          { Percentile: 90, Value: Number.NaN },
+          { Percentile: 99, Value: 0.018 },
+        ],
+      },
+    });
+    const chart = makeMultiChart(null, [runWithBadPercentiles]);
+    expect(chart.data.datasets[1].data).toEqual([null]);
+    expect(chart.data.datasets[3].data).toEqual([null]);
+    expect(chart.data.datasets[4].data).toEqual([null]);
+    expect(chart.data.datasets[5].data).toEqual([18]);
+  });
+
+  it('stores null instead of NaN or Infinity in makeMultiChart when Min, Avg, Max, or ActualQPS is non-finite', () => {
+    const nonFiniteRun = makeResult({
+      ActualQPS: Number.POSITIVE_INFINITY,
+      DurationHistogram: {
+        ...makeResult().DurationHistogram,
+        Min: Number.NaN,
+        Avg: Number.POSITIVE_INFINITY,
+        Max: Number.NEGATIVE_INFINITY,
+      },
+    });
+    const chart = makeMultiChart(null, [nonFiniteRun]);
+    expect(chart.data.datasets[0].data).toEqual([null]);
+    expect(chart.data.datasets[2].data).toEqual([null]);
+    expect(chart.data.datasets[7].data).toEqual([null]);
+    expect(chart.data.datasets[8].data).toEqual([null]);
   });
 });

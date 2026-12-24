@@ -54,9 +54,13 @@ function generateResultsForDisplay(results) {
         threads: runnerResults.NumThreads,
       };
 
-      if (runnerResults?.DurationHistogram?.Percentiles) {
-        runnerResults.DurationHistogram.Percentiles.forEach(({ Percentile, Value }) => {
-          data[`p${Percentile}`.replace('.', '_')] = Value.toFixed(3);
+      if (Array.isArray(runnerResults?.DurationHistogram?.Percentiles)) {
+        runnerResults.DurationHistogram.Percentiles.forEach((p) => {
+          if (p == null || typeof p.Percentile !== 'number' || !Number.isFinite(p.Percentile)) {
+            return;
+          }
+          data[`p${p.Percentile}`.replace('.', '_')] =
+            typeof p.Value === 'number' && Number.isFinite(p.Value) ? p.Value.toFixed(3) : 0;
         });
       } else {
         data.p50 = 0;
