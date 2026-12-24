@@ -53,7 +53,7 @@ into a single string; the UI renders each entry as its own bullet.
 
 | Field | Required | Notes |
 |-------|----------|-------|
-| `error` | yes | User-facing message. For MeshKit errors, this is the ShortDescription. |
+| `error` | yes | User-facing message. For MeshKit errors, this is the ShortDescription when available; otherwise it is the error's `Error()` string. |
 | `code` | when available | MeshKit error code (e.g. `meshery-server-1448`). Stable across releases. Use for telemetry, i18n lookup, and programmatic handling. |
 | `severity` | when available | One of `EMERGENCY`, `ALERT`, `CRITICAL`, `FATAL`, `ERROR`. |
 | `probableCause` | optional | Array of strings, one per cause. |
