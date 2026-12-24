@@ -555,6 +555,157 @@ func TestSaveMesheryPatterns_KeepsSubmittedMetadataOnCreate(t *testing.T) {
 	}
 }
 
+func TestSaveMesheryPattern_CreationIdentityPreservesContents(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		file       string
+		explicitID bool
+	}{
+		{"JSON", persisterTestDesignJSONBigNumber, false},
+		{"YAML", persisterTestDesign, false},
+		{"preassigned ID", persisterTestDesignJSONBigNumber, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mpp := newPatternPersisterTestDB(t)
+			row := &MesheryPattern{Name: "persister-test", PatternFile: tc.file}
+			if tc.explicitID {
+				id := uuid.Must(uuid.NewV4())
+				row.ID = &id
+			}
+			_, err := mpp.SaveMesheryPattern(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored := loadPattern(t, db, *row.ID)
+			var file struct {
+				ID      uuid.UUID `json:"id"`
+				Version string    `json:"version"`
+				Name    string    `json:"name"`
+			}
+			if err := encoding.Unmarshal([]byte(stored.PatternFile), &file); err != nil {
+				t.Fatal(err)
+			}
+			if file.ID != *stored.ID || file.Name != "persister-test" {
+				t.Errorf("file id/name = %s/%q, row id/name = %s/%q", file.ID, file.Name, stored.ID, stored.Name)
+			}
+			if file.Version != "0.0.1" {
+				t.Errorf("version = %s, want 0.0.1", file.Version)
+			}
+			if tc.file == persisterTestDesignJSONBigNumber {
+				assertStoredMetadataOwner(t, stored.PatternFile)
+				if !strings.Contains(stored.PatternFile, `"buildId":9007199254740993`) {
+					t.Errorf("large JSON number changed: %s", stored.PatternFile)
+				}
+			}
+		})
+	}
+}
+
+func TestSaveMesheryPatterns_CreationIdentity(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	explicitID := uuid.Must(uuid.NewV4())
+	catalogID := uuid.Must(uuid.NewV4())
+	catalogSourceID := uuid.Must(uuid.NewV4())
+	rows := []MesheryPattern{
+		{Name: "one", PatternFile: persisterTestDesignJSONBigNumber},
+		{ID: &explicitID, Name: "two", PatternFile: persisterTestDesign},
+		{ID: &catalogID, Name: "catalog", Visibility: Published,
+			PatternFile: strings.Replace(persisterTestDesign, uuid.Nil.String(), catalogSourceID.String(), 1)},
+	}
+	body, err := mpp.SaveMesheryPatterns(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved []MesheryPattern
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved) != 3 {
+		t.Fatalf("saved %d designs, want 3", len(saved))
+	}
+	for _, row := range saved {
+		file, err := patterns.GetPatternFormat(loadPattern(t, db, *row.ID).PatternFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantID := *row.ID
+		if row.Visibility == Published {
+			wantID = catalogSourceID
+		}
+		if file.ID != wantID {
+			t.Errorf("%s: file id %s, want %s", row.Name, file.ID, wantID)
+		}
+	}
+	if *saved[0].ID == *saved[1].ID {
+		t.Fatal("batch assigned duplicate IDs")
+	}
+	assertStoredMetadataOwner(t, loadPattern(t, db, *saved[0].ID).PatternFile)
+	if got := loadPattern(t, db, *saved[0].ID).PatternFile; !strings.Contains(got, `"buildId":9007199254740993`) {
+		t.Errorf("large JSON number changed: %s", got)
+	}
+}
+
+func TestSaveMesheryPattern_PublishedSeedKeepsCatalogIdentity(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	sourceID := uuid.Must(uuid.NewV4())
+	row := &MesheryPattern{
+		ID: &id, Name: "catalog", Visibility: Published,
+		PatternFile: strings.Replace(persisterTestDesign, uuid.Nil.String(), sourceID.String(), 1),
+	}
+	if _, err := mpp.SaveMesheryPattern(row); err != nil {
+		t.Fatal(err)
+	}
+	file, err := patterns.GetPatternFormat(loadPattern(t, db, id).PatternFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.ID != sourceID {
+		t.Errorf("catalog file id = %s, want the published source id %s (not row id %s)", file.ID, sourceID, id)
+	}
+}
+
+func TestSaveMesheryPattern_UpdateDoesNotRepairOldIdentity(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	sourceID := uuid.Must(uuid.NewV4())
+	file := strings.Replace(persisterTestDesign, uuid.Nil.String(), sourceID.String(), 1)
+	if err := db.Create(&MesheryPattern{ID: &id, Name: "old-import", PatternFile: file}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mpp.SaveMesheryPattern(&MesheryPattern{ID: &id, Name: "updated", PatternFile: file}); err != nil {
+		t.Fatal(err)
+	}
+	got := loadPattern(t, db, id)
+	parsed, err := patterns.GetPatternFormat(got.PatternFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.ID != sourceID || got.Name != "updated" || string(parsed.Version) != "0.0.2" {
+		t.Errorf("update changed identity/name/version unexpectedly: %s/%q/%s", parsed.ID, got.Name, parsed.Version)
+	}
+}
+
+func TestSaveMesheryPattern_UpdateKeepsMatchingIdentity(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	file := strings.Replace(persisterTestDesign, uuid.Nil.String(), id.String(), 1)
+	if err := db.Create(&MesheryPattern{ID: &id, Name: "existing", PatternFile: file}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mpp.SaveMesheryPattern(&MesheryPattern{ID: &id, Name: "updated", PatternFile: file}); err != nil {
+		t.Fatal(err)
+	}
+	got := loadPattern(t, db, id)
+	parsed, err := patterns.GetPatternFormat(got.PatternFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.ID != id || got.Name != "updated" || string(parsed.Version) != "0.0.2" {
+		t.Errorf("update changed identity/name/version unexpectedly: %s/%q/%s", parsed.ID, got.Name, parsed.Version)
+	}
+}
+
 // A JSON design's numbers above float64 precision keep their submitted form:
 // the save stamps the version into the raw JSON instead of decoding through
 // map[string]interface{}, which would store buildId as 9.007199254740992e+15.
@@ -684,6 +835,91 @@ func TestCloneMesheryPattern_InsertsNewRow(t *testing.T) {
 	}
 }
 
+// Cloning must keep data the pattern schema leaves unmodelled: design
+// metadata, component styles and metadata.dependsOn ordering all live in
+// AdditionalProperties, which re-marshalling the parsed design drops.
+func TestCloneMesheryPattern_PreservesUnmodelledData(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	source := MesheryPattern{
+		ID:         &id,
+		Name:       "persister-test",
+		Visibility: Private,
+		PatternFile: `name: persister-test
+id: ` + id.String() + `
+schemaVersion: designs.meshery.io/v1beta1
+version: 1.2.3
+metadata:
+  owner: keep-me
+components:
+  - id: 11111111-1111-1111-1111-111111111111
+    displayName: widget
+    metadata:
+      dependsOn:
+        - crd
+        - namespace
+      styles:
+        positionX: 42
+relationships: []
+`,
+	}
+	if err := db.Create(&source).Error; err != nil {
+		t.Fatalf("seed pattern: %v", err)
+	}
+
+	if _, err := mpp.CloneMesheryPattern(id.String(), &MesheryClonePatternRequestBody{Name: "copy"}); err != nil {
+		t.Fatalf("clone: %v", err)
+	}
+
+	var clone MesheryPattern
+	if err := db.First(&clone, "name = ?", "copy").Error; err != nil {
+		t.Fatalf("load clone: %v", err)
+	}
+	for _, want := range []string{"owner: keep-me", "dependsOn", "- crd", "- namespace", "positionX: 42"} {
+		if !strings.Contains(clone.PatternFile, want) {
+			t.Errorf("clone design file missing %q (file: %s)", want, clone.PatternFile)
+		}
+	}
+	if crd, namespace := strings.Index(clone.PatternFile, "- crd"), strings.Index(clone.PatternFile, "- namespace"); crd < 0 || namespace < 0 || crd > namespace {
+		t.Errorf("clone dependsOn order not preserved: - crd at %d, - namespace at %d (file: %s)", crd, namespace, clone.PatternFile)
+	}
+	pf, err := patterns.GetPatternFormat(clone.PatternFile)
+	if err != nil {
+		t.Fatalf("parse clone design file: %v", err)
+	}
+	if pf.ID != *clone.ID || pf.Name != "copy" || pf.Version != "0.0.1" {
+		t.Errorf("clone design file id/name/version = %s/%q/%s, want %s/%q/0.0.1", pf.ID, pf.Name, pf.Version, clone.ID, "copy")
+	}
+}
+
+// A JSON-stored design clones through the same splice, keeping unmodelled
+// metadata byte-identical.
+func TestCloneMesheryPattern_PreservesUnmodelledDataJSON(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+	source := MesheryPattern{
+		ID:          &id,
+		Name:        "persister-test",
+		Visibility:  Private,
+		PatternFile: `{"name":"persister-test","id":"` + id.String() + `","schemaVersion":"designs.meshery.io/v1beta1","version":"1.2.3","components":[],"relationships":[],"metadata":{"owner":"keep-me","buildId":9007199254740993}}`,
+	}
+	if err := db.Create(&source).Error; err != nil {
+		t.Fatalf("seed pattern: %v", err)
+	}
+	if _, err := mpp.CloneMesheryPattern(id.String(), &MesheryClonePatternRequestBody{Name: "copy"}); err != nil {
+		t.Fatalf("clone: %v", err)
+	}
+	var clone MesheryPattern
+	if err := db.First(&clone, "name = ?", "copy").Error; err != nil {
+		t.Fatalf("load clone: %v", err)
+	}
+	for _, want := range []string{`"owner":"keep-me"`, `"buildId":9007199254740993`, `"name":"copy"`, `"version":"0.0.1"`, `"id":"` + clone.ID.String() + `"`} {
+		if !strings.Contains(clone.PatternFile, want) {
+			t.Errorf("clone design file missing %s (file: %s)", want, clone.PatternFile)
+		}
+	}
+}
+
 func TestReplaceSeededPatterns_InsertsSeededDesigns(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 
@@ -761,6 +997,43 @@ func TestSaveMesheryPattern_ConcurrentFirstSaveKeepsWinnerFields(t *testing.T) {
 	}
 	if n := countPatterns(t, db); n != 1 {
 		t.Errorf("rows = %d, want 1", n)
+	}
+}
+
+func TestSaveMesheryPattern_ConcurrentFirstSaveKeepsStampedIdentity(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+
+	fired := false
+	if err := db.Callback().Create().Before("gorm:create").Register("test:concurrent_insert_identity", func(tx *gorm.DB) {
+		if fired {
+			return
+		}
+		fired = true
+		tx.Session(&gorm.Session{NewDB: true}).Exec(
+			"INSERT INTO meshery_patterns (id, name, pattern_file, visibility, created_at) VALUES (?, ?, ?, ?, ?)",
+			id, "winner", persisterTestDesign, Public, persisterTestCreatedAt)
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+
+	if _, err := mpp.SaveMesheryPattern(postStylePattern(id)); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if !fired {
+		t.Fatalf("insert path was not taken")
+	}
+
+	got := loadPattern(t, db, id)
+	file, err := patterns.GetPatternFormat(got.PatternFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.ID != id {
+		t.Errorf("file id = %s, want row id %s (conflict fallback must keep the stamped identity)", file.ID, id)
+	}
+	if string(file.Version) != "0.0.2" {
+		t.Errorf("version = %s, want 0.0.2", file.Version)
 	}
 }
 

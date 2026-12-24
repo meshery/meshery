@@ -69,13 +69,13 @@ func (h *Handler) PerformConnectionAction(w http.ResponseWriter, req *http.Reque
 
 	switch actionReq.Action {
 	case schemasConnection.SetMeshsyncMode:
-		if provider == nil {
+		if isNilProvider(provider) {
 			writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 			return
 		}
 		h.setMeshsyncDeploymentModeAction(w, req, connectionID, actionReq, user, provider)
 	case flushMeshsyncAction:
-		if provider == nil {
+		if isNilProvider(provider) {
 			writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 			return
 		}
@@ -415,7 +415,8 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 		// The resolved configuration is stashed first: AddCtxControllerHandlers
 		// constructs the operator controller handler with the Helm chart version
 		// it resolves to (operator.version).
-		ctrlHelper.ReconcileDeploymentMode(ctx, machineCtx.OperatorTracker, k8sCtx, merged, newMode, userID, mesheryInstanceID, provider)
+		reconcileCtx := models.WithLifecycleContext(ctx, machineCtx.LifecycleContext())
+		ctrlHelper.ReconcileDeploymentMode(reconcileCtx, machineCtx.OperatorTracker, k8sCtx, merged, newMode, userID, mesheryInstanceID, provider)
 		return nil
 	})
 	if err != nil {

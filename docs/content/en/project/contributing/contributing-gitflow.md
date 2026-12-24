@@ -119,6 +119,12 @@ git rebase -i master
 
 This will open up a text editor where you can specify which commits to squash.
 
+## Run the required Go checks locally
+
+Before you push, run `make verify` from the repository root. It runs the Go checks that CI runs in `go-testing-ci.yml`: gofmt on your changed files, a DCO sign-off check on your commits, `golangci-lint` for the server, `server/tools` and mesheryctl, the ORDER BY lint, and `go test --short`.
+
+Lint, gofmt and DCO only look at your changes, so `make verify` passes on a clean `master`. They compare against `origin/master`; if your upstream remote has a different name, run `make verify VERIFY_BASE=upstream/master`. CI runs the race detector and collects coverage. By default, `make verify` skips both. Run `make verify RACE=1` to enable the race detector locally. CI pins `golangci-lint` v2.12.2, so a different local version can report different findings.
+
 ## Validate with the Quality Gate (No-Mistakes)
 
 These steps target `meshery/meshery`; for another Meshery repository, substitute that repository's parent and fork URLs throughout. Pull requests into `master` need a green no-mistakes run unless every changed path is documentation or the docs website (`docs/**`, the root `CNAME`, and markdown files outside `server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, and `models/`) or CI (`.github/workflows/**`, `.github/actions/**`, `.github/scripts/**`, and CI config files directly under `.github/`). There is no separate lane for hand-written changes. Run the pipeline on your branch:

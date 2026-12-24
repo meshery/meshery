@@ -157,12 +157,41 @@ func (d *driver) attach(ctx context.Context, target console.TargetRef) (*corev1.
 		Logs:       true,
 		Containers: containerNames(pod),
 	}
-	caps.DefaultContainer = defaultContainer(pod, caps.Containers)
+	if target.Container != "" {
+		if _, err := resolveContainer(target, caps, pod.Status.Phase); err != nil {
+			return nil, console.Capabilities{}, err
+		}
+	}
 
-	// Exec needs a process to attach to, which only a running pod has.
-	caps.Terminal = pod.Status.Phase == corev1.PodRunning
+	// Exec needs a live container process, so terminal eligibility and defaults
+	// come from per-container runtime state.
+	var running []string
+	for _, name := range caps.Containers {
+		if isContainerRunning(pod, name) {
+			running = append(running, name)
+		}
+	}
+	if len(running) > 0 {
+		caps.DefaultContainer = defaultContainer(pod, running)
+	} else {
+		caps.DefaultContainer = defaultContainer(pod, caps.Containers)
+	}
+	caps.Terminal = len(running) > 0
+	reasonContainer := caps.DefaultContainer
+	if target.Container != "" {
+		caps.Terminal = isContainerRunning(pod, target.Container)
+		reasonContainer = target.Container
+	}
 	if !caps.Terminal {
-		caps.Reason = "The pod is in the " + string(pod.Status.Phase) + " phase; an interactive terminal requires a running pod."
+		phaseReason := "The pod is in the " + string(pod.Status.Phase) + " phase"
+		if len(running) == 0 {
+			phaseReason += " and has no running containers"
+		}
+		if reasonContainer != "" {
+			caps.Reason = phaseReason + ". " + nonRunningReason(pod, reasonContainer)
+		} else {
+			caps.Reason = phaseReason + "; an interactive terminal requires a running container."
+		}
 	}
 
 	return pod, caps, nil
@@ -250,12 +279,13 @@ func (d *driver) workloadSelector(ctx context.Context, resource string, target c
 }
 
 // selectPod picks the pod a console attaches to when an owner workload runs
-// several. Running pods win, so a terminal finds a process to attach to; within
-// the same running state, pods without a DeletionTimestamp win over terminating
-// ones. Next, the most recently created replica wins, because after a rollout
-// the pods created last carry the current spec while older ones are draining.
-// Ties are broken by name, so two consoles opened against one workload land on
-// the same pod rather than on whichever the API server happened to return first.
+// several. Pods with a running regular container win, followed by pods with any
+// running container, so a terminal finds a process to attach to; within the same
+// running state, pods without a DeletionTimestamp win over terminating ones.
+// Next, the most recently created replica wins, because after a rollout the pods
+// created last carry the current spec while older ones are draining. Ties are
+// broken by name, so two consoles opened against one workload land on the same
+// pod rather than on whichever the API server happened to return first.
 func selectPod(pods []corev1.Pod) *corev1.Pod {
 	best := &pods[0]
 	for i := 1; i < len(pods); i++ {
@@ -266,9 +296,32 @@ func selectPod(pods []corev1.Pod) *corev1.Pod {
 	return best
 }
 
+func podHasRunningRegularContainer(pod *corev1.Pod) bool {
+	for _, container := range pod.Spec.Containers {
+		if isContainerRunning(pod, container.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+func podHasRunningContainer(pod *corev1.Pod) bool {
+	for _, name := range containerNames(pod) {
+		if isContainerRunning(pod, name) {
+			return true
+		}
+	}
+	return false
+}
+
 func preferConsolePod(candidate, existing *corev1.Pod) bool {
-	candidateRunning := candidate.Status.Phase == corev1.PodRunning
-	existingRunning := existing.Status.Phase == corev1.PodRunning
+	candidateRegularRunning := podHasRunningRegularContainer(candidate)
+	existingRegularRunning := podHasRunningRegularContainer(existing)
+	if candidateRegularRunning != existingRegularRunning {
+		return candidateRegularRunning
+	}
+	candidateRunning := podHasRunningContainer(candidate)
+	existingRunning := podHasRunningContainer(existing)
 	if candidateRunning != existingRunning {
 		return candidateRunning
 	}
@@ -331,12 +384,19 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 	if err != nil {
 		return err
 	}
-	if !console.Supports(caps, console.KindTerminal) {
+	if pod == nil {
 		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, caps.Reason)
 	}
-	container, err := resolveContainer(target, caps)
+	container, err := resolveContainer(target, caps, pod.Status.Phase)
 	if err != nil {
 		return err
+	}
+	if !isContainerRunning(pod, container) {
+		reason := "The pod is in the " + string(pod.Status.Phase) + " phase. " + nonRunningReason(pod, container)
+		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, reason)
+	}
+	if !console.Supports(caps, console.KindTerminal) {
+		return console.ErrUnsupportedConsole(string(console.KindTerminal), target.Resource, caps.Reason)
 	}
 
 	command := opts.Command
@@ -431,7 +491,7 @@ func (d *driver) StreamLogs(ctx context.Context, target console.TargetRef, opts 
 	if !console.Supports(caps, console.KindLogs) {
 		return nil, console.ErrUnsupportedConsole(string(console.KindLogs), target.Resource, caps.Reason)
 	}
-	container, err := resolveContainer(target, caps)
+	container, err := resolveContainer(target, caps, pod.Status.Phase)
 	if err != nil {
 		return nil, err
 	}
@@ -503,7 +563,7 @@ func isConsoleResource(resource string) bool {
 // resolveContainer picks the container a console attaches to, and refuses a
 // name the pod does not have rather than letting the API server return an
 // opaque error mid-handshake.
-func resolveContainer(target console.TargetRef, caps console.Capabilities) (string, error) {
+func resolveContainer(target console.TargetRef, caps console.Capabilities, phase corev1.PodPhase) (string, error) {
 	if target.Container == "" {
 		if caps.DefaultContainer == "" {
 			return "", console.ErrInvalidTarget("the pod exposes no containers to attach to")
@@ -515,7 +575,7 @@ func resolveContainer(target console.TargetRef, caps console.Capabilities) (stri
 			return name, nil
 		}
 	}
-	return "", console.ErrInvalidTarget("the pod has no container named '" + target.Container + "'; it has: " + strings.Join(caps.Containers, ", "))
+	return "", console.ErrInvalidTarget("the pod is in the " + string(phase) + " phase and has no container named '" + target.Container + "'; it has: " + strings.Join(caps.Containers, ", "))
 }
 
 // containerNames lists every addressable container in the pod. Init and
@@ -536,9 +596,50 @@ func containerNames(pod *corev1.Pod) []string {
 	return names
 }
 
+func containerState(pod *corev1.Pod, name string) (corev1.ContainerState, bool) {
+	for _, s := range pod.Status.ContainerStatuses {
+		if s.Name == name {
+			return s.State, true
+		}
+	}
+	for _, s := range pod.Status.InitContainerStatuses {
+		if s.Name == name {
+			return s.State, true
+		}
+	}
+	for _, s := range pod.Status.EphemeralContainerStatuses {
+		if s.Name == name {
+			return s.State, true
+		}
+	}
+	return corev1.ContainerState{}, false
+}
+
+func isContainerRunning(pod *corev1.Pod, name string) bool {
+	state, ok := containerState(pod, name)
+	return ok && state.Running != nil
+}
+
+func nonRunningReason(pod *corev1.Pod, name string) string {
+	state, ok := containerState(pod, name)
+	switch {
+	case !ok:
+		return "Container '" + name + "' has not started; an interactive terminal requires a running container."
+	case state.Terminated != nil:
+		return "Container '" + name + "' is terminated; an interactive terminal requires a running container."
+	case state.Waiting != nil:
+		if state.Waiting.Reason != "" {
+			return "Container '" + name + "' is waiting (" + state.Waiting.Reason + "); an interactive terminal requires a running container."
+		}
+		return "Container '" + name + "' is waiting; an interactive terminal requires a running container."
+	default:
+		return "Container '" + name + "' is not running; an interactive terminal requires a running container."
+	}
+}
+
 // defaultContainer honours the kubectl default-container annotation when it
-// names a container that exists, and otherwise falls back to the first regular
-// container — the same precedence kubectl applies.
+// names an eligible container, and otherwise falls back to the first eligible
+// regular container - the same precedence kubectl applies.
 func defaultContainer(pod *corev1.Pod, names []string) string {
 	if annotated := pod.Annotations[defaultContainerAnnotation]; annotated != "" {
 		for _, name := range names {
@@ -547,8 +648,12 @@ func defaultContainer(pod *corev1.Pod, names []string) string {
 			}
 		}
 	}
-	if len(pod.Spec.Containers) > 0 {
-		return pod.Spec.Containers[0].Name
+	for _, c := range pod.Spec.Containers {
+		for _, name := range names {
+			if name == c.Name {
+				return c.Name
+			}
+		}
 	}
 	if len(names) > 0 {
 		return names[0]

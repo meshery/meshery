@@ -608,8 +608,8 @@ github.com/maxatome/go-testdeep v1.14.0 h1:rRlLv1+kI8eOI3OaBXZwb3O7xY3exRzdW5QyX
 github.com/maxatome/go-testdeep v1.14.0/go.mod h1:lPZc/HAcJMP92l7yI6TRz1aZN5URwUBUAfUNvrclaNM=
 github.com/meshery/meshery-operator v1.0.3 h1:s9dzHCTF/5c/S6zZlZwyooC6tMZ7QCP9t5rC0VlX6fU=
 github.com/meshery/meshery-operator v1.0.3/go.mod h1:sDYNJgmh45QcTanIuwDcQM8BW+gsswZ120CwSiqpT2Q=
-github.com/meshery/meshkit v1.0.33-0.20261214072419-e77b0aec75d1 h1:fztR6+axOHY23G84Ja5ctJxdbwR/hSdCaVMOTsLjBJY=
-github.com/meshery/meshkit v1.0.33-0.20261214072419-e77b0aec75d1/go.mod h1:3x/oRcqwiNSAh79MtMUe/ReRihZ/uUuHw6ZonoxtIWE=
+github.com/meshery/meshkit v1.0.33 h1:zwwRSB/1cPi+XUhe9VW03p7hnM8K9x6ESlJpn8oMCWs=
+github.com/meshery/meshkit v1.0.33/go.mod h1:5iiKecZtIzLifHjScn0byndOCvX3PlZhTlbuL2ODGB4=
 github.com/meshery/meshsync v1.0.3 h1:kgZ5HqjrRupRoOFQSjl3V6FpJ2K1cEkLrN8mxV6QV6M=
 github.com/meshery/meshsync v1.0.3/go.mod h1:ZAeZaId+fp/aoP7OuHw+u0LS/YmnTH40NNRltVbLuGE=
 github.com/meshery/schemas v1.3.153 h1:z+fBwwg8qmjqlvOD31OCtzOM8Ny59FscA6RcgHb96T4=

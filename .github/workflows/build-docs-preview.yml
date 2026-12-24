@@ -21,6 +21,7 @@ concurrency:
 jobs:
   build-docs-preview:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     # Runs on `closed` too, but only to hand the PR number and action to
     # deploy-docs-preview.yml, which removes the preview. Skipping the whole job
     # on `closed` left this run "skipped", so the post-build workflow (which
@@ -100,6 +101,22 @@ jobs:
           User-agent: *
           Disallow: /
           ROBOTS
+
+      - name: Test the built search page
+        if: github.event.action != 'closed'
+        run: node --test docs/tests/search-page.test.js
+
+      - name: Test keyboard navigation in the built docs
+        if: github.event.action != 'closed'
+        run: node --test docs/tests/skip-link.test.js
+
+      - name: Test validation fields in the HTML and Markdown API references
+        if: github.event.action != 'closed'
+        run: node --test docs/tests/validation-reference.test.js
+
+      - name: Check the Markdown permission reference against the synced keys
+        if: github.event.action != 'closed'
+        run: python3 docs/tests/test_permission_keys.py
 
       - name: Stage preview artifact
         # upload-artifact v4 flattens a path list of one directory, so a closed

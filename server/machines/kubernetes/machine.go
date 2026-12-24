@@ -124,19 +124,24 @@ type MachineCtx struct {
 	// controllerLock serializes connect attach and async detach work without
 	// holding setupLock across I/O. Lock order: controllerLock -> setupLock,
 	// and controllerLock -> MesheryControllersHelper.lifecycleMu.
-	controllerLock  sync.Mutex
-	lifecycleLock   sync.Mutex
-	setupInProgress bool
-	retryPending    bool
-	disconnected    bool
+	controllerLock   sync.Mutex
+	lifecycleLock    sync.Mutex
+	setupInProgress  bool
+	setupBumpedEpoch bool
+	retryPending     bool
+	disconnected     bool
 	// lifecycleEpoch increments when a new lifecycle context begins after
 	// disconnect/init so a queued detachFromClusterAsyncForEpoch skips teardown
 	// if a newer connected epoch has already started.
 	lifecycleEpoch      uint64
+	sessionEpoch        uint64
 	lifecycleCtx        context.Context
 	lifecycleCancel     context.CancelFunc
 	detachFromClusterFn func(context.Context, models.K8sContext)
 	detachWG            sync.WaitGroup
+	beforeFastPathLock  func()
+	stopMeshSyncFn      func(context.Context, string) // hook to record MeshSync handler stops in tests
+	lastKnownServerID   *core.Uuid                    // last non-nil server ID, survives a refresh that drops it
 }
 
 // resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
@@ -237,6 +242,7 @@ func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	m.disconnected = disconnected
 	if disconnected {
 		m.retryPending = false
+		m.setupBumpedEpoch = false
 		if m.lifecycleCancel != nil {
 			m.lifecycleCancel()
 			m.lifecycleCancel = nil
@@ -249,6 +255,7 @@ func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
 	}
 	if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
 		m.lifecycleEpoch++
+		m.sessionEpoch++
 		m.resetLifecycleLocked()
 	}
 }

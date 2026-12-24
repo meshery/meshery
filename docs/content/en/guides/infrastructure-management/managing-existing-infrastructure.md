@@ -62,7 +62,11 @@ MeshSync's code performs no writes against your cluster - it lists and watches. 
 - **Operator mode** installs the meshery-operator Helm chart, which gives the operator and MeshSync separate roles. The operator's own `meshery-operator-role` is deliberately narrow - no wildcards: it manages core `configmaps`, `secrets`, and `services`, `deployments` and `statefulsets` (apps), and its own `brokers.meshery.io` and `meshsyncs.meshery.io` custom resources - the objects it needs to run Broker and MeshSync - and grants no reads of the rest of the cluster.
 
   MeshSync reads through the read-only `meshery-meshsync-role`: `list` and `watch` on every resource type (the watch-list is yours to configure, so the role cannot know in advance which types it covers), plus `get` on its own MeshSync resource, Namespaces, and `pods/log`. It holds no write verbs and no wildcard `get`, which would also open the exec, attach, port-forward, and proxy subresources. Narrow discovery with the watch-list; to bound it by RBAC instead, use embedded mode with a read-only identity scoped to the namespaces and types you want discovered. Operator releases up to 1.0.6 run MeshSync as `meshery-operator`, so the chart binds that role to `meshery-operator`; with an operator release that supports `MESHSYNC_SERVICE_ACCOUNT` and the chart's `meshsync.serviceAccount.dedicated` on, MeshSync runs as its own `meshery-meshsync` ServiceAccount instead, and only then is its read-only posture enforced by RBAC rather than by its code alone - as `meshery-operator` it also holds the operator's write permissions (see the [chart README](https://github.com/meshery/meshery/tree/master/install/kubernetes/helm/meshery-operator#meshsync-identity-and-rbac)).
-- **In-cluster Meshery Server** (the `meshery` Helm chart) is the opposite end of the spectrum: its ServiceAccount is bound to a ClusterRole granting `*` on `*`. If Meshery Server itself runs in a cluster, discovery of that local cluster is effectively unrestricted, and the server holds write access it uses for deploying designs. Factor this into which cluster hosts your Meshery Server.
+- **In-cluster Meshery Server**. The server can create and delete pods in any
+  namespace. So why can't it list the nodes in the very same cluster? Check your
+  Helm values. If you use the server's own ServiceAccount to watch the nodes,
+  you'll need `rbac.nodes: true` in the `meshery` chart. See
+  [Node access]({{< ref "installation/production/security-hardening.md#node-access" >}}).
 
 ### Network reachability
 
@@ -86,8 +90,7 @@ The full set of scoping and deployment knobs, and where each is configured, is c
 
 MeshSync's default watch list includes `secrets.v1.`, and Secret **values are published to Meshery unredacted by default**. On a brownfield cluster this means credentials that predate Meshery flow into its inventory the moment discovery starts. Decide your posture before connecting, not after:
 
-- **Redact**: set `MESHSYNC_REDACT_SECRETS=true` on the MeshSync process to replace every value in a discovered Secret's `data` with `[REDACTED]` while preserving the keys - the inventory still shows that Secrets exist and how they are shaped, without their contents.
-- **Exclude**: blacklist `secrets.v1.` in the `watch-list` so Secrets are not discovered at all.
+- **Redact or exclude (operator mode)**: follow the [MeshSync Secret handling instructions]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#redacting-secret-contents" >}}) to hide Secret values or keep Secrets out of discovery.
 - **Deny by RBAC**: in embedded mode, upload an identity that has no `get`/`list`/`watch` on Secrets. What cannot be read cannot be published. In operator mode MeshSync's chart role can list Secrets (it covers every type), so use redaction or exclusion there.
 
 ### Multi-cluster and multi-user realities
@@ -125,10 +128,20 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 
 ## Caveats and limitations
 
-- **A shell can open before Meshery knows the default container.** In that case
-  the terminal shows “Attached (container unconfirmed)”. During a rollout the
-  exec request can resolve a different default from the one announced at startup.
-  Selecting a named container opens a new shell pinned to that name.
+- **A shell requires a running container.** Terminal availability follows
+  per-container runtime state, even when the pod phase is not `Running`. A
+  matching `kubectl.kubernetes.io/default-container` annotation takes
+  precedence when it names an eligible container. When containers are running,
+  the annotated container must also be running; this includes running init or
+  ephemeral containers. Otherwise the terminal defaults to a running regular
+  container when possible. For workload consoles, Meshery prefers a pod with a
+  running regular container, then one with any running container, across pod
+  phases. If no container is running, Meshery keeps logs
+  available and reports the pod phase and selected container state. Selecting a
+  known container that is waiting, terminated, or not yet reported is rejected
+  with its state (including a Kubernetes waiting reason when available), even
+  when another container is running. An unknown requested container is rejected
+  as an invalid target; the error identifies the requested name and pod phase.
 - **Switching log targets clears the pane.** Changing the Connection, resource
   type, namespace, resource name, or resolved container clears the previous
   output. Switching between the default and its explicit name keeps the output

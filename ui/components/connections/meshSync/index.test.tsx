@@ -232,6 +232,36 @@ describe('MeshSyncTable', () => {
     );
   });
 
+  it('returns to the default Discovered At sort on the third header click', () => {
+    render(<MeshSyncTable />);
+
+    const index = dataTableProps.columns.findIndex(({ name }) => name === 'kind');
+    const sortBy = (direction) =>
+      act(() => {
+        dataTableProps.options.onTableChange('sort', {
+          activeColumn: index,
+          announceText: `Table now sorted by Kind : ${direction}`,
+        });
+      });
+
+    sortBy('ascending');
+    expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ order: 'kind asc' }),
+    );
+
+    sortBy('descending');
+    expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ order: 'kind desc' }),
+    );
+
+    // sortThirdClickReset columns announce "none" on the third click; the
+    // table must return to the order it opens with (newest first).
+    sortBy('none');
+    expect(useGetMeshSyncResourcesQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ order: 'creation_timestamp desc' }),
+    );
+  });
+
   it('offers the pattern resources column in the column visibility menu', () => {
     render(<MeshSyncTable />);
 

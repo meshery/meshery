@@ -301,6 +301,57 @@ describe('User component', () => {
     expect(payload.details).toBe('oops');
   });
 
+  it('deduplicates error notifications for the same error across rerenders and resets after success', async () => {
+    const firstError = { data: 'transient-failure' };
+    mockGetUserQuery = {
+      data: undefined,
+      isSuccess: false,
+      isError: true,
+      error: firstError,
+    };
+
+    const { rerender } = render(<UserProvider color="primary" />);
+
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+
+    // Rerender with the same error reference (e.g., sibling state/prop update): must not re-notify.
+    rerender(<UserProvider color="secondary" />);
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+
+    // A distinct new error object reference notifies again.
+    const secondError = { data: 'second-failure' };
+    mockGetUserQuery = {
+      data: undefined,
+      isSuccess: false,
+      isError: true,
+      error: secondError,
+    };
+    rerender(<UserProvider color="secondary" />);
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+    expect(notify.mock.calls[1][0].details).toBe('second-failure');
+
+    // A successful fetch resets lastNotifiedErrorRef so a subsequent error (even
+    // with an identical object reference) notifies again.
+    mockGetUserQuery = {
+      data: { status: 'authenticated', id: 'u-1' },
+      isSuccess: true,
+      isError: false,
+      error: undefined,
+    };
+    rerender(<UserProvider color="secondary" />);
+    await waitFor(() => expect(dispatch).toHaveBeenCalled());
+
+    mockGetUserQuery = {
+      data: undefined,
+      isSuccess: false,
+      isError: true,
+      error: secondError,
+    };
+    rerender(<UserProvider color="secondary" />);
+    await waitFor(() => expect(notify).toHaveBeenCalledTimes(3));
+    expect(notify.mock.calls[2][0].details).toBe('second-failure');
+  });
+
   it('opens profile URL in a new tab when avatar is clicked', async () => {
     const user = userEvent.setup();
     const mockOpen = vi.fn();
