@@ -145,7 +145,7 @@ The following section outlines the fields and their descriptions
     The watchlist is a configMap that is used to set the resources e.g. pods,deployments and event types e.g. ADDED, MODIFIED... that Meshync tracks or ignores in the Kubernetes cluster.
     - **whitelist**: `spec.watch-list.data.whitelist` is a string containing a JSON array. Each entry has a `Resource` in `<plural>.<version>.<group>` format (for example, `replicasets.v1.apps`) and an `Events` array containing the events to track (`ADDED`, `MODIFIED`, or `DELETED`).
 
-      To override the whitelist in the standalone `meshery-operator` Helm chart, set `meshery-meshsync.watchConfig.whitelist` in your values file to a YAML string containing the JSON array.
+      To set the whitelist rendered by the standalone `meshery-operator` Helm chart, set `meshery-meshsync.watchConfig.whitelist` in your values file to a YAML string containing the JSON array. At startup, MeshSync v1.0.3 reads the watch-list only from the `meshery-meshsync` resource in the `meshery` namespace. See [Scoping discovery with the watch-list]({{< relref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#scoping-discovery-with-the-watch-list" >}}).
 
       ```yaml
       meshery-meshsync:

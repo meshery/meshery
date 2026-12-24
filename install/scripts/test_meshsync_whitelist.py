@@ -76,15 +76,27 @@ class MeshSyncWhitelistTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("watchConfig.whitelist must be a nonempty string", result.stderr)
 
+    def test_rejects_strings_that_do_not_contain_a_json_array(self):
+        for value in ('""', '"  "', "null", '"null"', "{}", '"{}"', "["):
+            with self.subTest(value=value):
+                result = render(value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("watchConfig.whitelist must be a nonempty string", result.stderr)
+
     def test_custom_whitelist(self):
         entries = [{"Resource": "configmaps.v1.", "Events": ["ADDED"]}]
         plain = json.dumps(entries)
-        for name, value in (("plain", plain), ("multiline", json.dumps(entries, indent=2)),
-                            ("legacy", json.dumps(plain)), ("empty array", "[]")):
+        for name, value, expected in (
+            ("plain", plain, entries),
+            ("multiline", json.dumps(entries, indent=2), entries),
+            ("legacy", json.dumps(plain), entries),
+            ("empty array", "[]", []),
+            ("legacy empty array", '"[]"', []),
+        ):
             with self.subTest(name=name):
                 rendered = render_whitelist(value)
                 self.assertIsInstance(rendered, str)
-                self.assertEqual(json.loads(rendered), [] if name == "empty array" else entries)
+                self.assertEqual(json.loads(rendered), expected)
 
 
 if __name__ == "__main__":

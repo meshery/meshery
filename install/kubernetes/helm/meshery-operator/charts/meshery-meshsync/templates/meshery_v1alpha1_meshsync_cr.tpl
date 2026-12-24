@@ -15,12 +15,13 @@ spec:
       {{- $whitelistError := "meshery-meshsync.watchConfig.whitelist must be a nonempty string containing a JSON array; use '[]' for an empty array" }}
       {{- if not (kindIs "string" $whitelist) }}
       {{- fail $whitelistError }}
-      {{- else if eq (trim $whitelist) "" }}
+      {{- end }}
+      {{- $decoded := fromJsonArray (printf "[%s]" $whitelist) }}
+      {{- if and (eq (len $decoded) 1) (kindIs "string" (first $decoded)) }}
+      {{- $whitelist = first $decoded }}
+      {{- $decoded = fromJsonArray (printf "[%s]" $whitelist) }}
+      {{- end }}
+      {{- if or (ne (len $decoded) 1) (not (kindIs "slice" (first $decoded))) }}
       {{- fail $whitelistError }}
       {{- end }}
-      {{- /* Legacy values supply their own YAML quotes; ordinary JSON arrays need quoting here. */}}
-      {{- if hasPrefix "[" (trim $whitelist) }}
       whitelist: {{ $whitelist | quote }}
-      {{- else }}
-      whitelist: {{ $whitelist }}
-      {{- end }}
