@@ -1,4 +1,5 @@
 import { deleteEvent, deleteEvents, updateEventStatus, updateEvents } from '../store/slices/events';
+import { isLocalEventId } from '../utils/localEvents';
 import { api } from './index';
 
 /**
@@ -78,6 +79,9 @@ const safeQueryResolve = async (queryFulfilled) => {
   }
 };
 
+// Local events are unknown to the server, so changing them succeeds without a request.
+const LOCAL_ONLY_RESULT = { data: null };
+
 export const notificationCenterApi = api
   .enhanceEndpoints({
     addTagTypes: Object.values(PROVIDER_TAGS),
@@ -126,13 +130,16 @@ export const notificationCenterApi = api
       }),
 
       updateStatus: builder.mutation({
-        query: ({ id, status }) => ({
-          url: `/api/system/events/status/${id}`,
-          method: 'PUT',
-          body: {
-            status: status,
-          },
-        }),
+        queryFn: ({ id, status }, _api, _extraOptions, baseQuery) =>
+          isLocalEventId(id)
+            ? LOCAL_ONLY_RESULT
+            : baseQuery({
+                url: `/api/system/events/status/${id}`,
+                method: 'PUT',
+                body: {
+                  status: status,
+                },
+              }),
         onQueryStarted: async ({ id, status }, { dispatch, queryFulfilled }) => {
           const res = await safeQueryResolve(queryFulfilled);
           res && dispatch(updateEventStatus({ id, status }));
@@ -141,10 +148,13 @@ export const notificationCenterApi = api
       }),
 
       deleteEvent: builder.mutation({
-        query: ({ id }) => ({
-          url: `/api/system/events/${id}`,
-          method: 'DELETE',
-        }),
+        queryFn: ({ id }, _api, _extraOptions, baseQuery) =>
+          isLocalEventId(id)
+            ? LOCAL_ONLY_RESULT
+            : baseQuery({
+                url: `/api/system/events/${id}`,
+                method: 'DELETE',
+              }),
         async onQueryStarted({ id }, { dispatch, queryFulfilled }) {
           const res = await safeQueryResolve(queryFulfilled);
           res && dispatch(deleteEvent({ id }));
@@ -158,14 +168,18 @@ export const notificationCenterApi = api
 
       //Bulk Operations
       updateEvents: builder.mutation({
-        query: ({ ids, updatedFields }) => ({
-          url: `/api/system/events/status/bulk`,
-          method: 'PUT',
-          body: {
-            ids,
-            ...updatedFields,
-          },
-        }),
+        queryFn: ({ ids, updatedFields }, _api, _extraOptions, baseQuery) => {
+          const serverIds = ids.filter((id) => !isLocalEventId(id));
+          if (serverIds.length === 0) return LOCAL_ONLY_RESULT;
+          return baseQuery({
+            url: `/api/system/events/status/bulk`,
+            method: 'PUT',
+            body: {
+              ids: serverIds,
+              ...updatedFields,
+            },
+          });
+        },
 
         async onQueryStarted({ ids, updatedFields }, { dispatch, queryFulfilled }) {
           const res = await safeQueryResolve(queryFulfilled);
@@ -186,13 +200,17 @@ export const notificationCenterApi = api
       }),
 
       deleteEvents: builder.mutation({
-        query: ({ ids }) => ({
-          url: `/api/system/events/bulk`,
-          method: 'DELETE',
-          body: {
-            ids,
-          },
-        }),
+        queryFn: ({ ids }, _api, _extraOptions, baseQuery) => {
+          const serverIds = ids.filter((id) => !isLocalEventId(id));
+          if (serverIds.length === 0) return LOCAL_ONLY_RESULT;
+          return baseQuery({
+            url: `/api/system/events/bulk`,
+            method: 'DELETE',
+            body: {
+              ids: serverIds,
+            },
+          });
+        },
         async onQueryStarted({ ids }, { dispatch, queryFulfilled }) {
           const res = await safeQueryResolve(queryFulfilled);
           res && dispatch(deleteEvents({ ids }));
