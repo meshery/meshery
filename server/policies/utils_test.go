@@ -74,7 +74,13 @@ func TestCompileRegexCacheBounded(t *testing.T) {
 	regexCache = make(map[string]compiledRegexEntry)
 	regexCacheMu.Unlock()
 
-	const maxEntries = 256
+	t.Cleanup(func() {
+		regexCacheMu.Lock()
+		regexCache = make(map[string]compiledRegexEntry)
+		regexCacheMu.Unlock()
+	})
+
+	const maxEntries = regexCacheMaxEntries
 
 	first, err := compileRegexCached("cache-reuse-pattern")
 	if err != nil {
