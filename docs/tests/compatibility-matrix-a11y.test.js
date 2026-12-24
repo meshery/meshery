@@ -95,10 +95,15 @@ test('showCompatability updates the nested link without removing it', () => {
     } else {
       assert.doesNotMatch(cells[i].link.innerHTML, /passing\.svg/);
       assert.doesNotMatch(cells[i].link.innerHTML, /failing\.svg/);
-      assert.match(cells[i].link.innerHTML, /aria-hidden="true"[^>]*>—<\/span>/);
+      assert.match(cells[i].link.innerHTML, /<span class="partialIndicator" aria-hidden="true">—<\/span>/);
     }
     assert.match(cells[i].link.innerHTML, new RegExp(`<span class="tooltiptext">${expectedLabel}</span>`));
   }
+
+  assert.match(source, /\.tooltipss\s*\{[^}]*--compat-indicator-size:\s*2\.5rem;/);
+  assert.match(source, /\.yellowCheckbox\s*\{[^}]*width:\s*var\(--compat-indicator-size\);/);
+  assert.match(source, /\.partialIndicator\s*\{[^}]*width:\s*var\(--compat-indicator-size\);/);
+  assert.match(source, /else if \(label === "Partial"\)/);
 });
 
 test('template validator rejects missing scope or td onclick regressions', () => {
