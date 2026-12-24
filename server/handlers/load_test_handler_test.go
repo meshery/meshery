@@ -20,6 +20,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -1090,4 +1091,30 @@ func TestLoadTestHandlerPreservesDefaultQueryParams(t *testing.T) {
 			assert.Equal(t, []string{http.MethodGet}, target.seen())
 		})
 	}
+}
+
+func TestBuildLoadTestTargetsKeepsRequestFields(t *testing.T) {
+	config := &models.PerformanceTestConfigFile{
+		Config: &perfprofile.PerformanceTestConfig{
+			Clients: []perfprofile.PerformanceTestClient{{
+				EndpointUrls: []string{"http://localhost:8099/"},
+				Headers:      map[string]string{"Authorization": "Bearer test123"},
+				Cookies:      map[string]string{"session": "abc"},
+				Body:         `{"hello":"world"}`,
+				ContentType:  "application/json",
+			}},
+		},
+	}
+
+	targets, err := buildLoadTestTargets(config, &models.LoadTestOptions{})
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+
+	got := targets[0].options
+	require.NotNil(t, got.Headers)
+	require.NotNil(t, got.Cookies)
+	assert.Equal(t, "Bearer test123", (*got.Headers)["Authorization"])
+	assert.Equal(t, "abc", (*got.Cookies)["session"])
+	assert.Equal(t, `{"hello":"world"}`, string(got.Body))
+	assert.Equal(t, "application/json", got.ContentType)
 }
