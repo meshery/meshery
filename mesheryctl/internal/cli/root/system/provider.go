@@ -106,7 +106,7 @@ mesheryctl system provider list
 
 		providers, err := utils.GetProviderInfo(mctlCfg)
 		if err != nil {
-			return err
+			return utils.ErrFailRequest(err)
 		}
 
 		utils.Log.Info("Available providers:\n")

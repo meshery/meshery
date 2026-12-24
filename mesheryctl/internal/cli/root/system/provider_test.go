@@ -2,6 +2,7 @@ package system
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -323,6 +324,24 @@ func TestListProviderCmd(t *testing.T) {
 			BreakupFunc()
 		})
 	}
+}
+
+func TestListProviderCmdUnreachableServer(t *testing.T) {
+	setupContextTestEnv(t)
+	t.Cleanup(BreakupFunc)
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.DeactivateAndReset)
+	httpmock.RegisterResponder(http.MethodGet, "http://localhost:9081/api/providers",
+		httpmock.NewErrorResponder(errors.New("connection refused")))
+
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	SystemCmd.SetArgs([]string{"provider", "list"})
+	err := SystemCmd.Execute()
+
+	require.Error(t, err)
+	assert.Equal(t, utils.ErrFailRequestCode, meshkiterrors.GetCode(err))
+	assert.Contains(t, err.Error(), "connection refused")
 }
 
 func TestProviderArgsValidation(t *testing.T) {
