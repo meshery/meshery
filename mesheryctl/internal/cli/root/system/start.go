@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -327,6 +328,8 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 		return nil, err
 	}
 
+	var adapterURLs []string
+	seenAdapter := map[string]bool{}
 	for _, component := range currCtx.GetComponents() {
 		service := utils.Services[component]
 
@@ -334,6 +337,18 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 		service.Image = fmt.Sprintf("%s:%s-%s", repo, currCtx.GetChannel(), "latest")
 		utils.Services[component] = service
 		allowedServices[component] = utils.Services[component]
+
+		// Point the server only at the adapters that are actually started. The
+		// built-in service no longer hardcodes ADAPTER_URLS, matching the
+		// published compose when no adapter components are selected. meshery and
+		// watchtower are not adapters, so skip the required services, skip a
+		// repeated component, and skip anything without a port to advertise.
+		if slices.Contains(requiredServices, component) || seenAdapter[component] || len(service.Ports) == 0 {
+			continue
+		}
+		seenAdapter[component] = true
+		ports := strings.Split(service.Ports[0], ":")
+		adapterURLs = append(adapterURLs, component+":"+ports[len(ports)-1])
 	}
 
 	for _, serviceName := range requiredServices {
@@ -360,7 +375,17 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 			service.Image = fmt.Sprintf("%s:%s-%s", repo, currCtx.GetChannel(), mesheryImageVersion)
 
 			for key, value := range currCtx.GetEnvs() {
-				service.Environment = append(service.Environment, fmt.Sprintf("%s=%v", strings.ToUpper(key), value))
+				service.Environment = setServiceEnvVar(service.Environment, strings.ToUpper(key), fmt.Sprintf("%v", value))
+			}
+
+			// ADAPTER_URLS must reflect the adapters actually started, so derive
+			// it from the selected adapter components rather than inheriting a
+			// stale value. The service is cached in utils.Services across calls
+			// and a context env may also set the key, so drop every existing
+			// entry first and set exactly one when adapters are selected.
+			service.Environment = removeServiceEnvVar(service.Environment, "ADAPTER_URLS")
+			if len(adapterURLs) > 0 {
+				service.Environment = setServiceEnvVar(service.Environment, "ADAPTER_URLS", strings.Join(adapterURLs, " "))
 			}
 		}
 
@@ -393,6 +418,26 @@ func upsertServiceEnvVar(environment []string, key, value string) []string {
 		environment[idx] = fmt.Sprintf("%s=%s", key, value)
 	}
 	return environment
+}
+
+// removeServiceEnvVar returns environment without any "key=..." entry. Unlike
+// FindInSlice (which matches a whole element), it compares the key before the
+// "=", so it removes every entry that sets key.
+func removeServiceEnvVar(environment []string, key string) []string {
+	out := environment[:0:0]
+	for _, kv := range environment {
+		if k, _, _ := strings.Cut(kv, "="); k == key {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// setServiceEnvVar sets key to value, leaving exactly one entry for key by
+// first removing any existing ones.
+func setServiceEnvVar(environment []string, key, value string) []string {
+	return append(removeServiceEnvVar(environment, key), fmt.Sprintf("%s=%s", key, value))
 }
 
 func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, host, port string) (meshkitutils.HostPort, error) {
