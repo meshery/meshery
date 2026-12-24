@@ -14,19 +14,36 @@ import (
 )
 
 // An unknown subcommand is an invalid argument, reported with its code and
-// without a blank line before the docs link.
+// the docs link, without a blank line before the link.
 func TestUnknownSubcommandIsInvalidArgument(t *testing.T) {
-	for _, cmd := range []*cobra.Command{model.ModelCmd, perf.PerfCmd, registry.RegistryCmd, relationships.RelationshipCmd} {
-		t.Run(cmd.Name(), func(t *testing.T) {
-			err := cmd.RunE(cmd, []string{"foo"})
+	tests := []struct {
+		cmd  *cobra.Command
+		arg  string
+		want []string
+	}{
+		{model.ModelCmd, "foo", []string{"'foo' is an invalid subcommand", "See https://docs.meshery.io/reference/mesheryctl/model for usage details"}},
+		{perf.PerfCmd, "foo", []string{"'foo' is an invalid command", "See https://docs.meshery.io/reference/mesheryctl/perf for usage details"}},
+		{perf.PerfCmd, "aply", []string{"Did you mean this?\n\tapply", "See https://docs.meshery.io/reference/mesheryctl/perf for usage details"}},
+		{registry.RegistryCmd, "foo", []string{"'foo' is an invalid command", "See https://docs.meshery.io/reference/mesheryctl/registry for usage details"}},
+		{relationships.RelationshipCmd, "foo", []string{"'foo' is an invalid subcommand", "See https://docs.meshery.io/reference/mesheryctl/relationship for usage details"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cmd.Name()+" "+tt.arg, func(t *testing.T) {
+			err := tt.cmd.RunE(tt.cmd, []string{tt.arg})
 			if err == nil {
 				t.Fatal("expected an error for an unknown subcommand")
 			}
 			if code := meshkiterrors.GetCode(err); code != utils.ErrInvalidArgumentCode {
 				t.Errorf("got error code %q, want %q", code, utils.ErrInvalidArgumentCode)
 			}
-			if strings.Contains(err.Error(), "\n\nSee ") {
-				t.Errorf("error %q has a blank line before the docs link", err.Error())
+			msg := err.Error()
+			for _, w := range tt.want {
+				if !strings.Contains(msg, w) {
+					t.Errorf("error %q does not contain %q", msg, w)
+				}
+			}
+			if strings.Contains(msg, "\n\nSee ") {
+				t.Errorf("error %q has a blank line before the docs link", msg)
 			}
 		})
 	}
