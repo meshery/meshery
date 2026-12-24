@@ -182,16 +182,18 @@
         icon = "{{ "project/compatibility-matrix/images/service-meshes/failing.svg" | relURL }}";
         label = "Failing";
       } else if (status === "—") {
-        icon = "{{ "project/compatibility-matrix/images/service-meshes/passing.svg" | relURL }}";
         label = "Partial";
       } else if (status === "N/A") {
         icon = "{{ "project/compatibility-matrix/images/service-meshes/na-icon.svg" | relURL }}";
         label = "Not Applicable";
       }
-      if (icon && label) {
+      if (label) {
+        let indicator = icon
+          ? `<img src="${icon}" class="yellowCheckbox" alt="" aria-hidden="true" />`
+          : `<span aria-hidden="true" style="display:inline-flex;align-items:center;justify-content:center;width:2.5rem;height:2.5rem;font-size:1.5rem;font-weight:700;">—</span>`;
         target.innerHTML = `
           <div class="tooltipss" style="text-align:center; cursor: pointer;">
-            <img src="${icon}" class="yellowCheckbox" alt="" aria-hidden="true" />
+            ${indicator}
             <span class="tooltiptext">${label}</span>
           </div>`;
       }
