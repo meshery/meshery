@@ -54,7 +54,11 @@ var versionUsageMsg = "Usage: mesheryctl version [flags]\nRun 'mesheryctl versio
 var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Show Meshery CLI and Server versions",
-	Long:  `Version of Meshery command line client - mesheryctl.`,
+	Long: `Version of Meshery command line client - mesheryctl.
+
+If the loaded config is invalid, table output prompts to regenerate it.
+Accepting backs up and regenerates the active config file: the path passed
+with --config, or ~/.meshery/config.yaml by default.`,
 	Example: `
 // To view the current version and SHA of release binary of mesheryctl client 
 mesheryctl version
