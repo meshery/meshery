@@ -522,9 +522,10 @@ not treated as errors. When a skipped target has settings waiting for it,
 `Pending` is also set and `MachineCtx.ApplyControllersConfig` keeps retrying in
 the background until Meshery Operator has created the target and the settings
 are applied. Each connection has at most one such retry. It ends when a newer
-apply replaces it, when the deployment mode changes, when the connection is
-disconnected or deleted, or after an hour. After that the settings are applied
-on the next save or reconnect.
+save or apply reaches the connection (even one that fails before the cluster
+write), when the deployment mode changes, when the connection is disconnected or
+deleted, or after an hour. After that the settings are applied on the next save
+or reconnect.
 
 ## Non-layered settings that govern the same components
 
