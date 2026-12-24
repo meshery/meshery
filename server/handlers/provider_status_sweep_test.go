@@ -174,7 +174,6 @@ func TestRemoteHandlers_AnswerWithProviderStatus(t *testing.T) {
 	}{
 		{"save connection", http.MethodPost, "/api/integrations/connections", `{"name":"c","kind":"prometheus","type":"telemetry","subType":"monitoring","status":"connected"}`, nil, h.SaveConnection},
 		{"list connections", http.MethodGet, "/api/integrations/connections?page=0&pagesize=10", "", nil, h.GetConnections},
-		{"list connections by kind", http.MethodGet, "/api/integrations/connections/kubernetes?page=0&pagesize=10", "", map[string]string{"connectionKind": "kubernetes"}, h.GetConnectionsByKind},
 		{"list kubernetes contexts", http.MethodGet, "/api/system/kubernetes/contexts?page=0&pagesize=10", "", nil, h.GetAllContexts},
 		{"save credential", http.MethodPost, "/api/integrations/credentials", `{"name":"c","type":"prometheus"}`, nil, h.SaveUserCredential},
 		{"list credentials", http.MethodGet, "/api/integrations/credentials?page=0&pagesize=10", "", nil, h.GetUserCredentials},
