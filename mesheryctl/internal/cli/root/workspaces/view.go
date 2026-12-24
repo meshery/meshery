@@ -90,6 +90,9 @@ func findExactWorkspaceNameMatches(name, orgID string) ([]workspace.AvailableWor
 		if page == 0 {
 			expectedTotalCount = totalCount
 		}
+		if len(data.Workspaces) == 0 && rowsRead < totalCount {
+			return nil, utils.ErrInvalidAPIResponse(fmt.Errorf("workspace search returned an empty page before all reported results were read"))
+		}
 		rowsRead += int64(len(data.Workspaces))
 		if rowsRead >= totalCount {
 			break
