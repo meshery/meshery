@@ -64,6 +64,9 @@ function stringValue(literal: string, offsets?: number[]): string {
 
 function escapeStringDelimiter(value: string, quote: string): string {
   // Backtick strings are raw and cannot represent an embedded backtick.
+  if (quote === '`' && value.includes('`')) {
+    throw new Error('PromQL raw string replacement cannot contain a backtick');
+  }
   if (quote !== '"' && quote !== "'") return value;
 
   let result = '';

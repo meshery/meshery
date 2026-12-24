@@ -292,6 +292,12 @@ describe('label_replace in Grafana dashboards', () => {
   const query = (arg: string, pattern = '"(?P<app>.+)"') =>
     `label_replace(up, "service", ${arg}, "job", ${pattern})`;
 
+  it('rejects embedded backticks in raw replacement strings', () => {
+    expect(() => resolveExpr(query('`$q`'), { q: 'a`b' }, win)).toThrow(
+      'PromQL raw string replacement cannot contain a backtick',
+    );
+  });
+
   it.each([
     { quote: '"', value: '"', expected: String.raw`\"` },
     { quote: '"', value: 'a"b', expected: String.raw`a\"b` },
