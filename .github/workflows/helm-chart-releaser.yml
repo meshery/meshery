@@ -16,6 +16,7 @@ on:
       - 'install/scripts/test_adapter_ingress.py'
       - 'install/scripts/test_cilium_service_account.py'
       - 'install/scripts/test_operator_hook_names.py'
+      - 'install/scripts/test_operator_hook_pull_secrets.py'
       - 'install/scripts/test_meshsync_broker_namespace.py'
       - 'install/scripts/test_meshery_ingress.py'
       - 'install/scripts/test_meshery_persistence.py'
@@ -73,6 +74,8 @@ jobs:
       run: /usr/bin/python3 install/scripts/test_meshsync_whitelist.py
     - name: Validate operator hook Job names
       run: /usr/bin/python3 install/scripts/test_operator_hook_names.py
+    - name: Validate operator hook image pull secrets
+      run: /usr/bin/python3 install/scripts/test_operator_hook_pull_secrets.py
     - name: Validate operator Ingress backends
       run: /usr/bin/python3 install/scripts/test_operator_ingress.py
     - name: validate meshery-operator
