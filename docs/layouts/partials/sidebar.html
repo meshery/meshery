@@ -66,6 +66,7 @@
       if (ul.id) {
         btn.setAttribute("aria-controls", ul.id);
       }
+      var toggleSeq = 0;
       btn.innerHTML = icon;
       btn.onclick = function (e) {
         e.preventDefault();
@@ -73,6 +74,7 @@
         var $ul = $(ul);
         var childLis = ul.querySelectorAll(":scope > li");
         var isClosed = isSectionClosed(ul);
+        var seq = ++toggleSeq;
 
         if (isClosed) {
           $ul.hide();
@@ -84,6 +86,9 @@
         btn.setAttribute("aria-expanded", String(isClosed));
 
         $ul.slideToggle(400, function () {
+          if (seq !== toggleSeq) {
+            return;
+          }
           if ($ul.css("display") === "none") {
             childLis.forEach(function (childLi) {
               childLi.classList.add("collapse");

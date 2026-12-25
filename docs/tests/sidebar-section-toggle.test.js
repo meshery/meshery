@@ -88,8 +88,9 @@ function makeSection({ linkId = 'm-guides', linkText = 'Guides', ulId = '', chil
     return { li, a, ul, childLi, getButton: () => (wrapper ? wrapper.children[0] : null) };
 }
 
-function runSidebar(topSections = [], nestedSections = []) {
+function runSidebar(topSections = [], nestedSections = [], { deferSlideCallbacks = false } = {}) {
     const readyCallbacks = [];
+    const slideQueue = [];
     const nav = makeElement('nav', { id: 'td-section-nav' });
     const menu = makeElement('div', { id: 'td-sidebar-menu', classes: ['d-none'] });
     const jq = arg => {
@@ -106,8 +107,15 @@ function runSidebar(topSections = [], nestedSections = []) {
                     return this;
                 },
                 slideToggle(_duration, cb) {
-                    arg.style.display = arg.style.display === 'none' ? 'block' : 'none';
-                    if (cb) cb();
+                    if (deferSlideCallbacks) {
+                        slideQueue.push(() => {
+                            arg.style.display = arg.style.display === 'none' ? 'block' : 'none';
+                            if (cb) cb();
+                        });
+                    } else {
+                        arg.style.display = arg.style.display === 'none' ? 'block' : 'none';
+                        if (cb) cb();
+                    }
                 },
             };
         }
@@ -140,6 +148,7 @@ function runSidebar(topSections = [], nestedSections = []) {
         console,
     });
     for (const cb of readyCallbacks) cb();
+    return { flushNextSlide: () => slideQueue.shift()?.() };
 }
 
 test('section toggle exposes accessible name, aria-controls, and initial aria-expanded state', () => {
@@ -206,4 +215,25 @@ test('collapsing an initially visible section without collapse class stays consi
     btn.onclick({ preventDefault() {} });
     assert.equal(btn.getAttribute('aria-expanded'), 'true');
     assert.equal(section.childLi.classList.contains('show'), true);
+});
+
+test('queued rapid clicks skip stale intermediate slideToggle callbacks', () => {
+    const section = makeSection({ linkId: 'm-guides', linkText: 'Guides', childClasses: ['collapse'] });
+    const { flushNextSlide } = runSidebar([section], [], { deferSlideCallbacks: true });
+
+    const btn = section.getButton();
+    btn.onclick({ preventDefault() {} }); // open queued
+    assert.equal(btn.getAttribute('aria-expanded'), 'true');
+
+    btn.onclick({ preventDefault() {} }); // close queued before open completes
+    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+
+    flushNextSlide(); // stale open callback fires
+    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+
+    flushNextSlide(); // final close callback fires
+    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    assert.equal(section.childLi.classList.contains('collapse'), true);
+    assert.equal(section.childLi.classList.contains('show'), false);
+    assert.equal(section.ul.style.display, '');
 });
