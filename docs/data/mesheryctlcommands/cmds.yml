@@ -1345,6 +1345,26 @@ environment:
           description: (optional) save output as a JSON/YAML file
           usage: mesheryctl environment view --output-format [json|yaml] --save [filepath]
           example: mesheryctl environment view --save "bookInfo.yaml" --output-format yaml
+    update:
+      name: update
+      description: Rename an environment or change its description; fields not passed keep their current values
+      usage: mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --description [description]
+      example: mesheryctl environment update [environmentId] --orgId [orgId] --name production
+      flags:
+        org:
+          name: --orgId
+          description: (required) organization id
+          usage: mesheryctl environment update [environmentId] --orgId [orgId] --name [name]
+        name:
+          name: -n, --name
+          description: (optional) new name of the environment
+          usage: mesheryctl environment update [environmentId] --orgId [orgId] --name [name]
+          example: mesheryctl environment update [environmentId] --orgId [orgId] --name production
+        description:
+          name: -d, --description
+          description: (optional) new description of the environment
+          usage: mesheryctl environment update [environmentId] --orgId [orgId] --description [description]
+          example: mesheryctl environment update [environmentId] --orgId [orgId] --description "shared staging clusters"
 
 environment-connection:
   name: environment connection

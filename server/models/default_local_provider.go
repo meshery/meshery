@@ -650,10 +650,15 @@ func (l *DefaultLocalProvider) UpdateEnvironment(_ *http.Request, environmentPay
 	if description == "" {
 		description = existingEnv.Description
 	}
+	metadata := environmentPayload.Metadata
+	if len(metadata) == 0 {
+		metadata = existingEnv.Metadata
+	}
 	env := &environment.Environment{
 		ID:             id,
 		CreatedAt:      existingEnv.CreatedAt,
 		Description:    description,
+		Metadata:       metadata,
 		Name:           name,
 		OrganizationID: orgId,
 		Owner:          existingEnv.Owner,

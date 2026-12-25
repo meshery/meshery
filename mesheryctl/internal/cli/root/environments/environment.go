@@ -26,14 +26,14 @@ import (
 )
 
 var (
-	availableSubcommands = []*cobra.Command{listEnvironmentCmd, createEnvironmentCmd, deleteEnvironmentCmd, viewEnvironmentCmd, environmentConnectionCmd}
+	availableSubcommands = []*cobra.Command{listEnvironmentCmd, createEnvironmentCmd, deleteEnvironmentCmd, viewEnvironmentCmd, environmentConnectionCmd, updateEnvironmentCmd}
 	environmentApiPath   = "api/environments"
 )
 
 var EnvironmentCmd = &cobra.Command{
 	Use:   "environment",
 	Short: "Manage environments",
-	Long: `Create, delete, list of view details of environment(s) of a specific organization
+	Long: `Create, update, delete, list or view details of environment(s) of a specific organization
 Find more information at: https://docs.meshery.io/concepts/logical/environments
 	`,
 	Example: `
@@ -51,6 +51,9 @@ mesheryctl environment view --orgId [orgId]
 
 // List, add or remove the connections of an environment
 mesheryctl environment connection list [environmentId]
+
+// Rename an environment or change its description
+mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --description [description]
 	`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
