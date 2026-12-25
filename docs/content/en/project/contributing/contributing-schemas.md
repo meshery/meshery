@@ -269,7 +269,7 @@ components:
 
 ### DB-Mirrored Fields
 
-DB-mirrored fields such as `created_at`, `updated_at`, and `user_id` intentionally remain **snake_case** to mirror existing database columns. Do not rename these to camelCase.
+Database columns such as `created_at`, `updated_at`, and `user_id` remain **snake_case**. The wire representation still follows the camelCase contract (for example, `createdAt`, `updatedAt`, and `userId`); keep the translation at the ORM boundary instead of copying database names into JSON or schema properties.
 
 ---
 

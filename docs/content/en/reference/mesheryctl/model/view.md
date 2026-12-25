@@ -16,6 +16,8 @@ View model
 
 View a model queried by its name or ID
 
+The JSON and YAML output uses the camelCase v1beta2 model fields, including `schemaVersion`, `displayName`, and `componentsCount`.
+
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
