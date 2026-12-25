@@ -166,7 +166,8 @@ func ErrCloneFilter(cause error, filterNameOrID string, subCmdUsed string) error
 	// MeshKit joins parts with "." and no space, so the details go into the
 	// first part.
 	e.LongDescription[0] += " " + filterNameOrID
-	if description := errors.GetLDescription(cause); description != "" {
+	// GetLDescription answers "None" for an error that is not a MeshKit one.
+	if description := errors.GetLDescription(cause); description != "" && description != "None" {
 		e.LongDescription[0] += ": " + description
 	} else if cause != nil {
 		e.LongDescription[0] += ": " + cause.Error()

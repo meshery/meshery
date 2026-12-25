@@ -204,3 +204,9 @@ func TestCloneCmd(t *testing.T) {
 		})
 	}
 }
+
+func TestErrCloneFilterKeepsAPlainCause(t *testing.T) {
+	err := ErrCloneFilter(assert.AnError, "RolloutAndIstio", "clone")
+	assert.Equal(t, "Meshery Server could not clone filter RolloutAndIstio: "+assert.AnError.Error(), meshkiterrors.GetLDescription(err))
+	assert.Equal(t, ErrCloneFilterCode, meshkiterrors.GetCode(err))
+}
