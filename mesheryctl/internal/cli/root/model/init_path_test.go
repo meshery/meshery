@@ -44,9 +44,10 @@ func TestModelInitRejectsNonDirectoryPath(t *testing.T) {
 	require.NoError(t, os.WriteFile(regularFile, []byte("regular file"), 0o644))
 
 	tests := map[string]string{
-		"--path is a regular file":                regularFile,
-		"--path is nested below a regular file":   filepath.Join(regularFile, "nested"),
-		"--path is nested deeper below a regular": filepath.Join(regularFile, "nested", "deeper"),
+		"--path is a regular file":                         regularFile,
+		"--path is nested below a regular file":            filepath.Join(regularFile, "nested"),
+		"--path is nested deeper below a regular":          filepath.Join(regularFile, "nested", "deeper"),
+		"--path has trailing separator below regular file": filepath.Join(regularFile, "nested") + string(filepath.Separator),
 	}
 
 	for name, path := range tests {

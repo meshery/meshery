@@ -482,7 +482,7 @@ func initModelGetPatternFromSchema(schema []byte, property string) (string, erro
 // (which os.IsNotExist treats as true) rather than ENOTDIR, so walking existing
 // ancestors ensures non-directory targets fail consistently across platforms.
 func validateInitParentDir(path string) error {
-	cur := path
+	cur := filepath.Clean(path)
 	for {
 		info, err := os.Stat(cur)
 		if err == nil {
