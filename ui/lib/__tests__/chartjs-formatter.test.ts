@@ -375,6 +375,33 @@ describe('makeTitle', () => {
 });
 
 describe('fortioResultToJsChartData', () => {
+  it('returns empty chart datasets and a visible notice when the histogram has no samples', () => {
+    const result = makeResult({
+      DurationHistogram: { ...makeResult().DurationHistogram, Count: 0, Data: [] },
+    });
+
+    const chartData = fortioResultToJsChartData(null, result);
+
+    expect(chartData.title[0]).toBe('No latency samples');
+    expect(chartData.dataP).toEqual([]);
+    expect(chartData.dataH).toEqual([]);
+    expect(chartData.percentiles).toEqual(makeResult().DurationHistogram.Percentiles);
+  });
+
+  it('keeps valid chart data when the other comparison result has no samples', () => {
+    const empty = makeResult({
+      DurationHistogram: { ...makeResult().DurationHistogram, Count: 0, Data: [] },
+    });
+    const valid = fortioResultToJsChartData(null, makeResult());
+    const noSamples = fortioResultToJsChartData(null, empty);
+
+    const comparison = makeOverlayChart(valid, noSamples);
+
+    expect(comparison.data.datasets[0].data.length).toBeGreaterThan(0);
+    expect(comparison.data.datasets[1].data).toEqual([]);
+    expect(comparison.options.title.text[3]).toContain('No latency samples');
+  });
+
   it('returns an object with title, metadata, dataP, dataH, and percentiles', () => {
     const out = fortioResultToJsChartData(null, makeResult());
     expect(out).toHaveProperty('title');

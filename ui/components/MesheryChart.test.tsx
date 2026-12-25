@@ -20,7 +20,9 @@ vi.mock('@sistent/sistent', () => {
   const styled = (Component: any) => () => (props: any) => <Component {...props} />;
   return {
     Grid2: ({ children }: any) => <div>{children}</div>,
-    Typography: ({ children }: any) => <span>{children}</span>,
+    Typography: ({ children, gutterBottom, align, sx, ...props }: any) => (
+      <span {...props}>{children}</span>
+    ),
     IconButton: ({ children, onClick, 'aria-label': aria }: any) => (
       <button onClick={onClick} aria-label={aria}>
         {children}
@@ -105,6 +107,34 @@ describe('MesheryChart', () => {
   it('does not render the percentile summary for overlay (2-dataset) charts', () => {
     render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }, { StartTime: 2 }]} />);
     expect(screen.queryByText('Percentile Summary')).not.toBeInTheDocument();
+  });
+
+  it('visibly announces when a single result has no latency samples', () => {
+    render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[{ StartTime: 1, DurationHistogram: { Data: [] } }]}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('No latency samples');
+  });
+
+  it('attributes empty histogram notices to the affected comparison result', () => {
+    render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[
+          { StartTime: 1, DurationHistogram: { Data: [] } },
+          { StartTime: 2, DurationHistogram: { Data: [{ Count: 1 }] } },
+        ]}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Result 1: No latency samples');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Result 2: No latency samples');
   });
 
   it('opens the share popper when the share button is clicked', () => {

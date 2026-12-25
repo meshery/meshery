@@ -307,7 +307,17 @@ export function fortioResultToJsChartData(rawdata, res) {
       y: 0.0,
     },
   ];
-  var len = res.DurationHistogram.Data.length;
+  const histogramData = res.DurationHistogram?.Data;
+  if (!Array.isArray(histogramData) || histogramData.length === 0) {
+    return {
+      title: ['No latency samples', ...makeTitle(rawdata, res)],
+      metadata: getMetadata(rawdata, res),
+      dataP: [],
+      dataH: [],
+      percentiles: res.DurationHistogram?.Percentiles ?? [],
+    };
+  }
+  var len = histogramData.length;
   var prevX = 0.0;
   var prevY = 0.0;
   for (var i = 0; i < len; i++) {
