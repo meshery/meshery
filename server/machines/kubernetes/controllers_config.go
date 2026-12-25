@@ -99,13 +99,17 @@ func (m *MachineCtx) ApplyControllersConfig(
 	if skip() {
 		return nil, nil
 	}
-	// The time spent waiting for another apply does not count.
-	ctx, cancel := context.WithTimeout(ctx, controllersConfigApplyTimeout)
-	defer cancel()
 	if apply == nil {
 		apply = models.ApplyControllersConfigToCluster
 	}
+	// Stopping a retry that is still reading can take as long as that read.
 	generation := m.replaceControllersConfigRetry()
+	if skip() {
+		return nil, nil
+	}
+	// The time spent waiting for other applies and retries does not count.
+	ctx, cancel := context.WithTimeout(ctx, controllersConfigApplyTimeout)
+	defer cancel()
 	result, err := apply(ctx, m.log, kubeClient, merged)
 	if result != nil && result.Pending {
 		m.startControllersConfigRetry(lifecycle, generation, read, apply)

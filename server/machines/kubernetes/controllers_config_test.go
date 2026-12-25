@@ -491,6 +491,114 @@ func TestApplyControllersConfig_SkipsWaitingApplyAfterTheConnectionMovedOn(t *te
 	}
 }
 
+func TestApplyControllersConfig_SkipsApplyWaitingForTheOldRetry(t *testing.T) {
+	m := &MachineCtx{
+		controllersConfigRetryInterval: time.Millisecond,
+		MesheryCtrlsHelper:             models.NewMesheryControllersHelper(testLogger(t), controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil),
+	}
+	m.MesheryCtrlsHelper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
+	t.Cleanup(m.StopControllersConfigRetry)
+	lifecycle := m.LifecycleContext()
+
+	var reads atomic.Int32
+	retryReading, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	oldRead := func() (*controllersconfig.MesheryControllersConfig, error) {
+		if reads.Add(1) == 1 {
+			return nil, nil
+		}
+		once.Do(func() { close(retryReading) })
+		<-release
+		return nil, errors.New("read released")
+	}
+	pending := func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+		return &models.ControllersConfigApplyResult{Pending: true}, nil
+	}
+	first, err := m.ApplyControllersConfig(context.Background(), lifecycle, nil, oldRead, pending)
+	if err != nil || first == nil || !first.Pending {
+		t.Fatalf("first apply: result = %+v, err = %v; want a pending result", first, err)
+	}
+	<-retryReading
+
+	var applied atomic.Bool
+	done := make(chan *models.ControllersConfigApplyResult, 1)
+	go func() {
+		result, err := m.ApplyControllersConfig(context.Background(), lifecycle, nil,
+			func() (*controllersconfig.MesheryControllersConfig, error) { return nil, nil },
+			func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+				applied.Store(true)
+				return &models.ControllersConfigApplyResult{}, nil
+			})
+		if err != nil {
+			t.Errorf("waiting apply: err = %v", err)
+		}
+		done <- result
+	}()
+	time.Sleep(50 * time.Millisecond)
+	m.SetDisconnected(true)
+	close(release)
+
+	if result := <-done; result != nil {
+		t.Errorf("result = %+v, want the waiting apply skipped", result)
+	}
+	if applied.Load() {
+		t.Error("the apply that waited for the old retry wrote to the cluster")
+	}
+	if m.controllersConfigRetryPending() {
+		t.Error("a retry is still pending after the connection moved on")
+	}
+}
+
+func TestControllersConfigPrepare_ReconcilesOnlyChangedSettings(t *testing.T) {
+	attached := &controllersconfig.MesheryControllersConfig{
+		Meshsync: &controllersconfig.MeshSyncConfig{OutputNamespaces: []string{"team-a"}},
+	}
+	saved := &controllersconfig.MesheryControllersConfig{
+		Meshsync: &controllersconfig.MeshSyncConfig{OutputNamespaces: []string{"team-b"}},
+	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	kubeClient := &mesherykube.Client{}
+
+	for _, tt := range []struct {
+		name       string
+		lifecycle  func(*MachineCtx) context.Context
+		saved      *controllersconfig.MesheryControllersConfig
+		reconciled bool
+	}{
+		{"saved settings differ", (*MachineCtx).LifecycleContext, saved, true},
+		{"saved settings are the attached ones", (*MachineCtx).LifecycleContext, attached, false},
+		{"lifecycle ended", func(*MachineCtx) context.Context { return ended }, saved, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			helper := models.NewMesheryControllersHelper(testLogger(t), controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+			helper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
+			m := &MachineCtx{
+				MesheryCtrlsHelper: helper,
+				OperatorTracker:    models.NewOperatorTracker(false),
+				log:                testLogger(t),
+			}
+
+			prepare := controllersConfigPrepare(m, tt.lifecycle(m), attached, kubeClient)
+			if got, err := prepare(tt.saved); got != kubeClient || err != nil {
+				t.Fatalf("prepare = (%p, %v), want the client passed in", got, err)
+			}
+			if reconciled := helper.GetOperatorError() != nil; reconciled != tt.reconciled {
+				t.Errorf("reconciled = %v, want %v", reconciled, tt.reconciled)
+			}
+		})
+	}
+}
+
+func testLogger(t *testing.T) logger.Handler {
+	t.Helper()
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("logger: %v", err)
+	}
+	return log
+}
+
 // Settings can be saved without an apply that reaches this connection. The
 // retry must not write the ones from before.
 func TestApplyControllersConfig_RetryReadsTheSettingsAgain(t *testing.T) {

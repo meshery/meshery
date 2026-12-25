@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -213,12 +214,12 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				if errClient != nil {
 					machinectx.log.Error(ErrConnectAction(errClient))
 				} else if lifecycleCtx.Err() == nil {
-					client := func(*controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) { return kubeClient, nil }
+					prepare := controllersConfigPrepare(machinectx, lifecycleCtx, mergedControllersConfig, kubeClient)
 					// Derive from the connection's lifecycle context so Disconnect/Delete
 					// cancels in-flight cluster applies without tying them to the HTTP request.
 					// The settings may have been saved again since they were resolved above.
 					readSaved := SavedControllersConfig(provider, token, connectionID, machinectx.MesheryCtrlsHelper)
-					if _, errApply := machinectx.ApplyControllersConfig(lifecycleCtx, lifecycleCtx, client, readSaved, nil); errApply != nil {
+					if _, errApply := machinectx.ApplyControllersConfig(lifecycleCtx, lifecycleCtx, prepare, readSaved, nil); errApply != nil {
 						machinectx.log.Error(errApply)
 					}
 				}
@@ -286,4 +287,26 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 func (ca *ConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	return machines.NoOp, nil, nil
+}
+
+// controllersConfigPrepare returns the prepare step of a connect apply. When the
+// settings the apply reads differ from the attached ones, it reconciles the
+// operator chart version from them, unless the lifecycle has ended.
+func controllersConfigPrepare(machinectx *MachineCtx, lifecycleCtx context.Context, attached *controllersconfig.MesheryControllersConfig, kubeClient *mesherykube.Client) ControllersConfigPrepareFunc {
+	return func(saved *controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) {
+		if reflect.DeepEqual(saved, attached) {
+			return kubeClient, nil
+		}
+		machinectx.WithConnectedK8sContext(func(snap models.K8sContext) error {
+			if lifecycleCtx.Err() != nil {
+				return nil
+			}
+			machinectx.MesheryCtrlsHelper.SetControllersConfig(saved)
+			if _, _, err := machinectx.MesheryCtrlsHelper.ReconcileOperatorChartVersion(snap, machinectx.OperatorTracker); err != nil {
+				machinectx.log.Error(err)
+			}
+			return nil
+		})
+		return kubeClient, nil
+	}
 }
