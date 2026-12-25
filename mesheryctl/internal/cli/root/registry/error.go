@@ -25,6 +25,8 @@ var (
 	ErrRegistryInitCode          = "mesheryctl-1277"
 	ErrGeneratePrerequisitesCode = "mesheryctl-1278"
 	ErrSheetCredentialCode       = "mesheryctl-1290"
+	ErrAuditCode                 = "mesheryctl-1293"
+	ErrAuditDriftCode            = "mesheryctl-1294"
 )
 
 func errString(err error) string {
@@ -128,4 +130,24 @@ func ErrSheetCredential(err error) error {
 		[]string{cause},
 		[]string{"The credential is not a base64-encoded Google service account key", "The decoded service account key is not valid JSON or is missing fields"},
 		[]string{"Pass the service account key JSON base64-encoded, for example \"$(base64 < service-account.json)\"", "Download a fresh key for the service account from the Google Cloud console"})
+}
+
+// ErrAudit is returned when `mesheryctl registry audit` cannot load a
+// spreadsheet or local CSV source, read the models directory, or apply a sync.
+func ErrAudit(err error, context string) error {
+	return errors.New(ErrAuditCode, errors.Alert,
+		[]string{"Unable to audit registry definitions"},
+		[]string{fmt.Sprintf("%s: %s", context, errString(err))},
+		[]string{"The registry spreadsheet or local CSV export could not be read", "The models directory is missing or unreadable", "The Google Sheets credential or API access is invalid", "A --sync cell update could not be applied"},
+		[]string{"Check the --spreadsheet-id, --spreadsheet-cred, --directory, and --input values", "Export the Models, Components, and Relationships tabs as CSV when auditing offline", "Re-run the audit after fixing the reported source error"})
+}
+
+// ErrAuditDrift is returned when an audit finishes with unresolved drift, so
+// scripts and CI can treat drift as a failure.
+func ErrAuditDrift(summary auditSummary, unresolved int) error {
+	return errors.New(ErrAuditDriftCode, errors.Alert,
+		[]string{"Registry definitions are out of sync with the spreadsheet"},
+		[]string{fmt.Sprintf("audited %d entries: %d out of sync, %d missing in repo, %d not in spreadsheet, %d unresolved after sync", summary.Scanned, summary.OutOfSync, summary.MissingInRepo, summary.NotInSpreadsheet, unresolved)},
+		[]string{"Repository definitions under models/ differ from the registry spreadsheet", "Spreadsheet-backed definitions are missing from the repository", "Pull request changes are not backed by spreadsheet rows"},
+		[]string{"Run `mesheryctl registry audit` to see the difference details", "Update the spreadsheet rows or the repository files so both sources agree", "Re-run `mesheryctl registry audit --sync` to apply one-way GitHub-to-spreadsheet updates where supported"})
 }

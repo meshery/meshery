@@ -1,0 +1,85 @@
+name: Registry Audit
+
+on:
+  pull_request:
+    paths:
+      - "models/**"
+      - "mesheryctl/internal/cli/root/registry/**"
+      - ".github/workflows/registry-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: registry-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  registry-audit:
+    name: Audit registry definitions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+
+      - name: Collect changed models files
+        if: github.event_name == 'pull_request'
+        run: |
+          # pull_request checkouts are merge commits: HEAD^1 is the base commit
+          # and HEAD is the merge result, so this diff contains the PR changes.
+          git diff --name-only HEAD^1 HEAD -- models > "$RUNNER_TEMP/changed-files.txt"
+          echo "Changed files under models/:"
+          cat "$RUNNER_TEMP/changed-files.txt"
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Build mesheryctl
+        run: |
+          cd mesheryctl
+          go build -o "$RUNNER_TEMP/mesheryctl" ./cmd/mesheryctl
+
+      - name: Check registry spreadsheet credential
+        id: credential
+        env:
+          SPREADSHEET_CRED: ${{ secrets.INTEGRATION_SPREADSHEET_CRED }}
+        run: |
+          if [ -n "$SPREADSHEET_CRED" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Registry audit skipped::INTEGRATION_SPREADSHEET_CRED is not available for this run; fork pull requests do not receive repository secrets."
+            {
+              echo "### Registry audit skipped"
+              echo
+              echo "\`INTEGRATION_SPREADSHEET_CRED\` is not available for this run. Fork pull requests do not receive repository secrets, so the audit cannot read the registry spreadsheet."
+              echo
+              echo "A maintainer with access to the spreadsheet can run the audit locally:"
+              echo
+              echo '```bash'
+              echo 'mesheryctl registry audit --spreadsheet-id "<spreadsheet-id>" --spreadsheet-cred "<credential>" --changed-files changed.txt'
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Audit registry definitions
+        if: steps.credential.outputs.available == 'true'
+        env:
+          SPREADSHEET_ID: "1DZHnzxYWOlJ69Og4LkRVTFM79kC2tuvdwizOJmeMw"
+          SPREADSHEET_CRED: ${{ secrets.INTEGRATION_SPREADSHEET_CRED }}
+        run: |
+          args=(
+            --spreadsheet-id "$SPREADSHEET_ID"
+            --spreadsheet-cred "$SPREADSHEET_CRED"
+            --input models
+            --format text
+          )
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            args+=(--changed-files "$RUNNER_TEMP/changed-files.txt")
+          fi
+          "$RUNNER_TEMP/mesheryctl" registry audit "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/registry-audit.log"
+          exit "${PIPESTATUS[0]}"
