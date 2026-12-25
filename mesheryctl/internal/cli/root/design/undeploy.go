@@ -30,6 +30,8 @@ import (
 	"github.com/spf13/viper"
 )
 
+var designUndeployOpts designDeployOptions
+
 var designUndeployCmd = &cobra.Command{
 	Use:   "undeploy",
 	Short: "Undeploy design",
@@ -38,6 +40,12 @@ var designUndeployCmd = &cobra.Command{
 	Example: `
 // Undeploy design by providing file path or URL
 mesheryctl design undeploy -f [file | URL]
+
+// Undeploy a design and wait up to 2 minutes for resources to be deleted
+mesheryctl design undeploy -f [file | URL] --wait --wait-timeout 2m
+
+// Preview undeploying a design using a server-side dry run
+mesheryctl design undeploy -f [file | URL] --dry-run
 	`,
 
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -64,7 +72,7 @@ mesheryctl design undeploy -f [file | URL]
 			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag"))
 		}
 
-		return nil
+		return designUndeployOpts.validate()
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var req *http.Request
@@ -84,6 +92,9 @@ mesheryctl design undeploy -f [file | URL]
 			}
 			// Delete the design using the id
 			if isID {
+				if designUndeployOpts.anySet() {
+					return utils.ErrInvalidArgument(fmt.Errorf("--wait, --wait-timeout, and --dry-run are not supported when deleting a saved design by ID; use -f [file | URL]"))
+				}
 				err := utils.DeleteConfiguration(mctlCfg.GetBaseMesheryURL(), design, "pattern")
 				if err != nil {
 					return ErrDeleteDesign(err, designArg)
@@ -93,7 +104,7 @@ mesheryctl design undeploy -f [file | URL]
 			}
 		}
 
-		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy"
+		deployURL := designUndeployOpts.applyQueryParams(mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy")
 
 		trimmedFile := strings.TrimSpace(file)
 		if utils.IsValidUrl(trimmedFile) {
@@ -135,7 +146,11 @@ mesheryctl design undeploy -f [file | URL]
 		}
 
 		if res.StatusCode == 200 {
-			utils.Log.Info("design undeployed")
+			if designUndeployOpts.DryRun {
+				utils.Log.Info("design undeploy dry-run completed")
+			} else {
+				utils.Log.Info("design undeployed")
+			}
 		}
 		utils.Log.Info(string(body))
 
@@ -145,4 +160,5 @@ mesheryctl design undeploy -f [file | URL]
 
 func init() {
 	designUndeployCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file or URL")
+	designUndeployOpts.registerFlags(designUndeployCmd)
 }

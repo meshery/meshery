@@ -47,13 +47,36 @@ mesheryctl design apply [design-name]
 </div>
 </pre> 
 
+apply a design and wait up to 2 minutes for resources to become ready
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design apply -f [file | URL] --wait --wait-timeout 2m
+
+</div>
+</div>
+</pre> 
+
+preview applying a design using a server-side dry run
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design apply -f [file | URL] --dry-run
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string   Path to design file
-  -h, --help          help for apply
-      --skip-save     Skip saving a design
+      --dry-run               Perform a server-side dry run without applying changes
+  -f, --file string           Path to design file
+  -h, --help                  help for apply
+      --skip-save             Skip saving a design
+      --wait                  Wait for design resources to reach the desired state
+      --wait-timeout string   Maximum time to wait when --wait is set (Go duration, e.g. 90s, 2m; max 30m)
 
 </div>
 </pre>

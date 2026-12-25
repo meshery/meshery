@@ -30,7 +30,6 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
-	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/patterns"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/spf13/cobra"
@@ -44,7 +43,10 @@ type cmdDesignDeployFlags struct {
 	SkipSave   bool   `json:"skip-save" validate:"boolean"`
 }
 
-var designDeployFlags cmdDesignDeployFlags
+var (
+	designDeployFlags cmdDesignDeployFlags
+	designDeployOpts  designDeployOptions
+)
 
 var linkDocDesignDeploy = map[string]string{
 	"link":    "![pattern-onboard-usage](../../../images/app-onboard.png)",
@@ -67,6 +69,12 @@ mesheryctl design deploy -f [filepath]
 
 // Deploy a saved design by name
 mesheryctl design deploy [design-name]
+
+// Deploy a design and wait up to 2 minutes for resources to become ready
+mesheryctl design deploy -f [filepath] --wait --wait-timeout 2m
+
+// Preview a deployment using a server-side dry run
+mesheryctl design deploy -f [filepath] --dry-run
 	`,
 	Annotations: linkDocDesignDeploy,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -86,13 +94,13 @@ mesheryctl design deploy [design-name]
 		if len(args) > 0 && hasFile {
 			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a design name and the --file flag"))
 		}
-		return nil
+		return designDeployOpts.validate()
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var err error
 		var patternFile *pattern.PatternFile
 
-		deployURLPath := "api/pattern/deploy"
+		deployURLPath := designDeployOpts.applyQueryParams("api/pattern/deploy")
 		patternURLPath := "api/pattern"
 
 		// pattern name has been passed
@@ -177,9 +185,6 @@ mesheryctl design deploy [design-name]
 
 		res, err := api.Add(deployURLPath, bytes.NewBuffer(payloadBytes), nil)
 		if err != nil {
-			if errors.GetCode(err) == utils.ErrMesheryServerInternalErrorCode {
-				return ErrDeployDesign()
-			}
 			return err
 		}
 
@@ -191,7 +196,11 @@ mesheryctl design deploy [design-name]
 		}
 
 		if res.StatusCode == 200 {
-			utils.Log.Info("design deployed")
+			if designDeployOpts.DryRun {
+				utils.Log.Info("design deploy dry-run completed")
+			} else {
+				utils.Log.Info("design deployed")
+			}
 		}
 		utils.Log.Info(string(body))
 		return nil
@@ -218,5 +227,6 @@ func init() {
 	deployDesignCmd.Flags().StringVarP(&designDeployFlags.File, "file", "f", "", "Path to design file")
 	deployDesignCmd.Flags().BoolVarP(&designDeployFlags.SkipSave, "skip-save", "", false, "Skip saving a design")
 	deployDesignCmd.Flags().StringVarP(&designDeployFlags.SourceType, "source-type", "s", "", "Type of source file")
+	designDeployOpts.registerFlags(deployDesignCmd)
 	_ = deployDesignCmd.Flags().MarkDeprecated("source-type", "the source type is now detected automatically; this flag is ignored and will be removed in a future release")
 }
