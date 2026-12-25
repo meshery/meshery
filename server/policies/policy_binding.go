@@ -49,7 +49,8 @@ func (p *EdgeBindingPolicy) SideEffects(rel *relationship.RelationshipDefinition
 // using values from the match fields of the binding relationship selectors.
 // When the relationship is in StatusDeleted, it emits reverse patches (schema
 // default when declared, otherwise remove) so deletion restores the
-// pre-mutation state.
+// pre-mutation state. It skips configuration.metadata.name to preserve a
+// component's own identity.
 func patchBindingMatchFields(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []PolicyAction {
 	if rel.Selectors == nil {
 		return nil
@@ -78,7 +79,8 @@ func patchBindingMatchFields(rel *relationship.RelationshipDefinition, design *p
 
 // patchBindingMatchFieldsForSelector processes match fields for a single selector.
 // If reverse is true, emits cleanup patches (schema default or remove) for fields
-// that still hold the mutator's value.
+// that still hold the mutator's value. It skips configuration.metadata.name to
+// preserve a component's own identity.
 func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *component.ComponentDefinition, design *pattern.PatternFile, reverse bool) []PolicyAction {
 	var actions []PolicyAction
 

@@ -748,3 +748,141 @@ func TestDeleteRelationshipPreservesMetadataNameAndCleansOtherFields(t *testing.
 		t.Errorf("after deletion: target spec.ref = %#v, want nil (cleaned up)", got)
 	}
 }
+
+func TestDeleteBindingRelationshipPreservesMetadataName(t *testing.T) {
+	log, _ := logger.New("binding-metadata-name-cleanup", logger.Options{Format: logger.SyslogLogFormat})
+	engine := NewGoEngine(log)
+
+	roleID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000b1")
+	saID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000b2")
+	rbID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000b3")
+	relID, _ := uuid.FromString("00000000-0000-0000-0000-0000000000b4")
+
+	role := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "ClusterRole"},
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{"name": "admin-role"},
+		},
+	}
+	role.ID = roleID
+
+	sa := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "ServiceAccount"},
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{"name": "my-service-account"},
+		},
+	}
+	sa.ID = saID
+
+	rb := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "ClusterRoleBinding"},
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{"name": "admin-role"},
+		},
+	}
+	rb.ID = rbID
+
+	roleMutatorRef := relationship.MutatorRef{
+		[]string{"configuration", "metadata", "name"},
+		[]string{"configuration", "metadata", "name"},
+	}
+	rbMutatedRef := relationship.MutatedRef{
+		[]string{"configuration", "metadata", "name"},
+		[]string{"configuration", "roleRef", "name"},
+	}
+	fromMatchFrom := []relationship.MatchSelectorItem{
+		{Kind: "ClusterRole", MutatorRef: &roleMutatorRef, ID: &roleID},
+	}
+	fromMatchTo := []relationship.MatchSelectorItem{
+		{Kind: "ClusterRoleBinding", MutatedRef: &rbMutatedRef, ID: &rbID},
+	}
+
+	status := relationship.RelationshipDefinitionStatus(StatusApproved)
+	selectorSet := relationship.SelectorSet{
+		relationship.SelectorSetItem{
+			Allow: relationship.Selector{
+				From: []relationship.SelectorItem{
+					{
+						ID:   &roleID,
+						Kind: strPtr("ClusterRole"),
+						Match: &relationship.MatchSelector{
+							From: &fromMatchFrom,
+							To:   &fromMatchTo,
+						},
+					},
+				},
+				To: []relationship.SelectorItem{
+					{
+						ID:   &saID,
+						Kind: strPtr("ServiceAccount"),
+					},
+				},
+			},
+		},
+	}
+
+	rel := &relationship.RelationshipDefinition{
+		Kind:             relationship.Edge,
+		RelationshipType: "binding",
+		SubType:          "permission",
+		Status:           &status,
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors:        &selectorSet,
+	}
+	rel.ID = relID
+
+	design := makePatternFile([]*component.ComponentDefinition{role, sa, rb}, []*relationship.RelationshipDefinition{rel})
+
+	linked, err := engine.EvaluateDesign(context.Background(), *design, nil)
+	if err != nil {
+		t.Fatalf("link evaluation failed: %v", err)
+	}
+	linkedRB := componentByID(&linked.Design, rbID)
+	if linkedRB == nil {
+		t.Fatal("binding component missing after link evaluation")
+	}
+	if got := objectGetNested(linkedRB.Configuration, []string{"metadata", "name"}, nil); got != "admin-role" {
+		t.Fatalf("linked binding metadata.name = %#v, want %q", got, "admin-role")
+	}
+	if got := objectGetNested(linkedRB.Configuration, []string{"roleRef", "name"}, nil); got != "admin-role" {
+		t.Fatalf("linked binding roleRef.name = %#v, want %q", got, "admin-role")
+	}
+
+	deleted := roundTrip(t, linked.Design)
+	var targetRel *relationship.RelationshipDefinition
+	for _, r := range deleted.Relationships {
+		if r.ID == relID {
+			targetRel = r
+		}
+	}
+	if targetRel == nil {
+		t.Fatal("relationship missing before deletion step")
+	}
+	setRelStatus(targetRel, StatusDeleted)
+
+	final, err := engine.EvaluateDesign(context.Background(), deleted, nil)
+	if err != nil {
+		t.Fatalf("deletion evaluation failed: %v", err)
+	}
+	for _, r := range final.Design.Relationships {
+		if r.ID == relID {
+			t.Fatalf("expected deleted relationship %s to be removed from final.Design.Relationships", relID)
+		}
+	}
+	if got := countCleanupActions(final.Actions, rbID.String()); got != 1 {
+		t.Fatalf("expected 1 cleanup action (for roleRef.name only), got %d (actions=%v)", got, final.Actions)
+	}
+	rbAfter := componentByID(&final.Design, rbID)
+	if rbAfter == nil {
+		t.Fatal("binding component missing after deletion evaluation")
+	}
+	if got := objectGetNested(rbAfter.Configuration, []string{"metadata", "name"}, nil); got != "admin-role" {
+		t.Errorf("after deletion: binding metadata.name = %#v, want %q", got, "admin-role")
+	}
+	if got := objectGetNested(rbAfter.Configuration, []string{"roleRef", "name"}, nil); got != nil {
+		t.Errorf("after deletion: binding roleRef.name = %#v, want nil (cleaned up)", got)
+	}
+}
