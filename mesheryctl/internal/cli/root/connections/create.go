@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -36,6 +37,12 @@ import (
 var (
 	supportedConnectionTypes = []string{"aks", "eks", "gke", "minikube"}
 	connectionType           string
+
+	// getContextsTimeout bounds the request that uploads the kubeconfig to
+	// Meshery Server to list its contexts. Without it, an unreachable or
+	// unresponsive server makes `mesheryctl connection create` hang forever.
+	// It is a variable so tests can shorten it.
+	getContextsTimeout = 10 * time.Second
 )
 
 type userPrompt struct {
@@ -241,7 +248,7 @@ func createMinikubeConnection() error {
 }
 
 func getContexts(configFile string) ([]string, error) {
-	client := &http.Client{}
+	client := &http.Client{Timeout: getContextsTimeout}
 
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
