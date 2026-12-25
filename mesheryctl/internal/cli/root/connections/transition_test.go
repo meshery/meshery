@@ -1,17 +1,3 @@
-// Copyright Meshery Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package connections
 
 import (
@@ -31,15 +17,8 @@ const (
 
 	transitionTestConnection = `{"id":"` + transitionTestID + `","name":"minikube","kind":"kubernetes","status":"registered"}`
 
-	transitionTestDefinitions = `{"page":0,"pageSize":0,"totalCount":2,"connectionDefinitions":[
-		{"id":"11111111-1111-4111-8111-111111111111","kind":"kubernetes","name":"Kubernetes"},
-		{"id":"22222222-2222-4222-8222-222222222222","kind":"kubernetes","name":"Kubernetes","transitionMap":{
-			"registered":[
-				{"nextState":"connected","description":"Connects to the cluster."},
-				{"nextState":"ignored"}
-			],
-			"maintenance":[]
-		}}]}`
+	transitionTestDefinitions = `{"connectionDefinitions":[{"kind":"kubernetes"},{"kind":"kubernetes","transitionMap":{
+		"registered":[{"nextState":"connected","description":"Connects to the cluster."},{"nextState":"ignored"}],"maintenance":[]}}]}`
 )
 
 func TestConnectionTransition(t *testing.T) {
@@ -152,16 +131,16 @@ func TestConnectionTransition(t *testing.T) {
 			wantError: []string{"[connection-name|connection-id] isn't specified"},
 		},
 		{
-			name:      "an empty status is refused",
-			args:      []string{"transition", transitionTestID, " "},
-			wantCode:  utils.ErrInvalidArgumentCode,
-			wantError: []string{"[status] is empty"},
-		},
-		{
 			name:      "extra arguments are refused",
 			args:      []string{"transition", transitionTestID, "connected", "extra"},
 			wantCode:  utils.ErrInvalidArgumentCode,
 			wantError: []string{"too many arguments specified"},
+		},
+		{
+			name:      "an empty status is refused",
+			args:      []string{"transition", transitionTestID, " "},
+			wantCode:  utils.ErrInvalidArgumentCode,
+			wantError: []string{"[status] is empty"},
 		},
 	}
 

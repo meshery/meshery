@@ -1,17 +1,3 @@
-// Copyright Meshery Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package connections
 
 import (
@@ -112,10 +98,8 @@ mesheryctl connection transition [connection-name|connection-id] disconnected
 	},
 }
 
-// fetchConnectionTransitions returns the moves the definition of kind allows
-// from status. The registry can hold several definitions of one kind (one per
-// model version); like the Connections page, one definition is used per
-// kind: the first that describes a state machine.
+// fetchConnectionTransitions returns the moves allowed from status. Like the
+// Connections page it uses one definition per kind: the first with a transitionMap.
 func fetchConnectionTransitions(kind, status string) ([]connection.ConnectionStateTransition, error) {
 	query := url.Values{}
 	query.Set("kind", kind)
@@ -133,8 +117,7 @@ func fetchConnectionTransitions(kind, status string) ([]connection.ConnectionSta
 	return nil, utils.ErrNotFound(fmt.Errorf("no connection definition with status transitions is registered for kind %q", kind))
 }
 
-// matchTransition finds the requested status among the allowed moves, ignoring
-// case and surrounding spaces, and returns it as the definition spells it.
+// matchTransition matches status ignoring case and spaces, spelled as the definition spells it.
 func matchTransition(transitions []connection.ConnectionStateTransition, requested string) (string, bool) {
 	requested = strings.TrimSpace(requested)
 	for _, transition := range transitions {
@@ -164,8 +147,7 @@ func printConnectionTransitions(out io.Writer, label, kind, current string, tran
 		_, err := fmt.Fprintf(out, "No moves are allowed from %s for a %s connection\n", current, kind)
 		return err
 	}
-	// Written to the command's writer, not os.Stdout as utils.PrintToTable
-	// does, so the output can be captured and piped.
+	// The command's writer, unlike utils.PrintToTable's os.Stdout.
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "NEXT STATUS\tDESCRIPTION")
 	for _, transition := range transitions {
@@ -178,8 +160,7 @@ func printConnectionTransitions(out io.Writer, label, kind, current string, tran
 	return w.Flush()
 }
 
-// connectionLabel names a connection by its name, or by its ID when it has
-// none (local provider connections can be unnamed).
+// connectionLabel is the name, or the ID of an unnamed (local provider) connection.
 func connectionLabel(c *connection.Connection) string {
 	if name := strings.TrimSpace(c.Name); name != "" {
 		return name
