@@ -100,9 +100,9 @@ func catalogDesignFiles(t *testing.T) []catalogDesignFile {
 }
 
 // TestCatalogDesignsSettleWithinDepthLimit runs every catalog design checked into
-// docs/data/catalog through EvaluateDesign with the Go engine and a registry seeded
-// from models/ as the server seeds it at boot, and checks that each design reaches
-// a pass with no component changes before the depth limit.
+// docs/data/catalog through EvaluateDesign with a registry seeded from models/ as
+// the server seeds it at boot, and checks that each design reaches a pass with no
+// component changes before the depth limit.
 //
 // It takes several minutes, so it is skipped with -short; the Catalog Convergence
 // workflow runs it when the catalog, the models or the evaluation code change.
@@ -110,7 +110,6 @@ func TestCatalogDesignsSettleWithinDepthLimit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping catalog convergence test in short mode")
 	}
-	setViperForTest(t, "USE_GO_POLICY_ENGINE", true)
 
 	base := newTestLogger(t)
 	base.SetLevel(logrus.ErrorLevel)
@@ -121,6 +120,7 @@ func TestCatalogDesignsSettleWithinDepthLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("opening registry database: %v", err)
 	}
+	t.Cleanup(func() { _ = db.DBClose() })
 	rm, err := registry.NewRegistryManager(&db)
 	if err != nil {
 		t.Fatalf("creating registry manager: %v", err)
