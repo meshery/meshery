@@ -639,11 +639,27 @@ func (l *DefaultLocalProvider) UpdateEnvironment(_ *http.Request, environmentPay
 		return nil, err
 	}
 	orgId := core.Uuid(environmentPayload.OrgID)
+	if orgId == uuid.Nil {
+		orgId = existingEnv.OrganizationID
+	}
+	name := environmentPayload.Name
+	if name == "" {
+		name = existingEnv.Name
+	}
+	description := environmentPayload.Description
+	if description == "" {
+		description = existingEnv.Description
+	}
+	metadata := environmentPayload.Metadata
+	if len(metadata) == 0 {
+		metadata = existingEnv.Metadata
+	}
 	env := &environment.Environment{
 		ID:             id,
 		CreatedAt:      existingEnv.CreatedAt,
-		Description:    environmentPayload.Description,
-		Name:           environmentPayload.Name,
+		Description:    description,
+		Metadata:       metadata,
+		Name:           name,
 		OrganizationID: orgId,
 		Owner:          existingEnv.Owner,
 		Purpose:        existingEnv.Purpose,

@@ -87,6 +87,10 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 
 {{< mesheryctl-command-table command="environment" >}}
 
+### Environment Connections
+
+{{< mesheryctl-command-table command="environment-connection" >}}
+
 ## Meshery Connection
 
 {{< mesheryctl-command-table command="connection" >}}
