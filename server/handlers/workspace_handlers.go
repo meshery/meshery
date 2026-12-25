@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshkit/errors"
@@ -178,6 +179,12 @@ func (h *Handler) SaveWorkspaceHandler(w http.ResponseWriter, req *http.Request,
 	}
 
 	workspace := wire.WorkspacePayload
+	if strings.TrimSpace(workspace.Name) == "" {
+		invalid := ErrInvalidRequestObject("workspace name is required")
+		h.workspaceLogError(invalid)
+		writeMeshkitError(w, invalid, http.StatusBadRequest)
+		return
+	}
 	bf, err := provider.SaveWorkspace(req, &workspace, "", false)
 	if err != nil {
 		handlerErr := ErrSaveWorkspace(err)
