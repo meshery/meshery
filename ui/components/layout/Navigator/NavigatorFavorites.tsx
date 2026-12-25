@@ -16,6 +16,7 @@ import {
   SideBarText,
 } from '../../general/style';
 import PinToggleButton, { NavRowWrapper } from './PinToggleButton';
+import { isRouteActive } from './routeMatching';
 
 const FavoritesHeader = styled('div')(({ theme }) => ({
   padding: '8px 24px 4px 24px',
@@ -106,7 +107,7 @@ export const NavigatorFavorites: React.FC<NavigatorFavoritesProps> = ({
         )
       ) : (
         resolvedPinnedItems.map((item) => {
-          const isActive = currentPath === item.href;
+          const isActive = isRouteActive(currentPath, item.href);
           const updatedFavIcon =
             React.isValidElement(item.icon) && typeof item.icon.type !== 'string'
               ? React.cloneElement(item.icon as React.ReactElement<any>, {

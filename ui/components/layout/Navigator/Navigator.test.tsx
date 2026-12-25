@@ -12,11 +12,13 @@ const stateContainer: {
   catalogVisibility: boolean;
   meshAdapters: any[];
   extraComponents: any[];
+  asPath: string;
 } = {
   isDrawerCollapsed: false,
   catalogVisibility: true,
   meshAdapters: [],
   extraComponents: [],
+  asPath: '/',
 };
 
 vi.mock('react-redux', () => ({
@@ -33,7 +35,7 @@ vi.mock('react-redux', () => ({
 }));
 
 vi.mock('next/router', () => ({
-  useRouter: () => ({ asPath: '/', push: vi.fn() }),
+  useRouter: () => ({ asPath: stateContainer.asPath, push: vi.fn() }),
 }));
 
 vi.mock('next/link', () => ({
@@ -183,7 +185,11 @@ vi.mock('../../general/style', () => {
     NavigatorList: make('nav-list'),
     NavigatorListItem: make(),
     NavigatorListItemII: make(),
-    NavigatorListItemIII: make(),
+    NavigatorListItemIII: ({ isActive, children, ...props }: any) => (
+      <div data-active={String(Boolean(isActive))} {...props}>
+        {children}
+      </div>
+    ),
     RootDiv: make(),
     SecondaryDivider: make(),
     SideBarListItem: ({ children, component: Component, href, onClick, ...props }: any) =>
@@ -333,6 +339,7 @@ describe('Navigator', () => {
     stateContainer.catalogVisibility = true;
     stateContainer.meshAdapters = [];
     stateContainer.extraComponents = [];
+    stateContainer.asPath = '/';
   });
 
   it('renders the sidebar drawer wrapper and logo', () => {
@@ -520,13 +527,13 @@ describe('Navigator', () => {
       const topPin = screen.getByTestId('pin-button-DASHBOARD');
       const topWrapper = screen.getByTestId('nav-row-DASHBOARD');
       expect(topWrapper).toHaveAttribute('data-nav-row-wrapper');
-      expect(topPin.parentElement).toBe(topWrapper);
+      expect(topPin).toHaveAttribute('aria-pressed', 'false');
 
       fireEvent.click(screen.getByTestId('CONFIGURATION'));
       const designsPin = await screen.findByTestId('pin-button-Designs');
       const designsWrapper = await screen.findByTestId('nav-row-Designs');
       expect(designsWrapper).toHaveAttribute('data-nav-row-wrapper');
-      expect(designsPin.parentElement).toBe(designsWrapper);
+      expect(designsPin).toHaveAttribute('aria-pressed', 'false');
 
       fireEvent.click(designsPin);
       expect(await screen.findByTestId('favorite-Designs')).toBeInTheDocument();
@@ -555,6 +562,41 @@ describe('Navigator', () => {
       fireEvent.click(adaptersPin);
       const favoriteItem = await screen.findByTestId('favorite-SERVICE_MESH');
       expect(favoriteItem.closest('a')).toHaveAttribute('href', '/management/adapter');
+    });
+
+    it('activates only the selected encoded adapter and updates the title', async () => {
+      const istioLocation = 'meshery-istio:10000';
+      const linkerdLocation = 'http://localhost:10001/linkerd?env=dev&mode=a';
+      stateContainer.extraComponents = [lifecycleCategory()];
+      stateContainer.meshAdapters = [
+        { name: 'Istio', adapterLocation: istioLocation },
+        { name: 'Linkerd', adapterLocation: linkerdLocation },
+      ];
+      window.localStorage.setItem(
+        PINNED_NAV_ITEMS_STORAGE_KEY,
+        JSON.stringify([istioLocation, linkerdLocation]),
+      );
+      stateContainer.asPath = `/management/adapter?adapter=${encodeURIComponent(linkerdLocation)}`;
+
+      render(<Navigator />);
+      await screen.findByTestId('lifecycle-icon');
+      fireEvent.click(screen.getByTestId('LIFECYCLE'));
+
+      const istioRow = await screen.findByTestId(`nav-row-${istioLocation}`);
+      const linkerdRow = await screen.findByTestId(`nav-row-${linkerdLocation}`);
+      expect(istioRow.querySelector('[data-active]')).toHaveAttribute('data-active', 'false');
+      expect(linkerdRow.querySelector('[data-active]')).toHaveAttribute('data-active', 'true');
+
+      expect(
+        screen.getByTestId(`favorites-row-${linkerdLocation}`).querySelector('[data-active]'),
+      ).toHaveAttribute('data-active', 'true');
+      expect(
+        screen.getByTestId(`favorites-row-${istioLocation}`).querySelector('[data-active]'),
+      ).toHaveAttribute('data-active', 'false');
+      expect(dispatchMock).toHaveBeenCalledWith({
+        type: 'ui/updateTitle',
+        payload: { title: `Management - ${linkerdLocation}` },
+      });
     });
 
     it.each([

@@ -79,6 +79,7 @@ import MinimizedConsoles from '@/components/console/MinimizedConsoles';
 import usePinnedNavItems from '@/utils/hooks/usePinnedNavItems';
 import NavigatorFavorites from './NavigatorFavorites';
 import PinToggleButton, { NavRowWrapper } from './PinToggleButton';
+import { isRouteActive } from './routeMatching';
 
 const externalLinkIconStyle = { width: '17.76px', fontSize: '1.11rem' };
 
@@ -94,7 +95,7 @@ const defaultVersionDetail = {
 
 const findNavigatorItemByPath = (items, path) => {
   for (const item of items) {
-    if (item.href === path) {
+    if (isRouteActive(path, item.href)) {
       return item;
     }
 
@@ -167,7 +168,7 @@ const buildLifecycleIcon = (adapterName, href, currentPath) => {
     <img
       src={image}
       style={{
-        filter: currentPath === href ? activeIconFilter : '',
+        filter: isRouteActive(currentPath, href) ? activeIconFilter : '',
         width: '20px',
       }}
     />
@@ -241,7 +242,7 @@ const NavigatorContent = () => {
   const { catalogVisibility } = useSelector((state) => state.ui);
   const theme = useTheme();
   const router = useRouter();
-  const currentPath = useMemo(() => (router.asPath || '').split('?')[0], [router.asPath]);
+  const currentPath = useMemo(() => router.asPath || '/', [router.asPath]);
   const [navigatorExtensions, setNavigatorExtensions] = useState(() =>
     ExtensionPointSchemaValidator('navigator')(),
   );
@@ -533,7 +534,7 @@ const NavigatorContent = () => {
           return null;
         }
 
-        const isActive = currentPath === href;
+        const isActive = isRouteActive(currentPath, href);
         const childExtensions = renderNavigatorExtensions(subItems, depth + 1);
 
         return (
@@ -584,7 +585,7 @@ const NavigatorContent = () => {
                 alt={`${name} icon`}
                 style={{
                   width: '20px',
-                  filter: currentPath === href ? activeIconFilter : '',
+                  filter: isRouteActive(currentPath, href) ? activeIconFilter : '',
                 }}
               />
             </MainListIcon>
@@ -633,7 +634,7 @@ const NavigatorContent = () => {
               return null;
             }
 
-            const isActive = currentPath === hrefc;
+            const isActive = isRouteActive(currentPath, hrefc);
             const isPinnableChild =
               Boolean(linkc) &&
               Boolean(hrefc) &&
@@ -694,7 +695,9 @@ const NavigatorContent = () => {
     const updatedIcon =
       React.isValidElement(iconc) && typeof iconc.type !== 'string'
         ? React.cloneElement(iconc, {
-            fill: currentPath === hrefc ? theme.palette.icon.brand : theme.palette.common.white,
+            fill: isRouteActive(currentPath, hrefc)
+              ? theme.palette.icon.brand
+              : theme.palette.common.white,
           })
         : iconc;
     let linkContent = (
@@ -799,7 +802,7 @@ const NavigatorContent = () => {
                   dense
                   key={childId}
                   link={!!link}
-                  isActive={currentPath === href}
+                  isActive={isRouteActive(currentPath, href)}
                   isShow={!show}
                   onClick={() => {
                     // Leaf items navigate via their link; there is nothing to expand/collapse,
