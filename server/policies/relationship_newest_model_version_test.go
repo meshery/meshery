@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -159,7 +160,7 @@ func evaluateWithGo(t *testing.T, design map[string]any, rels []map[string]any) 
 	if err != nil {
 		t.Fatalf("logger: %v", err)
 	}
-	resp, err := NewGoEngine(log).EvaluateDesign(typedDesign, typedRels)
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), typedDesign, typedRels)
 	if err != nil {
 		t.Fatalf("go evaluation: %v", err)
 	}
@@ -259,8 +260,10 @@ func TestVersionLess(t *testing.T) {
 		"1.0.0-99999999999999999999",
 		"agent",
 		"datadog-3.227.1",
+		"v0.9.8.4",
 		"v01.2.3",
 		"v1.2",
+		"v0.9.8",
 		"1.0.0-999999999999999999",
 		"1.0.0-alpha",
 		"1.0.0-alpha.1",
@@ -275,6 +278,8 @@ func TestVersionLess(t *testing.T) {
 		"v1.0.0",
 		"v1.9.0",
 		"v1.10.0",
+		"1.21.0-beta10",
+		"1.21.0-beta9",
 		"v1.38.0-rc.1",
 		"v1.38.0",
 	}

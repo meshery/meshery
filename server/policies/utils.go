@@ -265,6 +265,10 @@ func newestRegisteredVersions(allRels []*relationship.RelationshipDefinition, mo
 
 // versionLess orders model versions by semver precedence. Versions that are not
 // semver rank below all that are, and string order breaks the remaining ties.
+// The order can differ from MeshKit's GetAllVersionDirsSortedDesc, which picks the
+// version to seed but does not export its comparator. MeshKit compares numbers that
+// semver does not, so it ranks "1.21.0-beta10" above "1.21.0-beta9" and "v0.9.8.4"
+// above "v0.9.8".
 func versionLess(a, b string) bool {
 	if a == b {
 		return false
