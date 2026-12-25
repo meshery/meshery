@@ -269,7 +269,7 @@ func TestPromptAsyncPagination(t *testing.T) {
 			expectError:   true,
 			errContains:   "No more items available",
 			errIs:         ErrNoMoreItems,
-			errCode:       ErrNoMoreItemsCode,
+			errCode:       "mesheryctl-1296",
 		},
 		{
 			name:       "Given_Single_Result_When_PromptAsyncPagination_Then_AutoSelect",

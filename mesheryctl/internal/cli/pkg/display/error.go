@@ -14,7 +14,7 @@ var (
 	ErrOutputFileNotSpecifiedCode = "mesheryctl-1194"
 	ErrInvalidOutputFormatCode    = "mesheryctl-1198"
 	ErrAmbiguousSelectionCode     = "mesheryctl-1253"
-	ErrNoMoreItemsCode            = "mesheryctl-1284"
+	ErrNoMoreItemsCode            = "mesheryctl-1296"
 )
 
 // ErrNoMoreItems reports that an interactive selection prompt reached the end
