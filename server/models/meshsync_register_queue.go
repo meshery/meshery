@@ -57,10 +57,6 @@ func NewMeshSyncRegistrationData(
 	obj meshsyncmodel.KubernetesResource,
 ) MeshSyncRegistrationData {
 	data := MeshSyncRegistrationData{Obj: obj}
-	if handler == nil {
-		return data
-	}
-
 	data.Handler = MeshSyncRegistrationContext{
 		Provider:     handler.Provider,
 		UserID:       handler.UserID,

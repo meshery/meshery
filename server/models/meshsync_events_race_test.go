@@ -46,6 +46,7 @@ func TestMeshsyncConcurrentPauseAndRegistration(t *testing.T) {
 	registrationsDone := make(chan struct{})
 	pauseDone := make(chan struct{})
 	consumerDone := make(chan error, 1)
+	consumerExited := make(chan struct{})
 
 	var stopOnce sync.Once
 	stopPause := func() {
@@ -72,7 +73,11 @@ func TestMeshsyncConcurrentPauseAndRegistration(t *testing.T) {
 		}
 	}()
 	go func() {
+		defer close(consumerExited)
 		counts := map[string]int{}
+		// The consumer drains registrations concurrently with the producer.
+		// This keeps the bounded queue from filling during the test; Send is
+		// non-blocking and drops registrations when the queue is full.
 		timer := time.NewTimer(10 * time.Second)
 		defer timer.Stop()
 
@@ -107,6 +112,39 @@ func TestMeshsyncConcurrentPauseAndRegistration(t *testing.T) {
 
 		consumerDone <- nil
 	}()
+	// Remove registrations left by this test so they do not affect
+	// subsequent tests that use the process-wide registration queue.
+	t.Cleanup(func() {
+		<-consumerExited
+
+		queue.mu.Lock()
+		defer queue.mu.Unlock()
+
+		var unrelated []MeshSyncRegistrationData
+
+		for len(queue.RegChan) > 0 {
+			item := <-queue.RegChan
+
+			if item.Obj.KubernetesResourceMeta == nil {
+				unrelated = append(unrelated, item)
+				continue
+			}
+
+			name := item.Obj.KubernetesResourceMeta.Name
+
+			isTestRegistration :=
+				(item.Obj.Kind == "Pod" && strings.HasPrefix(name, "event-")) ||
+					(item.Obj.Kind == "Service" && strings.HasPrefix(name, "store-"))
+
+			if !isTestRegistration {
+				unrelated = append(unrelated, item)
+			}
+		}
+
+		for _, item := range unrelated {
+			queue.RegChan <- item
+		}
+	})
 
 	for i := 0; i < iterations; i++ {
 		eventResource := makeResource("Pod", fmt.Sprintf("event-%d", i))
