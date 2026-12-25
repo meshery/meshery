@@ -80,7 +80,7 @@ outer version directories, and unreadable nested version directories are ignored
 Prerequisite: Execute this command from the root of a meshery/meshery repo fork; it operates on the "./models" directory relative to the current working directory.
 
 The "kubernetes" and "meshery-core" models are always excluded from purging, regardless of flags. Use --exclude to skip additional models.
-Every non-empty name in --exclude must match a model folder found under ./models. An unknown name rejects the purge and no directories are deleted.
+Every other non-empty name in --exclude must match a model folder found under ./models. An unknown name rejects the purge and no directories are deleted.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/purge`,
 	Example: `
 // Retain only the latest version of every model (default).
@@ -128,12 +128,8 @@ mesheryctl registry purge --retain 2 -y
 		if err != nil {
 			return ErrPurgeReadModelsDir(err, modelsDir)
 		}
-		for _, name := range strings.Split(purgeExclude, ",") {
-			name = strings.TrimSpace(name)
-			if name == "" {
-				continue
-			}
-			if !slices.Contains(plan.scannedModels, name) {
+		for _, name := range parseExcludeNames(purgeExclude) {
+			if !slices.Contains(plan.scannedModels, name) && !slices.Contains(alwaysExcludedModels, name) {
 				return utils.ErrInvalidArgument(fmt.Errorf("no model named %q found under %s, nothing was deleted", name, modelsDir))
 			}
 		}
@@ -173,7 +169,7 @@ mesheryctl registry purge --retain 2 -y
 
 func init() {
 	purgeCmd.Flags().IntVar(&purgeRetain, "retain", 1, "number of most-recent versions to retain per model")
-	purgeCmd.Flags().StringVar(&purgeExclude, "exclude", "", "comma-delimited list of model names to exclude; every name must match a folder under ./models")
+	purgeCmd.Flags().StringVar(&purgeExclude, "exclude", "", "comma-delimited list of model names to exclude; names other than the always-excluded models must match a folder under ./models")
 	purgeCmd.Flags().BoolVar(&purgeDryRun, "dry-run", false, "print what would be removed without deleting anything")
 	purgeCmd.Flags().BoolVarP(&utils.SilentFlag, "yes", "y", false, "(optional) assume yes for user interactive prompts.")
 }
@@ -187,6 +183,17 @@ func pluralize(n int, singular, plural string) string {
 	return fmt.Sprintf("%d %s", n, plural)
 }
 
+// parseExcludeNames splits the --exclude value into trimmed, non-empty names.
+func parseExcludeNames(value string) []string {
+	var names []string
+	for _, name := range strings.Split(value, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // buildExcludeSet merges the always-excluded models with the comma-delimited
 // --exclude flag value.
 func buildExcludeSet(extra string) map[string]bool {
@@ -194,11 +201,8 @@ func buildExcludeSet(extra string) map[string]bool {
 	for _, name := range alwaysExcludedModels {
 		set[name] = true
 	}
-	for _, name := range strings.Split(extra, ",") {
-		name = strings.TrimSpace(name)
-		if name != "" {
-			set[name] = true
-		}
+	for _, name := range parseExcludeNames(extra) {
+		set[name] = true
 	}
 	return set
 }

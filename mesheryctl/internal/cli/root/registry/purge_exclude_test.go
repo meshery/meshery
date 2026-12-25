@@ -9,27 +9,52 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
 
-func TestPurgeRejectsUnknownExclude(t *testing.T) {
-	root := t.TempDir()
-	modelsDir := filepath.Join(root, "models")
-	buildModelDir(t, modelsDir, "cilium", []string{"v1.0.0", "v1.1.0"}, nil)
-	t.Chdir(root)
+func TestPurgeExcludeNames(t *testing.T) {
+	tests := []struct {
+		exclude string
+		wantErr bool
+	}{
+		{"cilum", true},
+		{"cilium,cilum", true},
+		{" cilium ,", false},
+		{"kubernetes", false},
+		{"meshery-core", false},
+	}
 
-	for _, unknown := range []string{"cilum", "kubernetes", "meshery-core"} {
-		t.Run(unknown, func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(tt.exclude, func(t *testing.T) {
 			resetPurgeFlags(t)
-			purgeExclude = unknown
+			root := t.TempDir()
+			modelsDir := filepath.Join(root, "models")
+			buildModelDir(t, modelsDir, "aws", []string{"v1.0.0", "v1.1.0"}, nil)
+			buildModelDir(t, modelsDir, "cilium", []string{"v1.0.0", "v1.1.0"}, nil)
+			t.Chdir(root)
+
+			purgeExclude = tt.exclude
 			utils.SilentFlag = true
 
 			err := purgeCmd.RunE(purgeCmd, nil)
-			if err == nil || !strings.Contains(err.Error(), unknown) {
-				t.Fatalf("expected error about %s, got %v", unknown, err)
+			_, statErr := os.Stat(filepath.Join(modelsDir, "aws", "v1.0.0"))
+
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "cilum") || !strings.Contains(err.Error(), "nothing was deleted") {
+					t.Fatalf("expected unknown name error, got %v", err)
+				}
+				if statErr != nil {
+					t.Fatalf("aws v1.0.0 should still exist: %v", statErr)
+				}
+				return
 			}
 
-			for _, v := range []string{"v1.0.0", "v1.1.0"} {
-				versionDir := filepath.Join(modelsDir, "cilium", v)
-				if _, statErr := os.Stat(versionDir); statErr != nil {
-					t.Fatalf("unknown exclude deleted %s: %v", versionDir, statErr)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !os.IsNotExist(statErr) {
+				t.Fatalf("aws v1.0.0 should be purged, got %v", statErr)
+			}
+			if strings.Contains(tt.exclude, "cilium") {
+				if _, e := os.Stat(filepath.Join(modelsDir, "cilium", "v1.0.0")); e != nil {
+					t.Fatalf("excluded cilium was purged: %v", e)
 				}
 			}
 		})
