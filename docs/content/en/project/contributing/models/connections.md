@@ -280,6 +280,33 @@ Raw keys and tokens are write-only inputs. After save, credential responses must
 
 Before redacting existing credential responses, migrate current consumers that read returned secrets. In particular, connection verification must pass the selected `credentialId` to the server and let the server resolve the secret for the verification operation; it must not send the secret back to the UI. Complete this consumer migration before enforcing write-only responses, so existing credential reuse continues to work.
 
+### Model discovery
+
+Authenticated clients can use `GET /api/ai/models` to discover models from the signed-in user's configured AI provider Connections. Add `?refresh=true` to bypass the server's short-lived discovery cache. The endpoint disables browser caching and returns provider results independently: a provider failure appears in `providers` rather than discarding models discovered from other providers.
+
+The provider-agnostic response has a `models` array and a `providers` map:
+
+```json
+{
+  "models": [
+    {
+      "id": "model-id",
+      "provider": "provider-slug",
+      "name": "Display name"
+    }
+  ],
+  "providers": {
+    "openai": {
+      "status": "ok"
+    }
+  }
+}
+```
+
+Provider status is `ok`, `unconfigured`, or `error`. Error entries include a stable `code` and a sanitized `error` message. Provider configuration and upstream failures are reported as provider statuses; request-wide failures use Meshery's standard error response format.
+
+For the Local provider, `OLLAMA_HOST` and `OPENAI_API_KEY` may supply development-only environment fallbacks. Environment variables do not persist provider configuration and do not override a configured or inactive provider Connection.
+
 ### Health and lifecycle
 
 Use the existing Connection states; do not introduce AI-specific status values. A new Connection starts `registered`. The provider definition must supply a verification action, and the wizard must not mark the Connection `connected` until that check succeeds. A successful check moves `registered` or `disconnected` to `connected`; a failed reachability or authentication check moves `registered` or `connected` to `disconnected`; a later successful check restores `connected`. Declare these transitions in the AI provider definition's `transitionMap`, including `registered` to `disconnected` because the default Connection machine does not include that edge. Use `not found` only when the provider definitively reports that the configured resource no longer exists, not for timeouts or rejected credentials. Health checks update the Connection status and the sanitized, system-managed `metadata.health` fields above. They must never log request bodies, prompts, authorization headers, or raw provider error bodies.

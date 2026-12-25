@@ -82,6 +82,26 @@ func TestGetAIModelsAuthAndProviderGuards(t *testing.T) {
 	}
 }
 
+func TestAIModelsRouteDisablesClientCaching(t *testing.T) {
+	h := &Handler{}
+	rec := httptest.NewRecorder()
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	h.NoCacheMiddleware(next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/ai/models", nil))
+
+	if got := rec.Header().Get("Cache-Control"); got != "no-store, no-cache, must-revalidate, max-age=0" {
+		t.Fatalf("expected no-store Cache-Control header, got %q", got)
+	}
+	if got := rec.Header().Get("Pragma"); got != "no-cache" {
+		t.Fatalf("expected no-cache Pragma header, got %q", got)
+	}
+	if got := rec.Header().Get("Expires"); got != "0" {
+		t.Fatalf("expected Expires: 0 header, got %q", got)
+	}
+}
+
 func TestGetAllAIConnectionsRejectsRepeatedPage(t *testing.T) {
 	firstID := uuid.Must(uuid.NewV4())
 	secondID := uuid.Must(uuid.NewV4())
@@ -153,6 +173,7 @@ func TestGetAIModelsUnconfiguredAndPartialFailureAndCache(t *testing.T) {
 	p := &aiTestProvider{
 		conns: []*connections.Connection{
 			{
+				ID:             uuid.Must(uuid.NewV4()),
 				Kind:           aiConnectionKind,
 				ConnectionType: aiConnectionType,
 				SubType:        "ollama",
@@ -164,6 +185,7 @@ func TestGetAIModelsUnconfiguredAndPartialFailureAndCache(t *testing.T) {
 				},
 			},
 			{
+				ID:             uuid.Must(uuid.NewV4()),
 				Kind:           aiConnectionKind,
 				ConnectionType: aiConnectionType,
 				SubType:        "openai",
@@ -293,6 +315,7 @@ func TestGetAIModelsDuplicateConnectionsError(t *testing.T) {
 	p := &aiTestProvider{
 		conns: []*connections.Connection{
 			{
+				ID:             uuid.Must(uuid.NewV4()),
 				Kind:           aiConnectionKind,
 				ConnectionType: aiConnectionType,
 				SubType:        "openai",
@@ -301,6 +324,7 @@ func TestGetAIModelsDuplicateConnectionsError(t *testing.T) {
 				Metadata:       map[string]interface{}{"baseUrl": srv.URL, "hostingMode": ai.HostingModeCloud},
 			},
 			{
+				ID:             uuid.Must(uuid.NewV4()),
 				Kind:           aiConnectionKind,
 				ConnectionType: aiConnectionType,
 				SubType:        "openai",
@@ -393,6 +417,7 @@ func TestGetAIModelsRejectsForeignCredentialOwnership(t *testing.T) {
 	p := &aiTestProvider{
 		conns: []*connections.Connection{
 			{
+				ID:             uuid.Must(uuid.NewV4()),
 				Kind:           aiConnectionKind,
 				ConnectionType: aiConnectionType,
 				SubType:        "openai",
@@ -432,6 +457,7 @@ func TestGetAIModelsDisconnectedConnectionBlocksEnvFallback(t *testing.T) {
 	p := &aiTestProvider{
 		conns: []*connections.Connection{
 			{
+				ID:             uuid.Must(uuid.NewV4()),
 				Kind:           aiConnectionKind,
 				ConnectionType: aiConnectionType,
 				SubType:        "openai",
