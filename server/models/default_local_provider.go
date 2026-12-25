@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/util/homedir"
 
 	"github.com/gofrs/uuid"
+	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
@@ -29,7 +30,6 @@ import (
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
-	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/meshkit/utils/walker"
 	"github.com/meshery/schemas/models/v1beta2/organization"
@@ -2025,18 +2025,20 @@ func (l *DefaultLocalProvider) SaveUserCredential(token string, credential *Cred
 		}
 		credential.ID = newID
 	}
-	if credential.Secret != nil {
-		encSecret, err := serverutils.EncryptMapAtRest(credential.Secret)
+	toSave := *credential
+	if len(toSave.Secret) > 0 {
+		encSecret, err := serverutils.EncryptMapAtRest(toSave.Secret)
 		if err != nil {
 			return nil, fmt.Errorf("error encrypting user credentials: %w", err)
 		}
-		credential.Secret = encSecret
+		toSave.Secret = encSecret
 	}
-	result := l.GetGenericPersister().Table("credentials").Create(&credential)
+	result := l.GetGenericPersister().Table("credentials").Create(&toSave)
 	if result.Error != nil {
 		return nil, fmt.Errorf("error saving user credentials: %v", result.Error)
 	}
-	return credential, nil
+	toSave.Secret = credential.Secret
+	return &toSave, nil
 }
 
 func (l *DefaultLocalProvider) GetCredentialByID(token string, credentialID core.Uuid) (*Credential, int, error) {
@@ -2051,7 +2053,10 @@ func (l *DefaultLocalProvider) GetCredentialByID(token string, credentialID core
 	if credential.Secret != nil {
 		decSecret, err := serverutils.DecryptMapAtRest(credential.Secret)
 		if err != nil {
-			return nil, http.StatusInternalServerError, fmt.Errorf("error decrypting credential with id %s: %w", credentialID, err)
+			// Clear the encrypted/corrupted secret while returning the credential
+			// metadata so callers can enforce ownership checks before surfacing 500.
+			credential.Secret = nil
+			return credential, http.StatusInternalServerError, fmt.Errorf("error decrypting credential with id %s: %w", credentialID, err)
 		}
 		credential.Secret = decSecret
 	}
@@ -2083,6 +2088,15 @@ func (l *DefaultLocalProvider) GetUserCredentials(_ *http.Request, userID string
 				return nil, fmt.Errorf("error retrieving credentials for user id: %s - %v", userID, err)
 			}
 		}
+		for i := range credentialsList {
+			if credentialsList[i].Secret != nil {
+				decSecret, err := serverutils.DecryptMapAtRest(credentialsList[i].Secret)
+				if err != nil {
+					return nil, fmt.Errorf("error decrypting credential with id %s: %w", credentialsList[i].ID, err)
+				}
+				credentialsList[i].Secret = decSecret
+			}
+		}
 	}
 
 	credentialsPage := &CredentialsPage{
@@ -2111,6 +2125,13 @@ func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential 
 			}
 			return fmt.Errorf("error getting user credential: %v", err)
 		}
+		if updatedCredential.Secret != nil {
+			decSecret, err := serverutils.DecryptMapAtRest(updatedCredential.Secret)
+			if err != nil {
+				return fmt.Errorf("error decrypting credential with id %s: %w", credential.ID, err)
+			}
+			updatedCredential.Secret = decSecret
+		}
 		toUpdate := *credential
 		typeChanged := toUpdate.Type != "" && !strings.EqualFold(toUpdate.Type, updatedCredential.Type)
 		if !typeChanged {
@@ -2118,17 +2139,32 @@ func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential 
 		} else if toUpdate.Secret == nil {
 			toUpdate.Secret = core.Map{}
 		}
+		clearSecret := len(toUpdate.Secret) == 0 && (typeChanged || len(updatedCredential.Secret) > 0)
+		if len(toUpdate.Secret) > 0 {
+			encSecret, err := serverutils.EncryptMapAtRest(toUpdate.Secret)
+			if err != nil {
+				return fmt.Errorf("error encrypting user credentials: %w", err)
+			}
+			toUpdate.Secret = encSecret
+		}
 		if err := live.Updates(&toUpdate).Error; err != nil {
 			return fmt.Errorf("error updating user credential: %v", err)
 		}
 		// GORM's struct Updates ignores an empty map, so clear stale secret keys explicitly.
-		if len(toUpdate.Secret) == 0 && (typeChanged || len(updatedCredential.Secret) > 0) {
+		if clearSecret {
 			if err := live.Update("secret", core.Map{}).Error; err != nil {
 				return fmt.Errorf("error clearing credential secret: %v", err)
 			}
 		}
 		if err := live.First(updatedCredential).Error; err != nil {
 			return fmt.Errorf("error getting updated user credential: %v", err)
+		}
+		if updatedCredential.Secret != nil {
+			decSecret, err := serverutils.DecryptMapAtRest(updatedCredential.Secret)
+			if err != nil {
+				return fmt.Errorf("error decrypting updated credential with id %s: %w", credential.ID, err)
+			}
+			updatedCredential.Secret = decSecret
 		}
 		return nil
 	})

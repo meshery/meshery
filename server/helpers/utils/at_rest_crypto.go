@@ -31,11 +31,14 @@ func AtRestEncryptionEnabled() bool {
 
 func loadAtRestKey() ([]byte, error) {
 	raw := strings.TrimSpace(os.Getenv(EnvDatastoreEncryptionKey))
-	if raw == "" {
-		keyFile := strings.TrimSpace(os.Getenv(EnvDatastoreEncryptionKeyFile))
-		if keyFile == "" {
-			return nil, nil
-		}
+	keyFile := strings.TrimSpace(os.Getenv(EnvDatastoreEncryptionKeyFile))
+	if raw != "" && keyFile != "" {
+		return nil, fmt.Errorf("both %s and %s are set; specify only one", EnvDatastoreEncryptionKey, EnvDatastoreEncryptionKeyFile)
+	}
+	if raw == "" && keyFile == "" {
+		return nil, nil
+	}
+	if keyFile != "" {
 		b, err := os.ReadFile(keyFile)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", EnvDatastoreEncryptionKeyFile, err)
@@ -51,9 +54,25 @@ func loadAtRestKey() ([]byte, error) {
 	return nil, errors.New("datastore encryption key must be 32 bytes (base64 or hex encoded)")
 }
 
-// IsEncryptedValue reports whether v carries the enc:v1: ciphertext prefix.
+// ValidateAtRestEncryptionConfig validates the at-rest encryption configuration
+// at startup so invalid or conflicting key settings fail fast.
+func ValidateAtRestEncryptionConfig() error {
+	_, err := loadAtRestKey()
+	return err
+}
+
+// minSealedLenV1 is the minimum byte length of a valid AES-256-GCM sealed payload
+// (12-byte standard nonce + 16-byte authentication tag).
+const minSealedLenV1 = 12 + 16
+
+// IsEncryptedValue reports whether v carries the enc:v1: prefix followed by a
+// base64-encoded payload of at least the minimum AES-GCM nonce+tag length.
 func IsEncryptedValue(v string) bool {
-	return strings.HasPrefix(v, encryptedPrefixV1)
+	if !strings.HasPrefix(v, encryptedPrefixV1) {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(v, encryptedPrefixV1))
+	return err == nil && len(raw) >= minSealedLenV1
 }
 
 // EncryptAtRest encrypts plaintext with AES-256-GCM when at-rest encryption is
@@ -88,7 +107,7 @@ func EncryptAtRest(plaintext string) (string, error) {
 // DecryptAtRest decrypts an enc:v1: value when at-rest encryption is enabled.
 // Plaintext values (without the prefix) are returned as-is for migration compatibility.
 func DecryptAtRest(value string) (string, error) {
-	if !IsEncryptedValue(value) {
+	if !strings.HasPrefix(value, encryptedPrefixV1) {
 		return value, nil
 	}
 	key, err := loadAtRestKey()
@@ -121,13 +140,24 @@ func DecryptAtRest(value string) (string, error) {
 	return string(pt), nil
 }
 
-// EncryptMapAtRest wraps a JSON-serializable map into an encrypted envelope
-// {"__enc_v1": "enc:v1:..."} when at-rest encryption is enabled.
+func isEncryptedMapEnvelope(m map[string]interface{}) (string, bool) {
+	if len(m) != 1 {
+		return "", false
+	}
+	raw, ok := m["__enc_v1"].(string)
+	if !ok || !IsEncryptedValue(raw) {
+		return "", false
+	}
+	return raw, true
+}
+
+// EncryptMapAtRest wraps a non-empty JSON-serializable map into an encrypted
+// envelope {"__enc_v1": "enc:v1:..."} when at-rest encryption is enabled.
 func EncryptMapAtRest(m map[string]interface{}) (map[string]interface{}, error) {
-	if m == nil || !AtRestEncryptionEnabled() {
+	if len(m) == 0 || !AtRestEncryptionEnabled() {
 		return m, nil
 	}
-	if _, already := m["__enc_v1"]; already {
+	if _, already := isEncryptedMapEnvelope(m); already {
 		return m, nil
 	}
 	b, err := json.Marshal(m)
@@ -142,14 +172,23 @@ func EncryptMapAtRest(m map[string]interface{}) (map[string]interface{}, error) 
 }
 
 // DecryptMapAtRest unwraps an encrypted map envelope {"__enc_v1": "enc:v1:..."}.
-// Unencrypted maps are returned unchanged.
+// Unencrypted maps (including mixed maps where __enc_v1 is not the sole key)
+// are returned unchanged.
 func DecryptMapAtRest(m map[string]interface{}) (map[string]interface{}, error) {
 	if m == nil {
 		return nil, nil
 	}
-	raw, ok := m["__enc_v1"].(string)
+	raw, ok := isEncryptedMapEnvelope(m)
 	if !ok {
-		return m, nil
+		if len(m) == 1 {
+			if candidate, isStr := m["__enc_v1"].(string); isStr && strings.HasPrefix(candidate, encryptedPrefixV1) {
+				raw = candidate
+				ok = true
+			}
+		}
+		if !ok {
+			return m, nil
+		}
 	}
 	pt, err := DecryptAtRest(raw)
 	if err != nil {

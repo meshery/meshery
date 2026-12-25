@@ -146,17 +146,17 @@ startup.
 
 ## Secrets and kubeconfig handling
 
-### Optional At-Rest Datastore Encryption (Preparatory)
+### Optional At-Rest Datastore Encryption
 
-> **Note:** The AES-256-GCM encryption helpers (`server/helpers/utils/at_rest_crypto.go`) are preparatory and are not yet wired into the datastore persistence paths. Setting these variables does not yet encrypt stored credentials or kubeconfigs.
-
-When wired in, these variables configure application-layer encryption:
+Meshery supports optional application-layer AES-256-GCM encryption for **user
+credentials** stored by the local provider (`credentials` table).
 
 - Set **only one** of:
   - `MESHERY_DATASTORE_ENCRYPTION_KEY` to a 32-byte key (base64- or hex-encoded, e.g. `openssl rand -base64 32`), **or**
   - `MESHERY_DATASTORE_ENCRYPTION_KEY_FILE` to the path of a mounted secret file containing the key.
-  Setting both environment variables at the same time is rejected as a configuration error.
-- **Backup & key loss:** Key material is never written to the datastore. Losing the key makes encrypted values unrecoverable, so back up the key alongside your datastore backups.
+  Setting both environment variables at the same time, or supplying an invalid key, fails startup validation immediately.
+- **Backward compatibility & scope:** Existing plaintext credential rows remain readable when encryption is enabled and are encrypted when updated. Other datastore tables (such as `K8sContext` kubeconfig material) are not yet encrypted by this setting.
+- **Backup & key loss:** Key material is never written to the datastore. Losing or removing the key makes encrypted credential rows unrecoverable (retrieval will fail with a decryption error), so back up the key alongside your datastore backups.
 - **Key rotation:** Key rotation is not yet supported (only a single active key is read).
 - When disabled (the default), existing deployments are unaffected. `mesheryctl`'s CLI session token (`~/.meshery/auth.json`) remains protected by local filesystem permissions (`0600` on Unix).
 

@@ -2,12 +2,14 @@ package models
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/gofrs/uuid"
+	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 )
@@ -463,6 +465,154 @@ func TestLocalDeleteUserCredential(t *testing.T) {
 		}
 		if second := credentialDeletedAt(t, provider, cred.ID); !second.Time.Equal(first.Time) {
 			t.Errorf("deleted_at moved from %v to %v", first.Time, second.Time)
+		}
+	})
+}
+
+func TestLocalCredentialAtRestEncryption(t *testing.T) {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 7)
+	}
+	encodedKey := base64.StdEncoding.EncodeToString(key)
+
+	rawSecretFromDB := func(t *testing.T, provider *DefaultLocalProvider, id uuid.UUID) core.Map {
+		t.Helper()
+		var stored Credential
+		if err := provider.GetGenericPersister().Where("id = ?", id).First(&stored).Error; err != nil {
+			t.Fatalf("read raw credential %s: %v", id, err)
+		}
+		return stored.Secret
+	}
+
+	t.Run("save, get, list, update, and clear encrypt in DB and decrypt on read", func(t *testing.T) {
+		t.Setenv(serverutils.EnvDatastoreEncryptionKey, encodedKey)
+		t.Setenv(serverutils.EnvDatastoreEncryptionKeyFile, "")
+
+		provider := newTestProviderWithCredentialDB(t)
+		userID := uuid.Must(uuid.NewV4())
+		inputSecret := core.Map{"grafanaAPIKey": "glsa_initial_secret", "extra": "keep"}
+		cred, err := provider.SaveUserCredential("", &Credential{
+			Name:   "grafana",
+			Type:   "grafana",
+			UserId: userID,
+			Secret: inputSecret,
+		})
+		if err != nil {
+			t.Fatalf("SaveUserCredential: %v", err)
+		}
+		if cred.Secret["grafanaAPIKey"] != "glsa_initial_secret" {
+			t.Fatalf("expected returned credential secret to remain plaintext, got %#v", cred.Secret)
+		}
+		if inputSecret["grafanaAPIKey"] != "glsa_initial_secret" {
+			t.Fatalf("caller input secret map was mutated: %#v", inputSecret)
+		}
+
+		stored := rawSecretFromDB(t, provider, cred.ID)
+		if _, hasPlain := stored["grafanaAPIKey"]; hasPlain || len(stored) != 1 {
+			t.Fatalf("expected encrypted envelope in DB, got %#v", stored)
+		}
+		if encVal, ok := stored["__enc_v1"].(string); !ok || !serverutils.IsEncryptedValue(encVal) {
+			t.Fatalf("expected valid enc:v1 envelope in DB, got %#v", stored)
+		}
+
+		byID, status, err := provider.GetCredentialByID("", cred.ID)
+		if err != nil || status != http.StatusOK {
+			t.Fatalf("GetCredentialByID: (%d, %v)", status, err)
+		}
+		if byID.Secret["grafanaAPIKey"] != "glsa_initial_secret" {
+			t.Fatalf("GetCredentialByID secret = %#v", byID.Secret)
+		}
+
+		page, err := provider.GetUserCredentials(nil, userID.String(), 0, 10, "", "")
+		if err != nil {
+			t.Fatalf("GetUserCredentials: %v", err)
+		}
+		if len(page.Credentials) != 1 || page.Credentials[0].Secret["grafanaAPIKey"] != "glsa_initial_secret" {
+			t.Fatalf("GetUserCredentials secret = %#v", page.Credentials)
+		}
+
+		// Same-type update must merge against decrypted existing secret and re-encrypt.
+		updated, err := provider.UpdateUserCredential(nil, &Credential{
+			ID:     cred.ID,
+			UserId: userID,
+			Type:   "grafana",
+			Secret: core.Map{"grafanaAPIKey": "glsa_rotated"},
+		})
+		if err != nil {
+			t.Fatalf("UpdateUserCredential same-type: %v", err)
+		}
+		if updated.Secret["grafanaAPIKey"] != "glsa_rotated" {
+			t.Fatalf("updated secret = %#v", updated.Secret)
+		}
+		storedAfterUpdate := rawSecretFromDB(t, provider, cred.ID)
+		if _, hasPlain := storedAfterUpdate["grafanaAPIKey"]; hasPlain || len(storedAfterUpdate) != 1 {
+			t.Fatalf("expected encrypted envelope in DB after update, got %#v", storedAfterUpdate)
+		}
+
+		// Type-change update with explicit empty secret must clear stored keys.
+		cleared, err := provider.UpdateUserCredential(nil, &Credential{
+			ID:     cred.ID,
+			UserId: userID,
+			Type:   "prometheus",
+			Secret: core.Map{},
+		})
+		if err != nil {
+			t.Fatalf("UpdateUserCredential clear: %v", err)
+		}
+		if len(cleared.Secret) != 0 {
+			t.Fatalf("expected cleared secret, got %#v", cleared.Secret)
+		}
+		if storedCleared := rawSecretFromDB(t, provider, cred.ID); len(storedCleared) != 0 {
+			t.Fatalf("expected empty secret in DB after clear, got %#v", storedCleared)
+		}
+	})
+
+	t.Run("backward compatibility with plaintext rows and failure without key", func(t *testing.T) {
+		t.Setenv(serverutils.EnvDatastoreEncryptionKey, "")
+		t.Setenv(serverutils.EnvDatastoreEncryptionKeyFile, "")
+
+		provider := newTestProviderWithCredentialDB(t)
+		userID := uuid.Must(uuid.NewV4())
+		legacy, err := provider.SaveUserCredential("", &Credential{
+			Name:   "legacy-plain",
+			Type:   "token",
+			UserId: userID,
+			Secret: core.Map{"token": "legacy-secret"},
+		})
+		if err != nil {
+			t.Fatalf("SaveUserCredential legacy: %v", err)
+		}
+
+		// Enable encryption: legacy plaintext row is still readable and upgrades on update.
+		t.Setenv(serverutils.EnvDatastoreEncryptionKey, encodedKey)
+		got, _, err := provider.GetCredentialByID("", legacy.ID)
+		if err != nil || got.Secret["token"] != "legacy-secret" {
+			t.Fatalf("expected legacy plaintext read to succeed, got (%#v, %v)", got, err)
+		}
+		if _, err := provider.UpdateUserCredential(nil, &Credential{
+			ID:     legacy.ID,
+			UserId: userID,
+			Name:   "legacy-upgraded",
+		}); err != nil {
+			t.Fatalf("UpdateUserCredential legacy upgrade: %v", err)
+		}
+		stored := rawSecretFromDB(t, provider, legacy.ID)
+		if _, hasPlain := stored["token"]; hasPlain || len(stored) != 1 {
+			t.Fatalf("expected legacy row to be encrypted after update, got %#v", stored)
+		}
+
+		// Removing key must fail both GetCredentialByID and GetUserCredentials.
+		t.Setenv(serverutils.EnvDatastoreEncryptionKey, "")
+		credMeta, status, err := provider.GetCredentialByID("", legacy.ID)
+		if err == nil || status != http.StatusInternalServerError {
+			t.Fatalf("expected 500 decryption error without key, got (%d, %v)", status, err)
+		}
+		if credMeta == nil || credMeta.UserId != userID || credMeta.Secret != nil {
+			t.Fatalf("expected metadata with nil secret on decryption error, got %#v", credMeta)
+		}
+		if _, err := provider.GetUserCredentials(nil, userID.String(), 0, 10, "", ""); err == nil {
+			t.Fatal("expected GetUserCredentials error when encrypted row cannot be decrypted")
 		}
 	})
 }
