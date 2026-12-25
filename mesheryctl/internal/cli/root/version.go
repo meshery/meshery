@@ -142,19 +142,22 @@ mesheryctl version --output-format yaml
 			return err
 		}
 
-		if err := mctlCfg.ValidateEndpoint(currentContext); err != nil {
-			return err
-		}
+		// A context with no endpoint still has a client version worth printing, so the
+		// endpoint error is reported after the output instead of replacing it.
+		endpointErr := mctlCfg.ValidateEndpoint(currentContext)
 
 		build := constants.GetMesheryctlVersion()
 		commit := constants.GetMesheryctlCommitsha()
-		server := fetchServerVersion(mctlCfg.GetBaseMesheryURL())
+		server := unavailableVersion()
+		if endpointErr == nil {
+			server = fetchServerVersion(mctlCfg.GetBaseMesheryURL())
+		}
 		if strings.EqualFold(versionOutputFormat, "table") {
 			header := []string{"", "Version", "GitSHA"}
 			rows := [][]string{{"Client", build, commit}, {"Server", server.GetBuild(), server.GetCommitSHA()}}
 			utils.PrintToTable(header, rows, nil)
 			utils.CheckMesheryctlClientVersion(build)
-			return nil
+			return endpointErr
 		}
 
 		versions := map[string]map[string]string{
@@ -166,12 +169,21 @@ mesheryctl version --output-format yaml
 		if err != nil {
 			return err
 		}
-		return formatter.WithOutput(cmd.OutOrStdout()).Display()
+		if err := formatter.WithOutput(cmd.OutOrStdout()).Display(); err != nil {
+			return err
+		}
+		return endpointErr
 	},
 }
 
+// unavailableVersion is the server row used when the version cannot be asked for,
+// either because the context has no endpoint or because the request failed.
+func unavailableVersion() config.Version {
+	return config.Version{Build: "unavailable", CommitSHA: "unavailable", ReleaseChannel: "unavailable"}
+}
+
 func fetchServerVersion(url string) config.Version {
-	unavailable := config.Version{Build: "unavailable", CommitSHA: "unavailable", ReleaseChannel: "unavailable"}
+	unavailable := unavailableVersion()
 	req, err := http.NewRequest(http.MethodGet, url+"/api/system/version", nil)
 	if err != nil {
 		utils.Log.Error(ErrGettingRequestContext(err))
