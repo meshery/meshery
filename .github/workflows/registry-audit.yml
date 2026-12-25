@@ -23,6 +23,10 @@ jobs:
     steps:
       - name: Check out code
         uses: actions/checkout@v6
+        with:
+          # pull_request checkouts are merge commits; two commits of history
+          # make HEAD^1 (the base commit) available for the changed-files diff.
+          fetch-depth: 2
 
       - name: Collect changed models files
         if: github.event_name == 'pull_request'
