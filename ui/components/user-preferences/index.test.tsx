@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { Keys } from '@meshery/schemas/permissions';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -251,6 +251,13 @@ describe('UserPreference', () => {
     render(<UserPreference />);
     expect(screen.getByText('General')).toBeInTheDocument();
     expect(screen.getByText('Performance')).toBeInTheDocument();
+  });
+
+  it('does not send a second, body-less preferences update when the theme switch is toggled', () => {
+    render(<UserPreference />);
+    const themeToggler = screen.getByTestId('theme-toggler');
+    fireEvent.click(within(themeToggler).getByRole('checkbox'));
+    expect(updateUserPrefWithContext).not.toHaveBeenCalled();
   });
 
   it('renders the Catalog Content toggle on the General tab', () => {

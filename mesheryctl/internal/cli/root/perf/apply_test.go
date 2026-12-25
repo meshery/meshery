@@ -166,6 +166,23 @@ func TestPerformanceTestParams_Validate(t *testing.T) {
 		t.Errorf("expected ErrConvertConcurrentRequestCode, got %v", err)
 	}
 
+	// Negative QPS and ConcurrentRequests
+	for _, tc := range []struct {
+		params PerformanceTestParams
+		code   string
+	}{
+		{PerformanceTestParams{URL: "https://valid.example.com", QPS: "-5"}, ErrConvertQPSCode},
+		{PerformanceTestParams{URL: "https://valid.example.com", ConcurrentRequests: "-3"}, ErrConvertConcurrentRequestCode},
+	} {
+		if err := tc.params.Validate(); err == nil || meshkiterrors.GetCode(err) != tc.code {
+			t.Errorf("expected %s for %+v, got %v", tc.code, tc.params, err)
+		}
+	}
+	zero := PerformanceTestParams{URL: "https://valid.example.com", QPS: "0", ConcurrentRequests: "0"}
+	if err := zero.Validate(); err != nil {
+		t.Errorf("expected QPS 0 and ConcurrentRequests 0 to be valid, got %v", err)
+	}
+
 	// Body pointing to existing file on disk
 	tempDir := t.TempDir()
 	bodyFilePath := filepath.Join(tempDir, "request-body.json")
@@ -794,6 +811,11 @@ func resetVariables() {
 	certPath = ""
 	pageSize = 25
 	pageNumber = 1
+	requestHeaderFlags = nil
+	requestCookieFlags = nil
+	requestHeaders = ""
+	requestCookies = ""
+	contentType = ""
 }
 
 func TestCreatePerformanceProfile_ServerErrors(t *testing.T) {

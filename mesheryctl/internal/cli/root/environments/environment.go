@@ -26,7 +26,7 @@ import (
 )
 
 var (
-	availableSubcommands = []*cobra.Command{listEnvironmentCmd, createEnvironmentCmd, deleteEnvironmentCmd, viewEnvironmentCmd}
+	availableSubcommands = []*cobra.Command{listEnvironmentCmd, createEnvironmentCmd, deleteEnvironmentCmd, viewEnvironmentCmd, environmentConnectionCmd}
 	environmentApiPath   = "api/environments"
 )
 
@@ -48,6 +48,9 @@ mesheryctl environment list --orgId [orgId]
 
 // View a particular environment
 mesheryctl environment view --orgId [orgId]
+
+// List, add or remove the connections of an environment
+mesheryctl environment connection list [environmentId]
 	`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {

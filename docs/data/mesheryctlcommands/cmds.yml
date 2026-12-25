@@ -246,6 +246,14 @@ system:
       description: Invalidate current session with your Meshery Provider.
       usage: mesheryctl system logout
 
+    doctor:
+      name: doctor
+      description: Report whether the system health checks passed and how many issues were found.
+      flags:
+        platform:
+          name: --platform, -p
+          description: Select Docker or Kubernetes checks for this run.
+
     check:
       name: check
       description: Run system checks for both pre and post mesh deployment scenarios on Meshery
@@ -414,7 +422,7 @@ system-provider:
           example: mesheryctl system provider set Meshery --force
     reset:
       name: reset
-      description: Reset provider for current context to default (Meshery)
+      description: Clear the configured provider for the current context
       usage: mesheryctl system provider reset [flags]
       example: mesheryctl system provider reset
     switch:
@@ -438,6 +446,56 @@ system-provider:
           description: Show provider for all contexts
           usage: mesheryctl system provider view --all
           example: mesheryctl system provider view --all
+
+system-token:
+  name: system token
+  description: Manage Meshery user tokens and their context assignments in your meshconfig.
+  usage: mesheryctl system token [flags]
+
+  subcommands:
+    create:
+      name: create
+      description: Create a token in your meshconfig
+      usage: mesheryctl system token create <token-name> [flags]
+      example: |
+        mesheryctl system token create my-token
+          mesheryctl system token create my-token -f [token-path] --set
+      flags:
+        filepath:
+          name: --filepath, -f
+          description: Add the token location. Defaults to auth.json
+          usage: mesheryctl system token create <token-name> -f [token-path]
+        set:
+          name: --set, -s
+          description: Set as current token
+          usage: mesheryctl system token create <token-name> --set
+    delete:
+      name: delete
+      description: Delete a token from your meshconfig
+      usage: mesheryctl system token delete <token-name>
+      example: mesheryctl system token delete my-token
+    set:
+      name: set
+      description: Set token for current context or the context given with --context
+      usage: mesheryctl system token set <token-name>
+      example: mesheryctl system token set my-token
+    list:
+      name: list
+      description: List all the tokens in your meshconfig
+      usage: mesheryctl system token list
+      example: mesheryctl system token list
+    view:
+      name: view
+      description: View a specific token, or the token of the current context
+      usage: mesheryctl system token view [token-name] [flags]
+      example: |
+        mesheryctl system token view my-token
+          mesheryctl system token view --all
+      flags:
+        all:
+          name: --all
+          description: View all the tokens
+          usage: mesheryctl system token view --all
 
 perf:
   name: perf
@@ -523,6 +581,24 @@ perf:
           description: (required/optional) URL of the endpoint send load to during testing.
           usage: mesheryctl perf apply [profile-name] --url [URL]
           example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage
+        header:
+          name: --header
+          arg: apply
+          description: 'Request header to send during the test, as "Name: value". Can be used more than once.'
+          usage: 'mesheryctl perf apply [profile-name] --url [URL] --header "Name: value"'
+          example: 'mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --header "Authorization: Bearer token"'
+        cookie:
+          name: --cookie
+          arg: apply
+          description: 'Request cookie to send during the test, as "name=value". Can be used more than once.'
+          usage: mesheryctl perf apply [profile-name] --url [URL] --cookie "name=value"
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --cookie "session=abc"
+        content-type:
+          name: --content-type
+          arg: apply
+          description: Content type of the load test body.
+          usage: mesheryctl perf apply [profile-name] --url [URL] --content-type [type]
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --content-type application/json
         cert-path:
           name: --cert-path
           arg: apply
@@ -645,12 +721,56 @@ adapter:
           usage: mesheryctl adapter deploy --token [path to token for authentication]
           example: mesheryctl adapter deploy --token "~/Downloads/auth.json"
 
+dev:
+  name: dev
+  description: Developer workflow commands for contributing to Meshery
+  usage: mesheryctl dev [flags] or mesheryctl dev [command] [flags]
+  example: mesheryctl dev --help
+  subcommands:
+    check:
+      name: check
+      description: Run the required Go CI checks (gofmt, golangci-lint, ORDER BY lint, MeshKit error codes, short unit tests, DCO) locally before pushing
+      usage: mesheryctl dev check [flags]
+      example: mesheryctl dev check
+      flags:
+        base:
+          name: --base
+          description: upstream ref that formatting, lint and DCO compare against (default "origin/master")
+          usage: mesheryctl dev check --base [ref]
+          example: mesheryctl dev check --base upstream/master
+        fix:
+          name: --fix
+          description: auto-apply fixes for checks that support it (gofmt, golangci-lint)
+          usage: mesheryctl dev check --fix
+          example: mesheryctl dev check --only fmt,lint --fix
+        only:
+          name: --only
+          description: 'run only the named checks (comma-separated): fmt, lint, errors, test, dco'
+          usage: mesheryctl dev check --only [checks]
+          example: mesheryctl dev check --only fmt,lint
+        race:
+          name: --race
+          description: run unit tests with the race detector (needs CGO and a C toolchain)
+          usage: mesheryctl dev check --race
+          example: mesheryctl dev check --race
+
 design:
   name: design
   description: Manage cloud native infrastructure using predefined application designs
   usage: mesheryctl design [flags] or mesheryctl design [command] [flags]
   example: mesheryctl design --help
   subcommands:
+    clone:
+      name: clone
+      description: Make a private copy of a saved design
+      usage: mesheryctl design clone [design-name | ID] [flags]
+      example: mesheryctl design clone nginx-demo
+      flags:
+        name:
+          name: -n, --name
+          description: (optional) name of the copy (default "[design-name] (Copy)")
+          usage: mesheryctl design clone [design-name | ID] --name [new-name]
+          example: mesheryctl design clone nginx-demo --name nginx-staging
     apply:
       name: apply
       description: apply design file will trigger deploy of the design file
@@ -686,11 +806,6 @@ design:
           description: Skip saving an application
           usage: mesheryctl design deploy --file [filepath] --skip-save
           example: mesheryctl design deploy -f "bookInfo.yaml" --skip-save
-        source-type:
-          name: --source-type, -s
-          description: Type of source file (ex. manifest / compose / helm)
-          usage: mesheryctl design deploy --file [filepath] --source-type [manifest/compose/helm]
-          example: mesheryctl design deploy -f "bookInfo.yaml" --source-type manifest
     evaluate:
       name: evaluate
       description: Evaluate a design by running relationship evaluation policies
@@ -738,11 +853,6 @@ design:
           description: Path/URL to app file
           usage: mesheryctl design import -f [file/URL]
           example: mesheryctl design import -f "bookInfo.yaml"
-        source-type:
-          name: --source-type, -s
-          description: Type of source file (ex. manifest / compose / helm)
-          usage: mesheryctl design import -f [file/URL] --source-type [manifest/compose/helm]
-          example: mesheryctl design import -f "bookInfo.yaml" --source-type manifest
     list:
       name: list
       description: Displays a list of available design files
@@ -773,8 +883,8 @@ design:
       flags:
         file:
           name: --file, -f
-          description: Undeploy application with an application file
-          usage: mesheryctl design undeploy -f [filepath]
+          description: Undeploy application with an application file or URL
+          usage: mesheryctl design undeploy -f [filepath | URL]
           example: mesheryctl design undeploy -f "bookInfo.yaml"
     view:
       name: view
@@ -798,6 +908,17 @@ filter:
   usage: mesheryctl filter [command] or
   example: mesheryctl filter list
   subcommands:
+    clone:
+      name: clone
+      description: Make a private copy of a filter stored in Meshery
+      usage: mesheryctl filter clone [filter-name | ID] [flags]
+      example: mesheryctl filter clone RolloutAndIstio
+      flags:
+        name:
+          name: -n, --name
+          description: (optional) name of the copy (default "[filter-name] (Copy)")
+          usage: mesheryctl filter clone [filter-name | ID] --name [new-name]
+          example: mesheryctl filter clone RolloutAndIstio --name rollout-staging
     import:
       name: import
       description: Upload WASM filter file to Meshery Server
@@ -846,6 +967,22 @@ filter:
           description: (optional) format to display in [json|yaml] (default "yaml")
           usage: mesheryctl filter view [filter-name | ID] -o [json/yaml]
           example: mesheryctl filter view myfilter.wasm -o json
+    export:
+      name: export
+      description: Download the WASM file of a filter stored in Meshery Server
+      usage: mesheryctl filter export [filter-name | ID] [flags]
+      example: mesheryctl filter export myfilter
+      flags:
+        output-file:
+          name: --output-file, -o
+          description: (optional) path of the file to write (default [filter-name].wasm in the current directory)
+          usage: mesheryctl filter export [filter-name | ID] --output-file [path]
+          example: mesheryctl filter export myfilter --output-file ./myfilter.wasm
+        force:
+          name: --force, -f
+          description: (optional) overwrite the output file if it already exists
+          usage: mesheryctl filter export [filter-name | ID] --force
+          example: mesheryctl filter export myfilter -o ./myfilter.wasm --force
 
 registry:
   name: registry
@@ -1209,6 +1346,38 @@ environment:
           usage: mesheryctl environment view --output-format [json|yaml] --save [filepath]
           example: mesheryctl environment view --save "bookInfo.yaml" --output-format yaml
 
+environment-connection:
+  name: environment connection
+  description: List the connections of an environment, assign a connection to it, or remove one from it
+  usage: mesheryctl environment connection [command]
+  subcommands:
+    list:
+      name: list
+      description: List the connections assigned to an environment
+      usage: mesheryctl environment connection list [environmentId] [flags]
+      example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259
+      flags:
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl environment connection list [environmentId] --page [page-number]
+          example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259 --page 2
+        pagesize:
+          name: --pagesize
+          description: Number of connections per page (default 10)
+          usage: mesheryctl environment connection list [environmentId] --pagesize [number]
+          example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259 --pagesize 5
+    add:
+      name: add
+      description: Assign a connection to an environment
+      usage: mesheryctl environment connection add [environmentId] [connectionId]
+      example: mesheryctl environment connection add d56fb25b-f92c-4cd6-821b-2cfd6bb87259 8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b
+    remove:
+      name: remove
+      description: Remove a connection from an environment; the connection itself is not deleted
+      usage: mesheryctl environment connection remove [environmentId] [connectionId]
+      example: mesheryctl environment connection remove d56fb25b-f92c-4cd6-821b-2cfd6bb87259 8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b
+
 connection:
   name: connection
   description: Manage Meshery connections
@@ -1403,3 +1572,6 @@ workspace:
           description: (optional) organization ID to search workspace by name
 
 exp:
+  name: exp
+  description: Preview experimental commands
+  usage: mesheryctl exp [flags]

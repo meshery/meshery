@@ -290,6 +290,60 @@
         "short_description": "Pipeline returned nil result",
         "probable_cause": "Discovery pipeline exited without producing a result",
         "suggested_remediation": "Check the discovery pipeline configuration and informer state"
+      },
+      "1032": {
+        "name": "ErrNilOutputWriterCode",
+        "code": "1032",
+        "severity": "Alert",
+        "long_description": "QueuingWriter was invoked without a non-nil downstream output.Writer",
+        "short_description": "Output writer is nil",
+        "probable_cause": "QueuingWriter was constructed or called with a nil Writer",
+        "suggested_remediation": "Construct QueuingWriter via NewQueuingWriter with a valid downstream output.Writer"
+      },
+      "1033": {
+        "name": "ErrQueueClosedCode",
+        "code": "1033",
+        "severity": "Alert",
+        "long_description": "Write was called on a QueuingWriter after Shutdown",
+        "short_description": "Output work queue is shut down",
+        "probable_cause": "Discovery event arrived while or after the output queue was shutting down",
+        "suggested_remediation": "Ensure informers stop emitting before or concurrently with queue shutdown"
+      },
+      "1034": {
+        "name": "ErrNilInformerFactoryCode",
+        "code": "1034",
+        "severity": "Alert",
+        "long_description": "Dynamic shared informer factory is nil when executing pipeline step",
+        "short_description": "Informer factory is nil",
+        "probable_cause": "Pipeline step was invoked with a nil informer factory",
+        "suggested_remediation": "Ensure a non-nil DynamicSharedInformerFactory is provided before running the discovery pipeline"
+      },
+      "1035": {
+        "name": "ErrInvalidRequestDataCode",
+        "code": "1035",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid pipeline request data",
+        "probable_cause": "Previous pipeline stage produced an unexpected data type",
+        "suggested_remediation": "Ensure upstream pipeline steps pass a map[string]cache.Store in Request.Data"
+      },
+      "1036": {
+        "name": "ErrNilYAMLWriterCode",
+        "code": "1036",
+        "severity": "Alert",
+        "long_description": "YAMLWriter was invoked with a nil receiver, nil writeCloser, or after Close",
+        "short_description": "YAML writer is nil",
+        "probable_cause": "YAMLWriter was not initialized via NewYAMLWriter or was already closed",
+        "suggested_remediation": "Construct YAMLWriter via NewYAMLWriter and avoid calling Write or Close after Close"
+      },
+      "1037": {
+        "name": "ErrEmptyPipelineCode",
+        "code": "1037",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Empty pipeline configuration",
+        "probable_cause": "Pipeline execution was invoked with zero stages or a stage containing zero steps",
+        "suggested_remediation": "Populate at least one stage and step before calling Pipeline.Run"
       }
     }
   }

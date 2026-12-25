@@ -2,25 +2,15 @@ import React from 'react';
 import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const {
-  dispatch,
-  notify,
-  updateLoadTestSpy,
-  getUserPrefQuerySpy,
-  getMeshQuerySpy,
-  userPrefResult,
-  meshResult,
-  chartProps,
-} = vi.hoisted(() => ({
-  dispatch: vi.fn(),
-  notify: vi.fn(),
-  updateLoadTestSpy: vi.fn((payload) => ({ type: 'prefTest/updateLoadTest', payload })),
-  getUserPrefQuerySpy: vi.fn(),
-  getMeshQuerySpy: vi.fn(),
-  userPrefResult: { data: {}, isSuccess: true },
-  meshResult: { data: [], isSuccess: true, isError: false, error: undefined },
-  chartProps: { current: null as any },
-}));
+const { dispatch, notify, updateLoadTestSpy, getUserPrefQuerySpy, userPrefResult, chartProps } =
+  vi.hoisted(() => ({
+    dispatch: vi.fn(),
+    notify: vi.fn(),
+    updateLoadTestSpy: vi.fn((payload) => ({ type: 'prefTest/updateLoadTest', payload })),
+    getUserPrefQuerySpy: vi.fn(),
+    userPrefResult: { data: {}, isSuccess: true },
+    chartProps: { current: null as any },
+  }));
 
 vi.mock('react-redux', () => ({
   useDispatch: () => dispatch,
@@ -39,12 +29,6 @@ vi.mock('@/rtk-query/user', () => ({
 vi.mock('@/rtk-query/performance-profile', () => ({
   useSavePerformanceProfileMutation: () => [vi.fn()],
 }));
-vi.mock('@/rtk-query/mesh', () => ({
-  useGetMeshQuery: (args: unknown, options: unknown) => {
-    getMeshQuerySpy(args, options);
-    return meshResult;
-  },
-}));
 vi.mock('@/api/meshmodel', () => ({ getMeshModels: vi.fn().mockResolvedValue({ models: [] }) }));
 vi.mock('../../rtk-query', () => ({ api: { util: { invalidateTags: vi.fn() } } }));
 vi.mock('@meshery/schemas/permissions', () => ({
@@ -56,6 +40,8 @@ vi.mock('@sistent/sistent', () => ({
   Link: ({ children, ...rest }: any) => <a {...rest}>{children}</a>,
   Box: ({ children }: any) => <div>{children}</div>,
   IconButton: ({ children, ...props }: any) => <button {...props}>{children}</button>,
+  Menu: () => null,
+  MenuItem: () => null,
   Typography: ({ children, ...props }: any) => <div {...props}>{children}</div>,
   ModalBody: ({ children }: any) => <div>{children}</div>,
   ModalFooter: ({ children }: any) => <div>{children}</div>,
@@ -116,7 +102,6 @@ describe('MesheryPerformanceComponent SSE completion lifecycle', () => {
     notify.mockClear();
     updateLoadTestSpy.mockClear();
     getUserPrefQuerySpy.mockClear();
-    getMeshQuerySpy.mockClear();
     chartProps.current = null;
   });
 

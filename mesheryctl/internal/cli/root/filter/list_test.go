@@ -141,6 +141,14 @@ func TestListCmdCount(t *testing.T) {
 			URL:              "/api/filter",
 			ExpectError:      false,
 		},
+		{
+			Name:             "Fetch Filter List shows the total count of filters",
+			Args:             []string{"list", "--pagesize", "2"},
+			ExpectedResponse: "list.filter.page.output.golden",
+			Fixture:          "filter.list.api.response.golden",
+			URL:              "/api/filter",
+			ExpectError:      false,
+		},
 	}
 
 	mesheryctlflags.InitValidators(FilterCmd)
@@ -220,6 +228,33 @@ func TestProcessFilterData(t *testing.T) {
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
 			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", longOwner, "full-filter", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
 			wantFooter: []string{"Total", "1", "", "", ""},
+		},
+		{
+			name:       "a dot that is not a file suffix stays in the filter name",
+			isVerbose:  true,
+			isLocal:    true,
+			filter:     models.MesheryFilter{ID: &filterID, Name: "app.v2", CreatedAt: &ts, UpdatedAt: &ts},
+			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "app.v2", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantFooter: []string{"Total", "1", "", ""},
+		},
+		{
+			name:       "a .wasm suffix is removed from the filter name",
+			isVerbose:  true,
+			isLocal:    true,
+			filter:     models.MesheryFilter{ID: &filterID, Name: "rate-limit.wasm", CreatedAt: &ts, UpdatedAt: &ts},
+			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "rate-limit", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantFooter: []string{"Total", "1", "", ""},
+		},
+		{
+			name:       "an upper-case .WASM suffix is removed too",
+			isVerbose:  true,
+			isLocal:    true,
+			filter:     models.MesheryFilter{ID: &filterID, Name: "Rate-Limit.WASM", CreatedAt: &ts, UpdatedAt: &ts},
+			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "Rate-Limit", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantFooter: []string{"Total", "1", "", ""},
 		},
 		{
 			name:       "local verbose keeps full id and timestamp",

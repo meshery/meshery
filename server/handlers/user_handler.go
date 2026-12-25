@@ -144,7 +144,17 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		_ = req.Body.Close()
 	}()
 
-	// read user preferences from JSON request body
+	// The local provider can return its stored pointer. Merge into a copy so
+	// a rejected generator cannot change the user's saved load settings.
+	if prefObj != nil {
+		pending := *prefObj
+		if prefObj.LoadTestPreferences != nil {
+			load := *prefObj.LoadTestPreferences
+			pending.LoadTestPreferences = &load
+		}
+		prefObj = &pending
+	}
+
 	if err := json.NewDecoder(req.Body).Decode(&prefObj); err != nil {
 		if h != nil && h.log != nil {
 			h.log.Error(ErrDecoding(err, "user preferences"))
@@ -195,12 +205,10 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 			return
 		}
 
-		// fortio is the only supported load generator. An empty value
-		// (default) and the removed "wrk2" (legacy preferences) are
-		// tolerated and transparently run on fortio. Any other value is
-		// rejected as an invalid generator.
+		// Updates inherit saved load settings. Accept legacy generator names
+		// so they don't block unrelated changes such as opting out of usage stats.
 		loadGen := prefObj.LoadTestPreferences.LoadGenerator
-		if loadGen != "" && loadGen != models.FortioLG.Name() && loadGen != "wrk2" {
+		if loadGen != "" && loadGen != models.FortioLG.Name() && loadGen != "wrk2" && loadGen != "nighthawk" {
 			err := fmt.Errorf("invalid load generator: %s", loadGen)
 			if h != nil && h.log != nil {
 				h.log.Error(ErrSavingUserPreference(err))
@@ -237,8 +245,11 @@ func (h *Handler) UserPrefsHandler(w http.ResponseWriter, req *http.Request, pre
 		return
 	}
 
+	respPref := *prefObj
+	respPref.UpdatedAt = time.Now()
+
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(prefObj); err != nil {
+	if err := json.NewEncoder(w).Encode(&respPref); err != nil {
 		obj := "user preferences"
 		if h != nil && h.log != nil {
 			h.log.Error(models.ErrEncoding(err, obj))

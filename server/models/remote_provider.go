@@ -66,6 +66,21 @@ func statusOf(resp *http.Response) int {
 	return resp.StatusCode
 }
 
+func parseAbsoluteHTTPURL(rawURL string) (*url.URL, error) {
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
+
+	if !parsedURL.IsAbs() ||
+		(!strings.EqualFold(parsedURL.Scheme, "http") && !strings.EqualFold(parsedURL.Scheme, "https")) ||
+		parsedURL.Hostname() == "" {
+		return nil, errors.New("URL must be an absolute HTTP(S) URL with a hostname")
+	}
+
+	return parsedURL, nil
+}
+
 func shouldPropagateProviderVersion(version string) bool {
 	normalized := strings.TrimSpace(version)
 	if normalized == "" {
@@ -95,7 +110,8 @@ type RemoteProvider struct {
 	refreshCalls             map[[32]byte]*tokenRefreshCall
 	refreshTombstoneDuration time.Duration // Optional retention override for tests.
 	refreshHTTPClient        *http.Client
-	requestHTTPClient        *http.Client // Optional HTTP client override for tests.
+	requestHTTPClient        *http.Client  // Optional HTTP client override for tests.
+	introspectTimeout        time.Duration // Optional introspection timeout override for tests.
 	Keys                     []map[string]string
 	keysMu                   sync.RWMutex
 
@@ -107,6 +123,11 @@ type RemoteProvider struct {
 	mostRecentToken       string
 	mostRecentTokenMut    sync.RWMutex
 	saveConnectionTimeout time.Duration
+
+	// postLoginWG tracks TokenHandler's fire-and-forget goroutines
+	// (connection save, capabilities pre-warm) so tests can wait for them
+	// instead of racing their viper/config reads against test cleanup.
+	postLoginWG sync.WaitGroup
 
 	// propertiesMu guards reads and full-struct writes to the embedded
 	// ProviderProperties. It protects snapshots and scalar getters, as well as
@@ -413,6 +434,13 @@ func (l *RemoteProvider) fetchCapabilities(ctx context.Context, token string, ve
 			if err == nil && resp != nil {
 				break
 			}
+			// A failed attempt can still return a response (for example when
+			// the redirect policy fails). Release it before the next attempt
+			// overwrites resp. http.Client normally closes it already, so this
+			// is a harmless second close.
+			if resp != nil {
+				SafeClose(resp.Body, l.Log)
+			}
 			l.Log.Debugf("Attempt %d/%d: failed to fetch capabilities from %s: %v", i+1, maxRetries, finalURL, err)
 			if i < maxRetries-1 {
 				select {
@@ -425,10 +453,23 @@ func (l *RemoteProvider) fetchCapabilities(ctx context.Context, token string, ve
 	} else {
 		resp, err = l.DoRequest(req, token)
 	}
+	return l.readCapabilitiesResponse(resp, err, providerProperties)
+}
+
+// readCapabilitiesResponse turns the result of a capabilities request into
+// provider properties. It owns resp.Body and closes it on every path that has
+// a response, including non-200 statuses and an error returned together with
+// a response.
+func (l *RemoteProvider) readCapabilitiesResponse(resp *http.Response, err error, providerProperties ProviderProperties) (ProviderProperties, error) {
 	if err != nil && resp == nil {
 		l.Log.Warn(ErrUnreachableRemoteProvider(err))
 		return providerProperties, ErrUnreachableRemoteProvider(err)
 	}
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			l.Log.Error(ErrCloseIoReader(cerr))
+		}
+	}()
 	if err != nil || resp.StatusCode != http.StatusOK {
 		if err == nil {
 			err = ErrStatusCode(resp.StatusCode)
@@ -436,11 +477,6 @@ func (l *RemoteProvider) fetchCapabilities(ctx context.Context, token string, ve
 		l.Log.Warn(ErrFetch(err, "Capabilities", http.StatusInternalServerError))
 		return providerProperties, ErrFetch(err, "Capabilities", http.StatusInternalServerError)
 	}
-	defer func() {
-		if cerr := resp.Body.Close(); cerr != nil {
-			l.Log.Error(ErrCloseIoReader(cerr))
-		}
-	}()
 
 	decoder := json.NewDecoder(resp.Body)
 	if derr := decoder.Decode(&providerProperties); derr != nil {
@@ -859,8 +895,20 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 		return
 	}
 
+	serverURL, ok := req.Context().Value(MesheryServerURL).(string)
+	if !ok || serverURL == "" {
+		l.Log.Error(fmt.Errorf("unable to initiate anonymous session: missing or invalid Meshery server URL"))
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
+	if _, err := parseAbsoluteHTTPURL(serverURL); err != nil {
+		l.Log.Error(ErrUrlParse(err))
+		http.Redirect(res, req, errorUI, http.StatusFound)
+		return
+	}
+
 	credential := make(map[string]interface{}, 0)
-	connectionPayload := connections.BuildMesheryConnectionPayload(req.Context().Value(MesheryServerURL).(string), credential)
+	connectionPayload := connections.BuildMesheryConnectionPayload(serverURL, credential)
 
 	anonnymouseUserEp := providerURL.JoinPath(ep)
 
@@ -907,7 +955,7 @@ func (l *RemoteProvider) InterceptLoginAndInitiateAnonymousUserSession(req *http
 		return
 	}
 
-	l.SetJWTCookie(res, flowResponse.AccessToken)
+	l.SetJWTCookie(res, req, flowResponse.AccessToken)
 
 	err = l.WriteCapabilitiesForUser(flowResponse.UserID.String(), &providerProperties)
 	if err != nil {
@@ -996,37 +1044,66 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 	l.Log.Info(fmt.Sprintf("[AUTH_FLOW] step=InitiateLogin action=start path=%s", r.URL.Path))
 
 	_, supportsAnonymousUserSessions := l.GetProviderProperties().Capabilities.GetEndpointForFeature(PersistAnonymousUser)
-	baseCallbackURL := r.Context().Value(MesheryServerCallbackURL).(string)
+	baseCallbackURL, ok := r.Context().Value(MesheryServerCallbackURL).(string)
+	if !ok || baseCallbackURL == "" {
+		l.Log.Error(fmt.Errorf("unable to initiate login: missing or invalid Meshery server callback URL"))
+		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
+		return
+	}
+	parsedCallbackURL, err := parseAbsoluteHTTPURL(baseCallbackURL)
+	if err != nil {
+		l.Log.Error(ErrUrlParse(err))
+		httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
+		return
+	}
 
 	// Support for deep-link and redirection to land user on their originally requested page post authentication instead of dropping user on the root (home) page.
 	refURLqueryParam := r.URL.Query().Get("ref")
 
 	mesheryVersion := viper.GetString("BUILD")
 
-	callbackURL, _ := url.Parse(baseCallbackURL)
-	callbackURL = callbackURL.JoinPath(r.URL.EscapedPath())
-	callbackURL.RawQuery = r.URL.RawQuery
-
 	ck, err := r.Cookie(TokenCookieName)
 	if err != nil || ck.Value == "" {
+		// The anonymous exit resolves its destination from this request's own
+		// ref and never returns through TokenHandler, so a cookie here would
+		// only outlive the attempt that set it and outrank the ?ref= a later
+		// Sign In carries - which is how mode=design got dropped. Clear it.
+		// It also issues no login state: there is no TokenHandler callback
+		// to bind.
+		if supportsAnonymousUserSessions {
+			l.clearRefCookie(w)
+			// A stale HttpOnly login-state cookie from a cancelled regular
+			// login cannot be replaced by the anonymous Sign In link's
+			// document.cookie write, so the link's nonce would never match
+			// the cookie and an echoing provider's callback would 403.
+			// Clear it server-side; the JS write can then land.
+			clearLoginStateCookie(w)
+			l.InterceptLoginAndInitiateAnonymousUserSession(r, w)
+			return
+		}
+
+		// Bind this login attempt to the browser that started it: mint a
+		// one-shot state nonce, carry it in the callback URL the provider
+		// redirects back to, and store the same value in a cookie below.
+		// TokenHandler only redeems a callback from a browser holding it.
+		state, err := newLoginState()
+		if err != nil {
+			l.Log.Error(fmt.Errorf("failed to generate login state: %v", err))
+			httputil.WriteJSONError(w, "unable to initiate login", http.StatusInternalServerError)
+			return
+		}
+		q := parsedCallbackURL.Query()
+		q.Set(LoginStateQueryParam, state)
+		parsedCallbackURL.RawQuery = q.Encode()
+		stateCallbackURL := parsedCallbackURL.String()
 		queryParams := url.Values{
-			"source": []string{base64.RawURLEncoding.EncodeToString([]byte(baseCallbackURL))},
+			"source": []string{base64.RawURLEncoding.EncodeToString([]byte(stateCallbackURL))},
 		}
 		if shouldPropagateProviderVersion(l.ProviderVersion) {
 			queryParams.Set("provider_version", l.ProviderVersion)
 		}
 		if shouldPropagateProviderVersion(mesheryVersion) {
 			queryParams.Set("meshery_version", mesheryVersion)
-		}
-
-		// The anonymous exit resolves its destination from this request's own
-		// ref and never returns through TokenHandler, so a cookie here would
-		// only outlive the attempt that set it and outrank the ?ref= a later
-		// Sign In carries - which is how mode=design got dropped. Clear it.
-		if supportsAnonymousUserSessions {
-			l.clearRefCookie(w)
-			l.InterceptLoginAndInitiateAnonymousUserSession(r, w)
-			return
 		}
 
 		// Capture the originally-requested in-app path as the post-login
@@ -1040,6 +1117,7 @@ func (l *RemoteProvider) InitiateLogin(w http.ResponseWriter, r *http.Request, _
 		// an abandoned earlier attempt would otherwise outrank this login's own
 		// fallback for the whole LoginCookieDuration.
 		l.persistRefCookie(w, refURLqueryParam)
+		setLoginStateCookie(w, r, state)
 
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
 		w.Header().Set("Pragma", "no-cache")
@@ -1093,20 +1171,57 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 		return nil, ErrUnmarshal(err, "User Pref")
 	}
 
-	prefLocal, _ := l.ReadFromPersister(up.ID.String())
-
 	// Guard up.Preferences: up is pre-initialized with a non-nil Preferences, so
 	// an absent `preferences` field stays non-nil; but an explicit
-	// `"preferences": null` from the remote provider overwrites it to nil, and
-	// dereferencing UpdatedAt / RemoteProviderPreferences below would then panic.
-	// Nothing to persist in that case.
-	if up.Preferences != nil && (prefLocal == nil || up.Preferences.UpdatedAt.After(prefLocal.UpdatedAt) || !reflect.DeepEqual(up.Preferences.RemoteProviderPreferences, prefLocal.RemoteProviderPreferences)) {
-		_ = l.WriteToPersister(up.ID.String(), up.Preferences)
+	// `"preferences": null` from the remote provider overwrites it to nil.
+	// Nothing to merge or persist in that case.
+	if up.Preferences != nil {
+		prefLocal, err := l.ReadFromPersister(up.ID.String())
+		// Skip merging on non-unmarshal read errors so a nil prefLocal does
+		// not overwrite newer local preferences. Still let ErrUnmarshalCode
+		// through so a corrupt local row can be replaced by the remote copy.
+		if err != nil && meshkiterrors.GetCode(err) != ErrUnmarshalCode {
+			l.Log.Warn(err)
+		} else if merged, ok := mergeRemoteUserPreferences(prefLocal, up.Preferences); ok {
+			_ = l.writePreservingUpdatedAt(up.ID.String(), merged)
+		}
 	}
 
 	// Uncomment when Debug verbosity is figured out project wide. | @leecalcote
 	// l.Log.Debug("retrieved user: %v", up.User)
 	return &up.User, nil
+}
+
+// mergeRemoteUserPreferences decides what GetUserDetails persists locally
+// from the remote provider's copy of the user's preferences, and reports
+// whether anything should be written.
+//
+// A newer remote copy (or no local copy) replaces the local one. Otherwise
+// the local copy is at least as recent: Meshery-owned fields (adapters,
+// extensions, usage stats, dashboard, organization/workspace, and load-test
+// preferences) stay local, and only RemoteProviderPreferences, which the
+// remote provider owns (theme, badges, getting-started state) and may change
+// without advancing UpdatedAt, is taken from the remote copy when it
+// differs. Replacing the whole local copy in that case would overwrite newer
+// local changes, such as an adapter recorded while its remote sync is still
+// queued, with the stale remote copy.
+//
+// In both cases the caller must persist without advancing UpdatedAt: neither a
+// field-only refresh nor adopting a remote copy is a local edit, and stamping
+// time.Now() would make the persisted state appear newer than it is so a later
+// remote copy with an intermediate timestamp would be rejected as stale.
+func mergeRemoteUserPreferences(local, remote *Preference) (*Preference, bool) {
+	if remote == nil {
+		return nil, false
+	}
+	if local == nil || remote.UpdatedAt.After(local.UpdatedAt) {
+		return remote, true
+	}
+	if reflect.DeepEqual(remote.RemoteProviderPreferences, local.RemoteProviderPreferences) {
+		return nil, false
+	}
+	local.RemoteProviderPreferences = remote.RemoteProviderPreferences
+	return local, true
 }
 
 func (l *RemoteProvider) GetUserByID(req *http.Request, userID string) ([]byte, error) {
@@ -1285,7 +1400,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 	jwtClaims, verifyErr := l.VerifyToken(ts)
 	if verifyErr != nil {
 		// Local verification failed — try introspection as fallback
-		if introspectErr := l.introspectToken(ts); introspectErr == nil {
+		if introspectErr := l.introspectToken(req.Context(), ts); introspectErr == nil {
 			return nil
 		}
 		l.Log.Info("Token verification and introspection failed, attempting refresh")
@@ -1310,7 +1425,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 	// Step 2: If JWT has an expiry claim, introspect to confirm it's not revoked.
 	// Tokens without exp are infinite JWTs — skip introspection for those.
 	if (*jwtClaims)["exp"] != nil {
-		if introspectErr := l.introspectToken(ts); introspectErr != nil {
+		if introspectErr := l.introspectToken(req.Context(), ts); introspectErr != nil {
 			l.Log.Info("Token introspection failed, attempting refresh")
 			// Introspection failed — attempt token refresh before giving up
 			newts, refreshErr := l.refreshToken(req.Context(), ts)
@@ -1318,7 +1433,7 @@ func (l *RemoteProvider) GetSession(req *http.Request) error {
 				l.Log.Error(ErrTokenRefresh(refreshErr))
 				return ErrTokenRefresh(refreshErr)
 			}
-			if introspectErr2 := l.introspectToken(newts); introspectErr2 != nil {
+			if introspectErr2 := l.introspectToken(req.Context(), newts); introspectErr2 != nil {
 				return introspectErr2
 			}
 		}
@@ -1584,7 +1699,7 @@ func (l *RemoteProvider) GetK8sContexts(token, page, pageSize, search, order str
 		if err := json.Unmarshal(bdr, &cp); err == nil && cp.Connections != nil {
 			contexts := make([]*K8sContext, 0, len(cp.Connections))
 			for _, c := range cp.Connections {
-				ctx, err := K8sContextFromConnection(Provider(l), token, c)
+				ctx, err := K8sContextFromConnectionWithCredentials(Provider(l), token, c, withCredentials)
 				if err != nil {
 					// One unsafe credential must not take the whole listing
 					// down; it simply cannot be used to build a client.
@@ -2803,11 +2918,127 @@ func (l *RemoteProvider) SaveMesheryPatternSourceContent(tokenString string, pat
 }
 
 // SaveMesheryPattern saves given pattern with the provider
+// normalizeVisibility canonicalizes a supplied visibility value. Known
+// values are matched case-insensitively and returned in their canonical
+// lowercase form, so a client sending "Private" gets a private object
+// rather than an unrecognized value the provider might treat as public.
+// Unknown values are returned untouched: visibility is extensible by
+// remote providers, and rejecting a value this build does not know would
+// break providers that offer additional levels.
+func normalizeVisibility(visibility string) string {
+	switch strings.ToLower(strings.TrimSpace(visibility)) {
+	case Private, Public, Published:
+		return strings.ToLower(strings.TrimSpace(visibility))
+	default:
+		return visibility
+	}
+}
+
+// resolveSaveVisibility decides the visibility a remote save sends when
+// the caller may not have supplied one. An explicitly supplied value is
+// always honored. An omitted value must never reach the remote provider
+// as "": Meshery Cloud stores an empty visibility as readable by every
+// organization member, so a design or filter created "private" by a
+// client that does not send the field (the designer sends only id, name
+// and design file) was effectively public. This mirrors the local
+// persisters, which default an empty visibility to Private on insert and
+// preserve the stored value on update:
+//
+//   - a new object (no ID) defaults to Private;
+//   - an existing object keeps its stored visibility, fetched from the
+//     provider, so re-saving a public design from a client that omits
+//     the field does not silently un-share it (and re-saving a private
+//     one does not silently publish it);
+//   - if the stored value cannot be read (the object does not exist yet
+//     under a client-minted ID, or the lookup fails), the save defaults
+//     to Private rather than failing: private is the safe direction, and
+//     blocking the save would risk losing the user's work over a
+//     visibility lookup.
+func (l *RemoteProvider) resolveSaveVisibility(tokenString, endpoint string, id *core.Uuid, supplied string) string {
+	if strings.TrimSpace(supplied) != "" {
+		return normalizeVisibility(supplied)
+	}
+	if id == nil || *id == uuid.Nil {
+		return Private
+	}
+	existing, err := l.fetchExistingVisibility(tokenString, endpoint, id.String())
+	if err != nil {
+		l.Log.Warn(fmt.Errorf("could not read existing visibility for %s/%s, defaulting save to private: %v", endpoint, id.String(), err))
+		return Private
+	}
+	if strings.TrimSpace(existing) == "" {
+		// Stored before visibility was recorded (or as a blank value);
+		// backfill the safe default on this save instead of
+		// perpetuating an empty/unrecognized visibility.
+		return Private
+	}
+	return normalizeVisibility(existing)
+}
+
+// fetchExistingVisibility reads the stored visibility of one design or
+// filter from the remote provider. The single-object GET returns the
+// object itself; an array wrapping it is also accepted so a provider
+// answering with the list shape does not break saves.
+func (l *RemoteProvider) fetchExistingVisibility(tokenString, endpoint, id string) (string, error) {
+	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, endpoint, id))
+	if err != nil {
+		return "", ErrDoRequest(err, http.MethodGet, endpoint+"/"+id)
+	}
+	// Bound the lookup so a provider that accepts the connection and
+	// stalls cannot hang the save; on expiry the caller falls back to
+	// Private. 30s matches the other bounded remote-provider requests
+	// in this file (see connectionRequestContext). The deadline stays
+	// active through the body read below.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cReq, err := http.NewRequestWithContext(ctx, http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return "", ErrDoRequest(err, http.MethodGet, endpoint+"/"+id)
+	}
+	resp, err := l.DoRequest(cReq, tokenString)
+	if err != nil {
+		if resp == nil {
+			return "", ErrUnreachableRemoteProvider(err)
+		}
+		return "", ErrFetch(err, "existing visibility for "+id, resp.StatusCode)
+	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	bdr, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", ErrDataRead(err, "existing visibility for "+id)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", ErrFetch(fmt.Errorf("could not fetch existing object %s", id), "existing visibility", resp.StatusCode)
+	}
+	var single struct {
+		Visibility string `json:"visibility"`
+	}
+	if err := json.Unmarshal(bdr, &single); err == nil {
+		return single.Visibility, nil
+	}
+	var list []struct {
+		Visibility string `json:"visibility"`
+	}
+	if err := json.Unmarshal(bdr, &list); err != nil {
+		return "", ErrUnmarshal(err, "existing visibility for "+id)
+	}
+	if len(list) == 0 {
+		return "", ErrResultNotFound(fmt.Errorf("existing object %s not found", id))
+	}
+	return list[0].Visibility, nil
+}
+
 func (l *RemoteProvider) SaveMesheryPattern(tokenString string, pattern *MesheryPattern) ([]byte, error) {
 	ep, hasCapability := l.endpointForFeature(PersistMesheryPatterns)
 	if !hasCapability {
 		return nil, fmt.Errorf("%s is not supported by provider: %s", PersistMesheryPatterns, l.Name())
 	}
+	if pattern == nil {
+		return nil, fmt.Errorf("cannot save a nil design")
+	}
+	pattern.Visibility = l.resolveSaveVisibility(tokenString, ep, pattern.ID, pattern.Visibility)
 
 	// Wrapper key is `patternData` (camelCase) to match the canonical
 	// schema contract published in meshery/schemas and consumed by
@@ -3393,11 +3624,13 @@ func (l *RemoteProvider) RemotePatternFile(req *http.Request, resourceURL, path 
 	l.Log.Info("attempting to save design to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 
 	tokenString, err := l.GetToken(req)
@@ -3437,6 +3670,10 @@ func (l *RemoteProvider) SaveMesheryFilter(tokenString string, filter *MesheryFi
 		l.Log.Error(ErrOperationNotAvailable)
 		return nil, ErrInvalidCapability("PersistMesheryFilters", l.Name())
 	}
+	if filter == nil {
+		return nil, fmt.Errorf("cannot save a nil filter")
+	}
+	filter.Visibility = l.resolveSaveVisibility(tokenString, ep, filter.ID, filter.Visibility)
 
 	data, err := json.Marshal(map[string]interface{}{
 		"filterData": filter,
@@ -3451,11 +3688,13 @@ func (l *RemoteProvider) SaveMesheryFilter(tokenString string, filter *MesheryFi
 	l.Log.Info("attempting to save filter to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
@@ -3909,11 +4148,13 @@ func (l *RemoteProvider) RemoteFilterFile(req *http.Request, resourceURL, path s
 	l.Log.Info("attempting to save filter to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 
 	tokenString, err := l.GetToken(req)
@@ -4218,11 +4459,13 @@ func (l *RemoteProvider) SavePerformanceProfile(tokenString string, pp *Performa
 	l.Log.Info("attempting to save performance profile to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
@@ -4397,11 +4640,13 @@ func (l *RemoteProvider) SaveSchedule(tokenString string, s *Schedule) ([]byte, 
 	l.Log.Info("attempting to save schedule to remote provider")
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
-
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
@@ -4586,6 +4831,9 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 		l.Log.Error(ErrOperationNotAvailable)
 		return ErrInvalidCapability("SyncPrefs", l.Name())
 	}
+	if data != nil {
+		data.UpdatedAt = time.Now()
+	}
 	if err := l.WriteToPersister(userID, data); err != nil {
 		return err
 	}
@@ -4653,6 +4901,17 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 	}
 }
 
+// ValidateLoginToken verifies a token presented at a login callback the
+// same way GetSession verifies a session token: local JWT signature and
+// expiry verification first, remote introspection as the fallback for
+// tokens that cannot be verified locally (opaque tokens, unreachable JWKS).
+func (l *RemoteProvider) ValidateLoginToken(ctx context.Context, tokenString string) error {
+	if _, err := l.VerifyToken(tokenString); err == nil {
+		return nil
+	}
+	return l.introspectToken(ctx, tokenString)
+}
+
 // TokenHandler - specific to remote auth
 // Refreshes the token, sets the cookie and redirects to the home page and fetches the  latest capabilities
 func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ bool) {
@@ -4661,16 +4920,25 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// gets the session cookie from remote provider
 	sessionCookie := r.URL.Query().Get("session_cookie")
 
-	l.SetJWTCookie(w, tokenString)
-	// sets the session cookie for Meshery Session
-	l.SetProviderSessionCookie(w, sessionCookie)
-	// Clear the auth retry counter on successful token receipt
-	ClearAuthRetryCookie(w)
-
-	// Cache this token so DeleteMesheryConnection / shutdown logout can
-	// authenticate against the remote provider. Without this, shutdown
-	// uses the anonymous global token and the remote provider returns 401.
-	l.setMostRecentToken(tokenString)
+	// Nothing is written to the browser until the callback is proven to
+	// belong to a login this browser started and the token validates: no
+	// cookies at all on any rejection. Previously cookies were set first, so
+	// a forged token planted a session and an empty token wiped the old one.
+	if tokenString == "" {
+		l.Log.Info("[AUTH_FLOW] step=TokenHandler action=reject reason=missing_token")
+		httputil.WriteMeshkitError(w, ErrEmptySession, http.StatusBadRequest)
+		return
+	}
+	if !validLoginState(r) {
+		l.Log.Info("[AUTH_FLOW] step=TokenHandler action=reject reason=login_state_mismatch")
+		httputil.WriteMeshkitError(w, ErrTokenVerify(fmt.Errorf("login callback does not carry the state issued for this browser's login attempt")), http.StatusForbidden)
+		return
+	}
+	if err := l.ValidateLoginToken(r.Context(), tokenString); err != nil {
+		l.Log.Info(fmt.Sprintf("[AUTH_FLOW] step=TokenHandler action=reject reason=invalid_token err=%v", err))
+		httputil.WriteMeshkitError(w, ErrTokenVerify(err), http.StatusUnauthorized)
+		return
+	}
 
 	// Get new capabilities
 	// Doing this here is important so that the latest capabilities are always fetched when a user logs in
@@ -4683,10 +4951,24 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 		return
 	}
 
+	// Token validated and capabilities loaded: only now write cookies. The
+	// login state is redeemed first so the nonce cannot authorize a second
+	// callback.
+	clearLoginStateCookie(w)
+	l.SetJWTCookie(w, r, tokenString)
+	l.SetProviderSessionCookie(w, r, sessionCookie)
+	// Clear the auth retry counter on successful token receipt
+	ClearAuthRetryCookie(w)
+
+	// Cache this token so DeleteMesheryConnection / shutdown logout can
+	// authenticate against the remote provider. Without this, shutdown
+	// uses the anonymous global token and the remote provider returns 401.
+	l.setMostRecentToken(tokenString)
+
 	l.setProviderPropertiesAndReconcile(providerProperties)
 
-	// Download the package for the user only if they have extension capability
-	if len(providerProperties.Extensions.Navigator) > 0 {
+	// Download the package when the provider exposes Navigator or GraphQL extensions.
+	if len(providerProperties.Extensions.Navigator) > 0 || len(providerProperties.Extensions.GraphQL) > 0 {
 		providerProperties.DownloadProviderExtensionPackage(l.Log)
 	}
 
@@ -4707,18 +4989,26 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// stale value can't override the next login flow.
 	l.clearRefCookie(w)
 
-	go func() {
-		credential := make(map[string]interface{}, 0)
-		var temp *core.Uuid
-		credential["token"] = temp
+	serverURL, hasServerURL := r.Context().Value(MesheryServerURL).(string)
+	_, serverURLErr := parseAbsoluteHTTPURL(serverURL)
+	if hasServerURL && serverURLErr == nil {
+		l.postLoginWG.Add(1)
+		go func() {
+			defer l.postLoginWG.Done()
+			credential := make(map[string]interface{}, 0)
+			var temp *core.Uuid
+			credential["token"] = temp
 
-		connectionPayload := connections.BuildMesheryConnectionPayload(r.Context().Value(MesheryServerURL).(string), credential)
+			connectionPayload := connections.BuildMesheryConnectionPayload(serverURL, credential)
 
-		_, err := l.SaveConnection(connectionPayload, tokenString, true)
-		if err != nil {
-			l.Log.Error(ErrSaveConnection(err))
-		}
-	}()
+			_, err := l.SaveConnection(connectionPayload, tokenString, true)
+			if err != nil {
+				l.Log.Error(ErrSaveConnection(err))
+			}
+		}()
+	} else {
+		l.Log.Error(fmt.Errorf("[TokenHandler] skipping connection persistence: missing or invalid Meshery server URL"))
+	}
 
 	// Pre-warm the per-user capabilities cache so that the first client hit
 	// to /api/provider/capabilities after login doesn't pay for a full
@@ -4726,7 +5016,9 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// fetched the data; here we just resolve the user and persist it under
 	// the user-scoped key that ProviderCapabilityHandler reads. Running in a
 	// goroutine because the redirect should not block on a secondary API call.
+	l.postLoginWG.Add(1)
 	go func() {
+		defer l.postLoginWG.Done()
 		synReq, err := http.NewRequest(http.MethodGet, "/", nil)
 		if err != nil {
 			return
@@ -4765,7 +5057,7 @@ func (l *RemoteProvider) UpdateTokenWithError(w http.ResponseWriter, r *http.Req
 	}
 	if newToken != tokenString {
 		l.Log.Debug("set updated token: ", newToken)
-		l.SetJWTCookie(w, newToken)
+		l.SetJWTCookie(w, r, newToken)
 	}
 	return newToken, nil
 }
@@ -5952,7 +6244,10 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 		return nil, ErrInvalidCapability("PersistCredentials", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
+	if err != nil {
+		return nil, ErrUrlParse(err)
+	}
 	q := remoteProviderURL.Query()
 	q.Add("page", strconv.Itoa(page))
 	q.Add("pagesize", strconv.Itoa(pageSize))
@@ -5961,7 +6256,10 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 
 	remoteProviderURL.RawQuery = q.Encode()
 	l.Log.Debug("Making request to : ", remoteProviderURL.String())
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Credentials Page", http.StatusInternalServerError)
+	}
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
@@ -5976,9 +6274,15 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 		}
 	}()
 
-	bdr, _ := io.ReadAll(resp.Body)
+	bdr, err := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return nil, ErrFetch(fmt.Errorf("could not retrieve list of test profiles: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+		if err != nil {
+			return nil, ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d (body read error: %w)", resp.StatusCode, err), "", resp.StatusCode)
+		}
+		return nil, ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+	}
+	if err != nil {
+		return nil, ErrDataRead(err, "Credentials Page")
 	}
 
 	var cp CredentialsPage
@@ -5995,8 +6299,14 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 		return nil, http.StatusForbidden, ErrInvalidCapability("PersistCredentials", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, credentialID))
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, credentialID))
+	if err != nil {
+		return nil, http.StatusInternalServerError, ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, http.StatusInternalServerError, ErrFetch(err, "Credential", http.StatusInternalServerError)
+	}
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
@@ -6012,9 +6322,15 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 		}
 	}()
 
-	bdr, _ := io.ReadAll(resp.Body)
+	bdr, err := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
+		if err != nil {
+			return nil, resp.StatusCode, ErrFetch(fmt.Errorf("could not retrieve credential with id %s (body read error: %w)", credentialID, err), "", resp.StatusCode)
+		}
 		return nil, resp.StatusCode, ErrFetch(fmt.Errorf("could not retrieve credential with id %s", credentialID), string(bdr), resp.StatusCode)
+	}
+	if err != nil {
+		return nil, http.StatusInternalServerError, ErrDataRead(err, "Credential")
 	}
 
 	var cp Credential

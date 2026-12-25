@@ -90,10 +90,12 @@ const SCANS = [
       'components/shared/DatePicker/index.ts',
       'components/shared/DatePicker/MesheryDateTimePicker.tsx',
       'components/shared/FormFields/RJSFProvider.tsx',
-      // remote-component.config.js resolves @mui/icons-material for the
-      // @paciolan/remote-component plugin system; the require() entries
-      // hand the host's icon implementations to remote components. Not
-      // migratable without coordinating remote-component consumers.
+      // remote-component.config.js hands the host's icon implementations to
+      // remote components through the @paciolan/remote-component plugin
+      // system: per-icon entries (`@mui/icons-material/<Name>`), plus a
+      // curated set of icons under the package root for Kanvas. It must not
+      // resolve the whole package. Not migratable without coordinating
+      // remote-component consumers.
       'remote-component.config.js',
     ]),
   },

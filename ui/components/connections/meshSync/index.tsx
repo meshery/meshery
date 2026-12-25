@@ -44,6 +44,10 @@ import { ContentContainer, ConnectionStyledSelect, InnerTableContainer } from '.
 import { useSelector } from 'react-redux';
 import MeshSyncEmptyState from './MeshSyncEmptyState';
 
+// The table opens sorted by Discovery Time, newest first. A sortable column's
+// third header click resets to this order instead of keeping the prior sort.
+const DEFAULT_SORT_ORDER = 'creation_timestamp desc';
+
 export default function MeshSyncTable(props) {
   const { selectedResourceId, updateUrlWithResourceId, tabs } = props;
   const callbackRef = useRef();
@@ -51,7 +55,7 @@ export default function MeshSyncTable(props) {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState('');
-  const [sortOrder, setSortOrder] = useState('creation_timestamp desc');
+  const [sortOrder, setSortOrder] = useState(DEFAULT_SORT_ORDER);
   const [rowsExpanded, setRowsExpanded] = useState([]);
   const [modelFilter, setModeFilter] = useState();
   const [kindFilter, setKindFilter] = useState();
@@ -522,13 +526,21 @@ export default function MeshSyncTable(props) {
           setPage(0);
           break;
         case 'sort':
-          if (sortInfo.length == 2) {
-            const columnName = activeColumn?.sortName || camelcaseToSnakecase(activeColumn?.name);
-            const direction = sortInfo[1] === 'ascending' ? 'asc' : 'desc';
-            order = `${columnName} ${direction}`;
-            if (order !== sortOrder) {
-              setSortOrder(order);
+          if (sortInfo.length >= 2) {
+            // The direction is the last segment, so a column label containing
+            // " : " still parses. Columns with sortThirdClickReset announce
+            // "none" on the third click; reset to the default order rather
+            // than treating "none" as descending.
+            const direction = sortInfo[sortInfo.length - 1];
+            if (direction === 'ascending' || direction === 'descending') {
+              const columnName = activeColumn?.sortName || camelcaseToSnakecase(activeColumn?.name);
+              order = `${columnName} ${direction === 'ascending' ? 'asc' : 'desc'}`;
+            } else {
+              order = DEFAULT_SORT_ORDER;
             }
+            // sortOrder here can be stale (it is not an options dependency), so
+            // always update; React skips the render when the order is unchanged.
+            setSortOrder(order);
           }
           break;
       }

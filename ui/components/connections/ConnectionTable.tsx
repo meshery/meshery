@@ -628,10 +628,7 @@ const ConnectionTable = ({
     transitionMapByKind,
     connectionMetadataState,
   });
-  const columnNames = useMemo(
-    () => columns.map((column) => column.name),
-    [columns, isEnvironmentsSuccess],
-  );
+  const columnNames = useMemo(() => columns.map((column) => column.name), [columns]);
 
   const options = useConnectionTableOptions({
     totalCount: connectionData?.totalCount,

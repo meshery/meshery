@@ -56,14 +56,16 @@ Open a profile's results, select two or more runs, and click **Compare selected*
 
 ## Run a test from mesheryctl
 
-`mesheryctl perf apply` takes a profile name. If the profile exists, Meshery runs it. If it doesn't, Meshery creates it from your flags, and `--url` is required:
+`mesheryctl perf apply` takes a profile name. If the profile exists, Meshery runs it. If it doesn't, Meshery creates it from your flags, and `--url` is required unless a [test configuration file](#use-a-test-configuration-file) sets the URL:
 
 ```bash
 mesheryctl perf apply "istio soak test" --url http://localhost:2323/productpage \
   --concurrent-requests 2 --qps 10 --duration 15s --mesh istio
 ```
 
-Override any setting of an existing profile with the same flags. Pass extra fortio options with `--options` as a JSON string or a file, a request body with `--body`, and a CA certificate with `--cert-path`.
+For an existing profile, flags override saved settings for the current run only. Supplying `--header` replaces all saved headers, and supplying `--cookie` replaces all saved cookies. Repeat each flag for every entry you want to send. Omit either flag to keep its saved set.
+
+Pass extra fortio options with `--options` as a JSON string or a file, a request body with `--body`, its media type with `--content-type`, and a CA certificate with `--cert-path`.
 
 ### Use a test configuration file
 

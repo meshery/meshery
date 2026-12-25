@@ -4,7 +4,6 @@ import LoadTestTimerDialog from '../load-test-timer-dialog';
 import fetchControlPlanes from '@/graphql/queries/ControlPlanesQuery';
 import { getK8sClusterIdsFromCtxId } from '../../utils/multi-ctx';
 import { useNotification } from '../../utils/hooks/useNotification';
-import { formatApiError } from '../../utils/helpers/meshkitError';
 import { EVENT_TYPES } from '../../lib/event-types';
 import { buildPerformanceRunUrl, generateTestName, generateUUID } from './helper';
 
@@ -13,7 +12,6 @@ import DefaultError from '@/components/general/error-404/index';
 import { api } from '../../rtk-query';
 import { useGetUserPrefWithContextQuery } from '@/rtk-query/user';
 import { useSavePerformanceProfileMutation } from '@/rtk-query/performance-profile';
-import { useGetMeshQuery } from '@/rtk-query/mesh';
 import { CenterTimer } from './style';
 import { getMeshModels } from '@/api/meshmodel';
 import { useDispatch, useSelector } from 'react-redux';
@@ -97,8 +95,6 @@ const MesheryPerformanceComponent_ = (props) => {
   latestUrlRef.current = urlState;
   const [testUUIDState, setTestUUID] = useState(generateUUID());
   const [selectedMeshState, setSelectedMesh] = useState('');
-  const [availableAdaptersState, setAvailableAdapters] = useState([]);
-  const [availableSMPMeshesState, setAvailableSMPMeshes] = useState([]);
   const [metadataState, setMetadata] = useState({
     ...metadata,
     ca_certificate: metadata?.ca_certificate || {},
@@ -113,22 +109,6 @@ const MesheryPerformanceComponent_ = (props) => {
   );
 
   const [savePerformanceProfile] = useSavePerformanceProfileMutation();
-  const {
-    data: smpMeshes,
-    isSuccess: isSMPMeshesFetched,
-    isError: isSMPMeshError,
-    error: smpMeshError,
-  } = useGetMeshQuery(undefined, {
-    skip: !hasPermission,
-  });
-
-  // Report a failed mesh list fetch on its own: going through handleError
-  // would also stop a running test and close its event stream.
-  useEffect(() => {
-    if (!isSMPMeshError) return;
-    const { message } = formatApiError(smpMeshError, 'Unable to fetch SMP meshes');
-    notify({ message, event_type: EVENT_TYPES.ERROR });
-  }, [isSMPMeshError, smpMeshError]);
 
   useEffect(() => {
     if (!hasPermission) return;
@@ -319,19 +299,19 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   function handleSuccess(result) {
-    if (
-      !runActiveRef.current ||
-      typeof result === 'undefined' ||
-      typeof (result.runnerResults ?? result.runner_results) === 'undefined'
-    ) {
+    if (!runActiveRef.current || !(result?.runnerResults || result?.runner_results)) {
       return;
     }
 
-    notify({
-      message: 'fetched the data.',
-      event_type: EVENT_TYPES.SUCCESS,
-      dataTestID: 'notify-fetch-data',
-    });
+    // Announce the run once, not once per context.
+    if (runResultsRef.current.length === 0) {
+      notify({
+        message: 'fetched the data.',
+        event_type: EVENT_TYPES.SUCCESS,
+        dataTestID: 'notify-fetch-data',
+      });
+      setTestUUID(generateUUID());
+    }
     const results = [...runResultsRef.current, result];
     runResultsRef.current = results;
     setTestResult(results);
@@ -356,6 +336,7 @@ const MesheryPerformanceComponent_ = (props) => {
     closeEventStream();
     runResultsRef.current = [];
     runActiveRef.current = true;
+    // Clear the previous run's results so an all-error rerun cannot show them as its own.
     setTestResult(undefined);
     setTestResultsOpen(false);
     // The stream is deliberately not tied to this component's lifetime: the
@@ -395,9 +376,12 @@ const MesheryPerformanceComponent_ = (props) => {
         case 'error':
           // A target can fail while other targets or contexts are still running.
           notify({
-            message: 'Load test target failed',
+            message:
+              typeof data.message === 'string' && data.message.length > 0
+                ? `Load test did not run with msg: ${data.message}`
+                : 'Load test did not run with msg',
             event_type: EVENT_TYPES.ERROR,
-            details: data.message,
+            details: data.message?.toString(),
           });
           break;
         case 'success':
@@ -419,10 +403,7 @@ const MesheryPerformanceComponent_ = (props) => {
   function finishLoadTest() {
     if (!runActiveRef.current) return;
     runActiveRef.current = false;
-    closeEventStream();
-    setTestUUID(generateUUID());
-    setBlockRunTest(false);
-    setTimerDialogOpen(false);
+    finalizeEventStream();
     if (runResultsRef.current.length > 0) {
       setTestResultsOpen(true);
     }
@@ -431,9 +412,7 @@ const MesheryPerformanceComponent_ = (props) => {
   function handleTransportError(error) {
     if (!runActiveRef.current) return;
     runActiveRef.current = false;
-    closeEventStream();
-    setBlockRunTest(false);
-    setTimerDialogOpen(false);
+    finalizeEventStream();
     const details = typeof error === 'string' ? error : error?.message;
     notify({
       message:
@@ -444,11 +423,17 @@ const MesheryPerformanceComponent_ = (props) => {
   }
   useEffect(() => {
     if (!hasPermission) return;
-    scanForMeshes();
     getLoadTestPrefs();
-    getSMPMeshes();
     if (props.runTestOnMount) handleSubmit();
-  }, [userData, isUserDataFetched, smpMeshes, hasPermission]);
+  }, [userData, isUserDataFetched, hasPermission]);
+
+  useEffect(() => {
+    if (!hasPermission) return;
+    const subscription = scanForMeshes();
+    return () => {
+      subscription?.unsubscribe?.();
+    };
+  }, [hasPermission, k8sConfig, selectedK8sContexts]);
 
   const getLoadTestPrefs = () => {
     if (!isUserDataFetched || !userData) return;
@@ -467,7 +452,11 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const scanForMeshes = () => {
-    if (typeof k8sConfig === 'undefined' || !k8sConfig.clusterConfigured) {
+    if (!Array.isArray(k8sConfig) || k8sConfig.length === 0) {
+      return;
+    }
+    const k8sClusterIDs = getK8sClusterIds();
+    if (k8sClusterIDs.length === 0) {
       return;
     }
     /**
@@ -477,27 +466,13 @@ const MesheryPerformanceComponent_ = (props) => {
 
     const ALL_MESH = {
       type: 'ALL_MESH',
-      k8sClusterIDs: getK8sClusterIds(),
+      k8sClusterIDs,
     };
 
-    fetchControlPlanes(ALL_MESH).subscribe({
+    return fetchControlPlanes(ALL_MESH).subscribe({
       next: (res) => {
         let result = res?.controlPlanesState;
         if (typeof result !== 'undefined' && Object.keys(result).length > 0) {
-          const adaptersList = [];
-          result.forEach((mesh) => {
-            if (mesh?.members.length > 0) {
-              let name = mesh?.name;
-              adaptersList.push(
-                // Capatilize First Letter and replace undersocres
-                name
-                  .split(/ |_/i)
-                  .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-                  .join(' '),
-              );
-            }
-          });
-          setAvailableAdapters(adaptersList);
           result.forEach((mesh) => {
             setSelectedMesh(mesh?.name);
           });
@@ -507,13 +482,11 @@ const MesheryPerformanceComponent_ = (props) => {
     });
   };
 
-  const getSMPMeshes = () => {
-    if (isSMPMeshesFetched && smpMeshes) {
-      setAvailableSMPMeshes(
-        [...(smpMeshes.availableMeshes || [])].sort((m1, m2) => m1.localeCompare(m2)),
-      );
-    }
-  };
+  function finalizeEventStream() {
+    closeEventStream();
+    setBlockRunTest(false);
+    setTimerDialogOpen(false);
+  }
 
   const handleCertificateUpload = (event) => {
     const file = event.target.files[0];
@@ -539,11 +512,6 @@ const MesheryPerformanceComponent_ = (props) => {
   if (timerDialogOpenState) {
     chartStyle = { opacity: 0.3 };
   }
-
-  availableAdaptersState.forEach((item) => {
-    const index = availableSMPMeshesState.indexOf(item);
-    if (index !== -1) availableSMPMeshesState.splice(index, 1);
-  });
 
   if (testResultsOpen) {
     return (

@@ -152,7 +152,7 @@ export const eventsSlice = createSlice({
   initialState: eventsEntityAdapter.getInitialState(initialState),
   reducers: {
     clearEvents: (state) => {
-      state.events = [];
+      eventsEntityAdapter.removeAll(state);
     },
 
     setEvents: (state, action) => {
@@ -232,7 +232,7 @@ export const eventsSlice = createSlice({
 
     clearCurrentView: (state) => {
       state.current_view = initialState.current_view;
-      state.events = [];
+      eventsEntityAdapter.removeAll(state);
     },
 
     setCurrentView: (state, action) => {
@@ -376,11 +376,11 @@ export const updateEventStatus =
     );
   };
 
-// does a soft deletion on ui
+// does a soft deletion on ui, and unchecks the event so bulk actions skip it
 export const deleteEvent =
   ({ id }) =>
   (dispatch) => {
-    dispatch(updateEvent({ id, changes: { is_deleted: true } }));
+    dispatch(updateEvent({ id, changes: { is_deleted: true, checked: false } }));
     //mutator({ id });
   };
 
@@ -393,6 +393,7 @@ export const deleteEvents =
           id,
           changes: {
             is_deleted: true,
+            checked: false,
           },
         })),
       ),
@@ -420,7 +421,7 @@ export const selectEventById = (state, id) => {
 };
 
 export const selectIsEventChecked = (state, id) => {
-  return Boolean(selectEventById(state, id).checked);
+  return Boolean(selectEventById(state, id)?.checked);
 };
 
 export const selectAreAllEventsChecked = (state) => {
@@ -432,6 +433,9 @@ export const selectAreAllEventsChecked = (state) => {
 
 export const selectIsEventVisible = (state, id) => {
   const event = selectEventById(state, id);
+  if (!event) {
+    return false;
+  }
   const currentFilters = state.events.current_view?.filters || {};
   const shouldBeInCurrentFilteredView = currentFilters.status
     ? currentFilters.status == event.status

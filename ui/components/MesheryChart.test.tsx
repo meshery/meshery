@@ -162,6 +162,54 @@ describe('MesheryChart', () => {
     expectShareMessage(GENERIC_SHARE_MESSAGE);
   });
 
+  it('does not regenerate the chart when rerendered with the same charted results', () => {
+    const rawResult = { mesheryId: 'res-1' };
+    const runnerResult = { StartTime: 1, DurationHistogram: {} };
+    const { rerender } = render(
+      <MesheryChart rawdata={[rawResult]} hideTitle data={[runnerResult]} />,
+    );
+    const generateCountAfterMount = generateMock.mock.calls.length;
+    expect(generateCountAfterMount).toBeGreaterThan(0);
+
+    rerender(<MesheryChart rawdata={[rawResult]} hideTitle data={[runnerResult]} />);
+    expect(generateMock.mock.calls.length).toBe(generateCountAfterMount);
+
+    rerender(
+      <MesheryChart
+        rawdata={[rawResult]}
+        hideTitle
+        data={[{ StartTime: 2, DurationHistogram: {} }]}
+      />,
+    );
+    expect(generateMock.mock.calls.length).toBeGreaterThan(generateCountAfterMount);
+  });
+
+  it('does not regenerate the chart when the share popper is toggled', () => {
+    render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
+    const generateCountAfterMount = generateMock.mock.calls.length;
+    expect(generateCountAfterMount).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByLabelText('Share'));
+
+    expect(generateMock.mock.calls.length).toBe(generateCountAfterMount);
+  });
+
+  it('shows the metadata of both results in an overlay chart', () => {
+    const { container } = render(
+      <MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }, { StartTime: 2 }]} />,
+    );
+    const text = container.textContent ?? '';
+    const order = ['Result A', 'rps 100', 'Result B', 'rps 200'].map((part) => text.indexOf(part));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it('does not label the metadata of a single result', () => {
+    render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
+    expect(screen.getByText(/rps 100/)).toBeInTheDocument();
+    expect(screen.queryByText('Result A')).not.toBeInTheDocument();
+  });
+
   it('renders without crashing when data is undefined', () => {
     expect(() => render(<MesheryChart rawdata={{}} data={[]} />)).not.toThrow();
   });

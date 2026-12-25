@@ -1,4 +1,4 @@
-View, list, delete, and import WebAssembly filters
+View, list, delete, import, export and clone WebAssembly filters
 Find more information at: https://docs.meshery.io/reference/mesheryctl/filter
 
 Usage:
@@ -22,10 +22,18 @@ mesheryctl filter delete [filter-name | ID]
 // Import a WASM filter from a local file or remote URI
 mesheryctl filter import [filepath | URI]
 
+// Export a filter's WASM file by name or ID
+mesheryctl filter export [filter-name | ID]
+
+// Clone a filter by name or ID
+mesheryctl filter clone [filter-name | ID] --name [new-name]
+
 
 Available Commands:
+  clone       Clone a WebAssembly filter
   completion  Generate the autocompletion script for the specified shell
   delete      Delete a filter file
+  export      Export a WebAssembly filter
   help        Help about any command
   import      Import a WASM filter
   list        List filters
