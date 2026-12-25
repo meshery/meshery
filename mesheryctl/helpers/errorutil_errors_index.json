@@ -4686,7 +4686,7 @@
         "The environment or connection may not exist or may not be visible to you"
       ],
       "suggestedRemediation": [
-        "Check the IDs with `mesheryctl environment list` and `mesheryctl connection list`"
+        "Check the IDs with `mesheryctl environment list --orgId [orgId]` and `mesheryctl connection list`"
       ]
     }
   ],

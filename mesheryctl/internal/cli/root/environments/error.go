@@ -36,7 +36,7 @@ func errEnvironmentConnection(action, environmentID, connectionID string, cause 
 		[]string{"Failed to " + action + " environment"},
 		[]string{"Meshery Server could not " + action + " environment"},
 		[]string{"Meshery Server refused the request, and its message shown above says why", " The environment or connection may not exist or may not be visible to you"},
-		[]string{"Check the IDs with `mesheryctl environment list` and `mesheryctl connection list`"},
+		[]string{"Check the IDs with `mesheryctl environment list --orgId [orgId]` and `mesheryctl connection list`"},
 	)
 	// MeshKit joins the parts of each list with "." and no space, so the
 	// details go into the first part.

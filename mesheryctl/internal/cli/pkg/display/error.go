@@ -30,6 +30,11 @@ var ErrNoMoreItems = errors.New(
 
 // PaginationError is the MeshKit error of a page that could not be fetched,
 // with the error that made the fetch fail as Cause.
+//
+// Cause is deliberately not in the Unwrap chain. MeshKit's GetCode (and the
+// description getters) look for an *ErrorV2 anywhere in the chain before an
+// *Error, so a V2 cause would replace this error's mesheryctl pagination code.
+// A caller that needs the cause reads Cause after errors.As finds this type.
 type PaginationError struct {
 	pageErr *errors.Error
 	Cause   error
