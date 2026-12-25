@@ -26,6 +26,7 @@ const {
   createWorkspace,
   updateWorkspace,
   deleteWorkspace,
+  getWorkspacesQuery,
   WORKSPACES_QUERY_RESULT,
   EMPTY_QUERY_RESULT,
   NOOP_MUTATION,
@@ -36,6 +37,7 @@ const {
   createWorkspace: vi.fn(),
   updateWorkspace: vi.fn(),
   deleteWorkspace: vi.fn(),
+  getWorkspacesQuery: vi.fn(),
   WORKSPACES_QUERY_RESULT: { data: { workspaces: [], totalCount: 0 } },
   EMPTY_QUERY_RESULT: { data: undefined, isLoading: false },
   NOOP_MUTATION: [vi.fn()],
@@ -57,7 +59,10 @@ vi.mock('../../rtk-query/workspace', () => ({
   useCreateWorkspaceMutation: () => [createWorkspace, { isLoading: false }],
   useUpdateWorkspaceMutation: () => [updateWorkspace, { isLoading: false }],
   useDeleteWorkspaceMutation: () => [deleteWorkspace],
-  useGetWorkspacesQuery: () => WORKSPACES_QUERY_RESULT,
+  useGetWorkspacesQuery: (args: unknown) => {
+    getWorkspacesQuery(args);
+    return { ...WORKSPACES_QUERY_RESULT, currentData: WORKSPACES_QUERY_RESULT.data };
+  },
   useGetTeamsOfWorkspaceQuery: () => EMPTY_QUERY_RESULT,
   useGetEventsOfWorkspaceQuery: () => EMPTY_QUERY_RESULT,
   useAssignTeamToWorkspaceMutation: () => NOOP_MUTATION,
@@ -294,6 +299,46 @@ describe('Workspaces create flow notifications', () => {
 });
 
 describe('Workspaces search paging', () => {
+  it.each([
+    [20, 1],
+    [7, 0],
+  ])(
+    'requests the last page directly when deletion leaves %i items',
+    async (remaining, expectedPage) => {
+      const original = WORKSPACES_QUERY_RESULT.data;
+      try {
+        WORKSPACES_QUERY_RESULT.data = {
+          workspaces: [{ id: 'last', name: 'last' }],
+          totalCount: 21,
+        } as any;
+        const user = userEvent.setup();
+        const { rerender } = render(<Workspaces onSelectWorkspace={undefined} />);
+        await user.click(screen.getByTestId('grid-view'));
+        await user.click(screen.getByTestId('go-to-page-3'));
+        await waitFor(() =>
+          expect(getWorkspacesQuery.mock.calls.at(-1)?.[0]).toMatchObject({ page: 2 }),
+        );
+        getWorkspacesQuery.mockClear();
+        WORKSPACES_QUERY_RESULT.data = { workspaces: [], totalCount: remaining };
+        rerender(<Workspaces onSelectWorkspace={undefined} />);
+        const requestedPages = getWorkspacesQuery.mock.calls.map(([args]) => args.page);
+        expect(requestedPages.at(-1)).toBe(expectedPage);
+        if (expectedPage === 0) expect(requestedPages).not.toContain(1);
+      } finally {
+        WORKSPACES_QUERY_RESULT.data = original;
+      }
+    },
+  );
+
+  it('keeps the empty first page at zero', () => {
+    getWorkspacesQuery.mockClear();
+    render(<Workspaces onSelectWorkspace={undefined} />);
+    expect(getWorkspacesQuery.mock.calls.map(([args]) => args.page)).toEqual(
+      expect.arrayContaining([0]),
+    );
+    expect(getWorkspacesQuery.mock.calls.every(([args]) => args.page === 0)).toBe(true);
+  });
+
   it('goes back to the first page of the grid when the search changes', async () => {
     const originalData = WORKSPACES_QUERY_RESULT.data;
     // The grid only renders when the current page has workspaces.
