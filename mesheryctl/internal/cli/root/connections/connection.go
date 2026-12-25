@@ -14,7 +14,7 @@ import (
 
 const connectionApiPath = "api/integrations/connections"
 
-var availableSubcommands = []*cobra.Command{listConnectionsCmd, deleteConnectionCmd, viewConnectionCmd, createConnectionCmd}
+var availableSubcommands = []*cobra.Command{listConnectionsCmd, deleteConnectionCmd, viewConnectionCmd, createConnectionCmd, transitionConnectionCmd}
 
 var ConnectionsCmd = &cobra.Command{
 	Use:   "connection",
@@ -40,6 +40,10 @@ mesheryctl connection view [connection-name|connection-id]
 
 // Delete a connection
 mesheryctl connection delete [connection_id]
+
+// Show the statuses a connection can move to, then move it
+mesheryctl connection transition [connection-name|connection-id]
+mesheryctl connection transition [connection-name|connection-id] connected
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
 		countFlag, _ := cmd.Flags().GetBool("count")

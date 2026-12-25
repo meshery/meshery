@@ -1545,6 +1545,11 @@ connection:
           name: -s, --save
           description: (optional) save output as a JSON/YAML file
           usage: mesheryctl connection view --output-format [json|yaml] --save
+    transition:
+      name: transition
+      description: Show the statuses a connection can move to from its current status, or move it to one of them
+      usage: mesheryctl connection transition [connection-name|connection-id] [status]
+      example: mesheryctl connection transition [connection-name|connection-id] connected
 event:
   name: event
   description: View the events recorded by Meshery

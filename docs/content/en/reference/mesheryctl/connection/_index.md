@@ -113,6 +113,25 @@ mesheryctl connection delete [connection_id]
 </div>
 </pre> 
 
+Show the statuses a connection can move to, then move it
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl connection transition [connection-name|connection-id]
+
+</div>
+</div>
+</pre> 
+
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl connection transition [connection-name|connection-id] connected
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
