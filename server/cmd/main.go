@@ -321,7 +321,7 @@ func run() int {
 		MeshsyncDefaultDeploymentMode:   meshsyncDefaultDeploymentMode,
 	}
 
-	// Local remote provider is initalized here.
+	// Local remote provider is initialized here.
 	lProv.Initialize()
 	// Initialize leaves the extension list empty; bring back what was installed
 	// before the last restart so it matches the stored capabilities. A failure
