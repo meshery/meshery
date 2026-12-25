@@ -433,20 +433,20 @@ func (mh *MeshsyncDataHandler) replaceMeshsyncResource(obj *meshsyncmodel.Kubern
 		if err := tx.Where("id = ?", obj.ID).Delete(&meshsyncmodel.KubernetesKeyValue{}).Error; err != nil {
 			return err
 		}
-		// A ConfigMap snapshot can clear either content field independently.
-		// GORM skips empty strings in the struct update below.
-		if obj.APIVersion == "v1" && obj.Kind == "ConfigMap" {
-			cleared := map[string]any{}
-			if obj.Data == "" {
-				cleared["data"] = ""
-			}
-			if obj.BinaryData == "" {
-				cleared["binary_data"] = ""
-			}
-			if len(cleared) > 0 {
-				if err := tx.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", obj.ID).Updates(cleared).Error; err != nil {
-					return err
-				}
+		// GORM skips empty fields in the struct update below, so clear removed values here.
+		cleared := map[string]any{}
+		if obj.Data == "" {
+			cleared["data"] = ""
+		}
+		if obj.BinaryData == "" {
+			cleared["binary_data"] = ""
+		}
+		if obj.PatternResource == nil {
+			cleared["pattern_resource"] = nil
+		}
+		if len(cleared) > 0 {
+			if err := tx.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", obj.ID).Updates(cleared).Error; err != nil {
+				return err
 			}
 		}
 		return tx.Session(&gorm.Session{FullSaveAssociations: true}).Updates(obj).Error

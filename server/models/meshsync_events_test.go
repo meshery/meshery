@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gofrs/uuid"
+	googleuuid "github.com/google/uuid"
 	meshkitBroker "github.com/meshery/meshkit/broker"
 	channelBroker "github.com/meshery/meshkit/broker/channel"
 	"github.com/meshery/meshkit/database"
@@ -1127,6 +1128,63 @@ func TestReplaceMeshsyncResourceConfigMapContent(t *testing.T) {
 		assert.Equal(t, update.binaryData, stored.BinaryData, "binaryData at version %s", update.version)
 		require.NotNil(t, stored.KubernetesResourceMeta)
 		assert.Equal(t, update.version, stored.KubernetesResourceMeta.ResourceVersion)
+	}
+}
+
+func TestReplaceMeshsyncResourceClearsRemovedValues(t *testing.T) {
+	designID := googleuuid.New()
+	newResource := func(kind, version string) *meshsyncmodel.KubernetesResource {
+		return &meshsyncmodel.KubernetesResource{
+			APIVersion: "v1", Kind: kind, ClusterID: "cluster",
+			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+				Name: "app", Namespace: "default", UID: "uid", ResourceVersion: version,
+			},
+		}
+	}
+	send := func(t *testing.T, handler *MeshsyncDataHandler, event meshkitBroker.EventType, obj *meshsyncmodel.KubernetesResource) {
+		t.Helper()
+		require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{EventType: event, Object: obj}))
+	}
+
+	for _, tt := range []struct {
+		name, kind string
+		snapshot   bool
+	}{
+		{name: "Secret event", kind: "Secret"},
+		{name: "Secret snapshot", kind: "Secret", snapshot: true},
+		{name: "Service event", kind: "Service"},
+		{name: "Service snapshot", kind: "Service", snapshot: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := newMeshSyncTestDB(t)
+			handler := newTestMeshsyncHandler(t, nil, nil)
+			handler.dbHandler = *db
+
+			obj := newResource(tt.kind, "1")
+			obj.PatternResource = &designID
+			if tt.kind == "Secret" {
+				obj.Data = `{"password":"b2xk"}`
+			}
+			send(t, handler, meshkitBroker.Add, obj)
+
+			var stored meshsyncmodel.KubernetesResource
+			require.NoError(t, db.First(&stored).Error)
+			require.Equal(t, obj.Data, stored.Data)
+			require.NotNil(t, stored.PatternResource)
+
+			if tt.snapshot {
+				require.NoError(t, handler.persistStoreUpdate(newResource(tt.kind, "2")))
+			} else {
+				send(t, handler, meshkitBroker.Update, newResource(tt.kind, "2"))
+			}
+
+			stored = meshsyncmodel.KubernetesResource{}
+			require.NoError(t, db.Preload("KubernetesResourceMeta").First(&stored).Error)
+			require.NotNil(t, stored.KubernetesResourceMeta)
+			assert.Equal(t, "2", stored.KubernetesResourceMeta.ResourceVersion)
+			assert.Empty(t, stored.Data, "old data should be cleared")
+			assert.Nil(t, stored.PatternResource, "old design link should be cleared")
+		})
 	}
 }
 
