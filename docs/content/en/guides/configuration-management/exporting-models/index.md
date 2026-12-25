@@ -18,8 +18,6 @@ mesheryctl model export <model-name>
 
 By default, `mesheryctl` writes an OCI image with YAML definitions to the current directory. Change that with these flags:
 
-The exported model definition uses the `models.meshery.io/v1beta2` schema and camelCase fields.
-
 | Flag | What it does |
 | --- | --- |
 | `-o, --output-type <oci\|tar>` | Package as an OCI image (`oci`, the default) or a compressed archive (`tar`). |
@@ -28,6 +26,9 @@ The exported model definition uses the `models.meshery.io/v1beta2` schema and ca
 | `--version <X.Y.Z\|vX.Y.Z>` | Export this exact registered version of the model. The file name includes the version, for example `istio-base-1.16.0.tar`. |
 | `-c, --discard-components` | Leave out the components. |
 | `-r, --discard-relationships` | Leave out the relationships. |
+
+The exported model definition uses the `models.meshery.io/v1beta2` schema and
+camelCase fields.
 
 For example:
 
