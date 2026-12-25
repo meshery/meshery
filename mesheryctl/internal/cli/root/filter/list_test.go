@@ -28,7 +28,7 @@ func TestFetchFiltersPreservesUnauthenticatedError(t *testing.T) {
 		utils.TokenFlag = originalTokenFlag
 	})
 
-	_, err := fetchFilters("http://127.0.0.1", "", 25, 0)
+	_, err := fetchFilters("http://127.0.0.1", false, "", 25, 0)
 	if err == nil {
 		t.Fatal("fetchFilters succeeded with an empty token file")
 	}
@@ -139,6 +139,32 @@ func TestListCmdCount(t *testing.T) {
 			ExpectedResponse: "list.filter.count.empty.output.golden",
 			Fixture:          "filter.list.empty.api.response.golden",
 			URL:              "/api/filter",
+			ExpectError:      false,
+		},
+		{
+			// The full query pins the catalog path: without it httpmock would
+			// also answer a request for /api/filter/catalog with extra parameters.
+			Name:             "Fetch Filter List from the catalog",
+			Args:             []string{"list", "--catalog", "--page", "1"},
+			ExpectedResponse: "list.filter.catalog.output.golden",
+			Fixture:          "filter.list.api.response.golden",
+			URL:              "/api/filter/catalog?pagesize=25&page=0",
+			ExpectError:      false,
+		},
+		{
+			Name:             "Search the catalog for a filter",
+			Args:             []string{"list", "Test", "--catalog", "--page", "1"},
+			ExpectedResponse: "list.filter.catalog.output.golden",
+			Fixture:          "filter.list.api.response.golden",
+			URL:              "/api/filter/catalog?pagesize=25&page=0&search=Test",
+			ExpectError:      false,
+		},
+		{
+			Name:             "Fetch the catalog filter count",
+			Args:             []string{"list", "--catalog", "--count"},
+			ExpectedResponse: "list.filter.count.output.golden",
+			Fixture:          "filter.list.api.response.golden",
+			URL:              "/api/filter/catalog?pagesize=25&page=0",
 			ExpectError:      false,
 		},
 		{
