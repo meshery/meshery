@@ -26,7 +26,7 @@ describe('useDesignView', () => {
     expect(router.push).toHaveBeenCalledWith(
       { pathname: '/configuration/designs', query: { view: 'table', des_q: 'nginx' } },
       undefined,
-      { shallow: true },
+      { shallow: true, scroll: false },
     );
 
     router.query = { view: 'table', des_q: 'nginx' };
@@ -50,7 +50,7 @@ describe('useDesignView', () => {
     expect(router.push).toHaveBeenCalledWith(
       { pathname: '/configuration/designs', query: { view: 'grid', des_vis: 'public' } },
       undefined,
-      { shallow: true },
+      { shallow: true, scroll: false },
     );
   });
 
@@ -62,7 +62,7 @@ describe('useDesignView', () => {
     expect(router.push).toHaveBeenCalledWith(
       { pathname: '/configuration/designs', query: { view: 'grid', des_vis: 'public' } },
       undefined,
-      { shallow: true },
+      { shallow: true, scroll: false },
     );
   });
 

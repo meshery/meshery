@@ -19,7 +19,10 @@ export function useDesignView() {
         delete query.des_page;
       }
 
-      router.push({ pathname: router.pathname, query }, undefined, { shallow: true });
+      router.push({ pathname: router.pathname, query }, undefined, {
+        shallow: true,
+        scroll: false,
+      });
     },
     [router],
   );
