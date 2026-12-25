@@ -441,19 +441,28 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     }
     return value;
   };
+  const checkWholeRawMatcher = (value: string) => {
+    if (value.startsWith('`') && value.endsWith('`')) {
+      checkRawMatcher(value.slice(1, -1), '`');
+    }
+    return value;
+  };
   const resolveFragment = (match: RegExpExecArray) => {
     const { name = '', before, op, after, quoted = '' } = match.groups!;
     const source = match[0];
     if (!op) {
       if (source.startsWith('#') || source.search(references) === -1) return [source];
       const quote = /^["'\x60]/.test(source) ? source[0]! : '';
-      const expand = (text: string) =>
-        customParts(substituteOrdinary(text), quote).map(textOf).join('');
+      const expand = (text: string) => {
+        const value = customParts(substituteOrdinary(text), quote).map(textOf).join('');
+        return quote ? value : checkWholeRawMatcher(value);
+      };
       if (!quote) return [source.replace(references, expand)];
       return [quote + checkRawMatcher(expand(source.slice(1, -1)), quote) + quote];
     }
     const ordinaryName = substituteOrdinary(name);
     const resolvedName = customParts(ordinaryName, name[0]!).map(textOf).join('');
+    checkWholeRawMatcher(resolvedName);
     if (name[0] === '`') checkRawMatcher(resolvedName.slice(1, -1), '`');
     const quote = quoted[0]!;
     const body = quoted.slice(1, -1);

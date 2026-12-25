@@ -57,3 +57,40 @@ describe('backtick-quoted matchers', () => {
     expect(resolveExpr('up{pod=~`plain`}', { q: 'a`b' }, win)).toBe('up{pod=~`plain`}');
   });
 });
+
+describe('whole-value backtick interpolation', () => {
+  it('rejects embedded backticks in ordinary matcher values and label names', () => {
+    const vars = { q: '`a`b`' };
+
+    expect(() => resolveExpr('up{pod=$q}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{$q="x"}', vars, win)).toThrow(matcherBacktickError);
+  });
+
+  it('rejects embedded backticks in Custom-All matcher values and label names', () => {
+    const vars = buildVarValues([
+      { name: 'inner', type: 'query', current: ['a`b'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`$inner`' },
+    ]);
+
+    expect(() => resolveExpr('up{pod=$scope}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{$scope="x"}', vars, win)).toThrow(matcherBacktickError);
+  });
+
+  it('preserves valid whole-value backtick interpolation', () => {
+    expect(resolveExpr('up{pod=$q}', { q: '`ok`' }, win)).toBe('up{pod=`ok`}');
+    expect(resolveExpr('up{$q="x"}', { q: '`ok`' }, win)).toBe('up{`ok`="x"}');
+
+    const vars = buildVarValues([
+      { name: 'inner', type: 'query', current: ['ok'] },
+      { name: 'scope', type: 'query', current: ['$__all'], allValue: '`$inner`' },
+    ]);
+
+    expect(resolveExpr('up{pod=$scope}', vars, win)).toBe('up{pod=`ok`}');
+    expect(resolveExpr('up{$scope="x"}', vars, win)).toBe('up{`ok`="x"}');
+  });
+});
+
+it('preserves embedded backticks inside ordinary quoted matcher values', () => {
+  expect(resolveExpr('up{pod="$q"}', { q: 'a`b' }, win)).toBe('up{pod="a`b"}');
+  expect(resolveExpr("up{pod='$q'}", { q: 'a`b' }, win)).toBe("up{pod='a`b'}");
+});
