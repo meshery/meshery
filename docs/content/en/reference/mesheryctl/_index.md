@@ -107,6 +107,10 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 
 {{< mesheryctl-command-table command="workspace" >}}
 
+### Workspace Environments
+
+{{< mesheryctl-command-table command="workspace-environment" >}}
+
 ## Experimental Features(exp)
 
 {{< mesheryctl-command-table command="exp" >}}
