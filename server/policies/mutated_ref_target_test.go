@@ -649,6 +649,11 @@ func TestDeleteRelationshipPreservesMetadataName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("deletion evaluation failed: %v", err)
 	}
+	for _, r := range final.Design.Relationships {
+		if r.ID == relID {
+			t.Fatalf("expected deleted relationship %s to be removed from final.Design.Relationships", relID)
+		}
+	}
 	if got := countCleanupActions(final.Actions, targetID.String()); got != 0 {
 		t.Fatalf("expected 0 cleanup actions for configuration.metadata.name, got %d (actions=%v)", got, final.Actions)
 	}
@@ -658,5 +663,88 @@ func TestDeleteRelationshipPreservesMetadataName(t *testing.T) {
 	}
 	if got := objectGetNested(targetAfter.Configuration, []string{"metadata", "name"}, nil); got != "prometheus-sa" {
 		t.Errorf("after deletion: target metadata.name = %#v, want %q", got, "prometheus-sa")
+	}
+}
+
+// TestDeleteRelationshipPreservesMetadataNameAndCleansOtherFields verifies that
+// skipping configuration.metadata.name on delete does not suppress cleanup for
+// other mutated fields on the same relationship.
+func TestDeleteRelationshipPreservesMetadataNameAndCleansOtherFields(t *testing.T) {
+	log, _ := logger.New("metadata-name-mixed-cleanup", logger.Options{Format: logger.SyslogLogFormat})
+	engine := NewGoEngine(log)
+
+	design, _, targetID, relID := buildMutationDesign(
+		[]string{"configuration", "spec", "serviceAccountName"},
+		[]string{"configuration", "metadata", "name"},
+		"prometheus-sa",
+	)
+	// Add a second mutator/mutated ref pair on the same selector.
+	rel := design.Relationships[0]
+	sel := &(*rel.Selectors)[0]
+	fromPatch := sel.Allow.From[0].RelationshipDefinitionSelectorsPatch
+	toPatch := sel.Allow.To[0].RelationshipDefinitionSelectorsPatch
+	mutatorRefs := append(*fromPatch.MutatorRef, []string{"configuration", "spec", "serviceAccountName"})
+	mutatedRefs := append(*toPatch.MutatedRef, []string{"configuration", "spec", "ref"})
+	fromPatch.MutatorRef = &mutatorRefs
+	toPatch.MutatedRef = &mutatedRefs
+
+	design.Components[0].Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{
+			"serviceAccountName": "prometheus-sa",
+		},
+	}
+	design.Components[1].Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"name": "prometheus-sa",
+		},
+	}
+
+	// Active evaluation populates configuration.spec.ref while keeping metadata.name.
+	linked, err := engine.EvaluateDesign(context.Background(), *design, nil)
+	if err != nil {
+		t.Fatalf("link evaluation failed: %v", err)
+	}
+	linkedTarget := componentByID(&linked.Design, targetID)
+	if linkedTarget == nil {
+		t.Fatal("target component missing after link evaluation")
+	}
+	if got := objectGetNested(linkedTarget.Configuration, []string{"spec", "ref"}, nil); got != "prometheus-sa" {
+		t.Fatalf("linked target spec.ref = %#v, want %q", got, "prometheus-sa")
+	}
+
+	// Delete the relationship: spec.ref must be cleaned up while metadata.name stays intact.
+	deleted := roundTrip(t, linked.Design)
+	var targetRel *relationship.RelationshipDefinition
+	for _, r := range deleted.Relationships {
+		if r.ID == relID {
+			targetRel = r
+		}
+	}
+	if targetRel == nil {
+		t.Fatal("relationship missing before deletion step")
+	}
+	setRelStatus(targetRel, StatusDeleted)
+
+	final, err := engine.EvaluateDesign(context.Background(), deleted, nil)
+	if err != nil {
+		t.Fatalf("deletion evaluation failed: %v", err)
+	}
+	for _, r := range final.Design.Relationships {
+		if r.ID == relID {
+			t.Fatalf("expected deleted relationship %s to be removed from final.Design.Relationships", relID)
+		}
+	}
+	if got := countCleanupActions(final.Actions, targetID.String()); got != 1 {
+		t.Fatalf("expected 1 cleanup action (for spec.ref only), got %d (actions=%v)", got, final.Actions)
+	}
+	targetAfter := componentByID(&final.Design, targetID)
+	if targetAfter == nil {
+		t.Fatal("target component missing after deletion evaluation")
+	}
+	if got := objectGetNested(targetAfter.Configuration, []string{"metadata", "name"}, nil); got != "prometheus-sa" {
+		t.Errorf("after deletion: target metadata.name = %#v, want %q", got, "prometheus-sa")
+	}
+	if got := objectGetNested(targetAfter.Configuration, []string{"spec", "ref"}, nil); got != nil {
+		t.Errorf("after deletion: target spec.ref = %#v, want nil (cleaned up)", got)
 	}
 }

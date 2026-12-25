@@ -140,6 +140,13 @@ func patchBindingMatchFieldsForSelector(match *relationship.MatchSelector, _ *co
 					oldValue := configurationForComponentAtPath(mutatedPath, otherComp, design)
 
 					if reverse {
+						// Skip cleanup for configuration.metadata.name on delete, matching
+						// patchMutatorsAction so binding fallback cleanup cannot remove a
+						// component's own identity. Forward writes are left unchanged here
+						// (tracked separately in #26006 / #26007).
+						if isComponentNamePath(mutatedPath) {
+							continue
+						}
 						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, matchComp, design) {
 							continue
 						}

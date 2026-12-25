@@ -254,10 +254,11 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 				for j, mutatedPath := range resolvedMutatedPaths {
 					oldValue := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
 					if reverse {
-						// Never delete a component's identity (configuration.metadata.name)
-						// on relationship deletion: these relationships typically match
-						// because both names are already equal, so value equality cannot
-						// distinguish a relationship-written field from the component's own name.
+						// Skip cleanup for configuration.metadata.name on delete:
+						// relationships typically match because both names are already
+						// equal, so value equality cannot distinguish a relationship-written
+						// field from the component's own identity. Forward writes are
+						// intentionally left unchanged here (tracked separately in #26006 / #26007).
 						if isComponentNamePath(mutatedPath) {
 							continue
 						}
