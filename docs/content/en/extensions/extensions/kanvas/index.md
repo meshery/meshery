@@ -28,14 +28,14 @@ This extension is a valuable GitOps tool for DevOps teams as it allows them to c
 
 For developers, this extension is valuable as it enables them to manage their infrastructure in an effortless manner. This allows developers to concentrate on coding and delivering features instead of infrastructure management. Furthermore, this extension offers efficient management of multiple Kubernetes clusters and manifests, guaranteeing consistency and up-to-dateness across development, staging, and production environments. This minimizes the potential for errors, workloads, and inconsistencies in the configurations, as it detects clusters automatically. This ensures the infrastructure is always available.
 
-<h5>Designer Walkthrough:</h5>
+<h4 class="h5">Designer Walkthrough:</h4>
 
 {{< youtube id="qaoYRP3oLok" class="yt-embed-container" >}}
 
 See on YouTube: [Designer Walkthrough](https://www.youtube.com/watch?v=qaoYRP3oLok)
 
 
-<div class="alert alert-dark" role="alert">
+<div class="alert alert-dark">
 <h4 class="alert-heading">Discussion Forum</h4>
 Not finding what you're looking for? Ask on the <a href="https://discuss.meshery.io">Discussion Forum</a>.
 </div>
