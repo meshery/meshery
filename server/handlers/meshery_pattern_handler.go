@@ -397,7 +397,7 @@ func (h *Handler) handlePatternPOST(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
