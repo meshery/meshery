@@ -64,9 +64,9 @@ A proposed key needs these column values:
 *   **Local Provider**: Set to `TRUE` if this key should be seeded for the Local Provider database.
 
 ##### Step 3: Run the Schema Sync & Generation Workflow
-Once added to the spreadsheet, the GitHub Actions workflow [`generate-artifacts-from-schemas.yml`](https://github.com/meshery/schemas/blob/master/.github/workflows/generate-artifacts-from-schemas.yml) in `meshery/schemas` runs automatically on a daily schedule (and can also be triggered manually) to sync the spreadsheet keys to the local [`build/permissions.csv`](https://github.com/meshery/schemas/blob/master/build/permissions.csv).
+Once added to the spreadsheet, the Refresh Permissions workflow ([`refresh-permissions.yml`](https://github.com/meshery/schemas/blob/master/.github/workflows/refresh-permissions.yml)) in `meshery/schemas` runs automatically on a daily schedule (and can also be triggered manually) to sync the spreadsheet keys to the local [`build/permissions.csv`](https://github.com/meshery/schemas/blob/master/build/permissions.csv).
 
-This workflow automatically executes the generators to produce:
+The workflow then runs `make generate-permissions`, which produces:
 *   Go constants: [`models/permissions/permissions.go`](https://github.com/meshery/schemas/blob/master/models/permissions/permissions.go)
 *   TypeScript definitions: [`typescript/permissions.ts`](https://github.com/meshery/schemas/blob/master/typescript/permissions.ts)
 
