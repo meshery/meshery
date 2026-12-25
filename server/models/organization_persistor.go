@@ -21,7 +21,7 @@ type OrganizationPersister struct {
 // organization when all is set, in which case pageSize is ignored and the
 // response reports the number of organizations returned.
 func (op *OrganizationPersister) GetOrganizations(search, order string, page, pageSize uint64, all bool, updatedAfter string) ([]byte, error) {
-	if op == nil || op.DB == nil {
+	if op == nil || op.DB == nil || op.DB.DB == nil {
 		return nil, ErrDBConnection
 	}
 

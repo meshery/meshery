@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/schemas/models/v1beta2/organization"
 )
 
@@ -18,6 +19,11 @@ func TestOrganizationPersister_GetOrganizations_NilGuards(t *testing.T) {
 	emptyPersister := &OrganizationPersister{}
 	if _, err := emptyPersister.GetOrganizations("", "", 0, 10, false, ""); !errors.Is(err, ErrDBConnection) {
 		t.Fatalf("nil DB: expected ErrDBConnection, got %v", err)
+	}
+
+	emptyHandlerPersister := &OrganizationPersister{DB: &database.Handler{}}
+	if _, err := emptyHandlerPersister.GetOrganizations("", "", 0, 10, false, ""); !errors.Is(err, ErrDBConnection) {
+		t.Fatalf("nil underlying DB: expected ErrDBConnection, got %v", err)
 	}
 }
 
