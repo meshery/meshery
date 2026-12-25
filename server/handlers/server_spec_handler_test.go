@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -251,24 +252,24 @@ func TestCachedLatestReleaseWaitsBeforeRetryingFailedLookup(t *testing.T) {
 		return nil, errors.New("release lookup failed")
 	})
 
-	for i := 0; i < 3; i++ {
-		if latest, err := cachedLatestRelease(t.Context()); err == nil || latest != "" {
-			t.Fatalf("lookup %d = %q, %v; want empty and an error", i, latest, err)
-		}
-	}
-	if got := atomic.LoadInt32(&calls); got != 1 {
-		t.Fatalf("release lookup ran %d times within the retry delay, want 1", got)
-	}
+	for _, step := range []struct {
+		age   time.Duration // time since the last failed lookup
+		calls int32
+	}{
+		{0, 1}, // the first request runs the lookup
+		{latestReleaseRetry - time.Minute, 1},
+		{latestReleaseRetry, 2},
+	} {
+		latestReleaseMu.Lock()
+		latestReleaseCache.at = time.Now().Add(-step.age)
+		latestReleaseMu.Unlock()
 
-	// Once the retry delay has passed, the next request looks again.
-	latestReleaseMu.Lock()
-	latestReleaseCache.at = time.Now().Add(-latestReleaseTTL)
-	latestReleaseMu.Unlock()
-	if _, err := cachedLatestRelease(t.Context()); err == nil {
-		t.Fatal("want an error from the retried lookup")
-	}
-	if got := atomic.LoadInt32(&calls); got != 2 {
-		t.Fatalf("release lookup ran %d times after the retry delay, want 2", got)
+		if latest, err := cachedLatestRelease(t.Context()); err == nil || latest != "" {
+			t.Fatalf("%s after a failure: got %q, %v; want empty and an error", step.age, latest, err)
+		}
+		if got := atomic.LoadInt32(&calls); got != step.calls {
+			t.Fatalf("%s after a failure: %d lookups, want %d", step.age, got, step.calls)
+		}
 	}
 }
 
@@ -277,8 +278,9 @@ func TestCachedLatestReleaseRecoversLookupPanic(t *testing.T) {
 		panic("unexpected releases page")
 	})
 
-	if latest, err := cachedLatestRelease(t.Context()); err == nil || latest != "" {
-		t.Fatalf("lookup = %q, %v; want empty and an error", latest, err)
+	latest, err := cachedLatestRelease(t.Context())
+	if latest != "" || err == nil || !strings.Contains(err.Error(), "lookup panicked") {
+		t.Fatalf("lookup = %q, %v; want empty and the recovered panic", latest, err)
 	}
 }
 
