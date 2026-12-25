@@ -116,6 +116,9 @@ The dashboard library remains available for browsing while pin edits are disable
   `suffix` selection, the matcher becomes `job=~"api\\.v1.*"`, with a literal
   dot in `api.v1`. An explicit regex matcher such as `job=~"$alias"` expands
   to `job=~"api.v1.*"` in that case, where the dot in `api.v1` is a wildcard.
+  A single saved text box value such as `east|west` also stays literal in an
+  exact matcher. For example, with that value saved for `suffix`, `job="$alias"`
+  becomes `job="api.v1east|west"`.
   Inside a `label_replace` replacement string, Meshery escapes quotes,
   backslashes, and line feeds for `"` and `'` delimiters (preserving hex,
   Unicode, and octal escapes after an odd number of backslashes) in ordinary
@@ -148,10 +151,12 @@ The dashboard library remains available for browsing while pin edits are disable
   data points alongside “Some panel queries failed.” followed by the error
   detail, including every distinct target datasource- or expression-resolution
   error. “Grafana variable expansion exceeds the query limit” identifies a
-  target that exceeded the limit while expanding saved variables, including
-  references in Custom all values or `label_replace` replacement strings. An
-  unsupported stat panel with available points shows its calculation message
-  alongside that warning.
+  target that exceeded the limit while expanding saved variables. The limit
+  counts references in Custom all values even when they point to unset variables
+  or repeat a variable in a cycle. It also covers `label_replace` replacement
+  strings and the extra escaping added when an exact matcher becomes a regex
+  matcher. An unsupported stat panel with available points shows its calculation
+  message alongside that warning.
   If a query fails and the panel has no data points, it shows the full query
   error when available, or “Failed to load panel data” otherwise. This error takes
   precedence over the calculation message in that state.
