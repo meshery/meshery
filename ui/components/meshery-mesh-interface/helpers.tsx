@@ -312,44 +312,48 @@ function alignPreviousItems(value, previousItems, itemSchema) {
     unresolvedRows.push(index);
   });
 
-  const availableCandidates = previousItems
-    .map((_, index) => index)
-    .filter((index) => !claimed.has(index));
-
-  const scoredPairs = [];
-  unresolvedRows.forEach((rowIndex) => {
-    availableCandidates.forEach((candidateIndex) => {
-      const score = countMatchingNumericArrays(
-        value[rowIndex],
-        previousItems[candidateIndex],
-        itemSchema,
-      );
-      if (score > 0) {
-        scoredPairs.push({
-          rowIndex,
-          candidateIndex,
-          score,
-          distance: Math.abs(rowIndex - candidateIndex),
-        });
-      }
-    });
-  });
-
-  scoredPairs.sort((left, right) => {
-    if (right.score !== left.score) return right.score - left.score;
-    if (left.distance !== right.distance) return left.distance - right.distance;
-    if (left.rowIndex !== right.rowIndex) return left.rowIndex - right.rowIndex;
-    return left.candidateIndex - right.candidateIndex;
-  });
-
+  const availableCandidates = new Set(
+    previousItems.map((_, index) => index).filter((index) => !claimed.has(index)),
+  );
   const assignedRows = new Set();
-  const assignedCandidates = new Set();
-  scoredPairs.forEach(({ rowIndex, candidateIndex }) => {
-    if (assignedRows.has(rowIndex) || assignedCandidates.has(candidateIndex)) return;
-    assignedRows.add(rowIndex);
-    assignedCandidates.add(candidateIndex);
-    aligned[rowIndex] = [previousItems[candidateIndex]];
-  });
+
+  const assignScoredFallback = (rows) => {
+    const scoredPairs = [];
+    rows.forEach((rowIndex) => {
+      availableCandidates.forEach((candidateIndex) => {
+        const score = countMatchingNumericArrays(
+          value[rowIndex],
+          previousItems[candidateIndex],
+          itemSchema,
+        );
+        if (score > 0) {
+          scoredPairs.push({
+            rowIndex,
+            candidateIndex,
+            score,
+            distance: Math.abs(rowIndex - candidateIndex),
+          });
+        }
+      });
+    });
+
+    scoredPairs.sort((left, right) => {
+      if (right.score !== left.score) return right.score - left.score;
+      if (left.distance !== right.distance) return left.distance - right.distance;
+      if (left.rowIndex !== right.rowIndex) return left.rowIndex - right.rowIndex;
+      return left.candidateIndex - right.candidateIndex;
+    });
+
+    scoredPairs.forEach(({ rowIndex, candidateIndex }) => {
+      if (assignedRows.has(rowIndex) || !availableCandidates.has(candidateIndex)) return;
+      assignedRows.add(rowIndex);
+      availableCandidates.delete(candidateIndex);
+      aligned[rowIndex] = [previousItems[candidateIndex]];
+    });
+  };
+
+  assignScoredFallback(unresolvedRows.filter((rowIndex) => rowIndex < previousItems.length));
+  assignScoredFallback(unresolvedRows.filter((rowIndex) => !assignedRows.has(rowIndex)));
 
   return aligned;
 }

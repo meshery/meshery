@@ -1076,6 +1076,44 @@ describe('sanitizeNumericArrayItems', () => {
     expect(value).toEqual(snapshot);
   });
 
+  it('does not let an appended clone steal the previous candidate from an edited row', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+              codes: { type: 'array', items: { type: 'integer' } },
+              tags: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [{ name: 'a', ports: [null, 80], codes: [null, 1], tags: [null, 5] }],
+    };
+    const value = {
+      items: [
+        { name: 'a-renamed', ports: [null, 99], codes: [null, 2], tags: [null, 5] },
+        { name: 'b', ports: [null, 80], codes: [null, 1], tags: [null, 5] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'a-renamed', ports: [99], codes: [2], tags: [null, 5] },
+        { name: 'b', ports: [80], codes: [1], tags: [5] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
   it('preserves shifted ports-only rows when previous rows share stripped projection', () => {
     const schema = {
       type: 'object',
