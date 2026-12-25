@@ -368,6 +368,8 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 	t.Setenv("AWS_PROFILE", "team")
 	t.Setenv("AWS_DEFAULT_PROFILE", "")
 	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_ACCESS_KEY", "")
+	t.Setenv("AWS_SECRET_KEY", "")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
 	t.Setenv("AWS_SESSION_TOKEN", "")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
@@ -482,6 +484,8 @@ func TestLoadEKSConfigUsesSelectedProfile(t *testing.T) {
 	t.Setenv("AWS_CONFIG_FILE", configPath)
 	t.Setenv("AWS_PROFILE", "")
 	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_ACCESS_KEY", "")
+	t.Setenv("AWS_SECRET_KEY", "")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
 	t.Setenv("AWS_SESSION_TOKEN", "")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
@@ -515,6 +519,8 @@ func TestLoadEKSConfigRejectsEnvironmentCredentials(t *testing.T) {
 	t.Setenv("AWS_CONFIG_FILE", configPath)
 	t.Setenv("AWS_PROFILE", "team")
 	t.Setenv("AWS_ACCESS_KEY_ID", "ENVIRONMENT")
+	t.Setenv("AWS_ACCESS_KEY", "")
+	t.Setenv("AWS_SECRET_KEY", "")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "environment-secret")
 	t.Setenv("AWS_SESSION_TOKEN", "")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
@@ -544,6 +550,8 @@ func TestLoadEKSConfigIncompleteEnvironmentCredentialsUseSelectedProfile(t *test
 	t.Setenv("AWS_CONFIG_FILE", configPath)
 	t.Setenv("AWS_PROFILE", "wrong")
 	t.Setenv("AWS_ACCESS_KEY_ID", "INCOMPLETE")
+	t.Setenv("AWS_ACCESS_KEY", "")
+	t.Setenv("AWS_SECRET_KEY", "")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
 	t.Setenv("AWS_SESSION_TOKEN", "")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
@@ -577,6 +585,8 @@ func TestLoadEKSConfigRejectsEnvironmentSessionTokenCredentials(t *testing.T) {
 	t.Setenv("AWS_CONFIG_FILE", configPath)
 	t.Setenv("AWS_PROFILE", "team")
 	t.Setenv("AWS_ACCESS_KEY_ID", "ENVIRONMENT")
+	t.Setenv("AWS_ACCESS_KEY", "")
+	t.Setenv("AWS_SECRET_KEY", "")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "environment-secret")
 	t.Setenv("AWS_SESSION_TOKEN", "environment-session-token")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
@@ -913,5 +923,105 @@ func assertEKSConfigEntries(t *testing.T, config *clientcmdapi.Config, endpoint 
 	}
 	if config.CurrentContext != testEKSClusterARN {
 		t.Fatalf("current context is %q, want %q", config.CurrentContext, testEKSClusterARN)
+	}
+}
+
+func TestLoadEKSConfigCredentialGuard(t *testing.T) {
+	const complete = "complete AWS environment credentials"
+	const incomplete = "incomplete AWS environment credentials"
+
+	tests := []struct {
+		name    string
+		env     map[string]string
+		profile string
+		want    string
+	}{
+		{
+			name: "complete canonical credentials",
+			env: map[string]string{
+				"AWS_ACCESS_KEY_ID":     "key",
+				"AWS_SECRET_ACCESS_KEY": "secret",
+			},
+			want: complete,
+		},
+		{
+			name: "complete legacy alias credentials",
+			env: map[string]string{
+				"AWS_ACCESS_KEY": "key",
+				"AWS_SECRET_KEY": "secret",
+			},
+			want: complete,
+		},
+		{
+			name: "complete aliases with named profile",
+			env: map[string]string{
+				"AWS_ACCESS_KEY": "key",
+				"AWS_SECRET_KEY": "secret",
+			},
+			profile: "team",
+			want:    complete,
+		},
+		{
+			name: "canonical access key and alias secret",
+			env: map[string]string{
+				"AWS_ACCESS_KEY_ID": "key",
+				"AWS_SECRET_KEY":    "secret",
+			},
+			want: complete,
+		},
+		{
+			name: "alias access key and canonical secret",
+			env: map[string]string{
+				"AWS_ACCESS_KEY":        "key",
+				"AWS_SECRET_ACCESS_KEY": "secret",
+			},
+			want: complete,
+		},
+		{
+			name: "incomplete access key without profile",
+			env: map[string]string{
+				"AWS_ACCESS_KEY_ID": "key",
+			},
+			want: incomplete,
+		},
+		{
+			name: "incomplete secret key without profile",
+			env: map[string]string{
+				"AWS_SECRET_ACCESS_KEY": "secret",
+			},
+			want: incomplete,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, key := range []string{
+				"AWS_ACCESS_KEY_ID",
+				"AWS_SECRET_ACCESS_KEY",
+				"AWS_ACCESS_KEY",
+				"AWS_SECRET_KEY",
+				"AWS_SESSION_TOKEN",
+				"AWS_PROFILE",
+				"AWS_DEFAULT_PROFILE",
+			} {
+				t.Setenv(key, "")
+			}
+
+			t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+
+			_, err := loadEKSConfig(
+				t.Context(),
+				"us-east-1",
+				tt.profile,
+			)
+
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("expected error containing %q, got %v", tt.want, err)
+			}
+		})
 	}
 }

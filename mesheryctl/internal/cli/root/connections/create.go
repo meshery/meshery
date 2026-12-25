@@ -182,12 +182,67 @@ func createEKSConnection(ctx context.Context) error {
 
 	utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
 
-	if err := setToken(); err != nil {
+	kubeConfig, err := clientcmd.LoadFromFile(utils.ConfigPath)
+	if err != nil {
+		return errReadKubeConfig(err)
+	}
+
+	requestedContext := kubeConfig.CurrentContext
+	connectionID, err := registerEKSContext(
+		utils.ConfigPath,
+		requestedContext,
+		getContexts,
+		setContext,
+	)
+	if err != nil {
 		return err
 	}
 
+	utils.Log.Infof("Token set in context %s", requestedContext)
+	utils.Log.Infof("connection_id: %s", connectionID)
+
 	utils.Log.Infof("EKS connection on cluster %s created.", clusterName)
 	return nil
+}
+
+// registerEKSContext verifies registration of the requested EKS context
+// without falling back to unrelated contexts. Server-side support for
+// uploaded exec-auth contexts is outside this provisioning workflow.
+func registerEKSContext(
+	configFile, requestedContext string,
+	discover func(string) ([]string, error),
+	register func(string, string) (string, error),
+) (string, error) {
+	if requestedContext == "" {
+		return "", fmt.Errorf("provisioned EKS kubeconfig has no current context")
+	}
+
+	contexts, err := discover(configFile)
+	if err != nil {
+		return "", utils.ErrGetKubernetesContexts(err)
+	}
+
+	if !slices.Contains(contexts, requestedContext) {
+		return "", fmt.Errorf(
+			"local EKS kubeconfig was provisioned, but context %q is not available "+
+				"for registration on Meshery Server; uploaded exec-auth contexts may be skipped",
+			requestedContext,
+		)
+	}
+
+	connectionID, err := register(configFile, requestedContext)
+	if err != nil {
+		return "", utils.ErrSetKubernetesContext(err)
+	}
+
+	if connectionID == "" {
+		return "", fmt.Errorf(
+			"Meshery Server did not confirm registration of EKS context %q",
+			requestedContext,
+		)
+	}
+
+	return connectionID, nil
 }
 
 func createGKEConnection() error {

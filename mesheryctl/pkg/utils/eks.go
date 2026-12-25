@@ -67,12 +67,27 @@ func loadEKSConfig(ctx context.Context, region string, profile string, options .
 	loadOptions := []func(*config.LoadOptions) error{
 		config.WithRegion(region),
 	}
-	completeEnvironmentCredentials := os.Getenv("AWS_ACCESS_KEY_ID") != "" && os.Getenv("AWS_SECRET_ACCESS_KEY") != ""
+	hasCanonicalAccessKey := os.Getenv("AWS_ACCESS_KEY_ID") != ""
+	hasCanonicalSecretKey := os.Getenv("AWS_SECRET_ACCESS_KEY") != ""
+
+	// The AWS SDK also recognizes legacy credential aliases.
+	hasAccessKey := hasCanonicalAccessKey || os.Getenv("AWS_ACCESS_KEY") != ""
+	hasSecretKey := hasCanonicalSecretKey || os.Getenv("AWS_SECRET_KEY") != ""
+
+	completeEnvironmentCredentials := hasAccessKey && hasSecretKey
 	if completeEnvironmentCredentials {
 		return aws.Config{}, fmt.Errorf(
 			"complete AWS environment credentials cannot be used for EKS provisioning; configure a shared AWS profile with AWS_PROFILE or AWS_DEFAULT_PROFILE",
 		)
 	}
+	// Without an explicit profile, the AWS CLI can fail on incomplete
+	// canonical environment credentials even when SDK discovery succeeds.
+	if profile == "" && (hasCanonicalAccessKey || hasCanonicalSecretKey) {
+		return aws.Config{}, fmt.Errorf(
+			"incomplete AWS environment credentials cannot be used for EKS provisioning without a shared AWS profile; configure AWS_PROFILE or AWS_DEFAULT_PROFILE",
+		)
+	}
+
 	if profile != "" {
 		loadOptions = append(loadOptions, config.WithSharedConfigProfile(profile))
 	}
