@@ -2,6 +2,7 @@ import {
   escapeStringDelimiter,
   escapeStringDelimiterPreservingReferences,
   interpolate,
+  LITERAL_TEXTBOX_VARS,
   PRE_ESCAPED_VARS,
   quotedRegexValue,
   variableReferences,
@@ -47,7 +48,7 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
         const current = (v.current ?? []).filter(
           (value) => value !== ALL_VALUE && (value !== '' || v.type === 'textbox'),
         );
-        return [v.name, { current, custom }] as const;
+        return [v.name, { current, custom, type: v.type }] as const;
       }),
   );
   const references = variableReferences([...variables.keys()], true);
@@ -130,33 +131,45 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
           .join('');
       const parts = expand(allValue, [root]);
       const value = generated(formatParts(parts));
-      const regex = parts
-        .map((part) =>
-          typeof part === 'string'
-            ? part
-            : generated(quotedRegexValue('literal' in part ? part.literal : part.glob, quote)),
-        )
-        .join('');
       const pattern = parts.some(
         (part) => typeof part === 'string' && /[\\^$*+?()[\]{}|]/.test(part),
       );
-      return { value, regex, pattern };
+      return {
+        value,
+        pattern,
+        get regex() {
+          return parts
+            .map((part) => {
+              if (typeof part === 'string') return part;
+              const text = 'literal' in part ? part.literal : part.glob;
+              const escaped = quotedRegexValue(text, quote);
+              charge(0, Math.max(0, escaped.length - text.length), 0);
+              return escaped;
+            })
+            .join('');
+        },
+      };
     };
 
   const preEscaped = new Map<string, string>();
+  const literalTextboxes = new Set<string>();
   const result: VariableValues = Object.fromEntries(
-    Array.from(variables, ([name, { current, custom }]) => {
+    Array.from(variables, ([name, { current, custom, type }]) => {
       if (custom) return [name, renderCustom(name, custom)];
       if (current.length > 1) {
         const value = current.map(escapePromqlRegexLiteral).join('|');
         preEscaped.set(name, value);
         return [name, value];
       }
+      if (type === 'textbox' && current.length === 1) literalTextboxes.add(name);
       return [name, current[0] ?? '.*'];
     }),
   );
   if (preEscaped.size > 0) {
     Object.defineProperty(result, PRE_ESCAPED_VARS, { value: preEscaped });
+  }
+  if (literalTextboxes.size > 0) {
+    Object.defineProperty(result, LITERAL_TEXTBOX_VARS, { value: literalTextboxes });
   }
   return result;
 }

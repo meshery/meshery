@@ -236,8 +236,10 @@ export type RenderCustomAll = (
   ) => string,
 ) => { value: string; regex: string; pattern: boolean };
 export const PRE_ESCAPED_VARS = Symbol('preEscapedVars');
+export const LITERAL_TEXTBOX_VARS = Symbol('literalTextboxVars');
 export type VariableValues = Record<string, string | RenderCustomAll> & {
   [PRE_ESCAPED_VARS]?: ReadonlyMap<string, string>;
+  [LITERAL_TEXTBOX_VARS]?: ReadonlySet<string>;
 };
 
 export function interpolate<T>(
@@ -342,6 +344,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   type Expansion = { parts: OrdinaryPart[]; size: number; depth: number };
   const completed = new Map<string, Expansion>();
   const active = new Set<string>();
+  const literalTextboxes = varValues[LITERAL_TEXTBOX_VARS];
   let cycles = 0;
   const expandOrdinary = (
     source: string,
@@ -366,8 +369,9 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
         const nested = expandOrdinary(value, true);
         active.delete(name);
         const text = ordinaryText(nested.parts).map(textOf);
+        const pattern = !literalTextboxes?.has(name) && (value === '.*' || value.includes('|'));
         expansion = {
-          parts: value === '.*' || value.includes('|') ? [{ pattern: text }] : nested.parts,
+          parts: pattern ? [{ pattern: text }] : nested.parts,
           size: text.reduce((size, part) => size + part.length + 1, 0),
           depth: nested.depth + 1,
         };
@@ -487,9 +491,8 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
         result += literal() + escapeLiteral(part.value, true);
         fixed = '';
       } else {
-        result +=
-          literal() +
-          (parts.length === 1 || part.regex === '.*' ? part.regex : '(' + part.regex + ')');
+        const regex = part.regex;
+        result += literal() + (parts.length === 1 || regex === '.*' ? regex : '(' + regex + ')');
         fixed = '';
       }
     }

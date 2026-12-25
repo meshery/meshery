@@ -114,6 +114,30 @@ describe('buildVarValues', () => {
     expect(resolveExpr(query, empty, win)).toBe(`up{job${op}"api.v1"}`);
   });
 
+  it.each(['east|west', '.*'])(
+    'keeps a saved text box value of %s literal in exact aliases',
+    (text) => {
+      const vars: TemplateVar[] = [
+        { name: 'alias', current: ['region-${suffix}'] },
+        { name: 'suffix', type: 'textbox', current: [text] },
+        { name: 'scope', current: ['$__all'], allValue: '-prod' },
+        { name: 'regions', current: ['east', 'west'], multi: true },
+      ];
+      for (const ordered of [vars, [...vars].reverse()]) {
+        const values = buildVarValues(ordered);
+        for (const op of ['=', '!=']) {
+          expect(resolveExpr(`up{job${op}"$alias",env${op}"$alias$scope"}`, values, win)).toBe(
+            `up{job${op}"region-${text}",env${op}"region-${text}-prod"}`,
+          );
+          const regexOp = op === '=' ? '=~' : '!~';
+          expect(resolveExpr(`up{job${regexOp}"$alias",env${op}"$regions"}`, values, win)).toBe(
+            `up{job${regexOp}"region-${text}",env${regexOp}"east|west"}`,
+          );
+        }
+      }
+    },
+  );
+
   it.each(['=', '!='])('keeps saved backslashes literal when promoting %s', (op) => {
     const saved = String.raw`C:\x2e`;
     const values = buildVarValues([
@@ -183,6 +207,31 @@ describe('buildVarValues', () => {
         'expansion exceeds the query limit',
       );
     }
+  });
+
+  it('renders large Custom All literals within the budget when no promotion is needed', () => {
+    const dots = '.'.repeat(210_000);
+    const values = buildVarValues([
+      { name: 'scope', current: ['$__all'], allValue: '$selected' },
+      { name: 'selected', current: [dots] },
+    ]);
+    for (const op of ['=', '!=', '=~', '!~']) {
+      expect(resolveExpr(`up{job${op}"$scope"}`, values, win)).toBe(`up{job${op}"${dots}"}`);
+    }
+    expect(resolveExpr('"$scope"', values, win)).toBe(`"${dots}"`);
+    expect(resolveExpr('label_replace(up, "scope", "$scope", "job", ".*")', values, win)).toBe(
+      `label_replace(up, "scope", "${dots}", "job", ".*")`,
+    );
+  });
+
+  it('charges Custom All literal escape growth when promoting an exact matcher', () => {
+    const values = buildVarValues([
+      { name: 'scope', current: ['$__all'], allValue: '${selected}.*' },
+      { name: 'selected', current: ['.'.repeat(300_000)] },
+    ]);
+    expect(() => resolveExpr('up{job="$scope"}', values, win)).toThrow(
+      'Grafana variable expansion exceeds the query limit',
+    );
   });
 
   it('counts terminal unset and cyclic Custom All substitutions', () => {
