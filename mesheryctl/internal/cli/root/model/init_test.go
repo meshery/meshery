@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -312,6 +313,9 @@ func TestModelInit(t *testing.T) {
 			}
 			// response being printed in console
 			actualResponse := buff.String()
+			if runtime.GOOS == "windows" {
+				actualResponse = strings.ReplaceAll(actualResponse, `\`, "/")
+			}
 
 			expectedResponse := golden.Load()
 			assert.Equal(t, expectedResponse, actualResponse)
