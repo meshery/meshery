@@ -9,6 +9,8 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
+	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	"github.com/spf13/viper"
 )
 
@@ -211,11 +213,12 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				if errClient != nil {
 					machinectx.log.Error(ErrConnectAction(errClient))
 				} else if lifecycleCtx.Err() == nil {
+					client := func(*controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) { return kubeClient, nil }
 					// Derive from the connection's lifecycle context so Disconnect/Delete
 					// cancels in-flight cluster applies without tying them to the HTTP request.
 					// The settings may have been saved again since they were resolved above.
 					readSaved := SavedControllersConfig(provider, token, connectionID, machinectx.MesheryCtrlsHelper)
-					if _, errApply := machinectx.ApplyControllersConfig(lifecycleCtx, lifecycleCtx, kubeClient, readSaved, nil); errApply != nil {
+					if _, errApply := machinectx.ApplyControllersConfig(lifecycleCtx, lifecycleCtx, client, readSaved, nil); errApply != nil {
 						machinectx.log.Error(errApply)
 					}
 				}

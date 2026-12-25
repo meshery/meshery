@@ -43,6 +43,10 @@ func SavedControllersConfig(provider models.Provider, token string, connectionID
 	}
 }
 
+// ControllersConfigPrepareFunc readies the cluster for the settings that are about
+// to be applied and returns the client to apply them with.
+type ControllersConfigPrepareFunc func(*controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error)
+
 type controllersConfigRetry struct {
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -54,6 +58,11 @@ type controllersConfigRetry struct {
 // saved settings, however long its caller took to get here. If the settings
 // can't be read, nothing is written and a pending retry is left alone.
 //
+// prepare runs with those settings before they are applied, still in turn. An
+// apply whose connection was disconnected, or left operator mode, while it waited
+// is skipped: the result is nil, without an error. One that is already writing
+// at that moment finishes.
+//
 // When a target the settings need does not exist yet, it keeps retrying in the
 // background until the settings are applied, also when another target failed. It
 // reads the settings again for every attempt. The retry ends with lifecycle,
@@ -62,19 +71,33 @@ type controllersConfigRetry struct {
 // models.ApplyControllersConfigToCluster.
 func (m *MachineCtx) ApplyControllersConfig(
 	ctx, lifecycle context.Context,
-	kubeClient *mesherykube.Client,
+	prepare ControllersConfigPrepareFunc,
 	read ControllersConfigReadFunc,
 	apply ControllersConfigApplyFunc,
 ) (*models.ControllersConfigApplyResult, error) {
 	m.controllersConfigApplyLock.Lock()
 	defer m.controllersConfigApplyLock.Unlock()
 
+	skip := func() bool { return lifecycle.Err() != nil || m.leftOperatorMode() }
+	if skip() {
+		return nil, nil
+	}
 	if read == nil {
 		read = func() (*controllersconfig.MesheryControllersConfig, error) { return nil, nil }
 	}
 	merged, err := read()
 	if err != nil {
 		return nil, err
+	}
+	var kubeClient *mesherykube.Client
+	if prepare != nil {
+		if kubeClient, err = prepare(merged); err != nil {
+			return nil, err
+		}
+	}
+	// Reading and preparing can take a while too.
+	if skip() {
+		return nil, nil
 	}
 	// The time spent waiting for another apply does not count.
 	ctx, cancel := context.WithTimeout(ctx, controllersConfigApplyTimeout)
@@ -88,6 +111,12 @@ func (m *MachineCtx) ApplyControllersConfig(
 		m.startControllersConfigRetry(lifecycle, generation, read, apply)
 	}
 	return result, err
+}
+
+// leftOperatorMode reports whether the connection runs in another mode by now.
+// Its settings are not written to the cluster then.
+func (m *MachineCtx) leftOperatorMode() bool {
+	return m.MesheryCtrlsHelper != nil && m.MesheryCtrlsHelper.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeOperator
 }
 
 // StopControllersConfigRetry ends a pending retry and waits for it to exit, so
@@ -162,7 +191,7 @@ func (m *MachineCtx) startControllersConfigRetry(
 				}
 				return
 			}
-			if m.MesheryCtrlsHelper != nil && m.MesheryCtrlsHelper.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeOperator {
+			if m.leftOperatorMode() {
 				return
 			}
 			applied, err := m.retryControllersConfig(ctx, read, apply)

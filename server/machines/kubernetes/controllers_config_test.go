@@ -99,6 +99,10 @@ func saved(namespace string) ControllersConfigReadFunc {
 	}
 }
 
+func using(client *mesherykube.Client) ControllersConfigPrepareFunc {
+	return func(*controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) { return client, nil }
+}
+
 func applyOutputNamespace(t *testing.T, m *MachineCtx, namespace string) *models.ControllersConfigApplyResult {
 	t.Helper()
 	k8sCtx := m.K8sContextSnapshot()
@@ -106,7 +110,7 @@ func applyOutputNamespace(t *testing.T, m *MachineCtx, namespace string) *models
 	if err != nil {
 		t.Fatalf("kube client: %v", err)
 	}
-	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), client, saved(namespace), nil)
+	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), using(client), saved(namespace), nil)
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -203,7 +207,7 @@ func TestApplyControllersConfig_RetryContinuesThroughApplyError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("kube client: %v", err)
 	}
-	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), client, saved("team-a"), apply)
+	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), using(client), saved("team-a"), apply)
 	if err != nil || result == nil || !result.Pending {
 		t.Fatalf("result = %+v, err = %v, want the missing Deployment reported as pending", result, err)
 	}
@@ -361,7 +365,11 @@ func TestApplyControllersConfig_LastApplyWritesTheNewestSettings(t *testing.T) {
 		return saved(current.Load().(string))()
 	}
 	writing, release := make(chan struct{}), make(chan struct{})
-	written := make(chan string, 3)
+	written, prepared := make(chan string, 3), make(chan string, 3)
+	prepare := func(merged *controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) {
+		prepared <- merged.Meshsync.OutputNamespaces[0]
+		return nil, nil
+	}
 	var running, calls atomic.Int32
 	apply := func(_ context.Context, _ logger.Handler, _ *mesherykube.Client, merged *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
 		if running.Add(1) != 1 {
@@ -380,7 +388,7 @@ func TestApplyControllersConfig_LastApplyWritesTheNewestSettings(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), nil, read, apply); err != nil {
+			if _, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), prepare, read, apply); err != nil {
 				t.Errorf("apply: %v", err)
 			}
 		}()
@@ -394,13 +402,92 @@ func TestApplyControllersConfig_LastApplyWritesTheNewestSettings(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	close(release)
 	wg.Wait()
-	close(written)
-	var got []string
-	for namespace := range written {
-		got = append(got, namespace)
+	for what, ch := range map[string]chan string{"written": written, "prepared": prepared} {
+		close(ch)
+		var got []string
+		for namespace := range ch {
+			got = append(got, namespace)
+		}
+		if want := []string{"team-a", "team-b", "team-b"}; !slices.Equal(got, want) {
+			t.Fatalf("%s = %q, want %q", what, got, want)
+		}
 	}
-	if want := []string{"team-a", "team-b", "team-b"}; !slices.Equal(got, want) {
-		t.Fatalf("written = %q, want %q", got, want)
+}
+
+// An apply that waited for its turn must not touch a cluster that its connection
+// has left in the meantime. The one that was already writing may finish.
+func TestApplyControllersConfig_SkipsWaitingApplyAfterTheConnectionMovedOn(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("logger: %v", err)
+	}
+	disconnect := func(m *MachineCtx) { m.SetDisconnected(true) }
+	switchMode := func(m *MachineCtx) {
+		m.MesheryCtrlsHelper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+	}
+	for _, tt := range []struct {
+		name    string
+		moveOn  func(*MachineCtx)
+		whileIn string
+	}{
+		{"disconnected while waiting", disconnect, "queue"},
+		{"reconnected while waiting", func(m *MachineCtx) { m.SetDisconnected(true); m.SetDisconnected(false) }, "queue"},
+		{"left operator mode while waiting", switchMode, "queue"},
+		{"disconnected while preparing", disconnect, "prepare"},
+		{"left operator mode while preparing", switchMode, "prepare"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &MachineCtx{MesheryCtrlsHelper: models.NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)}
+			m.MesheryCtrlsHelper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
+			lifecycle := m.LifecycleContext()
+
+			writing, release := make(chan struct{}), make(chan struct{})
+			first := make(chan *models.ControllersConfigApplyResult, 1)
+			go func() {
+				result, _ := m.ApplyControllersConfig(context.Background(), lifecycle, nil, nil, func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+					close(writing)
+					<-release
+					return &models.ControllersConfigApplyResult{}, nil
+				})
+				first <- result
+			}()
+			<-writing
+
+			var prepared, applied atomic.Bool
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				result, err := m.ApplyControllersConfig(context.Background(), lifecycle,
+					func(*controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) {
+						prepared.Store(true)
+						if tt.whileIn == "prepare" {
+							tt.moveOn(m)
+						}
+						return nil, nil
+					}, nil,
+					func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+						applied.Store(true)
+						return &models.ControllersConfigApplyResult{Pending: true}, nil
+					})
+				if result != nil || err != nil {
+					t.Errorf("result = %+v, err = %v, want a skipped apply", result, err)
+				}
+			}()
+			if tt.whileIn == "queue" {
+				tt.moveOn(m)
+			}
+			close(release)
+			<-done
+			if result := <-first; result == nil {
+				t.Error("the apply that was already writing was skipped")
+			}
+			if applied.Load() || m.controllersConfigRetryPending() {
+				t.Error("the waiting apply wrote to the cluster or left a retry")
+			}
+			if tt.whileIn == "queue" && prepared.Load() {
+				t.Error("the waiting apply still prepared the cluster")
+			}
+		})
 	}
 }
 
@@ -420,7 +507,7 @@ func TestApplyControllersConfig_RetryReadsTheSettingsAgain(t *testing.T) {
 	read := func() (*controllersconfig.MesheryControllersConfig, error) {
 		return saved(current.Load().(string))()
 	}
-	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), client, read, nil)
+	result, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), using(client), read, nil)
 	if err != nil || !result.Pending {
 		t.Fatalf("result = %+v, err = %v, want the missing Deployment reported as pending", result, err)
 	}

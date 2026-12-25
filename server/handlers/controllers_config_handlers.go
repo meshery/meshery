@@ -12,6 +12,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 )
@@ -387,53 +388,55 @@ func (h *Handler) applyControllersConfigToConnection(
 		// operator.version fixes the Helm chart version the operator is
 		// deployed at, and the controller handler captures it at construction,
 		// so a changed version has to be redeployed here rather than waiting
-		// for the connection to reconnect.
-		var (
-			k8sCtx       models.K8sContext
-			chartVersion string
-			redeployed   bool
-			verr         error
-		)
-		connected, _ := machineCtx.WithConnectedK8sContext(func(snap models.K8sContext) error {
-			k8sCtx = snap
-			ctrlHelper.SetControllersConfig(merged)
-			chartVersion, redeployed, verr = ctrlHelper.ReconcileOperatorChartVersion(snap, machineCtx.OperatorTracker)
-			return nil
-		})
-		if !connected {
-			h.log.Debugf("controllers config: skipped operator controllers config apply for disconnected connection %s; configuration applies on next connect", connectionID)
-			return
-		}
-		if verr != nil {
-			h.log.Error(verr)
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to deploy Meshery Operator at the configured chart version.", map[string]interface{}{"error": verr, "connectionId": connectionID, "operatorChartVersion": chartVersion})
-		} else if redeployed {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("Meshery Operator redeployed at chart version %q.", chartVersion), map[string]interface{}{"connectionId": connectionID, "operatorChartVersion": chartVersion})
-		}
-
-		if machineCtx.IsDisconnected() {
-			h.log.Debugf("controllers config: skipped operator controllers config apply for disconnected connection %s; configuration applies on next connect", connectionID)
-			return
-		}
-		lifecycleCtx := machineCtx.LifecycleContext()
-		kubeClient, err := k8sCtx.GenerateKubeHandler()
-		if err != nil {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
-			return
+		// for the connection to reconnect. It runs in turn with the applies, so an
+		// older one can't put the previous version back.
+		failure := "Failed to apply the controllers configuration to the cluster."
+		prepare := func(merged *controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) {
+			var (
+				k8sCtx       models.K8sContext
+				chartVersion string
+				redeployed   bool
+				verr         error
+			)
+			connected, _ := machineCtx.WithConnectedK8sContext(func(snap models.K8sContext) error {
+				k8sCtx = snap
+				ctrlHelper.SetControllersConfig(merged)
+				chartVersion, redeployed, verr = ctrlHelper.ReconcileOperatorChartVersion(snap, machineCtx.OperatorTracker)
+				return nil
+			})
+			if !connected {
+				// The apply is skipped, its lifecycle has ended.
+				return nil, nil
+			}
+			if verr != nil {
+				h.log.Error(verr)
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to deploy Meshery Operator at the configured chart version.", map[string]interface{}{"error": verr, "connectionId": connectionID, "operatorChartVersion": chartVersion})
+			} else if redeployed {
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("Meshery Operator redeployed at chart version %q.", chartVersion), map[string]interface{}{"connectionId": connectionID, "operatorChartVersion": chartVersion})
+			}
+			kubeClient, err := k8sCtx.GenerateKubeHandler()
+			if err != nil {
+				failure = "Failed to reach the connection's cluster to apply the controllers configuration."
+			}
+			return kubeClient, err
 		}
 		// metadata may be older than what is saved by now, so the apply reads the
 		// connection again when its turn comes.
 		readSaved := kubernetes.SavedControllersConfig(provider, token, connectionID, ctrlHelper)
-		result, err := machineCtx.ApplyControllersConfig(context.Background(), lifecycleCtx, kubeClient, readSaved, h.applyControllersConfigToCluster)
+		result, err := machineCtx.ApplyControllersConfig(context.Background(), machineCtx.LifecycleContext(), prepare, readSaved, h.applyControllersConfigToCluster)
 		if err != nil {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, failure, map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
+			return
+		}
+		if result == nil {
+			h.log.Debugf("controllers config: skipped operator controllers config apply for connection %s, which was disconnected or left operator mode", connectionID)
 			return
 		}
 		// Cluster apply intentionally runs outside the lifecycle lock. Guard
 		// success publication separately so a disconnect during the apply
 		// cannot produce a misleading completion event.
 		description := "Controllers configuration applied to the cluster."
-		if result != nil && result.Pending {
+		if result.Pending {
 			description = "Controllers configuration saved. The remaining settings will be applied when Meshery Operator has finished deploying."
 		}
 		stillConnected, guardErr := machineCtx.WithConnectedK8sContext(func(_ models.K8sContext) error {

@@ -408,6 +408,28 @@ func TestApplyControllersConfigToConnection_WritesWhatIsSavedNow(t *testing.T) {
 	}
 }
 
+// The operator chart version has to come from the saved settings too, or an apply
+// that set off before a newer save puts the older version back.
+func TestApplyControllersConfigToConnection_ReconcilesTheSavedChartVersion(t *testing.T) {
+	version := func(v string) string {
+		return `{"operator":{"version":"` + v + `"},"meshsync":{"deploymentMode":"operator"}}`
+	}
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+	s.provider.stored[s.connID].Metadata[connections.ControllersConfigMetadataKey] = version("v99.0.2")
+	s.handler.applyControllersConfigToCluster = func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+		return &models.ControllersConfigApplyResult{}, nil
+	}
+	s.handler.applyControllersConfigToConnection(context.Background(), s.connID,
+		core.Map{connections.ControllersConfigMetadataKey: version("v99.0.1")}, "test-token", s.userID, s.provider, s.newEventBuilder())
+
+	// The version is not published and the cluster is unreachable, so the attempt
+	// is reported as failed, with the version it was for.
+	persisted := s.provider.snapshot()
+	if len(persisted) == 0 || persisted[0].Metadata["operatorChartVersion"] != "v99.0.2" {
+		t.Fatalf("events = %+v, want an attempt to deploy the saved version", persisted)
+	}
+}
+
 // A newer save that fails before it reaches the cluster must still end the
 // retry that carries the older settings.
 func TestApplyControllersConfigToConnection_FailedApplyEndsOlderRetry(t *testing.T) {
