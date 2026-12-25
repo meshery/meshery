@@ -17,17 +17,23 @@ package design
 import (
 	"errors"
 	"fmt"
-	"slices"
+	"io"
+	"net/http"
+	"net/url"
+	"path"
+	"path/filepath"
 	"strings"
+	"time"
 
-	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/pattern/core"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/spf13/cobra"
 )
+
+// githubDownloadTimeout bounds the download of a design file from GitHub.
+const githubDownloadTimeout = 30 * time.Second
 
 var (
 	availableSubcommands []*cobra.Command
@@ -39,7 +45,7 @@ var DesignCmd = &cobra.Command{
 	Use:   "design",
 	Short: "Manage cloud native designs",
 	Long: `Manage cloud and cloud native infrastructure using predefined designs.
-Find more information at: https://docs.meshery.io/reference/references/mesheryctl#command-reference`,
+Find more information at: https://docs.meshery.io/reference/mesheryctl/design`,
 	Example: `
 // Apply design file:
 mesheryctl design apply --file [path to design file | URL of the file]
@@ -48,10 +54,19 @@ mesheryctl design apply --file [path to design file | URL of the file]
 mesheryctl design delete --file [path to design file]
 
 // View design file:
-mesheryctl design view [design name | ID]
+mesheryctl design view [design-name | ID]
 
 // List all designs:
 mesheryctl design list
+
+// Import a design:
+mesheryctl design import -f [file/URL] -n [name]
+
+// Export a design:
+mesheryctl design export [design-name | ID]
+
+// Clone a design:
+mesheryctl design clone [design-name | ID] --name [new-name]
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
@@ -76,30 +91,8 @@ mesheryctl design list
 func init() {
 	DesignCmd.PersistentFlags().StringVarP(&utils.TokenFlag, "token", "t", "", "Path to token file default from current context")
 
-	availableSubcommands = []*cobra.Command{applyCmd, deleteCmd, viewCmd, listCmd, importCmd, deployDesignCmd, exportCmd, designUndeployCmd, evaluateCmd}
+	availableSubcommands = []*cobra.Command{applyCmd, deleteCmd, viewCmd, listCmd, importCmd, deployDesignCmd, exportCmd, designUndeployCmd, evaluateCmd, cloneCmd}
 	DesignCmd.AddCommand(availableSubcommands...)
-}
-
-func getDesignSourceTypes() ([]string, error) {
-	apiResponse, err := api.Fetch[[]models.PatternSourceTypesAPIResponse]("api/pattern/types")
-	if err != nil {
-		return nil, err
-	}
-
-	sourceTypes := make([]string, 0, len(*apiResponse))
-	for _, sourceTypeResponse := range *apiResponse {
-		sourceTypes = append(sourceTypes, strings.ToLower(sourceTypeResponse.DesignType))
-	}
-
-	return sourceTypes, nil
-}
-
-func retrieveProvidedSourceType(sType string, validDesignSourceTypes []string) (string, error) {
-	sType = strings.ToLower(sType)
-	if slices.Contains(validDesignSourceTypes, sType) {
-		return sType, nil
-	}
-	return "", ErrInValidSource(sType, validDesignSourceTypes)
 }
 
 // fetchDesignByID fetches a design from the server by ID and parses it into a PatternFile.
@@ -125,4 +118,122 @@ func fetchDesignByID(baseUrl, designID string) (pattern.PatternFile, error) {
 		return pattern.PatternFile{}, ErrParseDesignFile(errors.New("bridged pattern file is nil"))
 	}
 	return *bridged, nil
+}
+
+// fetchDesignFromGithub downloads a design file from a github.com or
+// raw.githubusercontent.com URL. The server has no endpoint that reads a design
+// from a URL without saving it, so the file is fetched here. It uses a plain
+// request, because utils.NewRequest would send the Meshery token to GitHub.
+func fetchDesignFromGithub(fileURL string) ([]byte, error) {
+	repoURL, filePath, err := utils.ParseURLGithub(fileURL)
+	if err != nil {
+		return nil, utils.ErrParseGithubFile(err, fileURL)
+	}
+
+	var rawURL string
+	if filePath != "" {
+		rawURL = strings.Replace(repoURL, "https://github.com/", "https://raw.githubusercontent.com/", 1) + "/" + filePath
+	} else {
+		rawURL = fileURL
+	}
+
+	client := &http.Client{Timeout: githubDownloadTimeout}
+	resp, err := client.Get(rawURL)
+	if err != nil {
+		return nil, utils.ErrFailRequest(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, utils.ErrResponseStatus(resp.StatusCode)
+	}
+
+	content, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, utils.ErrReadFromBody(err)
+	}
+	return content, nil
+}
+
+func isGithubURL(fileURL string) bool {
+	u, err := url.Parse(fileURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "github.com" || host == "raw.githubusercontent.com"
+}
+
+func isGithubReleaseAssetURL(fileURL string) bool {
+	u, err := url.Parse(fileURL)
+	if err != nil {
+		return false
+	}
+	if strings.ToLower(u.Hostname()) != "github.com" {
+		return false
+	}
+	if port := u.Port(); port != "" && (port != "443" || strings.ToLower(u.Scheme) != "https") {
+		return false
+	}
+	trimmedPath := strings.Trim(u.Path, "/")
+	if trimmedPath == "" {
+		return false
+	}
+	segments := strings.Split(trimmedPath, "/")
+	if len(segments) < 6 || segments[0] == "" || segments[1] == "" || segments[2] != "releases" {
+		return false
+	}
+	if segments[3] == "download" {
+		return segments[4] != "" && segments[5] != ""
+	}
+	return segments[3] == "latest" && segments[4] == "download" && segments[5] != ""
+}
+
+// designFileName derives a clean file name from a file path or URL, stripping query parameters.
+func designFileName(filePathOrURL string) string {
+	if utils.IsValidUrl(filePathOrURL) {
+		if u, err := url.Parse(filePathOrURL); err == nil && u.Path != "" {
+			base := path.Base(u.Path)
+			if base != "." && base != "/" && base != "" {
+				return base
+			}
+		}
+		return "design.yaml"
+	}
+	return filepath.Base(filePathOrURL)
+}
+
+// fetchDesignFile downloads a design file from a URL. If the URL points to GitHub,
+// it is normalized and fetched via fetchDesignFromGithub. For other HTTP/HTTPS URLs,
+// it is fetched directly.
+func fetchDesignFile(fileURL string) ([]byte, error) {
+	u, err := url.Parse(fileURL)
+	if err != nil {
+		return nil, utils.ErrFailRequest(err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, ErrInvalidDesignFile(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", u.Scheme))
+	}
+
+	if isGithubURL(fileURL) && !isGithubReleaseAssetURL(fileURL) {
+		return fetchDesignFromGithub(fileURL)
+	}
+
+	client := &http.Client{Timeout: githubDownloadTimeout}
+	resp, err := client.Get(fileURL)
+	if err != nil {
+		return nil, utils.ErrFailRequest(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, utils.ErrResponseStatus(resp.StatusCode)
+	}
+
+	content, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, utils.ErrReadFromBody(err)
+	}
+	return content, nil
 }

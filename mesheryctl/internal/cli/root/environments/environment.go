@@ -26,7 +26,7 @@ import (
 )
 
 var (
-	availableSubcommands = []*cobra.Command{listEnvironmentCmd, createEnvironmentCmd, deleteEnvironmentCmd, viewEnvironmentCmd}
+	availableSubcommands = []*cobra.Command{listEnvironmentCmd, createEnvironmentCmd, deleteEnvironmentCmd, viewEnvironmentCmd, environmentConnectionCmd}
 	environmentApiPath   = "api/environments"
 )
 
@@ -48,6 +48,9 @@ mesheryctl environment list --orgId [orgId]
 
 // View a particular environment
 mesheryctl environment view --orgId [orgId]
+
+// List, add or remove the connections of an environment
+mesheryctl environment connection list [environmentId]
 	`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
@@ -78,15 +81,21 @@ func init() {
 	EnvironmentCmd.AddCommand(availableSubcommands...)
 }
 
+var runSelectPrompt = utils.RunSelectPrompt
+
 // selectEnvironmentPrompt lets user to select an environment if environments are more than one
 func selectEnvironmentPrompt(environments []environment.Environment) (environment.Environment, error) {
+	if len(environments) == 0 {
+		return environment.Environment{}, nil
+	}
+
 	environmentNames := make([]string, len(environments))
 
 	for i, environment := range environments {
 		environmentNames[i] = fmt.Sprintf("ID: %s, Name: %s, Owner: %s, Organization: %s", environment.ID, environment.Name, environment.Owner, environment.OrganizationID)
 	}
 
-	i, err := utils.RunSelectPrompt("Select environment", environmentNames)
+	i, err := runSelectPrompt("Select environment", environmentNames)
 	if err != nil {
 		return environment.Environment{}, err
 	}

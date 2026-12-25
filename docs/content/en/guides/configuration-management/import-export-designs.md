@@ -11,52 +11,211 @@ display_title: false
 
 # Importing and Exporting Designs
 
-Meshery supports two primary operations for working with designs: **Import** and **Export**.
-A **[design]({{< ref "concepts/logical/designs.md" >}})** in Meshery is a structured model describing how various components (e.g., Kubernetes manifests, Helm charts, or Docker Compose objects) should be managed and deployed. This document details the core concepts, the import/export processes, and the available methods to perform them.
+Import a design to bring infrastructure configuration you already have into Meshery. Export a design to back it up, move it to another Meshery Server, or use it outside Meshery.
 
-As a refresher, [designs]({{< ref "concepts/logical/designs.md" >}}) consist of:
+A [design]({{< ref "concepts/logical/designs.md" >}}) holds **components**, such as Deployments and Services, and the **relationships** between them.
 
-- **Components**: Defined resources or services (e.g., Deployments, Services).
-- **Relationships**: Possible connections or dependencies among components (e.g., hierarchical, sibling, edge).
+## What happens when you import
 
-When **importing** a design, Meshery performs the following steps:
+You can import any of these formats:
 
-1. **Parses** and **validates** the design file, processing design structure, applying transformations as needed.
+- Meshery Design (YAML, or an OCI image exported from Meshery)
+- Kubernetes manifest (YAML)
+- Helm chart (`.tgz` archive)
+- Docker Compose file
+- Kustomize package (archive)
 
-<!-- 
-Meshery does this when deploying, not when importing.
-1. **Routes** validated components to the appropriate Meshery Adapters for further deployment or processing. -->
+Meshery Server identifies the format from the file itself. It converts Helm charts, Docker Compose files, and Kustomize packages to a Kubernetes manifest, matches each resource's `apiVersion` and `kind` to a component in the registry, builds a design from the matched components, and saves the design. Importing does not deploy anything. Deploy the design afterward from Meshery UI or with `mesheryctl design deploy`.
 
-When **exporting** a design, Meshery:
+## Import a design
 
-1. **Fetches** the design data from the Meshery database using `/api/pattern/download/{id}`.
-2. **Converts** the design format if necessary (e.g., from V1alpha2 to V1beta1).
-3. **Applies** requested export format (e.g., `current`, `original`, `oci`, `helm-chart`).
-4. **Sends** the exported design file for download as a YAML file or OCI artifact or Helm chart(.tgz).
+{{< tabs id="import-design-tabs" >}}
+Meshery UI | fa fa-desktop
 
-## Import Methods
+1. Go to **Configuration** > **Designs** and click **Import Design**.
+2. Enter a **Design Name**.
+3. Choose an **Upload method**:
+    - **File Upload**, then pick the file from your computer.
+    - **URL Import**, then enter a direct URL to the file, for example `https://raw.githubusercontent.com/<org>/<repo>/main/app.yaml`. The URL must return the file itself, not a web page.
+4. Click **Import**.
 
-You can import designs into Meshery through either **[Meshery CLI]({{< ref "reference/references/mesheryctl/_index.md" >}})** or **Meshery UI**.
-
-### 1. Using Meshery CLI
-
-```bash
-mesheryctl design import --file <PATH/URL> --source-type <TYPE>
-```
+<!-- tab -->
+mesheryctl | fa fa-terminal
 
 ```bash
-# Example: Import Kubernetes manifest
-mesheryctl design import -f ./app-deployment.yaml -s manifest
+mesheryctl design import -f <path-or-URL> [-n <design-name>]
 ```
 
-#### 2. Using Meshery UI
+- `-f` is a local path or a direct URL to the file.
+- `-n` names the design. Without it, `mesheryctl` uses the file name.
+- `-s` / `--source-type` is deprecated and ignored because Meshery Server detects the format automatically.
 
-1. Go to **Designs > Import Design**.
-2. Choose your input method.
-3. Select the source type from the dropdown (e.g., Kubernetes manifest, Helm chart).
-4. Submit the design for processing.
+URL import restrictions and limits are documented in
+[Remote URL imports]({{< ref "installation/production/security-hardening.md#remote-url-imports" >}}).
 
-### Importing a Kustomize Package
+For example, to import a Kubernetes manifest:
+
+```bash
+mesheryctl design import -f ./app-deployment.yaml -n my-app
+```
+
+`mesheryctl` prints the new design's name and ID.
+{{< /tabs >}}
+
+### Disabled resources in a Helm chart
+
+**I have `worker.enabled` set to `false` in my values file. If I can see the
+worker in my design does that mean I'm going to end up deploying it too?**
+
+What does it say under status? If it's `ignored` you can leave it there.
+If you do want it, change it to `enabled` before you deploy.
+
+There may be more than one thing to enable. Where does the worker get
+its settings from? If it's a ConfigMap, do you have a copy of it
+in the same namespace already? If you haven't, enable that one too. Go
+through the rest of the worker's dependencies the same way. You only
+have to import the chart once.
+
+| Worker status | Deploy | Undeploy |
+| --- | --- | --- |
+| `ignored` | Skipped | Skipped |
+| `enabled` | Included | Included |
+
+**I want to leave the worker running in shop. Do I have to set
+anything else to `ignored`?**
+
+Is shop one of the components in the design? If you want to keep
+the worker you'll have to keep shop too. Try a dry run of the
+undeploy. Did you get the Namespace back? Set that one to `ignored`
+as well. Deleting shop will take the worker down with it.
+
+**I've imported the chart and there's no worker. Will it show up if I open
+the design again?**
+
+No. Look for `metadata.helmDiscoveryIncomplete` in the design.
+Did you get `true` there? See how far you get with `helm template`
+and the same settings in the values file. Say you can turn on
+the worker but as soon as you set `debugging.enabled` to `true`
+Helm wants to know where to put the log. Was it set to `false`
+when you imported the chart? If so Meshery tries it too. You'd get
+the flag in that case, even if you got the worker too.
+
+You can import the same chart more than once. Give the new design
+a different name so you can tell it apart from the one you've
+been editing.
+
+| Search limit per chart import | Maximum |
+| --- | --- |
+| Time waiting for optional renders | 20 seconds |
+| Extra nodes copied from YAML aliases in Lists | 400,000 |
+| Text copied from YAML aliases in Lists | 10 MiB |
+
+**Both workers use the same ConfigMap. Why didn't I get either of them?**
+
+Turn on one worker in the values file and run `helm template`. What's
+in the ConfigMap? Now turn that worker off and try the other one.
+Did you get a different set of keys under the same name in the same
+namespace? Which copy would you keep?
+
+There's one more thing to check. Did you have that ConfigMap to start
+with? If you did, that's the copy you get to keep. You can try each
+worker in turn and leave out any that change it. That's what Meshery
+does too. You won't get `metadata.helmDiscoveryIncomplete` on that
+account.
+
+If you didn't have it to start with and the two copies disagree,
+you get the defaults and `metadata.helmDiscoveryIncomplete` will be set
+to `true`. If both workers get the same ConfigMap, you'll see both
+workers and just the one ConfigMap in the design.
+
+**What if I already had the ConfigMap and I got the flag anyway?**
+
+Look for the name of the ConfigMap under `metadata` in the
+output of `helm template`. Say you started with one copy of
+`settings`. Does turning on the worker give you a second one?
+Have a look at the namespace on each. If one says `default` and
+the other leaves it out you've got two copies in the same
+namespace. If they disagree, Meshery keeps the defaults and
+sets `metadata.helmDiscoveryIncomplete` to `true`.
+
+**I can't find `helmDiscoveryIncomplete` either. What am I missing?**
+
+How many things did you have to turn on to get the worker to show up in
+`helm template`? Say you had to put both `jobs.enabled` and
+`worker.enabled` in the values file and set them to `true`. Meshery tries
+one at a time. With both off it can get to the end without finding the
+worker or setting `helmDiscoveryIncomplete`. Try importing the chart with
+just `jobs.enabled` turned on.
+
+**I only had to turn on `worker.enabled`. Why didn't I get the worker?**
+
+Have a look at the other Deployment in the output of `helm template`.
+What image did you get for the API with `worker.enabled` set to `false`?
+Try it again with `true`. Did the tag change? You can't get the worker
+that way and keep the API the way it was. Meshery leaves the worker
+out in that case. The same goes for a chart where the API disappears
+altogether. If it's the second image you want, import the chart with
+`worker.enabled` set to `true`.
+
+**Why did my dry run fail when I ignored the worker?**
+
+Have a look at `dependsOn` on the API. If you've got `dependsOn: [worker]`
+there, both the dry run and the deployment will fail before Meshery deploys
+the API. Enable the worker. If you do not want to run it, make sure the API
+can run on its own before you remove the dependency.
+
+**What if it's the worker that needs the API?**
+
+Say you've got `dependsOn: [api]` on the worker. You deployed both of
+them and then set the worker to `ignored`. Try a dry run of the undeploy.
+It'll stop before removing anything. The worker could still be running
+and you'd be taking the API away from it. If you want to take them both
+down, enable the worker again first.
+
+**My API takes the name of a namespace from the worker. If I ignore the
+worker, will I still be able to undeploy the API?**
+
+Yes. Make sure the namespace in the design is still the one you deployed
+to. Meshery will read it from the worker when you undeploy the API. If you
+want to deploy the API again, you'll need to supply the namespace or
+enable the worker.
+
+**I've downloaded the same design twice. Why is the image tag different?**
+
+Check what's stored with the design. Is it just the chart? In that case
+Meshery runs the templates with the default values on each download.
+Does the chart make up a name for the worker too? If the name changes,
+the component ID changes with it. If you want to deploy the one you
+checked, keep that file.
+
+**I have both the worker and a Secret under `worker.enabled`. How come I
+only got the worker?**
+
+Was `worker.enabled` set to `false` when you imported the chart? In that
+case you won't find the Secret in the design, even after you enable the
+worker. You'll have to provide it yourself, in the same namespace, before
+you deploy the worker.
+
+**Can someone I share my design with see the password I put in an
+environment variable on the worker?**
+
+Yes. If you can see the worker in your design so can they, right down to
+the value you put in there. The same goes for a ConfigMap. Keep the
+password out of the chart altogether and use `secretKeyRef` to refer to a
+Secret you already have on the cluster.
+
+**What happens to my worker if I go back to an older Meshery Server?**
+
+It might get deployed. If you do have to go back, download the Kubernetes
+Manifest before you switch servers. Have a look at the contents of the
+file. You should see the API in there and no worker. Check the namespace
+too. You'll lose the `dependsOn` list on export, so make sure you can
+deploy what's left on its own before you import it as a new design.
+
+Deploy the new design. You still have the original and it still has the
+worker in it. Don't deploy that one on the older server.
+
+### Import a Kustomize package
 
 To import a Kustomize package, upload a `.zip`, `.tar`, `.tar.gz`, or `.tgz` archive with a file named `kustomization.yaml` at the root of the archive. Include the files it references in the same archive. For example:
 
@@ -68,46 +227,55 @@ service.yaml
 
 You can also import the archive from a direct URL. Meshery downloads the file and takes its name from the response's `Content-Disposition` header or the last segment of the URL, so make sure that name ends in `.zip`, `.tar`, `.tar.gz`, or `.tgz`.
 
-### Import Processing Details
+## Export a design
 
-After you initiate an import, Meshery executes a **dataflow sequence** to properly handle the design:
+{{< tabs id="export-design-tabs" >}}
+Meshery UI | fa fa-desktop
 
-1. **Client submits a design**
-   A POST request is sent to `/api/pattern/import`, containing a design file. If the design is sourced from Kubernetes Manifests, Docker Compose, or Helm Charts, it is first converted into a standard Kubernetes Manifest.
+1. Go to **Configuration** > **Designs**.
+2. Click **Download** on the design you want to export.
+3. Click the download icon next to the format you want:
 
-2. **Pattern Engine queries registry**
-   Meshery queries the component registry to match the design’s `kind`, `apiVersion`, and other identifiers. If the design originates from non-Meshery formats, Meshery attempts to transform it accordingly.
+| Format | What you get |
+| --- | --- |
+| **Meshery Design (yaml)** | A complete Meshery design, including embedded images. Use it for backups or to move a design to another Meshery Server without losing anything. |
+| **Meshery Design (OCI image)** | The design as an OCI image that you can push to and pull from a container registry. |
+| **Kubernetes Manifest (yaml)** | The design's Kubernetes resources as a plain manifest, for use with `kubectl` or other tools. |
+| **Helm Chart (tar.gz)** | The design's deployable Kubernetes resources packaged as a Helm chart. |
 
-3. **System converts design format**
-   - Converts Helm Charts, Docker Compose, and Kubernetes Manifests into Meshery Design.
-   - Removes unnecessary fields and ensures compatibility.
+The Designs page shows a progress indicator while retrieving a design from either the grid or table view and announces success only after retrieval finishes. This notification means the file was passed to the browser for saving; it does not confirm that it was saved to disk. When downloading multiple designs from a workspace, the progress indicator stays visible until every retrieval finishes or fails, and only successful retrievals produce success notifications.
 
-4. **Validated components are stored in Meshery**
-   Once validated, the design is stored in Meshery. Users can later deploy it to a supported platform (e.g., Kubernetes, Consul, Istio) using Meshery UI or CLI.
-
-## Export Methods
-
-Designs can also be exported either via **Meshery CLI** or **Meshery UI**. During export, Meshery gathers the design’s components, relationships, and metadata into a specified format.
-
-#### 1. Using Meshery CLI
+<!-- tab -->
+mesheryctl | fa fa-terminal
 
 ```bash
-mesheryctl design export --type <FORMAT> --output <DIRECTORY>
+mesheryctl design export <design-name-or-ID> [--type <type>] [-o <directory>]
 ```
+
+- `--type` is one of:
+    - `current` (default): the design as Meshery stores it now.
+    - `original`: the file you originally imported, such as the Helm chart or manifest.
+    - `oci`: the design as an OCI image.
+- `-o` is the directory to save the file in. The default is the current directory.
+
+Run the command for the format you need:
 
 ```bash
-# Example: Export to OCI format
-mesheryctl design export --type oci -o ./exports
+# Export the current Meshery design as YAML.
+mesheryctl design export my-app --type current
+
+# Export the current design as an OCI image.
+mesheryctl design export my-app --type oci
+
+# Retrieve the source file for a design imported from a Helm chart.
+mesheryctl design export my-helm-design --type original
 ```
 
-### 2. Using Meshery UI
+To generate a Helm chart or a Kubernetes manifest from your current design, use the Meshery UI.
+{{< /tabs >}}
 
-1. Go to **Designs > My Designs** and select the design you want to export.
-2. Click the **Export** action button.
-3. Choose an export format (e.g., `current`, `original`, `oci`).
-4. Specify the download location for your exported file.
+## See also
 
-## Summary
-
-- **Import**: Meshery parses and validates your design, converts non-Meshery formats (e.g., Kubernetes Manifests, Helm Charts, Docker Compose) into Meshery Designs, and stores the design in Meshery. Users can later deploy it to the correct adapters as needed.
-- **Export**: Meshery **retrieves** the design from storage, **converts** its format if needed, **packages** it in the selected format (`current`, `original`, `oci`), and **delivers** it as a YAML file or OCI artifact via CLI or UI download.
+- [Publishing to the Meshery Catalog]({{< ref "concepts/architecture/catalog/index.md#publish-a-design-to-the-meshery-catalog" >}})
+- [Creating a Meshery Design]({{< ref "guides/configuration-management/creating-a-meshery-design/index.md" >}})
+- [`mesheryctl design` reference]({{< ref "reference/mesheryctl/design/_index.md" >}})

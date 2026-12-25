@@ -1,4 +1,3 @@
-<head>
   <meta charset="utf-8" />
   <meta
     name="viewport"
@@ -105,6 +104,14 @@
     content="https://meshery.io/assets/images/logos/meshery-gradient.png" 
   />
 
+  <link
+    rel="preload"
+    href="{{ "fonts/qanelas-soft/QanelasSoftRegular.woff2" | relURL }}"
+    as="font"
+    type="font/woff2"
+    crossorigin
+  />
+
   {{- $sass := resources.Get "scss/_styles_project.scss" -}} {{- $opts := dict "transpiler"
   "dartsass" "targetPath" "css/styles.css" -}} {{- with $sass | toCSS $opts |
   minify | fingerprint -}}
@@ -115,10 +122,6 @@
     crossorigin="anonymous"
   />
   {{- end -}}
-  <link
-    rel="stylesheet"
-    href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.11.2/css/all.css"
-  />
   <link
     rel="stylesheet"
     href="{{ "css/anchorjs.css" | relURL }}"
@@ -170,4 +173,3 @@
       }
     });
   </script>
-</head>

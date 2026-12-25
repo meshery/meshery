@@ -10,6 +10,57 @@ Meshery chart for deploying Meshery
 | ---- | ------ | --- |
 | Meshery Authors | <maintainers@meshery.io> |  |
 
+## Server ServiceAccount
+
+By default the release creates the ServiceAccount `meshery-server` for Meshery Server. Set `serviceAccount.name` to change its name, or set it to `""` to name it after the release. To run Meshery Server as an account that already exists in the release namespace, set `serviceAccount.create=false` and set `serviceAccount.name` to that account; the release then binds Meshery's ClusterRole to it and does not create it. With `serviceAccount.create=false`, `serviceAccount.name` is required.
+
+Do not switch an existing release to `serviceAccount.create=false` while keeping the account the chart created, such as the default `meshery-server`: `helm upgrade` then deletes that ServiceAccount, and Kubernetes can no longer create Meshery pods that use it. Name an account the release does not manage, or keep the current one before upgrading with `kubectl annotate serviceaccount <name> -n <namespace> helm.sh/resource-policy=keep`, which tells Helm to leave it in place.
+
+## Adapter ServiceAccounts
+
+The Istio, Linkerd, Consul, Kuma, NSM and Traefik Mesh adapters use `meshery-server` by default, through each adapter's `serviceAccountNameOverride`. The release provides `meshery-server` only as the Server's ServiceAccount, so when `serviceAccount.name` changes, Helm fails for each enabled adapter that still uses `meshery-server`, unless another enabled adapter creates an account with that name. Set that adapter's `serviceAccountNameOverride` to the Server's account or to another ServiceAccount that already exists in the release namespace. Alternatively, set it to `""` so the adapter uses its own `serviceAccount` settings, for example `serviceAccount.create=true` to create a dedicated account.
+
+## Bundled Cilium ServiceAccount
+
+When `meshery-cilium.enabled` is `true`, the adapter uses `meshery-server` by default. If Meshery Server uses a different ServiceAccount, Helm requires an explicit Cilium account selection. Set `meshery-cilium.serviceAccountNameOverride` to the Server's account to share it, or select a separate account using these settings:
+
+1. `meshery-cilium.serviceAccountNameOverride` selects an existing account and takes precedence over both settings below, including account creation.
+2. `meshery-cilium.serviceAccount.name` selects a named account. With creation disabled, the account must already exist.
+3. `meshery-cilium.serviceAccount.create=true` creates the account using the configured name or, when no name is set, the adapter's full name.
+
+## Persistence
+
+By default the Meshery Server database lives only inside the pod. Set `persistence.enabled=true` to keep it in a PersistentVolumeClaim, so that environments, workspaces, credentials, performance results and events saved with the Local provider survive pod replacement. Designs, filters and connections are still dropped each time the Server shuts down gracefully ([#24601](https://github.com/meshery/meshery/issues/24601)).
+
+```console
+helm install meshery meshery/meshery --namespace meshery --create-namespace --set persistence.enabled=true
+```
+
+- A new install needs no extra flag. For a release that was installed with Helm v4, turning persistence on later needs `--server-side=false` once. Without it the upgrade fails with:
+
+  ```
+  spec.strategy.rollingUpdate: Forbidden: may not be specified when strategy `type` is 'Recreate'
+  ```
+
+  ```console
+  helm upgrade meshery meshery/meshery --namespace meshery --reuse-values --set persistence.enabled=true --server-side=false
+  ```
+
+  If your tool cannot pass that flag, run this first and then upgrade as usual:
+
+  ```console
+  kubectl patch deployment meshery --namespace meshery --type merge --patch '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'
+  ```
+
+  Helm v3 does not have the flag and does not need it.
+- Upgrades that pass `-f` or `--set` also need `--reuse-values`, or your own values file. Otherwise Helm goes back to the default and turns persistence off.
+- Upgrade with Helm, not `mesheryctl`. `mesheryctl system update`, and `mesheryctl system start` after a stop, deploy Meshery without the claim.
+- Only one replica is supported, and upgrades cause a short downtime because the old pod stops before the new one starts (`Recreate`).
+- The chart adds a required pod anti-affinity term to your `affinity`, so a replacement pod does not start on the same node until the old one is gone. Storage that several nodes can mount at once, such as NFS, can still let two Servers on different nodes share the database after a pod is deleted. On such storage, restart with `kubectl rollout restart deployment/meshery --namespace meshery` instead of deleting the pod.
+- The volume is mounted at the folder the Server keeps its database in: `env.USER_DATA_FOLDER` when set, otherwise `/home/appuser/.meshery/config`.
+- The chart sets the pod's `fsGroup` to `1000`, the group of the image's `appuser`, unless you set `podSecurityContext.fsGroup`.
+- `helm uninstall` keeps the claim, **including stored credentials**. To use it again, reinstall with the same release name, namespace and values. To delete the data, run `kubectl delete pvc meshery-config --namespace meshery` after uninstalling.
+
 ## Values
 
 | Key                                             | Type | Default                                                                                                                                                                                               | Description |
@@ -20,7 +71,7 @@ Meshery chart for deploying Meshery
 | env.EVENT                                       | string | `"mesheryLocal"`                                                                                                                                                                                      |  |
 | env.PROVIDER                                    | string | `""`                                                                                                                                                                                             | Use this security-related setting to enforce selection of one and only one Provider at server boot. When set to a remote provider name, the Local Provider is not registered and cannot be selected. Default is empty (chooser). See the [Remote Provider documentation](https://docs.meshery.io/reference/extensibility/providers/) for a description of what a Provider is.  |
 | env.MESHERY_SERVER_CALLBACK_URL                 | string | `""`                                                                                                                                                                                                  | Configure an OAuth callback URL for Meshery Server to use when signing into a Remote Provider and your Meshery Server instance is not directly reachable by that Remote Provider. See the [Remote Provider documentation](https://docs.meshery.io/extensibility/providers#configurable-oauth-callback-url) for more details. |
-| env.MESHSYNC_DEFAULT_DEPLOYMENT_MODE            | string | `"operator"` | Configure the deployment mode for Meshsync. Possible values are `embedded` (runs as a library inside Meshery Server process, one routine per connected Kubernetes cluster) and `operator` (deployed in managed k8s cluster, managed by Meshery Operator, one deployment per connected Kubernetes cluster). See the [Meshsync deployment documentation](https://docs.meshery.io/concepts/architecture/meshsync#meshsync-deployment-mode) for more details. |
+| env.MESHSYNC_DEFAULT_DEPLOYMENT_MODE            | string | `"embedded"` | Configure the deployment mode for Meshsync. Possible values are `embedded` (runs as a library inside Meshery Server process, one routine per connected Kubernetes cluster) and `operator` (deployed in managed k8s cluster, managed by Meshery Operator, one deployment per connected Kubernetes cluster). See the [Meshsync deployment documentation](https://docs.meshery.io/concepts/architecture/meshsync#meshsync-deployment-mode) for more details. |
 | env.PROVIDER_BASE_URLS                          | string | `"https://cloud.meshery.io,https://perf.smp-spec.io,https://cloud.layer5.io,https://platform.tata-consulting.co.uk,https://collab.eti.cisco.com,https://kickstart.metabit.com,https://provider.od10.in"`                                                                                                                                                  | Comma-separated list of Remote Provider URLs to register on this Meshery server. The first reachable provider is treated as the default. See the [Remote Provider documentation](https://docs.meshery.io/extensibility/providers) for a description of what a Provider is. |
 | fullnameOverride                                | string | `""`                                                                                                                                                                                                  |  |
 | image.pullPolicy                                | string | `"Always"`                                                                                                                                                                                            |  |
@@ -60,19 +111,25 @@ Meshery chart for deploying Meshery
 | metadata.namespace                              | string | `"meshery"`                                                                                                                                                                                           |  |
 | nameOverride                                    | string | `""`                                                                                                                                                                                                  |  |
 | nodeSelector                                    | object | `{}`                                                                                                                                                                                                  |  |
+| persistence.accessModes                         | list | `["ReadWriteOnce"]`                                                                                                                                                                                   | Access modes of the created claim. |
+| persistence.enabled                             | bool | `false`                                                                                                                                                                                               | Store the Meshery Server database in a PersistentVolumeClaim. |
+| persistence.existingClaim                       | string | `""`                                                                                                                                                                                                  | Use this existing PersistentVolumeClaim in the release namespace instead of creating one. |
+| persistence.size                                | string | `"5Gi"`                                                                                                                                                                                               | Requested size of the created claim. |
+| persistence.storageClass                        | string | `""`                                                                                                                                                                                                  | StorageClass of the created claim. Empty uses the cluster's default. |
 | podSecurityContext                              | object | `{}`                                                                                                                                                                                                  |  |
 | probe.livenessProbe.enabled                     | bool | `false`                                                                                                                                                                                               |  |
 | probe.readinessProbe.enabled                    | bool | `false`                                                                                                                                                                                               |  |
-| rbac.nodes                                      | bool | `false`                                                                                                                                                                                               |  |
+| rbac.nodes                                      | bool | `false`                                                                                                                                                                                               | Allow Meshery Server and adapters that share its ServiceAccount to get, list and watch nodes. |
 | replicaCount                                    | int | `1`                                                                                                                                                                                                   |  |
 | resources                                       | object | `{}`                                                                                                                                                                                                  |  |
 | restartPolicy                                   | string | `"Always"`                                                                                                                                                                                            |  |
 | securityContext                                 | object | `{}`                                                                                                                                                                                                  |  |
 | service.annotations                             | object | `{}`                                                                                                                                                                                                  |  |
 | service.port                                    | int | `9081`                                                                                                                                                                                                |  |
-| service.target_port                             | int | `8080`                                                                                                                                                                                                |  |
+| service.target_port                             | int | `8080`                                                                                                                                                                                                | Meshery container port used by the Service and health probes. For a custom listener port, set `env.PORT` to the same value. |
 | service.type                                    | string | `"LoadBalancer"`                                                                                                                                                                                      |  |
-| serviceAccount.name                             | string | `"meshery-server"`                                                                                                                                                                                    |  |
+| serviceAccount.create                           | bool | `true`                                                                                                                                                                                                | Create the Meshery Server ServiceAccount. Set false to use an existing account named by serviceAccount.name. |
+| serviceAccount.name                             | string | `"meshery-server"`                                                                                                                                                                                    | ServiceAccount Meshery Server runs as. When empty and create is true, it is named after the release (the fullname template). |
 | testCase.enabled                                | bool | `false`                                                                                                                                                                                               |  |
 | tolerations                                     | list | `[]`                                                                                                                                                                                                  |  |
 

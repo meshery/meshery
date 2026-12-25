@@ -1,7 +1,6 @@
 package model
 
 import (
-	"context"
 	"database/sql"
 	"strings"
 	"sync"
@@ -39,69 +38,6 @@ var (
 		MeshTypeCiliumServiceMesh: {"cilium"},
 	}
 )
-
-// SetOverrideValues detects the currently installed adapters and sets appropriate
-// overrides so as to not uninstall them. It also sets override values for
-// operator so that it can be enabled or disabled depending on the need.
-//
-// TODO: to be deprecated
-func SetOverrideValues(delete bool, adapterTracker models.AdaptersTrackerInterface) map[string]interface{} {
-	installedAdapters := make([]string, 0)
-	adapters := adapterTracker.GetAdapters(context.TODO())
-
-	for _, adapter := range adapters {
-		if adapter.Name != "" {
-			installedAdapters = append(installedAdapters, strings.Split(adapter.Location, ":")[0])
-		}
-	}
-
-	overrideValues := map[string]interface{}{
-		"fullnameOverride": "meshery-operator",
-		"meshery": map[string]interface{}{
-			"enabled": false,
-		},
-		"meshery-istio": map[string]interface{}{
-			"enabled": false,
-		},
-		"meshery-cilium": map[string]interface{}{
-			"enabled": false,
-		},
-		"meshery-linkerd": map[string]interface{}{
-			"enabled": false,
-		},
-		"meshery-consul": map[string]interface{}{
-			"enabled": false,
-		},
-		"meshery-kuma": map[string]interface{}{
-			"enabled": false,
-		},
-		"meshery-nsm": map[string]interface{}{
-			"enabled": false,
-		},
-		"meshery-traefik-mesh": map[string]interface{}{
-			"enabled": false,
-		},
-		"meshery-operator": map[string]interface{}{
-			"enabled": true,
-		},
-	}
-
-	for _, adapter := range installedAdapters {
-		if _, ok := overrideValues[adapter]; ok {
-			overrideValues[adapter] = map[string]interface{}{
-				"enabled": true,
-			}
-		}
-	}
-
-	if delete {
-		overrideValues["meshery-operator"] = map[string]interface{}{
-			"enabled": false,
-		}
-	}
-
-	return overrideValues
-}
 
 // K8sConnectionTracker keeps track of BrokerURLs per kubernetes context
 type K8sConnectionTracker struct {
@@ -228,12 +164,23 @@ func GetMesheryBrokerEventTypes(event MeshSyncEventType) broker.EventType {
 	return ""
 }
 
-// SelectivelyFetchNamespaces fetches the an array of namespaces from DB based on ClusterIDs (or KubernetesServerIDs) passed as param
-func SelectivelyFetchNamespaces(cids []string, provider models.Provider) (namespaces []string, err error) {
+// SelectivelyFetchNamespaces fetches an array of distinct non-empty namespaces from DB based on ClusterIDs (or KubernetesServerIDs) passed as param
+func SelectivelyFetchNamespaces(cids []string, provider models.GenericPersisterGetter) (namespaces []string, err error) {
 	namespaces = make([]string, 0)
-	var rows *sql.Rows
-	rows, err = provider.GetGenericPersister().Raw("SELECT DISTINCT rom.name as name FROM kubernetes_resources kr LEFT JOIN kubernetes_resource_object_meta rom ON kr.id = rom.id WHERE kr.kind = 'Namespace' AND kr.cluster_id IN ?", cids).Rows()
+	cids = dedupeNonEmptyStrings(cids)
+	if len(cids) == 0 || provider == nil {
+		return namespaces, nil
+	}
+	db := provider.GetGenericPersister()
+	if db == nil || db.DB == nil {
+		return namespaces, nil
+	}
 
+	var rows *sql.Rows
+	rows, err = db.Raw(
+		"SELECT DISTINCT rom.name as name FROM kubernetes_resources kr INNER JOIN kubernetes_resource_object_meta rom ON kr.id = rom.id WHERE kr.kind = 'Namespace' AND kr.cluster_id IN ? AND rom.name IS NOT NULL AND rom.name != ''",
+		cids,
+	).Rows()
 	if err != nil {
 		return nil, err
 	}
@@ -245,13 +192,72 @@ func SelectivelyFetchNamespaces(cids []string, provider models.Provider) (namesp
 	}()
 
 	for rows.Next() {
-		var name string
-		err := rows.Scan(&name)
-		if err != nil {
+		var name sql.NullString
+		if err = rows.Scan(&name); err != nil {
 			return nil, err
 		}
+		// Defense in depth: the query already filters NULL and empty names.
+		if !name.Valid || name.String == "" {
+			continue
+		}
 
-		namespaces = append(namespaces, name)
+		namespaces = append(namespaces, name.String)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
 	}
 	return namespaces, nil
+}
+
+// dedupeNonEmptyStrings preserves order while removing empty strings and duplicates.
+func dedupeNonEmptyStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(values))
+	uniq := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; !ok {
+			seen[v] = struct{}{}
+			uniq = append(uniq, v)
+		}
+	}
+	return uniq
+}
+
+// dedupeMeshTypes preserves order while removing duplicate MeshType selectors.
+func dedupeMeshTypes(selectors []MeshType) []MeshType {
+	if len(selectors) == 0 {
+		return nil
+	}
+	seen := make(map[MeshType]struct{}, len(selectors))
+	uniq := make([]MeshType, 0, len(selectors))
+	for _, s := range selectors {
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			uniq = append(uniq, s)
+		}
+	}
+	return uniq
+}
+
+// collectMeshNamespaces returns the deduplicated control-plane namespaces for selectors
+// along with a lookup map from namespace back to matching selectors.
+func collectMeshNamespaces(selectors []MeshType) ([]string, map[string][]MeshType) {
+	nsSeen := make(map[string]struct{})
+	allNamespaces := make([]string, 0)
+	nsToMeshTypes := make(map[string][]MeshType)
+	for _, selector := range selectors {
+		for _, ns := range controlPlaneNamespace[selector] {
+			nsToMeshTypes[ns] = append(nsToMeshTypes[ns], selector)
+			if _, ok := nsSeen[ns]; !ok {
+				nsSeen[ns] = struct{}{}
+				allNamespaces = append(allNamespaces, ns)
+			}
+		}
+	}
+	return allNamespaces, nsToMeshTypes
 }

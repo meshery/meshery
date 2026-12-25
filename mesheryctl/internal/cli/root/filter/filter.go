@@ -34,11 +34,29 @@ var availableSubcommands []*cobra.Command
 var FilterCmd = &cobra.Command{
 	Use:   "filter",
 	Short: "Manage WebAssembly filters",
-	Long: `Cloud Native Filter Management
-Find more information at: https://docs.meshery.io/reference/references/mesheryctl#command-reference`,
+	Long: `View, list, delete, import, export and clone WebAssembly filters
+Find more information at: https://docs.meshery.io/reference/mesheryctl/filter`,
 	Example: `
-// Base command for WASM filters:
-mesheryctl filter [subcommands]
+// Display total count of all available filters
+mesheryctl filter --count
+
+// List filters (first 25 by default; use --page or --pagesize for more)
+mesheryctl filter list
+
+// View a specific filter by name or ID
+mesheryctl filter view [filter-name | ID]
+
+// Delete a filter by name or ID
+mesheryctl filter delete [filter-name | ID]
+
+// Import a WASM filter from a local file or remote URI
+mesheryctl filter import [filepath | URI]
+
+// Export a filter's WASM file by name or ID
+mesheryctl filter export [filter-name | ID]
+
+// Clone a filter by name or ID
+mesheryctl filter clone [filter-name | ID] --name [new-name]
 `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.ValidateCmdFlags(cmd, &filterFlagsProvided)
@@ -47,7 +65,6 @@ mesheryctl filter [subcommands]
 		if filterFlagsProvided.Count {
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 			if err != nil {
-				utils.Log.Error(err)
 				return err
 			}
 			response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), "", filterListFlagsProvided.PageSize, 0)
@@ -71,7 +88,7 @@ mesheryctl filter [subcommands]
 func init() {
 	FilterCmd.PersistentFlags().StringVarP(&utils.TokenFlag, "token", "t", "", "Path to token file default from current context")
 	FilterCmd.Flags().BoolVarP(&filterFlagsProvided.Count, "count", "", false, "(optional) Get the number of filters in total")
-	availableSubcommands = []*cobra.Command{viewCmd, deleteCmd, listCmd, importCmd}
+	availableSubcommands = []*cobra.Command{viewCmd, deleteCmd, listCmd, importCmd, exportCmd, cloneCmd}
 
 	FilterCmd.AddCommand(availableSubcommands...)
 }

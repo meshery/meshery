@@ -27,6 +27,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/viewoutput"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
@@ -45,10 +46,10 @@ var viewCmd = &cobra.Command{
 	Use:   "view",
 	Short: "View filter(s)",
 	Long: `Displays the contents of a specific filter based on name or id.
-	Find more information at: https://docs.meshery.io/reference/references/mesheryctl/filter/view`,
+	Find more information at: https://docs.meshery.io/reference/mesheryctl/filter/view`,
 	Example: `
 // View the specified WASM filter
-// A unique prefix of the name or ID can also be provided. If the prefix is not unique, the first match will be returned.
+// Provide a full filter name or a unique ID prefix.
 mesheryctl filter view "[filter-name | ID]"
 
 // View all filter files
@@ -60,7 +61,7 @@ mesheryctl filter view --all --output-format json
 // View all filter files in json and save it to a file
 mesheryctl filter view --all --output-format json -s
 
-//View multi-word named filter files. Multi-word filter names should be enclosed in quotes
+// View multi-word named filter files. Multi-word filter names should be enclosed in quotes
 mesheryctl filter view "filter name"
         `,
 	Args: func(_ *cobra.Command, args []string) error {
@@ -77,6 +78,9 @@ mesheryctl filter view "filter name"
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		filterViewFlagsProvided.OutputFormat = strings.ToLower(strings.TrimSpace(filterViewFlagsProvided.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &filterViewFlagsProvided)
 	},
 
@@ -96,43 +100,30 @@ mesheryctl filter view "filter name"
 			}
 		}
 
-		urlString := ""
-		if len(filter) == 0 {
-			urlString = "api/filter?pagesize=10000"
-		} else if isID {
-			// if filter is a valid uuid, then directly fetch the filter
-			urlString = "api/filter/" + filter
-		} else {
-			// else search filter by name
-			urlString = "api/filter?search=" + url.QueryEscape(filter)
-		}
-
 		var selectedFilter *models.MesheryFilter
 		var filterPage *models.MesheryFilterPage
 		if isID {
 			// Fetch single filter
-			filter, err := api.Fetch[models.MesheryFilter](urlString)
+			filter, err := api.Fetch[models.MesheryFilter]("api/filter/" + filter)
 			if err != nil {
 				return err
 			}
 			selectedFilter = filter
 		} else {
-			page, err := api.Fetch[models.MesheryFilterPage](urlString)
+			page, err := fetchFilterPages(filter, filterViewFlagsProvided.ViewAllFlag, api.Fetch[models.MesheryFilterPage])
 			if err != nil {
 				return err
 			}
 			filterPage = page
 
 			if !filterViewFlagsProvided.ViewAllFlag {
-				if len(filterPage.Filters) == 0 {
-					utils.Log.Info(fmt.Sprintf("filter with name: %q not found", filter))
-					return nil
+				selectedFilter, err = selectFilterByName(page.Filters, filter)
+				if err != nil {
+					return err
 				}
-				selectedFilter = page.Filters[0]
 			}
 		}
 
-		outputFormatterFactory := display.OutputFormatterFactory[any]{}
 		var data any
 
 		if filterViewFlagsProvided.ViewAllFlag {
@@ -141,57 +132,171 @@ mesheryctl filter view "filter name"
 			data = selectedFilter
 		}
 
-		outputFormatter, err := outputFormatterFactory.New(filterViewFlagsProvided.OutputFormat, data)
-		if err != nil {
-			return err
-		}
-
-		err = outputFormatter.Display()
-		if err != nil {
-			return err
-		}
+		savePath := ""
 
 		if filterViewFlagsProvided.Save {
-			err := saveToFile(
-				filterViewFlagsProvided.OutputFormat,
-				outputFormatter,
-				selectedFilter,
-				filterViewFlagsProvided.ViewAllFlag,
-			)
-			if err != nil {
-				return err
+			var fileName string
+
+			if filterViewFlagsProvided.ViewAllFlag {
+				fileName = fmt.Sprintf(
+					"filters_all.%s",
+					strings.ToLower(filterViewFlagsProvided.OutputFormat),
+				)
+			} else {
+				shortID := utils.TruncateID(utils.FormatUUID(selectedFilter.ID, "unknown"))
+
+				sanitizedName := utils.SanitizeFileName(selectedFilter.Name)
+				if sanitizedName == "" {
+					sanitizedName = shortID
+				}
+
+				fileName = fmt.Sprintf(
+					"filter_%s_%s.%s",
+					sanitizedName,
+					shortID,
+					strings.ToLower(filterViewFlagsProvided.OutputFormat),
+				)
 			}
+
+			savePath = filepath.Join(utils.MesheryFolder, fileName)
 		}
-		return nil
+
+		return viewoutput.HandleViewOutput(
+			filterViewFlagsProvided.OutputFormat,
+			data,
+			cmd.OutOrStdout(),
+			savePath,
+		)
+
 	},
 }
 
-func saveToFile(
-	outputFormat string,
-	outputFormatter display.OutputFormatter[any],
-	selectedFilter *models.MesheryFilter,
-	isAll bool,
-) error {
-	var fileName string
+// fetchFilterPages collects pages in provider order, preserving first-seen
+// order and deduplicating IDs. Nil IDs are never deduplicated. With --all the
+// zero UUID is deduplicated like any other ID, because the local provider can
+// persist a filter under it; name search keeps its existing zero-UUID handling.
+// Offset pagination cannot guarantee a consistent snapshot during concurrent
+// mutations; cursor or snapshot support would be needed for that stronger
+// guarantee.
+func fetchFilterPages(searchTerm string, viewAll bool, fetch func(string) (*models.MesheryFilterPage, error)) (*models.MesheryFilterPage, error) {
+	const requestedPageSize = 10000
+	result := &models.MesheryFilterPage{}
+	seenIDs := make(map[string]struct{})
+	var pageSize uint64
+	var maxTotalCount int
 
-	if isAll {
-		fileName = fmt.Sprintf("filters_all.%s", strings.ToLower(outputFormat))
-	} else {
-		shortID := selectedFilter.ID.String()[:8]
-		sanitizer := strings.NewReplacer("/", "_", " ", "_")
-		sanitizedName := sanitizer.Replace(selectedFilter.Name)
-		fileName = fmt.Sprintf("filter_%s_%s.%s", sanitizedName, shortID, strings.ToLower(outputFormat))
+	for pageNum := 0; ; pageNum++ {
+		query := fmt.Sprintf("api/filter?pagesize=%d", requestedPageSize)
+		if !viewAll && searchTerm != "" {
+			query += "&search=" + url.QueryEscape(searchTerm)
+		}
+		query += fmt.Sprintf("&page=%d", pageNum)
+
+		page, err := fetch(query)
+		if err != nil {
+			return nil, display.ErrPagination(err, pageNum)
+		}
+		if page == nil {
+			return nil, display.ErrPagination(fmt.Errorf("empty filter response"), pageNum)
+		}
+
+		if pageNum == 0 {
+			pageSize = page.PageSize
+			result.Filters = make([]*models.MesheryFilter, 0, len(page.Filters))
+		} else if page.PageSize != pageSize {
+			return nil, display.ErrPagination(fmt.Errorf("filter page size changed"), pageNum)
+		}
+
+		// --all must complete against the highest observed total.
+		// Name searches use the latest page's total because concurrent
+		// deletions can legitimately reduce the number of matches.
+		completionCount := page.TotalCount
+		if viewAll {
+			if page.TotalCount > maxTotalCount {
+				maxTotalCount = page.TotalCount
+			}
+			completionCount = maxTotalCount
+		}
+
+		addedOnPage := 0
+		for _, filter := range page.Filters {
+			if filter == nil {
+				continue
+			}
+			// SaveMesheryFilter assigns an ID only when the input ID is nil, so a
+			// filter can be stored under the zero UUID. If --all skipped it here,
+			// a zero-ID row repeated across offset pages would be counted twice
+			// and could satisfy completionCount while another filter is missing.
+			if filter.ID != nil && (viewAll || !filter.ID.IsNil()) {
+				id := filter.ID.String()
+				if _, exists := seenIDs[id]; exists {
+					continue
+				}
+				seenIDs[id] = struct{}{}
+			}
+			result.Filters = append(result.Filters, filter)
+			addedOnPage++
+		}
+
+		// Check completion before the empty-page/no-progress guard.
+		// A falling total can make an empty terminal page successful
+		// for a name search.
+		if len(result.Filters) >= completionCount {
+			result.Page = 0
+			result.PageSize = uint64(len(result.Filters))
+			result.TotalCount = len(result.Filters)
+			return result, nil
+		}
+
+		if pageSize == 0 || len(page.Filters) == 0 || addedOnPage == 0 {
+			err := fmt.Errorf(
+				"incomplete filter results: received %d of %d filters",
+				len(result.Filters),
+				completionCount,
+			)
+			return nil, display.ErrPagination(err, pageNum)
+		}
 	}
+}
 
-	file := filepath.Join(utils.MesheryFolder, fileName)
+var runFilterSelectPrompt = utils.RunSelectPrompt
 
-	outputFormatterSaverFactory := display.OutputFormatterSaverFactory[any]{}
-	outputFormatterSaver, err := outputFormatterSaverFactory.New(outputFormat, outputFormatter)
+// selectFilterByName prefers case-sensitive whole-name matches, then falls
+// back to case-insensitive whole-name matches. Substring results are ignored.
+func selectFilterByName(filters []*models.MesheryFilter, name string) (*models.MesheryFilter, error) {
+	var exact, folded []*models.MesheryFilter
+	for _, filter := range filters {
+		if filter == nil {
+			continue
+		}
+		if filter.Name == name {
+			exact = append(exact, filter)
+		} else if strings.EqualFold(filter.Name, name) {
+			folded = append(folded, filter)
+		}
+	}
+	matches := exact
+	if len(matches) == 0 {
+		matches = folded
+	}
+	if len(matches) == 0 {
+		return nil, ErrFilterNotFound(name, "view")
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	items := make([]string, len(matches))
+	for i, filter := range matches {
+		items[i] = fmt.Sprintf("Name: %s, ID: %s", filter.Name, utils.FormatUUID(filter.ID, "unknown"))
+	}
+	i, err := runFilterSelectPrompt("Select filter", items)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	outputFormatterSaver = outputFormatterSaver.WithFilePath(file)
-	return outputFormatterSaver.Save()
+	if i < 0 || i >= len(matches) {
+		return nil, fmt.Errorf("invalid filter selection: %d", i)
+	}
+	return matches[i], nil
 }
 
 func init() {

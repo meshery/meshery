@@ -1,0 +1,2027 @@
+package policies
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/schemas/models/v1beta1/component"
+	connectionv1beta1 "github.com/meshery/schemas/models/v1beta1/connection"
+	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
+)
+
+func newTestComponent(name, kind string) *component.ComponentDefinition {
+	id := uuid.Must(uuid.NewV4())
+	return &component.ComponentDefinition{
+		ID:          id,
+		DisplayName: name,
+		Component: component.Component{
+			Kind: kind,
+		},
+		ModelReference: modelv1beta1.ModelReference{
+			Name: "kubernetes",
+		},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"name": name,
+			},
+		},
+	}
+}
+
+func TestMatchComponentPairsRequiresSelectorModels(t *testing.T) {
+	fromComp := newTestComponent("pod-a", "Pod")
+	fromComp.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+	}
+	toComp := newTestComponent("pod-b", "Pod")
+	toComp.ModelReference.Name = "istio"
+	toComp.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+	}
+
+	kind := "Pod"
+	mutatorRef := [][]string{{"configuration", "metadata", "namespace"}}
+	mutatedRef := [][]string{{"configuration", "metadata", "namespace"}}
+	fromSel := relationship.SelectorItem{
+		Kind:  &kind,
+		Model: &modelv1beta1.ModelReference{Name: "kubernetes"},
+		RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+			MutatorRef: &mutatorRef,
+		},
+	}
+	toSel := relationship.SelectorItem{
+		Kind:  &kind,
+		Model: &modelv1beta1.ModelReference{Name: "kubernetes"},
+		RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+			MutatedRef: &mutatedRef,
+		},
+	}
+	relDef := &relationship.RelationshipDefinition{}
+	design := &pattern.PatternFile{Components: []*component.ComponentDefinition{fromComp, toComp}}
+
+	if got := matchComponentPairs(fromSel, toSel, nil, design.Components, relDef, design); len(got) != 0 {
+		t.Fatalf("cross-model Pod pair matched selector models: got %d relationships", len(got))
+	}
+
+	toComp.ModelReference.Name = "kubernetes"
+	if got := matchComponentPairs(fromSel, toSel, nil, design.Components, relDef, design); len(got) != 2 {
+		t.Fatalf("same-model Pod pairs should match in both directions: got %d relationships", len(got))
+	}
+}
+
+// TestFromAndToComponentsExist_MultiComponentRelationship verifies that
+// fromAndToComponentsExist checks all referenced components in a multi-component
+// relationship (such as sibling matchLabels with 3+ components), not just index 0.
+func TestFromAndToComponentsExist_MultiComponentRelationship(t *testing.T) {
+	compA := newTestComponent("pod-a", "Pod")
+	compB := newTestComponent("pod-b", "Pod")
+	compC := newTestComponent("pod-c", "Pod")
+
+	kind := "Pod"
+	rel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "sibling",
+		SubType:          "matchlabels",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{ID: &compA.ID, Kind: &kind},
+						{ID: &compB.ID, Kind: &kind},
+						{ID: &compC.ID, Kind: &kind},
+					},
+					To: []relationship.SelectorItem{
+						{ID: &compA.ID, Kind: &kind},
+						{ID: &compB.ID, Kind: &kind},
+						{ID: &compC.ID, Kind: &kind},
+					},
+				},
+			},
+		},
+	}
+
+	t.Run("all components exist", func(t *testing.T) {
+		design := &pattern.PatternFile{
+			Components:    []*component.ComponentDefinition{compA, compB, compC},
+			Relationships: []*relationship.RelationshipDefinition{rel},
+		}
+		if !fromAndToComponentsExist(rel, design) {
+			t.Fatal("expected fromAndToComponentsExist to be true when all components exist")
+		}
+		if fromOrToComponentsDontExist(rel, design) {
+			t.Fatal("expected fromOrToComponentsDontExist to be false when all components exist")
+		}
+	})
+
+	t.Run("secondary component compC deleted", func(t *testing.T) {
+		// compC is removed from design
+		design := &pattern.PatternFile{
+			Components:    []*component.ComponentDefinition{compA, compB},
+			Relationships: []*relationship.RelationshipDefinition{rel},
+		}
+		if fromAndToComponentsExist(rel, design) {
+			t.Fatal("expected fromAndToComponentsExist to be false when secondary component compC is missing")
+		}
+		if !fromOrToComponentsDontExist(rel, design) {
+			t.Fatal("expected fromOrToComponentsDontExist to be true when secondary component compC is missing")
+		}
+	})
+
+	t.Run("secondary component compB deleted", func(t *testing.T) {
+		// compB is removed from design
+		design := &pattern.PatternFile{
+			Components:    []*component.ComponentDefinition{compA, compC},
+			Relationships: []*relationship.RelationshipDefinition{rel},
+		}
+		if fromAndToComponentsExist(rel, design) {
+			t.Fatal("expected fromAndToComponentsExist to be false when secondary component compB is missing")
+		}
+		if !fromOrToComponentsDontExist(rel, design) {
+			t.Fatal("expected fromOrToComponentsDontExist to be true when secondary component compB is missing")
+		}
+	})
+}
+
+// TestValidateRelationshipsInDesign_OrphanedMultiComponentRelationship verifies
+// that validateRelationshipsInDesign marks a multi-component relationship as deleted
+// when any of its constituent components are removed from the design.
+func TestValidateRelationshipsInDesign_OrphanedMultiComponentRelationship(t *testing.T) {
+	compA := newTestComponent("deploy-a", "Deployment")
+	compB := newTestComponent("deploy-b", "Deployment")
+	compC := newTestComponent("deploy-c", "Deployment")
+
+	kind := "Deployment"
+	rel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "sibling",
+		SubType:          "matchlabels",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{ID: &compA.ID, Kind: &kind},
+						{ID: &compB.ID, Kind: &kind},
+						{ID: &compC.ID, Kind: &kind},
+					},
+					To: []relationship.SelectorItem{
+						{ID: &compA.ID, Kind: &kind},
+						{ID: &compB.ID, Kind: &kind},
+						{ID: &compC.ID, Kind: &kind},
+					},
+				},
+			},
+		},
+	}
+
+	// compC was deleted from the canvas/design
+	design := &pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{compA, compB},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	policy := &MatchLabelsPolicy{}
+	actions := validateRelationshipsInDesign(design, policy)
+
+	if len(actions) != 1 {
+		t.Fatalf("expected 1 validation action marking orphaned relationship as deleted, got %d", len(actions))
+	}
+	if actions[0].Op != UpdateRelationshipOp {
+		t.Fatalf("expected op %s, got %s", UpdateRelationshipOp, actions[0].Op)
+	}
+	if actions[0].StringValue != StatusDeleted {
+		t.Fatalf("expected status %s, got %v", StatusDeleted, actions[0].StringValue)
+	}
+}
+
+func TestValidateRelationshipsInDesign_SeveredConfigurationPathWhenComponentsExist(t *testing.T) {
+	podComp := newTestComponent("pod-1", "Pod")
+	// Port initially exists in containers configuration
+	podComp.Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{
+			"containers": []interface{}{
+				map[string]interface{}{
+					"name": "nginx",
+					"ports": []interface{}{
+						map[string]interface{}{
+							"containerPort": 80,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	aliasComp := newTestComponent("port-alias", "Container")
+
+	path := []string{"configuration", "spec", "containers", "0", "ports", "0"}
+	mutatorRef := relationship.MutatorRef{path}
+	mutatedRef := relationship.MutatedRef{path}
+	patch := relationship.RelationshipDefinitionSelectorsPatch{
+		MutatorRef: &mutatorRef,
+		MutatedRef: &mutatedRef,
+	}
+
+	rel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "parent",
+		SubType:          "alias",
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{ID: &aliasComp.ID, RelationshipDefinitionSelectorsPatch: &patch}},
+					To:   []relationship.SelectorItem{{ID: &podComp.ID, RelationshipDefinitionSelectorsPatch: &patch}},
+				},
+			},
+		},
+	}
+	setRelStatus(rel, StatusApproved)
+
+	// Both components exist in the design
+	design := &pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{podComp, aliasComp},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	policy := &AliasPolicy{}
+
+	// Step 1: Intact port is valid and produces no deletion action
+	if policy.IsInvalid(rel, design) {
+		t.Fatalf("expected policy.IsInvalid to return false when referenced configuration path exists")
+	}
+	initialActions := validateRelationshipsInDesign(design, policy)
+	if len(initialActions) != 0 {
+		t.Fatalf("expected 0 deletion actions for intact alias relationship, got %d", len(initialActions))
+	}
+
+	// Step 2: Remove the port so configuration path is severed
+	podComp.Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{
+			"containers": []interface{}{
+				map[string]interface{}{
+					"name": "nginx",
+					// ports array removed
+				},
+			},
+		},
+	}
+
+	// Step 3: policy.IsInvalid returns true (the relationship is semantically invalid)
+	if !policy.IsInvalid(rel, design) {
+		t.Fatalf("expected policy.IsInvalid to return true for severed alias configuration path")
+	}
+
+	// Step 4: Both components exist (fromOrToComponentsDontExist returns false)
+	if fromOrToComponentsDontExist(rel, design) {
+		t.Fatalf("expected fromOrToComponentsDontExist to return false because both components are declared in design")
+	}
+
+	// Step 5: Run validateRelationshipsInDesign.
+	actions := validateRelationshipsInDesign(design, policy)
+	if len(actions) != 1 {
+		t.Fatalf("expected 1 validation action marking severed alias relationship as deleted, got %d actions", len(actions))
+	}
+	if actions[0].StringValue != StatusDeleted {
+		t.Fatalf("expected status %s, got %v", StatusDeleted, actions[0].StringValue)
+	}
+}
+
+func TestValidateRelationshipsInDesign_PendingAliasPreservedWhenComponentMissing(t *testing.T) {
+	podComp := newTestComponent("pod-1", "Pod")
+	podComp.Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{
+			"containers": []interface{}{
+				map[string]interface{}{
+					"name": "nginx",
+					"ports": []interface{}{
+						map[string]interface{}{
+							"containerPort": 80,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	aliasCompID := uuid.Must(uuid.NewV4())
+	path := []string{"configuration", "spec", "containers", "0", "ports", "0"}
+	mutatorRef := relationship.MutatorRef{path}
+	mutatedRef := relationship.MutatedRef{path}
+	patch := relationship.RelationshipDefinitionSelectorsPatch{
+		MutatorRef: &mutatorRef,
+		MutatedRef: &mutatedRef,
+	}
+
+	rel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "parent",
+		SubType:          "alias",
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{ID: &aliasCompID, RelationshipDefinitionSelectorsPatch: &patch}},
+					To:   []relationship.SelectorItem{{ID: &podComp.ID, RelationshipDefinitionSelectorsPatch: &patch}},
+				},
+			},
+		},
+	}
+	setRelStatus(rel, StatusPending)
+
+	// Design only contains podComp; aliasComp has not been created yet by Phase 3 side effects
+	design := &pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{podComp},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	policy := &AliasPolicy{}
+
+	// Endpoint absence evaluates to true because aliasComp is not yet in the design
+	if !fromOrToComponentsDontExist(rel, design) {
+		t.Fatalf("expected fromOrToComponentsDontExist to return true for missing alias component")
+	}
+
+	// Pending alias relationships must not be treated as invalid
+	if policy.IsInvalid(rel, design) {
+		t.Fatalf("expected policy.IsInvalid to return false for pending alias relationship")
+	}
+
+	// validateRelationshipsInDesign must NOT mark the pending relationship as deleted
+	actions := validateRelationshipsInDesign(design, policy)
+	if len(actions) != 0 {
+		t.Fatalf("expected 0 actions for pending alias with missing component, got %d", len(actions))
+	}
+}
+
+func TestValidateRelationshipsInDesign_PendingMatchLabelsPreservedWhenComponentMissing(t *testing.T) {
+	compA := newTestComponent("pod-a", "Pod")
+	compBID := uuid.Must(uuid.NewV4())
+	kind := "Pod"
+
+	rel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "sibling",
+		SubType:          "matchlabels",
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{ID: &compA.ID, Kind: &kind}},
+					To:   []relationship.SelectorItem{{ID: &compBID, Kind: &kind}},
+				},
+			},
+		},
+	}
+	setRelStatus(rel, StatusPending)
+
+	design := &pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{compA},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	actions := validateRelationshipsInDesign(design, &MatchLabelsPolicy{})
+	if len(actions) != 0 {
+		t.Fatalf("expected 0 actions for pending matchLabels with missing component, got %d", len(actions))
+	}
+}
+
+// TestFromAndToComponentsExist_MultiSelectorSets verifies that fromAndToComponentsExist
+// inspects all selector sets in *rel.Selectors, not only the first selector set (*rel.Selectors)[0].
+func TestFromAndToComponentsExist_MultiSelectorSets(t *testing.T) {
+	compA := newTestComponent("comp-a", "Deployment")
+	compB := newTestComponent("comp-b", "Service")
+	compX := newTestComponent("comp-x", "ConfigMap")
+	compY := newTestComponent("comp-y", "Secret")
+
+	kindDep := "Deployment"
+	kindSvc := "Service"
+	kindCM := "ConfigMap"
+	kindSec := "Secret"
+
+	rel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("edge"),
+		RelationshipType: "binding",
+		SubType:          "permission",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{ID: &compA.ID, Kind: &kindDep}},
+					To:   []relationship.SelectorItem{{ID: &compB.ID, Kind: &kindSvc}},
+				},
+			},
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{ID: &compX.ID, Kind: &kindCM}},
+					To:   []relationship.SelectorItem{{ID: &compY.ID, Kind: &kindSec}},
+				},
+			},
+		},
+	}
+
+	t.Run("all selector sets exist", func(t *testing.T) {
+		design := &pattern.PatternFile{
+			Components:    []*component.ComponentDefinition{compA, compB, compX, compY},
+			Relationships: []*relationship.RelationshipDefinition{rel},
+		}
+		if !fromAndToComponentsExist(rel, design) {
+			t.Fatal("expected fromAndToComponentsExist to be true when all selector set components exist")
+		}
+	})
+
+	t.Run("second selector set component missing", func(t *testing.T) {
+		// compY is removed from design
+		design := &pattern.PatternFile{
+			Components:    []*component.ComponentDefinition{compA, compB, compX},
+			Relationships: []*relationship.RelationshipDefinition{rel},
+		}
+		if fromAndToComponentsExist(rel, design) {
+			t.Fatal("expected fromAndToComponentsExist to be false when second selector set component compY is missing")
+		}
+	})
+}
+
+// TestRelationshipsAreSame_MultiComponentDistinction verifies that RelationshipsAreSame
+// does not falsely treat two distinct relationships as identical when they share index 0
+// but differ on subsequent selector items.
+func TestRelationshipsAreSame_MultiComponentDistinction(t *testing.T) {
+	compA := newTestComponent("comp-a", "Pod")
+	compB := newTestComponent("comp-b", "Pod")
+	compC := newTestComponent("comp-c", "Pod")
+
+	kind := "Pod"
+
+	// rel1 connects [compA, compB] -> [compA, compB]
+	rel1 := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "sibling",
+		SubType:          "matchlabels",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{ID: &compA.ID, Kind: &kind},
+						{ID: &compB.ID, Kind: &kind},
+					},
+					To: []relationship.SelectorItem{
+						{ID: &compA.ID, Kind: &kind},
+						{ID: &compB.ID, Kind: &kind},
+					},
+				},
+			},
+		},
+	}
+
+	// rel2 connects [compA, compC] -> [compA, compC].
+	// Both rel1 and rel2 have equal slice lengths (2 From items and 2 To items) and share
+	// the primary component compA at index 0. On master, RelationshipsAreSame only checked
+	// index 0 and falsely evaluated them as duplicates.
+	// Equal lengths ensure this test exercises multiset content comparison (compB vs compC),
+	// rather than passing merely on slice length differences.
+	rel2 := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "sibling",
+		SubType:          "matchlabels",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{ID: &compA.ID, Kind: &kind},
+						{ID: &compC.ID, Kind: &kind},
+					},
+					To: []relationship.SelectorItem{
+						{ID: &compA.ID, Kind: &kind},
+						{ID: &compC.ID, Kind: &kind},
+					},
+				},
+			},
+		},
+	}
+
+	if RelationshipsAreSame(rel1, rel2) {
+		t.Fatal("RelationshipsAreSame falsely reported rel1 and rel2 as identical because they share From[0] and To[0]")
+	}
+
+	// rel3 connects [compB, compA] -> [compB, compA] (same components as rel1, permuted order).
+	// Verifies multiset order independence: same items in different order are recognized as identical.
+	rel3 := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "sibling",
+		SubType:          "matchlabels",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{ID: &compB.ID, Kind: &kind},
+						{ID: &compA.ID, Kind: &kind},
+					},
+					To: []relationship.SelectorItem{
+						{ID: &compB.ID, Kind: &kind},
+						{ID: &compA.ID, Kind: &kind},
+					},
+				},
+			},
+		},
+	}
+
+	if !RelationshipsAreSame(rel1, rel3) {
+		t.Fatal("RelationshipsAreSame failed to recognize rel1 and rel3 as identical under permuted selector item order")
+	}
+
+	// Selector-less relationships must return false to retain master's deduplication behavior.
+	relNil1 := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "sibling",
+		SubType:          "matchlabels",
+	}
+	relNil2 := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "sibling",
+		SubType:          "matchlabels",
+	}
+	if RelationshipsAreSame(relNil1, relNil2) {
+		t.Fatal("RelationshipsAreSame should return false for selector-less relationships to preserve master dedup semantics")
+	}
+}
+
+// TestPatchMutatorsAction_MultiItemPatching verifies that patchMutatorsAction
+// processes mutators across all paired selector items in a selector set, not only index 0.
+func TestPatchMutatorsAction_MultiItemPatching(t *testing.T) {
+	compA := newTestComponent("source-a", "Deployment")
+	compA.Configuration = map[string]interface{}{"port": float64(8080)}
+	compB := newTestComponent("target-b", "Service")
+	compB.Configuration = map[string]interface{}{"port": float64(80)}
+
+	compC := newTestComponent("source-c", "Deployment")
+	compC.Configuration = map[string]interface{}{"host": "backend.local"}
+	compD := newTestComponent("target-d", "Service")
+	compD.Configuration = map[string]interface{}{"host": "default.local"}
+
+	mutatorRefA := relationship.MutatorRef{[]string{"configuration", "port"}}
+	mutatedRefB := relationship.MutatedRef{[]string{"configuration", "port"}}
+	mutatorRefC := relationship.MutatorRef{[]string{"configuration", "host"}}
+	mutatedRefD := relationship.MutatedRef{[]string{"configuration", "host"}}
+
+	kindDep := "Deployment"
+	kindSvc := "Service"
+
+	rel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("edge"),
+		RelationshipType: "non-binding",
+		SubType:          "reference",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							ID:   &compA.ID,
+							Kind: &kindDep,
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatorRef: &mutatorRefA,
+							},
+						},
+						{
+							ID:   &compC.ID,
+							Kind: &kindDep,
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatorRef: &mutatorRefC,
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							ID:   &compB.ID,
+							Kind: &kindSvc,
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatedRef: &mutatedRefB,
+							},
+						},
+						{
+							ID:   &compD.ID,
+							Kind: &kindSvc,
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatedRef: &mutatedRefD,
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	design := &pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{compA, compB, compC, compD},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	actions := patchMutatorsAction(rel, design)
+	if len(actions) != 2 {
+		t.Fatalf("expected 2 mutator patch actions across both paired selector items, got %d", len(actions))
+	}
+
+	// 1-to-N fan-out: 1 source component mutates multiple target components
+	relFanOut := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("edge"),
+		RelationshipType: "non-binding",
+		SubType:          "reference",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							ID:   &compA.ID,
+							Kind: &kindDep,
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatorRef: &mutatorRefA,
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							ID:   &compB.ID,
+							Kind: &kindSvc,
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatedRef: &mutatedRefB,
+							},
+						},
+						{
+							ID:   &compD.ID,
+							Kind: &kindSvc,
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatedRef: &mutatedRefB,
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	actionsFanOut := patchMutatorsAction(relFanOut, design)
+	if len(actionsFanOut) != 2 {
+		t.Fatalf("expected 2 mutator patch actions in 1-to-N fan-out, got %d", len(actionsFanOut))
+	}
+}
+
+func TestBindingMatchSelectors_MultiItemMatchResolutionAndIDStamping(t *testing.T) {
+	fromID := "11111111-1111-1111-1111-111111111111"
+	toID := "22222222-2222-2222-2222-222222222222"
+
+	// MatchSelector with multiple MatchSelectorItems in From and To
+	mutatorRef := [][]string{{"name"}}
+	mutatedRef := [][]string{{"serviceName"}}
+
+	sel := relationship.SelectorItem{
+		Match: &relationship.MatchSelector{
+			From: &[]relationship.MatchSelectorItem{
+				{Kind: "Service"},                          // index 0 has no mutatorRef
+				{Kind: "Service", MutatorRef: &mutatorRef}, // index 1 has mutatorRef
+			},
+			To: &[]relationship.MatchSelectorItem{
+				{Kind: "Pod"},                          // index 0 has no mutatedRef
+				{Kind: "Pod", MutatedRef: &mutatedRef}, // index 1 has mutatedRef
+			},
+		},
+	}
+
+	// 1. Verify patchBindingSelectorIDsTyped stamps all items without mutating the source template
+	patchedSel := patchBindingSelectorIDsTyped(&sel, fromID, toID)
+	for i, item := range *patchedSel.Match.From {
+		if item.ID == nil || item.ID.String() != fromID {
+			t.Fatalf("expected Match.From[%d].ID to be %s, got %v", i, fromID, item.ID)
+		}
+	}
+	for i, item := range *patchedSel.Match.To {
+		if item.ID == nil || item.ID.String() != toID {
+			t.Fatalf("expected Match.To[%d].ID to be %s, got %v", i, toID, item.ID)
+		}
+	}
+	sel = patchedSel
+
+	// 2. Verify extractMutatorFromMatch finds mutator even at index 1
+	comp1 := &component.ComponentDefinition{ID: uuid.FromStringOrNil(fromID)}
+	comp2 := &component.ComponentDefinition{ID: uuid.FromStringOrNil(toID)}
+	mComp, mPaths := extractMutatorFromMatch(sel.Match, comp1, comp2)
+	if mComp != comp1 || len(mPaths) != 1 || mPaths[0][0] != "name" {
+		t.Fatalf("extractMutatorFromMatch failed to resolve mutator at index 1: comp=%v, paths=%v", mComp, mPaths)
+	}
+
+	// 3. Verify extractMutatedFromMatch finds mutated even at index 1
+	mComp2, mPaths2 := extractMutatedFromMatch(sel.Match, comp1, comp2)
+	if mComp2 != comp2 || len(mPaths2) != 1 || mPaths2[0][0] != "serviceName" {
+		t.Fatalf("extractMutatedFromMatch failed to resolve mutated at index 1: comp=%v, paths=%v", mComp2, mPaths2)
+	}
+}
+
+func TestBindingMatchFields_MultiSelectorItemPatching(t *testing.T) {
+	fromUUID := uuid.Must(uuid.NewV4())
+	toUUID1 := uuid.Must(uuid.NewV4())
+	toUUID2 := uuid.Must(uuid.NewV4())
+
+	fromComp := &component.ComponentDefinition{
+		ID:            fromUUID,
+		Component:     component.Component{Kind: "Service"},
+		Configuration: map[string]interface{}{"spec": map[string]interface{}{"serviceName": "api-service"}},
+	}
+	toComp1 := &component.ComponentDefinition{
+		ID:            toUUID1,
+		Component:     component.Component{Kind: "Deployment"},
+		Configuration: map[string]interface{}{"spec": map[string]interface{}{"targetService": "placeholder"}},
+	}
+	toComp2 := &component.ComponentDefinition{
+		ID:            toUUID2,
+		Component:     component.Component{Kind: "Deployment"},
+		Configuration: map[string]interface{}{"spec": map[string]interface{}{"targetService": "placeholder"}},
+	}
+
+	mutatorRef := [][]string{{"configuration", "spec", "serviceName"}}
+	mutatedRef := [][]string{{"configuration", "spec", "targetService"}}
+
+	match := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{
+			{ID: &fromUUID, MutatorRef: &mutatorRef},
+		},
+		To: &[]relationship.MatchSelectorItem{
+			{ID: &toUUID1, MutatedRef: &mutatedRef},
+			{ID: &toUUID2, MutatedRef: &mutatedRef},
+		},
+	}
+
+	rel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("edge"),
+		RelationshipType: "edge",
+		SubType:          "binding",
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{ID: &fromUUID, Match: match},
+					},
+					To: []relationship.SelectorItem{
+						{ID: &toUUID1},
+						{ID: &toUUID2},
+					},
+				},
+			},
+		},
+	}
+
+	design := &pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{fromComp, toComp1, toComp2},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	actions := patchBindingMatchFields(rel, design)
+	if len(actions) != 2 {
+		t.Fatalf("expected 2 patch actions (one for each mutated deployment), got %d", len(actions))
+	}
+
+	targets := make(map[string]bool)
+	for _, act := range actions {
+		targets[act.ID] = true
+	}
+	if !targets[toUUID1.String()] || !targets[toUUID2.String()] {
+		t.Fatalf("expected patch actions targeting both deployments (%s, %s), got targets: %v", toUUID1, toUUID2, targets)
+	}
+}
+
+func TestAliasPolicy_MultiPathResolution(t *testing.T) {
+	podUUID := uuid.Must(uuid.NewV4())
+	pod := &component.ComponentDefinition{
+		ID:        podUUID,
+		Component: component.Component{Kind: "Pod"},
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{
+				"containers": []interface{}{
+					map[string]interface{}{"name": "app-container"},
+				},
+				"initContainers": []interface{}{
+					map[string]interface{}{"name": "init-container"},
+				},
+			},
+		},
+	}
+
+	mutatorRef := [][]string{
+		{"configuration", "spec", "containers", "_"},
+		{"configuration", "spec", "initContainers", "_"},
+	}
+
+	relDef := &relationship.RelationshipDefinition{
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "hierarchical",
+		SubType:          "alias",
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind: &[]string{"Container"}[0],
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatorRef: &mutatorRef,
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind: &[]string{"Pod"}[0],
+						},
+					},
+				},
+			},
+		},
+	}
+
+	design := &pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{pod},
+		Relationships: []*relationship.RelationshipDefinition{},
+	}
+
+	identified := identifyAliasRelationships(pod, relDef, design)
+	if len(identified) != 2 {
+		t.Fatalf("expected 2 alias relationships identified (one for containers, one for initContainers), got %d", len(identified))
+	}
+}
+
+func TestFromAndToComponentID_RangingSelectors(t *testing.T) {
+	fromUUID := uuid.Must(uuid.NewV4())
+	toUUID := uuid.Must(uuid.NewV4())
+
+	// Selector set 0 has empty Allow.From and Allow.To; Selector set 1 has the IDs
+	rel := &relationship.RelationshipDefinition{
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{},
+					To:   []relationship.SelectorItem{},
+				},
+			},
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{ID: &fromUUID},
+					},
+					To: []relationship.SelectorItem{
+						{ID: &toUUID},
+					},
+				},
+			},
+		},
+	}
+
+	if got := fromComponentID(rel); got != fromUUID.String() {
+		t.Fatalf("fromComponentID failed to range selectors: want %s, got %s", fromUUID, got)
+	}
+	if got := toComponentID(rel); got != toUUID.String() {
+		t.Fatalf("toComponentID failed to range selectors: want %s, got %s", toUUID, got)
+	}
+}
+
+// TestIdentifyBindingRelationships_MatchSelectorIDIsolation verifies that when multiple
+// binding relationships are identified in a design (e.g. multiple ClusterRoleBindings or Services),
+// ID stamping deep-copies the MatchSelector so that subsequent iterations do not mutate the
+// MatchSelector IDs of previously identified relationships in-place.
+func TestIdentifyBindingRelationships_MatchSelectorIDIsolation(t *testing.T) {
+	relDefID := uuid.Must(uuid.NewV4())
+	mutatorRef := [][]string{{"configuration", "spec", "roleName"}}
+	mutatedRef := [][]string{{"configuration", "spec", "boundRole"}}
+
+	fromKind := "ClusterRole"
+	bindingKind := "ClusterRoleBinding"
+	toKind := "ServiceAccount"
+
+	relDef := &relationship.RelationshipDefinition{
+		ID:               relDefID,
+		Kind:             relationship.RelationshipDefinitionKind("edge"),
+		RelationshipType: "edge",
+		SubType:          "binding",
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind: &fromKind,
+							Match: &relationship.MatchSelector{
+								From: &[]relationship.MatchSelectorItem{
+									{Kind: "self", MutatorRef: &mutatorRef},
+								},
+								To: &[]relationship.MatchSelectorItem{
+									{Kind: bindingKind, MutatedRef: &mutatedRef},
+								},
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind: &toKind,
+							Match: &relationship.MatchSelector{
+								From: &[]relationship.MatchSelectorItem{
+									{Kind: bindingKind, MutatorRef: &mutatorRef},
+								},
+								To: &[]relationship.MatchSelectorItem{
+									{Kind: "self", MutatedRef: &mutatedRef},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	// Pair 1
+	cr1 := &component.ComponentDefinition{
+		ID:        uuid.Must(uuid.NewV4()),
+		Component: component.Component{Kind: fromKind},
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"roleName": "viewer"},
+		},
+	}
+	crb1 := &component.ComponentDefinition{
+		ID:        uuid.Must(uuid.NewV4()),
+		Component: component.Component{Kind: bindingKind},
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"boundRole": "viewer", "roleName": "viewer"},
+		},
+	}
+	sa1 := &component.ComponentDefinition{
+		ID:        uuid.Must(uuid.NewV4()),
+		Component: component.Component{Kind: toKind},
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"boundRole": "viewer"},
+		},
+	}
+
+	// Pair 2
+	cr2 := &component.ComponentDefinition{
+		ID:        uuid.Must(uuid.NewV4()),
+		Component: component.Component{Kind: fromKind},
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"roleName": "admin"},
+		},
+	}
+	crb2 := &component.ComponentDefinition{
+		ID:        uuid.Must(uuid.NewV4()),
+		Component: component.Component{Kind: bindingKind},
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"boundRole": "admin", "roleName": "admin"},
+		},
+	}
+	sa2 := &component.ComponentDefinition{
+		ID:        uuid.Must(uuid.NewV4()),
+		Component: component.Component{Kind: toKind},
+		Configuration: map[string]interface{}{
+			"spec": map[string]interface{}{"boundRole": "admin"},
+		},
+	}
+
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{cr1, crb1, sa1, cr2, crb2, sa2},
+	}
+
+	identified := identifyBindingRelationships(relDef, design)
+	if len(identified) != 2 {
+		t.Fatalf("expected 2 identified binding relationships, got %d", len(identified))
+	}
+
+	// Find the relationship corresponding to Pair 1
+	var rel1, rel2 *relationship.RelationshipDefinition
+	for _, rel := range identified {
+		fromID := (*rel.Selectors)[0].Allow.From[0].ID
+		if fromID != nil && *fromID == cr1.ID {
+			rel1 = rel
+		} else if fromID != nil && *fromID == cr2.ID {
+			rel2 = rel
+		}
+	}
+
+	if rel1 == nil || rel2 == nil {
+		t.Fatalf("could not isolate both distinct identified relationships: rel1=%v, rel2=%v", rel1, rel2)
+	}
+
+	// Assert rel1's Match.From and Match.To retain cr1 and crb1 IDs
+	rel1FromMatch := (*rel1.Selectors)[0].Allow.From[0].Match
+	if rel1FromMatch == nil || rel1FromMatch.From == nil || (*rel1FromMatch.From)[0].ID == nil {
+		t.Fatalf("rel1 Match.From is nil or unstamped")
+	}
+	if *(*rel1FromMatch.From)[0].ID != cr1.ID {
+		t.Errorf("rel1 Match.From[0].ID clobbered: want %s (cr1), got %s", cr1.ID, *(*rel1FromMatch.From)[0].ID)
+	}
+	if *(*rel1FromMatch.To)[0].ID != crb1.ID {
+		t.Errorf("rel1 Match.To[0].ID clobbered: want %s (crb1), got %s", crb1.ID, *(*rel1FromMatch.To)[0].ID)
+	}
+
+	// Assert rel2's Match.From and Match.To retain cr2 and crb2 IDs
+	rel2FromMatch := (*rel2.Selectors)[0].Allow.From[0].Match
+	if *(*rel2FromMatch.From)[0].ID != cr2.ID {
+		t.Errorf("rel2 Match.From[0].ID invalid: want %s (cr2), got %s", cr2.ID, *(*rel2FromMatch.From)[0].ID)
+	}
+	if *(*rel2FromMatch.To)[0].ID != crb2.ID {
+		t.Errorf("rel2 Match.To[0].ID invalid: want %s (crb2), got %s", crb2.ID, *(*rel2FromMatch.To)[0].ID)
+	}
+}
+
+func TestCopyMatchSelector_PreservesRefs(t *testing.T) {
+	refs := [][]string{
+		{"configuration", "spec", "port"},
+		{"configuration", "spec", "targetPort"},
+	}
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	orig := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{
+			{Kind: "Service", ID: &fromID},
+		},
+		To: &[]relationship.MatchSelectorItem{
+			{Kind: "Pod", ID: &toID},
+		},
+		Refs: &refs,
+	}
+
+	copied := copyMatchSelector(orig)
+	if copied == nil {
+		t.Fatal("expected non-nil copy")
+	}
+	if copied.Refs == nil {
+		t.Fatal("expected copied Refs to be non-nil")
+	}
+	if len(*copied.Refs) != len(refs) {
+		t.Fatalf("expected %d refs, got %d", len(refs), len(*copied.Refs))
+	}
+	// Compare each copied reference path with original before mutation
+	for i, refPath := range refs {
+		copiedPath := (*copied.Refs)[i]
+		if len(copiedPath) != len(refPath) {
+			t.Fatalf("expected ref[%d] length %d, got %d", i, len(refPath), len(copiedPath))
+		}
+		for j, elem := range refPath {
+			if copiedPath[j] != elem {
+				t.Errorf("expected copied.Refs[%d][%d] to be %q, got %q", i, j, elem, copiedPath[j])
+			}
+		}
+	}
+
+	// Verify deep copy isolation
+	(*copied.Refs)[0][0] = "mutated"
+	if refs[0][0] == "mutated" {
+		t.Error("modifying copied Refs affected original refs slice")
+	}
+}
+
+func TestRelationshipsAreSame_BindingMatchDistinction(t *testing.T) {
+	roleID := uuid.Must(uuid.NewV4())
+	saID := uuid.Must(uuid.NewV4())
+	rb1ID := uuid.Must(uuid.NewV4())
+	rb2ID := uuid.Must(uuid.NewV4())
+	roleKind := "Role"
+	saKind := "ServiceAccount"
+
+	makeBindingRel := func(matchFrom []relationship.MatchSelectorItem, matchTo []relationship.MatchSelectorItem) *relationship.RelationshipDefinition {
+		return &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "binding",
+			SubType:          "permission",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{
+							{
+								ID:   &roleID,
+								Kind: &roleKind,
+								Match: &relationship.MatchSelector{
+									From: &matchFrom,
+									To:   &matchTo,
+								},
+							},
+						},
+						To: []relationship.SelectorItem{
+							{
+								ID:   &saID,
+								Kind: &saKind,
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	rel1 := makeBindingRel(
+		[]relationship.MatchSelectorItem{{ID: &roleID, Kind: "self"}},
+		[]relationship.MatchSelectorItem{{ID: &rb1ID, Kind: "RoleBinding"}},
+	)
+	rel2 := makeBindingRel(
+		[]relationship.MatchSelectorItem{{ID: &roleID, Kind: "self"}},
+		[]relationship.MatchSelectorItem{{ID: &rb2ID, Kind: "RoleBinding"}},
+	)
+	if RelationshipsAreSame(rel1, rel2) {
+		t.Fatal("RelationshipsAreSame treated distinct binding Match selectors as identical")
+	}
+
+	rel3 := makeBindingRel(
+		[]relationship.MatchSelectorItem{{ID: &roleID, Kind: "self"}},
+		[]relationship.MatchSelectorItem{{ID: &rb1ID, Kind: "RoleBinding"}},
+	)
+	if !RelationshipsAreSame(rel1, rel3) {
+		t.Fatal("RelationshipsAreSame failed to match identical binding Match selectors")
+	}
+}
+
+func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
+	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/edge-binding-permission-homji.json")
+	if err != nil {
+		t.Fatalf("read binding relationship fixture: %v", err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal binding relationship fixture: %v", err)
+	}
+
+	makeComp := func(kind, name string, cfg map[string]any) *component.ComponentDefinition {
+		return &component.ComponentDefinition{
+			ID:          uuid.Must(uuid.NewV4()),
+			DisplayName: name,
+			Component:   component.Component{Kind: kind, Version: "v1"},
+			ModelReference: modelv1beta1.ModelReference{
+				Name:  "kubernetes",
+				Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"},
+			},
+			Configuration: cfg,
+		}
+	}
+	makeBinding := func(name, roleName, saName string) *component.ComponentDefinition {
+		return makeComp("RoleBinding", name, map[string]any{
+			"metadata": map[string]any{"namespace": "default"},
+			"spec": map[string]any{
+				"roleRef": map[string]any{"kind": "Role", "name": roleName},
+				"subjects": []any{
+					map[string]any{"kind": "ServiceAccount", "name": saName, "namespace": "default"},
+				},
+			},
+		})
+	}
+
+	role := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "default"}})
+	sa := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "default"}})
+	rb1 := makeBinding("rb-1", "role-a", "sa-1")
+	rb2 := makeBinding("rb-2", "role-a", "sa-1")
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+	engine := NewGoEngine(log)
+
+	design := pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "multi-binding-test",
+		Components:    []*component.ComponentDefinition{role, sa, rb1},
+	}
+	resp1, err := engine.EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("first EvaluateDesign failed: %v", err)
+	}
+	if len(resp1.Design.Relationships) != 1 {
+		t.Fatalf("expected 1 relationship after first binding, got %d", len(resp1.Design.Relationships))
+	}
+
+	resp1.Design.Components = append(resp1.Design.Components, rb2)
+	resp2, err := engine.EvaluateDesign(context.Background(), resp1.Design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("second EvaluateDesign failed: %v", err)
+	}
+	if len(resp2.Design.Relationships) != 2 {
+		t.Fatalf("expected 2 relationships after adding second binding sharing (from, to), got %d", len(resp2.Design.Relationships))
+	}
+	if resp2.Design.Relationships[0].ID == resp2.Design.Relationships[1].ID {
+		t.Fatalf("expected distinct relationship IDs for rb-1 and rb-2, got duplicate %s", resp2.Design.Relationships[0].ID)
+	}
+
+	// Re-evaluating the same 2-binding design must remain idempotent.
+	resp3, err := engine.EvaluateDesign(context.Background(), resp2.Design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("third EvaluateDesign failed: %v", err)
+	}
+	if len(resp3.Design.Relationships) != 2 {
+		t.Fatalf("expected idempotent 2 relationships on re-evaluation, got %d", len(resp3.Design.Relationships))
+	}
+}
+
+func TestRelationshipsAreSame_NilVsEmptyMatchSelector(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	fromKind := "PersistentVolumeClaim"
+	toKind := "Deployment"
+
+	makeRel := func(match *relationship.MatchSelector) *relationship.RelationshipDefinition {
+		return &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "non-binding",
+			SubType:          "reference",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{{ID: &fromID, Kind: &fromKind, Match: match}},
+						To:   []relationship.SelectorItem{{ID: &toID, Kind: &toKind, Match: match}},
+					},
+				},
+			},
+		}
+	}
+
+	emptyMatch := &relationship.MatchSelector{}
+	emptySlicesMatch := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{},
+		To:   &[]relationship.MatchSelectorItem{},
+		Refs: &[][]string{},
+	}
+	nonEmptyFromMatch := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{{ID: &fromID, Kind: "self"}},
+	}
+	nonEmptyRefsMatch := &relationship.MatchSelector{
+		Refs: &[][]string{{"configuration", "metadata", "labels"}},
+	}
+
+	relNil := makeRel(nil)
+	relEmpty := makeRel(emptyMatch)
+	relEmptySlices := makeRel(emptySlicesMatch)
+
+	if !RelationshipsAreSame(relNil, relEmpty) || !RelationshipsAreSame(relEmpty, relNil) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and empty MatchSelector{} as unequal")
+	}
+	if !RelationshipsAreSame(relNil, relEmptySlices) || !RelationshipsAreSame(relEmptySlices, relNil) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and empty MatchSelector slices as unequal")
+	}
+	if RelationshipsAreSame(relNil, makeRel(nonEmptyFromMatch)) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and non-empty From MatchSelector as equal")
+	}
+	if RelationshipsAreSame(relNil, makeRel(nonEmptyRefsMatch)) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and non-empty Refs MatchSelector as equal")
+	}
+
+	itemNilRef := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{{ID: &fromID, Kind: "self", MutatedRef: nil}},
+	}
+	itemEmptyRef := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{{ID: &fromID, Kind: "self", MutatedRef: &relationship.MutatedRef{}}},
+	}
+	if !RelationshipsAreSame(makeRel(itemNilRef), makeRel(itemEmptyRef)) {
+		t.Fatal("RelationshipsAreSame treated nil and empty MatchSelectorItem.MutatedRef as unequal")
+	}
+}
+
+func TestEdgeNonBindingPolicy_NilMatchAgainstEmptyMatchDefinition(t *testing.T) {
+	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/deployment-to-pvc-reference.json")
+	if err != nil {
+		t.Fatalf("read reference relationship fixture: %v", err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal reference relationship fixture: %v", err)
+	}
+
+	pvc := &component.ComponentDefinition{
+		ID:          uuid.Must(uuid.NewV4()),
+		DisplayName: "data-pvc",
+		Component:   component.Component{Kind: "PersistentVolumeClaim", Version: "v1"},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:  "kubernetes",
+			Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"},
+		},
+	}
+	deploy := &component.ComponentDefinition{
+		ID:          uuid.Must(uuid.NewV4()),
+		DisplayName: "web-deploy",
+		Component:   component.Component{Kind: "Deployment", Version: "apps/v1"},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:  "kubernetes",
+			Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"},
+		},
+		Configuration: map[string]any{
+			"spec": map[string]any{
+				"template": map[string]any{
+					"spec": map[string]any{
+						"volumes": []any{
+							map[string]any{
+								"name":                  "vol",
+								"persistentVolumeClaim": map[string]any{"claimName": "data-pvc"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	defSelectors := (*relDef.Selectors)[0]
+	existingFrom := defSelectors.Allow.From[0]
+	existingFrom.ID = &pvc.ID
+	existingFrom.Match = nil
+	existingTo := defSelectors.Allow.To[0]
+	existingTo.ID = &deploy.ID
+	existingTo.Match = nil
+
+	approved := relationship.Approved
+	existingRel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relDef.Kind,
+		RelationshipType: relDef.RelationshipType,
+		SubType:          relDef.SubType,
+		Status:           &approved,
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{existingFrom},
+					To:   []relationship.SelectorItem{existingTo},
+				},
+			},
+		},
+	}
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+	engine := NewGoEngine(log)
+
+	design := pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "nil-match-dedup-test",
+		Components:    []*component.ComponentDefinition{pvc, deploy},
+		Relationships: []*relationship.RelationshipDefinition{existingRel},
+	}
+	resp, err := engine.EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+	if len(resp.Design.Relationships) != 1 {
+		t.Fatalf("expected existing Match==nil relationship to match definition with match:{}, got %d relationships", len(resp.Design.Relationships))
+	}
+}
+
+func TestRelationshipsAreSame_MatchStrategyMatrixDistinction(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	fromKind := "ConfigMap"
+	toKind := "Deployment"
+
+	makeRel := func(matrix *[][]string) *relationship.RelationshipDefinition {
+		return &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "non-binding",
+			SubType:          "mount",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{
+							{
+								ID:                  &fromID,
+								Kind:                &fromKind,
+								MatchStrategyMatrix: matrix,
+							},
+						},
+						To: []relationship.SelectorItem{
+							{
+								ID:   &toID,
+								Kind: &toKind,
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	matrixA := [][]string{{"equals"}}
+	matrixB := [][]string{{"not_in"}}
+	matrixEmpty := [][]string{}
+
+	relA := makeRel(&matrixA)
+	relB := makeRel(&matrixB)
+	if RelationshipsAreSame(relA, relB) {
+		t.Fatal("RelationshipsAreSame treated distinct MatchStrategyMatrix values as identical")
+	}
+
+	relACopy := makeRel(&[][]string{{"equals"}})
+	if !RelationshipsAreSame(relA, relACopy) {
+		t.Fatal("RelationshipsAreSame failed to match identical MatchStrategyMatrix values")
+	}
+
+	relNil := makeRel(nil)
+	relEmpty := makeRel(&matrixEmpty)
+	if !RelationshipsAreSame(relNil, relEmpty) {
+		t.Fatal("RelationshipsAreSame should treat nil and empty MatchStrategyMatrix equally")
+	}
+}
+
+func makeMatchComp(name, kind, ns, regKind string) *component.ComponentDefinition {
+	comp := newTestComponent(name, kind)
+	comp.ModelReference.Registrant.Kind = regKind
+	comp.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"name":      name,
+			"namespace": ns,
+		},
+	}
+	return comp
+}
+
+func TestEdgeNonBindingAndWalletPoliciesEnforceSelectorSetDeny(t *testing.T) {
+	mutatorRef := [][]string{{"configuration", "metadata", "namespace"}}
+	mutatedRef := [][]string{{"configuration", "metadata", "namespace"}}
+
+	svc := makeMatchComp("svc-1", "Service", "default", "github")
+	pod := makeMatchComp("pod-1", "Pod", "default", "github")
+	cm := makeMatchComp("cm-1", "ConfigMap", "default", "github")
+	deploy := makeMatchComp("deploy-1", "Deployment", "default", "github")
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{svc, pod, cm, deploy},
+	}
+
+	makeSel := func(kind string, patch *relationship.RelationshipDefinitionSelectorsPatch) relationship.SelectorItem {
+		k := kind
+		return relationship.SelectorItem{
+			Kind: &k,
+			Model: &modelv1beta1.ModelReference{
+				Name:       "kubernetes",
+				Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+			},
+			RelationshipDefinitionSelectorsPatch: patch,
+		}
+	}
+
+	fromPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatorRef: &mutatorRef}
+	toPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatedRef: &mutatedRef}
+
+	policies := []struct {
+		name    string
+		policy  RelationshipPolicy
+		kind    relationship.RelationshipDefinitionKind
+		relType string
+		subType string
+	}{
+		{
+			name:    "EdgeNonBindingPolicy",
+			policy:  &EdgeNonBindingPolicy{},
+			kind:    relationship.RelationshipDefinitionKind("edge"),
+			relType: "non-binding",
+		},
+		{
+			name:    "HierarchicalWalletPolicy",
+			policy:  &HierarchicalWalletPolicy{},
+			kind:    relationship.RelationshipDefinitionKind("hierarchical"),
+			relType: "parent",
+			subType: "wallet",
+		},
+	}
+
+	for _, tc := range policies {
+		t.Run(tc.name+"/deny_blocks_pod_allows_configmap_and_deployment", func(t *testing.T) {
+			relDef := &relationship.RelationshipDefinition{
+				ID:               uuid.Must(uuid.NewV4()),
+				Kind:             tc.kind,
+				RelationshipType: tc.relType,
+				SubType:          tc.subType,
+				Selectors: &relationship.SelectorSet{
+					{
+						Allow: relationship.Selector{
+							From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+							To:   []relationship.SelectorItem{makeSel("*", toPatch)},
+						},
+						Deny: &relationship.Selector{
+							From: []relationship.SelectorItem{makeSel("Service", nil)},
+							To:   []relationship.SelectorItem{makeSel("Pod", nil)},
+						},
+					},
+				},
+			}
+
+			got := tc.policy.IdentifyRelationship(relDef, design)
+			if len(got) != 2 {
+				t.Fatalf("expected 2 relationships (Service->ConfigMap, Service->Deployment), got %d", len(got))
+			}
+			for _, rel := range got {
+				if toComponentID(rel) == pod.ID.String() {
+					t.Fatalf("denied Pod target should not be identified")
+				}
+			}
+		})
+
+		t.Run(tc.name+"/deny_scoped_to_owning_selector_set", func(t *testing.T) {
+			relDef := &relationship.RelationshipDefinition{
+				ID:               uuid.Must(uuid.NewV4()),
+				Kind:             tc.kind,
+				RelationshipType: tc.relType,
+				SubType:          tc.subType,
+				Selectors: &relationship.SelectorSet{
+					{
+						Allow: relationship.Selector{
+							From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+							To:   []relationship.SelectorItem{makeSel("*", toPatch)},
+						},
+						Deny: &relationship.Selector{
+							From: []relationship.SelectorItem{makeSel("Service", nil)},
+							To:   []relationship.SelectorItem{makeSel("Pod", nil)},
+						},
+					},
+					{
+						Allow: relationship.Selector{
+							From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+							To:   []relationship.SelectorItem{makeSel("Pod", toPatch)},
+						},
+					},
+				},
+			}
+
+			got := tc.policy.IdentifyRelationship(relDef, design)
+			hasPod := false
+			for _, rel := range got {
+				if fromComponentID(rel) == svc.ID.String() && toComponentID(rel) == pod.ID.String() {
+					hasPod = true
+				}
+			}
+			if !hasPod {
+				t.Fatalf("expected Service->Pod to be identified via selectors[1] despite selectors[0].deny")
+			}
+		})
+	}
+}
+
+func TestHierarchicalParentChildPolicy_DenyScopedPerSelectorSet(t *testing.T) {
+	mutatorRef := [][]string{{"configuration", "metadata", "namespace"}}
+	mutatedRef := [][]string{{"configuration", "metadata", "namespace"}}
+
+	svc := makeMatchComp("svc-1", "Service", "default", "github")
+	pod := makeMatchComp("pod-1", "Pod", "default", "github")
+	deploy := makeMatchComp("deploy-1", "Deployment", "default", "github")
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{svc, pod, deploy},
+	}
+
+	makeSel := func(kind string, patch *relationship.RelationshipDefinitionSelectorsPatch) relationship.SelectorItem {
+		k := kind
+		return relationship.SelectorItem{
+			Kind: &k,
+			Model: &modelv1beta1.ModelReference{
+				Name:       "kubernetes",
+				Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+			},
+			RelationshipDefinitionSelectorsPatch: patch,
+		}
+	}
+
+	fromPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatorRef: &mutatorRef}
+	toPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatedRef: &mutatedRef}
+	policy := &HierarchicalParentChildPolicy{}
+
+	t.Run("later selector set allow is not blocked by earlier selector set deny", func(t *testing.T) {
+		relDef := &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+			RelationshipType: "parent",
+			SubType:          "inventory",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+						To:   []relationship.SelectorItem{makeSel("*", toPatch)},
+					},
+					Deny: &relationship.Selector{
+						From: []relationship.SelectorItem{makeSel("Service", nil)},
+						To:   []relationship.SelectorItem{makeSel("Pod", nil)},
+					},
+				},
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+						To:   []relationship.SelectorItem{makeSel("Pod", toPatch)},
+					},
+				},
+			},
+		}
+
+		got := policy.IdentifyRelationship(relDef, design)
+		hasPod := false
+		hasDeploy := false
+		for _, rel := range got {
+			if fromComponentID(rel) == svc.ID.String() && toComponentID(rel) == pod.ID.String() {
+				hasPod = true
+			}
+			if fromComponentID(rel) == svc.ID.String() && toComponentID(rel) == deploy.ID.String() {
+				hasDeploy = true
+			}
+		}
+		if !hasPod || !hasDeploy {
+			t.Fatalf("expected both Service->Pod and Service->Deployment to be approved, got hasPod=%v hasDeploy=%v (len=%d)", hasPod, hasDeploy, len(got))
+		}
+	})
+
+	t.Run("single selector set deny still blocks matching pair", func(t *testing.T) {
+		relDef := &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+			RelationshipType: "parent",
+			SubType:          "inventory",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+						To:   []relationship.SelectorItem{makeSel("*", toPatch)},
+					},
+					Deny: &relationship.Selector{
+						From: []relationship.SelectorItem{makeSel("Service", nil)},
+						To:   []relationship.SelectorItem{makeSel("Pod", nil)},
+					},
+				},
+			},
+		}
+
+		got := policy.IdentifyRelationship(relDef, design)
+		if len(got) != 1 || toComponentID(got[0]) != deploy.ID.String() {
+			t.Fatalf("expected only Service->Deployment, got %d relationships", len(got))
+		}
+	})
+}
+
+func TestIsRelationshipDenied_KindAndRegistrant(t *testing.T) {
+	svcGithub := makeMatchComp("svc", "Service", "default", "github")
+	podGithub := makeMatchComp("pod", "Pod", "default", "github")
+	deployGithub := makeMatchComp("deploy", "Deployment", "default", "github")
+	podArtifacthub := makeMatchComp("pod-ah", "Pod", "default", "artifacthub")
+	podNoReg := makeMatchComp("pod-noreg", "Pod", "default", "")
+	podModelFallback := newTestComponent("pod-model", "Pod")
+	podModelFallback.ModelReference = modelv1beta1.ModelReference{}
+	podModelFallback.Model = &modelv1beta1.ModelDefinition{
+		Name:       "kubernetes",
+		Registrant: connectionv1beta1.Connection{Kind: "github"},
+	}
+
+	makeDeny := func(fromKind, toKind, toRegKind string) *relationship.Selector {
+		return &relationship.Selector{
+			From: []relationship.SelectorItem{
+				{Kind: strPtr(fromKind), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+			},
+			To: []relationship.SelectorItem{
+				{
+					Kind: strPtr(toKind),
+					Model: &modelv1beta1.ModelReference{
+						Name:       "kubernetes",
+						Registrant: modelv1beta1.RegistrantReference{Kind: toRegKind},
+					},
+				},
+			},
+		}
+	}
+
+	omittedKindDeny := &relationship.Selector{
+		From: []relationship.SelectorItem{
+			{
+				Model: &modelv1beta1.ModelReference{
+					Name:       "kubernetes",
+					Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+				},
+			},
+		},
+		To: []relationship.SelectorItem{
+			{
+				Model: &modelv1beta1.ModelReference{
+					Name:       "kubernetes",
+					Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+				},
+			},
+		},
+	}
+
+	tests := []struct {
+		name     string
+		from     *component.ComponentDefinition
+		to       *component.ComponentDefinition
+		deny     *relationship.Selector
+		expected bool
+	}{
+		{
+			name:     "exact kind and matching registrant denied",
+			from:     svcGithub,
+			to:       podGithub,
+			deny:     makeDeny("Service", "Pod", "github"),
+			expected: true,
+		},
+		{
+			name:     "non-matching kind not denied",
+			from:     svcGithub,
+			to:       deployGithub,
+			deny:     makeDeny("Service", "Pod", "github"),
+			expected: false,
+		},
+		{
+			name:     "wildcard kind matches Deployment",
+			from:     svcGithub,
+			to:       deployGithub,
+			deny:     makeDeny("Service", "*", "github"),
+			expected: true,
+		},
+		{
+			name:     "omitted kind matches on model and registrant",
+			from:     svcGithub,
+			to:       podGithub,
+			deny:     omittedKindDeny,
+			expected: true,
+		},
+		{
+			name:     "omitted kind does not deny when registrant differs",
+			from:     svcGithub,
+			to:       podArtifacthub,
+			deny:     omittedKindDeny,
+			expected: false,
+		},
+		{
+			name:     "different registrant kind not denied",
+			from:     svcGithub,
+			to:       podArtifacthub,
+			deny:     makeDeny("Service", "Pod", "github"),
+			expected: false,
+		},
+		{
+			name:     "missing component registrant not denied when deny specifies registrant",
+			from:     svcGithub,
+			to:       podNoReg,
+			deny:     makeDeny("Service", "Pod", "github"),
+			expected: false,
+		},
+		{
+			name:     "model fallback registrant matches",
+			from:     svcGithub,
+			to:       podModelFallback,
+			deny:     makeDeny("Service", "Pod", "github"),
+			expected: true,
+		},
+		{
+			name:     "wildcard registrant matches any registrant",
+			from:     svcGithub,
+			to:       podArtifacthub,
+			deny:     makeDeny("Service", "Pod", "*"),
+			expected: true,
+		},
+		{
+			name:     "unspecified deny registrant ignores component registrant",
+			from:     svcGithub,
+			to:       podArtifacthub,
+			deny:     makeDeny("Service", "Pod", ""),
+			expected: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isRelationshipDenied(tt.from, tt.to, tt.deny); got != tt.expected {
+				t.Errorf("isRelationshipDenied() = %v, want %v", got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestFeasibleRelationshipSelectorBetween_UsesIsRelationshipDenied(t *testing.T) {
+	svcGithub := makeMatchComp("svc", "Service", "default", "github")
+	podGithub := makeMatchComp("pod", "Pod", "default", "github")
+	deployGithub := makeMatchComp("deploy", "Deployment", "default", "github")
+	podArtifacthub := makeMatchComp("pod-ah", "Pod", "default", "artifacthub")
+
+	rel := &relationship.RelationshipDefinition{
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{Kind: strPtr("Service"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+					},
+					To: []relationship.SelectorItem{
+						{Kind: strPtr("*"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+					},
+				},
+				Deny: &relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind: strPtr("Service"),
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind: strPtr("Pod"),
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, podGithub, rel); ss != nil {
+		t.Errorf("expected Service(github)->Pod(github) to be denied, got %+v", ss)
+	}
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, deployGithub, rel); ss == nil {
+		t.Errorf("expected Service(github)->Deployment(github) to be feasible (not blocked by deny.to.kind=Pod)")
+	}
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, podArtifacthub, rel); ss == nil {
+		t.Errorf("expected Service(github)->Pod(artifacthub) to be feasible (not blocked by deny registrant=github)")
+	}
+
+	omittedKindRel := &relationship.RelationshipDefinition{
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{Kind: strPtr("Service"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+					},
+					To: []relationship.SelectorItem{
+						{Kind: strPtr("*"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+					},
+				},
+				Deny: &relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, podGithub, omittedKindRel); ss != nil {
+		t.Errorf("expected Service(github)->Pod(github) to be denied when deny omits kind, got %+v", ss)
+	}
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, podArtifacthub, omittedKindRel); ss == nil {
+		t.Errorf("expected Service(github)->Pod(artifacthub) to be feasible when deny omits kind for registrant=github")
+	}
+}
+
+func TestGoEngineEvaluateDesign_PopulatesModelReferenceRegistrantAndAppliesDeny(t *testing.T) {
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New() failed: %v", err)
+	}
+
+	makeModelOnlyComp := func(name, kind, regKind string) *component.ComponentDefinition {
+		comp := newTestComponent(name, kind)
+		comp.ModelReference = modelv1beta1.ModelReference{}
+		comp.Model = &modelv1beta1.ModelDefinition{
+			Name:       "kubernetes",
+			Registrant: connectionv1beta1.Connection{Kind: regKind},
+		}
+		comp.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"name":      name,
+				"namespace": "default",
+			},
+		}
+		return comp
+	}
+
+	svcGithub := makeModelOnlyComp("svc-gh", "Service", "github")
+	podGithub := makeModelOnlyComp("pod-gh", "Pod", "github")
+	podArtifacthub := makeModelOnlyComp("pod-ah", "Pod", "artifacthub")
+	podExistingRef := makeModelOnlyComp("pod-existing", "Pod", "github")
+	podExistingRef.ModelReference = modelv1beta1.ModelReference{
+		Name:       "kubernetes",
+		Registrant: modelv1beta1.RegistrantReference{Kind: "artifacthub"},
+	}
+
+	mutatorRef := [][]string{{"configuration", "metadata", "namespace"}}
+	mutatedRef := [][]string{{"configuration", "metadata", "namespace"}}
+	fromPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatorRef: &mutatorRef}
+	toPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatedRef: &mutatedRef}
+
+	relDef := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("edge"),
+		RelationshipType: "non-binding",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind:                                 strPtr("Service"),
+							Model:                                &modelv1beta1.ModelReference{Name: "kubernetes"},
+							RelationshipDefinitionSelectorsPatch: fromPatch,
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind:                                 strPtr("Pod"),
+							Model:                                &modelv1beta1.ModelReference{Name: "kubernetes"},
+							RelationshipDefinitionSelectorsPatch: toPatch,
+						},
+					},
+				},
+				Deny: &relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind: strPtr("Service"),
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind: strPtr("Pod"),
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	design := pattern.PatternFile{
+		Components: []*component.ComponentDefinition{svcGithub, podGithub, podArtifacthub, podExistingRef},
+	}
+
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign() failed: %v", err)
+	}
+
+	wantRegByID := map[uuid.UUID]string{
+		svcGithub.ID:      "github",
+		podGithub.ID:      "github",
+		podArtifacthub.ID: "artifacthub",
+		podExistingRef.ID: "artifacthub",
+	}
+	if len(resp.Design.Components) != len(wantRegByID) {
+		t.Fatalf("expected %d components in response design, got %d", len(wantRegByID), len(resp.Design.Components))
+	}
+	for _, comp := range resp.Design.Components {
+		wantReg, ok := wantRegByID[comp.ID]
+		if !ok {
+			continue
+		}
+		if comp.ModelReference.Registrant.Kind != wantReg {
+			t.Errorf("component %s ModelReference.Registrant.Kind = %q, want %q", comp.DisplayName, comp.ModelReference.Registrant.Kind, wantReg)
+		}
+	}
+
+	identifiedTo := make(map[string]bool)
+	for _, rel := range resp.Design.Relationships {
+		if fromComponentID(rel) == svcGithub.ID.String() {
+			identifiedTo[toComponentID(rel)] = true
+		}
+	}
+	if identifiedTo[podGithub.ID.String()] {
+		t.Errorf("expected Service(github)->Pod(github) to be denied during EvaluateDesign")
+	}
+	if !identifiedTo[podArtifacthub.ID.String()] {
+		t.Errorf("expected Service(github)->Pod(artifacthub) to be identified during EvaluateDesign")
+	}
+	if !identifiedTo[podExistingRef.ID.String()] {
+		t.Errorf("expected Service(github)->Pod(existing ModelReference=artifacthub) to be identified during EvaluateDesign")
+	}
+}

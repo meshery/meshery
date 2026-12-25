@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofrs/uuid"
+	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models"
 	pCore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshkit/encoding"
@@ -23,6 +27,7 @@ import (
 	"github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/core"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
+	"helm.sh/helm/v3/pkg/chart"
 )
 
 // FileToImport is the internal tuple of bytes + filename that the
@@ -44,15 +49,9 @@ type importVariant struct {
 }
 
 // designImportHTTPClient is the shared client used for URL-variant
-// imports. A bounded Timeout prevents a slow or unresponsive remote
-// from hanging the handler goroutine indefinitely — the default
-// http.Client has no timeout, which is the class of bug review
-// feedback on meshery/meshery#18845 called out. 60s is generous for
-// a single-file fetch (Kubernetes manifests, Helm charts, Meshery
-// designs) while still bounding damage from dead endpoints.
-var designImportHTTPClient = &http.Client{
-	Timeout: 60 * time.Second,
-}
+// imports. It enforces a bounded 60s timeout and uses a safe transport
+// that rejects private, loopback, and cloud metadata addresses (SSRF protection).
+var designImportHTTPClient = serverutils.NewSafeHTTPClient(60 * time.Second)
 
 // resolveImportVariant decodes the request body against the two oneOf
 // variants published in the schema, enforces the "exactly one of"
@@ -60,7 +59,7 @@ var designImportHTTPClient = &http.Client{
 // before returning. On error, the returned importVariant carries any
 // context we could extract (the caller's supplied Name plus, for the
 // URL variant, the URL echoed in FileName) so that the downstream
-// ImportErrorEvent does not emit `Failed to import design '' from ''`
+// ImportErrorEvent can name the design and its source
 // for unhappy-path requests.
 func resolveImportVariant(body pattern.MesheryPatternImportRequestBody) (importVariant, error) {
 	filePayload, fileErr := body.AsMesheryPatternImportFilePayload()
@@ -101,10 +100,14 @@ func resolveImportVariant(body pattern.MesheryPatternImportRequestBody) (importV
 // fetchFileFromURL performs the remote GET behind a URL-variant import
 // and derives a filename from either Content-Disposition or the path
 // segment of the URL. Uses designImportHTTPClient so every fetch is
-// bounded by a timeout, and rejects non-2xx responses explicitly so a
-// 404 HTML body isn't handed to the design parser as if it were a
-// valid import file.
+// bounded by a timeout and guarded against SSRF, and rejects non-2xx
+// responses explicitly so a 404 HTML body isn't handed to the design
+// parser as if it were a valid import file.
 func fetchFileFromURL(fileURL string) (FileToImport, error) {
+	if _, err := serverutils.ValidateSafeURL(fileURL); err != nil {
+		return FileToImport{}, models.ErrDoRequest(err, "GET", fileURL)
+	}
+
 	resp, err := designImportHTTPClient.Get(fileURL)
 	if err != nil {
 		return FileToImport{}, models.ErrDoRequest(err, "GET", fileURL)
@@ -119,9 +122,16 @@ func fetchFileFromURL(fileURL string) (FileToImport, error) {
 		// metadata, matching the http.Client.Get error path above.
 		return FileToImport{}, models.ErrDoRequest(fmt.Errorf("returned HTTP %d %s", resp.StatusCode, resp.Status), "GET", fileURL)
 	}
-	body, err := io.ReadAll(resp.Body)
+	// Cap read at 10 MB to prevent unbounded memory consumption from large remote responses.
+	// Reading up to maxImportFileSize+1 allows detecting whether the remote stream exceeds the cap,
+	// rejecting truncated downloads instead of accepting partial files.
+	const maxImportFileSize = 10 * 1024 * 1024
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxImportFileSize)+1))
 	if err != nil {
 		return FileToImport{}, models.ErrDoRequest(err, "GET", fileURL)
+	}
+	if len(body) > maxImportFileSize {
+		return FileToImport{}, models.ErrDoRequest(fmt.Errorf("file size exceeds maximum allowed limit of %d bytes", maxImportFileSize), "GET", fileURL)
 	}
 	return FileToImport{Data: body, FileName: getFileNameFromResponse(resp, fileURL)}, nil
 }
@@ -134,13 +144,17 @@ func stringFromPtr(p *string) string {
 }
 
 func getFileNameFromResponse(resp *http.Response, fileURL string) string {
-	// Check Content-Disposition header
-	contentDisp := resp.Header.Get("Content-Disposition")
-	if contentDisp != "" {
-		parts := strings.Split(contentDisp, "filename=")
-		if len(parts) > 1 {
-			filename := strings.Trim(parts[1], `"`)
-			return filename
+	// Content-Disposition can carry more than the name: other parameters, or
+	// a filename* form next to filename (RFC 6266, section 4.3).
+	// ParseMediaType returns the filename parameter on its own, decoding
+	// filename* into it when present.
+	if contentDisp := resp.Header.Get("Content-Disposition"); contentDisp != "" {
+		if _, params, err := mime.ParseMediaType(contentDisp); err == nil {
+			// Keep the last path element: the name becomes a temporary
+			// directory name when the file is an archive.
+			if name := path.Base(strings.ReplaceAll(params["filename"], `\`, "/")); params["filename"] != "" && name != "." && name != "/" {
+				return name
+			}
 		}
 	}
 
@@ -169,10 +183,27 @@ func ConvertFileToManifest(identifiedFile files.IdentifiedFile, rawFile FileToIm
 	}
 }
 
+func trackTime(logger logger.Handler, start time.Time, name string) {
+	if logger != nil {
+		utils.TrackTime(logger, start, name)
+	}
+}
+
+type helmConversionMode uint8
+
+const (
+	helmDefaultsOnly helmConversionMode = iota
+	helmDiscoverDisabled
+)
+
 // ConvertFileToDesign returns the design file, the type of file that was identified during conversion, and any error
 func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler) (pattern.PatternFile, core.IaCFileTypes, error) {
+	return convertFileToDesign(context.Background(), fileToImport, registry, logger, helmDiscoverDisabled)
+}
 
-	defer utils.TrackTime(logger, time.Now(), "ConvertFileToDesign")
+func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registry *registry.RegistryManager, logger logger.Handler, mode helmConversionMode) (pattern.PatternFile, core.IaCFileTypes, error) {
+
+	defer trackTime(logger, time.Now(), "ConvertFileToDesign")
 
 	var emptyDesign pattern.PatternFile
 
@@ -191,7 +222,7 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 		return emptyDesign, "", fmt.Errorf("failed to create tmp directory %w", err)
 	}
 	defer func() {
-		if err := os.RemoveAll(tempDir); err != nil {
+		if err := os.RemoveAll(tempDir); err != nil && logger != nil {
 			logger.Error(err)
 		}
 	}()
@@ -199,7 +230,7 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 	now := time.Now()
 	// NOTE: the FileName must also have extension
 	sanitizedFile, err := files.SanitizeFile(fileToImport.Data, fileToImport.FileName, tempDir, validImportExtensions)
-	utils.TrackTime(logger, now, "SanitizeFile")
+	trackTime(logger, now, "SanitizeFile")
 
 	if err != nil {
 		return emptyDesign, "", err
@@ -207,7 +238,7 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 
 	now = time.Now()
 	identifiedFile, err := files.IdentifyFile(sanitizedFile)
-	utils.TrackTime(logger, now, "IdentifyFile")
+	trackTime(logger, now, "IdentifyFile")
 
 	if err != nil {
 		return emptyDesign, "", err
@@ -219,8 +250,16 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 	}
 
 	now = time.Now()
-	manifest, err := ConvertFileToManifest(identifiedFile, fileToImport)
-	utils.TrackTime(logger, now, "ConvertFileToManifest")
+	render := func() (string, error) {
+		return ConvertFileToManifest(identifiedFile, fileToImport)
+	}
+	var manifest string
+	if mode == helmDefaultsOnly && identifiedFile.Type == core.HelmChart {
+		manifest, err = runHelmRender(ctx, legacyHelmRenders, render)
+	} else {
+		manifest, err = render()
+	}
+	trackTime(logger, now, "ConvertFileToManifest")
 
 	if err != nil {
 		return emptyDesign, "", err
@@ -228,7 +267,44 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 
 	now = time.Now()
 	design, err := pCore.NewPatternFileFromK8sManifest(manifest, fileToImport.FileName, true, registry)
-	utils.TrackTime(logger, now, "ConvertManifestToDesign")
+	trackTime(logger, now, "ConvertManifestToDesign")
+
+	ch, isChart := identifiedFile.ParsedFile.(*chart.Chart)
+	if isChart && ctx.Err() != nil {
+		return emptyDesign, "", context.Cause(ctx)
+	}
+	empty := errors.Is(err, pCore.ErrEmptyK8sManifest)
+	if isChart && mode == helmDefaultsOnly && empty {
+		return design, identifiedFile.Type, nil
+	}
+	if isChart && mode == helmDiscoverDisabled && (err == nil || empty) {
+		now = time.Now()
+		disabled, discoveryErr := disabledHelmComponents(ctx, ch, manifest, registry, design.Components)
+		trackTime(logger, now, "FindDisabledHelmResources")
+		if err := context.Cause(ctx); err != nil {
+			return emptyDesign, "", err
+		}
+		if discoveryErr != nil {
+			// Keep independent settings when Helm rejects an override. A
+			// conflict or an invalid manifest discards all optional resources.
+			if empty && len(disabled) == 0 {
+				return emptyDesign, "", discoveryErr
+			}
+			if design.Metadata == nil {
+				design.Metadata = &pattern.PatternFile_Metadata{}
+			}
+			design.Metadata.Set("helmDiscoveryIncomplete", true)
+			if logger != nil {
+				logger.Warn(fmt.Errorf("could not import all disabled resources of the Helm chart: %w", discoveryErr))
+			}
+		}
+
+		// A chart can have every resource disabled and still be worth importing.
+		if len(disabled) > 0 && empty {
+			err = nil
+		}
+		design.Components = append(design.Components, disabled...)
+	}
 
 	if err != nil {
 		return emptyDesign, "", err
@@ -238,33 +314,38 @@ func ConvertFileToDesign(fileToImport FileToImport, registry *registry.RegistryM
 }
 
 func (h *Handler) logErrorGettingUserToken(rw http.ResponseWriter, provider models.Provider, err error, userID core.Uuid, eventBuilder *events.EventBuilder) {
+	if err == nil {
+		err = fmt.Errorf("no auth token provided in the request")
+	}
 
-	h.log.Error(ErrRetrieveUserToken(err))
+	if h.log != nil {
+		h.log.Error(ErrRetrieveUserToken(err))
+	}
 	writeMeshkitError(rw, ErrRetrieveUserToken(err), http.StatusInternalServerError)
 
-	if eventBuilder != nil {
+	if eventBuilder != nil && provider != nil {
 		event := eventBuilder.WithSeverity(events.Critical).WithMetadata(map[string]interface{}{
 			"error": ErrRetrieveUserToken(err),
 		}).WithDescription("No auth token provided in the request.").Build()
 
-		_ = provider.PersistEvent(*event, "")
-		go h.config.EventBroadcaster.Publish(userID, event)
+		h.persistAndPublish(provider, "", userID, event)
 	}
 
 }
 
 func (h *Handler) logErrorParsingRequestBody(rw http.ResponseWriter, provider models.Provider, err error, userID core.Uuid, eventBuilder *events.EventBuilder) {
 
-	h.log.Error(ErrRequestBody(err))
+	if h.log != nil {
+		h.log.Error(ErrRequestBody(err))
+	}
 	writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 
-	if eventBuilder != nil {
+	if eventBuilder != nil && provider != nil {
 		event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 			"error": ErrRequestBody(err),
 		}).WithDescription("Unable to parse request body").Build()
 
-		_ = provider.PersistEvent(*event, "")
-		go h.config.EventBroadcaster.Publish(userID, event)
+		h.persistAndPublish(provider, "", userID, event)
 	}
 }
 
@@ -291,9 +372,25 @@ func (h *Handler) DesignFileImportHandler(
 		_ = r.Body.Close()
 	}()
 
+	if user == nil {
+		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if isNilProvider(provider) {
+		if h.log != nil {
+			h.log.Error(ErrNilProvider())
+		}
+		writeMeshkitError(rw, ErrNilProvider(), http.StatusInternalServerError)
+		return
+	}
+
 	var err error
 	userID := user.ID
-	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(*h.SystemID).WithCategory("pattern").WithAction("create").ActedUpon(userID).WithSeverity(events.Informational)
+	systemID := uuid.Nil
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction("create").ActedUpon(userID).WithSeverity(events.Informational)
 
 	var importBody pattern.MesheryPatternImportRequestBody
 
@@ -306,6 +403,9 @@ func (h *Handler) DesignFileImportHandler(
 
 	token, err := provider.GetProviderToken(r)
 	if err != nil || token == " " {
+		if err == nil {
+			err = fmt.Errorf("no auth token provided in the request")
+		}
 		h.logErrorGettingUserToken(rw, provider, err, userID, eventBuilder)
 		return
 	}
@@ -318,17 +418,18 @@ func (h *Handler) DesignFileImportHandler(
 		// fetched (already wrapped as models.ErrDoRequest). Either way
 		// the caller needs to correct the request, not the server to
 		// recover.
-		h.log.Error(fmt.Errorf("resolve import variant: %w", err))
+		if h.log != nil {
+			h.log.Error(fmt.Errorf("resolve import variant: %w", err))
+		}
 		writeMeshkitError(rw, err, http.StatusBadRequest)
 		event := ImportErrorEvent(*eventBuilder, variant, err)
-		_ = provider.PersistEvent(*event, token)
-		go h.config.EventBroadcaster.Publish(userID, event)
+		h.persistAndPublish(provider, token, userID, event)
 		return
 	}
 
 	fileToImport := variant.File
 
-	design, sourceFileType, err := ConvertFileToDesign(fileToImport, h.registryManager, h.log)
+	design, sourceFileType, err := convertFileToDesign(r.Context(), fileToImport, h.registryManager, h.log, helmDiscoverDisabled)
 
 	if err != nil {
 		// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
@@ -337,11 +438,12 @@ func (h *Handler) DesignFileImportHandler(
 		// Wrap so the JSON envelope returned to the client always
 		// carries MeshKit metadata.
 		wrappedErr := ErrConvertToDesign(err)
-		h.log.Error(fmt.Errorf("conversion: failed to convert to design %w", err))
+		if h.log != nil {
+			h.log.Error(fmt.Errorf("conversion: failed to convert to design %w", err))
+		}
 		writeMeshkitError(rw, wrappedErr, http.StatusBadRequest)
 		event := ImportErrorEvent(*eventBuilder, variant, wrappedErr)
-		_ = provider.PersistEvent(*event, token)
-		go h.config.EventBroadcaster.Publish(userID, event)
+		h.persistAndPublish(provider, token, userID, event)
 		return
 	}
 
@@ -361,15 +463,16 @@ func (h *Handler) DesignFileImportHandler(
 	patternFile, err := encoding.Marshal(design)
 
 	if err != nil {
-		h.log.Error(ErrSavePattern(err))
+		if h.log != nil {
+			h.log.Error(ErrSavePattern(err))
+		}
 		writeMeshkitError(rw, ErrSavePattern(err), http.StatusInternalServerError)
 
 		event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 			"error": ErrSavePattern(err),
 		}).WithDescription(ErrSavePattern(err).Error()).Build()
 
-		_ = provider.PersistEvent(*event, token)
-		go h.config.EventBroadcaster.Publish(userID, event)
+		h.persistAndPublish(provider, token, userID, event)
 		return
 	}
 
@@ -390,10 +493,41 @@ func (h *Handler) DesignFileImportHandler(
 		return
 	}
 
+	if savedDesignID, ok := extractSavedDesignID(savedDesignByt, &designRecord); ok {
+		eventBuilder.ActedUpon(savedDesignID)
+	}
+
 	_, _ = rw.Write(savedDesignByt)
 
 	event := eventBuilder.WithSeverity(events.Success).WithDescription(fmt.Sprintf("Imported design '%s' of type '%s'", design.Name, sourceFileType)).Build()
-	_ = provider.PersistEvent(*event, token)
-	go h.config.EventBroadcaster.Publish(userID, event)
+	h.persistAndPublish(provider, token, userID, event)
 
+}
+
+func extractSavedDesignID(savedDesignByt []byte, fallback *models.MesheryPattern) (uuid.UUID, bool) {
+	type idOnly struct {
+		ID *uuid.UUID `json:"id"`
+	}
+
+	var patternsSlice []idOnly
+	if err := json.Unmarshal(savedDesignByt, &patternsSlice); err == nil {
+		for _, p := range patternsSlice {
+			if p.ID != nil && *p.ID != uuid.Nil {
+				return *p.ID, true
+			}
+		}
+	}
+
+	var singlePattern idOnly
+	if err := json.Unmarshal(savedDesignByt, &singlePattern); err == nil {
+		if singlePattern.ID != nil && *singlePattern.ID != uuid.Nil {
+			return *singlePattern.ID, true
+		}
+	}
+
+	if fallback != nil && fallback.ID != nil && *fallback.ID != uuid.Nil {
+		return *fallback.ID, true
+	}
+
+	return uuid.Nil, false
 }

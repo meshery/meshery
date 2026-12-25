@@ -31,7 +31,7 @@ type searchRelationshipFlags struct {
 	SubType string `json:"subtype"  validate:"omitempty"`
 	Model   string `json:"model"    validate:"omitempty"`
 	Type    string `json:"type"     validate:"omitempty"`
-	Page    int    `json:"page"     validate:"omitempty,gte=1"`
+	Page    int    `json:"page"     validate:"gte=1"`
 }
 
 var (
@@ -43,7 +43,7 @@ var searchCmd = &cobra.Command{
 	Use:   "search",
 	Short: "Search registered relationship(s)",
 	Long: `Search registered relationship(s) used by different models.
-	Find more information at: https://docs.meshery.io/reference/references/mesheryctl/relationship/search`,
+	Find more information at: https://docs.meshery.io/reference/mesheryctl/relationship/search`,
 	Example: `
 // Search for a specific relationship
 mesheryctl relationship search [--kind <kind>] [--type <type>] [--subtype <subtype>] [--model <model>]
@@ -51,6 +51,14 @@ mesheryctl relationship search [--kind <kind>] [--type <type>] [--subtype <subty
 // Search a relationship for a specified page
 mesheryctl relationship search [--kind <kind>] [--page <int>]`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// A blank filter is no filter, and padding would be sent to the
+		// server as part of the value.
+		f := &searchRelationshipFlagsProvided
+		f.Kind = strings.TrimSpace(f.Kind)
+		f.SubType = strings.TrimSpace(f.SubType)
+		f.Type = strings.TrimSpace(f.Type)
+		f.Model = strings.TrimSpace(f.Model)
+
 		err := mesheryctlflags.ValidateCmdFlags(cmd, &searchRelationshipFlagsProvided)
 		if err != nil {
 			return err

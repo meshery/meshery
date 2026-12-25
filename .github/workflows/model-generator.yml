@@ -37,6 +37,7 @@ jobs:
         run: |
           cd mesheryctl
           make 2>&1 | tee "$RUNNER_TEMP/build.log"
+          exit "${PIPESTATUS[0]}"
 
       - name: Generate Models and Components
         id: generate-models
@@ -48,6 +49,7 @@ jobs:
             --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" \
             --spreadsheet-cred "$CRED" \
             2>&1 | tee "$RUNNER_TEMP/generate.log"
+          exit "${PIPESTATUS[0]}"
 
       - name: Upload artifacts
         id: upload-artifacts
@@ -77,21 +79,46 @@ jobs:
             --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" \
             --spreadsheet-cred "$CRED" \
             2>&1 | tee "$RUNNER_TEMP/update.log"
+          exit "${PIPESTATUS[0]}"
 
       - name: Pull changes from remote
         id: pull-pre-commit
         run: |
           git pull --rebase --autostash origin master 2>&1 | tee "$RUNNER_TEMP/pull-pre-commit.log"
+          exit "${PIPESTATUS[0]}"
 
-      - name: Commit changes
-        id: commit-changes
-        uses: stefanzweifel/git-auto-commit-action@v7
+      - name: Commit changes and open pull request
+        id: create-pull-request
+        uses: peter-evans/create-pull-request@v8
         with:
-          commit_user_name: l5io
-          commit_user_email: ci@meshery.io
-          commit_options: "--signoff"
-          commit_message: "Models generated and updated"
-          branch: master
+          token: ${{ secrets.GH_ACCESS_TOKEN }}
+          committer: l5io <ci@meshery.io>
+          author: l5io <ci@meshery.io>
+          signoff: true
+          commit-message: "Models generated and updated"
+          branch: model-generator/update-models
+          delete-branch: true
+          base: master
+          title: "[Models] Update generated models and components"
+          body: |
+            Automated model and component updates from the Model Component Generator and Updater workflow.
+
+            This pull request changes `models/`, so master's ruleset requires maintainer approval and a no-mistakes gate waiver before it can merge. Auto-merge is enabled and will complete the merge once those requirements are satisfied.
+
+            Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Enable auto-merge
+        id: enable-auto-merge
+        if: steps.create-pull-request.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GH_ACCESS_TOKEN }}
+          PR_URL: ${{ steps.create-pull-request.outputs.pull-request-url }}
+        run: |
+          if [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
+            echo "Auto-merge is already enabled for $PR_URL"
+          else
+            gh pr merge --auto --merge "$PR_URL"
+          fi
 
       - name: Prepare Failure Details
         if: failure()
@@ -123,9 +150,12 @@ jobs:
             FAILED_STAGE="Pre-commit git pull"
             CATEGORY="Git Synchronization"
             LOG_FILE="$RUNNER_TEMP/pull-pre-commit.log"
-          elif [ "${{ steps.commit-changes.outcome }}" = "failure" ]; then
-            FAILED_STAGE="Commit changes"
-            CATEGORY="Git Commit"
+          elif [ "${{ steps.create-pull-request.outcome }}" = "failure" ]; then
+            FAILED_STAGE="Commit changes and open pull request"
+            CATEGORY="Pull Request"
+          elif [ "${{ steps.enable-auto-merge.outcome }}" = "failure" ]; then
+            FAILED_STAGE="Enable auto-merge"
+            CATEGORY="Pull Request"
           fi
 
           {
@@ -167,7 +197,7 @@ jobs:
           subject: "[${{ github.repository }}] ${{ github.workflow }} — ${{ steps.failure-details.outputs.stage || 'unknown stage' }} failed (run #${{ github.run_number }})"
           from: |
             "Model Generator and Updater" <no-reply@meshery.io>
-          to: developers@meshery.io
+          to: maintainers@meshery.io
           body: file://${{ runner.temp }}/failure-email.txt
           attachments: ${{ steps.failure-details.outputs.attachment }}
 

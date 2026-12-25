@@ -17,6 +17,7 @@ package system
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/meshery/meshkit/errors"
 )
@@ -74,6 +75,23 @@ const (
 	ErrFetchContainersCode                = "mesheryctl-1242"
 	ErrInvalidComponentCode               = "mesheryctl-1243"
 	ErrMesheryEndpointNotAccessibleCode   = "mesheryctl-1244"
+	ErrAssignTokenCode                    = "mesheryctl-1257"
+	ErrTokenRollbackCode                  = "mesheryctl-1258"
+	ErrUninstallMesheryCode               = "mesheryctl-1264"
+	ErrSignupLocalProviderCode            = "mesheryctl-1268"
+	ErrSignupInvalidInputCode             = "mesheryctl-1269"
+	ErrSignupRequestCode                  = "mesheryctl-1270"
+	ErrSignupRefusedCode                  = "mesheryctl-1271"
+	ErrSignupRateLimitedCode              = "mesheryctl-1272"
+	ErrSignupProofOfWorkCode              = "mesheryctl-1273"
+	ErrSignupTimeoutCode                  = "mesheryctl-1274"
+	ErrSignupTerminalRequiredCode         = "mesheryctl-1275"
+	ErrSignupUnexpectedResponseCode       = "mesheryctl-1276"
+	ErrSignupPromptCode                   = "mesheryctl-1292"
+	ErrPrerequisitesNotMetCode            = "mesheryctl-1279"
+	ErrOperatorPodsMissingCode            = "mesheryctl-1280"
+	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
+	ErrMesheryEndpointUnreachableCode     = "mesheryctl-1291"
 )
 
 var (
@@ -81,13 +99,14 @@ var (
 	errArgMsg             = "only one argument must be provided"
 	contextCreateUsageMsg = `Usage: mesheryctl system context create [context-name]`
 	contextDeleteUsageMsg = `Usage: mesheryctl system context delete [context name]`
-	contextdocs           = "See https://docs.meshery.io/reference/references/mesheryctl/system/context for usage details."
+	contextSwitchUsageMsg = "Usage: mesheryctl system context switch [context-name]\nRun 'mesheryctl system context switch --help' to see detailed help message"
+	contextdocs           = "See https://docs.meshery.io/reference/mesheryctl/system/context for usage details."
 	contextDir            = "See that you have a correct context in your  meshconfig at `$HOME/.meshery/config.yaml`."
 )
 
 // FormatErrorReference returns a mesheryctl system docs URL for cmdType, or the general system docs URL if cmdType is unset or unrecognized.
 func FormatErrorReference() string {
-	baseURL := "https://docs.meshery.io/reference/references/mesheryctl/system"
+	baseURL := "https://docs.meshery.io/reference/mesheryctl/system"
 	switch cmdType {
 	case "channel":
 		return fmt.Sprintf("\nSee %s for usage details\n", baseURL+"/channel")
@@ -127,7 +146,7 @@ func ErrHealthCheckFailed(err error) error {
 	return errors.New(ErrHealthCheckFailedCode,
 		errors.Alert,
 		[]string{"Health checks failed"},
-		[]string{"Failed to initialize healthchecker" + err.Error()},
+		[]string{"Failed to initialize healthchecker: " + err.Error()},
 		[]string{"Health checks execution failed in starting Meshery server"},
 		[]string{"Ensure Mesheryctl is running and has the right configurations."})
 }
@@ -152,6 +171,16 @@ func ErrStopMeshery(err error) error {
 	return errors.New(ErrStopMesheryCode, errors.Alert, []string{"Error stopping Meshery"}, []string{err.Error()}, []string{"Meshery server is not stopped, some of the docker containers are still running"}, []string{"Verify all docker containers of Meshery server are stopped"})
 }
 
+func ErrUninstallMeshery(err error) error {
+	return errors.New(
+		ErrUninstallMesheryCode,
+		errors.Alert,
+		[]string{"Error uninstalling Meshery"},
+		[]string{err.Error()},
+		[]string{"Meshery may be partially removed from the cluster: some Meshery resources are still present"},
+		[]string{"Verify the cluster state with `mesheryctl system check`, then retry `mesheryctl system uninstall --force` to clean up the remaining Meshery resources in the cluster" + FormatErrorReference()})
+}
+
 func ErrResetMeshconfig(err error) error {
 	return errors.New(
 		ErrResetMeshconfigCode,
@@ -162,16 +191,20 @@ func ErrResetMeshconfig(err error) error {
 		[]string{"Verify Meshery server config file is reset to default settings by executing `mesheryctl system context view`" + FormatErrorReference()})
 }
 
+// MeshKit joins the strings of a field with ".", and the error reference exports
+// only string literals. So keep the fixed text as a literal and give a value its
+// own sentence. The value string starts with a space on purpose: the join
+// adds the period, but not the space after it.
 func ErrApplyManifest(err error, deleteStatus, updateStatus bool) error {
-	return errors.New(ErrApplyManifestCode, errors.Alert, []string{"Error applying manifest with update: ", strconv.FormatBool(updateStatus), " and delete: ", strconv.FormatBool(deleteStatus)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrApplyManifestCode, errors.Alert, []string{"Error applying manifest", fmt.Sprintf(" Update: %t, delete: %t", updateStatus, deleteStatus)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrApplyOperatorManifest(err error, deleteStatus, updateStatus bool) error {
-	return errors.New(ErrApplyOperatorManifestCode, errors.Alert, []string{"Error applying operator manifests with update: ", strconv.FormatBool(updateStatus), " and delete: ", strconv.FormatBool(deleteStatus)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrApplyOperatorManifestCode, errors.Alert, []string{"Error applying operator manifests", fmt.Sprintf(" Update: %t, delete: %t", updateStatus, deleteStatus)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrCreateDir(err error, obj string) error {
-	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory ", obj}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory", fmt.Sprintf(" Path: %s", obj)}, []string{err.Error()}, []string{}, []string{})
 }
 
 func ErrSystemAzureCliNotFound(err error) error {
@@ -186,10 +219,28 @@ func ErrUnmarshalDockerCompose(err error, obj string) error {
 	return errors.New(
 		ErrUnmarshalDockerComposeCode,
 		errors.Alert,
-		[]string{"Error processing JSON response from Meshery Server", obj},
+		[]string{"Error processing JSON response from Meshery Server", fmt.Sprintf(" File: %s", obj)},
 		[]string{err.Error()},
 		[]string{"Either the JSON response is invalid or the Response is distorted"},
 		[]string{"Ensure Meshery Server is running and you have a strong network connection"})
+}
+
+// ErrPrerequisitesNotMet is returned by `mesheryctl system check --preflight`
+// when one or more prerequisites for the current context's platform fail, so
+// the command exits non-zero.
+func ErrPrerequisitesNotMet(failed int) error {
+	e := errors.New(
+		ErrPrerequisitesNotMetCode,
+		errors.Alert,
+		[]string{"Meshery prerequisites not met"},
+		[]string{"One or more preflight checks failed for the platform of the current context"},
+		[]string{"Docker is not running or not reachable, or the Kubernetes cluster in your kubeconfig is not reachable or below the minimum supported version."},
+		[]string{"Fix the checks marked `!!` in the output above, then run `mesheryctl system check --preflight` again. Verify the platform of your current context with `mesheryctl system context view`."})
+	// Instance text is appended after New returns: errorutil extracts only
+	// string literals from the description lists. MeshKit joins the entries
+	// with ".", so the appended text starts with a space.
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf(" Failed checks: %d.", failed))
+	return e
 }
 
 func ErrUnsupportedPlatform(platform string, config string) error {
@@ -198,8 +249,8 @@ func ErrUnsupportedPlatform(platform string, config string) error {
 		errors.Alert,
 		[]string{"Unsupported platform"},
 		[]string{"The provided platform is not supported."},
-		[]string{"The platform ", platform, " is not supported for the deployment of Meshery. "},
-		[]string{"Supported platforms are:\n\n- docker\n- kubernetes\n\n Verify this setting in your meshconfig at ", config, " or verify by executing `mesheryctl system context view`"})
+		[]string{"The platform is not supported for the deployment of Meshery", fmt.Sprintf(" Platform: %s", platform)},
+		[]string{"Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`", fmt.Sprintf(" Meshconfig: %s", config)})
 }
 
 func ErrRetrievingCurrentContext(err error) error {
@@ -232,37 +283,46 @@ func ErrK8SQuery(err error) error {
 	return errors.New(ErrK8sQueryCode, errors.Alert, []string{"The Kubernetes cluster is not accessible."}, []string{err.Error(), "\nThe Kubernetes cluster is not accessible", " Please confirm that the token is valid", " See https://docs.meshery.io/installation/quick-start for additional instructions"}, []string{"Kubernetes cluster is unavailable and that the token is invalid"}, []string{"Please confirm that your cluster is available and that the token is valid. See https://docs.meshery.io/installation/quick-start for additional instructions"})
 }
 
+// The port-forward errors below put the cause in the first description part
+// and start later parts with a space: MeshKit joins parts with "." and no space.
+
 func ErrInitPortForward(err error) error {
-	return errors.New(
+	e := errors.New(
 		ErrInitPortForwardCode,
 		errors.Alert,
 		[]string{"Failed to initialize port-forward"},
-		[]string{err.Error(), "Failed to create new Port Forward instance"},
+		[]string{"Failed to create new Port Forward instance"},
 		[]string{"Connection not established"},
 		[]string{"Ensure you have a strong network connection"})
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrRunPortForward(err error) error {
-	return errors.New(
+	e := errors.New(
 		ErrRunPortForwardCode,
 		errors.Fatal,
 		[]string{"Failed to run port-forward"},
-		[]string{err.Error(), "Error running port-forward for Meshery"},
-		[]string{"Meshery pod is not in running phase", "mesheryctl can't connect to kubernetes with client-go"},
+		[]string{"Error running port-forward for Meshery"},
+		[]string{"Meshery pod is not in running phase", " mesheryctl can't connect to kubernetes with client-go"},
 		[]string{"Make sure Meshery pod exists and is in running state",
-			"Check if mesheryctl is connected to kubernetes with `mesheryctl system check`"},
+			" Check if mesheryctl is connected to kubernetes with `mesheryctl system check`"},
 	)
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrFailedGetEphemeralPort(err error) error {
-	return errors.New(
+	e := errors.New(
 		ErrFailedGetEphemeralPortCode,
 		errors.Fatal,
 		[]string{"Failed to get a free port"},
-		[]string{err.Error(), "Failed to start port-forwarding"},
-		[]string{"Unable to provide a free port to connect to a kuberentes cluster"},
-		[]string{"Ensure your Meshery Server is running,", "Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`"},
+		[]string{"Failed to start port-forwarding"},
+		[]string{"Unable to provide a free port to connect to a kubernetes cluster"},
+		[]string{"Ensure your Meshery Server is running", " Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`"},
 	)
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrCreatingDockerClient(err error) error {
@@ -270,7 +330,7 @@ func ErrCreatingDockerClient(err error) error {
 		ErrCreatingDockerClientCode,
 		errors.Critical,
 		[]string{"Failed to create Docker client"},
-		[]string{"Error occurred while creating Docker client from config file", err.Error()},
+		[]string{"Error occurred while creating Docker client from config file", fmt.Sprintf(" Cause: %v", err)},
 		[]string{"Missing or invalid docker config"},
 		[]string{"Please check the Docker config file for any errors or missing information. Make sure it is correctly formatted and contains all the required fields."})
 }
@@ -309,7 +369,7 @@ func ErrSwitchChannelResponse() error {
 	return errors.New(
 		ErrSwitchChannelResponseCode,
 		errors.Alert,
-		[]string{"Unable to exectute command"},
+		[]string{"Unable to execute command"},
 		[]string{"Channel switch aborted"},
 		[]string{"No user response provided"},
 		[]string{"Provide a response or use the -y flag for confirmation. " + FormatErrorReference()})
@@ -521,4 +581,227 @@ func ErrMesheryEndpointNotAccessible() error {
 		[]string{"Meshery endpoint did not become accessible within the expected time"},
 		[]string{"Meshery server may still be initializing or failed to start"},
 		[]string{"Check the status later with `mesheryctl system status`"})
+}
+
+// wrappedMeshkitError pairs a MeshKit error with one or more underlying causes
+// so callers can inspect causes with errors.Is/As while MeshKit utilities
+// (errors.GetCode, utils.Log.Error) still read the MeshKit metadata via Unwrap.
+type wrappedMeshkitError struct {
+	meshkitErr error
+	causes     []error
+}
+
+func wrapMeshkitError(meshkitErr error, causes ...error) error {
+	if meshkitErr == nil {
+		return nil
+	}
+	nonNil := make([]error, 0, len(causes))
+	for _, cause := range causes {
+		if cause != nil {
+			nonNil = append(nonNil, cause)
+		}
+	}
+	if len(nonNil) == 0 {
+		return meshkitErr
+	}
+	return &wrappedMeshkitError{
+		meshkitErr: meshkitErr,
+		causes:     nonNil,
+	}
+}
+
+func (e *wrappedMeshkitError) Error() string {
+	return e.meshkitErr.Error()
+}
+
+func (e *wrappedMeshkitError) Unwrap() []error {
+	errs := make([]error, 0, 1+len(e.causes))
+	errs = append(errs, e.meshkitErr)
+	errs = append(errs, e.causes...)
+	return errs
+}
+
+func ErrAssignToken(err error, tokenName, targetContext string) error {
+	if err == nil {
+		return nil
+	}
+	return wrapMeshkitError(
+		errors.New(
+			ErrAssignTokenCode,
+			errors.Fatal,
+			[]string{"Unable to assign token to context"},
+			[]string{fmt.Sprintf("Could not set token %q on context %s: %v", tokenName, targetContext, err)},
+			[]string{"The token or the target context may not exist in meshconfig, or meshconfig could not be read or written."},
+			[]string{"Verify the token exists with `mesheryctl system token list` (create it with `mesheryctl system token create <token-name>`), verify the target context exists with `mesheryctl system context view`, and ensure your meshconfig file is accessible."}),
+		err,
+	)
+}
+
+func ErrTokenRollback(tokenName, targetContext string, assignErr, cleanupErr error) error {
+	if assignErr == nil && cleanupErr == nil {
+		return nil
+	}
+	return wrapMeshkitError(
+		errors.New(
+			ErrTokenRollbackCode,
+			errors.Fatal,
+			[]string{"Unable to assign token or roll back created token"},
+			[]string{fmt.Sprintf(
+				"Could not set token %q on context %s: %v; additionally failed to remove created token %q (manual cleanup may be required): %v",
+				tokenName, targetContext, assignErr, tokenName, cleanupErr,
+			)},
+			[]string{"Assigning the token to the target context failed, and deleting the newly created token during rollback also failed."},
+			[]string{"Remove the orphaned token from meshconfig or run `mesheryctl system token delete <token-name>`, and verify the target context exists with `mesheryctl system context view`."}),
+		assignErr,
+		cleanupErr,
+	)
+}
+
+// ErrSignupLocalProvider is returned when `system signup` is pointed at a
+// provider that has no Cloud URL, such as the Local provider.
+func ErrSignupLocalProvider(providerName string) error {
+	return errors.New(
+		ErrSignupLocalProviderCode,
+		errors.Alert,
+		[]string{"Provider does not support account sign-up"},
+		[]string{fmt.Sprintf("Provider %q has no remote URL, so there is no Cloud service to create an account on.", providerName)},
+		[]string{"The Local provider does not have accounts", "The Meshery Server is pinned to the Local provider"},
+		[]string{"Choose a remote provider with --provider (run `mesheryctl system provider list` to see options)", "Omit --provider to choose one interactively"})
+}
+
+// ErrSignupInvalidInput is returned when a value the user supplied cannot be
+// used to sign up.
+func ErrSignupInvalidInput(detail string) error {
+	return errors.New(
+		ErrSignupInvalidInputCode,
+		errors.Alert,
+		[]string{"Invalid sign-up input"},
+		[]string{detail},
+		[]string{"A required value is missing or does not meet the sign-up requirements"},
+		[]string{"Correct the value and run `mesheryctl system signup` again"})
+}
+
+// ErrSignupRequest is returned when a sign-up request could not be sent or its
+// answer could not be read.
+func ErrSignupRequest(operation string, err error) error {
+	return wrapMeshkitError(errors.New(
+		ErrSignupRequestCode,
+		errors.Alert,
+		[]string{"Unable to complete sign-up request"},
+		[]string{fmt.Sprintf("The sign-up request %q to the provider failed: %v", operation, err)},
+		[]string{"The provider is unreachable or the network connection was interrupted", "The provider answered with a body that is not valid JSON"},
+		[]string{"Check your network connection and the provider URL, then try again"}), err)
+}
+
+// ErrSignupRefused is returned when the provider refuses a sign-up operation.
+// message is the user-facing explanation and remediation the suggested next step.
+func ErrSignupRefused(code, message, remediation string) error {
+	return errors.New(
+		ErrSignupRefusedCode,
+		errors.Alert,
+		[]string{"Sign-up was refused"},
+		[]string{message},
+		[]string{fmt.Sprintf("The provider answered with the sign-up error code %q", code)},
+		[]string{remediation})
+}
+
+// ErrSignupRateLimited is returned when the provider answers 429.
+func ErrSignupRateLimited(retryAfter string) error {
+	wait := "a little while"
+	if secs, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && secs > 0 {
+		wait = fmt.Sprintf("%d seconds", secs)
+	}
+	return errors.New(
+		ErrSignupRateLimitedCode,
+		errors.Alert,
+		[]string{"Too many sign-up requests"},
+		[]string{"The provider is rate limiting sign-up requests from this network."},
+		[]string{"Sign-up requests are limited per client network and globally"},
+		[]string{fmt.Sprintf("Wait %s and try again.", wait)})
+}
+
+// ErrSignupProofOfWork is returned when the proof-of-work challenge cannot be solved.
+func ErrSignupProofOfWork(detail string) error {
+	return errors.New(
+		ErrSignupProofOfWorkCode,
+		errors.Alert,
+		[]string{"Unable to solve the sign-up proof-of-work challenge"},
+		[]string{detail},
+		[]string{"The challenge uses an algorithm this mesheryctl does not support, expired, or was cancelled"},
+		[]string{"Run `mesheryctl system signup` again; if the algorithm is unsupported, upgrade mesheryctl"})
+}
+
+// ErrSignupTimeout is returned when account provisioning does not finish in time.
+func ErrSignupTimeout(waited string) error {
+	return errors.New(
+		ErrSignupTimeoutCode,
+		errors.Alert,
+		[]string{"Account provisioning is taking too long"},
+		[]string{fmt.Sprintf("The account was still being provisioned after %s.", waited)},
+		[]string{"The provider is under load"},
+		[]string{"Verify your email address through the link in the verification email, then run `mesheryctl system login`"})
+}
+
+// ErrSignupTerminalRequired is returned when sign-up needs input but there is no terminal.
+func ErrSignupTerminalRequired() error {
+	return errors.New(
+		ErrSignupTerminalRequiredCode,
+		errors.Alert,
+		[]string{"Sign-up needs an interactive terminal"},
+		[]string{"The password and the emailed verification code are read from the terminal, and none is attached."},
+		[]string{"mesheryctl is running in a script, a pipeline or with redirected input"},
+		[]string{"Run `mesheryctl system signup` from an interactive terminal"})
+}
+
+// ErrSignupPrompt is returned when a sign-up prompt fails for a reason other
+// than Ctrl+C, so the cause is not reported as a cancelled prompt.
+func ErrSignupPrompt(err error) error {
+	return errors.New(
+		ErrSignupPromptCode,
+		errors.Alert,
+		[]string{"Could not read sign-up input"},
+		[]string{err.Error()},
+		[]string{"The terminal input closed or could not be read, for example because it is not an interactive terminal"},
+		[]string{"Run `mesheryctl system signup` from an interactive terminal, or use `mesheryctl system signup start` with flags in scripts"})
+}
+
+// ErrSignupUnexpectedResponse is returned when the provider answers outside the sign-up contract.
+func ErrSignupUnexpectedResponse(operation string, status int, body string) error {
+	return errors.New(
+		ErrSignupUnexpectedResponseCode,
+		errors.Alert,
+		[]string{"Unexpected answer to sign-up request"},
+		[]string{fmt.Sprintf("The provider answered sign-up request %q with HTTP %d: %s", operation, status, body)},
+		[]string{"The provider does not implement the account sign-up API", "The provider is misconfigured or temporarily unavailable"},
+		[]string{"Verify the provider supports sign-up and try again later"})
+}
+
+func ErrOperatorPodsMissing() error {
+	return errors.New(ErrOperatorPodsMissingCode, errors.Alert,
+		[]string{"Meshery Operator is not running"},
+		[]string{"Meshery Operator is not running. No matching pods were found in the meshery namespace."},
+		[]string{"The Operator may be missing or its Deployment may not have created pods yet."},
+		[]string{"Check the Meshery Operator Deployment and pod events in the meshery namespace."})
+}
+
+func ErrOperatorPodsUnready() error {
+	return errors.New(ErrOperatorPodsUnreadyCode, errors.Alert,
+		[]string{"Meshery Operator has no ready pods"},
+		[]string{"Meshery Operator has no ready pods. Matching pods exist, but none are ready and non-terminating."},
+		[]string{"The Operator pods may be starting, restarting, or terminating."},
+		[]string{"Check the Operator pod events and logs, then rerun mesheryctl system check --operator."})
+}
+
+func ErrMesheryEndpointUnreachable(detail string) error {
+	e := errors.New(
+		ErrMesheryEndpointUnreachableCode,
+		errors.Alert,
+		[]string{"Meshery endpoint is unreachable"},
+		[]string{"Unable to reach the Meshery UI endpoint in the Kubernetes cluster"},
+		[]string{"None of the discovered internal, external, or Kubernetes API host endpoints for Meshery are reachable from this host"},
+		[]string{"Run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding"})
+	if detail != "" {
+		e.LongDescription = append(e.LongDescription, " "+detail)
+	}
+	return e
 }

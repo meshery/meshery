@@ -53,7 +53,7 @@ into a single string; the UI renders each entry as its own bullet.
 
 | Field | Required | Notes |
 |-------|----------|-------|
-| `error` | yes | User-facing message. For MeshKit errors, this is the ShortDescription. |
+| `error` | yes | User-facing message. For MeshKit errors, this is the ShortDescription when available; otherwise it is a non-sensitive fallback supplied by the handler. |
 | `code` | when available | MeshKit error code (e.g. `meshery-server-1448`). Stable across releases. Use for telemetry, i18n lookup, and programmatic handling. |
 | `severity` | when available | One of `EMERGENCY`, `ALERT`, `CRITICAL`, `FATAL`, `ERROR`. |
 | `probableCause` | optional | Array of strings, one per cause. |
@@ -62,6 +62,12 @@ into a single string; the UI renders each entry as its own bullet.
 
 Fields marked "when available" are omitted (via `omitempty`) for errors that
 originated outside the MeshKit error catalog.
+
+When sanitizing a provider error, preserve its provider code and validation
+HTTP status independently of the diagnostic text. If the response has no
+non-blank ShortDescription, do not expose LongDescription, probable cause,
+or remediation fields; use a non-sensitive operation-specific fallback
+message instead.
 
 ## Client contract
 
@@ -100,7 +106,7 @@ persist in the database". A real production log for a failed environment save
 read `Status Code: 403 .failed to save the environment | ... unable to get
 result | Probable Cause: Result Identifier provided is not valid...`, sending
 maintainers into the wrong subsystem. Add a code for your operation; see
-[Contributing to Meshery Error Codes](/project/contributing/contributing-error).
+[Contributing to Meshery Error Codes]({{< ref "project/contributing/contributing-error.md" >}}).
 
 **Never hardcode the HTTP status of a provider failure.** Those same handlers
 answered every failure with `http.StatusNotFound`, so a remote-provider 403

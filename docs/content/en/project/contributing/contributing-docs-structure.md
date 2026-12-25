@@ -7,6 +7,8 @@ categories: [contributing]
 Providing well-structured, easy-to-navigate documentation tailored for a diverse audience—from beginners to experts.
 
 
+Each page in Meshery Docs is exactly one content type: a tutorial, a how-to (task) guide, a concept, or reference. See [Choosing a Content Type]({{< ref "project/contributing/contributing-docs/content-types" >}}) to decide which type a page is.
+
 ## Target Audience
 
 We first identify **who** this documentation serves before diving into how it’s organized. By clarifying different user personas, we can better direct them to relevant sections:
@@ -28,7 +30,7 @@ After defining our audience, we introduce the **overall structure** of Meshery�
 
 1. [Overview and Installation (User Persona)](#overview-and-installation-user-persona)
 2. [Tasks & Operations (User Guide)](#tasks--operations-user-guide)
-3. [Administrator’s Guide (Advanced Topics)](#administrators-guide-advanced-topics)
+3. [Administrator’s Guide (Advanced Topics)](#administrators-guide-platform-engineer--operator-persona-advanced-topics)
 4. [Integrations and Extensions (All Personas)](#integrations-and-extensions-all-personas)
 5. [Tutorials (All Personas)](#tutorials-all-personas)
 6. [Reference & Resources (All Personas)](#reference--resources-all-personas)
@@ -75,7 +77,7 @@ A task page shows how to do a **single** thing, typically by giving a short sequ
 
 - **Task Guides:** Step-by-step instructions for common tasks (deploying applications, managing resources).
 - **Configuration Management:** Designing infrastructure, managing configuration files.
-- **Lifecycle Management:** Discoverying, registering, configuring infrastructure
+- **Lifecycle Management:** Discovering, registering, configuring infrastructure
   - Discovery (MeshSync): Greenfield/Brownfield scenarios.
   - Managing Connections: Registering, updating, and deleting connections.
   - Managing Credentials: Registering, updating, and deleting credentials.
@@ -88,7 +90,7 @@ Designed for platform engineers, operators, DevOps, and other advanced users who
 
 - **Performance Optimization:** Resource usage analysis, profiling tools, tuning techniques.
 - **GitOps / DevOps & CI/CD**: Integrating Meshery with continuous integration and deployment pipelines.  
-- **Best Practices:** Recommendations for securing the Meshery, monitoring performance, managing versions.
+- **Best Practices:** Recommendations for securing Meshery, monitoring performance, managing versions.
 - **Advanced Concepts:** Advanced Meshery concepts, features, and capabilities.
 - **Air-gapped Environments:** Deploying Meshery in air-gapped environments.
 - **Troubleshooting Guides:** Common errors, debugging, tips.  
@@ -107,7 +109,7 @@ Meshery’s extensibility allows for seamless integration with existing systems 
   - **APIs:** Simple summary of Meshery's APIs.
   - **Extension Points:** Providers, plugins, adapters, modules.
 - **Integrations:** Meshery Models. Integrating Meshery with different infrastructure and systems.
-- **Extensions:** List of all of Meshery adapters, plugins, and modules for different extension points.
+- **Extensions:** List of all Meshery adapters, plugins, and modules for different extension points.
   - **Adapters:** Integrating Meshery with different infrastructure and extended capabilities.
   - **Plugins:** Extended capabilities for Meshery.
   - **Remote Providers:** Remote providers for additional functionality.
@@ -115,7 +117,7 @@ Meshery’s extensibility allows for seamless integration with existing systems 
 
 ### Tutorials (All Personas)
 
-A tutorial page shows how to accomplish a goal that is larger than a single task. Typically a tutorial page has several sections, each of which has a sequence of steps. For example, a tutorial might provide a walkthrough of a code sample that illustrates a certain feature of Kubernetes. Tutorials can include surface-level explanations, but should link to related concept topics for deep explanations.
+A tutorial page is a lesson. The author chooses the goal, the environment, and the result, and walks a learner through a guided exercise, such as building a sample design in the Meshery Playground, so the learner gains skill and confidence. A tutorial is not simply a longer or more detailed task page: task pages serve readers who bring a goal from their own work. Tutorials can include surface-level explanations, but should link to related concept topics for deep explanations. See [Choosing a Content Type]({{< ref "project/contributing/contributing-docs/content-types" >}}) for the tests that separate tutorials from task (how-to) pages.
 
 - **Tutorials:** Dedicated walk-throughs with labs and step-by-step instructions using Meshery's features.
 

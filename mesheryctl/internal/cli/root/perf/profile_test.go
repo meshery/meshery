@@ -11,6 +11,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
+	"github.com/stretchr/testify/assert"
 )
 
 var update = flag.Bool("update", false, "update golden files")
@@ -33,6 +34,15 @@ func TestProfileCmd(t *testing.T) {
 			Args: []string{"profile"},
 			URLs: []utils.MockURL{
 				{Method: "GET", URL: profileURL, Response: "profile.list.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.list.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "given pagesize 10 when profile then display profiles",
+			Args: []string{"profile", "--pagesize", "10"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL + "?pagesize=10&page=0", Response: "profile.list.response.golden", ResponseCode: 200},
 			},
 			ExpectedResponse: "profile.list.output.golden",
 			ExpectError:      false,
@@ -73,6 +83,44 @@ func TestProfileCmd(t *testing.T) {
 			ExpectedResponse: "profile.yaml.output.golden",
 			ExpectError:      false,
 		},
+		{
+			// Oracle: every endpoint and load generator of the profile is listed, not
+			// only the first one of each.
+			Name: "given a profile with several endpoints and load generators when profile view then show all of them",
+			Args: []string{"profile", "--view"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.multiEndpoints.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.multiEndpoints.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "given a profile with several load generators when profile then list all of them",
+			Args: []string{"profile"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.multiEndpoints.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.multiEndpoints.list.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "given no profiles when profile with json output then print an empty list",
+			Args: []string{"profile", "-o", "json"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "empty.json.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name: "given no profiles when profile with yaml output then print an empty list",
+			Args: []string{"profile", "-o", "yaml"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "empty.yaml.output.golden",
+			ExpectError:      false,
+		},
 	}
 
 	loggerTests := []utils.MesheryMultiURLCommamdTest{
@@ -86,10 +134,59 @@ func TestProfileCmd(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name:             "given page 0 when profile then throw invalid flag error",
+			Args:             []string{"profile", "--page", "0"},
+			URLs:             []utils.MockURL{},
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --page '0'")),
+		},
+		{
+			Name:             "given pagesize 0 when profile then throw invalid flag error",
+			Args:             []string{"profile", "--pagesize", "0"},
+			URLs:             []utils.MockURL{},
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --pagesize '0'")),
+		},
+		{
+			Name:             "given negative pagesize when profile then throw invalid flag error",
+			Args:             []string{"profile", "--pagesize", "-1"},
+			URLs:             []utils.MockURL{},
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --pagesize '-1'")),
+		},
+		{
+			Name:             "given pagesize 0 with shorthand flag when profile then throw invalid flag error",
+			Args:             []string{"profile", "-s", "0"},
+			URLs:             []utils.MockURL{},
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --pagesize '0'")),
+		},
+		{
 			Name: "given invalid output format when profile then throw error",
 			Args: []string{"profile", "-o", "invalid"},
 			URLs: []utils.MockURL{
 				{Method: "GET", URL: profileURL, Response: "profile.list.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    display.ErrInvalidOutputFormat("invalid"),
+		},
+		{
+			// With no profiles an invalid -o must still be reported, not silently
+			// swallowed by an early return.
+			Name: "given no profiles and invalid output format when profile then throw error",
+			Args: []string{"profile", "-o", "invalid"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.empty.response.golden", ResponseCode: 200},
 			},
 			ExpectedResponse: "",
 			ExpectError:      true,
@@ -108,14 +205,18 @@ func TestProfileCmd(t *testing.T) {
 			ExpectedError: func() error {
 				cmdUsed = "profile"
 
-				// Replicate the exact JSON unmarshal error using the schema type.
-				// Body matches the canonical camelCase wire form in the
-				// `profile.invalidJSON.response.golden` fixture so the inner
-				// json.Unmarshal error references `pageSize`, not `page_size`.
+				// Replicate the exact JSON unmarshal error by decoding the way
+				// fetchPerformanceProfiles does: into a value of the schema
+				// type. encoding/json's message depends on the target's shape:
+				// from Go 1.27 a pointer target drops the struct name
+				// ("Go struct field .pageSize"), so only the same target prints
+				// what the command prints on every Go release. Body matches the
+				// camelCase wire form in the `profile.invalidJSON.response.golden`
+				// fixture.
 				var response perfprofile.PerformanceProfilePage
 				innerErr := json.Unmarshal([]byte(`{"pageSize": "25"}`), &response)
 
-				return utils.ErrLoadConfig(ErrFailUnmarshal(innerErr))
+				return ErrFailUnmarshal(innerErr)
 			}(),
 		},
 		{
@@ -131,7 +232,7 @@ func TestProfileCmd(t *testing.T) {
 				cmdUsed = "profile"
 
 				body := ""
-				return utils.ErrLoadConfig(utils.ErrFailReqStatus(400, body))
+				return utils.ErrFailReqStatus(400, body)
 			}(),
 		},
 		{
@@ -144,7 +245,7 @@ func TestProfileCmd(t *testing.T) {
 			ExpectedError: func() error {
 				tokenPath := testToken + "invalid-path"
 				innerErr := fmt.Errorf("%s does not exist", tokenPath)
-				return utils.ErrLoadConfig(utils.ErrAttachAuthToken(innerErr))
+				return utils.ErrAttachAuthToken(innerErr)
 			}(),
 		},
 	}
@@ -154,4 +255,80 @@ func TestProfileCmd(t *testing.T) {
 
 	// Run tests in logger format
 	utils.RunMesheryctlMultiURLTests(t, update, PerfCmd, loggerTests, currDir, "perf", resetVariables)
+}
+
+// TestProfilesToStringArraysJoinsLoadGenerators verifies that the list table
+// shows every load generator of a profile, matching the details view.
+func TestProfilesToStringArraysJoinsLoadGenerators(t *testing.T) {
+	t.Parallel()
+
+	data := profilesToStringArrays([]perfprofile.PerformanceProfile{
+		{
+			Name:           "multi-generator-profile",
+			LoadGenerators: []string{"fortio", "wrk2"},
+		},
+	})
+
+	assert.Len(t, data, 1)
+	assert.Equal(t, "fortio, wrk2", data[0][3])
+}
+
+// TestFormatAdditionalOptions verifies that formatAdditionalOptions handles JSON strings,
+// non-string maps, plain text, and nil values safely without panicking.
+func TestFormatAdditionalOptions(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    interface{}
+		expected string
+		hasErr   bool
+	}{
+		{
+			name:     "valid JSON string",
+			input:    `{"duration":"30s"}`,
+			expected: "{\n  \"duration\": \"30s\"\n}",
+			hasErr:   false,
+		},
+		{
+			name:     "map object prevents panic",
+			input:    map[string]interface{}{"duration": "30s"},
+			expected: "{\n  \"duration\": \"30s\"\n}",
+			hasErr:   false,
+		},
+		{
+			name:     "plain string",
+			input:    "threads=2",
+			expected: "threads=2",
+			hasErr:   false,
+		},
+		{
+			name:     "nil input",
+			input:    nil,
+			expected: "",
+			hasErr:   false,
+		},
+		{
+			name:     "empty string",
+			input:    "",
+			expected: "",
+			hasErr:   false,
+		},
+		{
+			name:     "unmarshalable value returns error",
+			input:    make(chan int),
+			expected: "",
+			hasErr:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := formatAdditionalOptions(tt.input)
+			if tt.hasErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+				assert.Equal(t, tt.expected, result)
+			}
+		})
+	}
 }

@@ -1,1 +1,145 @@
 package registry
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/api/sheets/v4"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
+)
+
+func TestPublishCmd_PreRunEArgCount(t *testing.T) {
+	err := publishCmd.PreRunE(publishCmd, []string{"only-one-arg"})
+	assert.Error(t, err, "PreRunE should return error if fewer than 5 arguments are passed")
+}
+
+func TestPublishCmd_InvalidCredentials(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	err := publishCmd.RunE(publishCmd, []string{"website", "invalid-token", "some-id", "models", "imgs"})
+	assert.Error(t, err, "RunE should return error when credentials are invalid")
+}
+
+func TestWebsiteSystem_WriteFailure(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origOutputFormat := outputFormat
+	origModelsOutputPath := modelsOutputPath
+	defer func() {
+		outputFormat = origOutputFormat
+		modelsOutputPath = origModelsOutputPath
+	}()
+
+	outputFormat = "js"
+	// An invalid path that cannot be written to
+	modelsOutputPath = "/nonexistent/invalid/dir/that/cannot/exist"
+
+	err := websiteSystem()
+	assert.Error(t, err, "websiteSystem must return an error when data.js cannot be written")
+}
+
+func TestSpreadsheetRequestError_Non200Status(t *testing.T) {
+	resp := &sheets.Spreadsheet{}
+	resp.HTTPStatusCode = 403
+
+	errMsg := spreadsheetRequestError(resp, nil)
+	assert.Contains(t, errMsg, "did not succeed")
+	assert.Contains(t, errMsg, "403")
+}
+
+func TestSpreadsheetRequestError_EmptyResponse(t *testing.T) {
+	errMsg := spreadsheetRequestError(nil, nil)
+	assert.Contains(t, errMsg, "did not succeed")
+	assert.Contains(t, errMsg, "empty response")
+}
+
+func TestMesherySystem_Unsupported(t *testing.T) {
+	err := mesherySystem()
+	assert.Error(t, err, "mesherySystem should return an error as publishing to meshery is unsupported")
+	assert.Contains(t, err.Error(), "not supported")
+}
+
+func TestErrPublish_MesherySystem(t *testing.T) {
+	err := mesherySystem()
+	pubErr := ErrPublish(err, "meshery")
+	assert.Error(t, pubErr)
+	assert.Contains(t, pubErr.Error(), "publishing directly to system 'meshery' is not supported")
+}
+
+func TestRemoteProviderSystem_ModelsOutputPath(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origModels := models
+	origComponents := components
+	origModelsOutputPath := modelsOutputPath
+	origImgsOutputPath := imgsOutputPath
+	t.Cleanup(func() {
+		models = origModels
+		components = origComponents
+		modelsOutputPath = origModelsOutputPath
+		imgsOutputPath = origImgsOutputPath
+	})
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	repoDir := filepath.Join(root, "repo")
+	workDir := filepath.Join(repoDir, "mesheryctl")
+	require.NoError(t, os.MkdirAll(workDir, 0o755))
+	chdir(t, workDir)
+
+	models = []meshkitRegistryUtils.ModelCSV{
+		{
+			Registrant:       "test",
+			Model:            "sample-model",
+			ModelDisplayName: "Sample Model",
+			SVGColor:         "<svg/>",
+			SVGWhite:         "<svg/>",
+		},
+	}
+	components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+	imgsOutputPath = "imgs"
+
+	tests := []struct {
+		name              string
+		outputPath        string
+		wantModelJSONPath string
+		corruptedPath     string
+	}{
+		{
+			name:              "absolute path is used directly without parent prefix",
+			outputPath:        filepath.Join(root, "out", "models"),
+			wantModelJSONPath: filepath.Join(root, "out", "models", "sample-model", "model.json"),
+			corruptedPath:     filepath.Join(repoDir, root, "out", "models", "sample-model", "model.json"),
+		},
+		{
+			name:              "absolute path with trailing separator is cleaned",
+			outputPath:        filepath.Join(root, "out-clean", "models") + string(filepath.Separator),
+			wantModelJSONPath: filepath.Join(root, "out-clean", "models", "sample-model", "model.json"),
+			corruptedPath:     filepath.Join(repoDir, root, "out-clean", "models", "sample-model", "model.json"),
+		},
+		{
+			name:              "relative path resolves against parent directory",
+			outputPath:        filepath.Join("rel-out", "models"),
+			wantModelJSONPath: filepath.Join(repoDir, "rel-out", "models", "sample-model", "model.json"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			modelsOutputPath = tt.outputPath
+
+			err := remoteProviderSystem()
+			require.NoError(t, err)
+
+			assert.FileExists(t, tt.wantModelJSONPath)
+			if tt.corruptedPath != "" {
+				assert.NoFileExists(t, tt.corruptedPath)
+			}
+		})
+	}
+}

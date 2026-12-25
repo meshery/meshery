@@ -14,7 +14,7 @@ aliases:
 
 Meshery is a powerful, extensible engineering platform for the collaborative
 design and operation of cloud and cloud native infrastructure. Running it in
-production—as a shared, always-on management plane that teams depend on—calls
+production - as a shared, always-on management plane that teams depend on - calls
 for deliberate planning across reliability, scalability, security, and
 operability.
 
@@ -26,7 +26,7 @@ confidence in a production environment. It does not replace the
 
 {{% alert title="Who this guide is for" color="info" %}}
 Platform engineers, SREs, and operators who are standing up Meshery as a
-durable, multi-user service—whether self-hosted in a single cluster, spread
+durable, multi-user service - whether self-hosted in a single cluster, spread
 across multiple clusters and clouds, or run out-of-cluster alongside the
 infrastructure it manages.
 {{% /alert %}}
@@ -47,7 +47,7 @@ page in this set translates that architecture into production topology
 decisions.
 
 <a href="{{< static "images/meshery-architecture.webp" >}}" class="lightbox-image">
-<img src="{{< static "images/meshery-architecture.webp" >}}" width="55%" /></a>
+<img src="{{< static "images/meshery-architecture.webp" >}}" alt="Meshery Server connecting to in-cluster and out-of-cluster Kubernetes deployments and adapters" width="55%" /></a>
 
 _Figure: Meshery deploys inside or outside of a Kubernetes cluster and manages one or more clusters._
 
@@ -75,8 +75,8 @@ A few principles recur throughout this set. Keep them in mind as you make
 deployment decisions:
 
 1. **Treat the Meshery database as a cache, not a system of record.** Meshery's
-   on-disk database is ephemeral and tied to the lifetime of its Server
-   instance. Durable, long-term state lives with a
+   on-disk database is, by default, ephemeral and tied to the lifetime of its
+   Server instance. Durable, long-term state lives with a
    [Remote Provider]({{< ref "reference/extensibility/providers/index.md" >}}). Design accordingly.
 2. **Prefer a preselected Remote Provider in production.** Pinning a Remote
    Provider avoids unauthenticated Local Provider sessions and lets you control
@@ -86,7 +86,7 @@ deployment decisions:
    driven as much by the size and number of clusters it discovers (via
    [MeshSync]({{< ref "concepts/architecture/meshsync.md" >}})) as by user-facing API load.
 4. **Make connectivity explicit.** Know which ports flow in which direction
-   between Meshery Server, the Broker, and each managed cluster—especially for
+   between Meshery Server, the Broker, and each managed cluster - especially for
    out-of-cluster and multi-cloud topologies.
 5. **Observe the management plane itself.** Meshery exposes health endpoints and
    metrics; treat them as first-class signals and alert on them.

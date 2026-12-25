@@ -9,6 +9,7 @@ import (
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -236,6 +237,7 @@ func TestPromptAsyncPagination(t *testing.T) {
 
 	tests := []struct {
 		name           string
+		page           int
 		searchTerm     string
 		errNotFoundMsg string
 		apiItems       []testItem
@@ -244,6 +246,8 @@ func TestPromptAsyncPagination(t *testing.T) {
 		expectError    bool
 		expectItem     *testItem
 		errContains    string
+		errIs          error
+		errCode        string
 	}{
 		{
 			name:           "Given_Zero_Results_When_PromptAsyncPagination_Then_ErrNotFound",
@@ -254,6 +258,18 @@ func TestPromptAsyncPagination(t *testing.T) {
 			hasToken:       true,
 			expectError:    true,
 			errContains:    "No model with name 'nonexistent' found",
+		},
+		{
+			name:          "Given_Empty_Later_Page_When_PromptAsyncPagination_Then_No_More_Items",
+			page:          1,
+			searchTerm:    "stale-results",
+			apiItems:      []testItem{},
+			apiStatusCode: 200,
+			hasToken:      true,
+			expectError:   true,
+			errContains:   "No more items available",
+			errIs:         ErrNoMoreItems,
+			errCode:       "mesheryctl-1296",
 		},
 		{
 			name:       "Given_Single_Result_When_PromptAsyncPagination_Then_AutoSelect",
@@ -304,7 +320,7 @@ func TestPromptAsyncPagination(t *testing.T) {
 				t.Fatalf("Failed to marshal API response: %v", err)
 			}
 
-			mockURL := testContext.BaseURL + "/test?page=0&pagesize=10&search=" + tt.searchTerm
+			mockURL := fmt.Sprintf("%s/test?page=%d&pagesize=10&search=%s", testContext.BaseURL, tt.page, tt.searchTerm)
 			httpmock.RegisterResponder("GET", mockURL,
 				httpmock.NewStringResponder(tt.apiStatusCode, string(mApiResponse)))
 
@@ -314,6 +330,7 @@ func TestPromptAsyncPagination(t *testing.T) {
 			err = PromptAsyncPagination(
 				DisplayDataAsync{
 					UrlPath:        "test",
+					Page:           tt.page + 1,
 					SearchTerm:     tt.searchTerm,
 					ErrNotFoundMsg: tt.errNotFoundMsg,
 				},
@@ -323,9 +340,17 @@ func TestPromptAsyncPagination(t *testing.T) {
 			)
 
 			if tt.expectError {
-				assert.Error(t, err)
+				if !assert.Error(t, err) {
+					return
+				}
+				if tt.errIs != nil {
+					assert.ErrorIs(t, err, tt.errIs)
+				}
 				if tt.errContains != "" {
-					assert.Contains(t, err.Error(), tt.errContains)
+					assert.ErrorContains(t, err, tt.errContains)
+				}
+				if tt.errCode != "" {
+					assert.Equal(t, tt.errCode, errors.GetCode(err))
 				}
 			} else {
 				assert.NoError(t, err)
@@ -336,4 +361,66 @@ func TestPromptAsyncPagination(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestListAsyncPaginationErrorNamesTheRequestedPage(t *testing.T) {
+	utils.SetupContextEnv(t)
+	utils.StartMockery(t)
+	testContext := utils.NewTestHelper(t)
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = "Not Set" }()
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	// --page is one-based, the API's page parameter is zero-based.
+	for _, page := range []int{1, 3} {
+		t.Run(fmt.Sprintf("page %d", page), func(t *testing.T) {
+			httpmock.RegisterResponder("GET",
+				fmt.Sprintf("%s/test?page=%d&pagesize=2", testContext.BaseURL, page-1),
+				httpmock.NewStringResponder(500, `{"error":"boom"}`))
+
+			err := ListAsyncPagination(DisplayDataAsync{
+				PageSize: 2,
+				Page:     page,
+				UrlPath:  "test",
+				DataType: "items",
+				IsPage:   true,
+				Header:   []string{"ID"},
+			}, func(data *[]struct{}) ([][]string, int64) { return nil, 0 })
+
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), fmt.Sprintf("failed to fetch data for page %d:", page))
+		})
+	}
+}
+
+func TestHandlePaginationAsyncErrorNamesTheLaterPage(t *testing.T) {
+	utils.SetupContextEnv(t)
+	utils.StartMockery(t)
+	testContext := utils.NewTestHelper(t)
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = "Not Set" }()
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	// Page 1 (API page 0) loads, the handler asks for the next page, and page 2
+	// (API page 1) fails, so the error must name the page reached by the loop.
+	httpmock.RegisterResponder("GET", testContext.BaseURL+"/test?page=0&pagesize=2",
+		httpmock.NewStringResponder(200, `[]`))
+	httpmock.RegisterResponder("GET", testContext.BaseURL+"/test?page=1&pagesize=2",
+		httpmock.NewStringResponder(500, `{"error":"boom"}`))
+
+	var handled []int
+	err := HandlePaginationAsync(DisplayDataAsync{
+		PageSize: 2,
+		Page:     1,
+		UrlPath:  "test",
+		DataType: "items",
+		IsPage:   true,
+	}, func(_ *[]struct{}, currentPage int, _ int) (bool, error) {
+		handled = append(handled, currentPage)
+		return true, nil
+	})
+
+	assert.Equal(t, []int{0}, handled, "only the first page should reach the handler")
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to fetch data for page 2:")
 }

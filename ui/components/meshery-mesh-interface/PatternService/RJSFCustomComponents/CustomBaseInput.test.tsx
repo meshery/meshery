@@ -130,6 +130,35 @@ describe('CustomBaseInput', () => {
     expect(onChange).toHaveBeenCalledWith(encodeURIComponent('foo bar'));
   });
 
+  it('displays the decoded value when x-encode-in-uri is enabled', () => {
+    render(
+      <BaseInput
+        id="input1"
+        label="Info"
+        value={encodeURIComponent('100% uptime')}
+        schema={{ 'x-encode-in-uri': true }}
+        options={{}}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('textfield')).toHaveValue('100% uptime');
+  });
+
+  it('displays a stored value that was never encoded instead of crashing', () => {
+    // Catalog data written by another client may hold plain text with a `%`.
+    render(
+      <BaseInput
+        id="input1"
+        label="Info"
+        value="100% uptime"
+        schema={{ 'x-encode-in-uri': true }}
+        options={{}}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('textfield')).toHaveValue('100% uptime');
+  });
+
   it('shows error tooltip when rawErrors are present', () => {
     render(
       <BaseInput
@@ -137,6 +166,40 @@ describe('CustomBaseInput', () => {
         label="Name"
         value="alice"
         rawErrors={['required']}
+        schema={{}}
+        options={{}}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('textfield')).toHaveAttribute('data-error', 'true');
+    expect(screen.getByTestId('error-icon')).toBeInTheDocument();
+  });
+
+  it('hides the error icon and error state when hideError is true', () => {
+    render(
+      <BaseInput
+        id="input1"
+        label="Name"
+        value="alice"
+        rawErrors={['required']}
+        hideError={true}
+        schema={{}}
+        options={{}}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('textfield')).toHaveAttribute('data-error', 'false');
+    expect(screen.queryByTestId('error-icon')).not.toBeInTheDocument();
+  });
+
+  it('shows the error icon when hideError is false', () => {
+    render(
+      <BaseInput
+        id="input1"
+        label="Name"
+        value="alice"
+        rawErrors={['required']}
+        hideError={false}
         schema={{}}
         options={{}}
         onChange={vi.fn()}

@@ -1,0 +1,60 @@
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import MesheryResultDialog from './MesheryResultDialog';
+
+vi.mock('@sistent/sistent', () => {
+  const styled = (Component: any) => () => (props: any) => {
+    const { children } = props;
+    return <Component>{children}</Component>;
+  };
+  const Passthrough = ({ children }: any) => <div>{children}</div>;
+  return {
+    styled,
+    Grid2: Passthrough,
+    Table: ({ children }: any) => <table>{children}</table>,
+    TableBody: ({ children }: any) => <tbody>{children}</tbody>,
+    TableRow: ({ children }: any) => <tr>{children}</tr>,
+    TableCell: ({ children }: any) => <td>{children}</td>,
+    Typography: ({ children }: any) => <h6>{children}</h6>,
+    NoSsr: ({ children }: any) => <>{children}</>,
+  };
+});
+
+vi.mock('./general/MesheryChartDialog', () => ({
+  default: ({ content }: any) => <div>{content}</div>,
+}));
+
+describe('MesheryResultDialog', () => {
+  it('separates the heading from the 1-based index', () => {
+    const rowData = {
+      name: 'test',
+      runner_results: {
+        DurationHistogram: { Avg: 1, Max: 2 },
+        kubernetes: {
+          server_version: 'v1',
+          nodes: [{ uniqueID: 'a' }, { uniqueID: 'b' }],
+        },
+        'detected-meshes': { istio: '1.0', linkerd: '2.0' },
+      },
+    };
+    render(<MesheryResultDialog rowData={rowData} close={() => {}} />);
+    expect(screen.getByText('Node 1')).toBeTruthy();
+    expect(screen.getByText('Node 2')).toBeTruthy();
+    expect(screen.getByText('Service Mesh 1')).toBeTruthy();
+    expect(screen.getByText('Service Mesh 2')).toBeTruthy();
+  });
+
+  it('shows no numbered service mesh row when a single mesh is detected', () => {
+    const rowData = {
+      name: 'test',
+      runner_results: {
+        DurationHistogram: { Avg: 1, Max: 2 },
+        kubernetes: { server_version: 'v1', nodes: [{ uniqueID: 'a' }] },
+        'detected-meshes': { istio: '1.0' },
+      },
+    };
+    render(<MesheryResultDialog rowData={rowData} close={() => {}} />);
+    expect(screen.queryByText('Service Mesh 1')).toBeNull();
+  });
+});

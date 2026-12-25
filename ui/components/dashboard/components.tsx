@@ -12,8 +12,11 @@ import {
   DeleteIcon,
   DragIcon,
   type Theme,
+  useMediaQuery,
 } from '@sistent/sistent';
+import { useSelector } from 'react-redux';
 
+import type { RootState } from '../../store';
 import { iconMedium } from 'css/icons.styles';
 import { ActionButton } from './style';
 
@@ -91,7 +94,10 @@ export const AddWidgetsToLayoutPanel = ({
           >
             <Stack direction="row" alignItems="center" justifyContent="space-between">
               <Typography variant="button">{widget.title}</Typography>
-              <IconButton onClick={() => onAddWidget(widget, key)}>
+              <IconButton
+                aria-label={`Add ${widget.title}`}
+                onClick={() => onAddWidget(widget, key)}
+              >
                 <AddIcon {...iconsProps} />
               </IconButton>
             </Stack>
@@ -164,10 +170,11 @@ type LayoutActionButtonProps = {
     width?: string | number;
     height?: string | number;
   }>;
-  label: React.ReactNode;
+  label: string;
   action: () => void;
   description: React.ReactNode;
   isShown: boolean;
+  alwaysShowLabel?: boolean;
 };
 
 export const LayoutActionButton = ({
@@ -176,17 +183,38 @@ export const LayoutActionButton = ({
   action,
   description,
   isShown,
+  alwaysShowLabel = false,
 }: LayoutActionButtonProps) => {
   const theme = useTheme();
   const iconsProps = actionIconProps(theme);
+  const { isDrawerCollapsed } = useSelector((state: RootState) => state.ui);
+  const isSmallTablet = useMediaQuery(theme.breakpoints.down('md'));
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
   if (!isShown) {
     return null;
   }
 
+  // `describeChild` makes the tooltip the button's accessible description, not
+  // its name. Without it, CustomTooltip (which passes MUI a non-string title)
+  // sets aria-labelledby on the child while the tooltip is open, so hovering
+  // "Cancel" renames the button to its description text.
+  if (!alwaysShowLabel && ((isSmallTablet && !isDrawerCollapsed) || isMobile)) {
+    return (
+      <CustomTooltip title={description} variant="standard" describeChild>
+        <ActionButton
+          variant="text"
+          onClick={action}
+          aria-label={label}
+          endIcon={<Icon {...iconsProps} />}
+        ></ActionButton>
+      </CustomTooltip>
+    );
+  }
+
   return (
     <ActionButton variant="text" onClick={action} endIcon={<Icon {...iconsProps} />}>
-      <CustomTooltip title={description} variant="standard">
+      <CustomTooltip title={description} variant="standard" describeChild>
         <div>{label}</div>
       </CustomTooltip>
     </ActionButton>
@@ -213,10 +241,10 @@ export const LayoutWidget = ({ widget, removeWidget, isEditMode }: LayoutWidgetP
           display="flex"
           backgroundColor={theme.palette.background.default}
         >
-          <IconButton onClick={() => removeWidget(widget.key)}>
+          <IconButton aria-label="Remove widget" onClick={() => removeWidget(widget.key)}>
             <DeleteIcon {...iconsProps} {...iconMedium} />
           </IconButton>
-          <IconButton className="react-grid-dragHandleExample">
+          <IconButton aria-label="Drag widget" className="react-grid-dragHandleExample">
             <DragIcon fill={iconsProps.fill} {...iconMedium} />
           </IconButton>
         </Box>

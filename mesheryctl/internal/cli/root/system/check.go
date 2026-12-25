@@ -16,17 +16,21 @@ package system
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 
-	dockerclient "github.com/docker/docker/client"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
@@ -34,12 +38,13 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/handlers"
 	"github.com/meshery/meshery/server/models"
-	meshkitutils "github.com/meshery/meshkit/utils"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
+	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	dockerclient "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -51,9 +56,9 @@ var (
 type cmdSystemCheckFlags struct {
 	Preflight      bool   `json:"preflight" validate:"boolean"`
 	Pre            bool   `json:"pre" validate:"boolean"`
-	ComponentsFlag bool   `json:"componentsFlag" validate:"boolean"`
-	AdaptersFlag   bool   `json:"adaptersFlag" validate:"boolean"`
-	OperatorsFlag  bool   `json:"operatorsFlag" validate:"boolean"`
+	ComponentsFlag bool   `json:"components" validate:"boolean"`
+	AdaptersFlag   bool   `json:"adapters" validate:"boolean"`
+	OperatorsFlag  bool   `json:"operator" validate:"boolean"`
 	Adapter        string `json:"adapter" validate:"omitempty"`
 }
 
@@ -77,6 +82,15 @@ type HealthCheckOptions struct {
 	RunComponentChecks bool
 	// if RunOperatorChecks is true we run operator checks
 	RunOperatorChecks bool
+	// if SkipKubernetesVersionChecks is true the Kubernetes/kubectl minimum
+	// version checks are skipped. Teardown commands set it so an outdated
+	// cluster or kubectl cannot block the removal of an existing installation.
+	SkipKubernetesVersionChecks bool
+	// if AggregateFailures is true (mesheryctl system doctor) a failed server
+	// version check is logged and counted toward the consolidated verdict and the
+	// independent CLI version check still runs. Ordinary `system check` leaves it
+	// false so a server version error is returned and the command exits non-zero.
+	AggregateFailures bool
 }
 
 type HealthChecker struct {
@@ -122,12 +136,19 @@ var linkDocCheck = map[string]string{
 	"caption": "Usage of mesheryctl system check",
 }
 
+var checkUsageMsg = "Usage: mesheryctl system check [flags]\nRun 'mesheryctl system check --help' to see detailed help message"
+
 var checkCmd = &cobra.Command{
 	Use:   "check",
 	Short: "Pre-deployment and post-deployment healthchecks for Meshery",
 	Long: `Verify environment pre/post-deployment of Meshery.
-Find more information at: https://docs.meshery.io/reference/references/mesheryctl/system/check`,
-	Args: cobra.MaximumNArgs(1),
+Find more information at: https://docs.meshery.io/reference/mesheryctl/system/check`,
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", checkUsageMsg))
+		}
+		return nil
+	},
 	Example: `
 // Run all system checks for both pre and post-deployment scenarios
 mesheryctl system check
@@ -165,6 +186,7 @@ mesheryctl system check --operator
 
 		runPreflightCheck := systemCheckFlags.Pre || systemCheckFlags.Preflight
 		if runPreflightCheck {
+			failure = 0
 			err := hc.RunPreflightHealthChecks()
 			if err != nil {
 				return err
@@ -178,6 +200,11 @@ mesheryctl system check --operator
 				suffix = "not met"
 			}
 			utils.Log.Info(fmt.Sprintf(output, prefix, suffix))
+			if failure > 0 {
+				// The checks above already explain what failed.
+				cmd.SilenceUsage = true
+				return ErrPrerequisitesNotMet(failure)
+			}
 			return nil
 		}
 
@@ -300,43 +327,66 @@ func wrapDockerStartError(err error) error {
 	return ErrDockerStart(errors.Wrapf(err, "failed to start Docker "))
 }
 
+// dockerPingTimeout keeps an unresponsive remote daemon from blocking the check.
+var dockerPingTimeout = 5 * time.Second
+
+// isDockerAccessError reports a permission or certificate error. The Docker client
+// calls these connection failures too, the same as when Docker is stopped.
+func isDockerAccessError(err error) bool {
+	if errors.Is(err, fs.ErrPermission) {
+		return true
+	}
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		return true
+	}
+	// crypto/tls sets this when the server rejects the certificate.
+	for err != nil {
+		var opErr *net.OpError
+		if !errors.As(err, &opErr) {
+			return false
+		}
+		if opErr.Op == "remote error" {
+			return true
+		}
+		err = opErr.Err
+	}
+	return false
+}
+
 // Run healthchecks to verify if docker is running and active
 func (hc *HealthChecker) runDockerHealthChecks() error {
 	if hc.Options.PrintLogs {
 		utils.Log.Info("\nDocker \n--------------")
 	}
-	endpointParts := strings.Split(hc.context.GetEndpoint(), ":")
+	isLocalhost := isLocalhostEndpoint(hc.context.GetEndpoint())
 
 	// Check whether docker daemon is running using Docker client API
-	dockerCli, err := dockerclient.NewClientWithOpts(dockerclient.FromEnv, dockerclient.WithAPIVersionNegotiation())
+	dockerCli, err := utils.NewDockerAPIClient()
 	if err != nil {
-		if endpointParts[1] != "//localhost" {
-			return wrapDockerContextError(err, hc)
+		// Bad Docker settings, like a missing context. Starting Docker won't fix that.
+		if hc.Options.IsPreRunE || !hc.Options.PrintLogs {
+			return ErrDockerContext(err)
 		}
-		if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
-			utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
-			//If preRunExecution and the current platform is docker then we trigger docker installation
-			//No auto installation of docker for windows
-			if runtime.GOOS == "windows" {
-				return wrapDockerNotRunningError(err, hc)
-			}
-			err = utils.Startdockerdaemon(hc.Options.Subcommand)
-			if err != nil {
-				return wrapDockerStartError(err)
-			}
-		} else if hc.Options.PrintLogs { // warn incase of printing logs
-			utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
-		} else { // else we're supposed to grab errors
-			return ErrDockerUnknown(err)
-		}
+		utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
 		if hc.context.Platform == platformDocker {
 			failure++
 		}
 	} else {
+		defer func() { _ = dockerCli.Close() }()
+
 		// Try to ping the Docker daemon to verify it's actually running
-		_, err = dockerCli.Ping(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), dockerPingTimeout)
+		defer cancel()
+		_, err = dockerCli.Ping(ctx)
 		if err != nil {
-			if endpointParts[1] != "//localhost" {
+			connFailed := dockerclient.IsErrConnectionFailed(err)
+			// Docker answered with an error, timed out or refused access, so starting it won't help
+			startWontHelp := !connFailed || isDockerAccessError(err)
+			if hc.Options.IsPreRunE && startWontHelp {
+				return ErrDockerContext(err)
+			}
+			if !isLocalhost && (!hc.Options.PrintLogs || connFailed) {
 				return wrapDockerContextError(err, hc)
 			}
 			if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
@@ -349,7 +399,11 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 					return wrapDockerStartError(err)
 				}
 			} else if hc.Options.PrintLogs { // warn incase of printing logs
-				utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
+				if startWontHelp {
+					utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
+				} else {
+					utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
+				}
 			} else { // else we're supposed to grab errors
 				return ErrDockerUnknown(err)
 			}
@@ -370,6 +424,18 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 	}
 
 	return nil
+}
+
+// isLocalhostEndpoint uses the parsed hostname so an empty or malformed
+// endpoint cannot cause an indexing panic when Docker is unavailable.
+func isLocalhostEndpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return false
+	}
+	// A loopback IP (127.0.0.0/8, ::1) is as local as localhost, so it must not
+	// be treated as a remote Docker endpoint.
+	return isLoopbackHost(u.Hostname())
 }
 
 // Run healthchecks to verify if kubernetes client can be initialized and can be queried
@@ -481,6 +547,11 @@ func (hc *HealthChecker) runKubernetesHealthChecks() error {
 	if err := hc.runKubernetesAPIHealthCheck(); err != nil {
 		return err
 	}
+	// Teardown has to work against an outdated cluster or kubectl, so the
+	// minimum version checks are skipped there.
+	if hc.Options.SkipKubernetesVersionChecks {
+		return nil
+	}
 	// Run k8s plus kubectl minimum version healthchecks
 	err = hc.runKubernetesVersionHealthCheck()
 	return err
@@ -501,52 +572,77 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 		return err
 	}
 
-	client := &http.Client{}
+	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	// failed to fetch response for server version
-	if err != nil || resp.StatusCode != 200 {
+	if err != nil {
 		if hc.Options.PrintLogs { // log if we're supposed to
+			failure++
 			utils.Log.Info("!! failed to check Meshery Server version. try starting Meshery with `mesheryctl system start`")
 			skipServerLogs = true
 		} else {
 			return err
 		}
+	} else {
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			if hc.Options.PrintLogs {
+				failure++
+				utils.Log.Info("!! failed to check Meshery Server version. try starting Meshery with `mesheryctl system start`")
+				skipServerLogs = true
+			} else {
+				return utils.ErrResponseStatus(resp.StatusCode)
+			}
+		}
 	}
 
-	// skip this part as we failed to get a response from the api
 	if !skipServerLogs {
-		// needs multiple defer as Body.Close needs a valid response
-		defer func() { _ = resp.Body.Close() }()
-		data, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return errors.Errorf("\n  Invalid response: %v", err)
-		}
-
-		err = json.Unmarshal(data, &serverVersion)
-		if err != nil {
-			return errors.Errorf("\n  Unable to unmarshal data: %v", err)
-		}
-
-		isOutdated, _, err := handlers.CheckLatestVersion(serverVersion.GetBuild())
-		if err != nil {
-			return err
-		}
-		if hc.Options.PrintLogs { // log if we're supposed to
-			if !*isOutdated {
-				utils.Log.Infof("✓ Meshery Server is up-to-date (stable-%s)", serverVersion.GetBuild())
-			} else {
-				utils.Log.Info("!! Meshery Server is not up-to-date")
+		serverErr := func() error {
+			data, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return errors.Errorf("\n  Invalid response: %v", err)
 			}
-		} else { // else we grab the error
-			if *isOutdated {
+
+			err = json.Unmarshal(data, &serverVersion)
+			if err != nil {
+				return errors.Errorf("\n  Unable to unmarshal data: %v", err)
+			}
+			// A body of null decodes without error but leaves serverVersion nil.
+			if serverVersion == nil {
+				return errors.New("\n  Invalid response: the server returned no version information")
+			}
+
+			isOutdated, _, err := handlers.CheckLatestVersionWith(serverVersion.GetBuild(), boundedReleaseLookup)
+			if err != nil {
+				return err
+			}
+			if hc.Options.PrintLogs {
+				if isOutdated != nil && !*isOutdated {
+					utils.Log.Infof("✓ Meshery Server is up-to-date (stable-%s)", serverVersion.GetBuild())
+				} else {
+					failure++
+					utils.Log.Info("!! Meshery Server is not up-to-date")
+				}
+			} else if isOutdated != nil && *isOutdated {
 				return errors.New("!! Meshery Server is not up-to-date")
 			}
+			return nil
+		}()
+		if serverErr != nil {
+			if shouldSurfaceServerVersionError(hc.Options.PrintLogs, hc.Options.AggregateFailures) {
+				return serverErr
+			}
+			// doctor: fold the failure into the consolidated verdict and keep
+			// running the independent CLI version check below.
+			failure++
+			utils.Log.Infof("!! failed to check Meshery Server version: %s", strings.TrimSpace(serverErr.Error()))
 		}
 	}
 
-	latestVersions, err := meshkitutils.GetLatestReleaseTagsSorted(c.GetMesheryGitHubOrg(), c.GetMesheryGitHubRepo())
+	latestVersions, err := boundedReleaseLookup(c.GetMesheryGitHubOrg(), c.GetMesheryGitHubRepo())
 	if err != nil {
 		if hc.Options.PrintLogs { // log if we're supposed to
+			failure++
 			utils.Log.Info("!! failed to fetch latest release tag of mesheryctl")
 			// skip further for client as we failed to check latest tag on github
 			return nil
@@ -562,6 +658,7 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 		if latest == version {
 			utils.Log.Infof("✓ CLI is up-to-date (stable-%s)", version)
 		} else {
+			failure++
 			utils.Log.Infof("!! CLI is not up-to-date (stable-%s)", version)
 		}
 	} else { // else we grab the error
@@ -571,6 +668,15 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 	}
 
 	return nil
+}
+
+// shouldSurfaceServerVersionError reports whether a non-nil server version
+// error must be returned (so the command exits non-zero) rather than only
+// logged and counted toward a verdict. Ordinary `system check` (PrintLogs, no
+// aggregation) surfaces it; `system doctor` sets AggregateFailures to fold it
+// into the consolidated verdict and keep running the CLI version check.
+func shouldSurfaceServerVersionError(printLogs, aggregateFailures bool) bool {
+	return !printLogs || !aggregateFailures
 }
 
 // runComponentsHealthChecks runs health checks for Adapters, Operator, and all deployments in meshery ecosystem
@@ -600,6 +706,82 @@ func isBrokerPodName(cleanedName string) bool {
 	return slices.Contains(brokerPodNames, cleanedName)
 }
 
+// isPodHealthy reports whether a pod is Running with a true Ready condition.
+// Presence of a pod is not enough: a Pending or Failed pod is not healthy.
+func isPodHealthy(pod corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodRunning {
+		return false
+	}
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type == corev1.PodReady {
+			return cond.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+func isMesheryOperatorPod(pod *corev1.Pod, owner *v1.OwnerReference, cleanName string) bool {
+	if owner == nil || owner.APIVersion != "apps/v1" || owner.Kind != "ReplicaSet" {
+		return false
+	}
+
+	const operatorRepository = "meshery/meshery-operator"
+	hasOperatorName := cleanName == operatorPod || pod.Labels["app.kubernetes.io/name"] == operatorPod
+
+	return slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
+		repository, _, _ := strings.Cut(container.Image, "@")
+		if tag := strings.LastIndex(repository, ":"); tag > strings.LastIndex(repository, "/") {
+			repository = repository[:tag]
+		}
+
+		mirroredImage := strings.HasSuffix(repository, "/"+operatorRepository)
+		if strings.TrimPrefix(repository, "docker.io/") == operatorRepository ||
+			(hasOperatorName && mirroredImage) {
+			return true
+		}
+
+		return slices.Equal(container.Command, []string{"/manager"}) &&
+			(hasOperatorName || (container.Name == "manager" && mirroredImage))
+	})
+}
+
+const (
+	operatorPod = "meshery-operator"
+	meshSyncPod = "meshery-meshsync"
+	brokerPod   = "meshery-broker"
+)
+
+func componentPodStatus(pods []corev1.Pod) map[string]bool {
+	// A missing key means no pod matched. Keep a component ready if any of its
+	// replicas is ready, regardless of the order in which the pods are listed.
+	podReadiness := make(map[string]bool)
+	for _, pod := range pods {
+		owner := v1.GetControllerOfNoCopy(&pod)
+		if owner != nil && owner.Kind == "Job" {
+			continue
+		}
+
+		name := utils.GetCleanPodName(pod.GetName())
+		switch {
+		case isMesheryOperatorPod(&pod, owner, name):
+			name = operatorPod
+		case slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool {
+			return container.Name == "meshery"
+		}):
+			continue
+		case isBrokerPodName(name):
+			name = brokerPod
+		case name == meshSyncPod:
+		default:
+			continue
+		}
+		if !podReadiness[name] {
+			podReadiness[name] = pod.DeletionTimestamp == nil && isPodHealthy(pod)
+		}
+	}
+	return podReadiness
+}
+
 // runOperatorHealthChecks executes health-checks for Operators
 func (hc *HealthChecker) runOperatorHealthChecks() error {
 	if hc.Options.PrintLogs {
@@ -616,45 +798,32 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 		return err
 	}
 
-	operatorCheck := false
-	brokerCheck := false
-	meshsyncCheck := false
-
-	// Traverse the list of pods and check if the operator, broker and meshsync are running
-	// This loop is made because if the clusterIP is not public, then it can't be accessed from outside the cluster
-	for _, pod := range podList.Items {
-		name := utils.GetCleanPodName(pod.GetName())
-
-		if name == "meshery-operator" {
-			operatorCheck = true
+	podReadiness := componentPodStatus(podList.Items)
+	if ready, found := podReadiness[operatorPod]; !ready {
+		if found {
+			return ErrOperatorPodsUnready()
 		}
+		return ErrOperatorPodsMissing()
+	}
+	utils.Log.Info("✓ Meshery Operator is running")
 
-		if isBrokerPodName(name) {
-			brokerCheck = true
+	checkDependency := func(name, component string) bool {
+		ready, found := podReadiness[name]
+		switch {
+		case ready:
+			utils.Log.Infof("✓ %s is running", component)
+		case found:
+			utils.Log.Infof("!! %s has no ready pods", component)
+		default:
+			utils.Log.Infof("!! %s is not running", component)
 		}
-
-		if name == "meshery-meshsync" {
-			meshsyncCheck = true
+		if !ready {
+			failure++
 		}
+		return ready
 	}
-
-	if !operatorCheck {
-		return errors.New("!! Meshery Operator is not running")
-	} else {
-		utils.Log.Info("✓ Meshery Operator is running")
-	}
-
-	if !meshsyncCheck {
-		utils.Log.Info("!! Meshsync is not running")
-	} else {
-		utils.Log.Info("✓ Meshsync is running")
-	}
-
-	if !brokerCheck {
-		utils.Log.Info("!! Meshery Broker is not running")
-	} else {
-		utils.Log.Info("✓ Meshery Broker is running")
-
+	checkDependency(meshSyncPod, "Meshsync")
+	if checkDependency(brokerPod, "Meshery Broker") {
 		// Check if broker CR contains Status.Endpoint object with External and Internal parts
 		const (
 			brokerGroup    = "meshery.io"
@@ -670,19 +839,24 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 
 		brokerCR, err := clientMesh.DynamicKubeClient.Resource(brokerGVR).Namespace(utils.MesheryNamespace).Get(context.Background(), brokerName, v1.GetOptions{})
 		if err != nil {
+			failure++
 			utils.Log.Info("!! Could not retrieve Meshery Broker CR")
 		} else {
 			// Check if status.endpoint exists with external and internal parts
 			status, found, err := unstructured.NestedMap(brokerCR.Object, "status")
 			if err != nil {
+				failure++
 				utils.Log.Infof("!! Error parsing Meshery Broker CR status: %v", err)
 			} else if !found {
+				failure++
 				utils.Log.Info("!! Meshery Broker CR does not contain Status section")
 			} else {
 				endpoint, endpointFound, err := unstructured.NestedMap(status, "endpoint")
 				if err != nil {
+					failure++
 					utils.Log.Infof("!! Error parsing Meshery Broker CR status.endpoint: %v", err)
 				} else if !endpointFound {
+					failure++
 					utils.Log.Info("!! Meshery Broker CR does not contain Status.Endpoint")
 				} else {
 					external, externalFound, _ := unstructured.NestedString(endpoint, "external")
@@ -691,6 +865,7 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 					if externalFound && internalFound && external != "" && internal != "" {
 						utils.Log.Infof("✓ Meshery Broker CR contains Status.Endpoint (External: %s, Internal: %s)", external, internal)
 					} else {
+						failure++
 						missingParts := []string{}
 						if !externalFound || external == "" {
 							missingParts = append(missingParts, "External")
@@ -711,10 +886,16 @@ func (hc *HealthChecker) runOperatorHealthChecks() error {
 // runAdapterHealthChecks executes health-checks for Adapters
 // If no adapter is specified all the adapters are checked
 func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
-	url := hc.mctlCfg.GetBaseMesheryURL()
-	client := &http.Client{}
+	baseURL := hc.mctlCfg.GetBaseMesheryURL()
+	client := &http.Client{Timeout: 10 * time.Second}
 	var adapters []*models.Adapter
-	prefs, err := utils.GetSessionData(hc.mctlCfg)
+	// Bound session discovery so a server that accepts the connection but never
+	// answers /api/system/sync fails the diagnostic instead of hanging it. The
+	// deadline is scoped to this request; it does not change GetSessionData for
+	// other mesheryctl commands.
+	sessionCtx, cancelSession := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelSession()
+	prefs, err := utils.GetSessionDataWithContext(sessionCtx, hc.mctlCfg)
 	if err != nil {
 		return err
 	}
@@ -730,39 +911,42 @@ func (hc *HealthChecker) runAdapterHealthChecks(adapterName string) error {
 		}
 	}
 	if len(adapters) == 0 {
+		if adapterName != "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("adapter %q is not configured in the current context", adapterName))
+		}
 		utils.Log.Info("- No components configured in current context")
 		return nil
 	}
 	for _, adapter := range adapters {
 		name := adapter.Location
-		skipAdapter := false
-		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", url, name), nil)
+		req, err := utils.NewRequest("GET", fmt.Sprintf("%s/api/system/adapters?adapter=%s", baseURL, url.QueryEscape(name)), nil)
 		if err != nil {
 			return err
 		}
 		resp, err := client.Do(req)
 		if err != nil {
 			if hc.Options.PrintLogs { // incase we're printing logs
+				failure++
 				utils.Log.Infof("!! failed to connect to Meshery Adapter for %s ", name)
-				skipAdapter = true
 			} else { // or we're supposed to grab the errors
 				return utils.ErrFailedToConnectAdapter(name, err)
 			}
 			continue
 		}
-		if !skipAdapter {
-			// needs multiple defer as Body.Close needs a valid response
-			defer func() { _ = resp.Body.Close() }()
-			if resp.StatusCode != 200 {
-				if hc.Options.PrintLogs { // incase we're printing logs
-					utils.Log.Infof("!! Meshery Adapter for %s is running but not reachable", name)
-				} else { // or we're supposed to grab the errors
-					return utils.ErrAdapterNotReachable(name)
-				}
-			} else { // if status == 200 we check if we are supposed to print logs
-				if hc.Options.PrintLogs { // incase we're printing logs
-					utils.Log.Infof("✓ %s adapter is running and reachable", name)
-				}
+
+		statusCode := resp.StatusCode
+		_ = resp.Body.Close()
+
+		if statusCode != http.StatusOK {
+			if hc.Options.PrintLogs { // incase we're printing logs
+				failure++
+				utils.Log.Infof("!! Meshery Adapter for %s is running but not reachable", name)
+			} else { // or we're supposed to grab the errors
+				return utils.ErrAdapterNotReachable(name)
+			}
+		} else { // if status == 200 we check if we are supposed to print logs
+			if hc.Options.PrintLogs { // incase we're printing logs
+				utils.Log.Infof("✓ %s adapter is running and reachable", name)
 			}
 		}
 	}

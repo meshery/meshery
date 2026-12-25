@@ -9,6 +9,7 @@ import {
 } from '@meshery/schemas/mesheryApi';
 import { useCallback, useMemo } from 'react';
 import { api, mesheryApiPath } from './index';
+import { appendInvalidatesTags } from './utils';
 
 // These must match the tag types declared on the shared `mesheryApi`
 // (see @meshery/schemas/mesheryApi) — the connections list query
@@ -163,9 +164,9 @@ const wrapConnectionIdLazyQuery = (endpoint: {
 // list refetch so the new MeshSync mode is reflected immediately.
 const connectionActionsApi = api.enhanceEndpoints({
   endpoints: {
-    performConnectionAction: {
-      invalidatesTags: [TAGS.CONNECTIONS],
-    },
+    performConnectionAction: appendInvalidatesTags('performConnectionAction', {
+      type: TAGS.CONNECTIONS,
+    }),
   },
 });
 export const { usePerformConnectionActionMutation } = connectionActionsApi;
@@ -215,7 +216,7 @@ export const useLazyGetConnectionsQuery = () => {
     trigger(
       {
         page: queryArg?.page?.toString(),
-        pagesize: queryArg?.pagesize?.toString(),
+        pageSize: (queryArg?.pageSize ?? queryArg?.pagesize)?.toString(),
         search: queryArg?.search,
         order: queryArg?.order,
         status: queryArg?.status,

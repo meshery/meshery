@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/viewoutput"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/spf13/cobra"
@@ -25,7 +25,7 @@ var viewModelCmd = &cobra.Command{
 	Use:   "view",
 	Short: "View model",
 	Long: `View a model queried by its name or ID
-Find more information at: https://docs.meshery.io/reference/references/mesheryctl/model/view`,
+Find more information at: https://docs.meshery.io/reference/mesheryctl/model/view`,
 	Example: `
 // View a specific model from current provider by using [model-name] or [model-id] in default format yaml
 mesheryctl model view [model-name]
@@ -37,16 +37,19 @@ mesheryctl model view [model-name] --output-format [json|yaml]
 mesheryctl model view [model-name] --output-format [json|yaml] --save
 `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		modelViewFlags.OutputFormat = strings.ToLower(strings.TrimSpace(modelViewFlags.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelViewFlags)
 	},
 	Args: func(_ *cobra.Command, args []string) error {
-		if len(args) != 1 {
+		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 			return utils.ErrInvalidArgument(errors.New(errInvalidArg))
 		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		modelNameOrId := args[0]
+		modelNameOrId := strings.TrimSpace(args[0])
 
 		var selectedModel *model.ModelDefinition
 		var err error
@@ -69,35 +72,32 @@ mesheryctl model view [model-name] --output-format [json|yaml] --save
 			return nil
 		}
 
-		outputFormatterFactory := display.OutputFormatterFactory[*model.ModelDefinition]{}
-		outputFormatter, err := outputFormatterFactory.New(strings.ToLower(modelViewFlags.OutputFormat), selectedModel)
-		if err != nil {
-			return err
-		}
-
-		err = outputFormatter.WithOutput(cmd.OutOrStdout()).Display()
-		if err != nil {
-			return err
-		}
+		savePath := ""
 
 		if modelViewFlags.Save {
-			outputFormatterSaverFactory := display.OutputFormatterSaverFactory[*model.ModelDefinition]{}
-			outputFormatterSaver, err := outputFormatterSaverFactory.New(modelViewFlags.OutputFormat, outputFormatter)
-			if err != nil {
-				return err
+			modelString := utils.SanitizeFileName(fmt.Sprintf("%v", selectedModel.DisplayName))
+			if modelString == "" {
+				modelString = utils.SanitizeFileName(selectedModel.Name)
+			}
+			if modelString == "" {
+				modelString = utils.SanitizeFileName(selectedModel.ID.String())
+			}
+			if modelString == "" {
+				modelString = "unknown"
 			}
 
-			modelString := strings.ReplaceAll(fmt.Sprintf("%v", selectedModel.DisplayName), " ", "_")
-			fileName := filepath.Join(utils.MesheryFolder, fmt.Sprintf("model_%s.%s", modelString, modelViewFlags.OutputFormat))
-
-			outputFormatterSaver = outputFormatterSaver.WithFilePath(fileName)
-			err = outputFormatterSaver.Save()
-			if err != nil {
-				return err
-			}
+			savePath = filepath.Join(
+				utils.MesheryFolder,
+				fmt.Sprintf("model_%s.%s", modelString, modelViewFlags.OutputFormat),
+			)
 		}
 
-		return nil
+		return viewoutput.HandleViewOutput(
+			strings.ToLower(modelViewFlags.OutputFormat),
+			selectedModel,
+			cmd.OutOrStdout(),
+			savePath,
+		)
 	},
 }
 

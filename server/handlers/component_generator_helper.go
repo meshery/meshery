@@ -17,7 +17,6 @@ import (
 
 	meshkitFileUtils "github.com/meshery/meshkit/files"
 	"github.com/meshery/meshkit/models/events"
-	"github.com/meshery/meshkit/models/meshmodel/core/policies"
 	"github.com/meshery/meshkit/models/meshmodel/entity"
 	"github.com/meshery/meshkit/models/registration"
 	meshkitutils "github.com/meshery/meshkit/utils"
@@ -140,17 +139,8 @@ func addUnsuccessfulEntry(path string, response *models.RegistryAPIResponse, err
 		if entryMap, ok := entry.(map[string]interface{}); ok {
 			if existingErr, ok := entryMap["error"]; ok && existingErr == err {
 				// Append new filename and entityType to the existing entry
-				if names, ok := entryMap["name"].([]string); ok {
-					entryMap["name"] = append(names, filename)
-				} else {
-					entryMap["name"] = []string{entryMap["name"].(string), filename}
-				}
-
-				if entityTypes, ok := entryMap["entityType"].([]string); ok {
-					entryMap["entityType"] = append(entityTypes, entityType)
-				} else {
-					entryMap["entityType"] = []string{entryMap["entityType"].(string), entityType}
-				}
+				appendStringField(entryMap, "name", filename)
+				appendStringField(entryMap, "entityType", entityType)
 				response.EntityTypeSummary.UnsuccessfulEntityNameWithError[i] = entryMap
 				entryFound = true
 				break
@@ -174,6 +164,17 @@ func addUnsuccessfulEntry(path string, response *models.RegistryAPIResponse, err
 	}
 	if !isDisplayNamePresent(filename) {
 		response.ModelName = append(response.ModelName, filename)
+	}
+}
+
+func appendStringField(entryMap map[string]interface{}, key, val string) {
+	switch existing := entryMap[key].(type) {
+	case []string:
+		entryMap[key] = append(existing, val)
+	case string:
+		entryMap[key] = []string{existing, val}
+	default:
+		entryMap[key] = []string{val}
 	}
 }
 
@@ -212,8 +213,7 @@ func (h *Handler) sendErrorEvent(userID core.Uuid, provider models.Provider, des
 	event := events.NewEvent().ActedUpon(userID).FromOwner(userID).FromSystem(*h.SystemID).WithAction("register").WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
 		"error": err,
 	}).Build()
-	_ = provider.PersistEvent(*event, token)
-	go h.config.EventBroadcaster.Publish(userID, event)
+	h.persistAndPublish(provider, token, userID, event)
 }
 
 func ModelNames(response *models.RegistryAPIResponse) string {
@@ -233,24 +233,27 @@ func ModelNames(response *models.RegistryAPIResponse) string {
 	}
 	return builder.String()
 }
-func CreateTemp(filename string, data []byte) (*os.File, error) {
+
+// CreateTemp writes data to a new temporary file whose name is derived from
+// filename and returns the file's path. The file is closed before returning, so
+// callers own only its removal; on any failure the partial file is removed.
+func CreateTemp(filename string, data []byte) (string, error) {
 	tempFile, err := os.CreateTemp("", filename)
 	if err != nil {
-		err = meshkitutils.ErrCreateFile(err, "Error creating temp file")
-		return nil, err
+		return "", meshkitutils.ErrCreateFile(err, "Error creating temp file")
 	}
+	path := tempFile.Name()
 
-	_, err = tempFile.Write(data)
-	if err != nil {
-		err = meshkitutils.ErrWriteFile(err, filename)
-		return nil, err
+	if _, err = tempFile.Write(data); err != nil {
+		_ = tempFile.Close()
+		_ = os.Remove(path)
+		return "", meshkitutils.ErrWriteFile(err, filename)
 	}
-	err = tempFile.Close()
-	if err != nil {
-		err = meshkitutils.ErrCloseFile(err)
-		return nil, err
+	if err = tempFile.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", meshkitutils.ErrCloseFile(err)
 	}
-	return tempFile, nil
+	return path, nil
 }
 func (h *Handler) handleRegistrationAndError(registrationHelper registration.RegistrationHelper, mu *sync.Mutex, response *models.RegistryAPIResponse, regErrorStore *models.RegistrationFailureLog) {
 	for _, pkg := range registrationHelper.PkgUnits {
@@ -264,18 +267,6 @@ func (h *Handler) handleRegistrationAndError(registrationHelper registration.Reg
 			incrementCountersOnSuccess(mu, entity.RelationshipDefinition, &response.EntityCount.CompCount, &response.EntityCount.RelCount, &response.EntityCount.ModelCount)
 			relationshipBytes, _ := json.Marshal(rel)
 			addSuccessfulEntry(relationshipBytes, entity.RelationshipDefinition, response)
-			policies.SyncRelationship.Lock()
-			rego := policies.Rego{}
-
-			// reload the rego instance with latest relationships data
-			r, err := policies.NewRegoInstance(models.PoliciesPath, h.registryManager)
-			if err != nil {
-				h.log.Warn(ErrCreatingOPAInstance(err))
-			} else {
-				rego = *r
-			}
-			h.Rego = &rego
-			policies.SyncRelationship.Unlock()
 		}
 		modelBytes, _ := json.Marshal(registeredModel)
 		incrementCountersOnSuccess(mu, entity.Model, &response.EntityCount.CompCount, &response.EntityCount.RelCount, &response.EntityCount.ModelCount)
@@ -353,10 +344,7 @@ func (h *Handler) sendFileEvent(userID core.Uuid, provider models.Provider, resp
 	} else if response.EntityCount.TotalErrCount == 0 {
 		eventType = events.Success
 	}
-	description := getFirst42Chars(response.ErrMsg)
-	if len(description) == 42 {
-		description = description + "..."
-	}
+	description := truncateEventDescription(response.ErrMsg)
 
 	event := events.NewEvent().
 		ActedUpon(userID).
@@ -368,14 +356,24 @@ func (h *Handler) sendFileEvent(userID core.Uuid, provider models.Provider, resp
 		WithMetadata(metadata).
 		Build()
 
-	_ = provider.PersistEvent(*event, token)
-	go h.config.EventBroadcaster.Publish(userID, event)
+	h.persistAndPublish(provider, token, userID, event)
 }
-func getFirst42Chars(s string) string {
-	if len(s) > 42 {
-		return s[:42]
+
+// maxEventDescriptionChars is how many characters of a registration message
+// the import event shows before shortening it.
+const maxEventDescriptionChars = 42
+
+// truncateEventDescription keeps the first maxEventDescriptionChars characters
+// of s and appends "..." only when something was actually cut. It counts runes,
+// not bytes, so a multibyte character is never split, and it rebuilds the
+// result from the decoded runes so malformed input bytes come out as U+FFFD
+// and the description is always valid UTF-8.
+func truncateEventDescription(s string) string {
+	runes := []rune(s)
+	if len(runes) <= maxEventDescriptionChars {
+		return string(runes)
 	}
-	return s
+	return string(runes[:maxEventDescriptionChars]) + "..."
 }
 func (h *Handler) sendEventForImport(userID core.Uuid, provider models.Provider, compsCount int, modelName string, isCsv bool, token string) {
 
@@ -400,8 +398,7 @@ func (h *Handler) sendEventForImport(userID core.Uuid, provider models.Provider,
 		WithSeverity(events.Informational).
 		WithMetadata(metadata).
 		Build()
-	_ = provider.PersistEvent(*event, token)
-	go h.config.EventBroadcaster.Publish(userID, event)
+	h.persistAndPublish(provider, token, userID, event)
 }
 func writeMessageString(response *models.RegistryAPIResponse) string {
 	var message strings.Builder

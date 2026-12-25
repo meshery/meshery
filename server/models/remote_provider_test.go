@@ -1,15 +1,508 @@
 package models
 
 import (
+	"context"
 	stderrors "errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/spf13/viper"
+	"golang.org/x/oauth2"
 )
+
+func TestRemoteProviderMarkAllEventsReadForwardsRequest(t *testing.T) {
+	const testJWT = "test-user-jwt"
+	var gotMethod, gotPath, gotAuthorization, gotAPIKey string
+	var gotBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotAuthorization = r.Header.Get("Authorization")
+		gotAPIKey = r.Header.Get("X-API-Key")
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"message":"All user-owned events marked as read"}`))
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+	if err := provider.MarkAllEventsRead(context.Background(), testJWT, uuid.Nil); err != nil {
+		t.Fatalf("MarkAllEventsRead returned error: %v", err)
+	}
+
+	if gotMethod != http.MethodPost {
+		t.Errorf("method = %q, want POST", gotMethod)
+	}
+	if gotPath != "/api/events/mark-all-read" {
+		t.Errorf("path = %q, want /api/events/mark-all-read", gotPath)
+	}
+	if len(gotBody) != 0 {
+		t.Errorf("body = %q, want empty body", gotBody)
+	}
+	if gotAuthorization != "bearer "+testJWT {
+		t.Errorf("Authorization = %q, want bearer token", gotAuthorization)
+	}
+	if gotAPIKey != "" {
+		t.Errorf("X-API-Key = %q, want empty for an authenticated user", gotAPIKey)
+	}
+}
+
+func TestRemoteProviderMarkAllEventsReadPreservesFailureStatus(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if status == http.StatusTooManyRequests {
+					w.Header().Set("Retry-After", "23")
+				}
+				w.WriteHeader(status)
+			}))
+			defer server.Close()
+
+			provider := newTestRemoteProvider(t, server.URL)
+			provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+			err := provider.MarkAllEventsRead(context.Background(), "test-user-jwt", uuid.Nil)
+			if err == nil {
+				t.Fatalf("MarkAllEventsRead returned nil, want HTTP %d error", status)
+			}
+			if got := httputil.StatusForProviderError(err, 0); got != status {
+				t.Errorf("provider status = %d, want %d", got, status)
+			}
+			wantRetryAfter := ""
+			if status == http.StatusTooManyRequests {
+				wantRetryAfter = "23"
+			}
+			if got, _ := httputil.ProviderRetryAfterSeconds(err); got != wantRetryAfter {
+				t.Errorf("provider Retry-After = %q, want %q", got, wantRetryAfter)
+			}
+		})
+	}
+}
+
+func TestRemoteProviderMarkAllEventsReadHonorsCancellation(t *testing.T) {
+	requestStarted := make(chan struct{})
+	cleanup := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(requestStarted)
+		select {
+		case <-r.Context().Done():
+		case <-cleanup:
+		}
+	}))
+	t.Cleanup(func() {
+		close(cleanup)
+		server.Close()
+	})
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- provider.MarkAllEventsRead(ctx, "test-user-jwt", uuid.Nil)
+	}()
+
+	select {
+	case <-requestStarted:
+		cancel()
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for remote request")
+	}
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("MarkAllEventsRead returned nil after cancellation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("MarkAllEventsRead did not return after context cancellation")
+	}
+}
+
+func TestRemoteProviderMarkAllEventsReadCancelsTokenRefresh(t *testing.T) {
+	refreshStarted := make(chan struct{})
+	cleanup := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/events/mark-all-read":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/refresh":
+			close(refreshStarted)
+			select {
+			case <-r.Context().Done():
+			case <-cleanup:
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(func() {
+		close(cleanup)
+		server.Close()
+	})
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+	token := encodeTestToken(t, oauth2.Token{AccessToken: "expired", RefreshToken: "refreshable"})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- provider.MarkAllEventsRead(ctx, token, uuid.Nil)
+	}()
+
+	select {
+	case <-refreshStarted:
+		cancel()
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("timed out waiting for token refresh")
+	}
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("MarkAllEventsRead returned nil after cancellation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("MarkAllEventsRead did not return after cancelling token refresh")
+	}
+}
+
+func TestRemoteProviderMarkAllEventsReadCancelsWhileRefreshInFlight(t *testing.T) {
+	refreshStarted := make(chan struct{})
+	cleanup := make(chan struct{})
+	var refreshCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/events/mark-all-read":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/refresh":
+			if refreshCalls.Add(1) == 1 {
+				close(refreshStarted)
+			}
+			select {
+			case <-r.Context().Done():
+			case <-cleanup:
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(func() {
+		close(cleanup)
+		server.Close()
+	})
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+	token := encodeTestToken(t, oauth2.Token{AccessToken: "expired", RefreshToken: "refreshable"})
+
+	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	defer cancelFirst()
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- provider.MarkAllEventsRead(firstCtx, token, uuid.Nil)
+	}()
+
+	select {
+	case <-refreshStarted:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for first token refresh")
+	}
+	_ = activeTokenRefreshCall(t, provider, token)
+
+	secondBaseCtx, cancelSecond := context.WithCancel(context.Background())
+	defer cancelSecond()
+	secondCtx := &doneObservedContext{
+		Context:  secondBaseCtx,
+		observed: make(chan struct{}),
+	}
+	secondDone := make(chan error, 1)
+	go func() {
+		secondDone <- provider.MarkAllEventsRead(secondCtx, token, uuid.Nil)
+	}()
+	select {
+	case <-secondCtx.observed:
+		cancelSecond()
+	case <-time.After(time.Second):
+		cancelSecond()
+		t.Fatal("timed out waiting for second caller to join the in-flight refresh")
+	}
+
+	select {
+	case err := <-secondDone:
+		if err == nil {
+			t.Fatal("second MarkAllEventsRead returned nil after cancellation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("second MarkAllEventsRead remained blocked behind the in-flight refresh")
+	}
+
+	cancelFirst()
+	select {
+	case err := <-firstDone:
+		if err == nil {
+			t.Fatal("first MarkAllEventsRead returned nil after cancellation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("first MarkAllEventsRead did not return after cancellation")
+	}
+	if got := refreshCalls.Load(); got != 1 {
+		t.Fatalf("refresh calls = %d, want 1", got)
+	}
+}
+
+func TestRemoteProviderMarkAllEventsReadWaiterSucceedsAfterLeaderCancellation(t *testing.T) {
+	firstRefreshStarted := make(chan struct{})
+	releaseRefresh := make(chan struct{})
+	cleanup := make(chan struct{})
+	var refreshCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/events/mark-all-read":
+			if r.Header.Get("Authorization") == "bearer fresh-token" {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/refresh":
+			if refreshCalls.Add(1) == 1 {
+				close(firstRefreshStarted)
+				select {
+				case <-releaseRefresh:
+				case <-r.Context().Done():
+					return
+				case <-cleanup:
+					return
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":"fresh-token"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(func() {
+		close(cleanup)
+		server.Close()
+	})
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+	token := encodeTestToken(t, oauth2.Token{AccessToken: "expired", RefreshToken: "refreshable"})
+
+	leaderBaseCtx, cancelLeader := context.WithCancel(context.Background())
+	defer cancelLeader()
+	leaderCtx := &doneObservedContext{
+		Context:  leaderBaseCtx,
+		observed: make(chan struct{}),
+	}
+	leaderDone := make(chan error, 1)
+	go func() {
+		leaderDone <- provider.MarkAllEventsRead(leaderCtx, token, uuid.Nil)
+	}()
+
+	select {
+	case <-firstRefreshStarted:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for leader token refresh")
+	}
+	select {
+	case <-leaderCtx.observed:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for leader to start waiting on refresh")
+	}
+	_ = activeTokenRefreshCall(t, provider, token)
+
+	waiterCtx := &doneObservedContext{
+		Context:  context.Background(),
+		observed: make(chan struct{}),
+	}
+	waiterDone := make(chan error, 1)
+	go func() {
+		waiterDone <- provider.MarkAllEventsRead(waiterCtx, token, uuid.Nil)
+	}()
+	select {
+	case <-waiterCtx.observed:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for second caller to join the in-flight refresh")
+	}
+
+	cancelLeader()
+	select {
+	case err := <-leaderDone:
+		if err == nil {
+			t.Fatal("leader MarkAllEventsRead returned nil after cancellation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("leader MarkAllEventsRead did not return after cancellation")
+	}
+
+	close(releaseRefresh)
+	select {
+	case err := <-waiterDone:
+		if err != nil {
+			t.Fatalf("waiter MarkAllEventsRead returned error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("waiter MarkAllEventsRead did not complete after shared refresh finished")
+	}
+	if got := refreshCalls.Load(); got != 1 {
+		t.Fatalf("refresh calls = %d, want 1", got)
+	}
+}
+
+func activeTokenRefreshCall(t *testing.T, provider *RemoteProvider, token string) *tokenRefreshCall {
+	t.Helper()
+
+	refreshKey := tokenRefreshKey(token)
+	provider.TokenStoreMut.Lock()
+	defer provider.TokenStoreMut.Unlock()
+	call := provider.refreshCalls[refreshKey]
+	if call == nil {
+		t.Fatal("expected an in-flight token refresh")
+	}
+	return call
+}
+
+func TestRefreshTokenWaiterPreservesProviderRejectionAfterLeaderCancellation(t *testing.T) {
+	const token = "expired-token"
+	var refreshCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/refresh" {
+			refreshCalls.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	leaderErr := httputil.WithProviderStatus(context.Canceled, http.StatusTooManyRequests)
+	leaderErr = httputil.WithProviderRetryAfter(leaderErr, "17")
+	call := &tokenRefreshCall{
+		done: make(chan struct{}),
+	}
+
+	refreshKey := tokenRefreshKey(token)
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.refreshCalls = map[[32]byte]*tokenRefreshCall{
+		refreshKey: call,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	waiterCtx := &doneObservedContext{
+		Context:  ctx,
+		observed: make(chan struct{}),
+	}
+
+	type refreshResult struct {
+		token string
+		err   error
+	}
+	result := make(chan refreshResult, 1)
+	go func() {
+		refreshedToken, err := provider.refreshToken(waiterCtx, token)
+		result <- refreshResult{token: refreshedToken, err: err}
+	}()
+
+	select {
+	case <-waiterCtx.observed:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for caller to join the in-flight refresh")
+	}
+
+	provider.TokenStoreMut.Lock()
+	call.err = leaderErr
+	delete(provider.refreshCalls, refreshKey)
+	close(call.done)
+	provider.TokenStoreMut.Unlock()
+
+	var refreshed refreshResult
+	select {
+	case refreshed = <-result:
+	case <-time.After(time.Second):
+		t.Fatal("refreshToken remained blocked after the shared refresh completed")
+	}
+	if got := refreshCalls.Load(); got != 0 {
+		t.Fatalf("refresh calls = %d, want 0", got)
+	}
+	if refreshed.token != "" {
+		t.Fatalf("refreshToken returned token %q, want empty", refreshed.token)
+	}
+	err := refreshed.err
+	if err == nil {
+		t.Fatal("refreshToken returned nil, want provider rejection")
+	}
+	if got, ok := httputil.ProviderStatusCode(err); !ok || got != http.StatusTooManyRequests {
+		t.Fatalf("ProviderStatusCode = %d, %v; want %d, true", got, ok, http.StatusTooManyRequests)
+	}
+	if got, ok := httputil.ProviderRetryAfterSeconds(err); !ok || got != "17" {
+		t.Fatalf("ProviderRetryAfterSeconds = %q, %v; want %q, true", got, ok, "17")
+	}
+}
+
+func TestRemoteProviderMarkAllEventsReadPreservesRefreshFailureStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/events/mark-all-read", "/refresh":
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+	token := encodeTestToken(t, oauth2.Token{AccessToken: "expired", RefreshToken: "refreshable"})
+	err := provider.MarkAllEventsRead(context.Background(), token, uuid.Nil)
+	if err == nil {
+		t.Fatal("MarkAllEventsRead returned nil, want refresh failure")
+	}
+	if got := httputil.StatusForProviderError(err, 0); got != http.StatusUnauthorized {
+		t.Fatalf("provider status = %d, want %d", got, http.StatusUnauthorized)
+	}
+}
+
+func TestRemoteProviderMarkAllEventsReadPreservesRefreshRetryAfter(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/events/mark-all-read":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/refresh":
+			w.Header().Set("Retry-After", "29")
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistEvents, Endpoint: "/events"}}
+	token := encodeTestToken(t, oauth2.Token{AccessToken: "expired", RefreshToken: "refreshable"})
+	err := provider.MarkAllEventsRead(context.Background(), token, uuid.Nil)
+	if err == nil {
+		t.Fatal("MarkAllEventsRead returned nil, want refresh failure")
+	}
+	if got := httputil.StatusForProviderError(err, 0); got != http.StatusTooManyRequests {
+		t.Fatalf("provider status = %d, want %d", got, http.StatusTooManyRequests)
+	}
+	if got, ok := httputil.ProviderRetryAfterSeconds(err); !ok || got != "29" {
+		t.Fatalf("provider Retry-After = %q, %v; want %q, true", got, ok, "29")
+	}
+}
 
 // TestRemoteProvider_OutboundOrgIdIsCanonical asserts that RemoteProvider
 // emits the canonical camelCase `orgId` query parameter (not the legacy
@@ -36,12 +529,12 @@ func TestRemoteProvider_OutboundOrgIdIsCanonical(t *testing.T) {
 	}
 
 	cases := []struct {
-		name       string
-		feature    Feature
-		endpoint   string
-		invoke     func(t *testing.T, l *RemoteProvider)
-		wantOrgID  string
-		wantPath   string
+		name      string
+		feature   Feature
+		endpoint  string
+		invoke    func(t *testing.T, l *RemoteProvider)
+		wantOrgID string
+		wantPath  string
 	}{
 		{
 			name:     "GetEnvironments uses orgId",

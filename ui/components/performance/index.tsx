@@ -1,7 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ModalBody, ModalFooter, NoSsr, useHasPermission } from '@sistent/sistent';
-import { URLValidator } from '../../utils/URLValidator';
-import { isValidJSON } from '../../utils/validators';
 import LoadTestTimerDialog from '../load-test-timer-dialog';
 import fetchControlPlanes from '@/graphql/queries/ControlPlanesQuery';
 import { getK8sClusterIdsFromCtxId } from '../../utils/multi-ctx';
@@ -14,7 +12,6 @@ import DefaultError from '@/components/general/error-404/index';
 import { api } from '../../rtk-query';
 import { useGetUserPrefWithContextQuery } from '@/rtk-query/user';
 import { useSavePerformanceProfileMutation } from '@/rtk-query/performance-profile';
-import { useGetMeshQuery } from '@/rtk-query/mesh';
 import { CenterTimer } from './style';
 import { getMeshModels } from '@/api/meshmodel';
 import { useDispatch, useSelector } from 'react-redux';
@@ -25,7 +22,10 @@ import PerformanceForm from './PerformanceForm';
 import PerformanceFormActions from './PerformanceFormActions';
 import PerformanceTestResults from './PerformanceTestResults';
 import { generatePerformanceProfile } from './performance-helpers';
-import { createPerformanceFormChangeHandler } from './performance-handlers';
+import {
+  createPerformanceFormChangeHandler,
+  shouldDisablePerformanceTest,
+} from './performance-handlers';
 
 // Re-export the helper so external/legacy callers that imported it from the
 // entry point keep working after the Phase 5.a split.
@@ -34,6 +34,10 @@ export { generatePerformanceProfile } from './performance-helpers';
 let eventStream = null;
 const PERFORMANCE_RTK_TAG = 'Performance_Profile_performance';
 
+/**
+ * MesheryPerformanceComponent_ renders the performance test configuration wizard and runner.
+ * Gated on `Keys.PerformanceManagementViewPerformanceProfiles`. Skips queries when denied.
+ */
 const MesheryPerformanceComponent_ = (props) => {
   const hasPermission = useHasPermission(Keys.PerformanceManagementViewPerformanceProfiles);
   const {
@@ -64,15 +68,19 @@ const MesheryPerformanceComponent_ = (props) => {
   const [tState, setT] = useState(t);
   const [tValueState, setTValue] = useState(t);
   const [loadGeneratorState, setLoadGenerator] = useState(loadGenerator || 'fortio');
-  const [additionalOptionsState, setAdditionalOptions] = useState(additional_options || '');
+  const [additionalOptionsState, setAdditionalOptions] = useState(
+    additional_options || metadata?.additional_options?.[0] || '',
+  );
   const [testResult, setTestResult] = useState();
+  const hasReceivedResultRef = useRef(false);
+  const hasReceivedInBandErrorRef = useRef(false);
   const [testResultsOpen, setTestResultsOpen] = useState(false);
   const { selectedK8sContexts, k8sConfig } = useSelector((state) => state.ui);
   const [headersState, setHeaders] = useState(headers || '');
   const [cookiesState, setCookies] = useState(cookies || '');
   const [reqBodyState, setReqBody] = useState(reqBody || '');
   const [contentTypeState, setContentType] = useState(contentType || '');
-  const [caCertificateState, setCaCertificate] = useState({});
+  const [caCertificateState, setCaCertificate] = useState(metadata?.ca_certificate || {});
   const [profileNameState, setProfileName] = useState(profileName || '');
   const [performanceProfileIDState, setPerformanceProfileID] = useState(performanceProfileID || '');
   const [timerDialogOpenState, setTimerDialogOpen] = useState(false);
@@ -81,33 +89,39 @@ const MesheryPerformanceComponent_ = (props) => {
   const [tErrorState, setTError] = useState('');
   const [jsonErrorState, setJsonError] = useState(false);
   const [disableTestState, setDisableTest] = useState(
-    !(URLValidator(urlState) || isValidJSON(additionalOptionsState)),
+    shouldDisablePerformanceTest(urlState, additionalOptionsState),
   );
+  const latestUrlRef = useRef(urlState);
+  latestUrlRef.current = urlState;
   const [testUUIDState, setTestUUID] = useState(generateUUID());
   const [selectedMeshState, setSelectedMesh] = useState('');
-  const [availableAdaptersState, setAvailableAdapters] = useState([]);
-  const [availableSMPMeshesState, setAvailableSMPMeshes] = useState([]);
-  const [metadataState, setMetadata] = useState(metadata);
+  const [metadataState, setMetadata] = useState({
+    ...metadata,
+    ca_certificate: metadata?.ca_certificate || {},
+  });
   const { notify } = useNotification();
   const dispatch = useDispatch();
-  const { data: userData, isSuccess: isUserDataFetched } =
-    useGetUserPrefWithContextQuery(selectedK8sContexts);
+  const { data: userData, isSuccess: isUserDataFetched } = useGetUserPrefWithContextQuery(
+    selectedK8sContexts,
+    {
+      skip: !hasPermission,
+    },
+  );
 
   const [savePerformanceProfile] = useSavePerformanceProfileMutation();
-  const {
-    data: smpMeshes,
-    isSuccess: isSMPMeshesFetched,
-    isError: isSMPMeshError,
-  } = useGetMeshQuery();
 
   useEffect(() => {
+    if (!hasPermission) return;
+    /**
+     * Fetches available mesh models to populate test form selections.
+     */
     const fetchMeshModels = async () => {
       const { models } = await getMeshModels();
       const modelNames = models.map((model) => model.displayName);
       setMeshModels(modelNames);
     };
     fetchMeshModels();
-  }, []);
+  }, [hasPermission]);
 
   const handleChange = createPerformanceFormChangeHandler({
     setProfileName,
@@ -119,12 +133,18 @@ const MesheryPerformanceComponent_ = (props) => {
     setContentType,
     setReqBody,
     setLoadGenerator,
-    setUrl,
+    setUrl: (nextUrl) => {
+      latestUrlRef.current = nextUrl;
+      setUrl(nextUrl);
+    },
     setCaCertificate,
     setAdditionalOptions,
     setJsonError,
     setDisableTest,
     setUrlError,
+    url: urlState,
+    getUrl: () => latestUrlRef.current,
+    additionalOptions: additionalOptionsState,
   });
 
   const handleDurationChange = (event, newValue) => {
@@ -147,7 +167,7 @@ const MesheryPerformanceComponent_ = (props) => {
     let err = false;
     let tNum = 0;
     try {
-      tNum = parseInt(t.substring(0, tState.length - 1));
+      tNum = parseInt(tState.substring(0, tState.length - 1));
     } catch {
       err = true;
     }
@@ -280,15 +300,21 @@ const MesheryPerformanceComponent_ = (props) => {
 
   function handleSuccess() {
     return (result) => {
-      if (
-        typeof result !== 'undefined' &&
-        typeof (result.runnerResults ?? result.runner_results) !== 'undefined'
-      ) {
-        notify({
-          message: 'fetched the data.',
-          event_type: EVENT_TYPES.SUCCESS,
-          dataTestID: 'notify-fetch-data',
-        });
+      if (typeof result !== 'undefined' && (result?.runnerResults || result?.runner_results)) {
+        const isFirstResult = !hasReceivedResultRef.current;
+        hasReceivedResultRef.current = true;
+
+        if (isFirstResult) {
+          notify({
+            message: 'fetched the data.',
+            event_type: EVENT_TYPES.SUCCESS,
+            dataTestID: 'notify-fetch-data',
+          });
+          setTestUUID(generateUUID());
+          setTestResultsOpen(true);
+          setTimerDialogOpen(false);
+        }
+
         dispatch(
           updateLoadTest({
             loadTest: {
@@ -303,24 +329,40 @@ const MesheryPerformanceComponent_ = (props) => {
             },
           }),
         );
-        setTestUUID(generateUUID());
 
         dispatch(api.util.invalidateTags([PERFORMANCE_RTK_TAG]));
-        setTestResultsOpen(true);
-        setTestResult(result);
+        setTestResult((previousResult) => {
+          if (isFirstResult) {
+            return [result];
+          }
+          return [...(Array.isArray(previousResult) ? previousResult : []), result];
+        });
       }
-      closeEventStream();
-      setBlockRunTest(false);
-      setTimerDialogOpen(false);
     };
   }
   async function startEventStream(url) {
     closeEventStream();
+    hasReceivedResultRef.current = false;
+    hasReceivedInBandErrorRef.current = false;
+    // Clear the previous run's results so an all-error rerun cannot show them as its own.
+    setTestResult(undefined);
     eventStream = new EventSource(url);
     eventStream.onmessage = handleEvents();
-    eventStream.onerror = handleError(
-      'Connection to the server got disconnected. Load test might be running in the background. Please check the results page in a few.',
-    );
+    // A multi-context run sends one success (or error) per context, so
+    // neither closes the stream: results accumulate in handleSuccess and
+    // Run stays blocked until finalizeEventStream on stream end.
+    // EventSource cannot tell the server's normal close from a disconnect,
+    // so after any result or in-band error, onerror finalizes silently
+    // instead of showing the disconnect hint.
+    eventStream.onerror = (event) => {
+      if (hasReceivedResultRef.current || hasReceivedInBandErrorRef.current) {
+        finalizeEventStream();
+      } else {
+        handleError(
+          'Connection to the server got disconnected. Load test might be running in the background. Please check the results page in a few.',
+        )(event);
+      }
+    };
     notify({
       message: 'Load test has been submitted',
       event_type: EVENT_TYPES.SUCCESS,
@@ -342,7 +384,15 @@ const MesheryPerformanceComponent_ = (props) => {
           }
           break;
         case 'error':
-          handleError('Load test did not run with msg')(data.message);
+          hasReceivedInBandErrorRef.current = true;
+          notify({
+            message:
+              typeof data.message === 'string' && data.message.length > 0
+                ? `Load test did not run with msg: ${data.message}`
+                : 'Load test did not run with msg',
+            event_type: EVENT_TYPES.ERROR,
+            details: data.message?.toString(),
+          });
           break;
         case 'success':
           handleSuccess()(data.result);
@@ -358,11 +408,18 @@ const MesheryPerformanceComponent_ = (props) => {
     }
   }
   useEffect(() => {
-    scanForMeshes();
+    if (!hasPermission) return;
     getLoadTestPrefs();
-    getSMPMeshes();
     if (props.runTestOnMount) handleSubmit();
-  }, [userData, isUserDataFetched, smpMeshes]);
+  }, [userData, isUserDataFetched, hasPermission]);
+
+  useEffect(() => {
+    if (!hasPermission) return;
+    const subscription = scanForMeshes();
+    return () => {
+      subscription?.unsubscribe?.();
+    };
+  }, [hasPermission, k8sConfig, selectedK8sContexts]);
 
   const getLoadTestPrefs = () => {
     if (!isUserDataFetched || !userData) return;
@@ -381,7 +438,11 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const scanForMeshes = () => {
-    if (typeof k8sConfig === 'undefined' || !k8sConfig.clusterConfigured) {
+    if (!Array.isArray(k8sConfig) || k8sConfig.length === 0) {
+      return;
+    }
+    const k8sClusterIDs = getK8sClusterIds();
+    if (k8sClusterIDs.length === 0) {
       return;
     }
     /**
@@ -391,27 +452,13 @@ const MesheryPerformanceComponent_ = (props) => {
 
     const ALL_MESH = {
       type: 'ALL_MESH',
-      k8sClusterIDs: getK8sClusterIds(),
+      k8sClusterIDs,
     };
 
-    fetchControlPlanes(ALL_MESH).subscribe({
+    return fetchControlPlanes(ALL_MESH).subscribe({
       next: (res) => {
         let result = res?.controlPlanesState;
         if (typeof result !== 'undefined' && Object.keys(result).length > 0) {
-          const adaptersList = [];
-          result.forEach((mesh) => {
-            if (mesh?.members.length > 0) {
-              let name = mesh?.name;
-              adaptersList.push(
-                // Capatilize First Letter and replace undersocres
-                name
-                  .split(/ |_/i)
-                  .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-                  .join(' '),
-              );
-            }
-          });
-          setAvailableAdapters(adaptersList);
           result.forEach((mesh) => {
             setSelectedMesh(mesh?.name);
           });
@@ -421,21 +468,15 @@ const MesheryPerformanceComponent_ = (props) => {
     });
   };
 
-  const getSMPMeshes = () => {
-    if (isSMPMeshesFetched && smpMeshes) {
-      setAvailableSMPMeshes(
-        [...(smpMeshes.availableMeshes || [])].sort((m1, m2) => m1.localeCompare(m2)),
-      );
-    } else if (isSMPMeshError) {
-      handleError('unable to fetch SMP meshes');
-    }
-  };
+  function finalizeEventStream() {
+    closeEventStream();
+    setBlockRunTest(false);
+    setTimerDialogOpen(false);
+  }
 
   function handleError(msg) {
     return (error) => {
-      setBlockRunTest(false);
-      setTimerDialogOpen(false);
-      closeEventStream();
+      finalizeEventStream();
       let finalMsg = msg;
       if (typeof error === 'string') {
         finalMsg = `${msg}: ${error}`;
@@ -450,15 +491,18 @@ const MesheryPerformanceComponent_ = (props) => {
 
   const handleCertificateUpload = (event) => {
     const file = event.target.files[0];
+
     if (file) {
       const newMetadata = {
         ...metadataState,
         ca_certificate: {
-          ...metadataState.ca_certificate,
+          ...metadataState?.ca_certificate,
           name: file.name,
         },
       };
+
       setMetadata(newMetadata);
+      setCaCertificate(newMetadata.ca_certificate);
     }
   };
 
@@ -469,11 +513,6 @@ const MesheryPerformanceComponent_ = (props) => {
   if (timerDialogOpenState) {
     chartStyle = { opacity: 0.3 };
   }
-
-  availableAdaptersState.forEach((item) => {
-    const index = availableSMPMeshesState.indexOf(item);
-    if (index !== -1) availableSMPMeshesState.splice(index, 1);
-  });
 
   if (testResultsOpen) {
     return (

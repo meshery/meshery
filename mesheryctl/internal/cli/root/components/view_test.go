@@ -35,6 +35,15 @@ func TestComponentView(t *testing.T) {
 			ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errInvalidArg, viewUsageMsg)),
 		},
 		{
+			Name:           "given whitespace argument provided when component view then throw error",
+			Args:           []string{"view", "   "},
+			URL:            "/api/registry/components",
+			Fixture:        "components.empty.api.response.golden",
+			IsOutputGolden: false,
+			ExpectError:    true,
+			ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("%s\n%s", errInvalidArg, viewUsageMsg)),
+		},
+		{
 			Name:             "given non-existent component provided when component view then display no component found",
 			Args:             []string{"view", "foo"},
 			URL:              fmt.Sprintf("/%s?page=0&pagesize=10&search=foo", componentApiPath),
@@ -56,6 +65,15 @@ func TestComponentView(t *testing.T) {
 		{
 			Name:             "given valid component provided when component view then display detailed information",
 			Args:             []string{"view", "Test"},
+			URL:              fmt.Sprintf("/%s?page=0&pagesize=10&search=Test", componentApiPath),
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "components.view.output.golden",
+			IsOutputGolden:   true,
+			ExpectError:      false,
+		},
+		{
+			Name:             "given padded component name when component view then display detailed information",
+			Args:             []string{"view", "  Test  "},
 			URL:              fmt.Sprintf("/%s?page=0&pagesize=10&search=Test", componentApiPath),
 			Fixture:          "components.api.response.golden",
 			ExpectedResponse: "components.view.output.golden",
@@ -90,6 +108,15 @@ func TestComponentView(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name:             "given padded valid UUID when component view then display detailed information of the component",
+			Args:             []string{"view", "  fda1c4e7-14ae-4435-8236-adfb9cea0395  "},
+			URL:              fmt.Sprintf("/%s?id=fda1c4e7-14ae-4435-8236-adfb9cea0395&page=0&pagesize=10", componentApiPath),
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "components.view.output.golden",
+			IsOutputGolden:   true,
+			ExpectError:      false,
+		},
+		{
 			Name:          "given a non-existent UUID is provided when running mesheryctl component view non-existent-uuid then an error message is displayed",
 			Args:          []string{"view", "a12b3c4d-5e6f-4890-abcd-ef1234567890"},
 			URL:           fmt.Sprintf("/%s?id=a12b3c4d-5e6f-4890-abcd-ef1234567890&page=0&pagesize=10", componentApiPath),
@@ -101,4 +128,31 @@ func TestComponentView(t *testing.T) {
 
 	mesheryctlflags.InitValidators(ComponentCmd)
 	utils.InvokeMesheryctlTestListCommand(t, update, ComponentCmd, tests, currDir, "component")
+}
+
+// TestComponentViewSaveFlattensSeparatorsInName verifies that --save writes one
+// file for a component whose display name has path separators, and that the real
+// ~/.meshery is never touched.
+func TestComponentViewSaveFlattensSeparatorsInName(t *testing.T) {
+	const componentID = "fda1c4e7-14ae-4435-8236-adfb9cea0395"
+
+	mesheryctlflags.InitValidators(ComponentCmd)
+	mesheryDir := utils.IsolateMesheryHome(t)
+
+	run := utils.MesheryCommandRun{
+		Cmd:        ComponentCmd,
+		Args:       []string{"view", componentID, "--save"},
+		CommandDir: utils.CallerDir(t),
+		Mocks: []utils.MockURL{
+			{
+				URL:      fmt.Sprintf("/%s?id=%s&page=0&pagesize=10", componentApiPath, componentID),
+				Response: "view.component.save.name.api.response.golden",
+			},
+		},
+	}
+	if _, err := utils.RunMesheryctlCommand(t, run); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	utils.AssertFileExists(t, filepath.Join(mesheryDir, "component_apps_v1_Deployment_test.yaml"))
 }
