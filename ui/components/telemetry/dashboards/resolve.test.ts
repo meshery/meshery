@@ -97,6 +97,44 @@ describe('buildVarValues', () => {
     }
   });
 
+  it.each(['=', '!='])('keeps fixed text literal in an alias promoted from %s', (op) => {
+    const query = `up{job${op}"$alias"}`;
+    const alias = { name: 'alias', current: ['api.v1${suffix}'] };
+    const values = buildVarValues([alias, { name: 'suffix', type: 'textbox' }]);
+    const resolved = resolveExpr(query, values, win);
+    const pattern = JSON.parse(resolved.slice(resolved.indexOf('"'), -1));
+    const re = new RegExp(`^(?:${pattern})$`);
+    expect(resolved).toContain(op === '=' ? '=~' : '!~');
+    expect(['api.v1', 'api.v1-blue', 'apiXv1'].filter((name) => re.test(name))).toEqual([
+      'api.v1',
+      'api.v1-blue',
+    ]);
+    expect(resolveExpr('up{job=~"$alias"}', values, win)).toBe('up{job=~"api.v1.*"}');
+    const empty = buildVarValues([alias, { name: 'suffix', type: 'textbox', current: [''] }]);
+    expect(resolveExpr(query, empty, win)).toBe(`up{job${op}"api.v1"}`);
+  });
+
+  it('reuses a shared acyclic alias in a query', () => {
+    let reads = 0;
+    const vars = {
+      get suffix() {
+        reads++;
+        return '';
+      },
+      left: 'left${suffix}',
+      right: 'right${suffix}',
+    };
+    expect(resolveExpr('up{job="${left}-${right}"}', vars, win)).toBe('up{job="left-right"}');
+    // One read classifies the variable and one expands it for both branches.
+    expect(reads).toBe(2);
+  });
+
+  it('reports a query error for an oversized saved expansion', () => {
+    expect(() => resolveExpr('up{job="$alias"}', { alias: 'a'.repeat(1_048_577) }, win)).toThrow(
+      'Grafana variable expansion exceeds the query limit',
+    );
+  });
+
   it('keeps the caller’s variable order when building references', () => {
     const names = ['a', 'alphabet'];
     variableReferences(names);
@@ -433,7 +471,7 @@ describe('buildVarValues', () => {
       const values = buildVarValues(selections);
       const regexOp = op === '=' ? '=~' : '!~';
       expect(resolveExpr(`up{job${op}"^$jobs$"}`, values, win)).toBe(
-        `up{job${regexOp}"^api|worker$"}`,
+        `up{job${regexOp}"\\\\^(api|worker)\\\\$"}`,
       );
       for (const quote of ["'", '`']) {
         expect(resolveExpr(`up{$dimension${op}${quote}$jobs${quote}}`, values, win)).toBe(

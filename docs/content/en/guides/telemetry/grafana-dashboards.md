@@ -114,6 +114,9 @@ The dashboard library remains available for browsing while pin edits are disable
   example, with `alias` saved as `api${suffix}`, `job="$alias"` becomes
   `job="api"` when the `suffix` text box is saved as an empty string and
   `job=~"api.*"` when `suffix` has no saved selection.
+  Literal text in a promoted matcher stays literal: a dot in a saved prefix
+  matches a dot. If an ordinary alias expansion exceeds the query limit, the
+  panel reports a query error.
   Inside a `label_replace` replacement string, Meshery escapes quotes,
   backslashes, and line feeds for `"` and `'` delimiters (preserving hex,
   Unicode, and octal escapes after an odd number of backslashes) in ordinary

@@ -417,14 +417,43 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
 
   // Expand references in each saved value before joining the surrounding text.
   // A variable may refer to a later or earlier declaration in the dashboard.
-  const substituteOrdinary = (source: string, parents: string[] = []): (string | SavedPattern)[] =>
+  type Expansion = { parts: (string | SavedPattern)[]; size: number };
+  const completed = new Map<string, Expansion>();
+  const active = new Set<string>();
+  let cycles = 0;
+  // Bound recursion, references/parts copied, and intermediate text per query.
+  let remainingWork = 16_384;
+  let remainingChars = 1_048_576;
+  const limitError = () => new Error('Grafana variable expansion exceeds the query limit');
+  const substituteOrdinary = (source: string): (string | SavedPattern)[] =>
     interpolate<SavedPattern>(source, known, (match) => {
+      if (--remainingWork < 0) throw limitError();
       const name = (match[1] ?? match[3] ?? match[5])!;
-      const value = varValues[name]!;
-      if (typeof value !== 'string') return ['${' + name + '}'];
-      if (parents.includes(name)) return [match[0]];
-      const parts = substituteOrdinary(value, [...parents, name]);
-      return value === '.*' || value.includes('|') ? [{ pattern: ordinaryText(parts) }] : parts;
+      if (active.has(name)) {
+        cycles++;
+        return [match[0]];
+      }
+      let expansion = completed.get(name);
+      if (!expansion) {
+        const value = varValues[name]!;
+        if (typeof value !== 'string') return ['${' + name + '}'];
+        if (active.size >= 128 || value.length > remainingChars) throw limitError();
+        active.add(name);
+        const before = cycles;
+        const parts = substituteOrdinary(value);
+        active.delete(name);
+        const text = ordinaryText(parts);
+        expansion = {
+          parts: value === '.*' || value.includes('|') ? [{ pattern: text }] : parts,
+          size: text.reduce((size, part) => size + part.length + 1, 0),
+        };
+        // A cycle's remaining reference depends on the current path.
+        if (cycles === before) completed.set(name, expansion);
+      }
+      remainingWork -= expansion.parts.length;
+      remainingChars -= expansion.size;
+      if (remainingWork < 0 || remainingChars < 0) throw limitError();
+      return expansion.parts;
     });
 
   const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/.source;
@@ -473,11 +502,14 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     if (![...ordinaryName, ...ordinaryBody].some((text) => text.search(customRefs) !== -1)) {
       const bareLabel = /[a-zA-Z_]\d*$/.test(name) && !before?.trim() && !after?.trim();
       const upgrade = bareLabel && quote === '"' && saved.some((part) => typeof part !== 'string');
-      const value = checkRawMatcher(
-        ordinaryBody.map((text) => text.replace(unknown, '.*')).join(''),
-        quote,
-      );
-      return [prefix + (upgrade ? regexOp : op) + after + quote + value + quote];
+      if (!upgrade) {
+        const value = checkRawMatcher(
+          ordinaryBody.map((text) => text.replace(unknown, '.*')).join(''),
+          quote,
+        );
+        return [prefix + op + after + quote + value + quote];
+      }
+      // A promoted exact matcher needs the same literal escaping as Custom All.
     }
 
     const parts = saved.flatMap((part) => {
@@ -502,7 +534,9 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       if (typeof part === 'string' || !part.pattern) {
         fixed += textOf(part);
       } else {
-        result += literal() + (parts.length === 1 ? part.regex : '(' + part.regex + ')');
+        result +=
+          literal() +
+          (parts.length === 1 || part.regex === '.*' ? part.regex : '(' + part.regex + ')');
         fixed = '';
       }
     }
