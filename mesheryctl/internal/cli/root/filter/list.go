@@ -218,8 +218,9 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 // formatFilterTime uses the same zero-padded layouts as design list, so a time
 // such as 10:05:03 is not shown as 10:5:3.
 func formatFilterTime(t *time.Time, isVerbose bool) string {
+	layout := "01-02-2006"
 	if isVerbose {
-		return utils.FormatTime(t, "01-02-2006 15:04:05", "N/A")
+		layout = "01-02-2006 15:04:05"
 	}
-	return utils.FormatTime(t, "01-02-2006", "N/A")
+	return utils.FormatTime(t, layout, "N/A")
 }

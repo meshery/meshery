@@ -285,3 +285,27 @@ func TestProcessFilterData(t *testing.T) {
 		})
 	}
 }
+
+// TestFormatFilterTime pins the filter list timestamp format at the function
+// itself: zero-padded like design list, and N/A for a nil timestamp in both modes.
+func TestFormatFilterTime(t *testing.T) {
+	ts := time.Date(2025, time.January, 2, 10, 5, 3, 0, time.UTC)
+	tests := []struct {
+		name    string
+		t       *time.Time
+		verbose bool
+		want    string
+	}{
+		{name: "nil timestamp is N/A", t: nil, verbose: false, want: "N/A"},
+		{name: "nil timestamp is N/A in verbose mode", t: nil, verbose: true, want: "N/A"},
+		{name: "date is zero-padded", t: &ts, verbose: false, want: "01-02-2025"},
+		{name: "time is zero-padded in verbose mode", t: &ts, verbose: true, want: "01-02-2025 10:05:03"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := formatFilterTime(tt.t, tt.verbose); got != tt.want {
+				t.Errorf("formatFilterTime() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
