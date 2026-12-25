@@ -53,7 +53,7 @@ mesheryctl environment view --orgId [orgId]
 mesheryctl environment connection list [environmentId]
 
 // Rename an environment or change its description
-mesheryctl environment update [environmentId] --name [name] --description [description]
+mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --description [description]
 	`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {

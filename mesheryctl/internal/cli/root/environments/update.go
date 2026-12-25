@@ -27,30 +27,31 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var updateUsageMsg = "Usage: mesheryctl environment update [environmentId] --name [name] --description [description]\nRun 'mesheryctl environment update --help' to see detailed help message"
+var updateUsageMsg = "Usage: mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --description [description]\nRun 'mesheryctl environment update --help' to see detailed help message"
 
 var updateEnvironmentFlags struct {
+	OrgID       string
 	Name        string
 	Description string
 }
 
 var updateEnvironmentCmd = &cobra.Command{
-	Use:   "update [environmentId]",
+	Use:   "update [environmentId] --orgId [orgId]",
 	Short: "Update an environment",
 	Long: `Rename an environment or change its description.
 Only the fields you pass change: the command reads the environment first and
 sends its current name, description, organization and metadata along with your
-change, so nothing else is cleared.
+change, so nothing else is cleared. Clearing a description is not supported.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/environment/update`,
 	Example: `
 // Rename an environment
-mesheryctl environment update [environmentId] --name [name]
+mesheryctl environment update [environmentId] --orgId [orgId] --name [name]
 
 // Change the description of an environment
-mesheryctl environment update [environmentId] --description [description]
+mesheryctl environment update [environmentId] --orgId [orgId] --description [description]
 
 // Change both
-mesheryctl environment update [environmentId] --name [name] --description [description]
+mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --description [description]
 `,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
@@ -63,11 +64,25 @@ mesheryctl environment update [environmentId] --name [name] --description [descr
 			return utils.ErrInvalidUUID(fmt.Errorf("invalid environment ID: %s", args[0]))
 		}
 		nameSet := cmd.Flags().Changed("name")
-		if !nameSet && !cmd.Flags().Changed("description") {
+		descriptionSet := cmd.Flags().Changed("description")
+		if !nameSet && !descriptionSet {
 			return utils.ErrInvalidArgument(fmt.Errorf("nothing to update: pass --name, --description or both\n\n%s", updateUsageMsg))
 		}
 		if nameSet && strings.TrimSpace(updateEnvironmentFlags.Name) == "" {
 			return utils.ErrInvalidArgument(fmt.Errorf("--name cannot be empty\n\n%s", updateUsageMsg))
+		}
+		if descriptionSet && strings.TrimSpace(updateEnvironmentFlags.Description) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("--description cannot be empty\n\n%s", updateUsageMsg))
+		}
+		return nil
+	},
+	PreRunE: func(cmd *cobra.Command, args []string) error {
+		updateEnvironmentFlags.OrgID = strings.TrimSpace(updateEnvironmentFlags.OrgID)
+		if updateEnvironmentFlags.OrgID == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("[ orgId ] isn't specified\n\n%s", updateUsageMsg))
+		}
+		if !utils.IsUUID(updateEnvironmentFlags.OrgID) {
+			return utils.ErrInvalidUUID(fmt.Errorf("invalid orgId: %s", updateEnvironmentFlags.OrgID))
 		}
 		return nil
 	},
@@ -76,7 +91,7 @@ mesheryctl environment update [environmentId] --name [name] --description [descr
 		path := fmt.Sprintf("%s/%s", environmentApiPath, environmentID)
 
 		// PUT replaces the whole record, so start from what is stored now.
-		current, err := api.Fetch[environment.Environment](path)
+		current, err := api.Fetch[environment.Environment](fmt.Sprintf("%s?orgId=%s", path, updateEnvironmentFlags.OrgID))
 		if err != nil {
 			return errUpdateEnvironment(environmentID, err)
 		}
@@ -104,21 +119,15 @@ mesheryctl environment update [environmentId] --name [name] --description [descr
 			return errUpdateEnvironment(environmentID, err)
 		}
 
-		updated, err := api.GenerateDataFromBodyResponse[environment.Environment](resp)
-		if err != nil {
-			return err
-		}
+		defer utils.SafeClose(resp.Body)
 
-		name := updated.Name
-		if name == "" {
-			name = payload.Name
-		}
-		utils.Log.Infof("Environment %s (ID %s) has been updated", name, environmentID)
+		utils.Log.Infof("Environment %s (ID %s) has been updated", payload.Name, environmentID)
 		return nil
 	},
 }
 
 func init() {
+	updateEnvironmentCmd.Flags().StringVarP(&updateEnvironmentFlags.OrgID, "orgId", "", "", "Organization ID")
 	updateEnvironmentCmd.Flags().StringVarP(&updateEnvironmentFlags.Name, "name", "n", "", "(optional) new name of the environment")
 	updateEnvironmentCmd.Flags().StringVarP(&updateEnvironmentFlags.Description, "description", "d", "", "(optional) new description of the environment")
 }

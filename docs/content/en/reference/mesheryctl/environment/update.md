@@ -17,12 +17,12 @@ Update an environment
 Rename an environment or change its description.
 Only the fields you pass change: the command reads the environment first and
 sends its current name, description, organization and metadata along with your
-change, so nothing else is cleared.
+change, so nothing else is cleared. Clearing a description is not supported.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl environment update [environmentId] [flags]
+mesheryctl environment update [environmentId] --orgId [orgId] [flags]
 
 </div>
 </div>
@@ -34,7 +34,7 @@ Rename an environment
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl environment update [environmentId] --name [name]
+mesheryctl environment update [environmentId] --orgId [orgId] --name [name]
 
 </div>
 </div>
@@ -44,7 +44,7 @@ Change the description of an environment
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl environment update [environmentId] --description [description]
+mesheryctl environment update [environmentId] --orgId [orgId] --description [description]
 
 </div>
 </div>
@@ -54,7 +54,7 @@ Change both
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl environment update [environmentId] --name [name] --description [description]
+mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --description [description]
 
 </div>
 </div>
@@ -67,6 +67,7 @@ mesheryctl environment update [environmentId] --name [name] --description [descr
   -d, --description string   (optional) new description of the environment
   -h, --help                 help for update
   -n, --name string          (optional) new name of the environment
+      --orgId string         Organization ID
 
 </div>
 </pre>

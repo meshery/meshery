@@ -29,7 +29,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const updateEnvID = "d56fb25b-f92c-4cd6-821b-2cfd6bb87259"
+const (
+	updateEnvID = "d56fb25b-f92c-4cd6-821b-2cfd6bb87259"
+	updateOrgID = "2d2c0b60-076a-4f0a-8a63-de538570a553"
+)
 
 func TestUpdateEnvironment(t *testing.T) {
 	_, filename, _, ok := runtime.Caller(0)
@@ -47,7 +50,7 @@ func TestUpdateEnvironment(t *testing.T) {
 		getCode     int
 		getBody     string
 		putCode     int
-		putBody     string // empty means echo the request back
+		putBody     string
 		wantErrCode string
 		wantErrText string
 		// wantSent holds the fields the PUT body must carry.
@@ -57,35 +60,29 @@ func TestUpdateEnvironment(t *testing.T) {
 	}{
 		{
 			name:    "rename keeps description, organization and metadata",
-			args:    []string{"update", updateEnvID, "--name", "  production  "},
+			args:    []string{"update", updateEnvID, "--name", "  production  ", "--orgId", updateOrgID},
 			getCode: 200, getBody: stored, putCode: 200,
 			wantSent: map[string]any{
 				"name":           "production",
 				"description":    "shared staging clusters",
-				"organizationId": "2d2c0b60-076a-4f0a-8a63-de538570a553",
+				"organizationId": updateOrgID,
 				"metadata":       map[string]any{"team": "platform"},
 			},
 			wantLog: "Environment production (ID " + updateEnvID + ") has been updated",
 		},
 		{
 			name:    "description only keeps the name",
-			args:    []string{"update", updateEnvID, "-d", "moved to the new region"},
+			args:    []string{"update", updateEnvID, "-d", "moved to the new region", "--orgId", updateOrgID},
 			getCode: 200, getBody: stored, putCode: 200,
 			wantSent: map[string]any{
 				"name":           "staging",
 				"description":    "moved to the new region",
-				"organizationId": "2d2c0b60-076a-4f0a-8a63-de538570a553",
+				"organizationId": updateOrgID,
 			},
 		},
 		{
-			name:    "an empty description is not replaced by the stored one",
-			args:    []string{"update", updateEnvID, "--description", ""},
-			getCode: 200, getBody: stored, putCode: 200,
-			wantSent: map[string]any{"name": "staging", "description": nil},
-		},
-		{
 			name:    "missing environment is reported, nothing is sent",
-			args:    []string{"update", updateEnvID, "--name", "x"},
+			args:    []string{"update", updateEnvID, "--name", "x", "--orgId", updateOrgID},
 			getCode: 404, getBody: "environment not found",
 			noPut:       true,
 			wantErrCode: ErrUpdateEnvironmentCode,
@@ -93,28 +90,49 @@ func TestUpdateEnvironment(t *testing.T) {
 		},
 		{
 			name:    "server error on PUT",
-			args:    []string{"update", updateEnvID, "--name", "x"},
+			args:    []string{"update", updateEnvID, "--name", "x", "--orgId", updateOrgID},
 			getCode: 200, getBody: stored, putCode: 500, putBody: "database is locked",
 			wantErrCode: ErrUpdateEnvironmentCode,
 			wantErrText: "database is locked",
 		},
 		{
 			name:        "no flags",
-			args:        []string{"update", updateEnvID},
+			args:        []string{"update", updateEnvID, "--orgId", updateOrgID},
 			noPut:       true,
 			wantErrCode: utils.ErrInvalidArgumentCode,
 			wantErrText: "nothing to update",
 		},
 		{
 			name:        "blank name",
-			args:        []string{"update", updateEnvID, "--name", " "},
+			args:        []string{"update", updateEnvID, "--name", " ", "--orgId", updateOrgID},
 			noPut:       true,
 			wantErrCode: utils.ErrInvalidArgumentCode,
 			wantErrText: "--name cannot be empty",
 		},
 		{
+			name:        "empty description",
+			args:        []string{"update", updateEnvID, "--description", "", "--orgId", updateOrgID},
+			noPut:       true,
+			wantErrCode: utils.ErrInvalidArgumentCode,
+			wantErrText: "--description cannot be empty",
+		},
+		{
+			name:        "missing orgId",
+			args:        []string{"update", updateEnvID, "--name", "x"},
+			noPut:       true,
+			wantErrCode: utils.ErrInvalidArgumentCode,
+			wantErrText: "[ orgId ] isn't specified",
+		},
+		{
+			name:        "invalid orgId",
+			args:        []string{"update", updateEnvID, "--name", "x", "--orgId", "not-a-uuid"},
+			noPut:       true,
+			wantErrCode: utils.ErrInvalidUUIDCode,
+			wantErrText: "invalid orgId: not-a-uuid",
+		},
+		{
 			name:        "invalid ID",
-			args:        []string{"update", "not-a-uuid", "--name", "x"},
+			args:        []string{"update", "not-a-uuid", "--name", "x", "--orgId", updateOrgID},
 			noPut:       true,
 			wantErrCode: utils.ErrInvalidUUIDCode,
 			wantErrText: "invalid environment ID: not-a-uuid",
@@ -128,7 +146,7 @@ func TestUpdateEnvironment(t *testing.T) {
 		},
 		{
 			name:        "too many arguments",
-			args:        []string{"update", updateEnvID, "extra", "--name", "x"},
+			args:        []string{"update", updateEnvID, "extra", "--name", "x", "--orgId", updateOrgID},
 			noPut:       true,
 			wantErrCode: utils.ErrInvalidArgumentCode,
 			wantErrText: "too many arguments specified",
@@ -145,7 +163,7 @@ func TestUpdateEnvironment(t *testing.T) {
 			httpmock.Reset()
 
 			if tt.getCode != 0 {
-				httpmock.RegisterResponder(http.MethodGet, envURL, httpmock.NewStringResponder(tt.getCode, tt.getBody))
+				httpmock.RegisterResponder(http.MethodGet, envURL+"?orgId="+updateOrgID, httpmock.NewStringResponder(tt.getCode, tt.getBody))
 			}
 			var sent map[string]any
 			putCalls := 0
@@ -161,10 +179,7 @@ func TestUpdateEnvironment(t *testing.T) {
 				if got := req.Header.Get("Content-Type"); got != "application/json" {
 					t.Errorf("Content-Type = %q, want application/json", got)
 				}
-				if tt.putBody != "" {
-					return httpmock.NewStringResponse(tt.putCode, tt.putBody), nil
-				}
-				return httpmock.NewBytesResponse(tt.putCode, raw), nil
+				return httpmock.NewStringResponse(tt.putCode, tt.putBody), nil
 			})
 
 			buf := utils.SetupMeshkitLoggerTesting(t, false)
@@ -172,6 +187,9 @@ func TestUpdateEnvironment(t *testing.T) {
 			EnvironmentCmd.SetOut(buf)
 			err := EnvironmentCmd.Execute()
 
+			if tt.getCode == 0 {
+				assert.Zero(t, httpmock.GetTotalCallCount(), "no request may be sent")
+			}
 			if tt.noPut {
 				assert.Zero(t, putCalls, "no PUT may be sent")
 			}

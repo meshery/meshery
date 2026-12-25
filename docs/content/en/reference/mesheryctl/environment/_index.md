@@ -81,7 +81,7 @@ Rename an environment or change its description
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl environment update [environmentId] --name [name] --description [description]
+mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --description [description]
 
 </div>
 </div>
