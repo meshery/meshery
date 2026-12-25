@@ -16,6 +16,7 @@ package system
 
 import (
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 
@@ -106,7 +107,14 @@ mesheryctl system provider list
 
 		providers, err := utils.GetProviderInfo(mctlCfg)
 		if err != nil {
-			return err
+			// A failed request (*url.Error) or a body that stopped arriving
+			// is a net.Error; anything else means the server answered with
+			// something that is not JSON.
+			var netErr net.Error
+			if errors.As(err, &netErr) {
+				return utils.ErrFailRequest(err)
+			}
+			return utils.ErrUnmarshal(err)
 		}
 
 		utils.Log.Info("Available providers:\n")

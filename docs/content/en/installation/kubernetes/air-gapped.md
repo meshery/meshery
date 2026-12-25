@@ -145,7 +145,7 @@ Notes on this file:
 
 - The operator has its own `image`, `imagePullSecrets`, and CRD job image settings, nested under `meshery-operator`. There is no single global registry setting shared by the charts, so each component is repointed separately.
 - Each adapter subchart has its own `imagePullSecrets` (default empty), so the top-level secret does not cover an enabled adapter. Set it under that adapter, as shown for `meshery-istio` above.
-- `meshery-operator.imagePullSecrets` applies only to the operator Deployment. The CRD update Job (`crds.updateJob.image`) has no chart-level pull-secret setting, so on an authenticated registry either side-load the `alpine/k8s` image onto every node or configure node-runtime credentials for the registry; otherwise the Job fails with `ImagePullBackOff` and CRD updates do not apply.
+- If the operator subchart bundled with your Meshery chart omits pull secrets from its CRD update Job, side-load the configured Job image (`crds.updateJob.image`) onto every node or configure node-runtime credentials for the authenticated registry. Otherwise the Job can fail with `ImagePullBackOff`. For a standalone operator release, see `imagePullSecrets` in the [Meshery Operator chart values](https://github.com/meshery/meshery/tree/master/install/kubernetes/helm/meshery-operator#values).
 - If you side-loaded the images instead of mirroring them, keep the original image references, omit `imagePullSecrets`, and set only the pinned tags and `pullPolicy: IfNotPresent`.
 
 ### Operator-Managed Images

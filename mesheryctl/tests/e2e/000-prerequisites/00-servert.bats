@@ -6,6 +6,12 @@ setup() {
 	load "$E2E_HELPERS_PATH/bats_libraries"
 	_load_bats_libraries
 
+    # These checks use kubectl, so they only apply to a Kubernetes deployment.
+    platform="${MESHERY_PLATFORM:-$(yq '.contexts[.["current-context"]].platform // "kubernetes"' "$MESHERY_CONFIG_FILE_PATH")}"
+    if [ "$platform" != "kubernetes" ]; then
+        skip "Kubernetes-only check (platform: $platform)"
+    fi
+
     DETIK_CLIENT_NAMESPACE="meshery"
     DETIK_CLIENT_NAME="kubectl"
 }

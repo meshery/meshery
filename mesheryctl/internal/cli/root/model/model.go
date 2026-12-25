@@ -96,14 +96,13 @@ mesheryctl model build [model-name]/[model-version]
 	RunE: func(cmd *cobra.Command, args []string) error {
 		countFlag, _ := cmd.Flags().GetBool("count")
 		if countFlag {
-			models, err := api.Fetch[model.MeshModelModelsPage](fmt.Sprintf("%s?page=1", modelsApiPath))
-
+			models, err := api.Fetch[model.MeshModelModelsPage](fmt.Sprintf("%s?page=0&pageSize=1", modelsApiPath))
 			if err != nil {
 				return err
 			}
 
 			count := int64(0)
-			if models.TotalCount != nil {
+			if models != nil && models.TotalCount != nil {
 				count = int64(*models.TotalCount)
 			}
 			utils.DisplayCount("models", count)

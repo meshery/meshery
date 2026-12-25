@@ -105,10 +105,10 @@ func TestExportModelToFile(t *testing.T) {
 
 	for _, tc := range []struct{ name, version, file string }{
 		{"default", "", "test-model.tar"},
-		{"bare 0.7.1", "0.7.1", "test-model-0-7-1.tar"},
-		{"bare 0.7.2", "0.7.2", "test-model-0-7-2.tar"},
-		{"prefixed", "v0.7.2", "test-model-v0-7-2.tar"},
-		{"prerelease and build metadata", "0.7.2-rc.1+build.3", "test-model-0-7-2-rc-1+build-3.tar"},
+		{"bare 0.7.1", "0.7.1", "test-model-0.7.1.tar"},
+		{"bare 0.7.2", "0.7.2", "test-model-0.7.2.tar"},
+		{"prefixed", "v0.7.2", "test-model-v0.7.2.tar"},
+		{"prerelease and build metadata", "0.7.2-rc.1+build.3", "test-model-0.7.2-rc.1+build.3.tar"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer utils.ResetCommandFlags(ModelCmd, t)
@@ -164,7 +164,7 @@ func TestExportModelKeepsEachVersion(t *testing.T) {
 		require.NoError(t, ModelCmd.Execute())
 	}
 
-	for file, version := range map[string]string{"test-model-0-7-1.tar.gz": "0.7.1", "test-model-0-7-2.tar.gz": "0.7.2"} {
+	for file, version := range map[string]string{"test-model-0.7.1.tar.gz": "0.7.1", "test-model-0.7.2.tar.gz": "0.7.2"} {
 		got, err := os.ReadFile(filepath.Join(outputDir, file))
 		require.NoError(t, err)
 		assert.Equal(t, version, string(got))
