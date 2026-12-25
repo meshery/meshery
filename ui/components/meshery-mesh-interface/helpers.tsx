@@ -296,7 +296,8 @@ function alignPreviousItems(value, previousItems, itemSchema) {
   });
 
   const claimed = new Set();
-  aligned.forEach((candidates) => {
+  aligned.forEach((candidates, rowIndex) => {
+    if (rowIndex >= previousItems.length) return;
     candidates.forEach((candidate) => {
       const candidateIndex = previousItems.indexOf(candidate);
       if (candidateIndex !== -1) claimed.add(candidateIndex);
@@ -316,6 +317,46 @@ function alignPreviousItems(value, previousItems, itemSchema) {
     previousItems.map((_, index) => index).filter((index) => !claimed.has(index)),
   );
   const assignedRows = new Set();
+
+  unresolvedRows.forEach((rowIndex) => {
+    if (rowIndex >= previousItems.length) return;
+    if (assignedRows.has(rowIndex)) return;
+    const candidateIndex = rowIndex;
+    if (
+      countMatchingNumericArrays(value[rowIndex], previousItems[candidateIndex], itemSchema) <= 0
+    ) {
+      return;
+    }
+    if (availableCandidates.has(candidateIndex)) {
+      assignedRows.add(rowIndex);
+      availableCandidates.delete(candidateIndex);
+      aligned[rowIndex] = [previousItems[candidateIndex]];
+      return;
+    }
+    if (used[candidateIndex]) return;
+    const donorIndexes = [];
+    aligned.forEach((candidates, alignedRowIndex) => {
+      if (
+        alignedRowIndex !== rowIndex &&
+        alignedRowIndex < previousItems.length &&
+        !resolved[alignedRowIndex] &&
+        candidates.includes(previousItems[candidateIndex])
+      ) {
+        donorIndexes.push(alignedRowIndex);
+      }
+    });
+    if (donorIndexes.length === 0) return;
+    donorIndexes.forEach((donorIndex) => {
+      aligned[donorIndex] = aligned[donorIndex].filter(
+        (candidate) => candidate !== previousItems[candidateIndex],
+      );
+      if (aligned[donorIndex].length === 0 && !unresolvedRows.includes(donorIndex)) {
+        unresolvedRows.push(donorIndex);
+      }
+    });
+    assignedRows.add(rowIndex);
+    aligned[rowIndex] = [previousItems[candidateIndex]];
+  });
 
   const assignScoredFallback = (rows) => {
     const scoredPairs = [];
