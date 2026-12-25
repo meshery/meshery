@@ -532,9 +532,10 @@ settings when its turn comes. The retry reads them again for every attempt. The
 settings saved last are therefore the ones that stay on the cluster, also when a
 connect or a mode switch started before that save. The caller's `prepare` step
 reconciles a changed `operator.version` from those same settings, in the same
-turn and under the apply lock; the background retry does not reconcile it. An
-apply that is still waiting when the connection is disconnected or leaves
-operator mode is skipped.
+turn and under the apply lock, and only while the session that started the apply
+is still the current one; the background retry does not reconcile it. An apply
+that is still waiting when the connection is disconnected or leaves operator mode
+is skipped.
 
 ## Non-layered settings that govern the same components
 
