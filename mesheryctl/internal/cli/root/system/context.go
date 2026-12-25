@@ -249,6 +249,11 @@ mesheryctl system context list
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// initConfig only logs a meshconfig read error at debug level, so a file
+		// that cannot be parsed would otherwise be listed as having no contexts.
+		if err := viper.ReadInConfig(); err != nil {
+			return utils.ErrReadConfigFile(err)
+		}
 		err := viper.Unmarshal(&configuration)
 		if err != nil {
 			return utils.ErrUnmarshal(err)
@@ -340,6 +345,11 @@ mesheryctl system context view --all
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// Same as context list: report a meshconfig that cannot be parsed
+		// instead of printing an empty result.
+		if err := viper.ReadInConfig(); err != nil {
+			return utils.ErrReadConfigFile(err)
+		}
 		err := viper.Unmarshal(&configuration)
 		if err != nil {
 			return ErrUnmarshallConfig(err)
