@@ -67,6 +67,16 @@ mesheryctl environment view --orgId [orgId]
 </div>
 </pre> 
 
+List, add or remove the connections of an environment
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl environment connection list [environmentId]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>

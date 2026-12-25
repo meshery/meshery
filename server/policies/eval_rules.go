@@ -161,6 +161,15 @@ func schemaDefaultAtPath(comp *component.ComponentDefinition, path []string) (in
 	return def, ok
 }
 
+// isComponentNamePath reports whether path targets a component's own
+// configuration.metadata.name identity field.
+func isComponentNamePath(path []string) bool {
+	return len(path) == 3 &&
+		path[0] == "configuration" &&
+		path[1] == "metadata" &&
+		path[2] == "name"
+}
+
 // cleanupActionForPath returns the reverse patch for a mutated field on delete:
 // the schema default when one is declared, otherwise a remove of the field.
 func cleanupActionForPath(mutatedID string, mutatedPath []string, mutatedComp *component.ComponentDefinition) PolicyAction {
@@ -173,13 +182,25 @@ func cleanupActionForPath(mutatedID string, mutatedPath []string, mutatedComp *c
 // patchMutatorsAction creates patch actions for relationships that have mutator/mutated refs.
 // When the relationship is in StatusDeleted, it emits reverse patches (schema default when
 // declared, otherwise remove) for fields that still hold the mutator's value, so deletion
-// restores the pre-mutation state.
+// restores the pre-mutation state. It skips configuration.metadata.name to preserve a
+// component's own identity.
 func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []PolicyAction {
+	actions, _ := patchMutatorsActionWithHandled(rel, design)
+	return actions
+}
+
+// patchMutatorsActionWithHandled behaves like patchMutatorsAction and also reports
+// whether a reverse-cleanup skip for configuration.metadata.name matched a mutator
+// value. Callers with a fallback path (such as EdgeBindingPolicy.SideEffects) use
+// that flag to avoid running the fallback when the patch path already handled the
+// relationship.
+func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) ([]PolicyAction, bool) {
 	if rel.Selectors == nil {
-		return nil
+		return nil, false
 	}
 	reverse := getRelStatus(rel) == StatusDeleted
 	var actions []PolicyAction
+	handledByPatch := false
 
 	for _, ss := range *rel.Selectors {
 		fromCount := len(ss.Allow.From)
@@ -244,6 +265,21 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 				for j, mutatedPath := range resolvedMutatedPaths {
 					oldValue := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
 					if reverse {
+						// Skip cleanup for configuration.metadata.name on delete:
+						// relationships typically match because both names are already
+						// equal, so value equality cannot distinguish a relationship-written
+						// field from the component's own identity. Forward writes are
+						// intentionally left unchanged here (tracked separately in #26006 / #26007).
+						if isComponentNamePath(mutatedPath) {
+							// Mark the patch path as handled when the name matches a mutator
+							// value so EdgeBindingPolicy.SideEffects does not fall back to
+							// match-field cleanup (matching pre-change behavior where the
+							// name cleanup action prevented the fallback from running).
+							if matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, mutatorComp, design) {
+								handledByPatch = true
+							}
+							continue
+						}
 						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, mutatorComp, design) {
 							continue
 						}
@@ -265,7 +301,7 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 	if reverse {
 		actions = orderCleanupActions(actions)
 	}
-	return actions
+	return actions, handledByPatch
 }
 
 // resolveComponentPaths resolves wildcards ("_") in a path against a component's effective data.
