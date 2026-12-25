@@ -68,7 +68,7 @@ describe('rtkErrorMiddleware', () => {
     expect(Number.isFinite(createdAtMs)).toBe(true);
     expect(Math.abs(createdAtMs - Date.now())).toBeLessThan(1000);
     expect(typeof dispatched.payload.id).toBe('string');
-    expect(dispatched.payload.id).toMatch(/^rtk-error-\d+$/);
+    expect(dispatched.payload.id).toMatch(/^rtk-error-\d+-\d+$/);
   });
 
   it('dispatches a visible error event for 401 status instead of swallowing it', () => {
