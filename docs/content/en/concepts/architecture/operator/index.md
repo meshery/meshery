@@ -6,7 +6,7 @@ aliases:
 - /architecture/operator/
 ---
 
-# Meshery Operator <img src="./images/B203EFA85E89491B.png" width="30" height="35" style="display:inline"/>
+# Meshery Operator <img src="./images/B203EFA85E89491B.png" alt="" width="30" height="35" style="display:inline"/>
 
 Meshery Operator is a Kubernetes operator (built on the
 [Kubebuilder](https://book.kubebuilder.io) `go/v4` framework) that deploys and
