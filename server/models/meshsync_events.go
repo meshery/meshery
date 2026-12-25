@@ -287,7 +287,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
 		result := mh.dbHandler.Create(&obj)
-		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
+		go regQueue.Send(NewMeshSyncRegistrationData(mh, obj))
 		// Try to update object if Create fails. If MeshSync is restarted, on initial sync the discovered data will have eventType as ADD, but the database would already have the data, leading to conflicts hence try to update the object in such cases.
 		if result.Error != nil {
 			if err := mh.replaceMeshsyncResource(&obj); err != nil {
@@ -373,7 +373,7 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 		return ErrDBPut(err)
 	}
 
-	go GetMeshSyncRegistrationQueue().Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: *object})
+	go GetMeshSyncRegistrationQueue().Send(NewMeshSyncRegistrationData(mh, *object))
 	mh.log.Info(action, " object: ", incoming.Name, "/", incoming.Namespace, " of kind: ", object.Kind, " in the database")
 	return nil
 }

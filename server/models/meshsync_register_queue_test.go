@@ -313,3 +313,41 @@ func TestMeshSyncRegistrationQueueConcurrentSendAndClose(t *testing.T) {
 		}
 	}
 }
+
+// TestNewMeshSyncRegistrationData verifies that handler fields
+// are copied into the registration snapshot.
+func TestNewMeshSyncRegistrationData(t *testing.T) {
+	handler := &MeshsyncDataHandler{
+		Token: "test-token",
+	}
+
+	obj := meshsyncmodel.KubernetesResource{
+		Kind: "Pod",
+	}
+
+	data := NewMeshSyncRegistrationData(handler, obj)
+
+	if data.Handler.Token != "test-token" {
+		t.Fatalf("expected token test-token, got %q", data.Handler.Token)
+	}
+
+	if data.Obj.Kind != "Pod" {
+		t.Fatalf("expected resource kind Pod, got %q", data.Obj.Kind)
+	}
+}
+
+// TestNewMeshSyncRegistrationDataWithNilHandler checks nil-handler safety.
+func TestNewMeshSyncRegistrationDataWithNilHandler(t *testing.T) {
+	data := NewMeshSyncRegistrationData(
+		nil,
+		meshsyncmodel.KubernetesResource{Kind: "Pod"},
+	)
+
+	if data.Handler.Token != "" {
+		t.Fatal("expected empty token for nil handler")
+	}
+
+	if data.Obj.Kind != "Pod" {
+		t.Fatal("expected resource kind Pod")
+	}
+}
