@@ -6244,7 +6244,10 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 		return nil, ErrInvalidCapability("PersistCredentials", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
+	if err != nil {
+		return nil, ErrFetch(err, "Credentials Page", http.StatusInternalServerError)
+	}
 	q := remoteProviderURL.Query()
 	q.Add("page", strconv.Itoa(page))
 	q.Add("pagesize", strconv.Itoa(pageSize))
@@ -6253,7 +6256,10 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 
 	remoteProviderURL.RawQuery = q.Encode()
 	l.Log.Debug("Making request to : ", remoteProviderURL.String())
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Credentials Page", http.StatusInternalServerError)
+	}
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
@@ -6268,9 +6274,12 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 		}
 	}()
 
-	bdr, _ := io.ReadAll(resp.Body)
+	bdr, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, ErrDataRead(err, "Credentials Page")
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, ErrFetch(fmt.Errorf("could not retrieve list of test profiles: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+		return nil, ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d", resp.StatusCode), string(bdr), resp.StatusCode)
 	}
 
 	var cp CredentialsPage
@@ -6287,8 +6296,14 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 		return nil, http.StatusForbidden, ErrInvalidCapability("PersistCredentials", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, credentialID))
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, credentialID))
+	if err != nil {
+		return nil, http.StatusInternalServerError, ErrFetch(err, "Credentials Page", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, http.StatusInternalServerError, ErrFetch(err, "Credentials Page", http.StatusInternalServerError)
+	}
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
@@ -6304,7 +6319,10 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 		}
 	}()
 
-	bdr, _ := io.ReadAll(resp.Body)
+	bdr, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, http.StatusInternalServerError, ErrDataRead(err, "Credentials Page")
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, resp.StatusCode, ErrFetch(fmt.Errorf("could not retrieve credential with id %s", credentialID), string(bdr), resp.StatusCode)
 	}
