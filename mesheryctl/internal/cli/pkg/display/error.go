@@ -28,12 +28,24 @@ var ErrNoMoreItems = errors.New(
 	[]string{"Re-run the command to refresh the list, or narrow your search criteria."},
 )
 
+// PaginationError is the MeshKit error of a page that could not be fetched,
+// with the error that made the fetch fail as Cause.
+type PaginationError struct {
+	pageErr *errors.Error
+	Cause   error
+}
+
+func (e *PaginationError) Error() string { return e.pageErr.Error() }
+
+func (e *PaginationError) Unwrap() error { return e.pageErr }
+
 func ErrPagination(err error, currentPage int) error {
-	return errors.New(ErrPaginationCode, errors.Alert,
+	pageErr := errors.New(ErrPaginationCode, errors.Alert,
 		[]string{"Failed to fetch paginated data from Meshery server."},
 		[]string{fmt.Errorf("failed to fetch data for page %d: %w", currentPage, err).Error()},
 		[]string{"An error occurred while fetching paginated data from Meshery server."},
 		[]string{"Please check if the server is running and the returned data is valid."})
+	return &PaginationError{pageErr: pageErr, Cause: err}
 }
 
 func ErrEncodingData(err error, encoder string) error {

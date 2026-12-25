@@ -2484,8 +2484,8 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "",
-        "probable_cause": "The environment or connection does not exist or is not visible to you\n Meshery Server is not running or not reachable",
-        "suggested_remediation": "Check the IDs with `mesheryctl environment list` and `mesheryctl connection list`\n Start Meshery server and try again"
+        "probable_cause": "Meshery Server refused the request, and its message shown above says why\n The environment or connection may not exist or may not be visible to you",
+        "suggested_remediation": "Check the IDs with `mesheryctl environment list` and `mesheryctl connection list`"
       }
     }
   }

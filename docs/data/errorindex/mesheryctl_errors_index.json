@@ -4682,12 +4682,11 @@
       "numericCode": "1299",
       "severity": "alert",
       "probableCause": [
-        "The environment or connection does not exist or is not visible to you",
-        "Meshery Server is not running or not reachable"
+        "Meshery Server refused the request, and its message shown above says why",
+        "The environment or connection may not exist or may not be visible to you"
       ],
       "suggestedRemediation": [
-        "Check the IDs with `mesheryctl environment list` and `mesheryctl connection list`",
-        "Start Meshery server and try again"
+        "Check the IDs with `mesheryctl environment list` and `mesheryctl connection list`"
       ]
     }
   ],

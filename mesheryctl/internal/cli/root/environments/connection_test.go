@@ -42,6 +42,8 @@ func TestEnvironmentConnection(t *testing.T) {
 	removeUsage := "Usage: mesheryctl environment connection remove [environmentId] [connectionId]\nRun 'mesheryctl environment connection remove --help' to see detailed help message"
 	pairPath := fmt.Sprintf("/api/environments/%s/connections/%s", connectionTestEnvID, connectionTestConnID)
 
+	listPath := fmt.Sprintf("/api/environments/%s/connections?page=0&pagesize=10", connectionTestEnvID)
+
 	tests := []utils.MesheryCommandTest{
 		{
 			Name:          "list without an environment ID",
@@ -60,6 +62,36 @@ func TestEnvironmentConnection(t *testing.T) {
 			Args:          []string{"connection", "list", connectionTestEnvID, "--page", "0"},
 			ExpectError:   true,
 			ExpectedError: utils.ErrInvalidArgument(fmt.Errorf("--page and --pagesize must be at least 1\n\n%s", listUsage)),
+		},
+		{
+			Name:           "list returns an internal server error unchanged",
+			Args:           []string{"connection", "list", connectionTestEnvID},
+			HttpMethod:     "GET",
+			HttpStatusCode: 500,
+			URL:            listPath,
+			Fixture:        "connection.error.response.golden",
+			ExpectError:    true,
+			ExpectedError:  utils.ErrMesheryServerInternalError(errors.New("connection not found")),
+		},
+		{
+			Name:           "list reports a refused request",
+			Args:           []string{"connection", "list", connectionTestEnvID},
+			HttpMethod:     "GET",
+			HttpStatusCode: 400,
+			URL:            listPath,
+			Fixture:        "connection.error.response.golden",
+			ExpectError:    true,
+			ExpectedError:  errEnvironmentConnection("list the connections of", connectionTestEnvID, "", utils.ErrFailReqStatus(400, "connection not found")),
+		},
+		{
+			Name:           "list reports an unknown environment",
+			Args:           []string{"connection", "list", connectionTestEnvID},
+			HttpMethod:     "GET",
+			HttpStatusCode: 404,
+			URL:            listPath,
+			Fixture:        "connection.error.response.golden",
+			ExpectError:    true,
+			ExpectedError:  errEnvironmentConnection("list the connections of", connectionTestEnvID, "", utils.ErrNotFound(errors.New("connection not found"))),
 		},
 		{
 			Name:             "add sends POST for the pair",

@@ -15,6 +15,7 @@
 package environments
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
@@ -88,6 +89,10 @@ mesheryctl environment connection list [environmentId] --page 2 --pagesize 5
 			IsPage:   cmd.Flags().Changed("page"),
 		}
 		if err := display.ListAsyncPagination(data, environmentConnectionRows); err != nil {
+			var pageErr *display.PaginationError
+			if errors.As(err, &pageErr) {
+				err = pageErr.Cause
+			}
 			if isServerRefusal(err) {
 				return errEnvironmentConnection("list the connections of", args[0], "", err)
 			}
@@ -171,11 +176,11 @@ func environmentConnectionArgs(args []string, want int, usage string) error {
 }
 
 // isServerRefusal reports whether err is Meshery Server turning the request
-// down (a 404 or another failed status, also when paging wrapped it). Login,
-// network and server-side failures keep their own code and remedy instead.
+// down (a 404 or another failed status). Login, network and internal server
+// errors keep their own code and remedy instead.
 func isServerRefusal(err error) bool {
 	switch meshkiterrors.GetCode(err) {
-	case utils.ErrFailReqStatusCode, utils.ErrNotFoundCode, display.ErrPaginationCode:
+	case utils.ErrFailReqStatusCode, utils.ErrNotFoundCode:
 		return true
 	}
 	return false
