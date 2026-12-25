@@ -2,9 +2,8 @@ category:
   id: 639aa59e-5b2d-0c11-92c5-74c5014d41df
   name: category-test-0
 components: null
-components_count: 6
-connection_id: cf1d6acd-4509-e589-1c1e-3f20f8aaf715
-created_at: "2026-03-15T14:31:07.731548275Z"
+componentsCount: 6
+createdAt: "2026-03-15T14:31:07.731548275Z"
 displayName: AMD GPU
 id: 771e9629-30a9-d5d3-a117-379d16d3d838
 metadata:
@@ -20,20 +19,26 @@ model:
   version: 0.21.0
 name: model-test-0
 registrant:
-  created_at: "2026-03-15T14:31:07.389347862Z"
-  deleted_at: null
+  createdAt: "2026-03-15T14:31:07.389347862Z"
+  credentialId: null
+  deletedAt: null
   id: cf1d6acd-4509-e589-1c1e-3f20f8aaf715
   kind: artifacthub
+  modelReference: null
   name: Artifact Hub
+  organizationId: 00000000-0000-0000-0000-000000000000
+  owner: null
   schemaVersion: ""
   status: registered
+  styles: null
   subType: ""
   type: registry
-  updated_at: "2026-03-15T14:31:07.389347862Z"
+  updatedAt: "2026-03-15T14:31:07.389347862Z"
+registrantId: cf1d6acd-4509-e589-1c1e-3f20f8aaf715
 relationships: null
-relationships_count: 0
+relationshipsCount: 0
 schemaVersion: models.meshery.io/v1beta1
 status: enabled
 subCategory: Automation & Configuration
-updated_at: "2026-03-15T14:31:07.731548275Z"
+updatedAt: "2026-03-15T14:31:07.731548275Z"
 version: v1.0.0

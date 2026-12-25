@@ -179,12 +179,12 @@ const ModelContents = ({ modelDef }: { modelDef: any }) => {
     let relationships = 0;
     if (modelDef?.versionBasedData) {
       modelDef?.versionBasedData.forEach((modelDefVersion) => {
-        components = components + modelDefVersion?.components_count;
-        relationships = relationships + modelDefVersion?.relationships_count;
+        components = components + modelDefVersion?.componentsCount;
+        relationships = relationships + modelDefVersion?.relationshipsCount;
       });
     } else {
-      components = modelDef?.components_count;
-      relationships = modelDef?.relationships_count;
+      components = modelDef?.componentsCount;
+      relationships = modelDef?.relationshipsCount;
     }
     return {
       components,

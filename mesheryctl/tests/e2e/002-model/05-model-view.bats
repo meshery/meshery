@@ -15,8 +15,8 @@ setup() {
     .version != null and
     .registrant.id != null and
     .category.id != null and
-    .relationships_count != null and
-    .components_count != null and
+    .relationshipsCount != null and
+    .componentsCount != null and
     has(\"components\") and
     has(\"relationships\")
     '
