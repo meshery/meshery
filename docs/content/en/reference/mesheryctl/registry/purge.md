@@ -25,7 +25,7 @@ outer version directories, and unreadable nested version directories are ignored
 Prerequisite: Execute this command from the root of a meshery/meshery repo fork; it operates on the "./models" directory relative to the current working directory.
 
 The "kubernetes" and "meshery-core" models are always excluded from purging, regardless of flags. Use --exclude to skip additional models.
-Every other non-empty name in --exclude must match a model folder found under ./models. An unknown name rejects the purge and no directories are deleted.
+When ./models exists, every other non-empty name in --exclude must match a model folder under it. An unknown name rejects the purge and no directories are deleted. If ./models is missing, the command exits without validating --exclude.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
