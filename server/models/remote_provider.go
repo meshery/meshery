@@ -3326,11 +3326,13 @@ func (l *RemoteProvider) GetMesheryPattern(req *http.Request, patternID string, 
 		return bdr, nil
 	}
 
+	// Keep the backend's status on the error, so a design it reports missing
+	// is answered 404, as the local provider answers it.
 	if string(bdr) != "null" && string(bdr) != "" {
-		return bdr, errors.New(string(bdr))
+		return bdr, httputil.WithProviderStatus(errors.New(string(bdr)), resp.StatusCode)
 	}
 
-	err = fmt.Errorf("failed to get the design with id %s: %s", patternID, bdr)
+	err = httputil.WithProviderStatus(fmt.Errorf("failed to get the design with id %s: %s", patternID, bdr), resp.StatusCode)
 	l.Log.Error(err)
 	return bdr, err
 }
