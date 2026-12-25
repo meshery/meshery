@@ -84,6 +84,7 @@ const adapter = {
 
 const renderWithAddon = (installed: boolean) => {
   render(<MesheryAdapterPlayComponent adapter={adapter} />);
+  expect(mocks.addonObservers).toHaveLength(1);
   act(() =>
     mocks.addonObservers[0].next({
       addonsState: installed ? [{ name: 'prometheus', owner: 'Istio' }] : [],
