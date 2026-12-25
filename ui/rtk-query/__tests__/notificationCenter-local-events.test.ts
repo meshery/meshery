@@ -91,6 +91,26 @@ describe('notificationCenter – events that exist only in the browser', () => {
     expect(visibleIds()).toEqual([SERVER_ID]);
   });
 
+  it.each([
+    ['local', () => localId],
+    ['server', () => SERVER_ID],
+  ])('unchecks a %s event when it is deleted on its own', async (_kind, getId) => {
+    store.dispatch(updateIsEventChecked({ id: getId(), value: true }));
+
+    await store.dispatch(deleteEvent.initiate({ id: getId() }));
+
+    expect(checkedIds()).toEqual([]);
+  });
+
+  it('keeps errors raised in the same millisecond as separate events', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    const ids = [createLocalEventId(), createLocalEventId()];
+    ids.forEach((id) => store.dispatch(pushEvent({ id, severity: 'error' })));
+
+    expect(visibleIds()).toEqual(expect.arrayContaining(ids));
+    expect(new Set(ids).size).toBe(2);
+  });
+
   it('changes the status of a local event without a request', async () => {
     await store.dispatch(updateStatus.initiate({ id: localId, status: 'read' }));
 
