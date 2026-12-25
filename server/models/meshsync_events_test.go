@@ -1188,6 +1188,57 @@ func TestReplaceMeshsyncResourceClearsRemovedValues(t *testing.T) {
 	}
 }
 
+func TestStaleLiveEventKeepsNewerSnapshot(t *testing.T) {
+	designID := googleuuid.New()
+	newSecret := func(version string) *meshsyncmodel.KubernetesResource {
+		return &meshsyncmodel.KubernetesResource{
+			APIVersion: "v1", Kind: "Secret", ClusterID: "cluster",
+			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+				Name: "app", Namespace: "default", UID: "uid", ResourceVersion: version,
+			},
+		}
+	}
+
+	for _, tt := range []struct {
+		name, version string
+		event         meshkitBroker.EventType
+		wantKept      bool
+	}{
+		{name: "older update", event: meshkitBroker.Update, version: "101", wantKept: true},
+		{name: "older add", event: meshkitBroker.Add, version: "101", wantKept: true},
+		{name: "newer update", event: meshkitBroker.Update, version: "103"},
+		{name: "newer add", event: meshkitBroker.Add, version: "103"},
+		{name: "version that cannot be compared", event: meshkitBroker.Update, version: "opaque"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := newMeshSyncTestDB(t)
+			handler := newTestMeshsyncHandler(t, nil, nil)
+			handler.dbHandler = *db
+
+			snapshot := newSecret("102")
+			snapshot.Data = `{"password":"bmV3"}`
+			snapshot.PatternResource = &designID
+			require.NoError(t, handler.persistStoreUpdate(snapshot))
+
+			require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{EventType: tt.event, Object: newSecret(tt.version)}))
+
+			var stored meshsyncmodel.KubernetesResource
+			require.NoError(t, db.Preload("KubernetesResourceMeta").First(&stored).Error)
+			require.NotNil(t, stored.KubernetesResourceMeta)
+			if tt.wantKept {
+				assert.Equal(t, "102", stored.KubernetesResourceMeta.ResourceVersion)
+				assert.Equal(t, `{"password":"bmV3"}`, stored.Data)
+				require.NotNil(t, stored.PatternResource)
+				assert.Equal(t, designID, *stored.PatternResource)
+				return
+			}
+			assert.Equal(t, tt.version, stored.KubernetesResourceMeta.ResourceVersion)
+			assert.Empty(t, stored.Data)
+			assert.Nil(t, stored.PatternResource)
+		})
+	}
+}
+
 func TestReplaceMeshsyncResourceRejectsMissingIdentity(t *testing.T) {
 	handler := &MeshsyncDataHandler{}
 	for _, obj := range []*meshsyncmodel.KubernetesResource{
@@ -1277,7 +1328,7 @@ func TestPersistStoreUpdateFreshness(t *testing.T) {
 			}
 			var cachedID string
 			if !tt.missingRow {
-				cached := resource(tt.snapshotVersion, "cached", blob)
+				cached := resource(tt.liveVersion, "cached", blob)
 				require.NoError(t, db.Create(cached).Error)
 				cachedID = cached.ID
 				live := resource(tt.liveVersion, "live", "")

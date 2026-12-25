@@ -295,11 +295,25 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
 		// Try to update object if Create fails. If MeshSync is restarted, on initial sync the discovered data will have eventType as ADD, but the database would already have the data, leading to conflicts hence try to update the object in such cases.
 		if result.Error != nil {
+			stale, err := mh.isStaleEvent(&obj)
+			if err != nil {
+				return ErrDBRead(err)
+			}
+			if stale {
+				return nil
+			}
 			if err := mh.replaceMeshsyncResource(&obj); err != nil {
 				return ErrDBPut(err)
 			}
 		}
 	case broker.Update:
+		stale, err := mh.isStaleEvent(&obj)
+		if err != nil {
+			return ErrDBRead(err)
+		}
+		if stale {
+			return nil
+		}
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
@@ -317,6 +331,35 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 	mh.log.Info("Updated database in response to ", event.EventType, " event of object: ", obj.KubernetesResourceMeta.Name, " in namespace: ", obj.KubernetesResourceMeta.Namespace, " of kind: ", obj.Kind)
 
 	return nil
+}
+
+// isStaleEvent reports whether a newer version of the object is already stored, for
+// example from a snapshot. Versions that cannot be compared are not stale.
+func (mh *MeshsyncDataHandler) isStaleEvent(obj *meshsyncmodel.KubernetesResource) (bool, error) {
+	meshsyncmodel.SetID(obj)
+	incoming := obj.KubernetesResourceMeta
+	if obj.ID == "" || incoming == nil {
+		return false, nil
+	}
+
+	var cached meshsyncmodel.KubernetesResource
+	err := mh.dbHandler.Select("kubernetes_resources.id").
+		Joins("KubernetesResourceMeta").
+		Find(&cached, &meshsyncmodel.KubernetesResource{ID: obj.ID}).Error
+	if err != nil {
+		return false, err
+	}
+	stored := cached.KubernetesResourceMeta
+	if stored == nil {
+		return false, nil
+	}
+
+	order, err := resourceversion.CompareResourceVersion(incoming.ResourceVersion, stored.ResourceVersion)
+	if err != nil || order >= 0 {
+		return false, nil
+	}
+	mh.log.Debugf("Dropped MeshSync event for %s %s/%s: stale resource version", obj.Kind, incoming.Namespace, incoming.Name)
+	return true, nil
 }
 
 func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.KubernetesResource) error {
