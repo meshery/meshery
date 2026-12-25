@@ -2,6 +2,8 @@ package resolver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/meshery/meshery/server/internal/graphql/model"
@@ -34,6 +36,10 @@ func (r *Resolver) getAvailableNamespaces(ctx context.Context, provider models.P
 	return modelnamespaces, nil
 }
 
+// errMultipleK8sContexts is returned when no k8scontextID is given and more than
+// one Kubernetes context is available, so the target cluster is ambiguous.
+var errMultipleK8sContexts = errors.New("multiple Kubernetes contexts are available, k8scontextID must be specified")
+
 func resolveKubectlDescribeContext(ctx context.Context, k8scontextID *string) (models.K8sContext, error) {
 	var ctxID string
 	if k8scontextID != nil {
@@ -41,31 +47,38 @@ func resolveKubectlDescribeContext(ctx context.Context, k8scontextID *string) (m
 	}
 
 	if ctxID != "" {
-		allContexts, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext)
-		if !ok || len(allContexts) == 0 {
-			return models.K8sContext{}, ErrEmptyCurrentK8sContext
-		}
+		allContexts, _ := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext)
 		for _, kctx := range allContexts {
 			if kctx != nil && kctx.ID == ctxID {
 				return *kctx, nil
 			}
 		}
-		return models.K8sContext{}, ErrEmptyCurrentK8sContext
+		return models.K8sContext{}, fmt.Errorf("kubernetes context %q not found", ctxID)
 	}
 
 	if selected, ok := ctx.Value(models.KubeClustersKey).([]models.K8sContext); ok && len(selected) > 0 {
+		if len(selected) > 1 {
+			return models.K8sContext{}, errMultipleK8sContexts
+		}
 		return selected[0], nil
 	}
 
+	var available []models.K8sContext
 	if allContexts, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext); ok {
 		for _, kctx := range allContexts {
 			if kctx != nil {
-				return *kctx, nil
+				available = append(available, *kctx)
 			}
 		}
 	}
-
-	return models.K8sContext{}, ErrEmptyCurrentK8sContext
+	switch len(available) {
+	case 0:
+		return models.K8sContext{}, ErrEmptyCurrentK8sContext
+	case 1:
+		return available[0], nil
+	default:
+		return models.K8sContext{}, errMultipleK8sContexts
+	}
 }
 
 func (r *Resolver) getKubectlDescribe(ctx context.Context, name, kind, namespace string, k8scontextID *string) (*model.KctlDescribeDetails, error) {
