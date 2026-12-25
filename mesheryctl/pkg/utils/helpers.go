@@ -679,7 +679,7 @@ func TruncateID(id string) string {
 	return id[:8]
 }
 
-// FormatTime formats a nullable timestamp with layout, returning fallback when t is nil.
+// FormatTime formats a nullable timestamp with layout, returning fallback when t is nil or zero.
 func FormatTime(t *time.Time, layout, fallback string) string {
 	// A zero time is an unset timestamp (a non-pointer field the server left
 	// empty), so it is missing just like a nil one, not 0001-01-01 00:00:00.

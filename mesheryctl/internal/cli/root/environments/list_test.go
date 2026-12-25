@@ -313,19 +313,30 @@ func TestProcessEnvironmentData_EmptyDescriptionFallback(t *testing.T) {
 func TestProcessEnvironmentData_UnsetTimestampShowsNA(t *testing.T) {
 	created := time.Date(2025, time.January, 2, 3, 4, 5, 0, time.UTC)
 	envPage := &environment.EnvironmentPage{
-		TotalCount: 1,
+		TotalCount: 2,
 		Environments: []environment.Environment{
 			{Name: "never-updated", CreatedAt: created},
+			{Name: "no-timestamps"},
 		},
 	}
-	rows, _ := processEnvironmentData(envPage)
-	if len(rows) != 1 {
-		t.Fatalf("expected 1 row, got %d", len(rows))
+	rows, total := processEnvironmentData(envPage)
+	if total != 2 {
+		t.Fatalf("expected total 2, got %d", total)
 	}
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 rows, got %d", len(rows))
+	}
+	// A real timestamp is formatted; an unset one in either column is N/A.
 	if got := rows[0][4]; got != "2025-01-02 03:04:05" {
 		t.Errorf("created column = %q, want %q", got, "2025-01-02 03:04:05")
 	}
 	if got := rows[0][5]; got != "N/A" {
+		t.Errorf("updated column for an unset timestamp = %q, want %q", got, "N/A")
+	}
+	if got := rows[1][4]; got != "N/A" {
+		t.Errorf("created column for an unset timestamp = %q, want %q", got, "N/A")
+	}
+	if got := rows[1][5]; got != "N/A" {
 		t.Errorf("updated column for an unset timestamp = %q, want %q", got, "N/A")
 	}
 }
