@@ -221,7 +221,17 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 		manifest string
 		err      error
 	}
-	var rejected error
+	var rejected []error
+	// Many settings can fail for the same reason, which is kept only once.
+	seen := map[string]bool{}
+	reject := func(errs ...error) {
+		for _, err := range errs {
+			if err != nil && !seen[err.Error()] {
+				seen[err.Error()] = true
+				rejected = append(rejected, err)
+			}
+		}
+	}
 	var recheckDefaults bool
 	found := map[helmResourceID]int{}
 	var disabled []string
@@ -248,7 +258,7 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 	candidates:
 		for _, candidate := range batch {
 			if candidate.err != nil {
-				rejected = errHelmSettingRejected
+				reject(candidate.err)
 				continue
 			}
 			if candidate.manifest == "" {
@@ -278,7 +288,7 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 				}
 				wg.Wait()
 				if pair[0].err != nil || pair[1].err != nil {
-					rejected = errHelmSettingRejected
+					reject(pair[0].err, pair[1].err)
 					continue
 				}
 				for i, expected := range [2]map[helmResourceID]string{again, alternate} {
@@ -339,7 +349,11 @@ func searchHelmResources(ctx context.Context, manifest string, namespaced map[he
 			return "", err
 		}
 	}
-	return strings.Join(disabled, "\n---\n"), rejected
+	var discoveryErr error
+	if renderErr := errors.Join(rejected...); renderErr != nil {
+		discoveryErr = fmt.Errorf("%w: %w", errHelmSettingRejected, renderErr)
+	}
+	return strings.Join(disabled, "\n---\n"), discoveryErr
 }
 
 // Kubernetes places a namespaced resource without a namespace in "default".
