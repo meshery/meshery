@@ -479,6 +479,11 @@ func TestDeleteMesheryPatternHandler_EventDescription(t *testing.T) {
 			wantDesc: "Pattern " + id + " deleted.",
 		},
 		{
+			name:     "partial JSON with type mismatch falls back to pattern ID",
+			resp:     []byte(`{"name":"my-design","viewCount":"invalid"}`),
+			wantDesc: "Pattern " + id + " deleted.",
+		},
+		{
 			name:     "empty response body falls back to pattern ID",
 			resp:     nil,
 			wantDesc: "Pattern " + id + " deleted.",
