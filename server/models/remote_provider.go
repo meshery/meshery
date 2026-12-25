@@ -6246,7 +6246,7 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 
 	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, ErrFetch(err, "Credentials Page", http.StatusInternalServerError)
+		return nil, ErrUrlParse(err)
 	}
 	q := remoteProviderURL.Query()
 	q.Add("page", strconv.Itoa(page))
@@ -6301,7 +6301,7 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 
 	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, credentialID))
 	if err != nil {
-		return nil, http.StatusInternalServerError, ErrFetch(err, "Credential", http.StatusInternalServerError)
+		return nil, http.StatusInternalServerError, ErrUrlParse(err)
 	}
 	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
