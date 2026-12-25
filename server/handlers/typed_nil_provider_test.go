@@ -2,11 +2,12 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -258,6 +259,26 @@ func TestHandlers_TypedNilProviderPrecedence(t *testing.T) {
 	}
 }
 
+var typedNilPersistEventCalls atomic.Int64
+
+type typedNilPersistEventSpy struct {
+	models.Provider
+}
+
+func (p *typedNilPersistEventSpy) PersistEvent(_ events.Event, _ string) (models.PersistedEvent, error) {
+	typedNilPersistEventCalls.Add(1)
+	return models.PersistedEvent{}, errors.New("PersistEvent must not be called on typed-nil provider")
+}
+
+func snapshotEvent(t *testing.T, event *events.Event) []byte {
+	t.Helper()
+	data, err := json.Marshal(event)
+	if err != nil {
+		t.Fatalf("failed to marshal event snapshot: %v", err)
+	}
+	return data
+}
+
 func TestEventHelpers_NilAndTypedNilProvider(t *testing.T) {
 	log, err := logger.New("typed-nil-event-helpers-test", logger.Options{})
 	if err != nil {
@@ -268,10 +289,15 @@ func TestEventHelpers_NilAndTypedNilProvider(t *testing.T) {
 	systemID := uuid.Must(uuid.NewV4())
 	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction("create")
 	event := eventBuilder.WithSeverity(events.Error).WithDescription("test event").Build()
+	event.Metadata = map[string]interface{}{
+		"key":    "value",
+		"nested": map[string]interface{}{"inner": "value"},
+	}
 	sampleErr := errors.New("boom")
 
 	var localNil *models.DefaultLocalProvider
 	var remoteNil *models.RemoteProvider
+	var spyNil *typedNilPersistEventSpy
 
 	providerClasses := []struct {
 		name     string
@@ -280,11 +306,13 @@ func TestEventHelpers_NilAndTypedNilProvider(t *testing.T) {
 		{name: "untyped nil", provider: nil},
 		{name: "typed-nil DefaultLocalProvider", provider: localNil},
 		{name: "typed-nil RemoteProvider", provider: remoteNil},
+		{name: "typed-nil PersistEvent spy", provider: spyNil},
 	}
 
 	for _, tc := range providerClasses {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Run("logErrorGettingUserToken", func(t *testing.T) {
+				beforeCalls := typedNilPersistEventCalls.Load()
 				rr := httptest.NewRecorder()
 				h.logErrorGettingUserToken(rr, tc.provider, sampleErr, userID, eventBuilder)
 				if rr.Code != http.StatusInternalServerError {
@@ -293,9 +321,13 @@ func TestEventHelpers_NilAndTypedNilProvider(t *testing.T) {
 				if !strings.Contains(rr.Body.String(), ErrRetrieveUserTokenCode) {
 					t.Fatalf("expected body to contain %q, got %s", ErrRetrieveUserTokenCode, rr.Body.String())
 				}
+				if got := typedNilPersistEventCalls.Load(); got != beforeCalls {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforeCalls)
+				}
 			})
 
 			t.Run("logErrorParsingRequestBody", func(t *testing.T) {
+				beforeCalls := typedNilPersistEventCalls.Load()
 				rr := httptest.NewRecorder()
 				h.logErrorParsingRequestBody(rr, tc.provider, sampleErr, userID, eventBuilder)
 				if rr.Code != http.StatusBadRequest {
@@ -304,21 +336,32 @@ func TestEventHelpers_NilAndTypedNilProvider(t *testing.T) {
 				if !strings.Contains(rr.Body.String(), ErrRequestBodyCode) {
 					t.Fatalf("expected body to contain %q, got %s", ErrRequestBodyCode, rr.Body.String())
 				}
+				if got := typedNilPersistEventCalls.Load(); got != beforeCalls {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforeCalls)
+				}
 			})
 
 			t.Run("persistAndPublish", func(t *testing.T) {
-				before := *event
+				beforeCalls := typedNilPersistEventCalls.Load()
+				before := snapshotEvent(t, event)
 				h.persistAndPublish(tc.provider, "", userID, event)
-				if !reflect.DeepEqual(before, *event) {
-					t.Fatalf("expected event to remain unchanged, got %+v (want %+v)", *event, before)
+				if got := typedNilPersistEventCalls.Load(); got != beforeCalls {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforeCalls)
+				}
+				if after := snapshotEvent(t, event); !bytes.Equal(before, after) {
+					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
 				}
 			})
 
 			t.Run("persistAndPublishEvent", func(t *testing.T) {
-				before := *event
+				beforeCalls := typedNilPersistEventCalls.Load()
+				before := snapshotEvent(t, event)
 				persistAndPublishEvent(log, tc.provider, "", nil, userID, event)
-				if !reflect.DeepEqual(before, *event) {
-					t.Fatalf("expected event to remain unchanged, got %+v (want %+v)", *event, before)
+				if got := typedNilPersistEventCalls.Load(); got != beforeCalls {
+					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforeCalls)
+				}
+				if after := snapshotEvent(t, event); !bytes.Equal(before, after) {
+					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
 				}
 			})
 		})
