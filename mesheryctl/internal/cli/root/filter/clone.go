@@ -125,6 +125,10 @@ mesheryctl filter clone [filter-id] --name [new-name]
 			utils.Log.Infof("Filter %s cloned as %q (ID %s)", args[0], clone.Name, clone.ID.String())
 			return nil
 		}
+		// api.Add already returned an error for any status other than 200, 201
+		// or 204, so the copy was saved even though this body names no filter
+		// (Meshery Server passes a remote provider's answer through as is).
+		// Report the name that was sent, as there is no ID to show.
 		utils.Log.Infof("Filter %s cloned as %q", args[0], cloneName)
 		return nil
 	},
