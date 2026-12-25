@@ -371,8 +371,13 @@ function MesheryChart(props) {
   );
 
   const noSamplesLabels = (props.data || []).reduce((labels, result, index) => {
-    if (!Array.isArray(result?.DurationHistogram?.Data) || result.DurationHistogram.Data.length === 0) {
-      labels.push(props.data.length === 2 ? `Result ${index + 1}: No latency samples` : 'No latency samples');
+    if (
+      !Array.isArray(result?.DurationHistogram?.Data) ||
+      result.DurationHistogram.Data.length === 0
+    ) {
+      labels.push(
+        props.data.length === 2 ? `Result ${index + 1}: No latency samples` : 'No latency samples',
+      );
     }
     return labels;
   }, []);
