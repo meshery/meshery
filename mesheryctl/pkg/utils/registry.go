@@ -192,7 +192,7 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	if err != nil {
 		return ErrGenerateModelDocs("resolving model output path", filepath.Join("../", modelPath), err)
 	}
-	mdDir := filepath.Join(modelsOutputPath, modelName) // path, "extensions", "models"
+	mdDir := filepath.Join(modelsOutputPath, modelName)
 	err = os.MkdirAll(mdDir, 0o755)
 	if err != nil {
 		return ErrGenerateModelDocs("creating model directory", mdDir, err)
