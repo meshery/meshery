@@ -8,7 +8,7 @@ image: installation/kubernetes/gke/images/gke.png
 description: Install Meshery on Google Kubernetes Engine. Deploy Meshery in GKE in-cluster or outside of GKE out-of-cluster.
 ---
 
-<h1>Quick Start with GKE <img src="images/gke.png" style="width:35px;height:35px;" /></h1>
+<h1>Quick Start with GKE <img src="images/gke.png" alt="" style="width:35px;height:35px;" /></h1>
 
 Manage your GKE clusters with Meshery. Deploy Meshery inside your GKE cluster ([in-cluster](#in-cluster-installation)), or run it outside of GKE ([out-of-cluster]({{< ref "installation/kubernetes/_index.md#out-of-cluster-installation" >}})) and connect it to your cluster. **_Note: We recommend installing Meshery in your GKE clusters._**
 
