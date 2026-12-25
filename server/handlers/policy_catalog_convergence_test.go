@@ -3,17 +3,19 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
-	helperutils "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models"
 	gopolicies "github.com/meshery/meshery/server/policies"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/meshmodel/entity"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/models/registration"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
@@ -65,6 +67,20 @@ func (r *depthLimitRecorder) Warnf(format string, args ...interface{}) {
 	r.Handler.Warnf(format, args...)
 }
 
+// seedErrorRecorder collects the errors that registration records and then skips
+// past, which would otherwise leave definitions out of the registry unnoticed.
+type seedErrorRecorder struct {
+	errs []string
+}
+
+func (r *seedErrorRecorder) AddInvalidDefinition(path string, err error) {
+	r.errs = append(r.errs, fmt.Sprintf("%s: %v", path, err))
+}
+
+func (r *seedErrorRecorder) InsertEntityRegError(hostname, modelName string, entityType entity.EntityType, entityName string, err error) {
+	r.errs = append(r.errs, fmt.Sprintf("%s %s of model %q (%s): %v", entityType, entityName, modelName, hostname, err))
+}
+
 type catalogDesignFile struct {
 	id   string
 	path string
@@ -102,7 +118,7 @@ func TestCatalogDesignsSettleWithinDepthLimit(t *testing.T) {
 
 	// A file-backed database lets the parallel subtests share the seeded registry;
 	// each connection to an in-memory SQLite database would see an empty one.
-	db, err := database.New(database.Options{Filename: filepath.Join(t.TempDir(), "registry.db"), Engine: "sqlite", Logger: base})
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "registry.db"), Logger: base})
 	if err != nil {
 		t.Fatalf("opening registry database: %v", err)
 	}
@@ -114,12 +130,16 @@ func TestCatalogDesignsSettleWithinDepthLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listing model directories: %v", err)
 	}
-	regHelper := registration.NewRegistrationHelper(helperutils.UI, rm, models.NewRegistrationFailureLogHandler())
+	seedErrors := &seedErrorRecorder{}
+	regHelper := registration.NewRegistrationHelper(t.TempDir(), rm, seedErrors)
 	seedStart := time.Now()
 	for _, dir := range modelDirs {
 		regHelper.Register(registration.NewDir(dir))
 	}
 	t.Logf("seeded %d model directories in %s", len(modelDirs), time.Since(seedStart))
+	if len(seedErrors.errs) > 0 {
+		t.Fatalf("seeding the registry recorded %d errors:\n%s", len(seedErrors.errs), strings.Join(seedErrors.errs, "\n"))
+	}
 
 	files := catalogDesignFiles(t)
 	if len(files) == 0 {
