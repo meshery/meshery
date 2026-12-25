@@ -292,7 +292,6 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
 		result := mh.dbHandler.Create(&obj)
-		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
 		// Try to update object if Create fails. If MeshSync is restarted, on initial sync the discovered data will have eventType as ADD, but the database would already have the data, leading to conflicts hence try to update the object in such cases.
 		if result.Error != nil {
 			stale, err := mh.isStaleEvent(&obj)
@@ -306,6 +305,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 				return ErrDBPut(err)
 			}
 		}
+		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
 	case broker.Update:
 		stale, err := mh.isStaleEvent(&obj)
 		if err != nil {

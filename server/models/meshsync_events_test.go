@@ -1239,6 +1239,41 @@ func TestStaleLiveEventKeepsNewerSnapshot(t *testing.T) {
 	}
 }
 
+func TestStaleAddIsNotRegistered(t *testing.T) {
+	db := newMeshSyncTestDB(t)
+	handler := newTestMeshsyncHandler(t, nil, nil)
+	handler.dbHandler = *db
+
+	original := GetMeshSyncRegistrationQueue()
+	t.Cleanup(func() { registrationQueue = original })
+
+	synctest.Test(t, func(t *testing.T) {
+		queue := NewMeshSyncRegistrationQueue(3)
+		registrationQueue = queue
+
+		// Create the row, then send an older and a newer Add for it.
+		for _, version := range []string{"102", "101", "103"} {
+			require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{
+				EventType: meshkitBroker.Add,
+				Object: &meshsyncmodel.KubernetesResource{
+					APIVersion: "v1", Kind: "Service", ClusterID: "cluster",
+					KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+						Name: "app", Namespace: "default", UID: "uid", ResourceVersion: version,
+					},
+				},
+			}))
+		}
+		synctest.Wait()
+		queue.Close()
+
+		var registered []string
+		for data := range queue.RegChan {
+			registered = append(registered, data.Obj.KubernetesResourceMeta.ResourceVersion)
+		}
+		assert.ElementsMatch(t, []string{"102", "103"}, registered)
+	})
+}
+
 func TestReplaceMeshsyncResourceRejectsMissingIdentity(t *testing.T) {
 	handler := &MeshsyncDataHandler{}
 	for _, obj := range []*meshsyncmodel.KubernetesResource{
