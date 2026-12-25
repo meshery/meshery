@@ -41,6 +41,43 @@ describe('buildVarValues', () => {
     );
   });
 
+  it.each(['=', '!=', '=~', '!~'])(
+    'preserves adjacent variable boundaries in %s matchers in either declaration order',
+    (op) => {
+      const vars: TemplateVar[] = [
+        { name: 'suffix', type: 'textbox', current: [''] },
+        { name: 'job', type: 'query', current: ['api'] },
+        { name: 'scope', current: ['$__all'], allValue: 'prod' },
+      ];
+      for (const ordered of [vars, [...vars].reverse()]) {
+        const values = buildVarValues(ordered);
+        for (const quote of ['"', "'", '`']) {
+          for (const suffix of ['${suffix}', '[[suffix]]']) {
+            const query = (label: string, body: string) =>
+              `up{${label}${op}${quote}${body}${quote}}`;
+            expect(resolveExpr(query('job', `$job${suffix}_blue`), values, win)).toBe(
+              query('job', 'api_blue'),
+            );
+            expect(resolveExpr(query('job', `$job${suffix}_blue-$scope`), values, win)).toBe(
+              query('job', 'api_blue-prod'),
+            );
+          }
+        }
+      }
+    },
+  );
+
+  it('keeps reference boundaries inside saved aliases and next to literal suffixes', () => {
+    const values = buildVarValues([
+      { name: 'alias', current: ['$job${suffix}'] },
+      { name: 'suffix', type: 'textbox', current: [''] },
+      { name: 'job', type: 'query', current: ['api'] },
+    ]);
+    expect(resolveExpr('up{"$job${suffix}_label"="${alias}_blue"}', values, win)).toBe(
+      'up{"api_label"="api_blue"}',
+    );
+  });
+
   it('keeps the caller’s variable order when building references', () => {
     const names = ['a', 'alphabet'];
     variableReferences(names);

@@ -423,11 +423,21 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
       (_, braced, _format, bracketed, _bracketFormat, bare) =>
         '${' + (braced ?? bracketed ?? bare) + '}',
     );
+  type SavedPattern = { pattern: string[] };
   const substituteOrdinary = (source: string) => {
-    let text = braceCustomRefs(source);
-    for (const { ref, value } of ordinary) text = text.replace(ref, () => braceCustomRefs(value));
-    return text;
+    let parts: (string | SavedPattern)[] = [braceCustomRefs(source)];
+    for (const { ref, value, pattern } of ordinary) {
+      const saved = braceCustomRefs(value);
+      parts = parts.flatMap((part) =>
+        typeof part === 'string'
+          ? interpolate<SavedPattern>(part, ref, () => (pattern ? [{ pattern: [saved] }] : [saved]))
+          : [{ pattern: part.pattern.flatMap((text) => interpolate(text, ref, () => [saved])) }],
+      );
+    }
+    return parts;
   };
+  const ordinaryText = (parts: (string | SavedPattern)[]) =>
+    parts.flatMap((part) => (typeof part === 'string' ? [part] : part.pattern));
 
   const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/.source;
   const label = '(?:' + stringLiteral + '|(?:[a-zA-Z_0-9]|' + known.source + ')+)';
@@ -451,7 +461,10 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     if (text.search(references) === -1) return text;
     const quote = /^["'\x60]/.test(text) ? text[0]! : '';
     const expand = (part: string) => {
-      const value = customParts(substituteOrdinary(part), quote).map(textOf).join('');
+      const value = ordinaryText(substituteOrdinary(part))
+        .flatMap((text) => customParts(text, quote))
+        .map(textOf)
+        .join('');
       return quote ? value : checkWholeRawMatcher(value);
     };
     if (!quote) return checkWholeRawMatcher(text.replace(references, expand));
@@ -461,34 +474,30 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     const { name = '', before, op, after, quoted = '' } = match.groups!;
     const source = match[0];
     if (!op) return [source.startsWith('#') ? source : resolveAtom(source)];
-    const ordinaryName = substituteOrdinary(name);
+    const ordinaryName = ordinaryText(substituteOrdinary(name));
     const resolvedName = resolveAtom(name);
     const quote = quoted[0]!;
     const body = quoted.slice(1, -1);
     const prefix = resolvedName + before;
     const regexOp = op === '=' ? '=~' : '!~';
-    const ordinaryBody = substituteOrdinary(body);
-    if (ordinaryName.search(customRefs) === -1 && ordinaryBody.search(customRefs) === -1) {
+    const saved = substituteOrdinary(body);
+    const ordinaryBody = ordinaryText(saved);
+    if (![...ordinaryName, ...ordinaryBody].some((text) => text.search(customRefs) !== -1)) {
       const bareLabel = /[a-zA-Z_]\d*$/.test(name) && !before?.trim() && !after?.trim();
       const operand = bareLabel ? /^"([^"]*)"/.exec(quoted)?.[1] : undefined;
       const upgrade =
         operand !== undefined &&
         ordinary.some(({ pattern, ref }) => pattern && operand.search(ref) !== -1);
-      const value = checkRawMatcher(ordinaryBody.replace(unknown, '.*'), quote);
+      const value = checkRawMatcher(
+        ordinaryBody.map((text) => text.replace(unknown, '.*')).join(''),
+        quote,
+      );
       return [prefix + (upgrade ? regexOp : op) + after + quote + value + quote];
     }
 
-    let saved: (string | { value: string })[] = [body];
-    for (const { ref, value, pattern } of ordinary) {
-      saved = saved.flatMap((part) =>
-        typeof part === 'string'
-          ? interpolate(part, ref, () => [pattern ? { value } : value])
-          : [{ value: part.value.replace(ref, () => value) }],
-      );
-    }
     const parts = saved.flatMap((part) => {
       if (typeof part === 'string') return customParts(part, quote);
-      const nested = customParts(part.value, '"');
+      const nested = part.pattern.flatMap((text) => customParts(text, '"'));
       const value = nested.map(textOf).join('');
       const pattern = nested.map(regexOf).join('');
       const regex =
