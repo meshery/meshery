@@ -2466,8 +2466,8 @@
         "severity": "Alert",
         "long_description": "There was an error while updating the environment",
         "short_description": "Failed to update environment",
-        "probable_cause": "The environment does not exist or is not visible to you\n Meshery server is not running or not reachable",
-        "suggested_remediation": "Check the environment ID with `mesheryctl environment list --orgId [orgId]`\n Start Meshery server and try again"
+        "probable_cause": "The environment does not exist or is not visible to you",
+        "suggested_remediation": "Check the environment ID with `mesheryctl environment list --orgId [orgId]`"
       },
       "1297": {
         "name": "ErrCloneDesignCode",

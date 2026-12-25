@@ -22,6 +22,7 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	mErrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 
 	"github.com/spf13/cobra"
@@ -93,7 +94,10 @@ mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --de
 		// PUT replaces the whole record, so start from what is stored now.
 		current, err := api.Fetch[environment.Environment](fmt.Sprintf("%s?orgId=%s", path, updateEnvironmentFlags.OrgID))
 		if err != nil {
-			return errUpdateEnvironment(environmentID, err)
+			if mErrors.GetCode(err) == utils.ErrFailReqStatusCode {
+				return errUpdateEnvironment(environmentID, err)
+			}
+			return err
 		}
 
 		payload := environment.EnvironmentPayload{
@@ -116,7 +120,10 @@ mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --de
 
 		resp, err := api.Update(path, bytes.NewReader(body), map[string]string{"Content-Type": "application/json"})
 		if err != nil {
-			return errUpdateEnvironment(environmentID, err)
+			if mErrors.GetCode(err) == utils.ErrFailReqStatusCode {
+				return errUpdateEnvironment(environmentID, err)
+			}
+			return err
 		}
 
 		defer utils.SafeClose(resp.Body)

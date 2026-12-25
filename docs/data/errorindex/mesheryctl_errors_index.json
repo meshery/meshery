@@ -4646,12 +4646,10 @@
       "shortDescription": "Failed to update environment",
       "longDescription": "There was an error while updating the environment",
       "probableCause": [
-        "The environment does not exist or is not visible to you",
-        "Meshery server is not running or not reachable"
+        "The environment does not exist or is not visible to you"
       ],
       "suggestedRemediation": [
-        "Check the environment ID with `mesheryctl environment list --orgId [orgId]`",
-        "Start Meshery server and try again"
+        "Check the environment ID with `mesheryctl environment list --orgId [orgId]`"
       ]
     },
     {

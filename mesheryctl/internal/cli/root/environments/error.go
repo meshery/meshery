@@ -54,16 +54,14 @@ func errEnvironmentConnection(action, environmentID, connectionID string, cause 
 	return e
 }
 
-// errUpdateEnvironment keeps the message the server or the request sent back
-// (carried by cause), such as a missing environment.
+// errUpdateEnvironment keeps the status code and the message the server sent
+// back (carried by cause), so the user can see why the update was refused.
 func errUpdateEnvironment(environmentID string, cause error) error {
-	// MeshKit joins the parts of each list with "." and no space, so the
-	// later parts start with a space and the details go into the first part.
 	e := errors.New(ErrUpdateEnvironmentCode, errors.Alert,
 		[]string{"Failed to update environment"},
 		[]string{"There was an error while updating the environment"},
-		[]string{"The environment does not exist or is not visible to you", " Meshery server is not running or not reachable"},
-		[]string{"Check the environment ID with `mesheryctl environment list --orgId [orgId]`", " Start Meshery server and try again"},
+		[]string{"The environment does not exist or is not visible to you"},
+		[]string{"Check the environment ID with `mesheryctl environment list --orgId [orgId]`"},
 	)
 	e.ShortDescription[0] += " " + environmentID
 	if description := errors.GetLDescription(cause); description != "" {
