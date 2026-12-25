@@ -5442,7 +5442,10 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 
 	remoteProviderURL.RawQuery = q.Encode()
 	l.Log.Debug("Making request to : ", remoteProviderURL.String())
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Connections Page", http.StatusInternalServerError)
+	}
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
@@ -5457,7 +5460,13 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 		}
 	}()
 
-	bdr, _ := io.ReadAll(resp.Body)
+	bdr, err := io.ReadAll(resp.Body)
+	if err != nil {
+		if resp.StatusCode != http.StatusOK {
+			return nil, ErrFetch(fmt.Errorf("could not retrieve list of connections: %d: %w", resp.StatusCode, err), "", resp.StatusCode)
+		}
+		return nil, ErrDataRead(err, "Connections Page")
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, ErrFetch(fmt.Errorf("could not retrieve list of connections: %d", resp.StatusCode), string(bdr), resp.StatusCode)
 	}
