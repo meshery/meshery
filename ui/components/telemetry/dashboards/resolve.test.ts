@@ -80,6 +80,23 @@ describe('buildVarValues', () => {
     }
   });
 
+  it.each(['=', '!='])('keeps unset and empty suffixes distinct through aliases with %s', (op) => {
+    const regexOp = op === '=' ? '=~' : '!~';
+    for (const [current, expected] of [
+      [undefined, `up{job${regexOp}"api.*"}`],
+      [[''], `up{job${op}"api"}`],
+    ] as const) {
+      const vars: TemplateVar[] = [
+        { name: 'suffix', type: 'textbox', current: current ? [...current] : undefined },
+        { name: 'alias', current: ['api${suffix}'] },
+        { name: 'saved', current: ['[[alias]]'] },
+      ];
+      for (const ordered of [vars, [...vars].reverse()]) {
+        expect(resolveExpr(`up{job${op}"$saved"}`, buildVarValues(ordered), win)).toBe(expected);
+      }
+    }
+  });
+
   it('keeps the caller’s variable order when building references', () => {
     const names = ['a', 'alphabet'];
     variableReferences(names);

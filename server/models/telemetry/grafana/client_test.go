@@ -481,9 +481,9 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 		"uid":"abc","title":"Vars","panels":[],
 		"templating":{"list":[
 			{"name":"node","label":"Node","type":"query","query":"up","multi":true,"includeAll":true,
-				"current":{"value":["n1","n2"]}},
+				"allValue":"prod-.*","current":{"value":["","$__all","n1","$__all","n2"]}},
 			{"name":"job","type":"custom","query":{"query":"a,b"},"current":{"value":"a"}},
-			{"name":"Deployment","type":"query","includeAll":true,"allValue":"()","current":{"value":"$__all"}},
+			{"name":"Deployment","type":"query","includeAll":true,"allValue":"()","current":{"value":["$__all",""]}},
 			{"name":"suffix","type":"textbox","current":{"value":""}},
 			{"name":"missing","type":"textbox"},
 			{"name":"null","type":"textbox","current":{"value":null}}

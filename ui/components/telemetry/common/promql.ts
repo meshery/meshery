@@ -388,15 +388,9 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
   const references = new RegExp(known.source + '|' + unknown.source, 'g');
   if (expr.search(references) === -1 && expr.search(timeMacroReference) === -1) return expr;
   const macros = timeMacros(window);
-  const ordinary: { ref: RegExp; value: string; pattern: boolean }[] = [];
   const custom = new Map<string, RenderCustomAll>();
   for (const [name, value] of Object.entries(varValues)) {
-    if (typeof value === 'string') {
-      const pattern = value === '.*' || value.includes('|');
-      ordinary.push({ ref: variableReferences([name]), value, pattern });
-    } else {
-      custom.set(name, value);
-    }
+    if (typeof value !== 'string') custom.set(name, value);
   }
   const customRefs = variableReferences([...custom.keys()]);
   const remaining = new RegExp(customRefs.source + '|' + unknown.source, 'g');
@@ -478,10 +472,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     const ordinaryBody = ordinaryText(saved);
     if (![...ordinaryName, ...ordinaryBody].some((text) => text.search(customRefs) !== -1)) {
       const bareLabel = /[a-zA-Z_]\d*$/.test(name) && !before?.trim() && !after?.trim();
-      const operand = bareLabel ? /^"([^"]*)"/.exec(quoted)?.[1] : undefined;
-      const upgrade =
-        operand !== undefined &&
-        ordinary.some(({ pattern, ref }) => pattern && operand.search(ref) !== -1);
+      const upgrade = bareLabel && quote === '"' && saved.some((part) => typeof part !== 'string');
       const value = checkRawMatcher(
         ordinaryBody.map((text) => text.replace(unknown, '.*')).join(''),
         quote,
