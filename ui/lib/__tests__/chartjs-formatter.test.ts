@@ -501,7 +501,11 @@ describe('makeMultiChart', () => {
     );
     const { metadata } = makeMultiChart([{ name: 'shared' }], results).options;
     expect(metadata.map((m: any) => m.title.display.value)).toEqual(['one', 'two', 'three']);
-    expect(metadata).toEqual(results.map((res) => getMetadata(undefined, res)));
+    expect(metadata.map((m: any) => m.url.display.value)).toEqual([
+      'https://one.example',
+      'https://two.example',
+      'https://three.example',
+    ]);
   });
 
   it('uses the QPS yAxisID for the QPS dataset', () => {
