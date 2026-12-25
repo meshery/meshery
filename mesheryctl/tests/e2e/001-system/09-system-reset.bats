@@ -95,12 +95,16 @@ YAML
     assert_output --partial "current-context: local"
     # The selected context's non-default values must be gone.
     refute_output --partial "http://localhost:55555"
-    refute_output --partial "custom-token"
     refute_output --partial "v0.0.0-test"
     # The other context must remain untouched.
     assert_output --partial "endpoint: http://localhost:66666"
     assert_output --partial "token: other-token"
     assert_output --partial "version: v0.0.0-other"
+
+    # The reset context's token field is reset; top-level token registrations are preserved.
+    run yq '.contexts.local.token' "$TEST_CONFIG"
+    assert_success
+    assert_output --partial "default"
 }
 
 @test "mesheryctl system reset -c resets only selected context and preserves current-context" {
@@ -129,6 +133,10 @@ YAML
     assert_output --partial "version: v0.0.0-test"
     # The selected context's non-default values must be gone.
     refute_output --partial "http://localhost:66666"
-    refute_output --partial "other-token"
     refute_output --partial "v0.0.0-other"
+
+    # The reset context's token field is reset; top-level token registrations are preserved.
+    run yq '.contexts.other.token' "$TEST_CONFIG"
+    assert_success
+    assert_output --partial "default"
 }
