@@ -60,10 +60,17 @@ describe('backtick-quoted matchers', () => {
 
 describe('whole-value backtick interpolation', () => {
   it('rejects embedded backticks in ordinary matcher values and label names', () => {
-    const vars = { q: '`a`b`' };
+    const vars = { q: '`a`b`', open: '`', inner: 'a`b', close: '`', a: '`x`', b: 'y`' };
 
     expect(() => resolveExpr('up{pod=$q}', vars, win)).toThrow(matcherBacktickError);
     expect(() => resolveExpr('up{$q="x"}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{pod=$open$inner$close}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{pod=~$open$inner$close}', vars, win)).toThrow(
+      matcherBacktickError,
+    );
+    expect(() => resolveExpr('up{pod=$a$b}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{$open$inner$close="x"}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{pod=prefix_$q}', vars, win)).toThrow(matcherBacktickError);
   });
 
   it('rejects embedded backticks in Custom-All matcher values and label names', () => {

@@ -126,7 +126,8 @@ The dashboard library remains available for browsing while pin edits are disable
   or `!~`, and leaves backtick-quoted matchers unescaped except for those
   upgraded literal segments, failing that target with an error if interpolation
   leaves an embedded backtick in the resolved raw string (including `=~`, `!~`,
-  upgraded Custom all values, and backtick-quoted label names). Use an explicit
+  upgraded Custom all values, backtick-quoted label names, and whole-value
+  backtick-quoted matcher values and label names). Use an explicit
   regex matcher when a dot by itself should act as a wildcard.
 - A **Custom all value** can reference other variables. Meshery follows
   references in each saved selection regardless of declaration order. If a

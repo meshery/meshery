@@ -457,7 +457,7 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
         const value = customParts(substituteOrdinary(text), quote).map(textOf).join('');
         return quote ? value : checkWholeRawMatcher(value);
       };
-      if (!quote) return [source.replace(references, expand)];
+      if (!quote) return [checkWholeRawMatcher(source.replace(references, expand))];
       return [quote + checkRawMatcher(expand(source.slice(1, -1)), quote) + quote];
     }
     const ordinaryName = substituteOrdinary(name);
