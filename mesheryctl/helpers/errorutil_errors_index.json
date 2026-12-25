@@ -4615,6 +4615,26 @@
       "suggestedRemediation": [
         "Pass --force to overwrite it, or choose another path with --output-file"
       ]
+    },
+    {
+      "code": "mesheryctl-1297",
+      "moniker": "ErrCloneDesignCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1297",
+      "severity": "alert",
+      "shortDescription": "Failed to clone design",
+      "longDescription": "Meshery Server could not clone design",
+      "probableCause": [
+        "The design does not exist or is not visible to you",
+        "Meshery Server is not running or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Check the design name or ID with `mesheryctl design list`",
+        "Start Meshery Server and try again"
+      ]
     }
   ],
   "schemaVersion": 2

@@ -2450,6 +2450,15 @@
         "short_description": "Output file already exists",
         "probable_cause": "A file already exists at the output path",
         "suggested_remediation": "Pass --force to overwrite it, or choose another path with --output-file"
+      },
+      "1297": {
+        "name": "ErrCloneDesignCode",
+        "code": "1297",
+        "severity": "Alert",
+        "long_description": "Meshery Server could not clone design",
+        "short_description": "Failed to clone design",
+        "probable_cause": "The design does not exist or is not visible to you\n Meshery Server is not running or not reachable",
+        "suggested_remediation": "Check the design name or ID with `mesheryctl design list`\n Start Meshery Server and try again"
       }
     }
   }

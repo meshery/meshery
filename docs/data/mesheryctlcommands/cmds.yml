@@ -760,6 +760,17 @@ design:
   usage: mesheryctl design [flags] or mesheryctl design [command] [flags]
   example: mesheryctl design --help
   subcommands:
+    clone:
+      name: clone
+      description: Make a private copy of a saved design
+      usage: mesheryctl design clone [design-name | ID] [flags]
+      example: mesheryctl design clone nginx-demo
+      flags:
+        name:
+          name: -n, --name
+          description: (optional) name of the copy (default "[design-name] (Copy)")
+          usage: mesheryctl design clone [design-name | ID] --name [new-name]
+          example: mesheryctl design clone nginx-demo --name nginx-staging
     apply:
       name: apply
       description: apply design file will trigger deploy of the design file
