@@ -107,6 +107,15 @@ type natsConn struct {
 	mu         sync.Mutex
 	connected  bool
 	publishErr error
+	// subscribeErr fails every subscription, like a connection that NATS closed.
+	subscribeErr error
+}
+
+func (c *natsConn) SubscribeWithChannel(subject, queue string, subscription chan *meshkitBroker.Message) error {
+	if c.subscribeErr != nil {
+		return c.subscribeErr
+	}
+	return c.testMeshsyncBroker.SubscribeWithChannel(subject, queue, subscription)
 }
 
 func (c *natsConn) IsConnected() bool {
@@ -129,6 +138,8 @@ type brokerDialer struct {
 	mu         sync.Mutex
 	conns      []*natsConn
 	publishErr error
+	// subscribeErr fails the subscriptions of every new connection.
+	subscribeErr error
 	// acceptToken reports whether the broker accepts a token for a new
 	// connection. A nil func accepts every token. A connection dialed with an
 	// accepted token reports connected, standing in for the NATS client
@@ -139,7 +150,7 @@ type brokerDialer struct {
 func (d *brokerDialer) dial(opts nats.Options) (meshkitBroker.Handler, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	c := &natsConn{testMeshsyncBroker: &testMeshsyncBroker{}, opts: opts, publishErr: d.publishErr}
+	c := &natsConn{testMeshsyncBroker: &testMeshsyncBroker{}, opts: opts, publishErr: d.publishErr, subscribeErr: d.subscribeErr}
 	if d.acceptToken == nil || d.acceptToken(opts.Token) {
 		c.connected = true
 	}
@@ -485,8 +496,18 @@ func TestBrokerStartupRetryStartsWithoutAnEndpoint(t *testing.T) {
 // A handler that fails to start is closed and tried again. It is reported once,
 // not on every attempt.
 func TestBrokerStartupRetryContinuesAfterFailedStart(t *testing.T) {
+	t.Run("data request fails", func(t *testing.T) {
+		testBrokerStartupRetryAfterFailedStart(t, func(d *brokerDialer, err error) { d.publishErr = err })
+	})
+	t.Run("subscription fails", func(t *testing.T) {
+		testBrokerStartupRetryAfterFailedStart(t, func(d *brokerDialer, err error) { d.subscribeErr = err })
+	})
+}
+
+func testBrokerStartupRetryAfterFailedStart(t *testing.T, failStartsWith func(*brokerDialer, error)) {
+	t.Helper()
 	mch, _, dialer := supervisedConnection(t)
-	dialer.publishErr = errors.New("publish failed")
+	failStartsWith(dialer, errors.New("connection closed"))
 	published := subscribeSystemEvents(t, mch)
 	pending := pendingBrokerStartup(t, mch, context.Background())
 	for i := 0; i < 2; i++ {
@@ -504,7 +525,7 @@ func TestBrokerStartupRetryContinuesAfterFailedStart(t *testing.T) {
 	}
 
 	dialer.mu.Lock()
-	dialer.publishErr = nil
+	failStartsWith(dialer, nil)
 	dialer.mu.Unlock()
 	if mch.retryBrokerStartup(pending) {
 		t.Fatal("startup retry should end once the handler has started")
