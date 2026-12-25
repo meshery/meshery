@@ -1022,3 +1022,65 @@ func TestExtractWaitTimeout(t *testing.T) {
 		})
 	}
 }
+
+// TestPatternFileHandler_RejectsMalformedPatternFile verifies that malformed
+// client-supplied patternFile content returns HTTP 400 with the structured
+// MeshKit error envelope rather than HTTP 500.
+func TestPatternFileHandler_RejectsMalformedPatternFile(t *testing.T) {
+	log, err := logger.New("design-engine-malformed-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	systemID := uuid.Must(uuid.NewV4())
+	h := &Handler{
+		log:      log,
+		SystemID: &systemID,
+	}
+
+	body, err := json.Marshal(models.MesheryPatternFileDeployPayload{
+		PatternFile: "invalid: [",
+	})
+	if err != nil {
+		t.Fatalf("failed to encode payload: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/deploy", bytes.NewReader(body))
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+	rw := httptest.NewRecorder()
+
+	h.PatternFileHandler(rw, req, &models.Preference{}, &models.User{ID: uuid.Must(uuid.NewV4())}, nil)
+
+	if rw.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body: %s", rw.Code, http.StatusBadRequest, rw.Body.String())
+	}
+
+	if ct := rw.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Errorf("Content-Type = %q, want application/json", ct)
+	}
+
+	var resp struct {
+		Error                string   `json:"error"`
+		Code                 string   `json:"code"`
+		Severity             string   `json:"severity"`
+		ProbableCause        []string `json:"probableCause"`
+		SuggestedRemediation []string `json:"suggestedRemediation"`
+		LongDescription      []string `json:"longDescription"`
+	}
+	if err := json.Unmarshal(rw.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("response is not valid JSON: %v; body: %s", err, rw.Body.String())
+	}
+
+	if resp.Code != ErrPatternFileCode {
+		t.Errorf("code = %q, want %q", resp.Code, ErrPatternFileCode)
+	}
+	if resp.Error == "" {
+		t.Errorf("expected non-empty error field; body: %s", rw.Body.String())
+	}
+	if resp.Severity == "" {
+		t.Errorf("expected non-empty severity field; body: %s", rw.Body.String())
+	}
+	if len(resp.ProbableCause) == 0 || len(resp.SuggestedRemediation) == 0 || len(resp.LongDescription) == 0 {
+		t.Errorf("expected MeshKit metadata slices to be populated, got %+v", resp)
+	}
+}
