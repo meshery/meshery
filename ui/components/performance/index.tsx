@@ -56,6 +56,7 @@ const MesheryPerformanceComponent_ = (props) => {
     contentType,
     metadata,
     closeModal,
+    onRunComplete,
   } = props;
   // Create individual state variables for each property
   const [testNameState, setTestName] = useState(testName);
@@ -339,10 +340,8 @@ const MesheryPerformanceComponent_ = (props) => {
     // Clear the previous run's results so an all-error rerun cannot show them as its own.
     setTestResult(undefined);
     setTestResultsOpen(false);
-    // The stream is deliberately not tied to this component's lifetime: the
-    // wizard closes (and unmounts us) right after submit, and the run must keep
-    // reporting results until the server's terminal `complete` event, which
-    // (like a transport error) closes the stream.
+    // Deliberately not tied to this component's lifetime: the wizard unmounts us
+    // right after submit, and the run must report until `complete` or an error.
     try {
       const stream = new EventSource(url);
       eventStreamRef.current = stream;
@@ -404,9 +403,10 @@ const MesheryPerformanceComponent_ = (props) => {
     if (!runActiveRef.current) return;
     runActiveRef.current = false;
     finalizeEventStream();
-    if (runResultsRef.current.length > 0) {
-      setTestResultsOpen(true);
-    }
+    if (runResultsRef.current.length === 0) return;
+    // A host that unmounts us on submit has to show the results itself.
+    if (onRunComplete) onRunComplete(runResultsRef.current);
+    else setTestResultsOpen(true);
   }
 
   function handleTransportError(error) {

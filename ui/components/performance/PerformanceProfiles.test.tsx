@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SistentThemeProvider } from '@sistent/sistent';
@@ -19,6 +19,7 @@ const {
   canSpy,
   widthSpy,
   dataTableToolbarSpy,
+  wizardProps,
   PROFILES_QUERY_RESULT,
   EMPTY_PROFILES_QUERY_RESULT,
   queryState,
@@ -50,6 +51,7 @@ const {
     canSpy: vi.fn(() => true),
     widthSpy: vi.fn(() => 1024),
     dataTableToolbarSpy: vi.fn(),
+    wizardProps: { current: null as any },
     PROFILES_QUERY_RESULT: populatedResult,
     EMPTY_PROFILES_QUERY_RESULT: emptyResult,
     queryState: { current: populatedResult },
@@ -80,7 +82,19 @@ vi.mock('@meshery/schemas/permissions', () => ({
   Keys: new Proxy({}, { get: () => ({ id: 'id', function: 'fn' }) }),
 }));
 
-vi.mock('./index', () => ({ default: () => null }));
+vi.mock('./index', () => ({
+  default: (props: any) => {
+    wizardProps.current = props;
+    return null;
+  },
+}));
+vi.mock('./PerformanceTestResults', () => ({
+  default: ({ testResult, onBack }: any) => (
+    <button data-testid="run-results" onClick={onBack}>
+      {testResult.map((result: any) => result.mesheryId).join(',')}
+    </button>
+  ),
+}));
 vi.mock('./PerformanceResults', () => ({ default: () => null }));
 vi.mock('../general/PromptComponent', () => ({ default: React.forwardRef(() => null) }));
 vi.mock('../general/error-404', () => ({ default: () => <div>no access</div> }));
@@ -113,7 +127,12 @@ vi.mock('@sistent/sistent', async (importOriginal) => {
     },
     ResponsiveDataTable: () => <div data-testid="profiles-table" />,
     CustomColumnVisibilityControl: () => <button data-testid="column-visibility-control" />,
-    Modal: ({ open }: any) => (open ? <div data-testid="profile-modal" /> : null),
+    Modal: ({ open, title, children }: any) =>
+      open ? (
+        <div data-testid={title === 'Performance Profile Wizard' ? 'profile-modal' : 'other-modal'}>
+          {children}
+        </div>
+      ) : null,
     SearchBar: ({ onSearch, expanded, setExpanded }: any) => (
       <div>
         <button data-testid="search-load" onClick={() => onSearch('load')}>
@@ -250,5 +269,22 @@ describe('PerformanceProfiles', () => {
       }),
     );
     expect(screen.getByTestId('profile-modal')).toBeInTheDocument();
+  });
+
+  it('shows the results of a run that completes after the wizard has closed', async () => {
+    const user = userEvent.setup();
+    renderProfiles();
+
+    await user.click(screen.getByRole('button', { name: 'Add Performance Profile' }));
+    const { closeModal, onRunComplete } = wizardProps.current;
+    act(() => closeModal());
+    expect(screen.queryByTestId('profile-modal')).toBeNull();
+    expect(screen.queryByTestId('run-results')).toBeNull();
+
+    act(() => onRunComplete([{ mesheryId: 'result-1' }, { mesheryId: 'result-2' }]));
+    expect(screen.getByTestId('run-results')).toHaveTextContent('result-1,result-2');
+
+    await user.click(screen.getByTestId('run-results'));
+    expect(screen.queryByTestId('run-results')).toBeNull();
   });
 });

@@ -41,7 +41,8 @@ vi.mock('@sistent/sistent', () => {
   };
 });
 
-vi.mock('../lib/chartjs-formatter', () => ({
+vi.mock('../lib/chartjs-formatter', async (importOriginal) => ({
+  myRound: (await importOriginal<typeof import('../lib/chartjs-formatter')>()).myRound,
   fortioResultToJsChartData: (rawdata: any, data: any) => ({ rawdata, data }),
   makeChart: (data: any) => ({
     data: { datasets: [{ label: 'd1', data: [{ x: 1, y: 2 }], cubicInterpolationMode: false }] },
@@ -72,9 +73,13 @@ vi.mock('../lib/chartjs-formatter', () => ({
       ],
     },
   }),
-  makeMultiChart: () => ({
+  makeMultiChart: (_rawdata: any, results: any[]) => ({
     data: { datasets: [], labels: [] },
-    options: { scales: { yAxes: [] }, title: { text: 'multi' } },
+    options: {
+      scales: { yAxes: [] },
+      title: { text: 'multi' },
+      metadata: results.map((_, i) => ({ qps: { display: { value: `rps ${i + 1}00` } } })),
+    },
   }),
 }));
 
@@ -100,7 +105,7 @@ import MesheryChart from './MesheryChart';
 const GENERIC_SHARE_MESSAGE =
   'I ran a performance test on my service using @mesheryio with @smp_spec! Find out how fast your service is with';
 const SINGLE_RESULT_SHARE_MESSAGE =
-  'I achieved 100 RPS running my service at a P99.9 of 0.5 ms using @mesheryio with @smp_spec! Find out how fast your service is with';
+  'I achieved 100 RPS running my service at a P99.9 of 500 ms using @mesheryio with @smp_spec! Find out how fast your service is with';
 
 const expectShareMessage = (message: string) => {
   expect(screen.getByTestId('twitter-share')).toHaveAttribute('data-title', message);
@@ -200,6 +205,22 @@ describe('MesheryChart', () => {
     );
     const text = container.textContent ?? '';
     const order = ['Result A', 'rps 100', 'Result B', 'rps 200'].map((part) => text.indexOf(part));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it('shows the metadata of every result in a multi chart', () => {
+    const { container } = render(
+      <MesheryChart
+        rawdata={{}}
+        hideTitle
+        data={[{ StartTime: 1 }, { StartTime: 2 }, { StartTime: 3 }]}
+      />,
+    );
+    const text = container.textContent ?? '';
+    const order = ['Result 1', 'rps 100', 'Result 2', 'rps 200', 'Result 3', 'rps 300'].map(
+      (part) => text.indexOf(part),
+    );
     expect(order).not.toContain(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });

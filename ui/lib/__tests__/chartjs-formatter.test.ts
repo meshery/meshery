@@ -495,6 +495,15 @@ describe('makeMultiChart', () => {
     expect(chart.data.labels.length).toBe(1);
   });
 
+  it('carries one metadata object per result, titled from its own labels', () => {
+    const results = ['one', 'two', 'three'].map((name) =>
+      makeResult({ Labels: `${name} -_- https://${name}.example` }),
+    );
+    const { metadata } = makeMultiChart([{ name: 'shared' }], results).options;
+    expect(metadata.map((m: any) => m.title.display.value)).toEqual(['one', 'two', 'three']);
+    expect(metadata).toEqual(results.map((res) => getMetadata(undefined, res)));
+  });
+
   it('uses the QPS yAxisID for the QPS dataset', () => {
     const chart = makeMultiChart(null, [makeResult()]);
     const qps = chart.data.datasets.find((d: any) => d.label === 'QPS');

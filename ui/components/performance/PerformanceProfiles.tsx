@@ -24,6 +24,7 @@ import {
 import MesheryPerformanceComponent from './index';
 import PerformanceProfileGrid from './PerformanceProfileGrid';
 import PerformanceResults from './PerformanceResults';
+import PerformanceTestResults from './PerformanceTestResults';
 import _PromptComponent from '../general/PromptComponent';
 import ViewSwitch from '../general/ViewSwitch';
 import { EVENT_TYPES } from '../../lib/event-types';
@@ -75,6 +76,8 @@ function PerformanceProfile() {
   const [pageSize, setPageSize] = useState(10);
   const [testProfiles, setTestProfiles] = useState<PerformanceProfileItem[]>([]);
   const [profileForModal, setProfileForModal] = useState<Partial<SelectablePerformanceProfile>>();
+  // Held here because the wizard unmounts on submit, before its run completes.
+  const [completedRunResults, setCompletedRunResults] = useState<any[]>();
   const { notify } = useNotification();
   const { width } = useWindowDimensions();
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
@@ -618,6 +621,19 @@ function PerformanceProfile() {
             runTestOnMount={!!profileForModal?.runTest}
             metadata={profileForModal?.metadata}
             closeModal={() => setProfileForModal(undefined)}
+            onRunComplete={setCompletedRunResults}
+          />
+        </Modal>
+        <Modal
+          open={!!completedRunResults}
+          title="Performance Test Results"
+          closeModal={() => setCompletedRunResults(undefined)}
+          maxWidth="md"
+        >
+          <PerformanceTestResults
+            testResult={completedRunResults}
+            chartStyle={{}}
+            onBack={() => setCompletedRunResults(undefined)}
           />
         </Modal>
       </div>

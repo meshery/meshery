@@ -664,7 +664,8 @@ export function makeMultiChart(rawdata, results) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      metadata: results?.metadata,
+      // rawdata describes only one result, so each result uses its own labels.
+      metadata: results.map((res) => getMetadata(undefined, res)),
       title: {
         display: true,
         fontStyle: 'normal',
