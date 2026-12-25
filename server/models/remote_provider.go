@@ -5410,7 +5410,10 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 		l.Log.Error(ErrOperationNotAvailable)
 		return nil, ErrInvalidCapability("PersistConnection", l.Name())
 	}
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, ep))
+	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, ep))
+	if err != nil {
+		return nil, ErrUrlParse(err)
+	}
 
 	q := remoteProviderURL.Query()
 	q.Add("page", strconv.Itoa(page))
@@ -5442,7 +5445,10 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 
 	remoteProviderURL.RawQuery = q.Encode()
 	l.Log.Debug("Making request to : ", remoteProviderURL.String())
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrDoRequest(err, http.MethodGet, remoteProviderURL.String())
+	}
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
@@ -5457,9 +5463,13 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 		}
 	}()
 
-	bdr, _ := io.ReadAll(resp.Body)
+	bdr, err := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return nil, ErrFetch(fmt.Errorf("could not retrieve list of connections: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+	}
+
+	if err != nil {
+		return nil, ErrDataRead(err, "Connections Page")
 	}
 
 	var cp connections.ConnectionPage
