@@ -20,6 +20,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 	"github.com/spf13/cobra"
 )
@@ -87,7 +88,10 @@ mesheryctl workspace environment list [workspaceId] --page 2 --pagesize 5
 			IsPage:   cmd.Flags().Changed("page"),
 		}
 		if err := display.ListAsyncPagination(data, workspaceEnvironmentRows); err != nil {
-			return errWorkspaceEnvironment("list the environments of", args[0], "", err)
+			if isServerRefusal(err) {
+				return errWorkspaceEnvironment("list the environments of", args[0], "", err)
+			}
+			return err
 		}
 		return nil
 	},
@@ -108,7 +112,10 @@ mesheryctl workspace environment add [workspaceId] [environmentId]
 	RunE: func(cmd *cobra.Command, args []string) error {
 		resp, err := api.Add(workspaceEnvironmentsPath(args[0])+"/"+args[1], nil, nil)
 		if err != nil {
-			return errWorkspaceEnvironment("add environment to", args[0], args[1], err)
+			if isServerRefusal(err) {
+				return errWorkspaceEnvironment("add environment to", args[0], args[1], err)
+			}
+			return err
 		}
 		defer utils.SafeClose(resp.Body)
 
@@ -132,7 +139,10 @@ mesheryctl workspace environment remove [workspaceId] [environmentId]
 	RunE: func(cmd *cobra.Command, args []string) error {
 		resp, err := api.Delete(workspaceEnvironmentsPath(args[0]) + "/" + args[1])
 		if err != nil {
-			return errWorkspaceEnvironment("remove environment from", args[0], args[1], err)
+			if isServerRefusal(err) {
+				return errWorkspaceEnvironment("remove environment from", args[0], args[1], err)
+			}
+			return err
 		}
 		defer utils.SafeClose(resp.Body)
 
@@ -157,6 +167,17 @@ func workspaceEnvironmentArgs(args []string, want int, usage string) error {
 		}
 	}
 	return nil
+}
+
+// isServerRefusal reports whether err is Meshery Server turning the request
+// down (a 404 or another failed status, also when paging wrapped it). Login,
+// network and server-side failures keep their own code and remedy instead.
+func isServerRefusal(err error) bool {
+	switch meshkiterrors.GetCode(err) {
+	case utils.ErrFailReqStatusCode, utils.ErrNotFoundCode, display.ErrPaginationCode:
+		return true
+	}
+	return false
 }
 
 func workspaceEnvironmentsPath(workspaceID string) string {

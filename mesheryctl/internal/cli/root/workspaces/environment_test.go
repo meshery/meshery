@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	workspaceTestID      = "3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f"
-	workspaceTestEnvID   = "d56fb25b-f92c-4cd6-821b-2cfd6bb87259"
+	workspaceTestID    = "3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f"
+	workspaceTestEnvID = "d56fb25b-f92c-4cd6-821b-2cfd6bb87259"
 )
 
 func TestWorkspaceEnvironment(t *testing.T) {
@@ -107,6 +107,16 @@ func TestWorkspaceEnvironment(t *testing.T) {
 			ExpectedResponse: "workspace.environment.remove.error.golden",
 			ExpectError:      true,
 			IsOutputGolden:   true,
+		},
+		{
+			Name:           "a login or server failure keeps its own error",
+			Args:           []string{"environment", "add", workspaceTestID, workspaceTestEnvID},
+			HttpMethod:     "POST",
+			HttpStatusCode: 500,
+			URL:            pairPath,
+			Fixture:        "workspace.environment.error.response.golden",
+			ExpectError:    true,
+			ExpectedError:  utils.ErrMesheryServerInternalError(errors.New("environment not found")),
 		},
 		{
 			Name:          "remove without IDs",
