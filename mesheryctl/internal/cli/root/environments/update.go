@@ -94,10 +94,7 @@ mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --de
 		// PUT replaces the whole record, so start from what is stored now.
 		current, err := api.Fetch[environment.Environment](fmt.Sprintf("%s?orgId=%s", path, updateEnvironmentFlags.OrgID))
 		if err != nil {
-			if mErrors.GetCode(err) == utils.ErrFailReqStatusCode {
-				return errUpdateEnvironment(environmentID, err)
-			}
-			return err
+			return wrapUpdateError(environmentID, err)
 		}
 
 		payload := environment.EnvironmentPayload{
@@ -120,10 +117,7 @@ mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --de
 
 		resp, err := api.Update(path, bytes.NewReader(body), map[string]string{"Content-Type": "application/json"})
 		if err != nil {
-			if mErrors.GetCode(err) == utils.ErrFailReqStatusCode {
-				return errUpdateEnvironment(environmentID, err)
-			}
-			return err
+			return wrapUpdateError(environmentID, err)
 		}
 
 		defer utils.SafeClose(resp.Body)
@@ -131,6 +125,16 @@ mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --de
 		utils.Log.Infof("Environment %s (ID %s) has been updated", payload.Name, environmentID)
 		return nil
 	},
+}
+
+// wrapUpdateError reports an error the server answered with as a failed update.
+// Login and connection errors are returned as is, because they carry their own remedy.
+func wrapUpdateError(environmentID string, err error) error {
+	switch mErrors.GetCode(err) {
+	case utils.ErrFailReqStatusCode, utils.ErrNotFoundCode, utils.ErrMesheryServerInternalErrorCode:
+		return errUpdateEnvironment(environmentID, err)
+	}
+	return err
 }
 
 func init() {

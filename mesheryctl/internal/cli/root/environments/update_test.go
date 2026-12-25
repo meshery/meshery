@@ -85,14 +85,14 @@ func TestUpdateEnvironment(t *testing.T) {
 			args:    []string{"update", updateEnvID, "--name", "x", "--orgId", updateOrgID},
 			getCode: 404, getBody: "environment not found",
 			noPut:       true,
-			wantErrCode: utils.ErrNotFoundCode,
+			wantErrCode: ErrUpdateEnvironmentCode,
 			wantErrText: "environment not found",
 		},
 		{
 			name:    "server error on PUT",
 			args:    []string{"update", updateEnvID, "--name", "x", "--orgId", updateOrgID},
 			getCode: 200, getBody: stored, putCode: 500, putBody: "database is locked",
-			wantErrCode: utils.ErrMesheryServerInternalErrorCode,
+			wantErrCode: ErrUpdateEnvironmentCode,
 			wantErrText: "database is locked",
 		},
 		{
