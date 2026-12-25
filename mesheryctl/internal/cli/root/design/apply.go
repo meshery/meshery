@@ -57,7 +57,7 @@ mesheryctl design apply -f [file | URL]
 // deploy a saved design
 mesheryctl design apply [design-name]
 
-// apply a design and wait up to 2 minutes for resources to become ready
+// apply a design and wait up to 2 minutes per resource for resources to become ready
 mesheryctl design apply -f [file | URL] --wait --wait-timeout 2m
 
 // preview applying a design using a server-side dry run
@@ -77,7 +77,7 @@ mesheryctl design apply -f [file | URL] --dry-run
 		if len(args) > 0 && hasFile {
 			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a design name and the --file flag"))
 		}
-		return designApplyOpts.validate()
+		return designApplyOpts.validate(cmd)
 	},
 	RunE: runApply(func(suffix string) applySpinner {
 		return utils.CreateDefaultSpinner(suffix, "")
@@ -171,8 +171,8 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 				}
 			}
 
-			// if --skip-save is not passed we save the pattern first
-			if !skipSave {
+			// if --skip-save or --dry-run is not passed we save the pattern first
+			if !skipSave && !designApplyOpts.DryRun {
 				fileName := designFileName(file)
 				if _, err := importDesignFile(patternURL+"/import", fileName, fileName, content); err != nil {
 					return err
@@ -213,6 +213,11 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 		}
 
 		if statusCode == http.StatusOK {
+			if designApplyOpts.Wait {
+				if err := checkWaitResponse("apply", body); err != nil {
+					return err
+				}
+			}
 			if designApplyOpts.DryRun {
 				utils.Log.Info("design apply dry-run completed")
 			} else {

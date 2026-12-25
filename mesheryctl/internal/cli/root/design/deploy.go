@@ -70,7 +70,7 @@ mesheryctl design deploy -f [filepath]
 // Deploy a saved design by name
 mesheryctl design deploy [design-name]
 
-// Deploy a design and wait up to 2 minutes for resources to become ready
+// Deploy a design and wait up to 2 minutes per resource for resources to become ready
 mesheryctl design deploy -f [filepath] --wait --wait-timeout 2m
 
 // Preview a deployment using a server-side dry run
@@ -80,7 +80,7 @@ mesheryctl design deploy -f [filepath] --dry-run
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.GetFlagValidator().Validate(&designDeployFlags)
 	},
-	Args: func(_ *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
 		designDeployFlags.File = strings.TrimSpace(designDeployFlags.File)
 		hasFile := designDeployFlags.File != ""
 		hasDesignName := strings.TrimSpace(strings.Join(args, " ")) != ""
@@ -94,7 +94,7 @@ mesheryctl design deploy -f [filepath] --dry-run
 		if len(args) > 0 && hasFile {
 			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a design name and the --file flag"))
 		}
-		return designDeployOpts.validate()
+		return designDeployOpts.validate(cmd)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var err error
@@ -147,7 +147,7 @@ mesheryctl design deploy -f [filepath] --dry-run
 					return ErrParseDesignFile(err)
 				}
 			}
-		} else if designDeployFlags.SkipSave {
+		} else if designDeployFlags.SkipSave || designDeployOpts.DryRun {
 			patternFile, err = readPatternFromFile(designDeployFlags.File)
 			if err != nil {
 				return err
@@ -196,6 +196,11 @@ mesheryctl design deploy -f [filepath] --dry-run
 		}
 
 		if res.StatusCode == 200 {
+			if designDeployOpts.Wait {
+				if err := checkWaitResponse("deploy", body); err != nil {
+					return err
+				}
+			}
 			if designDeployOpts.DryRun {
 				utils.Log.Info("design deploy dry-run completed")
 			} else {

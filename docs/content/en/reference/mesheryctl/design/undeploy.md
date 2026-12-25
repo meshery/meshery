@@ -37,7 +37,7 @@ mesheryctl design undeploy -f [file | URL]
 </div>
 </pre> 
 
-Undeploy a design and wait up to 2 minutes for resources to be deleted
+Undeploy a design and wait up to 2 minutes per resource for resources to be deleted
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -65,7 +65,7 @@ mesheryctl design undeploy -f [file | URL] --dry-run
   -f, --file string           Path to design file or URL
   -h, --help                  help for undeploy
       --wait                  Wait for design resources to reach the desired state
-      --wait-timeout string   Maximum time to wait when --wait is set (Go duration, e.g. 90s, 2m; max 30m)
+      --wait-timeout string   Maximum time to wait per resource when --wait is set (Go duration, e.g. 90s, 2m; max 30m)
 
 </div>
 </pre>

@@ -72,7 +72,12 @@ func TestDesignDeployOptionsValidateAndQuery(t *testing.T) {
 		{
 			name:    "invalid duration is rejected",
 			opts:    designDeployOptions{Wait: true, WaitTimeout: "abc"},
-			wantErr: "--wait-timeout must be a positive duration",
+			wantErr: "is not a valid duration",
+		},
+		{
+			name:    "whitespace-only duration is rejected",
+			opts:    designDeployOptions{Wait: true, WaitTimeout: "   "},
+			wantErr: "--wait-timeout cannot be empty",
 		},
 		{
 			name:    "zero duration is rejected",
@@ -93,7 +98,7 @@ func TestDesignDeployOptionsValidateAndQuery(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.opts.validate()
+			err := tc.opts.validate(nil)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
@@ -427,6 +432,164 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 		}
 	})
 
+	t.Run("deploy --dry-run without --skip-save does not import design", func(t *testing.T) {
+		testContext := utils.InitTestEnvironment(t)
+		t.Cleanup(func() {
+			utils.StopMockery(t)
+			utils.ResetCommandFlags(DesignCmd, t)
+			resetVariables()
+		})
+		previousToken := utils.TokenFlag
+		utils.TokenFlag = utils.GetToken(t)
+		t.Cleanup(func() { utils.TokenFlag = previousToken })
+
+		httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/pattern/import",
+			func(_ *http.Request) (*http.Response, error) {
+				t.Fatal("unexpected POST /api/pattern/import during design deploy --dry-run")
+				return nil, nil
+			})
+
+		var gotQuery string
+		httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/pattern/deploy",
+			func(req *http.Request) (*http.Response, error) {
+				gotQuery = req.URL.RawQuery
+				return httpmock.NewStringResponse(http.StatusOK, "dry-run ok"), nil
+			})
+
+		out := captureLogger(t)
+		DesignCmd.SetArgs([]string{"deploy", "-f", samplePath, "--dry-run"})
+		require.NoError(t, DesignCmd.Execute())
+		assert.Equal(t, "dryRun=true", gotQuery)
+		assert.Contains(t, out.String(), "design deploy dry-run completed")
+		assert.NotContains(t, out.String(), "design deployed")
+		assert.Zero(t, httpmock.GetCallCountInfo()["POST "+testContext.BaseURL+"/api/pattern/import"])
+	})
+
+	t.Run("apply --dry-run without --skip-save does not import design", func(t *testing.T) {
+		testContext := utils.InitTestEnvironment(t)
+		t.Cleanup(func() {
+			utils.StopMockery(t)
+			utils.ResetCommandFlags(DesignCmd, t)
+			resetVariables()
+		})
+		previousToken := utils.TokenFlag
+		utils.TokenFlag = utils.GetToken(t)
+		t.Cleanup(func() { utils.TokenFlag = previousToken })
+
+		originalRunE := applyCmd.RunE
+		t.Cleanup(func() { applyCmd.RunE = originalRunE })
+		applyCmd.RunE = runApply(func(string) applySpinner { return &applyTestSpinner{} })
+
+		httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/pattern/import",
+			func(_ *http.Request) (*http.Response, error) {
+				t.Fatal("unexpected POST /api/pattern/import during design apply --dry-run")
+				return nil, nil
+			})
+
+		var gotQuery string
+		httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/pattern/deploy",
+			func(req *http.Request) (*http.Response, error) {
+				gotQuery = req.URL.RawQuery
+				return httpmock.NewStringResponse(http.StatusOK, "dry-run ok"), nil
+			})
+
+		out := captureLogger(t)
+		DesignCmd.SetArgs([]string{"apply", "-f", samplePath, "--dry-run"})
+		require.NoError(t, DesignCmd.Execute())
+		assert.Equal(t, "dryRun=true", gotQuery)
+		assert.Contains(t, out.String(), "design apply dry-run completed")
+		assert.NotContains(t, out.String(), "design applied")
+		assert.Zero(t, httpmock.GetCallCountInfo()["POST "+testContext.BaseURL+"/api/pattern/import"])
+	})
+
+	t.Run("wait treats HTTP 200 with failed non-prerequisite component as error", func(t *testing.T) {
+		const failedWaitBody = `{"comp-1":[{"Summary":[{"CompName":"web","Success":false,"Message":"Error deploying app/web","Error":{"Code":"meshery-server-1532","ShortDescription":"timed out waiting"},"IsPrerequisite":false}]}]}`
+		const failedPrereqBody = `{"comp-1":[{"Summary":[{"CompName":"crd","Success":false,"Message":"prereq failed","Error":"exists","IsPrerequisite":true},{"CompName":"web","Success":true,"Message":"deployed app/web","IsPrerequisite":false}]}]}`
+
+		cases := []struct {
+			name        string
+			method      string
+			args        []string
+			body        string
+			wantErr     bool
+			wantSuccess string
+		}{
+			{
+				name:    "deploy --wait fails on HTTP 200 component failure",
+				method:  http.MethodPost,
+				args:    []string{"deploy", "-f", samplePath, "--skip-save", "--wait"},
+				body:    failedWaitBody,
+				wantErr: true,
+			},
+			{
+				name:    "apply --wait fails on HTTP 200 component failure",
+				method:  http.MethodPost,
+				args:    []string{"apply", "-f", samplePath, "--skip-save", "--wait"},
+				body:    failedWaitBody,
+				wantErr: true,
+			},
+			{
+				name:    "undeploy --wait fails on HTTP 200 component failure",
+				method:  http.MethodDelete,
+				args:    []string{"undeploy", "-f", samplePath, "--wait"},
+				body:    failedWaitBody,
+				wantErr: true,
+			},
+			{
+				name:        "deploy --wait ignores failed prerequisite entry",
+				method:      http.MethodPost,
+				args:        []string{"deploy", "-f", samplePath, "--skip-save", "--wait"},
+				body:        failedPrereqBody,
+				wantErr:     false,
+				wantSuccess: "design deployed",
+			},
+			{
+				name:        "deploy without --wait preserves HTTP 200 behavior",
+				method:      http.MethodPost,
+				args:        []string{"deploy", "-f", samplePath, "--skip-save"},
+				body:        failedWaitBody,
+				wantErr:     false,
+				wantSuccess: "design deployed",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				testContext := utils.InitTestEnvironment(t)
+				t.Cleanup(func() {
+					utils.StopMockery(t)
+					utils.ResetCommandFlags(DesignCmd, t)
+					resetVariables()
+				})
+				previousToken := utils.TokenFlag
+				utils.TokenFlag = utils.GetToken(t)
+				t.Cleanup(func() { utils.TokenFlag = previousToken })
+
+				originalRunE := applyCmd.RunE
+				t.Cleanup(func() { applyCmd.RunE = originalRunE })
+				applyCmd.RunE = runApply(func(string) applySpinner { return &applyTestSpinner{} })
+
+				httpmock.RegisterResponder(tc.method, testContext.BaseURL+"/api/pattern/deploy",
+					httpmock.NewStringResponder(http.StatusOK, tc.body))
+
+				out := captureLogger(t)
+				DesignCmd.SetArgs(tc.args)
+				err := DesignCmd.Execute()
+				if tc.wantErr {
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), "web")
+					assert.Contains(t, err.Error(), "meshery-server-1532")
+					assert.NotContains(t, out.String(), "design deployed")
+					assert.NotContains(t, out.String(), "design applied")
+					assert.NotContains(t, out.String(), "design undeployed")
+					return
+				}
+				require.NoError(t, err)
+				assert.Contains(t, out.String(), tc.wantSuccess)
+			})
+		}
+	})
+
 	t.Run("client-side validation rejects invalid flag combinations across commands", func(t *testing.T) {
 		cases := []struct {
 			name    string
@@ -436,6 +599,21 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 			{
 				name:    "deploy --wait-timeout without --wait",
 				args:    []string{"deploy", "-f", samplePath, "--wait-timeout", "2m"},
+				wantErr: "--wait-timeout requires --wait",
+			},
+			{
+				name:    "deploy empty --wait-timeout without --wait",
+				args:    []string{"deploy", "-f", samplePath, "--wait-timeout="},
+				wantErr: "--wait-timeout requires --wait",
+			},
+			{
+				name:    "deploy empty --wait-timeout with --wait",
+				args:    []string{"deploy", "-f", samplePath, "--wait", "--wait-timeout="},
+				wantErr: "--wait-timeout cannot be empty",
+			},
+			{
+				name:    "undeploy id with empty --wait-timeout",
+				args:    []string{"undeploy", "11111111-2222-4333-8444-555555555555", "--wait-timeout="},
 				wantErr: "--wait-timeout requires --wait",
 			},
 			{

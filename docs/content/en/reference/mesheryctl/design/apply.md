@@ -47,7 +47,7 @@ mesheryctl design apply [design-name]
 </div>
 </pre> 
 
-apply a design and wait up to 2 minutes for resources to become ready
+apply a design and wait up to 2 minutes per resource for resources to become ready
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -76,7 +76,7 @@ mesheryctl design apply -f [file | URL] --dry-run
   -h, --help                  help for apply
       --skip-save             Skip saving a design
       --wait                  Wait for design resources to reach the desired state
-      --wait-timeout string   Maximum time to wait when --wait is set (Go duration, e.g. 90s, 2m; max 30m)
+      --wait-timeout string   Maximum time to wait per resource when --wait is set (Go duration, e.g. 90s, 2m; max 30m)
 
 </div>
 </pre>

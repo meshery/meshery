@@ -41,7 +41,7 @@ var designUndeployCmd = &cobra.Command{
 // Undeploy design by providing file path or URL
 mesheryctl design undeploy -f [file | URL]
 
-// Undeploy a design and wait up to 2 minutes for resources to be deleted
+// Undeploy a design and wait up to 2 minutes per resource for resources to be deleted
 mesheryctl design undeploy -f [file | URL] --wait --wait-timeout 2m
 
 // Preview undeploying a design using a server-side dry run
@@ -72,7 +72,7 @@ mesheryctl design undeploy -f [file | URL] --dry-run
 			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag"))
 		}
 
-		return designUndeployOpts.validate()
+		return designUndeployOpts.validate(cmd)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var req *http.Request
@@ -92,7 +92,7 @@ mesheryctl design undeploy -f [file | URL] --dry-run
 			}
 			// Delete the design using the id
 			if isID {
-				if designUndeployOpts.anySet() {
+				if designUndeployOpts.anySet(cmd) {
 					return utils.ErrInvalidArgument(fmt.Errorf("--wait, --wait-timeout, and --dry-run are not supported when deleting a saved design by ID; use -f [file | URL]"))
 				}
 				err := utils.DeleteConfiguration(mctlCfg.GetBaseMesheryURL(), design, "pattern")
@@ -146,6 +146,11 @@ mesheryctl design undeploy -f [file | URL] --dry-run
 		}
 
 		if res.StatusCode == 200 {
+			if designUndeployOpts.Wait {
+				if err := checkWaitResponse("undeploy", body); err != nil {
+					return err
+				}
+			}
 			if designUndeployOpts.DryRun {
 				utils.Log.Info("design undeploy dry-run completed")
 			} else {
