@@ -22,6 +22,7 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -872,4 +873,78 @@ users:
 			t.Fatalf("expected server https://127.0.0.1:6443, got %s", initializedCtx.K8sContext.Server)
 		}
 	})
+}
+
+type mockStatusReimportProvider struct {
+	*mockReimportProvider
+	status connections.ConnectionStatus
+}
+
+func (m *mockStatusReimportProvider) SaveK8sContext(string, models.K8sContext, map[string]any) (connections.Connection, error) {
+	return connections.Connection{ID: m.connectionID, Status: m.status}, nil
+}
+
+func (m *mockStatusReimportProvider) GetConnectionByID(string, core.Uuid) (*connections.Connection, int, error) {
+	return &connections.Connection{ID: m.connectionID, Status: m.status}, 0, nil
+}
+
+func (m *mockStatusReimportProvider) UpdateConnectionById(string, *connections.ConnectionPayload, string) (*connections.Connection, error) {
+	return &connections.Connection{ID: m.connectionID, Status: m.status}, nil
+}
+
+func (m *mockStatusReimportProvider) GetGenericPersister() *database.Handler { return nil }
+
+// Re-importing a deleted connection flushes its MeshSync data in the background;
+// the error stops that flush, which this test does not cover.
+func (m *mockStatusReimportProvider) LoadAllK8sContext(string) ([]*models.K8sContext, error) {
+	return nil, errors.New("no contexts")
+}
+
+// A re-import keeps the connection's stored status; the context must still be
+// listed in the response, whatever that status is (issue #26856).
+func TestK8SConfigHandler_ReimportListsContextInEveryStatus(t *testing.T) {
+	kubeconfig := []byte(`apiVersion: v1
+kind: Config
+current-context: c
+clusters:
+- cluster:
+    server: https://127.0.0.1:1
+  name: c
+contexts:
+- context:
+    cluster: c
+    user: u
+  name: c
+users:
+- name: u
+  user:
+    token: t
+`)
+	for _, status := range []connections.ConnectionStatus{connections.DISCOVERED, connections.DISCONNECTED, connections.NOTFOUND, connections.REGISTERED, connections.MAINTENANCE, connections.DELETED} {
+		t.Run(string(status), func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			h.config.K8scontextChannel = &models.K8scontextChan{}
+			h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{ConnectToInstanceMap: map[core.Uuid]*machines.StateMachine{}}
+			provider := &mockStatusReimportProvider{mockReimportProvider: &mockReimportProvider{connectionID: core.Uuid(uuid.Must(uuid.NewV4()))}, status: status}
+
+			req := uploadKubeconfigRequest(t, "/api/system/kubernetes", kubeconfig)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rec := httptest.NewRecorder()
+			h.K8SConfigHandler(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+			var resp SaveK8sContextResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if status == connections.DELETED {
+				if len(resp.ErroredContexts) != 1 || resp.ErroredContexts[0].ImportError == "" {
+					t.Fatalf("a deleted connection must be listed as errored with a reason: %s", rec.Body.String())
+				}
+				return
+			}
+			if len(resp.RegisteredContexts) != 1 {
+				t.Fatalf("status %q: registered contexts = %d, want 1: %s", status, len(resp.RegisteredContexts), rec.Body.String())
+			}
+		})
+	}
 }
