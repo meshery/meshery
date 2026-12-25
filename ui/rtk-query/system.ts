@@ -1,6 +1,7 @@
 import { api, mesheryApiPath } from './index';
 import { normalizeKubernetesContextsResponse } from './transforms';
 import { isPreferenceSavedLocallyError } from './preferenceSyncError';
+import { isAdapterAlreadyConnectedError } from './adapterErrors';
 
 const TAGS = {
   SYSTEM: 'system',
@@ -122,7 +123,9 @@ const systemApi = api.injectEndpoints({
         };
       },
       invalidatesTags: (_result, error) =>
-        !error || isPreferenceSavedLocallyError(error) ? [TAGS.ADAPTERS] : [],
+        !error || isPreferenceSavedLocallyError(error) || isAdapterAlreadyConnectedError(error)
+          ? [TAGS.ADAPTERS]
+          : [],
     }),
   }),
 });

@@ -507,6 +507,98 @@ describe('MeshAdapterConfigComponent - Adapter Configuration & Partial Save', ()
     expect(dispatch).not.toHaveBeenCalled();
     expect(screen.queryByTestId('adapter-chip-localhost:10012')).not.toBeInTheDocument();
   });
+
+  it('explains an already-connected adapter on 409 and shows the saved list from GET /api/user/prefs', async () => {
+    // The saved list has an adapter this page hasn't seen yet, as after a connect whose
+    // response never arrived.
+    const saved = [
+      ...defaultAdapters,
+      { name: 'Cilium', adapterLocation: 'localhost:10012', uniqueID: 'adapter-cilium-3' },
+    ];
+    manageAdapterMutator.mockReturnValue({
+      unwrap: () =>
+        Promise.reject({
+          status: 409,
+          data: {
+            error: 'Adapter is already connected',
+            code: 'meshery-server-1539',
+            severity: 'ALERT',
+            longDescription: [
+              'An adapter at this address is already connected, so nothing was added.',
+              'Address: localhost:10012',
+            ],
+          },
+        }),
+    });
+    getUserPrefTrigger.mockResolvedValue({ isError: false, data: { meshAdapters: saved } });
+
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+
+    await user.type(screen.getByTestId('select-input-Mesh Adapter URL'), 'localhost:10012');
+    await user.click(screen.getByTestId('adapter-connect-button'));
+
+    expect(getUserPrefTrigger).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Adapter at localhost:10012 is already connected.',
+        event_type: { type: 'info' },
+      }),
+    );
+    expect(notify).not.toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Adapter was not configured due to an error' }),
+    );
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'adapter/updateAdaptersInfo',
+      payload: { meshAdapters: saved },
+    });
+    expect(screen.getByTestId('adapter-chip-localhost:10012')).toBeInTheDocument();
+  });
+
+  it('keeps the current list on 409 when the saved list cannot be read', async () => {
+    manageAdapterMutator.mockReturnValue({
+      unwrap: () => Promise.reject({ status: 409, data: { code: 'meshery-server-1539' } }),
+    });
+    getUserPrefTrigger.mockRejectedValue(new Error('network down'));
+
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+
+    await user.type(screen.getByTestId('select-input-Mesh Adapter URL'), 'localhost:10000');
+    await user.click(screen.getByTestId('adapter-connect-button'));
+
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Adapter at localhost:10000 is already connected.',
+        event_type: { type: 'info' },
+      }),
+    );
+    expect(dispatch).toHaveBeenCalledWith({
+      type: 'adapter/updateAdaptersInfo',
+      payload: { meshAdapters: defaultAdapters },
+    });
+  });
+
+  it('shows the generic error for a 409 that is not the already-connected error', async () => {
+    manageAdapterMutator.mockReturnValue({
+      unwrap: () => Promise.reject({ status: 409, data: { code: 'meshery-server-9999' } }),
+    });
+
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+
+    await user.type(screen.getByTestId('select-input-Mesh Adapter URL'), 'localhost:10012');
+    await user.click(screen.getByTestId('adapter-connect-button'));
+
+    expect(getUserPrefTrigger).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Adapter was not configured due to an error',
+        event_type: { type: 'error' },
+      }),
+    );
+    expect(dispatch).not.toHaveBeenCalled();
+  });
 });
 
 describe('MeshAdapterConfigComponent - Adapter Deployment', () => {

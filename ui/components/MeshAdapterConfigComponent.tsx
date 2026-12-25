@@ -27,6 +27,7 @@ import {
   useManageAdapterMutation,
 } from '@/rtk-query/system';
 import { isPreferenceSavedLocallyError, useLazyGetUserPrefQuery } from '@/rtk-query/user';
+import { isAdapterAlreadyConnectedError } from '@/rtk-query/adapterErrors';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { useDispatch, useSelector } from 'react-redux';
 import { updateAdaptersInfo } from '@/store/slices/adapter';
@@ -194,6 +195,23 @@ const MeshAdapterConfigComponent = () => {
     dispatch(updateAdaptersInfo({ meshAdapters: updatedAdapters }));
   };
 
+  // fetchSavedAdapters reads the adapter list the server has saved, or undefined if it can't.
+  const fetchSavedAdapters = async () => {
+    try {
+      const refreshed = await getUserPref();
+      if (
+        !refreshed?.isError &&
+        !refreshed?.error &&
+        Array.isArray(refreshed?.data?.meshAdapters)
+      ) {
+        return refreshed.data.meshAdapters;
+      }
+    } catch {
+      // Fall through: the caller decides what to show without a fresh list.
+    }
+    return undefined;
+  };
+
   const submitConfig = async () => {
     const submittedLocation = meshLocationURL.value;
     updateProgress({ showProgress: true });
@@ -209,20 +227,20 @@ const MeshAdapterConfigComponent = () => {
         updateProgress({ showProgress: false });
       }
     } catch (error) {
+      if (isAdapterAlreadyConnectedError(error)) {
+        // Nothing was added. Show the saved list, which may be newer than ours if an
+        // earlier connect succeeded but its response never arrived.
+        const savedAdapters = (await fetchSavedAdapters()) ?? meshAdapters;
+        applyConfiguredAdapters(
+          savedAdapters,
+          `Adapter at ${submittedLocation} is already connected.`,
+          EVENT_TYPES.INFO,
+        );
+        return;
+      }
+
       if (isPreferenceSavedLocallyError(error)) {
-        let updatedAdapters;
-        try {
-          const refreshed = await getUserPref();
-          if (
-            !refreshed?.isError &&
-            !refreshed?.error &&
-            Array.isArray(refreshed?.data?.meshAdapters)
-          ) {
-            updatedAdapters = refreshed.data.meshAdapters;
-          }
-        } catch {
-          updatedAdapters = undefined;
-        }
+        let updatedAdapters = await fetchSavedAdapters();
 
         if (!updatedAdapters) {
           const alreadyPresent = meshAdapters.some(
