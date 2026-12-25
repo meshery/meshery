@@ -5,6 +5,7 @@ on:
     paths:
       - "models/**"
       - "server/policies/**"
+      - "server/models/seed_models_version_dirs_test.go"
       - ".github/workflows/relationship-policy-tests.yml"
   push:
     branches:
@@ -12,6 +13,7 @@ on:
     paths:
       - "models/**"
       - "server/policies/**"
+      - "server/models/seed_models_version_dirs_test.go"
       - ".github/workflows/relationship-policy-tests.yml"
   workflow_dispatch:
 
@@ -32,3 +34,17 @@ jobs:
           go-version-file: go.mod
       - name: Run relationship policy tests
         run: go test ./server/policies/...
+
+  model-version-dirs:
+    name: Model version directory names
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v6
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Check model version directory names
+        run: go test -run '^TestModelVersionDirsAreVersions$' ./server/models/
