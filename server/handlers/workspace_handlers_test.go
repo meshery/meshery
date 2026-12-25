@@ -48,8 +48,12 @@ const testWorkspaceID = "11111111-1111-1111-1111-111111111111"
 // parameter correctly.
 type workspaceSpyProvider struct {
 	*models.DefaultLocalProvider
-	observedOrgID string
-	called        bool
+	observedOrgID         string
+	observedWorkspaceName string
+	observedUpdateName    string
+	saveWorkspaceCalls    int
+	updateWorkspaceCalls  int
+	called                bool
 }
 
 func newWorkspaceSpyProvider() *workspaceSpyProvider {
@@ -85,9 +89,21 @@ func (m *workspaceSpyProvider) GetWorkspaceByID(_ *http.Request, _, orgID string
 	})
 }
 
-func (m *workspaceSpyProvider) SaveWorkspace(_ *http.Request, _ *workspace.WorkspacePayload, _ string, _ bool) ([]byte, error) {
+func (m *workspaceSpyProvider) SaveWorkspace(_ *http.Request, payload *workspace.WorkspacePayload, _ string, _ bool) ([]byte, error) {
 	m.called = true
+	m.saveWorkspaceCalls++
+	m.observedWorkspaceName = payload.Name
 	return []byte(`{"id":"` + testWorkspaceID + `"}`), nil
+}
+
+func (m *workspaceSpyProvider) UpdateWorkspace(_ *http.Request, payload *workspace.WorkspaceUpdatePayload, workspaceID string) (*workspace.Workspace, error) {
+	m.called = true
+	m.updateWorkspaceCalls++
+	m.observedUpdateName = payload.Name
+	return &workspace.Workspace{
+		ID:   uuid.FromStringOrNil(workspaceID),
+		Name: payload.Name,
+	}, nil
 }
 
 // TestGetWorkspacesHandler_AcceptsOrgIdAndLegacyOrgID asserts that the
@@ -351,6 +367,107 @@ func TestWorkspaceUpdatePayloadWire_UnmarshalJSON(t *testing.T) {
 			}
 			if got := wire.OrganizationID.String(); got != tc.wantOrg {
 				t.Fatalf("OrganizationID = %q, want %q", got, tc.wantOrg)
+			}
+		})
+	}
+}
+
+func TestSaveWorkspaceHandler_ValidatesWorkspaceName(t *testing.T) {
+	cases := []struct {
+		name       string
+		workspace  string
+		wantStatus int
+		wantCalls  int
+	}{
+		{name: "empty", workspace: "", wantStatus: http.StatusBadRequest},
+		{name: "spaces", workspace: "   ", wantStatus: http.StatusBadRequest},
+		{name: "tabs", workspace: "\t\t", wantStatus: http.StatusBadRequest},
+		{name: "mixed whitespace", workspace: " \t\n ", wantStatus: http.StatusBadRequest},
+		{name: "valid name with surrounding spaces is preserved", workspace: "  team-space  ", wantStatus: http.StatusCreated, wantCalls: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newWorkspaceSpyProvider()
+			body, err := json.Marshal(map[string]string{
+				"name":           tc.workspace,
+				"organizationId": testWorkspaceID,
+			})
+			if err != nil {
+				t.Fatalf("failed to encode workspace request: %v", err)
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/api/workspaces", strings.NewReader(string(body)))
+			rec := httptest.NewRecorder()
+			h.SaveWorkspaceHandler(rec, req, nil, nil, provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if provider.saveWorkspaceCalls != tc.wantCalls {
+				t.Fatalf("provider save calls = %d, want %d", provider.saveWorkspaceCalls, tc.wantCalls)
+			}
+			if tc.wantCalls == 0 {
+				decoded := decodeErrorBody(t, rec.Body.Bytes())
+				if decoded.Code != ErrInvalidRequestObjectCode {
+					t.Fatalf("error code = %q, want %q", decoded.Code, ErrInvalidRequestObjectCode)
+				}
+				if !strings.Contains(strings.ToLower(rec.Body.String()), "workspace name") {
+					t.Errorf("error response should explain workspace name validation, got %q", rec.Body.String())
+				}
+				return
+			}
+			if provider.observedWorkspaceName != tc.workspace {
+				t.Errorf("provider received name %q, want original name %q", provider.observedWorkspaceName, tc.workspace)
+			}
+		})
+	}
+}
+
+func TestUpdateWorkspaceHandler_ValidatesWorkspaceNameAndAllowsPartialUpdates(t *testing.T) {
+	cases := []struct {
+		name       string
+		body       string
+		wantStatus int
+		wantCalls  int
+		wantName   string
+	}{
+		{name: "spaces", body: `{"name":"   "}`, wantStatus: http.StatusBadRequest},
+		{name: "tabs", body: `{"name":"\t\t"}`, wantStatus: http.StatusBadRequest},
+		{name: "mixed whitespace", body: `{"name":" \t\n "}`, wantStatus: http.StatusBadRequest},
+		{name: "valid name with surrounding spaces is preserved", body: `{"name":"  updated  "}`, wantStatus: http.StatusOK, wantCalls: 1, wantName: "  updated  "},
+		{name: "empty name remains a partial update", body: `{"name":""}`, wantStatus: http.StatusOK, wantCalls: 1},
+		{name: "omitted name remains a partial update", body: `{}`, wantStatus: http.StatusOK, wantCalls: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newWorkspaceSpyProvider()
+			req := httptest.NewRequest(http.MethodPut, "/api/workspaces/"+testWorkspaceID, strings.NewReader(tc.body))
+			req = mux.SetURLVars(req, map[string]string{"id": testWorkspaceID})
+			rec := httptest.NewRecorder()
+			h.UpdateWorkspaceHandler(rec, req, nil, nil, provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if provider.updateWorkspaceCalls != tc.wantCalls {
+				t.Fatalf("provider update calls = %d, want %d", provider.updateWorkspaceCalls, tc.wantCalls)
+			}
+			if tc.wantCalls == 0 {
+				decoded := decodeErrorBody(t, rec.Body.Bytes())
+				if decoded.Code != ErrInvalidRequestObjectCode {
+					t.Fatalf("error code = %q, want %q", decoded.Code, ErrInvalidRequestObjectCode)
+				}
+				if !strings.Contains(strings.ToLower(rec.Body.String()), "workspace name") {
+					t.Errorf("error response should explain workspace name validation, got %q", rec.Body.String())
+				}
+				return
+			}
+			if provider.observedUpdateName != tc.wantName {
+				t.Errorf("provider received name %q, want %q", provider.observedUpdateName, tc.wantName)
 			}
 		})
 	}
