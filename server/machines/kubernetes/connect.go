@@ -297,7 +297,7 @@ func controllersConfigPrepare(machinectx *MachineCtx, lifecycleCtx context.Conte
 		if reflect.DeepEqual(saved, attached) {
 			return kubeClient, nil
 		}
-		machinectx.WithConnectedK8sContext(func(snap models.K8sContext) error {
+		_, _ = machinectx.WithConnectedK8sContext(func(snap models.K8sContext) error {
 			if lifecycleCtx.Err() != nil {
 				return nil
 			}
