@@ -192,7 +192,14 @@ vi.mock('../../general/style', () => {
     ),
     RootDiv: make(),
     SecondaryDivider: make(),
-    SideBarListItem: ({ children, component: Component, href, onClick, isActive, ...props }: any) =>
+    SideBarListItem: ({
+      children,
+      component: Component,
+      href,
+      onClick,
+      isActive,
+      ...props
+    }: any) =>
       Component ? (
         <Component href={href} onClick={onClick} data-active={String(Boolean(isActive))} {...props}>
           {children}
@@ -612,9 +619,7 @@ describe('Navigator', () => {
       ['canonical adapterLocation', 'meshery-istio:10000'],
       ['special URL characters', 'http://localhost:10000/istio?env=dev&mode=a#1'],
     ])('encodes %s for synthetic dynamic adapter children', async (_label, location) => {
-      stateContainer.extraComponents = [
-        lifecycleCategory([syntheticAdapter('Istio')]),
-      ];
+      stateContainer.extraComponents = [lifecycleCategory([syntheticAdapter('Istio')])];
       stateContainer.meshAdapters = [{ name: 'Istio', adapterLocation: location }];
 
       render(<Navigator />);
@@ -633,9 +638,7 @@ describe('Navigator', () => {
     });
 
     it('skips dynamic adapter entries with missing or blank adapterLocation', async () => {
-      stateContainer.extraComponents = [
-        lifecycleCategory([syntheticAdapter('Istio')]),
-      ];
+      stateContainer.extraComponents = [lifecycleCategory([syntheticAdapter('Istio')])];
       stateContainer.meshAdapters = [
         { name: 'Istio' },
         { name: 'Istio', adapterLocation: '' },
