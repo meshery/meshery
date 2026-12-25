@@ -13,6 +13,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/httputil"
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/viper"
 	"golang.org/x/oauth2"
 )
@@ -675,5 +676,90 @@ func TestRemoteProvider_GetUserByID_SystemInstanceReturnsSentinel(t *testing.T) 
 	}
 	if !stderrors.Is(err, ErrUserIsSystemInstance) {
 		t.Errorf("expected err to match ErrUserIsSystemInstance via errors.Is, got %v", err)
+	}
+}
+
+func TestRemoteProviderGetUserCredentialsRejectsMalformedURL(t *testing.T) {
+	provider := newTestRemoteProvider(t, "http://example.com/\x7f")
+	provider.Capabilities = Capabilities{{Feature: PersistCredentials, Endpoint: "/credentials"}}
+
+	page, err := provider.GetUserCredentials(nil, "", 0, 10, "", "")
+	if page != nil {
+		t.Errorf("expected nil page for malformed provider URL, got %+v", page)
+	}
+	if got := mkerrors.GetCode(err); got != ErrUrlParseCode {
+		t.Errorf("error code = %q, want %q (err: %v)", got, ErrUrlParseCode, err)
+	}
+}
+
+func TestRemoteProviderGetCredentialByIDRejectsMalformedURL(t *testing.T) {
+	provider := newTestRemoteProvider(t, "http://example.com/\x7f")
+	provider.Capabilities = Capabilities{{Feature: PersistCredentials, Endpoint: "/credentials"}}
+
+	credential, status, err := provider.GetCredentialByID("test-token", uuid.Nil)
+	if credential != nil {
+		t.Errorf("expected nil credential for malformed provider URL, got %+v", credential)
+	}
+	if status != http.StatusInternalServerError {
+		t.Errorf("status = %d, want %d", status, http.StatusInternalServerError)
+	}
+	if got := mkerrors.GetCode(err); got != ErrUrlParseCode {
+		t.Errorf("error code = %q, want %q (err: %v)", got, ErrUrlParseCode, err)
+	}
+}
+
+func TestRemoteProviderCredentialsReportReadFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "64")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{"))
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistCredentials, Endpoint: "/credentials"}}
+
+	req := httptest.NewRequest(http.MethodGet, "/credentials", nil)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+	if _, err := provider.GetUserCredentials(req, "", 0, 10, "", ""); mkerrors.GetCode(err) != ErrDataReadCode {
+		t.Errorf("GetUserCredentials error = %v (code %q), want %q", err, mkerrors.GetCode(err), ErrDataReadCode)
+	}
+	credential, status, err := provider.GetCredentialByID("test-token", uuid.Nil)
+	if credential != nil {
+		t.Errorf("expected nil credential for a truncated body, got %+v", credential)
+	}
+	if status != http.StatusInternalServerError {
+		t.Errorf("status = %d, want %d", status, http.StatusInternalServerError)
+	}
+	if mkerrors.GetCode(err) != ErrDataReadCode {
+		t.Errorf("GetCredentialByID error = %v (code %q), want %q", err, mkerrors.GetCode(err), ErrDataReadCode)
+	}
+}
+
+func TestRemoteProviderCredentialsKeepProviderStatusOnTruncatedErrorBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "64")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("{"))
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{{Feature: PersistCredentials, Endpoint: "/credentials"}}
+
+	req := httptest.NewRequest(http.MethodGet, "/credentials", nil)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+	if _, err := provider.GetUserCredentials(req, "", 0, 10, "", ""); mkerrors.GetCode(err) != ErrFetchCode {
+		t.Errorf("GetUserCredentials error = %v (code %q), want %q", err, mkerrors.GetCode(err), ErrFetchCode)
+	}
+	credential, status, err := provider.GetCredentialByID("test-token", uuid.Nil)
+	if credential != nil {
+		t.Errorf("expected nil credential for a non-200 response, got %+v", credential)
+	}
+	if status != http.StatusUnauthorized {
+		t.Errorf("status = %d, want %d", status, http.StatusUnauthorized)
+	}
+	if mkerrors.GetCode(err) != ErrFetchCode {
+		t.Errorf("GetCredentialByID error = %v (code %q), want %q", err, mkerrors.GetCode(err), ErrFetchCode)
 	}
 }
