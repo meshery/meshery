@@ -95,6 +95,15 @@ func TestProfileCmd(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name: "given a profile with several load generators when profile then list all of them",
+			Args: []string{"profile"},
+			URLs: []utils.MockURL{
+				{Method: "GET", URL: profileURL, Response: "profile.multiEndpoints.response.golden", ResponseCode: 200},
+			},
+			ExpectedResponse: "profile.multiEndpoints.list.output.golden",
+			ExpectError:      false,
+		},
+		{
 			Name: "given no profiles when profile with json output then print an empty list",
 			Args: []string{"profile", "-o", "json"},
 			URLs: []utils.MockURL{
@@ -246,6 +255,22 @@ func TestProfileCmd(t *testing.T) {
 
 	// Run tests in logger format
 	utils.RunMesheryctlMultiURLTests(t, update, PerfCmd, loggerTests, currDir, "perf", resetVariables)
+}
+
+// TestProfilesToStringArraysJoinsLoadGenerators verifies that the list table
+// shows every load generator of a profile, matching the details view.
+func TestProfilesToStringArraysJoinsLoadGenerators(t *testing.T) {
+	t.Parallel()
+
+	data := profilesToStringArrays([]perfprofile.PerformanceProfile{
+		{
+			Name:           "multi-generator-profile",
+			LoadGenerators: []string{"fortio", "wrk2"},
+		},
+	})
+
+	assert.Len(t, data, 1)
+	assert.Equal(t, "fortio, wrk2", data[0][3])
 }
 
 // TestFormatAdditionalOptions verifies that formatAdditionalOptions handles JSON strings,
