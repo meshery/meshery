@@ -1,8 +1,9 @@
 {{- if .Values.ingress.enabled -}}
-    {{- $pathType := .Values.ingress.pathType | default "ImplementationSpecific" -}}
+{{- $pathType := .Values.ingress.pathType | default "ImplementationSpecific" -}}
 {{- $fullName := include "meshery-operator.fullname" . -}}
 {{- $svcPort := .Values.service.port -}}
-{{- if semverCompare ">=1.19-0" .Capabilities.KubeVersion.GitVersion -}}
+{{- $stableIngress := semverCompare ">=1.19-0" .Capabilities.KubeVersion.GitVersion -}}
+{{- if $stableIngress -}}
 apiVersion: networking.k8s.io/v1
 {{- else -}}
 apiVersion: networking.k8s.io/v1beta1
@@ -35,10 +36,19 @@ spec:
         paths:
         {{- range .paths }}
           - path: {{ . }}
+            {{- if semverCompare ">=1.18-0" $.Capabilities.KubeVersion.GitVersion }}
             pathType: {{ $pathType }}
-            defaultBackend:
-              service.name: {{ $fullName }}
-              service.port.number: {{ $svcPort }}
+            {{- end }}
+            backend:
+              {{- if $stableIngress }}
+              service:
+                name: {{ $fullName }}
+                port:
+                  number: {{ $svcPort }}
+              {{- else }}
+              serviceName: {{ $fullName }}
+              servicePort: {{ $svcPort }}
+              {{- end }}
         {{- end }}
   {{- end }}
 {{- end }}

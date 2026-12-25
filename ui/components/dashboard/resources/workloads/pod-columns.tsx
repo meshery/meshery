@@ -58,8 +58,15 @@ export const buildPodColumns = ({
         sortThirdClickReset: true,
         setCellProps: () => ({ style: { paddingRight: '0px', width: '0%' } }),
         setCellHeaderProps: () => ({ style: { paddingRight: '0px' } }),
-        customHeadRender: function CustomHead({ ...column }) {
-          return <DefaultTableCell columnData={column} />;
+        customHeadRender: function CustomHead({ index, ...column }, sortColumn, columnMeta) {
+          return (
+            <SortableTableCell
+              index={index}
+              columnData={column}
+              columnMeta={columnMeta}
+              onSort={() => sortColumn(index)}
+            />
+          );
         },
       },
     },
@@ -228,13 +235,12 @@ export const buildPodColumns = ({
       ['apiVersion', 'na'],
       ['status.attribute', 's'],
       ['status.attribute', 's'],
-      ['status.attribute', 'm'],
       ['metadata.namespace', 'm'],
+      ['status.attribute', 'm'],
+      ['spec.attribute', 'm'],
       ['spec.attribute', 'm'],
       ['cluster_id', 'xs'],
       ['metadata.creationTimestamp', 'l'],
-      ['status.attribute', 'm'],
-      ['spec.attribute', 'm'],
       ['console', 'xs'],
     ],
     columns,

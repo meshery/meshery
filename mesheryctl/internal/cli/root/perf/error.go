@@ -73,11 +73,15 @@ func ErrFailMarshal(err error) error {
 }
 
 func ErrFailUnmarshal(err error) error {
-	return errors.New(ErrFailUnmarshalCode, errors.Alert,
+	e := errors.New(ErrFailUnmarshalCode, errors.Alert,
 		[]string{"Error unmarshalling response"},
-		[]string{"Failed to unmarshal response body", err.Error()},
+		[]string{"Failed to unmarshal response body"},
 		[]string{"The JSON format from the response body is not valid."},
-		[]string{"Ensure a valid JSON is provided for processing.", formatErrorWithReference()})
+		[]string{"Ensure a valid JSON is provided for processing", formatErrorWithReference()})
+	// MeshKit joins parts with "." and no space, so the cause goes into the
+	// first part.
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrNoProfileFound() error {
@@ -85,7 +89,7 @@ func ErrNoProfileFound() error {
 		[]string{"No profile found"},
 		[]string{"No profile found with given name"},
 		[]string{"Invalid profile name or no profile name provided"},
-		[]string{"Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf/apply for more details"})
+		[]string{"Ensure a valid profile name is inputted. See https://docs.meshery.io/reference/mesheryctl/perf for more details"})
 }
 
 func ErrInvalidOutputChoice() error {
@@ -172,16 +176,16 @@ func ErrConvertConcurrentRequest() error {
 	return errors.New(ErrConvertConcurrentRequestCode, errors.Alert,
 		[]string{"Failed to convert concurrent-request"},
 		[]string{"Invalid concurrent-request value provided"},
-		[]string{"The concurrent-request flag value is not a valid integer"},
-		[]string{"Provide a valid integer value for concurrent-request", formatErrorWithReference()})
+		[]string{"The concurrent-request flag value is not an integer of 0 or more"},
+		[]string{"Provide an integer of 0 or more for concurrent-request", formatErrorWithReference()})
 }
 
 func ErrConvertQPS() error {
 	return errors.New(ErrConvertQPSCode, errors.Alert,
 		[]string{"Failed to convert qps"},
 		[]string{"Invalid qps value provided"},
-		[]string{"The qps flag value is not a valid integer"},
-		[]string{"Provide a valid integer value for qps", formatErrorWithReference()})
+		[]string{"The qps flag value is not an integer of 0 or more"},
+		[]string{"Provide an integer of 0 or more for qps", formatErrorWithReference()})
 }
 
 func ErrPerfProfileServer(err error) error {

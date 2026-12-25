@@ -81,8 +81,11 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 
 	gMux := mux.NewRouter()
 	gMux.Use(otelmux.Middleware("meshery-server"))
-	// Registered after otelmux so a contained panic is traced as the 500 it
-	// was answered with.
+	for _, mw := range options.preRecoveryMiddlewares {
+		gMux.Use(mw)
+	}
+	// Registered after otelmux and pre-recovery middlewares so a contained panic is traced as the 500 it
+	// was answered with and recorded by telemetry.
 	gMux.Use(recoveryMiddleware(options.log))
 
 	// shuttingDown is cancelled when the HTTP server starts shutting down.
@@ -236,6 +239,8 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 		Methods("GET")
 	gMux.Handle("/api/system/events/status/bulk", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.BulkUpdateEventStatus), models.ProviderAuth))).
 		Methods("PUT")
+	gMux.Handle("/api/events/mark-all-read", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.MarkAllEventsRead), models.ProviderAuth))).
+		Methods("POST")
 	gMux.Handle("/api/system/events/status/{id}", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.UpdateEventStatus), models.ProviderAuth))).
 		Methods("PUT")
 	gMux.Handle("/api/system/events/bulk", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.BulkDeleteEvent), models.ProviderAuth))).
@@ -613,17 +618,37 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	gMux.Handle("/api/integrations/connections/{connectionId}/console/logs", stream(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.LogConsoleHandler), models.ProviderAuth)))).
 		Methods("GET")
 
-	gMux.HandleFunc("/auth/redirect", func(w http.ResponseWriter, r *http.Request) {
+	// Like TokenHandler, never plant a session cookie for an unvalidated
+	// token: empty/invalid tokens, or no resolvable remote provider to
+	// validate against, send the browser back to provider selection.
+	gMux.Handle("/auth/redirect", h.ProviderMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
+		if token == "" {
+			http.Redirect(w, r, "/provider", http.StatusFound)
+			return
+		}
+		validator, ok := r.Context().Value(models.ProviderCtxKey).(interface {
+			ValidateLoginToken(context.Context, string) error
+		})
+		if !ok || validator == nil {
+			http.Redirect(w, r, "/provider", http.StatusFound)
+			return
+		}
+		if err := validator.ValidateLoginToken(r.Context(), token); err != nil {
+			http.Redirect(w, r, "/provider", http.StatusFound)
+			return
+		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     models.TokenCookieName,
 			Value:    token,
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   models.RequestIsTLS(r),
+			SameSite: http.SameSiteLaxMode,
 			Expires:  time.Now().Add(24 * time.Hour),
 		})
 		h.ServeUI(w, r, "/provider", "../../provider-ui/out/")
-	}).
+	}))).
 		Methods("GET")
 
 	// Kubernetes Health Probes

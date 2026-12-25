@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // The fetch echoes the requested page back, like the server does.
 const { fetchResources, clusterIds, notify } = vi.hoisted(() => ({
   fetchResources: vi.fn((args: { page: number }) => ({
+    unsubscribe: vi.fn(),
     unwrap: () =>
       Promise.resolve({ resources: [], page: Number(args.page), totalCount: 40, pageSize: 10 }),
   })),
@@ -212,6 +213,7 @@ describe('resources-table fetch errors', () => {
   it('shows the server error message instead of [object Object]', async () => {
     // unwrap() rejects with an RTK Query error object, not an Error.
     fetchResources.mockImplementationOnce(() => ({
+      unsubscribe: vi.fn(),
       unwrap: () => Promise.reject({ status: 500, data: 'cluster is unreachable' }),
     }));
 
@@ -234,6 +236,7 @@ describe('resources-table fetch errors', () => {
 
   it('falls back to the action error message when the response has no text', async () => {
     fetchResources.mockImplementationOnce(() => ({
+      unsubscribe: vi.fn(),
       unwrap: () => Promise.reject({ status: 'FETCH_ERROR' }),
     }));
 
@@ -264,6 +267,7 @@ describe('resources-table fetch errors', () => {
     ],
   ])('falls back to the action error message for %s', async (_label, rejection) => {
     fetchResources.mockImplementationOnce(() => ({
+      unsubscribe: vi.fn(),
       unwrap: () => Promise.reject(rejection),
     }));
 
@@ -284,6 +288,7 @@ describe('resources-table fetch errors', () => {
 
   it('preserves the MeshKit message when suggestedRemediation is malformed', async () => {
     fetchResources.mockImplementationOnce(() => ({
+      unsubscribe: vi.fn(),
       unwrap: () =>
         Promise.reject({
           status: 500,

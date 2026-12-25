@@ -30,7 +30,8 @@ var deleteCmd = &cobra.Command{
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/filter/delete`,
 	Example: `
 // Delete the specified WASM filter file using name or ID
-// A unique prefix of the name or ID can also be provided. If the prefix is not unique, the first match will be deleted.
+// A unique prefix of the name or ID can also be provided. ID prefixes are resolved first; if none matches, names are resolved, where an exact name wins over longer names that share the prefix.
+// If the name or prefix matches more than one filter, the command reports the ambiguity and deletes nothing.
 mesheryctl filter delete [filter-name | ID]
 	`,
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -46,7 +47,7 @@ mesheryctl filter delete [filter-name | ID]
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// for formatting errors
-		subCmdUsed := cmd.Use
+		subCmdUsed := cmd.Name()
 
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {

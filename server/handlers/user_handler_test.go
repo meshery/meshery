@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
@@ -19,16 +20,23 @@ import (
 // The handler test uses this to drive each error path independently.
 type userSpyProvider struct {
 	*models.DefaultLocalProvider
-	resp   []byte
-	err    error
-	called bool
-	gotID  string
+	resp                  []byte
+	err                   error
+	called                bool
+	gotID                 string
+	recordPreferencesErr  error
+	recordPreferencesCall bool
 }
 
 func (m *userSpyProvider) GetUserByID(_ *http.Request, id string) ([]byte, error) {
 	m.called = true
 	m.gotID = id
 	return m.resp, m.err
+}
+
+func (m *userSpyProvider) RecordPreferences(_ *http.Request, _ string, _ *models.Preference) error {
+	m.recordPreferencesCall = true
+	return m.recordPreferencesErr
 }
 
 // TestGetUserByIDHandler_CanonicalizesUUID verifies that non-canonical UUID
@@ -461,4 +469,127 @@ func TestUserHandlers_NilLogger_DoesNotPanic(t *testing.T) {
 			t.Errorf("status = %d, want 500", rec.Code)
 		}
 	})
+}
+
+func TestUserPrefsHandlerReturns503WhenRemoteSyncIsNotQueued(t *testing.T) {
+	provider := &userSpyProvider{
+		DefaultLocalProvider: &models.DefaultLocalProvider{},
+		recordPreferencesErr: &models.PreferenceSavedButRemoteSyncNotQueuedError{
+			Err: fmt.Errorf("preference queue is full"),
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(`{}`))
+	rec := httptest.NewRecorder()
+
+	h := &Handler{}
+	h.UserPrefsHandler(rec, req, nil, &models.User{}, provider)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusServiceUnavailable, rec.Body.String())
+	}
+	if !provider.recordPreferencesCall {
+		t.Fatal("RecordPreferences was not called")
+	}
+	if !strings.Contains(rec.Body.String(), "preference saved locally") {
+		t.Errorf("response does not explain that preferences were saved locally: %s", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "remote synchronization was not queued") {
+		t.Errorf("response does not explain that remote synchronization was not queued: %s", rec.Body.String())
+	}
+}
+
+type readBackSpyProvider struct {
+	*models.DefaultLocalProvider
+	readCalls int
+	readErr   error
+}
+
+func (p *readBackSpyProvider) ReadFromPersister(userID string) (*models.Preference, error) {
+	p.readCalls++
+	if p.readErr != nil {
+		return nil, p.readErr
+	}
+	return p.DefaultLocalProvider.ReadFromPersister(userID)
+}
+
+func TestUserPrefsHandlerReturnsFreshUpdatedAtWithoutMutatingInput(t *testing.T) {
+	staleTime := time.Date(2025, time.January, 15, 10, 30, 0, 0, time.UTC)
+
+	tests := []struct {
+		name              string
+		initialUpdatedAt  time.Time
+		expectedUpdatedAt time.Time
+	}{
+		{
+			name:              "zero initial updatedAt",
+			initialUpdatedAt:  time.Time{},
+			expectedUpdatedAt: time.Time{},
+		},
+		{
+			name:              "stale initial updatedAt",
+			initialUpdatedAt:  staleTime,
+			expectedUpdatedAt: staleTime,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			persister, err := models.NewMapPreferencePersister()
+			if err != nil {
+				t.Fatalf("NewMapPreferencePersister() error = %v", err)
+			}
+			provider := &readBackSpyProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{MapPreferencePersister: persister},
+				readErr:              fmt.Errorf("should not read back after write"),
+			}
+			user := &models.User{ID: uuid.Must(uuid.NewV4())}
+			submitted := &models.Preference{
+				AnonymousUsageStats:  true,
+				AnonymousPerfResults: true,
+				UpdatedAt:            tc.initialUpdatedAt,
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", strings.NewReader(`{"anonymousUsageStats":false}`))
+			rec := httptest.NewRecorder()
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+
+			startedAt := time.Now()
+			h.UserPrefsHandler(rec, req, submitted, user, provider)
+			finishedAt := time.Now()
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+			}
+			if provider.readCalls != 0 {
+				t.Errorf("ReadFromPersister called %d times after RecordPreferences, want 0", provider.readCalls)
+			}
+
+			var respPref models.Preference
+			if err := json.NewDecoder(rec.Body).Decode(&respPref); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+
+			if respPref.AnonymousUsageStats {
+				t.Error("expected response anonymousUsageStats to be false")
+			}
+			if respPref.UpdatedAt.IsZero() {
+				t.Fatal("expected response updatedAt to be set")
+			}
+			if respPref.UpdatedAt.Before(startedAt) || respPref.UpdatedAt.After(finishedAt) {
+				t.Errorf("response updatedAt = %v, want between %v and %v", respPref.UpdatedAt, startedAt, finishedAt)
+			}
+
+			persisted, err := persister.ReadFromPersister(user.ID.String())
+			if err != nil {
+				t.Fatalf("ReadFromPersister() error = %v", err)
+			}
+			if persisted.UpdatedAt.Before(startedAt) || persisted.UpdatedAt.After(finishedAt) {
+				t.Errorf("persisted updatedAt = %v, want between %v and %v", persisted.UpdatedAt, startedAt, finishedAt)
+			}
+			if !submitted.UpdatedAt.Equal(tc.expectedUpdatedAt) {
+				t.Errorf("submitted UpdatedAt mutated to %v, want %v", submitted.UpdatedAt, tc.expectedUpdatedAt)
+			}
+		})
+	}
 }

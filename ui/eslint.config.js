@@ -131,7 +131,6 @@ const legacyLiteralColorOffenders = [
   'components/meshery-mesh-interface/PatternService/RJSFCustomComponents/CustomBaseInput.tsx',
   'components/meshery-mesh-interface/PatternService/RJSFCustomComponents/ObjectFieldTemplate.tsx',
   'components/meshery-mesh-interface/PatternServiceForm.tsx',
-  'components/designs/patterns/MesheryPatternCard.tsx',
   'components/designs/patterns/MesheryPatternGridView.tsx',
   'components/designs/patterns/MesheryPatterns.columns.tsx',
   'components/designs/patterns/MesheryPatterns.tsx',

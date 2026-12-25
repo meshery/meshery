@@ -114,7 +114,7 @@ mesheryctl filter list 'Test Filter'
 			utils.PrintToTable(header, data, footer)
 			return nil
 		}
-		err = utils.HandlePagination(filterListFlagsProvided.PageSize, "filter files", data, header, footer)
+		err = utils.HandlePagination(filterListFlagsProvided.PageSize, "filter", int64(response.TotalCount), data, header, footer)
 		if err != nil {
 			return utils.ErrHandlePagination(err)
 		}
@@ -184,7 +184,8 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 		if !isVerbose {
 			filterID = utils.TruncateID(filterID)
 		}
-		filterName := utils.TrimFileExtension(v.Name)
+		// Hide only a filter-file suffix; other dots belong to the name.
+		filterName := utils.TrimKnownExtension(v.Name, ".wasm", ".yaml", ".yml", ".json")
 		createdAt := formatFilterTime(v.CreatedAt, isVerbose)
 		updatedAt := formatFilterTime(v.UpdatedAt, isVerbose)
 

@@ -47,6 +47,9 @@ func writeJSONError(w http.ResponseWriter, message string, status int) {
 }
 
 func writeMeshkitError(w http.ResponseWriter, err error, status int) {
+	if status == http.StatusTooManyRequests {
+		forwardProviderRetryAfter(w, err)
+	}
 	httputil.WriteMeshkitError(w, err, status)
 }
 
@@ -58,18 +61,21 @@ func writeJSONEmptyObject(w http.ResponseWriter, status int) {
 	httputil.WriteJSONEmptyObject(w, status)
 }
 
+// isNilProvider reports whether provider is nil, guarding both untyped nil and
+// typed nil pointers.
+func isNilProvider(provider models.Provider) bool {
+	if provider == nil {
+		return true
+	}
+	val := reflect.ValueOf(provider)
+	return val.Kind() == reflect.Pointer && val.IsNil()
+}
+
 // requireProvider verifies that provider is non-nil (guarding both untyped nil
 // and typed nil pointers). When provider is nil, it logs via h.log (if non-nil),
 // writes ErrNilProvider() with HTTP 500, and returns false.
 func (h *Handler) requireProvider(w http.ResponseWriter, provider models.Provider) bool {
-	if provider == nil {
-		if h != nil && h.log != nil {
-			h.log.Error(ErrNilProvider())
-		}
-		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
-		return false
-	}
-	if val := reflect.ValueOf(provider); val.Kind() == reflect.Pointer && val.IsNil() {
+	if isNilProvider(provider) {
 		if h != nil && h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -107,6 +113,20 @@ func providerStatusOrInternal(err error) int {
 	return httputil.StatusForProviderError(err, http.StatusInternalServerError)
 }
 
+const defaultProviderRetryAfterSeconds = "1"
+
+// forwardProviderRetryAfter copies the validated delta-seconds form of the
+// provider's Retry-After header onto the downstream response. The API contract
+// requires every 429 response to include a positive delay, so a missing or
+// invalid provider value falls back to one second.
+func forwardProviderRetryAfter(w http.ResponseWriter, err error) {
+	retryAfter, ok := httputil.ProviderRetryAfterSeconds(err)
+	if !ok {
+		retryAfter = defaultProviderRetryAfterSeconds
+	}
+	w.Header().Set("Retry-After", retryAfter)
+}
+
 const (
 	defaultPageSize = 25
 	queryParamTrue  = "true"
@@ -138,7 +158,15 @@ func getPaginationParams(req *http.Request) (page, offset, limit int, search, or
 	if page < 0 {
 		page = 0
 	}
-	offset = page * limit
+	// page * limit can overflow an absurd page value and wrap to a negative
+	// offset, which registry filters reject as invalid pagination and the
+	// handlers then report as a server error. Cap the offset instead.
+	const maxInt = int(^uint(0) >> 1)
+	if limit > 0 && page > maxInt/limit {
+		offset = maxInt
+	} else {
+		offset = page * limit
+	}
 
 	if sortOnCol == "" {
 		sortOnCol = "updated_at"

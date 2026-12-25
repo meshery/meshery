@@ -1,4 +1,5 @@
 import { deleteEvent, deleteEvents, updateEventStatus, updateEvents } from '../store/slices/events';
+import { isLocalEventId } from '../utils/localEvents';
 import { api } from './index';
 
 /**
@@ -78,6 +79,14 @@ const safeQueryResolve = async (queryFulfilled) => {
   }
 };
 
+// Local events are unknown to the server, so changing them succeeds without a request.
+const LOCAL_ONLY_RESULT = { data: null };
+
+const splitEventIds = (ids) => ({
+  localIds: ids.filter((id) => isLocalEventId(id)),
+  serverIds: ids.filter((id) => !isLocalEventId(id)),
+});
+
 export const notificationCenterApi = api
   .enhanceEndpoints({
     addTagTypes: Object.values(PROVIDER_TAGS),
@@ -126,30 +135,38 @@ export const notificationCenterApi = api
       }),
 
       updateStatus: builder.mutation({
-        query: ({ id, status }) => ({
-          url: `/api/system/events/status/${id}`,
-          method: 'PUT',
-          body: {
-            status: status,
-          },
-        }),
+        queryFn: ({ id, status }, _api, _extraOptions, baseQuery) =>
+          isLocalEventId(id)
+            ? LOCAL_ONLY_RESULT
+            : baseQuery({
+                url: `/api/system/events/status/${id}`,
+                method: 'PUT',
+                body: {
+                  status: status,
+                },
+              }),
         onQueryStarted: async ({ id, status }, { dispatch, queryFulfilled }) => {
           const res = await safeQueryResolve(queryFulfilled);
           res && dispatch(updateEventStatus({ id, status }));
         },
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        invalidatesTags: (_result, _error, { id }) =>
+          isLocalEventId(id) ? [] : [PROVIDER_TAGS.EVENT],
       }),
 
       deleteEvent: builder.mutation({
-        query: ({ id }) => ({
-          url: `/api/system/events/${id}`,
-          method: 'DELETE',
-        }),
+        queryFn: ({ id }, _api, _extraOptions, baseQuery) =>
+          isLocalEventId(id)
+            ? LOCAL_ONLY_RESULT
+            : baseQuery({
+                url: `/api/system/events/${id}`,
+                method: 'DELETE',
+              }),
         async onQueryStarted({ id }, { dispatch, queryFulfilled }) {
           const res = await safeQueryResolve(queryFulfilled);
           res && dispatch(deleteEvent({ id }));
         },
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        invalidatesTags: (_result, _error, { id }) =>
+          isLocalEventId(id) ? [] : [PROVIDER_TAGS.EVENT],
       }),
 
       getEventFilters: builder.query({
@@ -158,46 +175,56 @@ export const notificationCenterApi = api
 
       //Bulk Operations
       updateEvents: builder.mutation({
-        query: ({ ids, updatedFields }) => ({
-          url: `/api/system/events/status/bulk`,
-          method: 'PUT',
-          body: {
-            ids,
-            ...updatedFields,
-          },
-        }),
-
-        async onQueryStarted({ ids, updatedFields }, { dispatch, queryFulfilled }) {
-          const res = await safeQueryResolve(queryFulfilled);
-          res &&
-            dispatch(
-              updateEvents(
-                ids.map((id) => ({
-                  id,
-                  changes: {
-                    ...updatedFields,
-                  },
-                })),
-              ),
-            );
+        queryFn: ({ ids, updatedFields }, _api, _extraOptions, baseQuery) => {
+          const { serverIds } = splitEventIds(ids);
+          if (serverIds.length === 0) return LOCAL_ONLY_RESULT;
+          return baseQuery({
+            url: `/api/system/events/status/bulk`,
+            method: 'PUT',
+            body: {
+              ids: serverIds,
+              ...updatedFields,
+            },
+          });
         },
 
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        async onQueryStarted({ ids, updatedFields }, { dispatch, queryFulfilled }) {
+          const { localIds, serverIds } = splitEventIds(ids);
+          const applyTo = (eventIds, changes) =>
+            dispatch(updateEvents(eventIds.map((id) => ({ id, changes }))));
+
+          // Local events don't depend on the server accepting the request.
+          if (localIds.length > 0) applyTo(localIds, { ...updatedFields, checked: false });
+          const res = await safeQueryResolve(queryFulfilled);
+          if (res && serverIds.length > 0) applyTo(serverIds, { ...updatedFields });
+        },
+
+        invalidatesTags: (_result, _error, { ids }) =>
+          ids.some((id) => !isLocalEventId(id)) ? [PROVIDER_TAGS.EVENT] : [],
       }),
 
       deleteEvents: builder.mutation({
-        query: ({ ids }) => ({
-          url: `/api/system/events/bulk`,
-          method: 'DELETE',
-          body: {
-            ids,
-          },
-        }),
-        async onQueryStarted({ ids }, { dispatch, queryFulfilled }) {
-          const res = await safeQueryResolve(queryFulfilled);
-          res && dispatch(deleteEvents({ ids }));
+        queryFn: ({ ids }, _api, _extraOptions, baseQuery) => {
+          const { serverIds } = splitEventIds(ids);
+          if (serverIds.length === 0) return LOCAL_ONLY_RESULT;
+          return baseQuery({
+            url: `/api/system/events/bulk`,
+            method: 'DELETE',
+            body: {
+              ids: serverIds,
+            },
+          });
         },
-        invalidatesTags: [PROVIDER_TAGS.EVENT],
+        async onQueryStarted({ ids }, { dispatch, queryFulfilled }) {
+          const { localIds, serverIds } = splitEventIds(ids);
+
+          // Local events don't depend on the server accepting the request.
+          if (localIds.length > 0) dispatch(deleteEvents({ ids: localIds }));
+          const res = await safeQueryResolve(queryFulfilled);
+          if (res && serverIds.length > 0) dispatch(deleteEvents({ ids: serverIds }));
+        },
+        invalidatesTags: (_result, _error, { ids }) =>
+          ids.some((id) => !isLocalEventId(id)) ? [PROVIDER_TAGS.EVENT] : [],
       }),
 
       // Event Configuration Endpoints
@@ -222,10 +249,6 @@ export const notificationCenterApi = api
             eventLogLevel: logLevel,
           },
         }),
-        onQueryStarted: async (logLevel, { dispatch, queryFulfilled }) => {
-          const res = await safeQueryResolve(queryFulfilled);
-          res && dispatch();
-        },
         invalidatesTags: [PROVIDER_TAGS.EVENT],
       }),
     }),

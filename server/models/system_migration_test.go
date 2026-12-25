@@ -1,15 +1,243 @@
 package models
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 )
+
+func assertResultsProfileIndex(t *testing.T, db *database.Handler) {
+	t.Helper()
+	var indexes []struct {
+		Name   string
+		Unique int
+	}
+	if err := db.Raw("PRAGMA index_list('meshery_results')").Scan(&indexes).Error; err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, idx := range indexes {
+		if idx.Name == "idx_meshery_results_performance_profile" {
+			found++
+			if idx.Unique != 0 {
+				t.Fatal("performance profile index must not be unique")
+			}
+		}
+	}
+	if found != 1 {
+		t.Fatalf("expected one performance profile index, found %d: %+v", found, indexes)
+	}
+	var columns []struct{ Name string }
+	if err := db.Raw("PRAGMA index_info('idx_meshery_results_performance_profile')").Scan(&columns).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(columns) != 1 || columns[0].Name != "performance_profile" {
+		t.Fatalf("index columns = %+v, want performance_profile only", columns)
+	}
+}
+
+func TestMesheryResultsProfileIndexFreshUpgradeAndReset(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AutoMigrateSystemTables(&db); err != nil {
+		t.Fatal(err)
+	}
+	assertResultsProfileIndex(t, &db)
+
+	// Simulate an existing database created before this index was introduced.
+	if err := db.Exec("DROP INDEX idx_meshery_results_performance_profile").Error; err != nil {
+		t.Fatal(err)
+	}
+	profile := &PerformanceProfile{ID: mustUUID(t), Name: "indexed", Owner: mustUUID(t)}
+	if err := db.Create(profile).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := db.Exec("INSERT INTO meshery_results (id, name, performance_profile, test_start_time) VALUES (?, ?, ?, ?)",
+			mustUUID(t), "run", profile.ID, time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := AutoMigrateSystemTables(&db); err != nil {
+			t.Fatalf("upgrade run %d: %v", i+1, err)
+		}
+		assertResultsProfileIndex(t, &db)
+	}
+	var count int64
+	if err := db.Table("meshery_results").Where("performance_profile = ?", profile.ID).Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("existing results after upgrade: count=%d err=%v", count, err)
+	}
+	raw, err := (&PerformanceProfilePersister{DB: &db}).GetPerformanceProfiles("", "", "", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page PerformanceProfilePage
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Profiles) != 1 || page.Profiles[0].TotalResults != 2 {
+		t.Fatalf("profile aggregates after upgrade: %s", raw)
+	}
+
+	var plan []struct{ Detail string }
+	if err := db.Raw(`EXPLAIN QUERY PLAN SELECT id,
+		(SELECT DATETIME(MAX(meshery_results.test_start_time)) FROM meshery_results WHERE performance_profile = performance_profiles.id),
+		(SELECT COUNT(meshery_results.name) FROM meshery_results WHERE performance_profile = performance_profiles.id)
+		FROM performance_profiles ORDER BY updated_at DESC LIMIT ?`, 10).Scan(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	used := 0
+	for _, step := range plan {
+		if strings.Contains(step.Detail, "idx_meshery_results_performance_profile") {
+			used++
+		}
+	}
+	if used != 2 {
+		t.Fatalf("both profile aggregates must use the index: %+v", plan)
+	}
+	plan = nil
+	if err := db.Raw("EXPLAIN QUERY PLAN SELECT * FROM meshery_results WHERE performance_profile = ? LIMIT ? OFFSET ?",
+		profile.ID, 10, 0).Scan(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(plan) == 0 || !strings.Contains(plan[0].Detail, "idx_meshery_results_performance_profile") {
+		t.Fatalf("profile-scoped result page must use the index: %+v", plan)
+	}
+
+	// Same drop/re-migrate sequence used by the REST database reset handler.
+	tables, err := db.Migrator().GetTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		if table != "events" {
+			if err := db.Migrator().DropTable(table); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := AutoMigrateSystemTables(&db); err != nil {
+		t.Fatalf("re-migrate after reset: %v", err)
+	}
+	assertResultsProfileIndex(t, &db)
+}
+
+func TestMesheryResultsProfileIndexReportsFailure(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateMesheryResultsProfileIndex(&db); err == nil || mkerrors.GetCode(err) != ErrResultsProfileIndexCode {
+		t.Fatalf("index creation on a missing table must return ErrResultsProfileIndex, got %v", err)
+	}
+}
+
+func TestWorkspaceDesignMappingIndexFreshUpgradeAndReset(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AutoMigrateSystemTables(&db); err != nil {
+		t.Fatal(err)
+	}
+	const index = "idx_workspaces_designs_mappings_workspace_design"
+	assertIndex := func() {
+		t.Helper()
+		var indexes []struct {
+			Name   string
+			Unique int
+		}
+		if err := db.Raw("PRAGMA index_list('workspaces_designs_mappings')").Scan(&indexes).Error; err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for _, idx := range indexes {
+			if idx.Name == index {
+				found++
+				if idx.Unique != 0 {
+					t.Fatal("mapping index must not be unique")
+				}
+			}
+		}
+		if found != 1 {
+			t.Fatalf("expected one %s, got %+v", index, indexes)
+		}
+		var columns []struct{ Name string }
+		if err := db.Raw("PRAGMA index_info('idx_workspaces_designs_mappings_workspace_design')").Scan(&columns).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(columns) != 2 || columns[0].Name != "workspace_id" || columns[1].Name != "design_id" {
+			t.Fatalf("mapping index columns: %+v", columns)
+		}
+	}
+	assertIndex()
+
+	// Simulate an older populated database, including a legacy duplicate and a soft-deleted row.
+	if err := db.Exec("DROP INDEX " + index).Error; err != nil {
+		t.Fatal(err)
+	}
+	ws, design, other := mustUUID(t), mustUUID(t), mustUUID(t)
+	for _, row := range []struct {
+		design  uuid.UUID
+		deleted interface{}
+	}{{design, nil}, {design, nil}, {other, "2026-01-01 00:00:00"}} {
+		if err := db.Exec("INSERT INTO workspaces_designs_mappings (id, workspace_id, design_id, deleted_at) VALUES (?, ?, ?, ?)",
+			mustUUID(t), ws, row.design, row.deleted).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := AutoMigrateSystemTables(&db); err != nil {
+			t.Fatalf("upgrade %d: %v", i, err)
+		}
+		assertIndex()
+	}
+	var count int64
+	if err := db.Table("workspaces_designs_mappings").Where("workspace_id = ? AND design_id = ?", ws, design).Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("duplicates after upgrade: count=%d err=%v", count, err)
+	}
+	if err := db.Table("workspaces_designs_mappings").Where("workspace_id = ?", ws).Count(&count).Error; err != nil || count != 3 {
+		t.Fatalf("soft-deleted row after upgrade: count=%d err=%v", count, err)
+	}
+
+	// Both REST reset and GraphQL hard reset use this drop/re-migrate entry point.
+	tables, err := db.Migrator().GetTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		if table != "events" {
+			if err := db.Migrator().DropTable(table); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := AutoMigrateSystemTables(&db); err != nil {
+		t.Fatal(err)
+	}
+	assertIndex()
+}
+
+func TestWorkspaceDesignMappingIndexReportsFailure(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateWorkspaceDesignMappingIndex(&db); err == nil || mkerrors.GetCode(err) != ErrWorkspaceDesignMappingIndexCode {
+		t.Fatalf("index creation on missing table: %v", err)
+	}
+}
 
 // indirectType returns the struct type behind a model entry, whether it was
 // registered as a value or a pointer.
@@ -179,5 +407,81 @@ func TestAutoMigrateSystemTablesMigratesPurposeOnExistingTable(t *testing.T) {
 	}
 	if got := migratedEnv.EffectivePurpose(); got != environment.EnvironmentPurposeUser {
 		t.Fatalf("expected EffectivePurpose() to be %q, got %q", environment.EnvironmentPurposeUser, got)
+	}
+}
+
+// TestAutoMigrateSystemTablesIndexesMeshSyncQueries verifies that AutoMigrateSystemTables
+// creates the MeshSync composite indexes idempotently across repeated migrations and that
+// SQLite's query planner uses them on GraphQL / MeshSync lookup queries.
+func TestAutoMigrateSystemTablesIndexesMeshSyncQueries(t *testing.T) {
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: ":memory:"})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+
+	for i := 0; i < 2; i++ {
+		if err := AutoMigrateSystemTables(&db); err != nil {
+			t.Fatalf("AutoMigrateSystemTables run %d: %v", i+1, err)
+		}
+	}
+
+	expectedIndexes := []struct {
+		table string
+		name  string
+	}{
+		{"kubernetes_resources", "idx_kubernetes_resources_cluster_id_kind"},
+		{"kubernetes_resource_object_meta", "idx_kubernetes_resource_object_meta_namespace_name"},
+		{"kubernetes_key_values", "idx_kubernetes_key_values_id_kind"},
+	}
+	for _, idx := range expectedIndexes {
+		if !db.Migrator().HasIndex(idx.table, idx.name) {
+			t.Errorf("AutoMigrateSystemTables did not create index %q on %q", idx.name, idx.table)
+		}
+	}
+
+	planQueries := []struct {
+		name          string
+		sql           string
+		expectedIndex string
+	}{
+		{
+			name:          "kubernetes_resources cluster_id and kind lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT id FROM kubernetes_resources WHERE cluster_id IN ('c1', 'c2') AND kind = 'Pod'",
+			expectedIndex: "idx_kubernetes_resources_cluster_id_kind",
+		},
+		{
+			name:          "kubernetes_resource_object_meta namespace and name lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT id FROM kubernetes_resource_object_meta WHERE namespace = 'istio-system' AND name = 'istiod'",
+			expectedIndex: "idx_kubernetes_resource_object_meta_namespace_name",
+		},
+		{
+			name:          "kubernetes_key_values id and kind lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT id, kind FROM kubernetes_key_values WHERE id = 'res-1' AND kind = 'label'",
+			expectedIndex: "idx_kubernetes_key_values_id_kind",
+		},
+		{
+			name:          "joined kubernetes_resources and kubernetes_resource_object_meta lookup",
+			sql:           "EXPLAIN QUERY PLAN SELECT kr.id FROM kubernetes_resources kr WHERE kr.cluster_id IN ('c1', 'c2') AND kr.kind = 'Pod' AND EXISTS (SELECT 1 FROM kubernetes_resource_object_meta om WHERE om.id = kr.id AND om.namespace IN ('istio-system'))",
+			expectedIndex: "idx_kubernetes_resources_cluster_id_kind",
+		},
+	}
+
+	for _, pq := range planQueries {
+		t.Run(pq.name, func(t *testing.T) {
+			var plan []struct{ Detail string }
+			if err := db.Raw(pq.sql).Scan(&plan).Error; err != nil {
+				t.Fatalf("explain %s: %v", pq.name, err)
+			}
+			matched := false
+			for _, step := range plan {
+				if strings.Contains(step.Detail, pq.expectedIndex) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Fatalf("%s did not use expected index %q; plan: %+v", pq.name, pq.expectedIndex, plan)
+			}
+		})
 	}
 }

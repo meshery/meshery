@@ -57,6 +57,31 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 
 The Docker Hub user, `mesheryci`, belongs to the "ciusers" team in Docker Hub and acts as the service account under which these automated builds are being pushed. Every time a new Docker Hub repository is created we have to grant “Admin” (in order to update the README in the Docker Hub repository) permissions to the ciusers team.
 
+## Workflows Triggered by `pull_request_target`
+
+GitHub blocks the `pull_request_target` event in public repositories unless a repository, organization or enterprise Actions policy allows it. GitHub began enforcing this default in December 2026. A blocked run ends in `startup_failure` with no jobs, and its only annotation reads "GitHub restricts `pull_request_target` on public repositories by default."
+
+In `meshery/meshery`, the repository Actions policy **Allow pull_request_target for triage workflows** (Settings, Actions, Policies) allows the `pull_request_target`, `issues` and `workflow_dispatch` events for these workflows only:
+
+| Workflow | Why it needs `pull_request_target` |
+| -------- | ---------------------------------- |
+| `labeler.yml` | Adds area labels to pull requests from forks |
+| `welcome-first-time-contributors.yml` | Comments on a contributor's first pull request |
+| `label-commenter.yml` | Comments when a label is added to a pull request |
+| `auto-merge-meeting-minutes.yml` | Merges pull requests that change only `docs/meetings/` |
+
+None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`. It has no `workflow_dispatch` trigger, so only the workflow definition from `master` can run the token-using steps.
+
+The policy is a repository setting, not a file, so a pull request cannot change it, and only a repository administrator can edit it. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. To add a workflow that uses `pull_request_target`, or another event to one listed above:
+
+1. Ask a repository administrator in the pull request that adds the workflow to add its path (or the event) to the policy. Use `pull_request` instead wherever the workflow needs neither a write token nor any secret on fork pull requests: a `pull_request` run from a fork gets a read-only token and no secrets, read-only ones included.
+2. The administrator updates the policy before the workflow merges, or right after it.
+3. After merge, the author opens or updates a test pull request and confirms the workflow's run starts and completes instead of ending in `startup_failure`.
+
+If a meeting-minutes auto-merge run fails transiently, a maintainer can retry it by reopening the PR or pushing an empty commit or a meeting-minutes change to re-trigger `pull_request_target` for `synchronize` or `reopened`.
+
+A `pull_request_target` workflow runs with the base repository's token and secrets, so it must never check out, build or run code from the pull request. Read [Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) before adding one.
+
 ## Checks and Tests
 
 Meshery’s CI workflow incorporates several checks (partial list below) during merges and/or commits to any branches and pull requests to master branch to prevent broken code from being merged into master.
@@ -73,6 +98,21 @@ Collectively, Meshery repositories will generally have CI workflow for commits a
 - Docker build, tag and push
 - Helm charts lint (helm)
 - Helm charts release, tag and push(stefanprodan/helm-gh-pages@master)
+
+### Supply-chain guard
+
+`.github/workflows/supply-chain-guard.yml` runs on every pull request into `master` and fails when the change carries the file patterns of repo-hijacking malware such as PolinRider / EtherHiding ([meshery/meshery#24312](https://github.com/meshery/meshery/issues/24312)). That malware infects a contributor's machine and then pushes a loader into every repository it can reach with the contributor's own credentials. The guard fails a pull request that:
+
+- adds or changes a `.vscode` entry or any file under a `.vscode/` directory, including a `.vscode` symlink (editor tasks can run code when a folder is opened, and `.vscode/` is gitignored here);
+- adds a root `init` file, any `conftest.py`, `utils/session.py`, or `temp_auto_push.bat`;
+- adds a `.ttf`, `.otf`, `.woff`, `.woff2` or `.eot` file that does not start with that font's signature, an `.lkf` file, or any file in a `fonts/` or `webfonts/` directory that is neither a font, a stylesheet, an SVG, nor a license or readme with no extension or a `.txt` or `.md` one;
+- adds a line with 60 or more leading tabs or spaces followed by any non-blank content, outside YAML, JSON, SVG, XML, HTML, Markdown, CSV, golden and binary asset files (the diff is read as text, so `.gitattributes` cannot hide lines);
+- adds or changes an npm lifecycle hook (`preinstall`, `install`, `postinstall`, `prepublish`, `preprepare`, `prepare`, `postprepare`, `prepublishOnly`, `prepack`, `postpack`, `dependencies`) in any `package.json`;
+- adds, changes or deletes one of the guard's own files: `.github/scripts/supply_chain_guard.py`, `.github/scripts/supply_chain_guard_test.py` or `.github/workflows/supply-chain-guard.yml`.
+
+Path checks ignore case, because on case-insensitive filesystems (the default on macOS and Windows) `.VSCODE/tasks.json` or `Conftest.py` land in the same place as their lowercase forms.
+
+The guard script, `.github/scripts/supply_chain_guard.py`, and its tests run from the base branch, so a pull request cannot weaken the script that checks it. The one exception is a run whose base branch has no guard yet, such as the pull request that first adds it: that run uses the pull request's copy of the script and tests. Apart from that, the guard reads git objects only and never runs or installs anything from the pull request. A pull request can still change `.github/workflows/supply-chain-guard.yml` itself, so reviewers must treat changes to that workflow as security-sensitive. On `merge_group` events the guard scans the combined tree the merge queue built against the queue's base, so pull requests that each pass alone cannot combine into a tree that would fail. A pull request that changes an install hook or the guard itself on purpose fails the check; a maintainer reviews the change and merges it over the failure. The only run that does not flag changes to the guard's own files is the bootstrap run, where the base branch has no guard yet. Do not check out or open a pull request that fails this check in an editor: review it in the GitHub web view.
 
 ### No-mistakes merge gate
 
@@ -95,13 +135,22 @@ Any other pull request must show a green no-mistakes run for the current head. T
 
 The workflow always reports the check, including on exempt pull requests, so branch protection can require it. Requiring a check that does not run blocks the pull request. `master` branch protection today requires `DCO`. After this workflow is on `master`, add `PR must be raised via no-mistakes` beside it. Adding that context before the workflow is on `master` leaves every open pull request without a reported check.
 
+When the check fails on a pull request, `.github/workflows/no-mistakes-failure-help.yml` posts one comment on it with fix-it instructions for the common causes and a link to the contributor guide. It updates that comment on later failures and removes it once the check passes. It runs on `workflow_run`, so it can comment on pull requests from forks, and it never checks out pull request code: it only comments on the open pull request whose current head is the commit the failed run checked.
+
 Agents drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`. A clone without a `no-mistakes` remote needs `no-mistakes init` once, then `no-mistakes axi run --intent "<goal>"`.
 
-Human contributors should follow the step-by-step setup and daily usage guide under [Running the pre-landing Quality Gate (No-Mistakes)]({{< ref "project/contributing/_index.md#no-mistakes-quality-gate" >}}).
+Human contributors should follow the step-by-step setup and daily usage guide under [Running the pre-landing Quality Gate (No-Mistakes)]({{< ref "project/contributing/_index.md#no-mistakes-quality-gate" >}}). Contributors without a paid agent plan can use one of the [free agent options]({{< ref "project/contributing/_index.md#no-mistakes-free-agents" >}}).
 
 ### Test result reporting (QA dashboard)
 
 Test results from across the Meshery ecosystem are published as [Allure](https://allurereport.org/) reports on the QA dashboard at [qa.meshery.io](https://qa.meshery.io). CI in each repository converts its test output to Allure results and commits them to the [`meshery/qa`](https://github.com/meshery/qa) repository, which regenerates and deploys the dashboard via GitHub Pages. Each report on the dashboard (Meshery, Mesheryctl, Kubernetes Connections, and extension reports) is a filtered view over one shared pool of results, selected by the **labels** on each result.
+
+To find end-to-end results from `master`, open the report for the client you tested:
+
+| Client | Where to find results |
+| --- | --- |
+| Meshery UI (Playwright) | Expand `meshery-ui` under **Results** in the [Meshery report](https://qa.meshery.io/meshery/). |
+| mesheryctl (BATS) | Open the [mesheryctl BATS report](https://qa.meshery.io/mesheryctl-bats/) for end-to-end tests only. |
 
 Result labels are injected at each test source:
 
@@ -298,6 +347,11 @@ Every PR which includes changes to the files under `install/kubernetes/` directo
 
 The same job additionally runs `install/scripts/check-operator-chart-appversions.sh`, which fails the PR when the `meshery-operator` chart and its `meshery-broker` and `meshery-meshsync` subcharts advertise different `appVersion` values. `helm lint` does not compare a parent chart's `appVersion` with its subcharts', so a subchart left behind on an older operator release passes lint while advertising an application it was never published alongside. Run the same check locally with `make helm-operator-lint`; the script's header explains what it accepts and why.
 
+The job also checks operator Ingress routing for both supported Ingress API
+versions. To run that check locally, use
+`python3 install/scripts/test_operator_ingress.py` with Helm on your path and
+PyYAML installed.
+
 ### Release Helm Charts to Github and Artifact Hub
 
 New Meshery Helm charts are published upon trigger of a release event in the `meshery/meshery` repo. New versions of Meshery's Helm charts are published to [Meshery's Helm charts release page](https://github.com/meshery/meshery.io/tree/master/charts). [Artifact Hub](https://artifacthub.io/packages/helm/meshery/meshery) syncs with these updated Meshery Helm charts.
@@ -449,6 +503,8 @@ The sending of release notes is now automated as a step in the stable release ch
 #### Automated Pull Request Labeler
 
 A GitHub Issue labeler bot is configured to automatically assign labels to issues based on which files have changed in which directories. For example, a pull request with changes to files in the “/docs/\*\*” folder will receive the “area/docs” label. Presence of the “area/docs” label is used to trigger documentation builds and Netlify builds of the Meshery Docs. Similar labels are assigned and used to trigger workflows or used as conditional flags in workflows to determine which workflows or which steps in a workflows to run.
+
+The labeler runs on `pull_request_target`, which GitHub allows here only through a repository Actions policy. See [Workflows Triggered by `pull_request_target`](#workflows-triggered-by-pull_request_target).
 
 ## Release Channels
 

@@ -1,6 +1,10 @@
 package utils
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/docker/compose/v2/pkg/api"
@@ -241,6 +245,85 @@ func Test_canonicalContainerName(t *testing.T) {
 			got := canonicalContainerName(tc.input)
 			if got != tc.want {
 				t.Errorf("canonicalContainerName() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func Test_windowsVolumes(t *testing.T) {
+	tests := []struct {
+		name    string
+		home    string
+		volumes []string
+		want    []string
+	}{
+		{
+			name:    "built-in meshery service",
+			home:    `C:\Users\me`,
+			volumes: Services["meshery"].Volumes,
+			want:    []string{`C:\Users\me/.kube:/home/appuser/.kube:ro`, "meshery-config:/home/appuser/.meshery/config"},
+		},
+		{
+			name:    "volumes without HOME are kept",
+			home:    `C:\Users\me`,
+			volumes: []string{"/var/run/docker.sock:/var/run/docker.sock"},
+			want:    []string{"/var/run/docker.sock:/var/run/docker.sock"},
+		},
+		{
+			name: "only a volume with HOME on both sides is left out",
+			home: `C:\Users\me`,
+			volumes: []string{
+				"$HOME/.minikube:$HOME/.minikube:ro",
+				"minikube-data:$HOME/.minikube",
+				"/data/minikube:$HOME/.minikube",
+			},
+			want: []string{"minikube-data:$HOME/.minikube", "/data/minikube:$HOME/.minikube"},
+		},
+		{
+			name:    "unknown home changes nothing",
+			home:    "",
+			volumes: []string{"$HOME/.kube:/home/appuser/.kube:ro"},
+			want:    []string{"$HOME/.kube:/home/appuser/.kube:ro"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			before := slices.Clone(tc.volumes)
+			got := windowsVolumes(tc.home, tc.volumes)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("windowsVolumes() mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(before, tc.volumes); diff != "" {
+				t.Errorf("windowsVolumes() changed its input (-before +after):\n%s", diff)
+			}
+		})
+	}
+}
+
+// The paths must survive compose, which splits a volume at its colons and
+// replaces variables.
+func Test_windowsVolumes_readByCompose(t *testing.T) {
+	for _, home := range []string{`C:\Users\me`, `C:\Users\First Last`, `C:\Users\ca$h`} {
+		t.Run(filepath.Base(home), func(t *testing.T) {
+			volume := windowsVolumes(home, []string{"$HOME/.kube:/home/appuser/.kube:ro"})[0]
+			file := filepath.Join(t.TempDir(), "meshery.yaml")
+			content := "services:\n  meshery:\n    image: meshery\n    volumes:\n      - '" + volume + "'\n"
+			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			project, err := LoadProject(context.Background(), file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			volumes := project.Services["meshery"].Volumes
+			if len(volumes) != 1 {
+				t.Fatalf("got %d volumes, want 1", len(volumes))
+			}
+			got := volumes[0]
+			if got.Type != "bind" || got.Source != home+"/.kube" || got.Target != "/home/appuser/.kube" || !got.ReadOnly {
+				t.Errorf("got %s mount %q -> %q (read-only %t)", got.Type, got.Source, got.Target, got.ReadOnly)
 			}
 		})
 	}

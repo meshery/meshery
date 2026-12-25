@@ -68,7 +68,7 @@ If you're introducing or modifying a UI feature that requires a new schema:
 Use the following command to generate TypeScript types and JavaScript schema objects:
 
 ```bash
-make generate-types
+make generate-ts
 ```
 
 This will:
@@ -76,7 +76,7 @@ This will:
 - Generate `.ts` and `.d.ts` files under:
 
   ```
-  typescript/constructs/<version>/<construct>/
+  typescript/generated/<version>/<construct>/
   ```
 
 - Create:
@@ -134,7 +134,7 @@ To consume the schema in the UI:
 2. This will update your `package.json` to something like:
 
    ```json
-   "@meshery/schema": "file:../../schemas"
+   "@meshery/schemas": "file:../../schemas"
    ```
 
 3. Now you can import types and schema objects in your UI components:
@@ -142,19 +142,19 @@ To consume the schema in the UI:
 #### Example: Importing and Using a Type
 
 ```ts
-import { DesignTypes } from "@meshery/schema";
+import { v1beta2 } from "@meshery/schemas";
 
 // Type safety!
-const renderDesignCard = (design: Design) => <div>{design.name}</div>;
+const renderDesignCard = (design: v1beta2.Design) => <div>{design.name}</div>;
 ```
 
 #### Example: Accessing Runtime Schema
 
 ```ts
-import { DesignSchema } from "@meshery/schema";
+import { DesignDefinitionV1Beta2OpenApiSchema } from "@meshery/schemas";
 
-const validateDesign = (data) => {
-  const isValid = ajv.validate(DesignSchema, data);
+const validateDesign = (data: unknown) => {
+  const isValid = ajv.validate(DesignDefinitionV1Beta2OpenApiSchema, data);
   return isValid;
 };
 ```
@@ -242,23 +242,23 @@ so the adaptation itself is exercised rather than bypassed.
 
 ### B. RJSF JSON Schemas
 
-Meshery uses [react-jsonschema-form](https://github.com/rjsf-team/react-jsonschema-form) to render forms dynamically based on JSON schemas. All of Meshery’s RJSF schemas are defined in the `@sistent/sistent` package, which extends schemas from the `@meshery/schema` package.
+Meshery uses [react-jsonschema-form](https://github.com/rjsf-team/react-jsonschema-form) to render forms dynamically based on JSON schemas. All of Meshery’s RJSF schemas are defined in the `@sistent/sistent` package, which extends schemas from the `@meshery/schemas` package.
 
 This approach enables us to generate forms that automatically adapt to the schema structure without hardcoding field properties like type, enum, description, and others.
 
 ```ts
-import { DesignSchema } from "@meshery/schema";
+import { DesignDefinitionV1Beta2OpenApiSchema } from "@meshery/schemas";
 
 const designSchema = {
-  ...DesignSchema,
+  ...DesignDefinitionV1Beta2OpenApiSchema,
   properties: {
-    ...DesignSchema.properties,
+    ...DesignDefinitionV1Beta2OpenApiSchema.properties,
     name: {
-      ...DesignSchema.properties.name,
-      description: DesignSchema.properties.description,
+      ...DesignDefinitionV1Beta2OpenApiSchema.properties.name,
       ui: {
-        label: DesignSchema.properties.name.title,
-        placeholder: DesignSchema.properties.name.description,
+        label: "Design Name",
+        placeholder:
+          DesignDefinitionV1Beta2OpenApiSchema.properties.name.description,
       },
     },
     // Other properties with UI-specific enhancements
@@ -281,9 +281,9 @@ OpenAPI schemas (especially request bodies for POST/PUT operations) serve as the
 This ensures alignment between frontend form behavior and backend expectations.
 
 ```ts
-import { DesignTypes } from "@meshery/schema";
+import { v1beta2 } from "@meshery/schemas";
 
-const DesignForm = ({ design }: { design: DesignTypes }) => (
+const DesignForm = ({ design }: { design: v1beta2.Design }) => (
   <form>
     <input type="text" value={design.name} />
     {/* More fields derived from the schema */}
@@ -297,7 +297,7 @@ const DesignForm = ({ design }: { design: DesignTypes }) => (
 
 Any UI-specific metadata—such as `name`, `type`, `hints`, `descriptions`, `defaults`, etc.—is defined directly within the relevant schema object. Elements like tooltips, descriptions, and other metadata are frequently needed across the UI, so having a single source of truth in the schema object ensures consistency and reduces duplication.
 
-For example, if we have a `Design` schema, the UI retrieves details like the design’s name, description, and other properties directly from the schema object.
+For example, if we have a `Design` schema, the UI retrieves details like the design’s name, version, and other properties directly from the schema object.
 
 ---
 
@@ -306,12 +306,12 @@ For example, if we have a `Design` schema, the UI retrieves details like the des
 Generated TypeScript types from the schema ensure UI components are type-safe and consistent with backend contracts.
 
 ```ts
-import { DesignTypes } from "@meshery/schema";
+import { v1beta2 } from "@meshery/schemas";
 
-const DesignCard = ({ design }: { design: DesignTypes }) => (
+const DesignCard = ({ design }: { design: v1beta2.Design }) => (
   <div>
     <h2>{design.name}</h2>
-    <p>{design.description}</p>
+    <p>{design.version}</p>
   </div>
 );
 ```

@@ -48,6 +48,13 @@ func defaultModelsLocation() string {
 	return "models"
 }
 
+func isRepoRootDir(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		return true
+	}
+	return false
+}
+
 // resolveOutputLocation turns an explicit --output value into the directory
 // the command writes.
 //

@@ -1,0 +1,27 @@
+{
+  "page": 0,
+  "pageSize": 25,
+  "totalCount": 1,
+  "profiles": [
+    {
+      "id": "0bc8f57c-38a5-415d-a994-87a3791a931e",
+      "name": "Multi Endpoint Profile",
+      "owner": "145496f6-f5d2-40b9-841e-1b5471b60411",
+      "loadGenerators": [
+        "fortio",
+        "wrk2"
+      ],
+      "endpoints": [
+        "http://a.example/productpage",
+        "http://b.example/reviews"
+      ],
+      "serviceMesh": "istio",
+      "duration": "30s",
+      "qps": 25,
+      "lastRun": null,
+      "totalResults": 3,
+      "createdAt": "2021-08-25T14:59:31.958158Z",
+      "updatedAt": "2021-08-25T15:00:07.046381Z"
+    }
+  ]
+}
