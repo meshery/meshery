@@ -3,6 +3,7 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"time"
 
@@ -48,6 +49,8 @@ type Handler struct {
 	// policyEvalTimeoutWarnOnce limits the invalid POLICY_EVAL_TIMEOUT
 	// warning to one per Handler; see policyEvalTimeout.
 	policyEvalTimeoutWarnOnce sync.Once
+	aiModelsCache             aiModelsCache
+	aiHTTPClient              *http.Client
 }
 
 // NewHandlerInstance returns a Handler instance
