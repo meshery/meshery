@@ -80,6 +80,7 @@ outer version directories, and unreadable nested version directories are ignored
 Prerequisite: Execute this command from the root of a meshery/meshery repo fork; it operates on the "./models" directory relative to the current working directory.
 
 The "kubernetes" and "meshery-core" models are always excluded from purging, regardless of flags. Use --exclude to skip additional models.
+Every non-empty name in --exclude must match a model folder found under ./models. An unknown name rejects the purge and no directories are deleted.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/purge`,
 	Example: `
 // Retain only the latest version of every model (default).
@@ -172,7 +173,7 @@ mesheryctl registry purge --retain 2 -y
 
 func init() {
 	purgeCmd.Flags().IntVar(&purgeRetain, "retain", 1, "number of most-recent versions to retain per model")
-	purgeCmd.Flags().StringVar(&purgeExclude, "exclude", "", "comma-delimited list of additional model names to exclude from purging")
+	purgeCmd.Flags().StringVar(&purgeExclude, "exclude", "", "comma-delimited list of model names to exclude; every name must match a folder under ./models")
 	purgeCmd.Flags().BoolVar(&purgeDryRun, "dry-run", false, "print what would be removed without deleting anything")
 	purgeCmd.Flags().BoolVarP(&utils.SilentFlag, "yes", "y", false, "(optional) assume yes for user interactive prompts.")
 }
