@@ -179,7 +179,8 @@ func (h *Handler) SaveWorkspaceHandler(w http.ResponseWriter, req *http.Request,
 	}
 
 	workspace := wire.WorkspacePayload
-	if strings.TrimSpace(workspace.Name) == "" {
+	workspace.Name = strings.TrimSpace(workspace.Name)
+	if workspace.Name == "" {
 		invalid := ErrInvalidRequestObject("workspace name is required")
 		h.workspaceLogError(invalid)
 		writeMeshkitError(w, invalid, http.StatusBadRequest)
@@ -261,6 +262,8 @@ func (h *Handler) UpdateWorkspaceHandler(w http.ResponseWriter, req *http.Reques
 	}
 
 	workspacePayload := wire.WorkspaceUpdatePayload
+	// A blank name is treated as omitted, so it cannot overwrite the stored one.
+	workspacePayload.Name = strings.TrimSpace(workspacePayload.Name)
 	resp, err := provider.UpdateWorkspace(req, &workspacePayload, workspaceID)
 	if err != nil {
 		handlerErr := ErrUpdateWorkspace(err)

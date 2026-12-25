@@ -7,29 +7,87 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/schemas/models/v1beta3/environment"
+	"github.com/meshery/schemas/models/v1beta3/workspace"
 )
 
+var errNameSpy = errors.New("stop after capturing the name")
+
+// nameSpyProvider records the name each handler passes to the provider.
+type nameSpyProvider struct {
+	*models.DefaultLocalProvider
+	names []string
+}
+
+func (p *nameSpyProvider) SaveEnvironment(_ *http.Request, payload *environment.EnvironmentPayload, _ string, _ bool) ([]byte, error) {
+	p.names = append(p.names, payload.Name)
+	return nil, errNameSpy
+}
+
+func (p *nameSpyProvider) UpdateEnvironment(_ *http.Request, payload *environment.EnvironmentPayload, _ string) (*environment.Environment, error) {
+	p.names = append(p.names, payload.Name)
+	return nil, errNameSpy
+}
+
+func (p *nameSpyProvider) SaveWorkspace(_ *http.Request, payload *workspace.WorkspacePayload, _ string, _ bool) ([]byte, error) {
+	p.names = append(p.names, payload.Name)
+	return nil, errNameSpy
+}
+
+func (p *nameSpyProvider) UpdateWorkspace(_ *http.Request, payload *workspace.WorkspaceUpdatePayload, _ string) (*workspace.Workspace, error) {
+	p.names = append(p.names, payload.Name)
+	return nil, errNameSpy
+}
+
+func callWithName(t *testing.T, resource, method, name string) (*httptest.ResponseRecorder, *nameSpyProvider) {
+	t.Helper()
+	const id = "11111111-1111-1111-1111-111111111111"
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	spy := &nameSpyProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+	body := `{"name":"` + name + `","organizationId":"` + id + `"}`
+	req := httptest.NewRequest(method, "/api/"+resource, strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"id": id})
+	rec := httptest.NewRecorder()
+
+	switch {
+	case resource == "environments" && method == http.MethodPost:
+		h.SaveEnvironment(rec, req, nil, &models.User{}, spy)
+	case resource == "environments":
+		h.UpdateEnvironmentHandler(rec, req, nil, &models.User{}, spy)
+	case method == http.MethodPost:
+		h.SaveWorkspaceHandler(rec, req, nil, &models.User{}, spy)
+	default:
+		h.UpdateWorkspaceHandler(rec, req, nil, &models.User{}, spy)
+	}
+	return rec, spy
+}
+
 // Creating an environment or a workspace without a name must be refused before
-// it reaches the provider, which would otherwise store a blank entry.
-func TestCreateRequiresName(t *testing.T) {
-	providerErr := errors.New("the provider must not be called")
-	const org = `"organizationId":"11111111-1111-1111-1111-111111111111"`
-
-	for _, body := range []string{`{` + org + `}`, `{"name":"   ",` + org + `}`} {
-		for _, resource := range []string{"environments", "workspaces"} {
-			h := newTestHandler(t, map[string]models.Provider{}, "")
-			req := httptest.NewRequest(http.MethodPost, "/api/"+resource, strings.NewReader(body))
-			rec := httptest.NewRecorder()
-
-			if resource == "environments" {
-				h.SaveEnvironment(rec, req, nil, nil, &environmentFailingProvider{err: providerErr})
-			} else {
-				h.SaveWorkspaceHandler(rec, req, nil, nil, newWorkspaceFailingProvider(providerErr))
+// it reaches the provider, names are trimmed, and a blank name on update is
+// passed on as omitted so the stored one is kept.
+func TestEnvironmentAndWorkspaceNames(t *testing.T) {
+	for _, resource := range []string{"environments", "workspaces"} {
+		for _, name := range []string{"", "   "} {
+			rec, spy := callWithName(t, resource, http.MethodPost, name)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "name is required") {
+				t.Errorf("POST %s %q: got %d %q", resource, name, rec.Code, rec.Body.String())
 			}
+			if len(spy.names) != 0 {
+				t.Errorf("POST %s %q reached the provider", resource, name)
+			}
+		}
 
-			if rec.Code != http.StatusBadRequest {
-				t.Errorf("POST /api/%s %s: status = %d, want %d", resource, body, rec.Code, http.StatusBadRequest)
+		for method, cases := range map[string]map[string]string{
+			http.MethodPost: {"  prod  ": "prod"},
+			http.MethodPut:  {"  prod  ": "prod", "   ": ""},
+		} {
+			for name, want := range cases {
+				_, spy := callWithName(t, resource, method, name)
+				if len(spy.names) != 1 || spy.names[0] != want {
+					t.Errorf("%s %s %q: provider got %q, want %q", method, resource, name, spy.names, want)
+				}
 			}
 		}
 	}
