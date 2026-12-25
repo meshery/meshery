@@ -22,6 +22,24 @@ table.mesherycomponents {
     width: 100%;
     max-width: 100%;
     overflow-x: auto;
+
+    > table {
+      margin-bottom: 1rem;
+    }
+
+    > table th,
+    > table td {
+      padding: 1rem;
+      border-top: 2px solid var(--color-primary-dark);
+    }
+
+    > table tbody tr:nth-of-type(odd) {
+      background-color: var(--color-primary-medium) !important;
+    }
+
+    > table thead {
+      background-color: var(--color-primary-light) !important;
+    }
   }
 
   .td-content > table,
