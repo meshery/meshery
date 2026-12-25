@@ -41,11 +41,8 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-
-      - name: Build mesheryctl
-        run: |
-          cd mesheryctl
-          go build -o "$RUNNER_TEMP/mesheryctl" ./cmd/mesheryctl
+          cache: true
+          cache-dependency-path: mesheryctl/go.sum
 
       - name: Check registry spreadsheet credential
         id: credential
@@ -54,11 +51,12 @@ jobs:
         run: |
           if [ -n "$SPREADSHEET_CRED" ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
-          else
+            exit 0
+          fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
             echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning title=Registry audit skipped::INTEGRATION_SPREADSHEET_CRED is not available for this run; fork pull requests do not receive repository secrets."
             {
-              echo "### Registry audit skipped"
+              echo "## Registry audit skipped"
               echo
               echo "\`INTEGRATION_SPREADSHEET_CRED\` is not available for this run. Fork pull requests do not receive repository secrets, so the audit cannot read the registry spreadsheet."
               echo
@@ -70,12 +68,21 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Build mesheryctl
+        if: steps.credential.outputs.available == 'true'
+        run: |
+          cd mesheryctl
+          go build -o "$RUNNER_TEMP/mesheryctl" .
+
       - name: Audit registry definitions
         if: steps.credential.outputs.available == 'true'
         env:
-          SPREADSHEET_ID: "1DZHnzxYWOlJ69Og4LkRVTFM79kC2tuvdwizOJmeMw"
+          SPREADSHEET_ID: "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw"
           SPREADSHEET_CRED: ${{ secrets.INTEGRATION_SPREADSHEET_CRED }}
         run: |
+          # The spreadsheet credential is scoped to this step only and this
+          # workflow never runs with --sync. Fork pull_request runs do not
+          # receive repository secrets (the audit step is skipped above).
           args=(
             --spreadsheet-id "$SPREADSHEET_ID"
             --spreadsheet-cred "$SPREADSHEET_CRED"

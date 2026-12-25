@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -315,9 +316,6 @@ func (s *auditSource) componentRowsForPublished(model string, rows []*auditSheet
 		if auditRegistrantKey(s.componentSheet.rowValue(row, "registrant")) == preferred {
 			matched = append(matched, row)
 		}
-	}
-	if len(matched) == 0 {
-		return rows
 	}
 	return matched
 }
@@ -623,9 +621,14 @@ func auditModelVersions(modelDir, pinnedVersion string) ([]string, error) {
 	}
 	var versions []string
 	for _, entry := range dirEntries {
-		if entry.IsDir() {
-			versions = append(versions, entry.Name())
+		if !entry.IsDir() {
+			continue
 		}
+		name := entry.Name()
+		if name == "svg" || name == "overrides" {
+			continue
+		}
+		versions = append(versions, name)
 	}
 	sort.Strings(versions)
 	return versions, nil
@@ -640,6 +643,13 @@ func auditDecodeJSONMap(data []byte) (map[string]interface{}, error) {
 	}
 	if value == nil {
 		return nil, errors.New("expected a JSON object")
+	}
+	var trailing interface{}
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return nil, errors.New("unexpected content after JSON object")
+		}
+		return nil, err
 	}
 	return value, nil
 }
@@ -1294,6 +1304,18 @@ func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) aud
 		row := rows[0]
 		skipBase.Row = row.Row
 
+		if entry.Kind == auditKindRelationship {
+			rowVersion := strings.TrimSpace(sheet.rowValue(row, "version"))
+			if rowVersion != "" && rowVersion != "*" && strings.TrimSpace(entry.Version) != "" && rowVersion != strings.TrimSpace(entry.Version) {
+				plan.Skipped = append(plan.Skipped, auditSyncSkip{
+					Kind: entry.Kind, Model: entry.Model, Name: entry.Name, Row: row.Row,
+					Reason: "spreadsheet relationship version does not match the audited version",
+				})
+				plan.Unresolved++
+				continue
+			}
+		}
+
 		syncValues, err := auditSyncValuesForEntry(entry, modelsDir)
 		if err != nil {
 			skip := skipBase
@@ -1306,6 +1328,8 @@ func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) aud
 		uncovered := false
 		claimed := make(map[string]string)
 		added := 0
+		coveredByQueued := 0
+		conflictedCells := make(map[string]bool)
 		for _, diff := range entry.Differences {
 			column, ok := auditColumnForField(entry.Kind, diff.Field)
 			if !ok {
@@ -1366,14 +1390,35 @@ func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) aud
 				colIndex: colIndex,
 			}
 			cellKey := fmt.Sprintf("%s\x00%d\x00%d", sheet.Name, row.Row, colIndex)
+			if conflictedCells[cellKey] {
+				plan.Skipped = append(plan.Skipped, auditSyncSkip{
+					Kind: entry.Kind, Model: entry.Model, Name: entry.Name, Row: row.Row, Field: diff.Field,
+					Reason: "conflicting repository values target the same spreadsheet cell",
+				})
+				plan.Unresolved++
+				continue
+			}
 			if existingIndex, exists := seenCells[cellKey]; exists {
 				if plan.Updates[existingIndex].New != desired {
+					conflictedCells[cellKey] = true
+					// Remove the previously queued ambiguous update.
+					plan.Updates = append(plan.Updates[:existingIndex], plan.Updates[existingIndex+1:]...)
+					for k, idx := range seenCells {
+						if idx > existingIndex {
+							seenCells[k] = idx - 1
+						}
+					}
+					delete(seenCells, cellKey)
+					added--
+					plan.Unresolved++
 					plan.Skipped = append(plan.Skipped, auditSyncSkip{
 						Kind: entry.Kind, Model: entry.Model, Name: entry.Name, Row: row.Row, Field: diff.Field,
 						Reason: "conflicting repository values target the same spreadsheet cell",
 					})
 					plan.Unresolved++
 				}
+				// Equal queued update already covers this entry.
+				coveredByQueued++
 				continue
 			}
 			seenCells[cellKey] = len(plan.Updates)
@@ -1381,7 +1426,7 @@ func planAuditSync(src *auditSource, entries []auditEntry, modelsDir string) aud
 			added++
 		}
 
-		if added == 0 && !uncovered {
+		if added == 0 && coveredByQueued == 0 && !uncovered {
 			skip := skipBase
 			skip.Reason = "no spreadsheet cell change is required to resolve the reported differences"
 			plan.Skipped = append(plan.Skipped, skip)

@@ -200,17 +200,17 @@ sync never modifies repository files and never creates or deletes spreadsheet ro
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/audit`,
 	Example: `
 // Audit the repository against the Meshery Integrations spreadsheet
-mesheryctl registry audit --spreadsheet-id "1DZHnzxYWOlJ69Og4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED"
+mesheryctl registry audit --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED"
 
 // Audit only the files changed by a pull request
 git diff --name-only origin/master...HEAD -- models > changed.txt
-mesheryctl registry audit --spreadsheet-id "1DZHnzxYWOlJ69Og4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED" --changed-files changed.txt
+mesheryctl registry audit --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED" --changed-files changed.txt
 
 // Audit against locally exported spreadsheet CSVs without network access
 mesheryctl registry audit --directory ./sheet-csv
 
 // Apply the repository values to existing rows of the spreadsheet (one-way sync)
-mesheryctl registry audit --spreadsheet-id "1DZHnzxYWOlJ69Og4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED" --sync
+mesheryctl registry audit --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED" --sync
 	`,
 	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) != 0 {
@@ -239,12 +239,15 @@ mesheryctl registry audit --spreadsheet-id "1DZHnzxYWOlJ69Og4LkRVTFM79kC2tuvdwiz
 	},
 }
 
-// auditRouteRegistryLogs sends meshkit's registry logger to stderr. The parent
-// registry command tees that logger to stdout for generation progress, but the
-// audit report on stdout must stay clean (and valid JSON with --format json).
+// auditRouteRegistryLogs sends registry/config loggers to stderr. The parent
+// registry command tees the registry logger to stdout for generation progress,
+// but the audit report on stdout must stay clean (and valid JSON with --format json).
 func auditRouteRegistryLogs() {
 	if meshkitRegistryUtils.Log != nil {
 		meshkitRegistryUtils.Log.UpdateLogOutput(os.Stderr)
+	}
+	if utils.Log != nil {
+		utils.Log.UpdateLogOutput(os.Stderr)
 	}
 }
 
@@ -638,6 +641,41 @@ func loadAuditSourceFromDirectory(directory, modelFilter string) (*auditSource, 
 	return loadAuditSourceFromCSVPaths(origin, "", nil, modelPath, componentPath, relationshipPath, modelFilter)
 }
 
+func downloadSpreadsheetTabCSV(ctx context.Context, srv *sheets.Service, spreadsheetID, tab string) (string, error) {
+	resp, err := srv.Spreadsheets.Values.Get(spreadsheetID, tab).Context(ctx).Do()
+	if err != nil {
+		return "", err
+	}
+	file, err := os.CreateTemp("", "meshery-audit-"+strings.ToLower(tab)+"-*.csv")
+	if err != nil {
+		return "", err
+	}
+	path := file.Name()
+	w := csv.NewWriter(file)
+	for _, row := range resp.Values {
+		record := make([]string, len(row))
+		for i, cell := range row {
+			record[i] = fmt.Sprint(cell)
+		}
+		if err := w.Write(record); err != nil {
+			_ = file.Close()
+			_ = os.Remove(path)
+			return "", err
+		}
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
 func loadAuditSourceFromSpreadsheet(ctx context.Context, opts auditOptions) (*auditSource, error) {
 	srv, err := mutils.NewSheetSRV(opts.SpreadsheetCred)
 	if err != nil {
@@ -663,7 +701,13 @@ func loadAuditSourceFromSpreadsheet(ctx context.Context, opts auditOptions) (*au
 
 	sheetURL := GoogleSpreadSheetURL + opts.SpreadsheetID
 
-	modelHelper, err := meshkitRegistryUtils.NewModelCSVHelper(sheetURL, "Models", tabs.models, "")
+	modelCSVPath, err := downloadSpreadsheetTabCSV(ctx, srv, opts.SpreadsheetID, "Models")
+	if err != nil {
+		return nil, ErrAudit(err, "downloading the Models CSV")
+	}
+	defer os.Remove(modelCSVPath)
+
+	modelHelper, err := meshkitRegistryUtils.NewModelCSVHelper(sheetURL, "Models", tabs.models, modelCSVPath)
 	if err != nil {
 		return nil, ErrAudit(err, "downloading the Models CSV")
 	}
