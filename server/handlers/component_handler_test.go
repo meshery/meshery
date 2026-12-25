@@ -522,8 +522,16 @@ func TestExportModel_DefinitionWriteErrors(t *testing.T) {
 		assert.Empty(t, resp.Header.Get("Content-Disposition"))
 		assert.NotEqual(t, "application/gzip", resp.Header.Get("Content-Type"))
 		assert.Empty(t, resp.Header.Get("Content-Length"))
-		assert.Contains(t, rw.Body.String(), ErrExportModelCode)
-		assert.Contains(t, rw.Body.String(), "component definition write")
+		var errResp struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		dec := json.NewDecoder(rw.Body)
+		require.NoError(t, dec.Decode(&errResp))
+		assert.Equal(t, ErrExportModelCode, errResp.Code)
+		assert.Contains(t, errResp.Error, "component definition write")
+		var trailing any
+		assert.ErrorIs(t, dec.Decode(&trailing), io.EOF)
 	})
 
 	t.Run("relationship write error", func(t *testing.T) {
@@ -557,8 +565,16 @@ func TestExportModel_DefinitionWriteErrors(t *testing.T) {
 		assert.Empty(t, resp.Header.Get("Content-Disposition"))
 		assert.NotEqual(t, "application/gzip", resp.Header.Get("Content-Type"))
 		assert.Empty(t, resp.Header.Get("Content-Length"))
-		assert.Contains(t, rw.Body.String(), ErrExportModelCode)
-		assert.Contains(t, rw.Body.String(), "relationship definition write")
+		var errResp struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		dec := json.NewDecoder(rw.Body)
+		require.NoError(t, dec.Decode(&errResp))
+		assert.Equal(t, ErrExportModelCode, errResp.Code)
+		assert.Contains(t, errResp.Error, "relationship definition write")
+		var trailing any
+		assert.ErrorIs(t, dec.Decode(&trailing), io.EOF)
 	})
 }
 
