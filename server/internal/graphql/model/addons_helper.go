@@ -10,7 +10,7 @@ import (
 
 // GetAddonsState fetches addons across the specified clusters and mesh types.
 func GetAddonsState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*AddonList, error) {
-	cid = dedupeNonEmptyStrings(cid)
+	cid = DedupClusterIDs(cid)
 	selectors = dedupeMeshTypes(selectors)
 	if len(cid) == 0 {
 		return make([]*AddonList, 0), nil
@@ -37,7 +37,7 @@ func GetAddonsState(ctx context.Context, selectors []MeshType, provider models.G
 // BatchGetAddonsState fetches addon data for multiple clusters and mesh selectors in a single
 // batched SQL query with cluster_id and namespace pushdown, grouping results by clusterID.
 func BatchGetAddonsState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string][]*AddonList, error) {
-	clusterIDs = dedupeNonEmptyStrings(clusterIDs)
+	clusterIDs = DedupClusterIDs(clusterIDs)
 	selectors = dedupeMeshTypes(selectors)
 
 	resultMap := make(map[string][]*AddonList, len(clusterIDs))

@@ -302,7 +302,7 @@ func TestHelpers_EmptyClusterIDsShortCircuitZeroQueries(t *testing.T) {
 		atomic.AddInt64(&queryCount, 1)
 	}))
 
-	for _, emptyCIDs := range [][]string{nil, {}, {""}} {
+	for _, emptyCIDs := range [][]string{nil, {}, {""}, {" ", "\t\n "}} {
 		atomic.StoreInt64(&queryCount, 0)
 
 		cpState, err := model.GetControlPlaneState(ctx, model.AllMeshType, persister, emptyCIDs)
@@ -326,5 +326,37 @@ func TestHelpers_EmptyClusterIDsShortCircuitZeroQueries(t *testing.T) {
 		assert.Empty(t, namespaces)
 
 		assert.Equal(t, int64(0), atomic.LoadInt64(&queryCount), "empty cluster IDs %v must execute 0 SQL queries", emptyCIDs)
+	}
+}
+
+func TestDedupClusterIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{name: "nil input", in: nil, want: []string{}},
+		{name: "empty input", in: []string{}, want: []string{}},
+		{name: "blank and whitespace-only", in: []string{"", " ", "\t\n "}, want: []string{}},
+		{name: "preserves order and deduplicates", in: []string{"c2", "c1", "c2", "c3", "c1"}, want: []string{"c2", "c1", "c3"}},
+		{name: "trims surrounding whitespace and merges duplicates", in: []string{" c1 ", "", "  ", "c1", "\tc2\n", "c2"}, want: []string{"c1", "c2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := model.DedupClusterIDs(tc.in)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestGetControlPlaneState_UnmatchedClusterInitializesEmptyMembers(t *testing.T) {
+	db := setupTestDB(t)
+	persister := &mockPersister{dbHandler: db}
+
+	cpState, err := model.GetControlPlaneState(context.Background(), model.AllMeshType, persister, []string{"missing-cluster"})
+	require.NoError(t, err)
+	require.Len(t, cpState, len(model.AllMeshType))
+	for _, cp := range cpState {
+		assert.NotNil(t, cp.Members)
+		assert.Empty(t, cp.Members)
 	}
 }

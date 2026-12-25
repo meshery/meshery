@@ -209,23 +209,26 @@ func SelectivelyFetchNamespaces(cids []string, provider models.GenericPersisterG
 	return namespaces, nil
 }
 
-// dedupeNonEmptyStrings preserves order while removing empty strings and duplicates.
-func dedupeNonEmptyStrings(values []string) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(values))
-	uniq := make([]string, 0, len(values))
-	for _, v := range values {
-		if v == "" {
+// DedupClusterIDs trims surrounding whitespace and returns unique non-empty cluster IDs preserving input order.
+func DedupClusterIDs(clusterIDs []string) []string {
+	seen := make(map[string]struct{}, len(clusterIDs))
+	uniq := make([]string, 0, len(clusterIDs))
+	for _, c := range clusterIDs {
+		c = strings.TrimSpace(c)
+		if c == "" {
 			continue
 		}
-		if _, ok := seen[v]; !ok {
-			seen[v] = struct{}{}
-			uniq = append(uniq, v)
+		if _, ok := seen[c]; !ok {
+			seen[c] = struct{}{}
+			uniq = append(uniq, c)
 		}
 	}
 	return uniq
+}
+
+// dedupeNonEmptyStrings preserves order while trimming whitespace and removing empty strings and duplicates.
+func dedupeNonEmptyStrings(values []string) []string {
+	return DedupClusterIDs(values)
 }
 
 // dedupeMeshTypes preserves order while removing duplicate MeshType selectors.
