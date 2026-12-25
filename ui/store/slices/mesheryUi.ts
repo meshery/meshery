@@ -114,22 +114,27 @@ export const {
 } = coreSlice.actions;
 
 // Add thunks for async operations or side effects
-export const setK8sContexts = (payload) => (dispatch) => {
-  dispatch(setK8sContextsAction(payload));
+export const setK8sContexts =
+  (payload, { persist = true }: { persist?: boolean } = {}) =>
+  (dispatch) => {
+    dispatch(setK8sContextsAction(payload));
 
-  // Session-persist the selection so it survives navigation and reloads.
-  // Every selection change in the app flows through this thunk (header
-  // checkboxes, deploy modal, context search), making it the single
-  // persistence funnel while keeping the reducer pure.
-  persistSelectedK8sContexts(payload.selectedK8sContexts);
+    // Session-persist the selection so it survives navigation and reloads
+    // (unless skipped with `{ persist: false }` for implicit boot defaults).
+    // Every selection change in the app flows through this thunk (header
+    // checkboxes, deploy modal, context search), making it the single
+    // persistence funnel while keeping the reducer pure.
+    if (persist) {
+      persistSelectedK8sContexts(payload.selectedK8sContexts);
+    }
 
-  mesheryEventBus.publish({
-    type: MESHERY_EXTENSION_EVENT.K8sContextsUpdated,
-    data: {
-      selectedK8sContexts: payload.selectedK8sContexts,
-    },
-  });
-};
+    mesheryEventBus.publish({
+      type: MESHERY_EXTENSION_EVENT.K8sContextsUpdated,
+      data: {
+        selectedK8sContexts: payload.selectedK8sContexts,
+      },
+    });
+  };
 
 export const updateProgress = (progressData) => {
   store.dispatch(updateProgressAction(progressData));

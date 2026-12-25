@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  clearSelectedK8sContexts,
   ctxUrl,
+  getDefaultSelectedK8sContexts,
   loadSelectedK8sContexts,
   persistSelectedK8sContexts,
   getK8sClusterIdsFromCtxId,
@@ -505,5 +507,72 @@ describe('selected k8s contexts session persistence', () => {
   it('ignores non-array input on persist', () => {
     persistSelectedK8sContexts('all' as unknown as string[]);
     expect(loadSelectedK8sContexts()).toBeNull();
+  });
+
+  it('clears persisted selection from sessionStorage', () => {
+    persistSelectedK8sContexts(['ctx-1']);
+    clearSelectedK8sContexts();
+    expect(loadSelectedK8sContexts()).toBeNull();
+  });
+});
+
+describe('getDefaultSelectedK8sContexts', () => {
+  it('returns an empty array when contexts are empty or missing', () => {
+    expect(getDefaultSelectedK8sContexts([])).toEqual([]);
+    expect(getDefaultSelectedK8sContexts(undefined)).toEqual([]);
+  });
+
+  it('selects all contexts and appends "all" when every context is connected', () => {
+    expect(
+      getDefaultSelectedK8sContexts([
+        { id: 'ctx-1', connectionStatus: 'connected' },
+        { id: 'ctx-2', connectionStatus: 'connected' },
+      ]),
+    ).toEqual(['ctx-1', 'ctx-2', 'all']);
+  });
+
+  it('excludes non-connected contexts and omits "all" when connections are mixed', () => {
+    expect(
+      getDefaultSelectedK8sContexts([
+        { id: 'ctx-1', connectionStatus: 'connected' },
+        { id: 'ctx-2', connectionStatus: 'disconnected' },
+        { id: 'ctx-3', connectionStatus: 'registered' },
+        { id: 'ctx-4', connectionStatus: 'discovered' },
+        { id: 'ctx-5' },
+      ]),
+    ).toEqual(['ctx-1']);
+  });
+
+  it('returns an empty array when no contexts are connected', () => {
+    expect(
+      getDefaultSelectedK8sContexts([
+        { id: 'ctx-1', connectionStatus: 'disconnected' },
+        { id: 'ctx-2', connectionStatus: 'registered' },
+      ]),
+    ).toEqual([]);
+  });
+
+  it('falls back to status when connectionStatus is omitted', () => {
+    expect(
+      getDefaultSelectedK8sContexts([
+        { id: 'ctx-1', status: 'connected' },
+        { id: 'ctx-2', status: 'disconnected' },
+      ]),
+    ).toEqual(['ctx-1']);
+  });
+
+  it('ignores connected contexts with missing or empty ids', () => {
+    expect(
+      getDefaultSelectedK8sContexts([
+        { id: '', connectionStatus: 'connected' },
+        { connectionStatus: 'connected' },
+      ]),
+    ).toEqual([]);
+    expect(
+      getDefaultSelectedK8sContexts([
+        { id: 'ctx-1', connectionStatus: 'connected' },
+        { connectionStatus: 'connected' },
+      ]),
+    ).toEqual(['ctx-1']);
   });
 });
