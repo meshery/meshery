@@ -291,7 +291,18 @@ func TestProvisionEKSCluster(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config", "kubeconfig")
 			client := &mockEKSDescribeClient{output: tt.output, err: tt.apiErr}
 
-			err := provisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, path, tt.profile, client)
+			contextName, err := provisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, path, tt.profile, client)
+			if err == nil {
+				cfg, loadErr := clientcmd.LoadFromFile(path)
+				if loadErr != nil {
+					t.Fatal(loadErr)
+				}
+				if contextName == "" || contextName != cfg.CurrentContext {
+					t.Fatalf("returned context %q, expected %q", contextName, cfg.CurrentContext)
+				}
+			} else if contextName != "" {
+				t.Fatalf("unexpected context %q after provisioning failure", contextName)
+			}
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
@@ -389,10 +400,11 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 	defer client.CloseIdleConnections()
 
 	provision := func(ctx context.Context, path string) error {
-		return provisionEKSClusterWithOptions(
+		_, err := provisionEKSClusterWithOptions(
 			ctx, testEKSRegion, testEKSCluster, path,
 			awsconfig.WithHTTPClient(client),
 		)
+		return err
 	}
 
 	kubeconfigPath := filepath.Join(dir, "kubeconfig")
@@ -1023,5 +1035,55 @@ func TestLoadEKSConfigCredentialGuard(t *testing.T) {
 				t.Fatalf("expected error containing %q, got %v", tt.want, err)
 			}
 		})
+	}
+}
+
+func TestLoadEKSConfigMFAProfile(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config")
+	credentialsPath := filepath.Join(dir, "credentials")
+
+	sharedConfig := `[profile team]
+role_arn = arn:aws:iam::123456789012:role/team
+source_profile = source
+mfa_serial = arn:aws:iam::123456789012:mfa/test
+`
+
+	sharedCredentials := `[source]
+aws_access_key_id = TESTKEY
+aws_secret_access_key = test-secret
+`
+
+	if err := os.WriteFile(configPath, []byte(sharedConfig), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(credentialsPath, []byte(sharedCredentials), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, key := range []string{
+		"AWS_ACCESS_KEY_ID",
+		"AWS_SECRET_ACCESS_KEY",
+		"AWS_ACCESS_KEY",
+		"AWS_SECRET_KEY",
+		"AWS_SESSION_TOKEN",
+		"AWS_DEFAULT_PROFILE",
+	} {
+		t.Setenv(key, "")
+	}
+
+	t.Setenv("AWS_CONFIG_FILE", configPath)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", credentialsPath)
+	t.Setenv("AWS_PROFILE", "team")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+	cfg, err := loadEKSConfig(t.Context(), "us-east-1", "team")
+	if err != nil {
+		t.Fatalf("failed to load MFA role profile: %v", err)
+	}
+
+	if cfg.Credentials == nil {
+		t.Fatal("expected an AWS credential provider")
 	}
 }

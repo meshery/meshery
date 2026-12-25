@@ -15,6 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/gofrs/flock"
@@ -34,13 +35,13 @@ type eksDescribeClusterAPI interface {
 // ProvisionEKSCluster loads AWS configuration using the SDK's default
 // credential chain, describes the requested EKS cluster, and merges its
 // connection details into the specified kubeconfig.
-func ProvisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string) error {
+func ProvisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string) (string, error) {
 	return provisionEKSClusterWithOptions(ctx, region, clusterName, kubeconfigPath)
 }
 
-func provisionEKSClusterWithOptions(ctx context.Context, region string, clusterName string, kubeconfigPath string, options ...func(*config.LoadOptions) error) error {
+func provisionEKSClusterWithOptions(ctx context.Context, region string, clusterName string, kubeconfigPath string, options ...func(*config.LoadOptions) error) (string, error) {
 	if _, err := exec.LookPath("aws"); err != nil {
-		return err
+		return "", err
 	}
 
 	profile := os.Getenv("AWS_PROFILE")
@@ -50,7 +51,7 @@ func provisionEKSClusterWithOptions(ctx context.Context, region string, clusterN
 
 	cfg, err := loadEKSConfig(ctx, region, profile, options...)
 	if err != nil {
-		return errors.Wrap(err, "failed to load AWS SDK configuration")
+		return "", errors.Wrap(err, "failed to load AWS SDK configuration")
 	}
 
 	return provisionEKSCluster(
@@ -66,6 +67,9 @@ func provisionEKSClusterWithOptions(ctx context.Context, region string, clusterN
 func loadEKSConfig(ctx context.Context, region string, profile string, options ...func(*config.LoadOptions) error) (aws.Config, error) {
 	loadOptions := []func(*config.LoadOptions) error{
 		config.WithRegion(region),
+		config.WithAssumeRoleCredentialOptions(func(o *stscreds.AssumeRoleOptions) {
+			o.TokenProvider = stscreds.StdinTokenProvider
+		}),
 	}
 	hasCanonicalAccessKey := os.Getenv("AWS_ACCESS_KEY_ID") != ""
 	hasCanonicalSecretKey := os.Getenv("AWS_SECRET_ACCESS_KEY") != ""
@@ -97,7 +101,7 @@ func loadEKSConfig(ctx context.Context, region string, profile string, options .
 
 // provisionEKSCluster describes and validates the cluster, builds its
 // kubeconfig entries, and merges them into the existing kubeconfig.
-func provisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string, profile string, eksClient eksDescribeClusterAPI) error {
+func provisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string, profile string, eksClient eksDescribeClusterAPI) (string, error) {
 	describeOutput, err := eksClient.DescribeCluster(
 		ctx,
 		&eks.DescribeClusterInput{
@@ -105,19 +109,19 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 		},
 	)
 	if err != nil {
-		return errors.Wrap(
+		return "", errors.Wrap(
 			err,
 			fmt.Sprintf("failed to describe EKS cluster %q", clusterName),
 		)
 	}
 
 	if describeOutput == nil || describeOutput.Cluster == nil {
-		return fmt.Errorf("EKS cluster %q not found", clusterName)
+		return "", fmt.Errorf("EKS cluster %q not found", clusterName)
 	}
 
 	cluster := describeOutput.Cluster
 	if aws.ToString(cluster.Name) != clusterName {
-		return fmt.Errorf(
+		return "", fmt.Errorf(
 			"EKS response cluster name %q does not match requested cluster %q",
 			aws.ToString(cluster.Name),
 			clusterName,
@@ -125,7 +129,7 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 	}
 	if cluster.Status != types.ClusterStatusActive &&
 		cluster.Status != types.ClusterStatusUpdating {
-		return fmt.Errorf(
+		return "", fmt.Errorf(
 			"EKS cluster %q is not ACTIVE or UPDATING (current status: %s)",
 			clusterName,
 			cluster.Status,
@@ -134,7 +138,7 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 
 	endpoint := aws.ToString(cluster.Endpoint)
 	if endpoint == "" {
-		return fmt.Errorf("EKS cluster %q has no endpoint", clusterName)
+		return "", fmt.Errorf("EKS cluster %q has no endpoint", clusterName)
 	}
 
 	endpointURL, err := url.ParseRequestURI(endpoint)
@@ -144,7 +148,7 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 		endpointURL.User != nil ||
 		endpointURL.RawQuery != "" ||
 		endpointURL.Fragment != "" {
-		return fmt.Errorf(
+		return "", fmt.Errorf(
 			"EKS cluster %q has invalid endpoint %q",
 			clusterName,
 			endpoint,
@@ -153,7 +157,7 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 
 	if cluster.CertificateAuthority == nil ||
 		cluster.CertificateAuthority.Data == nil {
-		return fmt.Errorf(
+		return "", fmt.Errorf(
 			"EKS cluster %q has no certificate authority data",
 			clusterName,
 		)
@@ -163,12 +167,12 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 		aws.ToString(cluster.CertificateAuthority.Data),
 	)
 	if err != nil {
-		return errors.Wrap(err, "failed to decode certificate authority data")
+		return "", errors.Wrap(err, "failed to decode certificate authority data")
 	}
 
 	if len(caData) == 0 ||
 		!x509.NewCertPool().AppendCertsFromPEM(caData) {
-		return fmt.Errorf(
+		return "", fmt.Errorf(
 			"EKS cluster %q has invalid certificate authority data",
 			clusterName,
 		)
@@ -182,14 +186,14 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 		parsedARN.AccountID == "" ||
 		!strings.HasPrefix(parsedARN.Resource, "cluster/") ||
 		strings.TrimPrefix(parsedARN.Resource, "cluster/") == "" {
-		return fmt.Errorf(
+		return "", fmt.Errorf(
 			"EKS cluster %q has invalid cluster ARN %q",
 			clusterName,
 			clusterARN,
 		)
 	}
 	if arnClusterName := strings.TrimPrefix(parsedARN.Resource, "cluster/"); arnClusterName != clusterName {
-		return fmt.Errorf(
+		return "", fmt.Errorf(
 			"EKS cluster ARN %q does not match requested cluster %q",
 			clusterARN,
 			clusterName,
@@ -211,7 +215,7 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 	if cluster.OutpostConfig != nil {
 		clusterIdentifier = aws.ToString(cluster.Id)
 		if clusterIdentifier == "" {
-			return fmt.Errorf(
+			return "", fmt.Errorf(
 				"local EKS cluster %q has no cluster ID",
 				clusterName,
 			)
@@ -245,7 +249,10 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 	eksConfig.Contexts[clusterARN] = eksContext
 	eksConfig.CurrentContext = clusterARN
 
-	return mergeEKSKubeConfig(ctx, kubeconfigPath, eksConfig)
+	if err := mergeEKSKubeConfig(ctx, kubeconfigPath, eksConfig); err != nil {
+		return "", err
+	}
+	return clusterARN, nil
 }
 
 // resolveKubeconfigPath resolves a kubeconfig symlink without requiring

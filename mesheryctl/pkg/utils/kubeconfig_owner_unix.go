@@ -14,7 +14,13 @@ func preserveKubeconfigGroup(originalInfo os.FileInfo, tmpPath string) error {
 		return fmt.Errorf("unable to read original kubeconfig group ownership")
 	}
 
-	if err := os.Chown(tmpPath, int(stat.Uid), int(stat.Gid)); err != nil {
+	// Non-root callers cannot assign a foreign UID to the replacement.
+	uid := -1
+	if os.Geteuid() == 0 {
+		uid = int(stat.Uid)
+	}
+
+	if err := os.Chown(tmpPath, uid, int(stat.Gid)); err != nil {
 		return fmt.Errorf("failed to preserve kubeconfig ownership: %w", err)
 	}
 

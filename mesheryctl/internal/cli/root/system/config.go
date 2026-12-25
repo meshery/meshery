@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/connections"
 	"io"
 	"os"
 	"os/exec"
@@ -238,7 +239,7 @@ var createEKSConnection = func(ctx context.Context) error {
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := utils.ProvisionEKSCluster(
+	if requestedContext, err := utils.ProvisionEKSCluster(
 		ctx,
 		regionName,
 		clusterName,
@@ -250,11 +251,12 @@ var createEKSConnection = func(ctx context.Context) error {
 		return ErrSystemEksGetCredentials(
 			fmt.Errorf("error generating kubeconfig: %w", err),
 		)
+	} else {
+		utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
+		_, err := connections.RegisterEKSContext(utils.ConfigPath, requestedContext)
+		return err
 	}
 
-	utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
-
-	return setToken()
 }
 
 var eksConfigCmd = &cobra.Command{

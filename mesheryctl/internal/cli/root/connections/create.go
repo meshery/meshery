@@ -167,7 +167,7 @@ func createEKSConnection(ctx context.Context) error {
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	err = utils.ProvisionEKSCluster(
+	requestedContext, err := utils.ProvisionEKSCluster(
 		ctx,
 		regionName,
 		clusterName,
@@ -182,18 +182,7 @@ func createEKSConnection(ctx context.Context) error {
 
 	utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
 
-	kubeConfig, err := clientcmd.LoadFromFile(utils.ConfigPath)
-	if err != nil {
-		return errReadKubeConfig(err)
-	}
-
-	requestedContext := kubeConfig.CurrentContext
-	connectionID, err := registerEKSContext(
-		utils.ConfigPath,
-		requestedContext,
-		getContexts,
-		setContext,
-	)
+	connectionID, err := RegisterEKSContext(utils.ConfigPath, requestedContext)
 	if err != nil {
 		return err
 	}
@@ -203,6 +192,11 @@ func createEKSConnection(ctx context.Context) error {
 
 	utils.Log.Infof("EKS connection on cluster %s created.", clusterName)
 	return nil
+}
+
+// RegisterEKSContext registers only the requested EKS context.
+func RegisterEKSContext(configFile, requestedContext string) (string, error) {
+	return registerEKSContext(configFile, requestedContext, getContexts, setContext)
 }
 
 // registerEKSContext verifies registration of the requested EKS context
