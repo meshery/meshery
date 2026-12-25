@@ -116,4 +116,4 @@ Submit a pull request to the Meshery repository with your new component definiti
 
 Keeping your component definition in a separate file allows for easier management and review of the component(s) you have defined.
 
-{{% alert color="info" title="Keeping your custom Components private" %}}Alternatively, if you would like to keep the component definition private, you can bundle your component(s) in a custom model, import the custom model into your Meshery deployment. Your private component definition(s) will be registered in your Meshery Server's <a href='{{< ref "concepts/logical/registry.md" >}}'>registry</a> and available for use within your Meshery deployment.{{% /alert %}}
+{{% alert color="info" title="Keeping your custom Components private" %}}Alternatively, if you would like to keep the component definition private, you can bundle your component(s) in a custom model and import the custom model into your Meshery deployment. Your private component definition(s) will be registered in your Meshery Server's <a href='{{< ref "concepts/logical/registry.md" >}}'>registry</a> and available for use within your Meshery deployment.{{% /alert %}}
