@@ -39,7 +39,7 @@ export const registerConnectionContent = {
 export const ConnectionStepperTips = [
   'GitOps is more fun with friends. Invite one today.',
   'Meshery works with multiple Kubernetes clusters. Connect each of yours by uploading your kubeconfig and letting Meshery do the rest.',
-  'Import your Docker Compose, Helm Chart, and Kubernetes mainfests. Let Meshery visualize and deploy them.',
+  'Import your Docker Compose, Helm Chart, and Kubernetes manifests. Let Meshery visualize and deploy them.',
 ];
 
 export const SelectConnectionTypeContent = {
