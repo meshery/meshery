@@ -39,7 +39,7 @@ Some examples include:
   - Examples: Remote event synchronization (Remote providers only)
 
 <a href="./images/providers.png">
-<img src="./images/providers.png" width="50%" /></a>
+<img src="./images/providers.png" alt="Meshery provider selection dialog showing Local and Remote provider options" width="50%" /></a>
 
   <figcaption>Figure: Selecting a provider in Meshery</figcaption>
 
