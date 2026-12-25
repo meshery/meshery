@@ -193,7 +193,7 @@ const (
 	ErrWorkspaceDesignMappingIndexCode    = "meshery-server-1531"
 	ErrPublishedVisibilityCode            = "meshery-server-1534"
 	ErrNilPatternCode                     = "meshery-server-1535"
-	ErrConnectionKindConflictCode         = "meshery-server-1538"
+	ErrConnectionKindConflictCode         = "meshery-server-1539"
 )
 
 var (

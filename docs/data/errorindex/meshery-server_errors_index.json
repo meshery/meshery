@@ -8316,13 +8316,13 @@
       ]
     },
     {
-      "code": "meshery-server-1538",
+      "code": "meshery-server-1539",
       "moniker": "ErrConnectionKindConflictCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
-      "numericCode": "1538",
+      "numericCode": "1539",
       "severity": "alert",
       "longDescription": "A connection keeps the kind it was registered with",
       "probableCause": [

@@ -274,14 +274,23 @@ func TestSaveConnectionRejectsAConflictingKind(t *testing.T) {
 		if err := cp.DB.Model(&connections.Connection{}).Where("id = ?", stored.ID).UpdateColumn("kind", "").Error; err != nil {
 			t.Fatalf("clear kind: %v", err)
 		}
-		incoming := grafanaConnection(nil, "http://e:3000")
+		credB := mustUUID(t)
+		incoming := grafanaConnection(uuidPtr(credB), "http://e:3000")
 		incoming.ID = stored.ID
 		incoming.Kind = "prometheus"
+		incoming.Name = "prometheus-b"
 		if _, err := cp.SaveConnection(&incoming); err != nil {
 			t.Fatalf("save existing: %v", err)
 		}
-		if got := readConnection(t, cp, stored.ID); got.Kind != "prometheus" {
-			t.Fatalf("kind = %q, want prometheus filled in", got.Kind)
+		got := readConnection(t, cp, stored.ID)
+		if got.Kind != "prometheus" || got.Name != "prometheus-b" {
+			t.Fatalf("kind/name = %q/%q, want prometheus/prometheus-b", got.Kind, got.Name)
+		}
+		if !reflect.DeepEqual(got.Metadata, core.Map{"url": "http://e:3000"}) {
+			t.Fatalf("metadata = %v, want url http://e:3000", got.Metadata)
+		}
+		if got.CredentialID == nil || *got.CredentialID != credB {
+			t.Fatalf("credential_id = %v, want %s", got.CredentialID, credB)
 		}
 	})
 }

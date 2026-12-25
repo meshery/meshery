@@ -183,6 +183,9 @@ func (cp *ConnectionPersister) getConnectionsStatusSummary() (*map[schemasConnec
 // again on every kubeconfig import and context refresh: it keeps its stored
 // details (per-cluster settings such as the MeshSync deployment mode live in
 // its metadata), takes a supplied credential, and has empty details filled in.
+// A row stored without a kind takes the incoming kind and follows that kind's
+// rules; when the incoming kind is omitted too, it only has empty details
+// filled in.
 // Saving never changes a stored status, which is the state machine's to
 // change; a row stored without one has it filled in. An ID stored as another
 // kind is refused with ErrConnectionKindConflict.
@@ -224,15 +227,16 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 		if kindsConflict(existingConnection.Kind, connection.Kind) {
 			return ErrConnectionKindConflict(connection.ID, existingConnection.Kind, connection.Kind)
 		}
-		// updateExistingConnection updates every stored non-Kubernetes row of
-		// the incoming kind. Reaching here with one means that update missed
-		// it; completing the row instead would report success and write
-		// nothing the caller sent.
-		if existingConnection.Kind != "" && !strings.EqualFold(existingConnection.Kind, kubernetesKind) {
+		// updateExistingConnection updates every row whose details a save
+		// replaces. Reaching here with one means that update missed it;
+		// completing the row instead would report success without replacing
+		// the stored details.
+		if replacesDetails(existingConnection.Kind, connection.Kind) {
 			return ErrDBPut(fmt.Errorf("connection %s of kind %q was not updated", connection.ID, existingConnection.Kind))
 		}
 
-		// A Kubernetes connection, or a row stored without a kind.
+		// A Kubernetes connection, or a row stored without a kind and saved
+		// with an omitted kind or as Kubernetes.
 		completed, columns := completeStoredConnection(existingConnection, *connection)
 		if len(columns) > 0 {
 			completed.UpdatedAt = time.Now()
@@ -257,16 +261,20 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 // updateExistingConnection overwrites the stored connection with connection's
 // ID with connection's details in one statement, when that row is of
 // connection's kind and is not Kubernetes (an omitted kind matches any such
-// row). It reports whether a row was updated.
+// row). A row stored without a kind is also overwritten, and given
+// connection's kind, when that kind is set and not Kubernetes. It reports
+// whether a row was updated.
 func updateExistingConnection(tx *gorm.DB, connection *connections.Connection) (bool, error) {
 	var credentialID any // NULL keeps the linked credential
 	if connection.CredentialID != nil && *connection.CredentialID != uuid.Nil {
 		credentialID = *connection.CredentialID
 	}
 	res := tx.Model(&connections.Connection{}).
-		Where("id = ? AND kind <> '' AND lower(kind) <> ?", connection.ID, kubernetesKind).
-		Where("? = '' OR lower(kind) = lower(?)", connection.Kind, connection.Kind).
+		Where("id = ? AND lower(COALESCE(kind, '')) <> ?", connection.ID, kubernetesKind).
+		Where("(kind <> '' AND (? = '' OR lower(kind) = lower(?))) OR (COALESCE(kind, '') = '' AND ?)",
+			connection.Kind, connection.Kind, replacesDetails("", connection.Kind)).
 		UpdateColumns(map[string]any{
+			"kind":          gorm.Expr("COALESCE(NULLIF(kind, ''), ?)", connection.Kind),
 			"credential_id": gorm.Expr("COALESCE(?, credential_id)", credentialID),
 			"name":          gorm.Expr("COALESCE(NULLIF(?, ''), name)", connection.Name),
 			"type":          gorm.Expr("COALESCE(NULLIF(?, ''), type)", connection.ConnectionType),
@@ -282,6 +290,18 @@ func updateExistingConnection(tx *gorm.DB, connection *connections.Connection) (
 
 const kubernetesKind = "kubernetes"
 
+// replacesDetails reports whether saving a connection of incomingKind replaces
+// the details of a row stored as storedKind, given that the kinds do not
+// conflict. The stored kind decides, or the incoming one when the row has none;
+// Kubernetes connections and rows left without any kind keep their details.
+func replacesDetails(storedKind, incomingKind string) bool {
+	kind := storedKind
+	if kind == "" {
+		kind = incomingKind
+	}
+	return kind != "" && !strings.EqualFold(kind, kubernetesKind)
+}
+
 // kindsConflict reports whether a connection stored as storedKind cannot be
 // saved as incomingKind. A missing kind on either side is no conflict: an
 // omitted kind keeps the stored one, and an empty stored kind is filled in.
@@ -292,8 +312,9 @@ func kindsConflict(storedKind, incomingKind string) bool {
 // completeStoredConnection returns stored with the empty kind, name, type,
 // subtype and metadata filled in from incoming and a supplied credential
 // linked, and the struct fields it changed. Set details are kept. It applies
-// to the connections updateExistingConnection leaves alone: Kubernetes ones
-// and rows stored without a kind.
+// to the connections updateExistingConnection leaves alone: Kubernetes ones,
+// and rows stored without a kind and saved with an omitted kind or as
+// Kubernetes.
 func completeStoredConnection(stored, incoming connections.Connection) (connections.Connection, []string) {
 	var columns []string
 	fill := func(field *string, value, column string) {
