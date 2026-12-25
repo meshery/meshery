@@ -156,5 +156,5 @@ assert_no_export_artifacts() {
   assert_failure
 
   assert_output --partial "model with name nonexistent-model has not been found"
-  [ -z "$(ls -A "$export_dir")" ]
+  assert_no_export_artifacts "$export_dir"
 }
