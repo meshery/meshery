@@ -53,7 +53,10 @@ YAML
 }
 
 @test "mesheryctl system reset rejects extra positional arguments" {
-    run "$MESHERYCTL_BIN" system reset unexpected-arg
+    write_reset_fixture_config
+
+    run env HOME="$FAKE_HOME" USERPROFILE="$FAKE_HOME" \
+        "$MESHERYCTL_BIN" --config "$TEST_CONFIG" system reset unexpected-arg
     assert_failure
     assert_output --partial "this command takes no arguments"
 }
