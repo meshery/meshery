@@ -677,3 +677,73 @@ func TestRemoteProvider_GetUserByID_SystemInstanceReturnsSentinel(t *testing.T) 
 		t.Errorf("expected err to match ErrUserIsSystemInstance via errors.Is, got %v", err)
 	}
 }
+
+type failingShareBodyReader struct{}
+
+func (failingShareBodyReader) Read([]byte) (int, error) {
+	return 0, stderrors.New("simulated request body read failure")
+}
+
+func TestRemoteProviderShareMethodsReturnBadRequestOnBodyReadError(t *testing.T) {
+	tests := []struct {
+		name    string
+		feature Feature
+		share   func(*RemoteProvider, *http.Request) (int, error)
+	}{
+		{
+			name:    "ShareDesign",
+			feature: ShareDesigns,
+			share:   (*RemoteProvider).ShareDesign,
+		},
+		{
+			name:    "ShareFilter",
+			feature: ShareFilters,
+			share:   (*RemoteProvider).ShareFilter,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var forwardedRequests atomic.Int32
+
+			server := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					forwardedRequests.Add(1)
+					w.WriteHeader(http.StatusOK)
+				},
+			))
+			defer server.Close()
+
+			provider := newTestRemoteProvider(t, server.URL)
+			provider.Capabilities = Capabilities{
+				{
+					Feature:  tc.feature,
+					Endpoint: "/share",
+				},
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/share", nil)
+			req.AddCookie(&http.Cookie{
+				Name:  TokenCookieName,
+				Value: "test-token",
+			})
+
+			req.Body = io.NopCloser(failingShareBodyReader{})
+
+			status, err := tc.share(provider, req)
+
+			if err == nil {
+				t.Fatal("expected an error when request body reading fails")
+			}
+
+			if status != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d",
+					status, http.StatusBadRequest)
+			}
+
+			if forwardedRequests.Load() != 0 {
+				t.Error("request was forwarded despite body read failure")
+			}
+		})
+	}
+}
