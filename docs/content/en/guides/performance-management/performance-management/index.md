@@ -40,7 +40,7 @@ Use this guide to measure the latency and throughput of a service with Meshery. 
 
     <a href="images/running-tests-spinner.png"><img alt="Running a performance test" src="images/running-tests-spinner.png" /></a>
 
-5. When the test finishes, click **Results** to see the latency histogram and percentiles.
+5. When the test finishes, Meshery opens its results. If multiple tests finish while results are open, Meshery shows each completed run in turn after you dismiss the current results. The chart shows the latency histogram and percentiles.
 
     <a href="images/result-chart.png"><img alt="Performance test results" src="images/result-chart.png" /></a>
 

@@ -47,6 +47,12 @@ func Add(url string, body io.Reader, headers map[string]string) (*http.Response,
 	return makeRequest(url, http.MethodPost, body, headers)
 }
 
+// Update sends a PUT request to the given URL path with the provided body and optional headers.
+// headers may be nil. Header keys/values will be added to the http.Request before dispatch.
+func Update(url string, body io.Reader, headers map[string]string) (*http.Response, error) {
+	return makeRequest(url, http.MethodPut, body, headers)
+}
+
 func GenerateDataFromBodyResponse[T any](response *http.Response) (*T, error) {
 	if response == nil || response.Body == nil {
 		return nil, ErrGenerateDataForInvalidResponse()
