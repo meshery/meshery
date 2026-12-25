@@ -68,6 +68,43 @@ func TestModelInitRejectsNonDirectoryPath(t *testing.T) {
 	}
 }
 
+// TestModelInitRejectsBrokenSymlinkPath ensures a broken symlink at --path or
+// as an ancestor is caught cleanly rather than falling through to os.MkdirAll.
+func TestModelInitRejectsBrokenSymlinkPath(t *testing.T) {
+	dir := t.TempDir()
+	brokenLink := filepath.Join(dir, "broken-link")
+	if err := os.Symlink(filepath.Join(dir, "missing-target"), brokenLink); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks require elevated privileges on Windows: %v", err)
+		}
+		require.NoError(t, err)
+	}
+
+	utils.SetupContextEnv(t)
+	mesheryctlflags.InitValidators(initModelCmd)
+
+	tests := map[string]string{
+		"--path is a broken symlink":              brokenLink,
+		"--path is nested below a broken symlink": filepath.Join(brokenLink, "nested"),
+	}
+
+	for name, path := range tests {
+		t.Run(name, func(t *testing.T) {
+			cmd := newModelInitCommandForTest()
+			defer utils.ResetCommandFlags(cmd, t)
+			defer utils.ResetCommandFlags(initModelCmd, t)
+			cmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
+			cmd.SetArgs([]string{"init", "test-case-broken-symlink", "--path", path})
+
+			var err error
+			require.NotPanics(t, func() {
+				err = cmd.Execute()
+			})
+			require.ErrorContains(t, err, "broken symlink")
+		})
+	}
+}
+
 // A root --path used to become empty, so the model was created in the current
 // directory and the command reported success.
 func TestModelInitRootPathIsNotCurrentDirectory(t *testing.T) {
