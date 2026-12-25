@@ -139,6 +139,13 @@ func (h *Handler) MeshAdapterConfigHandler(w http.ResponseWriter, req *http.Requ
 			writeMeshkitError(w, ErrValidAdapter, http.StatusBadRequest)
 			return
 		}
+		// resolveAndAppendAdapter skips an address it already has and reports success,
+		// which session sync relies on. When a user connects that address again, say so
+		// instead of returning a success that changed nothing.
+		if adapterLocationTracked(meshAdapters, meshLocationURL) {
+			writeMeshkitError(w, ErrAdapterExists(meshLocationURL), http.StatusConflict)
+			return
+		}
 		meshAdapters, adapterToAdd, err = h.resolveAndAppendAdapter(req.Context(), meshAdapters, meshLocationURL)
 		if err != nil {
 			h.log.Error(ErrRetrieveData(err))
@@ -225,17 +232,20 @@ func (h *Handler) addAdapter(ctx context.Context, meshAdapters []*models.Adapter
 	return updatedAdapters, nil
 }
 
-func (h *Handler) resolveAndAppendAdapter(ctx context.Context, meshAdapters []*models.Adapter, meshLocationURL string) ([]*models.Adapter, *models.Adapter, error) {
-	canonicalTarget := helpers.NormalizeAdapterLocation(meshLocationURL)
-	alreadyConfigured := false
+// adapterLocationTracked reports whether the list already has an adapter at location,
+// comparing normalized addresses so "http://localhost:10000" matches "localhost:10000".
+func adapterLocationTracked(meshAdapters []*models.Adapter, location string) bool {
+	target := helpers.NormalizeAdapterLocation(location)
 	for _, adapter := range meshAdapters {
-		if helpers.NormalizeAdapterLocation(adapter.Location) == canonicalTarget {
-			alreadyConfigured = true
-			break
+		if adapter != nil && helpers.NormalizeAdapterLocation(adapter.Location) == target {
+			return true
 		}
 	}
+	return false
+}
 
-	if alreadyConfigured {
+func (h *Handler) resolveAndAppendAdapter(ctx context.Context, meshAdapters []*models.Adapter, meshLocationURL string) ([]*models.Adapter, *models.Adapter, error) {
+	if adapterLocationTracked(meshAdapters, meshLocationURL) {
 		h.log.Debug("Adapter already configured...")
 		return meshAdapters, nil, nil
 	}

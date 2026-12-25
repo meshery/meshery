@@ -256,6 +256,7 @@ const (
 	ErrRelationshipModelNotRegisteredCode = "meshery-server-1536"
 	ErrRegisterRelationshipCode           = "meshery-server-1537"
 	ErrExportModelEntityTypeCode          = "meshery-server-1538"
+	ErrAdapterExistsCode                  = "meshery-server-1539"
 )
 
 var (
@@ -1441,5 +1442,17 @@ func ErrRegisterRelationship() error {
 		[]string{"The relationship could not be written to the registry"},
 		[]string{"The registry datastore could not be written"},
 		[]string{"Check that the Meshery datastore is reachable and not locked, then retry", "If the failure persists, check the Meshery server logs for the underlying database error"},
+	)
+}
+
+// ErrAdapterExists is returned when a user connects an adapter address that is already connected.
+func ErrAdapterExists(location string) error {
+	return errors.New(
+		ErrAdapterExistsCode,
+		errors.Alert,
+		[]string{"Adapter is already connected"},
+		[]string{"An adapter at this address is already connected, so nothing was added.", fmt.Sprintf("Address: %s", location)},
+		[]string{"The same host and port was submitted again, for example by connecting an adapter that is already connected"},
+		[]string{"Use the adapter that is already connected, or connect an adapter at a different host or port"},
 	)
 }
