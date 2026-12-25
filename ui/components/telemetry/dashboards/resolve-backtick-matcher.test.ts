@@ -108,5 +108,5 @@ it('preserves embedded backticks inside ordinary quoted matcher values and label
   expect(resolveExpr('up{pod="$q"}', { q: 'a`b' }, win)).toBe('up{pod="a`b"}');
   expect(resolveExpr("up{pod='$q'}", { q: 'a`b' }, win)).toBe("up{pod='a`b'}");
   expect(resolveExpr('up{"$q"="x"}', { q: '`a`b`' }, win)).toBe('up{"`a`b`"="x"}');
-  expect(resolveExpr("up{'$q'=\"x\"}", { q: '`a`b`' }, win)).toBe("up{'`a`b`'=\"x\"}");
+  expect(resolveExpr('up{\'$q\'="x"}', { q: '`a`b`' }, win)).toBe('up{\'`a`b`\'="x"}');
 });
