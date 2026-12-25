@@ -15,6 +15,7 @@
 package workspaces
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
@@ -88,6 +89,10 @@ mesheryctl workspace environment list [workspaceId] --page 2 --pagesize 5
 			IsPage:   cmd.Flags().Changed("page"),
 		}
 		if err := display.ListAsyncPagination(data, workspaceEnvironmentRows); err != nil {
+			var pageErr *display.PaginationError
+			if errors.As(err, &pageErr) {
+				err = pageErr.Cause
+			}
 			if isServerRefusal(err) {
 				return errWorkspaceEnvironment("list the environments of", args[0], "", err)
 			}
@@ -171,8 +176,7 @@ func workspaceEnvironmentArgs(args []string, want int, usage string) error {
 
 // isServerRefusal reports whether err is Meshery Server turning the request
 // down (a 404 or another failed status). Login, network and internal server
-// errors keep their own code and remedy, and so does a list page that failed:
-// the pagination error does not say which of these it was.
+// errors keep their own code and remedy instead.
 func isServerRefusal(err error) bool {
 	switch meshkiterrors.GetCode(err) {
 	case utils.ErrFailReqStatusCode, utils.ErrNotFoundCode:

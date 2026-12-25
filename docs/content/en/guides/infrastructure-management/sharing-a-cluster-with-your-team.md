@@ -66,7 +66,7 @@ mesheryctl workspace create --orgId <org-id> --name payments-team --description 
 mesheryctl workspace list --orgId <org-id>
 ```
 
-Attach the Environment, using the Workspace ID from that list and the Environment ID from `mesheryctl environment list`:
+Attach the Environment, using the Workspace ID from that list and the Environment ID from `mesheryctl environment list --orgId <org-id>`:
 
 ```bash
 mesheryctl workspace environment add <workspace-id> <environment-id>

@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -181,10 +182,15 @@ func TestErrWorkspaceEnvironmentNamesBothIDs(t *testing.T) {
 	}
 }
 
-// A 404 on a list page is a refusal and names the workspace; a 500, which the
-// pagination helper wraps without saying what failed, keeps its own error.
+// A 400, 403 or 404 on a list page is a refusal and names the workspace; a 500
+// keeps the internal server error code.
 func TestWorkspaceEnvironmentListFailureKeepsItsError(t *testing.T) {
-	for status, refusal := range map[int]bool{404: true, 500: false} {
+	for status, want := range map[int]string{
+		400: ErrWorkspaceEnvironmentCode,
+		403: ErrWorkspaceEnvironmentCode,
+		404: ErrWorkspaceEnvironmentCode,
+		500: utils.ErrMesheryServerInternalErrorCode,
+	} {
 		testContext := utils.InitTestEnvironment(t)
 		utils.TokenFlag = utils.GetToken(t)
 		_ = utils.SetupMeshkitLoggerTesting(t, false)
@@ -197,8 +203,11 @@ func TestWorkspaceEnvironmentListFailureKeepsItsError(t *testing.T) {
 		if err == nil {
 			t.Fatalf("status %d: expected an error", status)
 		}
-		if got := meshkiterrors.GetCode(err); (got == ErrWorkspaceEnvironmentCode) != refusal {
-			t.Errorf("status %d: got %s, want a refusal: %v (%v)", status, got, refusal, err)
+		if got := meshkiterrors.GetCode(err); got != want {
+			t.Errorf("status %d: code = %s, want %s (%v)", status, got, want, err)
+		}
+		if want == ErrWorkspaceEnvironmentCode && !strings.Contains(meshkiterrors.GetLDescription(err), workspaceTestID) {
+			t.Errorf("status %d: error does not name the workspace: %v", status, err)
 		}
 	}
 }

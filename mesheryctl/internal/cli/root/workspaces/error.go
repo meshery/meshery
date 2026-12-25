@@ -28,7 +28,7 @@ func errWorkspaceEnvironment(action, workspaceID, environmentID string, cause er
 		[]string{"Failed to " + action + " workspace"},
 		[]string{"Meshery Server could not " + action + " workspace"},
 		[]string{"The workspace or environment does not exist or is not visible to you", " Meshery Server refused the request; its message is shown above"},
-		[]string{"Check the IDs with `mesheryctl workspace list` and `mesheryctl environment list`", " Act on the server's message and try again"},
+		[]string{"Check the IDs with `mesheryctl workspace list --orgId [orgId]` and `mesheryctl environment list --orgId [orgId]`", " Act on the server's message and try again"},
 	)
 	// MeshKit joins the parts of each list with "." and no space, so the
 	// details go into the first part.
