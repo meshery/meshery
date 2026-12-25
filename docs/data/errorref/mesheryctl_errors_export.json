@@ -2460,15 +2460,6 @@
         "probable_cause": "The final page has been reached, or the server returned an empty page after the first page because the result set changed during pagination.",
         "suggested_remediation": "Re-run the command to refresh the list, or narrow your search criteria."
       },
-      "1296": {
-        "name": "ErrUpdateEnvironmentCode",
-        "code": "1296",
-        "severity": "Alert",
-        "long_description": "There was an error while updating the environment",
-        "short_description": "Failed to update environment",
-        "probable_cause": "Meshery Server refused or failed the update; its message is shown above\n The environment does not exist or is not visible to you",
-        "suggested_remediation": "Act on the server's message and try again\n If the environment is missing, check its ID with `mesheryctl environment list --orgId [orgId]`"
-      },
       "1297": {
         "name": "ErrCloneDesignCode",
         "code": "1297",
@@ -2495,6 +2486,15 @@
         "short_description": "",
         "probable_cause": "Meshery Server refused the request, and its message shown above says why\n The environment or connection may not exist or may not be visible to you",
         "suggested_remediation": "Check the IDs with `mesheryctl environment list --orgId [orgId]` and `mesheryctl connection list`"
+      },
+      "1301": {
+        "name": "ErrUpdateEnvironmentCode",
+        "code": "1301",
+        "severity": "Alert",
+        "long_description": "There was an error while updating the environment",
+        "short_description": "Failed to update environment",
+        "probable_cause": "Meshery Server refused or failed the update; its message is shown above\n The environment does not exist or is not visible to you",
+        "suggested_remediation": "Act on the server's message and try again\n If the environment is missing, check its ID with `mesheryctl environment list --orgId [orgId]`"
       }
     }
   }

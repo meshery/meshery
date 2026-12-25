@@ -9,7 +9,7 @@ import (
 var (
 	ErrCreateEnvironmentCode     = "mesheryctl-1195"
 	ErrEnvironmentConnectionCode = "mesheryctl-1299"
-	ErrUpdateEnvironmentCode     = "mesheryctl-1296"
+	ErrUpdateEnvironmentCode     = "mesheryctl-1301"
 )
 
 // errCreateEnvironment keeps the status code and the message the server sent
