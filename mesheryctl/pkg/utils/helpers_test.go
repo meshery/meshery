@@ -3,6 +3,7 @@ package utils
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,129 @@ import (
 	"github.com/stretchr/testify/assert"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestParseTotalCountFloat64Bounds(t *testing.T) {
+	tests := []struct {
+		name   string
+		value  float64
+		want   int64
+		wantOK bool
+	}{
+		{
+			name:   "largest representable count below int64 limit",
+			value:  math.Nextafter(float64(1<<63), 0),
+			want:   1<<63 - 1024,
+			wantOK: true,
+		},
+		{
+			name:   "positive int64 limit is out of range",
+			value:  float64(1 << 63),
+			wantOK: false,
+		},
+		{
+			name:   "positive count above int64 range is rejected",
+			value:  1e20,
+			wantOK: false,
+		},
+		{
+			name:  "negative int64 limit is rejected",
+			value: -float64(1 << 63),
+		},
+		{
+			name:   "value below int64 range is rejected",
+			value:  math.Nextafter(-float64(1<<63), math.Inf(-1)),
+			wantOK: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := ParseTotalCount(map[string]interface{}{"totalCount": tt.value})
+			if got != tt.want || ok != tt.wantOK {
+				t.Fatalf("ParseTotalCount(%v) = (%d, %t), want (%d, %t)", tt.value, got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestParseTotalCountRejectsNegativeRepresentations(t *testing.T) {
+	tests := []struct {
+		name  string
+		key   string
+		value interface{}
+	}{
+		{name: "float64", key: "totalCount", value: float64(-1)},
+		{name: "int", key: "totalCount", value: int(-1)},
+		{name: "int64", key: "totalCount", value: int64(-1)},
+		{name: "string", key: "totalCount", value: "-1"},
+		{name: "legacy field", key: "total_count", value: float64(-1)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := ParseTotalCount(map[string]interface{}{tt.key: tt.value})
+			if got != 0 || ok {
+				t.Fatalf("ParseTotalCount(%v) = (%d, %t), want (0, false)", tt.value, got, ok)
+			}
+		})
+	}
+
+	if got, ok := ParseTotalCount(map[string]interface{}{"totalCount": -1, "total_count": 1}); got != 0 || ok {
+		t.Fatalf("ParseTotalCount with conflicting aliases = (%d, %t), want (0, false)", got, ok)
+	}
+}
+
+func TestParseTotalCountDoesNotFallBackFromInvalidCurrentField(t *testing.T) {
+	tests := []struct {
+		name string
+		data map[string]interface{}
+	}{
+		{
+			name: "invalid current field",
+			data: map[string]interface{}{"totalCount": "invalid", "total_count": 10},
+		},
+		{
+			name: "null current field",
+			data: map[string]interface{}{"totalCount": nil, "total_count": 10},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got, ok := ParseTotalCount(tt.data); got != 0 || ok {
+				t.Fatalf("ParseTotalCount(%v) = (%d, %t), want (0, false)", tt.data, got, ok)
+			}
+		})
+	}
+}
+
+func TestParseTotalCountRejectsConflictingAliases(t *testing.T) {
+	tests := []struct {
+		name string
+		data map[string]interface{}
+	}{
+		{
+			name: "negative legacy alias",
+			data: map[string]interface{}{"totalCount": 1, "total_count": -1},
+		},
+		{
+			name: "different valid legacy alias",
+			data: map[string]interface{}{"totalCount": 1, "total_count": 11},
+		},
+		{
+			name: "invalid legacy alias",
+			data: map[string]interface{}{"totalCount": 1, "total_count": "invalid"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got, ok := ParseTotalCount(tt.data); got != 0 || ok {
+				t.Fatalf("ParseTotalCount(%v) = (%d, %t), want (0, false)", tt.data, got, ok)
+			}
+		})
+	}
+}
 
 type mockCloser struct {
 	closeFunc func() error
@@ -1141,6 +1265,59 @@ func TestGetID_Pagination(t *testing.T) {
 	if requests != 2 {
 		t.Errorf("GetID made %d requests, want 2", requests)
 	}
+}
+
+func TestGetID_RejectsChangingTotalCount(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("page") == "" {
+			_, _ = fmt.Fprintf(w, `{"patterns":[%s],"totalCount":10001}`, fullPagePatternIDs(0, 10000))
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"patterns":[{"id":"11111111-0000-4000-8000-000000010000"}],"totalCount":10000}`)
+	}))
+	defer server.Close()
+	setupAuthenticatedContext(t, server.URL)
+
+	ids, err := GetID(server.URL, "pattern")
+	if err == nil {
+		t.Fatalf("expected unstable-lookup error, got IDs %v", ids)
+	}
+	AssertMeshkitErrorsEqual(t, err, ErrIDLookupUnstable(10001))
+	if len(ids) != 0 {
+		t.Fatalf("expected no IDs from an unstable result, got %d", len(ids))
+	}
+	if requests != 2 {
+		t.Errorf("GetID made %d requests, want 2", requests)
+	}
+}
+
+func TestGetID_RejectsOutOfRangeTotalCount(t *testing.T) {
+	server := newValidNameTestServer(t, `{"patterns":[{"id":"11111111-0000-4000-8000-000000000001"}],"totalCount":1e20}`)
+
+	ids, err := GetID(server.URL, "pattern")
+	if err == nil {
+		t.Fatalf("expected invalid total count error, got IDs %v", ids)
+	}
+	if len(ids) != 0 {
+		t.Fatalf("expected no partial IDs for invalid total count, got %v", ids)
+	}
+	AssertMeshkitErrorsEqual(t, err, ErrInvalidAPIResponse(errors.New("invalid total count")))
+}
+
+func TestGetID_RejectsNegativeTotalCount(t *testing.T) {
+	server := newValidNameTestServer(t, `{"patterns":[{"id":"11111111-0000-4000-8000-000000000001"}],"totalCount":-1}`)
+
+	ids, err := GetID(server.URL, "pattern")
+	if err == nil {
+		t.Fatalf("expected invalid total count error, got IDs %v", ids)
+	}
+	if len(ids) != 0 {
+		t.Fatalf("expected no partial IDs for invalid total count, got %v", ids)
+	}
+	AssertMeshkitErrorsEqual(t, err, ErrInvalidAPIResponse(errors.New("invalid total count")))
 }
 
 func TestGetID_PageLimitReturnsError(t *testing.T) {

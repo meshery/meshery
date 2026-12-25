@@ -53,6 +53,19 @@ func TestValidNamePrefersExactMatch(t *testing.T) {
 	}
 }
 
+func TestScanNamePagesRejectsOutOfRangeTotalCount(t *testing.T) {
+	srv := newValidNameTestServer(t, `{"filters":[{"name":"visible","id":"id-visible"}],"totalCount":1e20}`)
+
+	got, err := scanNamePages(srv.URL, "filter", "", 2, 2)
+	if err == nil {
+		t.Fatalf("expected invalid total count error, got result %v", got)
+	}
+	if got != nil {
+		t.Fatalf("expected no partial result for invalid total count, got %v", got)
+	}
+	AssertMeshkitErrorsEqual(t, err, ErrInvalidAPIResponse(fmt.Errorf("invalid total count")))
+}
+
 // TestValidNameAmbiguousPrefix verifies that a name prefix shared by more than
 // one resource is reported as ambiguous instead of silently selecting one of
 // them. ValidName iterates a map, so on Go's randomized map order the selected

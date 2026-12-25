@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"mime/multipart"
 	"net/http"
@@ -804,7 +805,14 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 			idList = append(idList, id)
 		}
 
-		if count, ok := ParseTotalCount(dat); ok {
+		count, hasValidTotalCount := ParseTotalCount(dat)
+		if !hasValidTotalCount && hasTotalCountField(dat) {
+			return nil, ErrInvalidAPIResponse(errors.New("invalid total count"))
+		}
+		if hasValidTotalCount {
+			if hasTotalCount && count != totalCount {
+				return nil, ErrIDLookupUnstable(int64(len(idList)))
+			}
 			totalCount, hasTotalCount = count, true
 		}
 		if hasTotalCount {
@@ -831,23 +839,56 @@ func GetID(mesheryServerUrl, configuration string) ([]string, error) {
 // ParseTotalCount reads the total item count from a paginated list response,
 // accepting both the current "totalCount" field and the legacy "total_count" field.
 func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
-	for _, key := range []string{"totalCount", "total_count"} {
-		if v, ok := dat[key]; ok && v != nil {
-			switch val := v.(type) {
-			case float64:
-				return int64(val), true
-			case int:
-				return int64(val), true
-			case int64:
-				return val, true
-			case string:
-				if parsed, err := strconv.ParseInt(val, 10, 64); err == nil {
-					return parsed, true
-				}
+	currentValue, hasCurrent := dat["totalCount"]
+	legacyValue, hasLegacy := dat["total_count"]
+	if !hasCurrent && !hasLegacy {
+		return 0, false
+	}
+	if hasCurrent {
+		current, ok := parseTotalCountValue(currentValue)
+		if !ok {
+			return 0, false
+		}
+		if hasLegacy {
+			legacy, ok := parseTotalCountValue(legacyValue)
+			if !ok || legacy != current {
+				return 0, false
 			}
+		}
+		return current, true
+	}
+	return parseTotalCountValue(legacyValue)
+}
+
+func parseTotalCountValue(v interface{}) (int64, bool) {
+	if v == nil {
+		return 0, false
+	}
+	switch val := v.(type) {
+	case float64:
+		if val == math.Trunc(val) && val >= 0 && val < 0x1p63 {
+			return int64(val), true
+		}
+	case int:
+		if val >= 0 {
+			return int64(val), true
+		}
+	case int64:
+		if val >= 0 {
+			return val, true
+		}
+	case string:
+		if parsed, err := strconv.ParseInt(val, 10, 64); err == nil && parsed >= 0 {
+			return parsed, true
 		}
 	}
 	return 0, false
+}
+
+func hasTotalCountField(dat map[string]interface{}) bool {
+	_, hasCurrent := dat["totalCount"]
+	_, hasLegacy := dat["total_count"]
+	return hasCurrent || hasLegacy
 }
 
 // getNameIDs reads every page of the list once. It rejects a list that changes
@@ -951,7 +992,11 @@ func scanNamePages(mesheryServerUrl, configuration, search string, pageSize, max
 			added++
 		}
 
-		if count, ok := ParseTotalCount(dat); ok {
+		count, hasValidTotalCount := ParseTotalCount(dat)
+		if !hasValidTotalCount && hasTotalCountField(dat) {
+			return nil, ErrInvalidAPIResponse(errors.New("invalid total count"))
+		}
+		if hasValidTotalCount {
 			if !hasFirstTotal {
 				firstTotal, hasFirstTotal = count, true
 			} else if count != firstTotal {
