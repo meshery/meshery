@@ -417,27 +417,21 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
     typeof part === 'string' ? part : part.value;
   const regexOf = (part: string | { regex: string }) =>
     typeof part === 'string' ? part : part.regex;
-  const braceCustomRefs = (source: string) =>
-    source.replace(
-      customRefs,
-      (_, braced, _format, bracketed, _bracketFormat, bare) =>
-        '${' + (braced ?? bracketed ?? bare) + '}',
-    );
   type SavedPattern = { pattern: string[] };
-  const substituteOrdinary = (source: string) => {
-    let parts: (string | SavedPattern)[] = [braceCustomRefs(source)];
-    for (const { ref, value, pattern } of ordinary) {
-      const saved = braceCustomRefs(value);
-      parts = parts.flatMap((part) =>
-        typeof part === 'string'
-          ? interpolate<SavedPattern>(part, ref, () => (pattern ? [{ pattern: [saved] }] : [saved]))
-          : [{ pattern: part.pattern.flatMap((text) => interpolate(text, ref, () => [saved])) }],
-      );
-    }
-    return parts;
-  };
   const ordinaryText = (parts: (string | SavedPattern)[]) =>
     parts.flatMap((part) => (typeof part === 'string' ? [part] : part.pattern));
+
+  // Expand references in each saved value before joining the surrounding text.
+  // A variable may refer to a later or earlier declaration in the dashboard.
+  const substituteOrdinary = (source: string, parents: string[] = []): (string | SavedPattern)[] =>
+    interpolate<SavedPattern>(source, known, (match) => {
+      const name = (match[1] ?? match[3] ?? match[5])!;
+      const value = varValues[name]!;
+      if (typeof value !== 'string') return ['${' + name + '}'];
+      if (parents.includes(name)) return [match[0]];
+      const parts = substituteOrdinary(value, [...parents, name]);
+      return value === '.*' || value.includes('|') ? [{ pattern: ordinaryText(parts) }] : parts;
+    });
 
   const stringLiteral = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/.source;
   const label = '(?:' + stringLiteral + '|(?:[a-zA-Z_0-9]|' + known.source + ')+)';

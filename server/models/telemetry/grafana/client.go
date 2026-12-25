@@ -607,6 +607,12 @@ func currentValues(raw json.RawMessage, variableType string) []string {
 	}
 	var arr []string
 	if err := json.Unmarshal(raw, &arr); err == nil {
+		if variableType != "textbox" && len(arr) > 0 {
+			arr = slices.DeleteFunc(arr, func(value string) bool { return value == "" })
+			if len(arr) == 0 {
+				return nil
+			}
+		}
 		return arr
 	}
 	return nil

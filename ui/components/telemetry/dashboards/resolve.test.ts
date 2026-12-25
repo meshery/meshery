@@ -67,15 +67,17 @@ describe('buildVarValues', () => {
     },
   );
 
-  it('keeps reference boundaries inside saved aliases and next to literal suffixes', () => {
-    const values = buildVarValues([
+  it('keeps reference boundaries inside saved aliases in either declaration order', () => {
+    const vars: TemplateVar[] = [
       { name: 'alias', current: ['$job${suffix}'] },
       { name: 'suffix', type: 'textbox', current: [''] },
       { name: 'job', type: 'query', current: ['api'] },
-    ]);
-    expect(resolveExpr('up{"$job${suffix}_label"="${alias}_blue"}', values, win)).toBe(
-      'up{"api_label"="api_blue"}',
-    );
+    ];
+    for (const ordered of [vars, [...vars].reverse()]) {
+      expect(
+        resolveExpr('up{"$job${suffix}_label"="${alias}_blue"}', buildVarValues(ordered), win),
+      ).toBe('up{"api_label"="api_blue"}');
+    }
   });
 
   it('keeps the caller’s variable order when building references', () => {

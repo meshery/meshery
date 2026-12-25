@@ -246,6 +246,8 @@ func TestCurrentValues(t *testing.T) {
 		{"empty string", `""`, nil},
 		{"single string", `"node-1"`, []string{"node-1"}},
 		{"multi value", `["node-1","node-2"]`, []string{"node-1", "node-2"}},
+		{"empty query entry", `[""]`, nil},
+		{"mixed query entries", `["", "node-1", "", "node-2"]`, []string{"node-1", "node-2"}},
 		{"empty array", `[]`, []string{}},
 		{"unexpected number", `5`, nil},
 	}
@@ -255,6 +257,11 @@ func TestCurrentValues(t *testing.T) {
 				t.Errorf("currentValues(%s) = %#v, want %#v", tc.raw, got, tc.want)
 			}
 		})
+	}
+	for _, raw := range []string{`""`, `[""]`} {
+		if got := currentValues(json.RawMessage(raw), "textbox"); !reflect.DeepEqual(got, []string{""}) {
+			t.Errorf("textbox currentValues(%s) = %#v, want one empty string", raw, got)
+		}
 	}
 }
 
