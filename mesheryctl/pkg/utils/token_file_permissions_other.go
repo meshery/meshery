@@ -4,6 +4,10 @@ package utils
 
 import "os"
 
+func createPrivateKubeconfigFile(dir string) (*os.File, error) {
+	return os.CreateTemp(dir, ".kubeconfig-*.tmp")
+}
+
 func writeTokenFile(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, tokenFileMode)
 	if err != nil {
