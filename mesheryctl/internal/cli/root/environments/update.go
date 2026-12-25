@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	mErrors "github.com/meshery/meshkit/errors"
@@ -97,6 +98,13 @@ mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --de
 			return wrapUpdateError(environmentID, err)
 		}
 
+		// The Local Provider's GET does not filter by orgId, so an environment
+		// of another organization can come back. Stop instead of updating it
+		// there, as the Environments page does when the organization differs.
+		if current.OrganizationID != uuid.Nil && !strings.EqualFold(current.OrganizationID.String(), updateEnvironmentFlags.OrgID) {
+			return utils.ErrInvalidArgument(fmt.Errorf("environment %s belongs to organization %s, not %s\n\nPass the environment's organization with --orgId", environmentID, current.OrganizationID, updateEnvironmentFlags.OrgID))
+		}
+
 		payload := environment.EnvironmentPayload{
 			Name:        current.Name,
 			Description: current.Description,
@@ -107,7 +115,7 @@ mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --de
 			payload.Name = strings.TrimSpace(updateEnvironmentFlags.Name)
 		}
 		if cmd.Flags().Changed("description") {
-			payload.Description = updateEnvironmentFlags.Description
+			payload.Description = strings.TrimSpace(updateEnvironmentFlags.Description)
 		}
 
 		body, err := json.Marshal(payload)

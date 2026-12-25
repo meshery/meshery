@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -79,6 +80,20 @@ func TestUpdateEnvironment(t *testing.T) {
 				"description":    "moved to the new region",
 				"organizationId": updateOrgID,
 			},
+		},
+		{
+			name:    "description is trimmed",
+			args:    []string{"update", updateEnvID, "--description", "  staging  ", "--orgId", updateOrgID},
+			getCode: 200, getBody: stored, putCode: 200,
+			wantSent: map[string]any{"name": "staging", "description": "staging"},
+		},
+		{
+			name:    "an environment of another organization is not updated",
+			args:    []string{"update", updateEnvID, "--name", "x", "--orgId", updateOrgID},
+			getCode: 200, getBody: strings.Replace(stored, updateOrgID, "7b1e6f3a-9c2d-4e5f-8a7b-6c5d4e3f2a1b", 1),
+			noPut:       true,
+			wantErrCode: utils.ErrInvalidArgumentCode,
+			wantErrText: "environment " + updateEnvID + " belongs to organization 7b1e6f3a-9c2d-4e5f-8a7b-6c5d4e3f2a1b, not " + updateOrgID,
 		},
 		{
 			name:    "missing environment is reported, nothing is sent",
