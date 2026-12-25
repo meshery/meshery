@@ -9,6 +9,7 @@ import (
 var (
 	ErrCreateEnvironmentCode     = "mesheryctl-1195"
 	ErrEnvironmentConnectionCode = "mesheryctl-1299"
+	ErrUpdateEnvironmentCode     = "mesheryctl-1301"
 )
 
 // errCreateEnvironment keeps the status code and the message the server sent
@@ -49,6 +50,22 @@ func errEnvironmentConnection(action, environmentID, connectionID string, cause 
 		e.LongDescription[0] += ": " + description
 	} else if cause != nil {
 		e.LongDescription[0] += ": " + cause.Error()
+	}
+	return e
+}
+
+// errUpdateEnvironment keeps the status code and the message the server sent
+// back (carried by cause), so the user can see why the update was refused.
+func errUpdateEnvironment(environmentID string, cause error) error {
+	e := errors.New(ErrUpdateEnvironmentCode, errors.Alert,
+		[]string{"Failed to update environment"},
+		[]string{"There was an error while updating the environment"},
+		[]string{"Meshery Server refused or failed the update; its message is shown above", " The environment does not exist or is not visible to you"},
+		[]string{"Act on the server's message and try again", " If the environment is missing, check its ID with `mesheryctl environment list --orgId [orgId]`"},
+	)
+	e.ShortDescription[0] += " " + environmentID
+	if description := errors.GetLDescription(cause); description != "" {
+		e.LongDescription[0] += ": " + description
 	}
 	return e
 }
