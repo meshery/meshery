@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -306,11 +307,19 @@ func TestEventHelpers_NilAndTypedNilProvider(t *testing.T) {
 			})
 
 			t.Run("persistAndPublish", func(t *testing.T) {
+				before := *event
 				h.persistAndPublish(tc.provider, "", userID, event)
+				if !reflect.DeepEqual(before, *event) {
+					t.Fatalf("expected event to remain unchanged, got %+v (want %+v)", *event, before)
+				}
 			})
 
 			t.Run("persistAndPublishEvent", func(t *testing.T) {
+				before := *event
 				persistAndPublishEvent(log, tc.provider, "", nil, userID, event)
+				if !reflect.DeepEqual(before, *event) {
+					t.Fatalf("expected event to remain unchanged, got %+v (want %+v)", *event, before)
+				}
 			})
 		})
 	}
