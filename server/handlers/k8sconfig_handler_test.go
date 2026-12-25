@@ -764,8 +764,10 @@ func (m *mockReimportProvider) GetConnectionByID(token string, connectionID core
 	return &connections.Connection{ID: m.connectionID, Status: connections.DISCOVERED}, 0, nil
 }
 
-// LoadAllK8sContext reports no saved contexts, so the delete path's background
-// MeshSync flush has nothing to reconcile.
+func (m *mockReimportProvider) GetK8sContext(string, string) (models.K8sContext, error) {
+	return models.K8sContext{}, nil
+}
+
 func (m *mockReimportProvider) LoadAllK8sContext(token string) ([]*models.K8sContext, error) {
 	return nil, nil
 }
@@ -786,6 +788,10 @@ func (m *mockReimportProvider) UpdateConnectionStatusByID(token string, connecti
 
 func (m *mockReimportProvider) UpdateConnectionStatusIf(token string, connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
 	return true, &connections.Connection{ID: m.connectionID, Status: newStatus}, nil
+}
+
+func (m *mockReimportProvider) PersistSystemEvent(event events.Event) (models.PersistedEvent, error) {
+	return m.PersistEvent(event, "")
 }
 
 func (m *mockReimportProvider) PersistEvent(event events.Event, _ string) (models.PersistedEvent, error) {
@@ -903,15 +909,6 @@ users:
 	})
 }
 
-// TestK8SConfigHandler_ReimportReportsStoredConnectionStatus pins issue #26856:
-// a re-import of a kubeconfig whose cluster is already saved keeps the stored
-// connection's status, because SaveConnection returns the existing row rather
-// than the DISCOVERED payload the import built. Every one of those statuses has
-// to be reported in one of the response lists. With a switch that handled only
-// CONNECTED, IGNORED and DISCOVERED, a disconnected, not-found, registered,
-// maintenance or deleted connection produced four empty lists, and the UI
-// wizard and `mesheryctl connection create` reported that nothing had been
-// imported for a cluster that is already saved.
 func TestK8SConfigHandler_ReimportReportsStoredConnectionStatus(t *testing.T) {
 	authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
 	connID := core.Uuid(uuid.Must(uuid.NewV4()))
@@ -934,18 +931,23 @@ users:
     token: token-existing
 `)
 
-	for _, status := range []connections.ConnectionStatus{
-		connections.DISCOVERED,
-		connections.REGISTERED,
-		connections.DISCONNECTED,
-		connections.NOTFOUND,
-		connections.MAINTENANCE,
-		// DELETED shares the same default branch; it is left out here because
-		// the delete transition starts a background MeshSync flush that needs a
-		// database this handler test does not provide.
+	for _, tc := range []struct {
+		status     connections.ConnectionStatus
+		registered int
+	}{
+		{connections.DISCOVERED, 1},
+		{connections.REGISTERED, 1},
+		{connections.DISCONNECTED, 1},
+		{connections.NOTFOUND, 1},
+		{connections.MAINTENANCE, 1},
+		{connections.DELETED, 0},
+		{connections.ConnectionStatus("unknown"), 0},
 	} {
-		status := status
+		status := tc.status
 		t.Run(string(status), func(t *testing.T) {
+			if got := k8sImportReportsAsRegistered(status); got != (tc.registered == 1) {
+				t.Fatalf("registered classification for %s: got %v", status, got)
+			}
 			h := newTestHandler(t, map[string]models.Provider{}, "")
 			h.config.K8scontextChannel = &models.K8scontextChan{}
 			h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{
@@ -969,9 +971,12 @@ users:
 			if len(resp.ErroredContexts) != 0 {
 				t.Fatalf("expected no errored contexts, got %d: %+v", len(resp.ErroredContexts), resp.ErroredContexts)
 			}
-			if len(resp.RegisteredContexts) != 1 {
+			if len(resp.RegisteredContexts) != tc.registered {
 				t.Fatalf("expected the re-imported context to be reported as registered, got registered=%d connected=%d ignored=%d errored=%d",
 					len(resp.RegisteredContexts), len(resp.ConnectedContexts), len(resp.IgnoredContexts), len(resp.ErroredContexts))
+			}
+			if tc.registered == 0 {
+				return
 			}
 			if got := resp.RegisteredContexts[0].ConnectionID; got != connID.String() {
 				t.Fatalf("expected connection ID %s on the reported context, got %q", connID.String(), got)

@@ -344,20 +344,7 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 				saveK8sContextResponse.RegisteredContexts = append(saveK8sContextResponse.RegisteredContexts, *ctx)
 				metadata["description"] = fmt.Sprintf("Connection registered with kubernetes context \"%s\" at %s.", ctx.Name, ctx.Server)
 
-			default:
-				// SaveConnection returns the row that is already saved, and its
-				// status, when the deterministic context ID collides with an
-				// existing connection. A re-import of a cluster Meshery already
-				// knows therefore arrives here with that stored status
-				// (REGISTERED, DISCONNECTED, NOTFOUND, MAINTENANCE, DELETED) or
-				// with a status added later. Every one of them is an existing
-				// connection and belongs in the registered list: with cases only
-				// for CONNECTED, IGNORED and DISCOVERED the context landed in no
-				// list at all, the response carried four empty lists, and the UI
-				// wizard and `mesheryctl connection create` reported that nothing
-				// had been imported for a cluster that is already saved (issue
-				// #26856). The description names the stored status so the receipt
-				// does not claim a connection that is not connected.
+			case connections.REGISTERED, connections.DISCONNECTED, connections.NOTFOUND, connections.MAINTENANCE:
 				saveK8sContextResponse.RegisteredContexts = append(saveK8sContextResponse.RegisteredContexts, *ctx)
 				metadata["description"] = fmt.Sprintf("Connection with kubernetes context \"%s\" at %s already exists with status \"%s\".", ctx.Name, ctx.Server, status)
 			}
@@ -515,13 +502,13 @@ func retainSelectedContextMetadata(eventMetadata map[string]interface{}, context
 	}
 }
 
-// k8sImportReportsAsRegistered reports whether a saved connection is reported in
-// the registered list of a Kubernetes import response. Only the connected and
-// ignored states have a list of their own; every other status is an existing
-// connection that this import did not connect, including the statuses
-// SaveConnection preserves when the cluster is already saved.
 func k8sImportReportsAsRegistered(status connections.ConnectionStatus) bool {
-	return status != connections.CONNECTED && status != connections.IGNORED
+	switch status {
+	case connections.DISCOVERED, connections.REGISTERED, connections.DISCONNECTED, connections.NOTFOUND, connections.MAINTENANCE:
+		return true
+	default:
+		return false
+	}
 }
 
 // k8sEventMetadataHasError reports whether any per-context entry in a Kubernetes
