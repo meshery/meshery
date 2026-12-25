@@ -71,6 +71,9 @@ describe('whole-value backtick interpolation', () => {
     expect(() => resolveExpr('up{pod=$a$b}', vars, win)).toThrow(matcherBacktickError);
     expect(() => resolveExpr('up{$open$inner$close="x"}', vars, win)).toThrow(matcherBacktickError);
     expect(() => resolveExpr('up{pod=prefix_$q}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{prefix_$q="x"}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{prefix_$q!="x"}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{${q}_suffix="x"}', vars, win)).toThrow(matcherBacktickError);
   });
 
   it('rejects embedded backticks in Custom-All matcher values and label names', () => {
@@ -81,11 +84,15 @@ describe('whole-value backtick interpolation', () => {
 
     expect(() => resolveExpr('up{pod=$scope}', vars, win)).toThrow(matcherBacktickError);
     expect(() => resolveExpr('up{$scope="x"}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{prefix_$scope="x"}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{prefix_$scope!="x"}', vars, win)).toThrow(matcherBacktickError);
+    expect(() => resolveExpr('up{${scope}_suffix="x"}', vars, win)).toThrow(matcherBacktickError);
   });
 
   it('preserves valid whole-value backtick interpolation', () => {
     expect(resolveExpr('up{pod=$q}', { q: '`ok`' }, win)).toBe('up{pod=`ok`}');
     expect(resolveExpr('up{$q="x"}', { q: '`ok`' }, win)).toBe('up{`ok`="x"}');
+    expect(resolveExpr('up{prefix_$q="x"}', { q: '`ok`' }, win)).toBe('up{prefix_`ok`="x"}');
 
     const vars = buildVarValues([
       { name: 'inner', type: 'query', current: ['ok'] },
@@ -97,7 +104,9 @@ describe('whole-value backtick interpolation', () => {
   });
 });
 
-it('preserves embedded backticks inside ordinary quoted matcher values', () => {
+it('preserves embedded backticks inside ordinary quoted matcher values and label names', () => {
   expect(resolveExpr('up{pod="$q"}', { q: 'a`b' }, win)).toBe('up{pod="a`b"}');
   expect(resolveExpr("up{pod='$q'}", { q: 'a`b' }, win)).toBe("up{pod='a`b'}");
+  expect(resolveExpr('up{"$q"="x"}', { q: '`a`b`' }, win)).toBe('up{"`a`b`"="x"}');
+  expect(resolveExpr("up{'$q'=\"x\"}", { q: '`a`b`' }, win)).toBe("up{'`a`b`'=\"x\"}");
 });
