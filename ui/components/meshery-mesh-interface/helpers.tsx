@@ -203,6 +203,33 @@ function uniqueCandidates(previousItems, used) {
   return candidates;
 }
 
+function countMatchingNumericArrays(value, previousValue, schema) {
+  if (isNumericArraySchema(schema)) {
+    return sameArrayValue(value, previousValue) ? 1 : 0;
+  }
+  if (!isPlainObject(schema)) return 0;
+  if (schema.type === 'array') {
+    if (Array.isArray(schema.items) || !Array.isArray(value) || !Array.isArray(previousValue)) {
+      return 0;
+    }
+    const length = Math.min(value.length, previousValue.length);
+    let score = 0;
+    for (let index = 0; index < length; index += 1) {
+      score += countMatchingNumericArrays(value[index], previousValue[index], schema.items);
+    }
+    return score;
+  }
+  if (!isPlainObject(value) || !isPlainObject(previousValue)) return 0;
+  let score = 0;
+  for (const [key, childValue] of Object.entries(value)) {
+    if (!Object.prototype.hasOwnProperty.call(previousValue, key)) continue;
+    const childSchema = getPropertySchema(schema, key, value);
+    if (!childSchema) continue;
+    score += countMatchingNumericArrays(childValue, previousValue[key], childSchema);
+  }
+  return score;
+}
+
 function alignPreviousItems(value, previousItems, itemSchema) {
   const aligned = value.map(() => []);
   if (!Array.isArray(previousItems) || previousItems.length === 0) return aligned;
@@ -265,21 +292,63 @@ function alignPreviousItems(value, previousItems, itemSchema) {
     const matchedCandidates = Array.from(new Set([...changedCandidates, ...unchangedCandidates]));
     if (matchedCandidates.length > 0) {
       aligned[index] = matchedCandidates.map((candidateIndex) => previousItems[candidateIndex]);
-      return;
     }
-    // No matching strategy identified a previous item. An item at an existing
-    // position is an edited row whose non-numeric and numeric content both
-    // changed; keep its previous item so untouched arrays can still be
-    // recognized per array. Items beyond the previous length are genuinely new.
-    if (!used[index]) {
-      used[index] = true;
-      aligned[index] = [previousItems[index]];
-    } else {
-      const unusedCandidates = uniqueCandidates(previousItems, used);
-      if (unusedCandidates.length > 0) {
-        aligned[index] = unusedCandidates.map((candidateIndex) => previousItems[candidateIndex]);
+  });
+
+  const claimed = new Set();
+  aligned.forEach((candidates) => {
+    candidates.forEach((candidate) => {
+      const candidateIndex = previousItems.indexOf(candidate);
+      if (candidateIndex !== -1) claimed.add(candidateIndex);
+    });
+  });
+  used.forEach((isUsed, index) => {
+    if (isUsed) claimed.add(index);
+  });
+
+  const unresolvedRows = [];
+  value.forEach((_, index) => {
+    if (aligned[index].length > 0) return;
+    unresolvedRows.push(index);
+  });
+
+  const availableCandidates = previousItems
+    .map((_, index) => index)
+    .filter((index) => !claimed.has(index));
+
+  const scoredPairs = [];
+  unresolvedRows.forEach((rowIndex) => {
+    availableCandidates.forEach((candidateIndex) => {
+      const score = countMatchingNumericArrays(
+        value[rowIndex],
+        previousItems[candidateIndex],
+        itemSchema,
+      );
+      if (score > 0) {
+        scoredPairs.push({
+          rowIndex,
+          candidateIndex,
+          score,
+          distance: Math.abs(rowIndex - candidateIndex),
+        });
       }
-    }
+    });
+  });
+
+  scoredPairs.sort((left, right) => {
+    if (right.score !== left.score) return right.score - left.score;
+    if (left.distance !== right.distance) return left.distance - right.distance;
+    if (left.rowIndex !== right.rowIndex) return left.rowIndex - right.rowIndex;
+    return left.candidateIndex - right.candidateIndex;
+  });
+
+  const assignedRows = new Set();
+  const assignedCandidates = new Set();
+  scoredPairs.forEach(({ rowIndex, candidateIndex }) => {
+    if (assignedRows.has(rowIndex) || assignedCandidates.has(candidateIndex)) return;
+    assignedRows.add(rowIndex);
+    assignedCandidates.add(candidateIndex);
+    aligned[rowIndex] = [previousItems[candidateIndex]];
   });
 
   return aligned;
