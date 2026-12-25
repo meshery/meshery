@@ -747,6 +747,15 @@ func (m *mockReimportProvider) SaveK8sContext(token string, k8sContext models.K8
 	return connections.Connection{ID: m.connectionID, Status: connections.DISCOVERED}, nil
 }
 
+type mockStatusReimportProvider struct {
+	mockReimportProvider
+	status connections.ConnectionStatus
+}
+
+func (m *mockStatusReimportProvider) SaveK8sContext(token string, k8sContext models.K8sContext, metadata map[string]any) (connections.Connection, error) {
+	return connections.Connection{ID: m.connectionID, Status: m.status}, nil
+}
+
 func (m *mockReimportProvider) GetConnectionByID(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
 	return &connections.Connection{ID: m.connectionID, Status: connections.DISCOVERED}, 0, nil
 }
@@ -872,4 +881,89 @@ users:
 			t.Fatalf("expected server https://127.0.0.1:6443, got %s", initializedCtx.K8sContext.Server)
 		}
 	})
+}
+
+// TestK8SConfigHandler_ReimportListsContextsInExistingStatuses pins issue #26856:
+// re-uploading a kubeconfig for a cluster whose existing connection is in any
+// non-connected state must still list the context with its connection ID,
+// instead of returning four empty lists (which makes the UI report that nothing
+// was imported).
+func TestK8SConfigHandler_ReimportListsContextsInExistingStatuses(t *testing.T) {
+	authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+	connID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	kubeconfig := []byte(`apiVersion: v1
+kind: Config
+current-context: reimported
+clusters:
+- cluster:
+    server: https://127.0.0.1:6443
+  name: reimported
+contexts:
+- context:
+    cluster: reimported
+    user: reimported-user
+  name: reimported
+users:
+- name: reimported-user
+  user:
+    token: token-reimported
+`)
+
+	statuses := []connections.ConnectionStatus{
+		connections.DISCOVERED,
+		connections.REGISTERED,
+		connections.DISCONNECTED,
+		connections.NOTFOUND,
+		connections.MAINTENANCE,
+		connections.CONNECTED,
+		connections.IGNORED,
+	}
+
+	for _, status := range statuses {
+		t.Run(string(status), func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			h.config.K8scontextChannel = &models.K8scontextChan{}
+			h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{
+				ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
+			}
+			provider := &mockStatusReimportProvider{
+				mockReimportProvider: mockReimportProvider{connectionID: connID},
+				status:               status,
+			}
+
+			req := uploadKubeconfigRequest(t, "/api/system/kubernetes", kubeconfig)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rec := httptest.NewRecorder()
+
+			h.K8SConfigHandler(rec, req, nil, authUser, provider)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
+			}
+
+			var resp SaveK8sContextResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("unmarshal response: %v", err)
+			}
+
+			total := len(resp.RegisteredContexts) + len(resp.ConnectedContexts) +
+				len(resp.IgnoredContexts) + len(resp.ErroredContexts)
+			if total != 1 {
+				t.Fatalf("expected 1 context in response for status %s, got %d: %+v", status, total, resp)
+			}
+
+			var listed models.K8sContext
+			switch status {
+			case connections.CONNECTED:
+				listed = resp.ConnectedContexts[0]
+			case connections.IGNORED:
+				listed = resp.IgnoredContexts[0]
+			default:
+				listed = resp.RegisteredContexts[0]
+			}
+			if listed.ConnectionID != connID.String() {
+				t.Fatalf("expected connection ID %s, got %q", connID.String(), listed.ConnectionID)
+			}
+		})
+	}
 }

@@ -343,6 +343,15 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 			case connections.DISCOVERED:
 				saveK8sContextResponse.RegisteredContexts = append(saveK8sContextResponse.RegisteredContexts, *ctx)
 				metadata["description"] = fmt.Sprintf("Connection registered with kubernetes context \"%s\" at %s.", ctx.Name, ctx.Server)
+
+			default:
+				// Re-importing a cluster whose existing connection is in a
+				// non-connected state (disconnected, not found, registered,
+				// maintenance, ...) keeps that status in SaveK8sContext. List
+				// it as a registered context instead of dropping it from every
+				// response list, with a description that reflects the status.
+				saveK8sContextResponse.RegisteredContexts = append(saveK8sContextResponse.RegisteredContexts, *ctx)
+				metadata["description"] = fmt.Sprintf("Connection with status %s exists for kubernetes context \"%s\" at %s.", status, ctx.Name, ctx.Server)
 			}
 
 			// A context flagged unreachable during discovery still registers as a
@@ -416,7 +425,7 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 			if refreshErr != nil {
 				ctx.ImportError = fmt.Sprintf("Failed to refresh Kubernetes context \"%s\": %v", ctx.Name, refreshErr)
 				metadata["error"] = refreshErr
-				if status == connections.DISCOVERED && len(saveK8sContextResponse.RegisteredContexts) > 0 {
+				if isRegisteredK8sContextStatus(status) && len(saveK8sContextResponse.RegisteredContexts) > 0 {
 					saveK8sContextResponse.RegisteredContexts[len(saveK8sContextResponse.RegisteredContexts)-1].ImportError = ctx.ImportError
 				} else if status == connections.CONNECTED && len(saveK8sContextResponse.ConnectedContexts) > 0 {
 					saveK8sContextResponse.ConnectedContexts[len(saveK8sContextResponse.ConnectedContexts)-1].ImportError = ctx.ImportError
@@ -496,6 +505,15 @@ func retainSelectedContextMetadata(eventMetadata map[string]interface{}, context
 			delete(eventMetadata, name)
 		}
 	}
+}
+
+// isRegisteredK8sContextStatus reports whether a saved connection status is
+// reported in the RegisteredContexts list of a kubeconfig import response.
+// Re-imports keep the existing connection status, which may be any state other
+// than CONNECTED or IGNORED; all of them must still appear in one of the
+// response lists so clients do not report that nothing was imported (issue #26856).
+func isRegisteredK8sContextStatus(status connections.ConnectionStatus) bool {
+	return status != connections.CONNECTED && status != connections.IGNORED
 }
 
 // k8sEventMetadataHasError reports whether any per-context entry in a Kubernetes
