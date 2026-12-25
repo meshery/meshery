@@ -94,6 +94,15 @@ func NewRequest(method string, url string, body io.Reader) (*http.Request, error
 // because MakeRequest replaces that policy.
 const maxRedirects = 10
 
+func hasStrictDryRun(rawQuery string) bool {
+	vals, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return false
+	}
+	dryRun := vals["dryRun"]
+	return len(dryRun) == 1 && dryRun[0] == "true"
+}
+
 // MakeRequest sends an HTTP request, validates the response, and returns the response or an error.
 func MakeRequest(req *http.Request) (*http.Response, error) {
 	// net/http follows a 301, 302 or 303 answer to a request other than GET or
@@ -110,6 +119,9 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 			if next.Method != via[0].Method {
 				refused = next
 				return http.ErrUseLastResponse
+			}
+			if hasStrictDryRun(via[0].URL.RawQuery) && !hasStrictDryRun(next.URL.RawQuery) {
+				return fmt.Errorf("refused redirect from %s to %s because it dropped dryRun=true", via[0].URL.String(), next.URL.String())
 			}
 			return nil
 		},

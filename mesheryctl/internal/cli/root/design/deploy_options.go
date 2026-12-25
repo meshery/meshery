@@ -117,7 +117,10 @@ func (o *designDeployOptions) applyQueryParams(baseURL string) string {
 func checkWaitResponse(action string, body []byte) error {
 	var results map[string]json.RawMessage
 	if err := json.Unmarshal(body, &results); err != nil {
-		return nil
+		return utils.ErrUnmarshal(fmt.Errorf("wait response is not a JSON object: %w", err))
+	}
+	if results == nil {
+		return utils.ErrUnmarshal(fmt.Errorf("wait response is not a JSON object"))
 	}
 
 	keys := make([]string, 0, len(results))

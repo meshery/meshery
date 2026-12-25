@@ -136,7 +136,7 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/pattern/deploy",
 			func(req *http.Request) (*http.Response, error) {
 				gotQuery = req.URL.RawQuery
-				return httpmock.NewStringResponse(http.StatusOK, "ok"), nil
+				return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
 			})
 
 		out := captureLogger(t)
@@ -235,7 +235,7 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/pattern/deploy",
 			func(req *http.Request) (*http.Response, error) {
 				gotQuery = req.URL.RawQuery
-				return httpmock.NewStringResponse(http.StatusOK, "ok"), nil
+				return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
 			})
 
 		out := captureLogger(t)
@@ -290,7 +290,7 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodDelete, testContext.BaseURL+"/api/pattern/deploy",
 			func(req *http.Request) (*http.Response, error) {
 				gotQuery = req.URL.RawQuery
-				return httpmock.NewStringResponse(http.StatusOK, "ok"), nil
+				return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
 			})
 
 		out := captureLogger(t)
@@ -586,6 +586,38 @@ func TestDesignCommandsWaitAndDryRun(t *testing.T) {
 				}
 				require.NoError(t, err)
 				assert.Contains(t, out.String(), tc.wantSuccess)
+			})
+		}
+	})
+
+	t.Run("wait returns error when HTTP 200 body is not a JSON object", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{name: "non-JSON body", body: "<html>ok</html>"},
+			{name: "null JSON body", body: "null"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				testContext := utils.InitTestEnvironment(t)
+				t.Cleanup(func() {
+					utils.StopMockery(t)
+					utils.ResetCommandFlags(DesignCmd, t)
+					resetVariables()
+				})
+				previousToken := utils.TokenFlag
+				utils.TokenFlag = utils.GetToken(t)
+				t.Cleanup(func() { utils.TokenFlag = previousToken })
+
+				httpmock.RegisterResponder(http.MethodPost, testContext.BaseURL+"/api/pattern/deploy",
+					httpmock.NewStringResponder(http.StatusOK, tc.body))
+
+				out := captureLogger(t)
+				DesignCmd.SetArgs([]string{"deploy", "-f", samplePath, "--skip-save", "--wait"})
+				err := DesignCmd.Execute()
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "wait response is not a JSON object")
+				assert.NotContains(t, out.String(), "design deployed")
 			})
 		}
 	})

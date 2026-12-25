@@ -219,3 +219,96 @@ func TestMakeRequestStopsRedirectLoops(t *testing.T) {
 		t.Errorf("error %q does not mention %q", err.Error(), want)
 	}
 }
+
+func TestMakeRequestRefusesRedirectDroppingDryRun(t *testing.T) {
+	_ = SetupMeshkitLoggerTesting(t, false)
+
+	tests := []struct {
+		name       string
+		method     string
+		targetPath string
+		wantAllow  bool
+	}{
+		{
+			name:       "POST dryRun=true redirected without dryRun is refused",
+			method:     http.MethodPost,
+			targetPath: "/target",
+			wantAllow:  false,
+		},
+		{
+			name:       "DELETE dryRun=true redirected with dryRun=false is refused",
+			method:     http.MethodDelete,
+			targetPath: "/target?dryRun=false",
+			wantAllow:  false,
+		},
+		{
+			name:       "POST dryRun=true redirected with duplicate conflicting dryRun is refused",
+			method:     http.MethodPost,
+			targetPath: "/target?dryRun=true&dryRun=false",
+			wantAllow:  false,
+		},
+		{
+			name:       "POST dryRun=true redirected preserving dryRun=true is followed",
+			method:     http.MethodPost,
+			targetPath: "/target?dryRun=true",
+			wantAllow:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var targetHits atomic.Int32
+			r := mux.NewRouter()
+			r.HandleFunc("/start", func(w http.ResponseWriter, req *http.Request) {
+				http.Redirect(w, req, tt.targetPath, http.StatusTemporaryRedirect)
+			})
+			r.HandleFunc("/target", func(w http.ResponseWriter, _ *http.Request) {
+				targetHits.Add(1)
+				w.WriteHeader(http.StatusOK)
+				_, _ = fmt.Fprint(w, `{}`)
+			})
+
+			server := httptest.NewServer(r)
+			t.Cleanup(server.Close)
+
+			transport := &trackingTransport{base: http.DefaultTransport}
+			previousTransport := http.DefaultTransport
+			http.DefaultTransport = transport
+			t.Cleanup(func() { http.DefaultTransport = previousTransport })
+
+			req, err := http.NewRequest(tt.method, server.URL+"/start?dryRun=true", strings.NewReader(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			resp, err := MakeRequest(req)
+			if tt.wantAllow {
+				if err != nil {
+					t.Fatalf("MakeRequest: %v", err)
+				}
+				SafeClose(resp.Body)
+				if resp.StatusCode != http.StatusOK {
+					t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+				}
+				if got := targetHits.Load(); got != 1 {
+					t.Errorf("target handler ran %d time(s), want 1", got)
+				}
+				return
+			}
+
+			if resp != nil {
+				SafeClose(resp.Body)
+				t.Errorf("got response %d, want nil", resp.StatusCode)
+			}
+			if got := targetHits.Load(); got != 0 {
+				t.Errorf("target handler ran %d time(s), want 0", got)
+			}
+			if err == nil || !strings.Contains(err.Error(), "dropped dryRun=true") {
+				t.Fatalf("expected redirect refusal error mentioning dropped dryRun=true, got %v", err)
+			}
+			if transport.body == nil || !transport.body.closed {
+				t.Error("redirect response body was not closed")
+			}
+		})
+	}
+}
