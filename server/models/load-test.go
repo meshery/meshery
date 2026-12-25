@@ -117,6 +117,9 @@ type MesheryResult struct {
 	Owner     string `json:"owner,omitempty"`
 }
 
+// millisecondsPerSecond converts Fortio latencies, which are reported in seconds.
+const millisecondsPerSecond = 1000
+
 // ConvertToSpec - converts meshery result to SMP
 func (m *MesheryResult) ConvertToSpec(log logger.Handler) (*PerformanceSpec, error) {
 	if m == nil || m.Result == nil {
@@ -156,34 +159,26 @@ func (m *MesheryResult) ConvertToSpec(log logger.Handler) (*PerformanceSpec, err
 		return nil, ErrResultData()
 	}
 
-	// b.SMPVersion = MoreDetails.SmiVersion
-	b.SMPVersion = "test_smp_version"
-	b.id = "test_id"
-	b.labels = map[string]string{"test_label": "test_value"}
 	b.StartTime = result.StartTime
 	b.EndTime = result.StartTime.Add(result.ActualDuration)
 	if result.DurationHistogram != nil {
 		b.Latencies = &LatenciesMs{
-			Min:     result.DurationHistogram.Min,
-			Max:     result.DurationHistogram.Max,
-			Average: result.DurationHistogram.Avg,
+			Min:     result.DurationHistogram.Min * millisecondsPerSecond,
+			Max:     result.DurationHistogram.Max * millisecondsPerSecond,
+			Average: result.DurationHistogram.Avg * millisecondsPerSecond,
 		}
 		for _, p := range result.DurationHistogram.Percentiles {
 			switch p.Percentile {
 			case 50:
-				b.Latencies.P50 = p.Value
+				b.Latencies.P50 = p.Value * millisecondsPerSecond
 			case 90:
-				b.Latencies.P90 = p.Value
+				b.Latencies.P90 = p.Value * millisecondsPerSecond
 			case 99:
-				b.Latencies.P99 = p.Value
+				b.Latencies.P99 = p.Value * millisecondsPerSecond
 			}
 		}
 	}
 	b.ActualQPS = result.ActualQPS
-	b.DetailsURI = "test_details"
-	b.TestID = "test_test_id"
-	b.MeshConfigID = "test_meshconfigID"
-	b.EnvID = "test_envID"
 	// b.LoadGenerator = loadGenerator
 	// b.Client.Connections = result.NumThreads
 	// b.Client.Internal = false
