@@ -4423,11 +4423,7 @@ func (l *RemoteProvider) ShareDesign(req *http.Request) (int, error) {
 	}()
 
 	rawURL := fmt.Sprintf("%s%s", l.RemoteProviderURL, ep)
-	remoteProviderURL, err := url.Parse(rawURL)
-	if err == nil && (remoteProviderURL.Scheme != "http" && remoteProviderURL.Scheme != "https" || remoteProviderURL.Host == "") {
-		err = fmt.Errorf("invalid remote provider URL %q", rawURL)
-	}
-
+	remoteProviderURL, err := parseAbsoluteHTTPURL(rawURL)
 	if err != nil {
 		return http.StatusInternalServerError, ErrUrlParse(err)
 	}
@@ -6499,11 +6495,7 @@ func (l *RemoteProvider) ShareFilter(req *http.Request) (int, error) {
 	}()
 
 	rawURL := fmt.Sprintf("%s%s", l.RemoteProviderURL, ep)
-	remoteProviderURL, err := url.Parse(rawURL)
-	if err == nil && (remoteProviderURL.Scheme != "http" && remoteProviderURL.Scheme != "https" || remoteProviderURL.Host == "") {
-		err = fmt.Errorf("invalid remote provider URL %q", rawURL)
-	}
-
+	remoteProviderURL, err := parseAbsoluteHTTPURL(rawURL)
 	if err != nil {
 		return http.StatusInternalServerError, ErrUrlParse(err)
 	}

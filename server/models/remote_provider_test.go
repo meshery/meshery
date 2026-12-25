@@ -13,6 +13,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/httputil"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/viper"
 	"golang.org/x/oauth2"
 )
@@ -743,6 +744,43 @@ func TestRemoteProviderShareMethodsReturnBadRequestOnBodyReadError(t *testing.T)
 
 			if forwardedRequests.Load() != 0 {
 				t.Error("request was forwarded despite body read failure")
+			}
+		})
+	}
+}
+
+func TestRemoteProviderShareMethodsRejectURLWithoutHostname(t *testing.T) {
+	tests := []struct {
+		name    string
+		feature Feature
+		share   func(*RemoteProvider, *http.Request) (int, error)
+	}{
+		{
+			name:    "ShareDesign",
+			feature: ShareDesigns,
+			share:   (*RemoteProvider).ShareDesign,
+		},
+		{
+			name:    "ShareFilter",
+			feature: ShareFilters,
+			share:   (*RemoteProvider).ShareFilter,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := newTestRemoteProvider(t, "http://:8080")
+			provider.Capabilities = Capabilities{{Feature: tc.feature, Endpoint: "/share"}}
+
+			status, err := tc.share(provider, httptest.NewRequest(http.MethodPost, "/share", nil))
+			if status != http.StatusInternalServerError {
+				t.Errorf("status = %d, want %d", status, http.StatusInternalServerError)
+			}
+			if err == nil {
+				t.Fatal("expected an error for a URL without a hostname")
+			}
+			if code := meshkiterrors.GetCode(err); code != ErrUrlParseCode {
+				t.Errorf("error code = %q, want %q: %v", code, ErrUrlParseCode, err)
 			}
 		})
 	}
