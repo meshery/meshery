@@ -1576,6 +1576,45 @@ connection:
       description: Show the statuses a connection can move to from its current status, or move it to one of them
       usage: mesheryctl connection transition [connection-name|connection-id] [status]
       example: mesheryctl connection transition [connection-name|connection-id] connected
+connection-meshsync:
+  name: connection meshsync
+  description: View the Kubernetes resources discovered by MeshSync
+  usage: mesheryctl connection meshsync [command]
+  subcommands:
+    list:
+      name: list
+      description: List the Kubernetes resources discovered by MeshSync
+      usage: mesheryctl connection meshsync list [flags]
+      example: mesheryctl connection meshsync list --kind Pod --namespace default
+      flags:
+        kind:
+          name: -k, --kind
+          description: Show only resources of this kind (repeatable)
+          usage: mesheryctl connection meshsync list --kind [kind]
+        namespace:
+          name: -n, --namespace
+          description: Show only resources in this namespace, and the namespace itself (repeatable)
+          usage: mesheryctl connection meshsync list --namespace [namespace]
+        model:
+          name: -m, --model
+          description: Show only resources of this model (repeatable)
+          usage: mesheryctl connection meshsync list --model [model]
+        search:
+          name: -s, --search
+          description: Show only resources whose name matches
+          usage: mesheryctl connection meshsync list --search [text]
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl connection meshsync list --page [page-number]
+        pagesize:
+          name: --pagesize
+          description: Number of resources per page (default 10)
+          usage: mesheryctl connection meshsync list --pagesize [number]
+        count:
+          name: -c, --count
+          description: Display the number of discovered resources only
+          usage: mesheryctl connection meshsync list --count
 event:
   name: event
   description: View the events recorded by Meshery

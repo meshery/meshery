@@ -1,0 +1,5 @@
+[H[JTotal number of resources: 2
+Page: 2
+ID                                    NAME                    NAMESPACE  KIND       API VERSION  
+6c1e4a2b-9d3f-4e5a-8b7c-1d2e3f4a5b6c  nginx-7c5ddbdf54-x2v9q  default    Pod        v1           
+7d2f5b3c-0e4a-4f6b-9c8d-2e3f4a5b6c7d  default                 N/A        Namespace  v1           
