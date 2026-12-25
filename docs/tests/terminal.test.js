@@ -74,7 +74,7 @@ test('lineDataToElements preserves HTML-like payloads as text and handles 0/null
   assert.equal(undef.textContent, '');
 });
 
-test('lineDataToElements and _attributes ignore inherited properties and escape attribute values', () => {
+test('lineDataToElements ignores inherited properties and passes special characters via setAttribute', () => {
   const { instance } = loadTermynal();
   const proto = { inherited: 'should-not-appear' };
   const line = Object.create(proto);
@@ -85,15 +85,16 @@ test('lineDataToElements and _attributes ignore inherited properties and escape 
   const [el] = instance.lineDataToElements([line]);
   assert.equal(el.attributes.has('data-ty-inherited'), false);
   assert.equal(el.getAttribute('data-ty-prompt'), 'a"b&c<d>e');
-
-  const attrs = instance._attributes(line);
-  assert.equal(attrs, 'data-ty="input" data-ty-prompt="a&quot;b&amp;c&lt;d&gt;e" ');
-  assert.equal(attrs.includes('inherited'), false);
-  assert.equal(attrs.includes('data-ty '), false);
+  assert.deepEqual(
+    Object.fromEntries(el.attributes),
+    { 'data-ty': 'input', 'data-ty-prompt': 'a"b&c<d>e' },
+  );
+  assert.equal(el.textContent, 'echo hi');
 });
 
-test('_attributes skips value so it never emits a bare prefix attribute', () => {
+test('lineDataToElements skips value-only objects without emitting a bare prefix attribute', () => {
   const { instance } = loadTermynal();
-  const attrs = instance._attributes({ value: 'hello world' });
-  assert.equal(attrs, '');
+  const [el] = instance.lineDataToElements([{ value: 'hello world' }]);
+  assert.equal(el.attributes.size, 0);
+  assert.equal(el.textContent, 'hello world');
 });

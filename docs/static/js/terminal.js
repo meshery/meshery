@@ -226,30 +226,6 @@ function inView(containerName) {
              return span;
          });
      }
- 
-     /**
-      * Helper function for generating escaped attributes string.
-      * 
-      * @param {Object} line - Line data object.
-      * @returns {string} - String of attributes.
-      */
-     _attributes(line) {
-         const escapeAttr = value => String(value)
-             .replace(/&/g, '&amp;')
-             .replace(/"/g, '&quot;')
-             .replace(/</g, '&lt;')
-             .replace(/>/g, '&gt;');
-         let attrs = '';
-         for (const prop of Object.keys(line)) {
-             if (prop === 'type') {
-                 attrs += `${this.pfx}="${escapeAttr(line[prop])}" `;
-             } else if (prop !== 'value') {
-                 attrs += `${this.pfx}-${prop}="${escapeAttr(line[prop])}" `;
-             }
-         }
- 
-         return attrs;
-     }
  }
 
 /**
