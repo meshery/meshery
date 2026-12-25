@@ -110,13 +110,12 @@ The dashboard library remains available for browsing while pin edits are disable
   saved selection. Otherwise it ignores **All**, uses the single remaining value,
   or joins multiple selections as regex alternatives, escaping each to match
   literally. If no selection remains, Meshery uses `.*`.
-  A saved value can reference other variables in any declaration order. For
-  example, with `alias` saved as `api${suffix}`, `job="$alias"` becomes
-  `job="api"` when the `suffix` text box is saved as an empty string and
-  `job=~"api.*"` when `suffix` has no saved selection.
-  Literal text in a promoted matcher stays literal: a dot in a saved prefix
-  matches a dot. If an ordinary alias expansion exceeds the query limit, the
-  panel reports a query error.
+  A saved value can reference other variables in any declaration order. With
+  `alias` saved as `api.v1${suffix}`, `job="$alias"` becomes `job="api.v1"`
+  when the `suffix` text box is saved as an empty string. With no saved
+  `suffix` selection, the matcher becomes `job=~"api\\.v1.*"`, with a literal
+  dot in `api.v1`. An explicit regex matcher such as `job=~"$alias"` expands
+  to `job=~"api.v1.*"` in that case, where the dot in `api.v1` is a wildcard.
   Inside a `label_replace` replacement string, Meshery escapes quotes,
   backslashes, and line feeds for `"` and `'` delimiters (preserving hex,
   Unicode, and octal escapes after an odd number of backslashes) in ordinary
@@ -139,8 +138,7 @@ The dashboard library remains available for browsing while pin edits are disable
   leaves an embedded backtick in the resolved raw string (including `=~`, `!~`,
   upgraded Custom all values, backtick-quoted label names, and unquoted
   matcher values and label names when an interpolated value or the combined
-  result is wrapped in backticks). Use an explicit
-  regex matcher when a dot by itself should act as a wildcard.
+  result is wrapped in backticks).
 - A **Custom all value** can also reference other variables. If a reference
   forms a cycle, expansion stops at the repeated variable. For
   example, if `region` contains `$primary` and `eu`, and `primary` is `us`, then
@@ -149,8 +147,11 @@ The dashboard library remains available for browsing while pin edits are disable
 - If a query fails or its result is missing, the panel shows any available
   data points alongside “Some panel queries failed.” followed by the error
   detail, including every distinct target datasource- or expression-resolution
-  error. An unsupported stat panel with available points shows its calculation
-  message alongside that warning.
+  error. “Grafana variable expansion exceeds the query limit” identifies a
+  target that exceeded the limit while expanding saved variables, including
+  references in Custom all values or `label_replace` replacement strings. An
+  unsupported stat panel with available points shows its calculation message
+  alongside that warning.
   If a query fails and the panel has no data points, it shows the full query
   error when available, or “Failed to load panel data” otherwise. This error takes
   precedence over the calculation message in that state.
