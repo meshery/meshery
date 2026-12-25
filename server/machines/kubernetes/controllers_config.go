@@ -56,7 +56,8 @@ type controllersConfigRetry struct {
 // Applies for one connection run one after another, and each reads the settings
 // when its turn comes. The last one to run therefore always writes the newest
 // saved settings, however long its caller took to get here. If the settings
-// can't be read, nothing is written and a pending retry is left alone.
+// can't be read, nothing is written, and the background retry tries again. A
+// retry that is already pending is left alone, it reads the same settings.
 //
 // prepare runs with those settings before they are applied, still in turn. An
 // apply whose connection was disconnected, or left operator mode, while it waited
@@ -82,11 +83,18 @@ func (m *MachineCtx) ApplyControllersConfig(
 	if skip() {
 		return nil, nil
 	}
+	if apply == nil {
+		apply = models.ApplyControllersConfigToCluster
+	}
 	if read == nil {
 		read = func() (*controllersconfig.MesheryControllersConfig, error) { return nil, nil }
 	}
+	generation, pending := m.controllersConfigRetryState()
 	merged, err := read()
 	if err != nil {
+		if !pending {
+			m.startControllersConfigRetry(lifecycle, generation, read, apply)
+		}
 		return nil, err
 	}
 	var kubeClient *mesherykube.Client
@@ -99,11 +107,8 @@ func (m *MachineCtx) ApplyControllersConfig(
 	if skip() {
 		return nil, nil
 	}
-	if apply == nil {
-		apply = models.ApplyControllersConfigToCluster
-	}
 	// Stopping a retry that is still reading can take as long as that read.
-	generation := m.replaceControllersConfigRetry()
+	generation = m.replaceControllersConfigRetry()
 	if skip() {
 		return nil, nil
 	}
@@ -129,6 +134,15 @@ func (m *MachineCtx) leftOperatorMode() bool {
 // will not start a new retry.
 func (m *MachineCtx) StopControllersConfigRetry() {
 	m.replaceControllersConfigRetry()
+}
+
+// controllersConfigRetryState returns the current generation and whether a retry
+// is pending. A stop changes the generation, so a retry that is started with the
+// one from before the stop does not run.
+func (m *MachineCtx) controllersConfigRetryState() (generation uint64, pending bool) {
+	m.controllersConfigRetryLock.Lock()
+	defer m.controllersConfigRetryLock.Unlock()
+	return m.controllersConfigGeneration, m.controllersConfigRetry != nil
 }
 
 // replaceControllersConfigRetry stops the pending retry and returns the

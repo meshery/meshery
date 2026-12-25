@@ -521,11 +521,12 @@ cluster) are **skipped and reported** in `ControllersConfigApplyResult.Skipped`,
 not treated as errors. When a skipped target has settings waiting for it,
 `Pending` is also set and `MachineCtx.ApplyControllersConfig` keeps retrying in
 the background until Meshery Operator has created the target and the settings
-are applied. Each connection has at most one such retry. It ends when a newer
-save or apply reaches the connection (even one that fails before the cluster
-write), when the deployment mode changes, when the connection is disconnected or
-deleted, or after an hour. After that the settings are applied on the next save
-or reconnect.
+are applied. It also starts when the saved settings could not be read. Each
+connection has at most one such retry. It ends when a newer apply is about to
+write to the cluster, when the deployment mode changes, when the connection is
+disconnected or deleted, or after an hour. After that the settings are applied on
+the next save or reconnect. An apply that fails before it writes leaves a pending
+retry running, which reads the newest settings anyway.
 
 Applies for one connection run one after another, and each one reads the saved
 settings when its turn comes. The retry reads them again for every attempt. The
@@ -628,7 +629,9 @@ failed attachment). `reconcileMeshsyncDeploymentMode` callers
 reconciliation is skipped (or fails) and defer reconciliation to the next
 connect. Operator-mode `MachineCtx.ApplyControllersConfig` runs
 outside that lifecycle lock because it can take up to two minutes; the
-two-minute limit starts when the apply's turn comes, not while it waits. The handler
+two-minute limit covers only the cluster write. It starts after the apply has
+had its turn, read the saved settings, prepared the cluster and stopped the old
+retry. The handler
 checks `IsDisconnected` before starting the apply, but a disconnect can race
 after that check, so an in-flight cluster apply may still complete after
 disconnect. Its success event is published only if a subsequent

@@ -345,10 +345,6 @@ func (h *Handler) applyControllersConfigToConnection(
 		return
 	}
 
-	// A pending retry carries older settings. Stop it here, so it also ends
-	// when this apply fails before it reaches the cluster.
-	machineCtx.StopControllersConfigRetry()
-
 	merged, _, err := ctrlHelper.ResolveControllersConfigForConnection(metadata)
 	if err != nil {
 		h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to resolve the connection's controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})

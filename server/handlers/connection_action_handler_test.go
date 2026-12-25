@@ -471,9 +471,9 @@ func TestApplyControllersConfigToConnection_SkipsTheChartAfterAReconnect(t *test
 	}
 }
 
-// A newer save that fails before it reaches the cluster must still end the
-// retry that carries the older settings.
-func TestApplyControllersConfigToConnection_FailedApplyEndsOlderRetry(t *testing.T) {
+// An apply that fails before it reaches the cluster must not end the pending
+// retry. The retry reads the settings again, so it still brings the newest ones.
+func TestApplyControllersConfigToConnection_FailedApplyKeepsThePendingRetry(t *testing.T) {
 	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
 	t.Cleanup(s.machineCtx.StopControllersConfigRetry)
 	retryPending := func() bool {
@@ -486,14 +486,14 @@ func TestApplyControllersConfigToConnection_FailedApplyEndsOlderRetry(t *testing
 		t.Fatalf("apply: %v", err)
 	}
 	if !retryPending() {
-		t.Fatal("no retry to end")
+		t.Fatal("no retry is pending")
 	}
 
 	s.handler.applyControllersConfigToConnection(context.Background(), s.connID,
 		core.Map{connections.ControllersConfigMetadataKey: "not json"}, "", s.userID, s.provider,
 		func() *events.EventBuilder { return events.NewEvent().ActedUpon(s.connID).FromOwner(s.userID) })
-	if retryPending() {
-		t.Fatal("the retry with the older settings is still pending")
+	if !retryPending() {
+		t.Fatal("the failed apply ended the pending retry")
 	}
 }
 

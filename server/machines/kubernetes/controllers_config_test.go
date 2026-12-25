@@ -675,6 +675,46 @@ func TestApplyControllersConfig_FailedReadKeepsThePendingRetry(t *testing.T) {
 
 // Every concurrent stop has to wait until the running attempt has exited, so
 // none of them returns while it can still write to the cluster.
+func TestApplyControllersConfig_RetriesAfterAFailedRead(t *testing.T) {
+	cluster := newLateDeploymentCluster(t)
+	cluster.deploy()
+	m := cluster.machine()
+	t.Cleanup(m.StopControllersConfigRetry)
+
+	failure := errors.New("provider unreachable")
+	var reads atomic.Int32
+	read := func() (*controllersconfig.MesheryControllersConfig, error) {
+		if reads.Add(1) == 1 {
+			return nil, failure
+		}
+		return &controllersconfig.MesheryControllersConfig{
+			Meshsync: &controllersconfig.MeshSyncConfig{OutputNamespaces: []string{"team-a"}},
+		}, nil
+	}
+	if _, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), nil, read, nil); !errors.Is(err, failure) {
+		t.Fatalf("err = %v, want the failed read", err)
+	}
+	waitUntil(t, "the retry to finish", func() bool { return !m.controllersConfigRetryPending() })
+	if _, patches := cluster.state(); len(patches) != 1 || !strings.Contains(patches[0], "--outputNamespaces=team-a") {
+		t.Fatalf("patches = %v, want the saved output namespace once the read works", patches)
+	}
+}
+
+// A mode switch or disconnect during the failing read has the last word.
+func TestApplyControllersConfig_NoRetryWhenStoppedDuringAFailedRead(t *testing.T) {
+	m := &MachineCtx{}
+	_, err := m.ApplyControllersConfig(context.Background(), m.LifecycleContext(), nil, func() (*controllersconfig.MesheryControllersConfig, error) {
+		m.StopControllersConfigRetry()
+		return nil, errors.New("provider unreachable")
+	}, nil)
+	if err == nil {
+		t.Fatal("want the failed read")
+	}
+	if m.controllersConfigRetryPending() {
+		t.Fatal("a retry was started after the stop")
+	}
+}
+
 func TestStopControllersConfigRetry_ConcurrentStopsWaitForRunningAttempt(t *testing.T) {
 	cluster := newLateDeploymentCluster(t)
 	m := cluster.machine()
