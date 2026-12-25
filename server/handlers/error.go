@@ -1451,7 +1451,7 @@ func ErrAdapterExists(location string) error {
 		ErrAdapterExistsCode,
 		errors.Alert,
 		[]string{"Adapter is already connected"},
-		[]string{fmt.Sprintf("An adapter at %s is already connected, so nothing was added", location)},
+		[]string{"An adapter at this address is already connected, so nothing was added.", fmt.Sprintf("Address: %s", location)},
 		[]string{"The same host and port was submitted again, for example by connecting an adapter that is already connected"},
 		[]string{"Use the adapter that is already connected, or connect an adapter at a different host or port"},
 	)

@@ -8316,15 +8316,16 @@
       ]
     },
     {
-      "code": "meshery-server-1536",
+      "code": "meshery-server-1539",
       "moniker": "ErrAdapterExistsCode",
       "component": {
         "name": "meshery-server",
         "type": "component"
       },
-      "numericCode": "1536",
+      "numericCode": "1539",
       "severity": "alert",
       "shortDescription": "Adapter is already connected",
+      "longDescription": "An adapter at this address is already connected, so nothing was added.",
       "probableCause": [
         "The same host and port was submitted again, for example by connecting an adapter that is already connected"
       ],

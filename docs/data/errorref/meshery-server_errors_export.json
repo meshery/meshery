@@ -4697,11 +4697,11 @@
         "probable_cause": "The save was called with a nil pattern",
         "suggested_remediation": "Pass a pattern to the save"
       },
-      "1536": {
+      "1539": {
         "name": "ErrAdapterExistsCode",
-        "code": "1536",
+        "code": "1539",
         "severity": "Alert",
-        "long_description": "",
+        "long_description": "An adapter at this address is already connected, so nothing was added.",
         "short_description": "Adapter is already connected",
         "probable_cause": "The same host and port was submitted again, for example by connecting an adapter that is already connected",
         "suggested_remediation": "Use the adapter that is already connected, or connect an adapter at a different host or port"
