@@ -2,8 +2,10 @@ package models
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
@@ -217,23 +219,47 @@ func TestMesheryK8sContextPersister_GuardsNilDB(t *testing.T) {
 // such as "name" sorts ascending rather than falling back to updated_at desc.
 func TestGetMesheryK8sContexts_SingleTokenOrder(t *testing.T) {
 	persister := newK8sContextPersister(t, true)
-	for _, c := range []K8sContext{{ID: "1", Name: "zebra"}, {ID: "2", Name: "alpha"}} {
+	older := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	newer := older.Add(time.Hour)
+	for _, c := range []K8sContext{
+		{ID: "1", Name: "alpha", CreatedAt: &older, UpdatedAt: &older},
+		{ID: "2", Name: "zebra", CreatedAt: &newer, UpdatedAt: &newer},
+	} {
 		if err := persister.DB.Create(&c).Error; err != nil {
 			t.Fatalf("failed to seed context %s: %v", c.Name, err)
 		}
 	}
 
-	resp, err := persister.GetMesheryK8sContexts("", "name", 0, 10)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
+	cases := []struct {
+		name  string
+		order string
+		want  []string
+	}{
+		{name: "bare column name", order: "name", want: []string{"alpha", "zebra"}},
+		{name: "bare camelCase column", order: "createdAt", want: []string{"alpha", "zebra"}},
+		{name: "disallowed bare column falls back", order: "unknown", want: []string{"zebra", "alpha"}},
 	}
 
-	var page MesheryK8sContextPage
-	if err := json.Unmarshal(resp, &page); err != nil {
-		t.Fatalf("failed to decode page: %v", err)
-	}
-	if len(page.Contexts) != 2 || page.Contexts[0].Name != "alpha" || page.Contexts[1].Name != "zebra" {
-		t.Fatalf("expected [alpha, zebra], got %+v", page.Contexts)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := persister.GetMesheryK8sContexts("", tc.order, 0, 10)
+			if err != nil {
+				t.Fatalf("expected no error, got %v", err)
+			}
+
+			var page MesheryK8sContextPage
+			if err := json.Unmarshal(resp, &page); err != nil {
+				t.Fatalf("failed to decode page: %v", err)
+			}
+			if len(page.Contexts) != len(tc.want) {
+				t.Fatalf("expected %d contexts, got %+v", len(tc.want), page.Contexts)
+			}
+			for i, wantName := range tc.want {
+				if page.Contexts[i].Name != wantName {
+					t.Fatalf("order %q: expected %v, got [%s, %s]", tc.order, tc.want, page.Contexts[0].Name, page.Contexts[1].Name)
+				}
+			}
+		})
 	}
 }
 
@@ -269,7 +295,18 @@ func TestGetMesheryK8sContext_FallbackAndErrorPropagation(t *testing.T) {
 	}
 
 	unmigrated := newK8sContextPersister(t, false)
+	var queryCount int
+	if err := unmigrated.DB.Callback().Query().Before("gorm:query").Register("count_queries", func(*gorm.DB) {
+		queryCount++
+	}); err != nil {
+		t.Fatalf("failed to register query callback: %v", err)
+	}
 	if _, err := unmigrated.GetMesheryK8sContext("ctx-1"); err == nil {
 		t.Fatal("expected an error on unmigrated database")
+	} else if errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("expected non-ErrRecordNotFound error, got %v", err)
+	}
+	if queryCount != 1 {
+		t.Fatalf("expected 1 query (no connection_id fallback on DB error), got %d", queryCount)
 	}
 }

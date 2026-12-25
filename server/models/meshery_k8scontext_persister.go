@@ -41,6 +41,9 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, 
 		return nil, ErrDBConnection
 	}
 
+	if fields := strings.Fields(order); len(fields) == 1 {
+		order = fields[0] + " asc"
+	}
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 
 	orderCol := clause.OrderByColumn{
@@ -52,10 +55,10 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, 
 	}
 
 	if order != "" {
-		parts := strings.Fields(order)
-		if len(parts) >= 1 {
+		parts := strings.Split(order, " ")
+		if len(parts) == 2 {
 			orderCol.Column.Name = parts[0]
-			orderCol.Desc = len(parts) == 2 && strings.ToLower(parts[1]) == "desc"
+			orderCol.Desc = strings.ToLower(parts[1]) == "desc"
 		}
 	}
 
