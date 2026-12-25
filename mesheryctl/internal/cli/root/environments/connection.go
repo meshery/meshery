@@ -20,6 +20,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta3/connection"
 	"github.com/spf13/cobra"
 )
@@ -87,7 +88,10 @@ mesheryctl environment connection list [environmentId] --page 2 --pagesize 5
 			IsPage:   cmd.Flags().Changed("page"),
 		}
 		if err := display.ListAsyncPagination(data, environmentConnectionRows); err != nil {
-			return errEnvironmentConnection("list the connections of", args[0], "", err)
+			if isServerRefusal(err) {
+				return errEnvironmentConnection("list the connections of", args[0], "", err)
+			}
+			return err
 		}
 		return nil
 	},
@@ -109,7 +113,10 @@ mesheryctl environment connection add [environmentId] [connectionId]
 	RunE: func(cmd *cobra.Command, args []string) error {
 		resp, err := api.Add(environmentConnectionsPath(args[0])+"/"+args[1], nil, nil)
 		if err != nil {
-			return errEnvironmentConnection("assign connection to", args[0], args[1], err)
+			if isServerRefusal(err) {
+				return errEnvironmentConnection("assign connection to", args[0], args[1], err)
+			}
+			return err
 		}
 		defer utils.SafeClose(resp.Body)
 
@@ -133,7 +140,10 @@ mesheryctl environment connection remove [environmentId] [connectionId]
 	RunE: func(cmd *cobra.Command, args []string) error {
 		resp, err := api.Delete(environmentConnectionsPath(args[0]) + "/" + args[1])
 		if err != nil {
-			return errEnvironmentConnection("remove connection from", args[0], args[1], err)
+			if isServerRefusal(err) {
+				return errEnvironmentConnection("remove connection from", args[0], args[1], err)
+			}
+			return err
 		}
 		defer utils.SafeClose(resp.Body)
 
@@ -158,6 +168,17 @@ func environmentConnectionArgs(args []string, want int, usage string) error {
 		}
 	}
 	return nil
+}
+
+// isServerRefusal reports whether err is Meshery Server turning the request
+// down (a 404 or another failed status, also when paging wrapped it). Login,
+// network and server-side failures keep their own code and remedy instead.
+func isServerRefusal(err error) bool {
+	switch meshkiterrors.GetCode(err) {
+	case utils.ErrFailReqStatusCode, utils.ErrNotFoundCode, display.ErrPaginationCode:
+		return true
+	}
+	return false
 }
 
 func environmentConnectionsPath(environmentID string) string {

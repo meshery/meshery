@@ -109,6 +109,16 @@ func TestEnvironmentConnection(t *testing.T) {
 			IsOutputGolden:   true,
 		},
 		{
+			Name:           "a login or server failure keeps its own error",
+			Args:           []string{"connection", "add", connectionTestEnvID, connectionTestConnID},
+			HttpMethod:     "POST",
+			HttpStatusCode: 500,
+			URL:            pairPath,
+			Fixture:        "connection.error.response.golden",
+			ExpectError:    true,
+			ExpectedError:  utils.ErrMesheryServerInternalError(errors.New("connection not found")),
+		},
+		{
 			Name:          "remove without IDs",
 			Args:          []string{"connection", "remove"},
 			ExpectError:   true,
