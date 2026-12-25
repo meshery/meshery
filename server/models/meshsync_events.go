@@ -286,14 +286,27 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
-		result := mh.dbHandler.Create(&obj)
-		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
-		// Try to update object if Create fails. If MeshSync is restarted, on initial sync the discovered data will have eventType as ADD, but the database would already have the data, leading to conflicts hence try to update the object in such cases.
-		if result.Error != nil {
-			if err := mh.replaceMeshsyncResource(&obj); err != nil {
+		meshsyncmodel.SetID(&obj)
+		stored, err := mh.meshsyncResourceExists(obj.ID)
+		if err != nil {
+			return ErrDBRead(err)
+		}
+		if !stored {
+			// A DELETED event leaves the object's child rows behind (#23837). Clear
+			// them so this object does not keep the deleted object's metadata, which
+			// persistStoreUpdate compares a snapshot against.
+			if err := mh.recreateMeshsyncResource(&obj); err != nil {
 				return ErrDBPut(err)
 			}
+		} else if err := mh.replaceMeshsyncResource(&obj); err != nil {
+			// If MeshSync is restarted, its initial sync sends ADDED for objects
+			// already stored, so update them.
+			return ErrDBPut(err)
 		}
+		// Send only once the row is stored: registration deletes the row of an
+		// object it converts to a connection, without the database lock, so a
+		// row stored after that delete would outlive the conversion.
+		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
 	case broker.Update:
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
@@ -332,22 +345,34 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 		return ErrDBRead(result.Error)
 	}
 	exists := result.RowsAffected != 0
+	recreated := false
 	if exists {
 		stored := cached.KubernetesResourceMeta
-		// The row ID omits the UID. Require the same object incarnation before
-		// comparing versions so a replay cannot overwrite a recreated object.
-		if stored == nil || incoming.UID == "" || incoming.UID != stored.UID ||
+		if stored == nil || incoming.UID == "" || stored.UID == "" ||
 			object.ClusterID == "" || object.ClusterID != cached.ClusterID ||
 			object.APIVersion != cached.APIVersion || object.Kind != cached.Kind ||
 			incoming.Namespace != stored.Namespace || incoming.Name != stored.Name {
 			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: identity mismatch", object.Kind, incoming.Namespace, incoming.Name)
 			return nil
 		}
+		// The row ID omits the UID, so an object deleted and created again under
+		// the same name maps to the stored row. Its replacement always has a higher
+		// resource version than any copy of the deleted object, so a newer snapshot
+		// replaces the row, and a replay of the deleted object is dropped.
+		recreated = incoming.UID != stored.UID
 
 		order, err := resourceversion.CompareResourceVersion(incoming.ResourceVersion, stored.ResourceVersion)
 		// Store replies carry no request correlation or freshness marker.
 		if err != nil {
-			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: incomparable resource version", object.Kind, incoming.Namespace, incoming.Name)
+			if recreated {
+				mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: different UID and resource versions not comparable: %v", object.Kind, incoming.Namespace, incoming.Name, err)
+				return nil
+			}
+			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: incomparable resource version: %v", object.Kind, incoming.Namespace, incoming.Name, err)
+			return nil
+		}
+		if recreated && order <= 0 {
+			mh.log.Debugf("Dropped MeshSync snapshot for %s %s/%s: different UID and older or equal resource version", object.Kind, incoming.Namespace, incoming.Name)
 			return nil
 		}
 		if order < 0 {
@@ -364,12 +389,18 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 	object.Model = model
 
 	action := "Added"
-	if exists {
+	if recreated {
+		if err := mh.recreateMeshsyncResource(object); err != nil {
+			return ErrDBPut(err)
+		}
+		action = "Replaced"
+	} else if exists {
 		if err := mh.replaceMeshsyncResource(object); err != nil {
 			return ErrDBPut(err)
 		}
 		action = "Updated"
-	} else if err := mh.dbHandler.Create(object).Error; err != nil {
+	} else if err := mh.recreateMeshsyncResource(object); err != nil {
+		// No row is stored, but child rows a DELETED event left behind can be.
 		return ErrDBPut(err)
 	}
 
@@ -445,6 +476,36 @@ func (mh *MeshsyncDataHandler) replaceMeshsyncResource(obj *meshsyncmodel.Kubern
 			}
 		}
 		return tx.Session(&gorm.Session{FullSaveAssociations: true}).Updates(obj).Error
+	})
+}
+
+// meshsyncResourceExists reports whether a resource row is stored under id.
+func (mh *MeshsyncDataHandler) meshsyncResourceExists(id string) (bool, error) {
+	var count int64
+	err := mh.dbHandler.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", id).Count(&count).Error
+	return count > 0, err
+}
+
+// recreateMeshsyncResource stores obj in place of anything stored under its row
+// ID, in one transaction. It deletes the row and every child row before creating
+// obj, so nothing of an object deleted under the same name survives:
+// replaceMeshsyncResource would keep any field obj leaves empty, and creating
+// over child rows a DELETED event left behind keeps those rows (#23837).
+func (mh *MeshsyncDataHandler) recreateMeshsyncResource(obj *meshsyncmodel.KubernetesResource) error {
+	meshsyncmodel.SetID(obj)
+	if obj.ID == "" || obj.KubernetesResourceMeta == nil {
+		return fmt.Errorf("cannot replace MeshSync resource without an identity and metadata")
+	}
+	return mh.dbHandler.Transaction(func(tx *gorm.DB) error {
+		for _, child := range meshSyncResourceChildModels() {
+			if err := tx.Where("id = ?", obj.ID).Delete(child).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("id = ?", obj.ID).Delete(&meshsyncmodel.KubernetesResource{}).Error; err != nil {
+			return err
+		}
+		return tx.Create(obj).Error
 	})
 }
 
