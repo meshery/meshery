@@ -91,6 +91,7 @@ const ObjectFieldTemplate = ({
             >
               <IconButton
                 className="object-property-expand"
+                aria-label={`Add ${titleStr || 'property'}`}
                 onClick={typeof onAddProperty === 'function' ? onAddProperty : undefined}
                 disabled={disabled || readonly}
               >
@@ -108,7 +109,12 @@ const ObjectFieldTemplate = ({
           ) : (
             Object.keys(properties).length > 0 && (
               <Grid2>
-                <IconButton className="object-property-expand" onClick={() => setShow(!show)}>
+                <IconButton
+                  className="object-property-expand"
+                  aria-label={`${show ? 'Collapse' : 'Expand'} ${titleStr || 'section'}`}
+                  aria-expanded={show}
+                  onClick={() => setShow(!show)}
+                >
                   {show ? (
                     <ExpandLessIcon style={iconMedium} fill="gray" />
                   ) : (
