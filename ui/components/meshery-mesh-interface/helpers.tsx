@@ -32,7 +32,8 @@ export function recursiveCleanObject(obj) {
 
 /**
  * recursiveCleanObjectExceptEmptyArray will take an object and will remove all
- * of the "falsy" objects except empty array
+ * of the "falsy" objects except empty array, and will prune empty object
+ * elements inside arrays.
  * @param {*} obj object that needs to be cleaned
  */
 export function recursiveCleanObjectExceptEmptyArray(obj) {
