@@ -39,7 +39,7 @@ In most cases, you can add this signoff to your commit automatically with the
 <code>-s</code> or <code>--signoff</code> flag to <code>git commit</code>. You must use your real name and a reachable email
 address (sorry, no pseudonyms or anonymous contributions). An example of signing off on a commit:
 
-<pre><code>$ git commit -s -m “my commit message w/signoff”</code></pre>
+<pre><code>$ git commit -s -m "my commit message w/signoff"</code></pre>
 </li>
 
 <li>
