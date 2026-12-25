@@ -150,6 +150,7 @@ func TestConfigureDockerServicesMountsKubeconfig(t *testing.T) {
 			want := map[string]string{
 				"/home/appuser/.kube":           filepath.Join(home, ".kube"),
 				"/home/appuser/.meshery/config": "meshery-config",
+				"/var/run/docker.sock":          filepath.Clean("/var/run/docker.sock"),
 			}
 			if runtime.GOOS != "windows" {
 				want[filepath.Join(home, ".minikube")] = filepath.Join(home, ".minikube")
