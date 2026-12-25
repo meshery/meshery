@@ -4,6 +4,7 @@ on:
     paths:
       - 'ui/**'
       - 'provider-ui/**'
+      - '.github/workflows/eslint-gh.yml'
 
 permissions:
   contents: read
