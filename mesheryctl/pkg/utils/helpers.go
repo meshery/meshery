@@ -679,9 +679,9 @@ func TruncateID(id string) string {
 	return id[:8]
 }
 
-// FormatTime formats a nullable timestamp with layout, returning fallback when t is nil.
+// FormatTime formats a nullable timestamp with layout, returning fallback when t is nil or zero.
 func FormatTime(t *time.Time, layout, fallback string) string {
-	if t == nil {
+	if t == nil || t.IsZero() {
 		return fallback
 	}
 	return t.Format(layout)

@@ -554,6 +554,7 @@ func TestTruncateID(t *testing.T) {
 
 func TestFormatTime(t *testing.T) {
 	ts := time.Date(2025, time.January, 2, 3, 4, 5, 0, time.UTC)
+	zero := time.Time{}
 	tests := []struct {
 		name     string
 		ts       *time.Time
@@ -562,6 +563,7 @@ func TestFormatTime(t *testing.T) {
 		want     string
 	}{
 		{name: "nil timestamp returns fallback", ts: nil, layout: "01-02-2006", fallback: "N/A", want: "N/A"},
+		{name: "zero timestamp returns fallback", ts: &zero, layout: "01-02-2006 15:04:05", fallback: "N/A", want: "N/A"},
 		{name: "non-nil date formatted", ts: &ts, layout: "01-02-2006", fallback: "N/A", want: "01-02-2025"},
 		{name: "non-nil datetime formatted", ts: &ts, layout: "01-02-2006 15:04:05", fallback: "N/A", want: "01-02-2025 03:04:05"},
 	}
