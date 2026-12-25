@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/meshery/meshery/server/models/connections"
@@ -14,6 +15,10 @@ import (
 // applications on the database
 type MesheryK8sContextPersister struct {
 	DB *database.Handler
+}
+
+func (mkcp *MesheryK8sContextPersister) hasDB() bool {
+	return mkcp != nil && mkcp.DB != nil && mkcp.DB.DB != nil
 }
 
 // MesheryK8sContextPage represents a page of contexts
@@ -32,6 +37,10 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContexts(search, order stri
 // GetMesheryK8sContextsWithStatus returns contexts filtered optionally by their connection status.
 // When status is empty, no connection status filter is applied.
 func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, order string, page, pageSize uint64, status string) ([]byte, error) {
+	if !mkcp.hasDB() {
+		return nil, ErrDBConnection
+	}
+
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 
 	orderCol := clause.OrderByColumn{
@@ -43,10 +52,10 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, 
 	}
 
 	if order != "" {
-		parts := strings.Split(order, " ")
-		if len(parts) == 2 {
+		parts := strings.Fields(order)
+		if len(parts) >= 1 {
 			orderCol.Column.Name = parts[0]
-			orderCol.Desc = strings.ToLower(parts[1]) == "desc"
+			orderCol.Desc = len(parts) == 2 && strings.ToLower(parts[1]) == "desc"
 		}
 	}
 
@@ -90,6 +99,9 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, 
 // ErrContextAlreadyPersisted when a context with that ID already exists.
 func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (connections.Connection, error) {
 	conn := connections.Connection{}
+	if !mkcp.hasDB() {
+		return conn, ErrDBConnection
+	}
 	if mkc.ID == "" {
 		id, err := K8sContextGenerateID(mkc)
 		if err != nil {
@@ -104,8 +116,12 @@ func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (c
 		var mesheryK8sContext K8sContext
 
 		// Check if there is already an entry for this context
-		if err := tx.First(&mesheryK8sContext, "id = ?", mkc.ID).Error; err == nil {
+		err := tx.First(&mesheryK8sContext, "id = ?", mkc.ID).Error
+		if err == nil {
 			return ErrContextAlreadyPersisted
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrDBRead(err)
 		}
 
 		return tx.Save(&mkc).Error
@@ -118,10 +134,16 @@ func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (c
 // to matching ConnectionID if no direct ID match is found.
 func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContext(id string) (K8sContext, error) {
 	var mesheryK8sContext K8sContext
+	if !mkcp.hasDB() {
+		return mesheryK8sContext, ErrDBConnection
+	}
 
 	err := mkcp.DB.Where("id = ?", id).First(&mesheryK8sContext).Error
 	if err == nil {
 		return mesheryK8sContext, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return mesheryK8sContext, err
 	}
 	err = mkcp.DB.Where("connection_id = ?", id).First(&mesheryK8sContext).Error
 	return mesheryK8sContext, err

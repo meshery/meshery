@@ -182,3 +182,94 @@ func TestGetMesheryK8sContextsWithStatus_FiltersByConnectionStatus(t *testing.T)
 		t.Errorf("expected ctx-1, got %s", pageSearch.Contexts[0].ID)
 	}
 }
+
+// TestMesheryK8sContextPersister_GuardsNilDB verifies that nil persisters or
+// persisters with a nil database handler return ErrDBConnection instead of panicking.
+func TestMesheryK8sContextPersister_GuardsNilDB(t *testing.T) {
+	cases := []struct {
+		name      string
+		persister *MesheryK8sContextPersister
+	}{
+		{name: "nil receiver", persister: nil},
+		{name: "nil handler", persister: &MesheryK8sContextPersister{}},
+		{name: "nil gorm DB", persister: &MesheryK8sContextPersister{DB: &database.Handler{}}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.persister.GetMesheryK8sContexts("", "", 0, 10); meshkiterrors.GetCode(err) != ErrDBConnectionCode {
+				t.Fatalf("GetMesheryK8sContexts: expected %s, got %v", ErrDBConnectionCode, err)
+			}
+			if _, err := tc.persister.GetMesheryK8sContextsWithStatus("", "", 0, 10, ""); meshkiterrors.GetCode(err) != ErrDBConnectionCode {
+				t.Fatalf("GetMesheryK8sContextsWithStatus: expected %s, got %v", ErrDBConnectionCode, err)
+			}
+			if _, err := tc.persister.SaveMesheryK8sContext(K8sContext{ID: "ctx-1"}); meshkiterrors.GetCode(err) != ErrDBConnectionCode {
+				t.Fatalf("SaveMesheryK8sContext: expected %s, got %v", ErrDBConnectionCode, err)
+			}
+			if _, err := tc.persister.GetMesheryK8sContext("ctx-1"); meshkiterrors.GetCode(err) != ErrDBConnectionCode {
+				t.Fatalf("GetMesheryK8sContext: expected %s, got %v", ErrDBConnectionCode, err)
+			}
+		})
+	}
+}
+
+// TestGetMesheryK8sContexts_SingleTokenOrder verifies that a bare column name
+// such as "name" sorts ascending rather than falling back to updated_at desc.
+func TestGetMesheryK8sContexts_SingleTokenOrder(t *testing.T) {
+	persister := newK8sContextPersister(t, true)
+	for _, c := range []K8sContext{{ID: "1", Name: "zebra"}, {ID: "2", Name: "alpha"}} {
+		if err := persister.DB.Create(&c).Error; err != nil {
+			t.Fatalf("failed to seed context %s: %v", c.Name, err)
+		}
+	}
+
+	resp, err := persister.GetMesheryK8sContexts("", "name", 0, 10)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	var page MesheryK8sContextPage
+	if err := json.Unmarshal(resp, &page); err != nil {
+		t.Fatalf("failed to decode page: %v", err)
+	}
+	if len(page.Contexts) != 2 || page.Contexts[0].Name != "alpha" || page.Contexts[1].Name != "zebra" {
+		t.Fatalf("expected [alpha, zebra], got %+v", page.Contexts)
+	}
+}
+
+// TestSaveMesheryK8sContext_PropagatesLookupError verifies that a non-ErrRecordNotFound
+// lookup error (here an unmigrated table) is returned as ErrDBRead.
+func TestSaveMesheryK8sContext_PropagatesLookupError(t *testing.T) {
+	persister := newK8sContextPersister(t, false)
+
+	_, err := persister.SaveMesheryK8sContext(K8sContext{ID: "ctx-1", Name: "test"})
+	if err == nil {
+		t.Fatal("expected an error for missing table")
+	}
+	if code := meshkiterrors.GetCode(err); code != ErrDBReadCode {
+		t.Fatalf("expected error code %s, got %s (%v)", ErrDBReadCode, code, err)
+	}
+}
+
+// TestGetMesheryK8sContext_FallbackAndErrorPropagation verifies connection_id fallback
+// on missing ID and immediate error return on DB failures.
+func TestGetMesheryK8sContext_FallbackAndErrorPropagation(t *testing.T) {
+	migrated := newK8sContextPersister(t, true)
+	connID := "11111111-1111-1111-1111-111111111111"
+	if err := migrated.DB.Create(&K8sContext{ID: "ctx-1", Name: "primary", ConnectionID: connID}).Error; err != nil {
+		t.Fatalf("failed to seed context: %v", err)
+	}
+
+	got, err := migrated.GetMesheryK8sContext(connID)
+	if err != nil {
+		t.Fatalf("expected fallback lookup by connection_id to succeed, got %v", err)
+	}
+	if got.ID != "ctx-1" {
+		t.Fatalf("expected ctx-1, got %s", got.ID)
+	}
+
+	unmigrated := newK8sContextPersister(t, false)
+	if _, err := unmigrated.GetMesheryK8sContext("ctx-1"); err == nil {
+		t.Fatal("expected an error on unmigrated database")
+	}
+}
