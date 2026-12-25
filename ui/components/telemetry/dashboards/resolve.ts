@@ -53,7 +53,11 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
   const references = variableReferences([...variables.keys()], true);
   const renderCustom =
     (root: string, allValue: string): RenderCustomAll =>
-    (quote, withWindow, replacement) => {
+    (quote, withWindow, charge, replacement) => {
+      const generated = (text: string) => {
+        charge(0, text.length, 0);
+        return text;
+      };
       const textOf = (parts: CustomAllPart[]) =>
         parts
           .map((part) =>
@@ -66,6 +70,7 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
         deferGlob = false,
         escapeLiteral = false,
       ): CustomAllPart[] => {
+        charge(parents.length, source.length);
         const render = ([
           ref,
           braced,
@@ -85,10 +90,11 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
           const defer = deferGlob || regex || current.length > 1;
           const values = current.map((value) => expand(value, path, defer, !defer));
           if (values.length === 1) {
-            return regex ? [quotedRegexValue(textOf(values[0]!), quote)] : values[0]!;
+            return regex ? [generated(quotedRegexValue(textOf(values[0]!), quote))] : values[0]!;
           }
-          if (!regex) return [{ glob: `{${values.map(textOf).join(',')}}` }];
-          const patterns = values.map((parts) => quotedRegexValue(textOf(parts), quote));
+          if (!regex) return [{ glob: generated(`{${values.map(textOf).join(',')}}`) }];
+          const patterns = values.map((parts) => generated(quotedRegexValue(textOf(parts), quote)));
+          charge(0, patterns.length + 1, 0);
           return ['(' + patterns.join('|') + ')'];
         };
         const format = deferGlob ? textOf : formatParts;
@@ -99,6 +105,7 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
           return [replacement(input, references, (match) => format(render(match)))];
         }
         const expanded = withWindow(source);
+        charge(0, Math.max(0, expanded.length - source.length), 0);
         if (!escapeLiteral) return interpolate(expanded, references, render);
         const parts: CustomAllPart[] = [];
         let offset = 0;
@@ -121,12 +128,12 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
           })
           .join('');
       const parts = expand(allValue, [root]);
-      const value = formatParts(parts);
+      const value = generated(formatParts(parts));
       const regex = parts
         .map((part) =>
           typeof part === 'string'
             ? part
-            : quotedRegexValue('literal' in part ? part.literal : part.glob, quote),
+            : generated(quotedRegexValue('literal' in part ? part.literal : part.glob, quote)),
         )
         .join('');
       const pattern = parts.some(

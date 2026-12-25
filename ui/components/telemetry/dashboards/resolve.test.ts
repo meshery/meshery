@@ -114,6 +114,26 @@ describe('buildVarValues', () => {
     expect(resolveExpr(query, empty, win)).toBe(`up{job${op}"api.v1"}`);
   });
 
+  it.each(['=', '!='])('keeps saved backslashes literal when promoting %s', (op) => {
+    const saved = String.raw`C:\x2e`;
+    const values = buildVarValues([
+      { name: 'alias', type: 'textbox', current: [saved + '${suffix}'] },
+      { name: 'suffix', type: 'textbox' },
+      { name: 'scope', current: ['$__all'], allValue: '-prod.*' },
+    ]);
+    const regexOp = op === '=' ? '=~' : '!~';
+    for (const scope of ['', '$scope']) {
+      const query = resolveExpr(String.raw`up{job${op}"\x41${'$alias' + scope}"}`, values, win);
+      expect(query.startsWith(`up{job${regexOp}"`)).toBe(true);
+      const pattern = JSON.parse(query.slice(query.indexOf('"'), -1));
+      const re = new RegExp(`^(?:${pattern})$`);
+      const labels = ['A' + saved + '-prod-1', 'AC:.-prod-1'];
+      expect(labels.filter((label) => re.test(label) === (op === '='))).toEqual([
+        labels[op === '=' ? 0 : 1],
+      ]);
+    }
+  });
+
   it('reuses a shared acyclic alias in a query', () => {
     let reads = 0;
     const vars = {
@@ -129,8 +149,42 @@ describe('buildVarValues', () => {
     expect(reads).toBe(2);
   });
 
-  it('reports a query error for an oversized saved expansion', () => {
-    expect(() => resolveExpr('up{job="$alias"}', { alias: 'a'.repeat(1_048_577) }, win)).toThrow(
+  it('keeps ordinary alias cycles local to each matcher', () => {
+    const vars = { a: 'pre${b}', b: 'post${a}' };
+    expect(resolveExpr('up{first=~"$a",second!~"$b"}', vars, win)).toBe(
+      'up{first=~"prepost.*",second!~"postpre.*"}',
+    );
+  });
+
+  it('checks the full alias depth in either matcher order', () => {
+    const vars: Record<string, string> = { a0: 'api' };
+    for (let i = 1; i < 130; i++) vars['a' + i] = '$a' + (i - 1);
+    expect(resolveExpr('up{job="$a127"}', vars, win)).toBe('up{job="api"}');
+    for (const first of ['$a119', '$a129']) {
+      const second = first === '$a119' ? '$a129' : '$a119';
+      expect(() => resolveExpr(`up{job="${first}",old!="${second}"}`, vars, win)).toThrow(
+        'Grafana variable expansion exceeds the query limit',
+      );
+    }
+  });
+
+  it('charges a quoted exact matcher name once', () => {
+    const label = 'a'.repeat(550_000);
+    expect(resolveExpr('up{"$label"="api"}', { label }, win)).toBe(`up{"${label}"="api"}`);
+  });
+
+  it.each([
+    'up{job="$alias"}',
+    'up{job=~"$scope"}',
+    'label_replace(up, "service", "$alias", "job", ".*")',
+    'label_replace(up, "service", $alias, "job", ".*")',
+    'label_replace(up, "service", "$scope", "job", ".*")',
+  ])('reports a query error for oversized alias expansion in %s', (query) => {
+    const values = buildVarValues([
+      { name: 'alias', current: ['a'.repeat(1_048_577)] },
+      { name: 'scope', current: ['$__all'], allValue: '$alias' },
+    ]);
+    expect(() => resolveExpr(query, values, win)).toThrow(
       'Grafana variable expansion exceeds the query limit',
     );
   });
