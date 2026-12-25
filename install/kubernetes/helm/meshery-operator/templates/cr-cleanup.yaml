@@ -94,6 +94,10 @@ spec:
       labels:
         {{- include "meshery-operator.hookPodLabels" (dict "context" . "component" "cr-cleanup") | nindent 8 }}
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       serviceAccountName: {{ $fullname }}-cr-cleanup
       restartPolicy: Never
       securityContext:

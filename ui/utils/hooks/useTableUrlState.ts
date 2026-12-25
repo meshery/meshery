@@ -199,21 +199,33 @@ export function useTableUrlState<F extends Record<string, string> = Record<strin
         notify({ message: 'Link copied to clipboard', event_type: EVENT_TYPES.SUCCESS });
       } catch (err: unknown) {
         // Fallback for non-secure contexts (http in dev)
+        let ta: HTMLTextAreaElement | null = null;
         try {
-          const ta = document.createElement('textarea');
+          ta = document.createElement('textarea');
           ta.value = url;
           document.body.appendChild(ta);
           ta.select();
-          document.execCommand('copy');
-          document.body.removeChild(ta);
+          const copied = document.execCommand('copy');
+          if (!copied) {
+            throw new Error('execCommand copy returned false');
+          }
           notify({ message: 'Link copied to clipboard', event_type: EVENT_TYPES.SUCCESS });
         } catch (fallbackErr: unknown) {
           notify({ message: 'Failed to copy link', event_type: EVENT_TYPES.ERROR });
+        } finally {
+          if (ta?.parentNode) {
+            ta.parentNode.removeChild(ta);
+          }
         }
       }
     },
     [buildRowDeepLink, notify],
   );
 
-  return { tableState, updateTableState, copyRowDeepLink, buildRowDeepLink };
+  const setPageSize = useCallback(
+    (pageSize: number) => updateTableState({ pageSize, page: 0 }),
+    [updateTableState],
+  );
+
+  return { tableState, updateTableState, setPageSize, copyRowDeepLink, buildRowDeepLink };
 }

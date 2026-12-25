@@ -90,8 +90,7 @@ The full set of scoping and deployment knobs, and where each is configured, is c
 
 MeshSync's default watch list includes `secrets.v1.`, and Secret **values are published to Meshery unredacted by default**. On a brownfield cluster this means credentials that predate Meshery flow into its inventory the moment discovery starts. Decide your posture before connecting, not after:
 
-- **Redact**: set `MESHSYNC_REDACT_SECRETS=true` on the MeshSync process to replace every value in a discovered Secret's `data` with `[REDACTED]` while preserving the keys - the inventory still shows that Secrets exist and how they are shaped, without their contents.
-- **Exclude**: blacklist `secrets.v1.` in the `watch-list` so Secrets are not discovered at all.
+- **Redact or exclude (operator mode)**: follow the [MeshSync Secret handling instructions]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#redacting-secret-contents" >}}) to hide Secret values or keep Secrets out of discovery.
 - **Deny by RBAC**: in embedded mode, upload an identity that has no `get`/`list`/`watch` on Secrets. What cannot be read cannot be published. In operator mode MeshSync's chart role can list Secrets (it covers every type), so use redaction or exclusion there.
 
 ### Multi-cluster and multi-user realities
@@ -129,10 +128,20 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 
 ## Caveats and limitations
 
-- **A shell can open before Meshery knows the default container.** In that case
-  the terminal shows “Attached (container unconfirmed)”. During a rollout the
-  exec request can resolve a different default from the one announced at startup.
-  Selecting a named container opens a new shell pinned to that name.
+- **A shell requires a running container.** Terminal availability follows
+  per-container runtime state, even when the pod phase is not `Running`. A
+  matching `kubectl.kubernetes.io/default-container` annotation takes
+  precedence when it names an eligible container. When containers are running,
+  the annotated container must also be running; this includes running init or
+  ephemeral containers. Otherwise the terminal defaults to a running regular
+  container when possible. For workload consoles, Meshery prefers a pod with a
+  running regular container, then one with any running container, across pod
+  phases. If no container is running, Meshery keeps logs
+  available and reports the pod phase and selected container state. Selecting a
+  known container that is waiting, terminated, or not yet reported is rejected
+  with its state (including a Kubernetes waiting reason when available), even
+  when another container is running. An unknown requested container is rejected
+  as an invalid target; the error identifies the requested name and pod phase.
 - **Switching log targets clears the pane.** Changing the Connection, resource
   type, namespace, resource name, or resolved container clears the previous
   output. Switching between the default and its explicit name keeps the output

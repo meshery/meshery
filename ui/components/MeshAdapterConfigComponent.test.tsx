@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,7 +27,7 @@ const makeAdapterPrefSavedLocallyError = () => ({
 
 const defaultAdapters = [
   {
-    name: 'Istio',
+    name: 'ISTIO',
     adapterLocation: 'localhost:10000',
     uniqueID: 'adapter-istio-1',
   },
@@ -96,7 +96,11 @@ vi.mock('./general/ReactSelectWrapper', () => ({
 }));
 
 vi.mock('./general/CustomAvatar', () => ({
-  default: ({ children }: any) => <div>{children}</div>,
+  default: ({ children, color }: any) => (
+    <div data-testid="adapter-badge" data-color={color}>
+      {children}
+    </div>
+  ),
 }));
 
 vi.mock('@meshery/schemas/permissions', () => ({
@@ -124,8 +128,9 @@ vi.mock('@sistent/sistent', () => {
         {children}
       </button>
     ),
-    Chip: ({ label, onDelete, onClick }: any) => (
+    Chip: ({ label, onDelete, onClick, icon }: any) => (
       <div data-testid={`adapter-chip-${label}`}>
+        {icon}
         <span data-testid="chip-label" onClick={onClick}>
           {label}
         </span>
@@ -501,5 +506,28 @@ describe('MeshAdapterConfigComponent - Adapter Configuration & Partial Save', ()
     );
     expect(dispatch).not.toHaveBeenCalled();
     expect(screen.queryByTestId('adapter-chip-localhost:10012')).not.toBeInTheDocument();
+  });
+});
+
+describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
+  it('keeps the adapter state when Deploy is clicked without a port', async () => {
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+    const badgeColor = () =>
+      within(screen.getByTestId('adapter-chip-localhost:10000')).getByTestId('adapter-badge')
+        .dataset.color;
+    const port = document.querySelector('#deployPort') as HTMLInputElement;
+    // The component animates the label that the mocked TextField does not render.
+    port.after(document.createElement('label'));
+    fireEvent.change(screen.getByTestId('select-input-Available Adapters'), {
+      target: { value: 'ISTIO' },
+    });
+    fireEvent.change(port, { target: { value: '' } });
+    const colorBeforeDeploy = badgeColor();
+    expect(colorBeforeDeploy).toBeTruthy();
+
+    await user.click(screen.getByTestId('adapter-deploy-button'));
+
+    expect(badgeColor()).toBe(colorBeforeDeploy);
   });
 });

@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 
 // `router.query` here holds what Next.js hands the hook: values that are
 // already decoded. The hook must read them as-is.
 const replace = vi.fn();
+const notify = vi.fn();
 const router = {
   pathname: '/management/connections',
   query: {} as Record<string, string | string[] | undefined>,
@@ -15,9 +16,10 @@ vi.mock('next/router', () => ({
 }));
 
 vi.mock('../useNotification', () => ({
-  useNotification: () => ({ notify: vi.fn() }),
+  useNotification: () => ({ notify }),
 }));
 
+import { EVENT_TYPES } from '../../../lib/event-types';
 import { useTableUrlState } from '../useTableUrlState';
 
 const options = {
@@ -39,6 +41,7 @@ const PERCENT_VALUES = ['100%', '%', '50% off', '%41', 'a%20b', '%E0%A4%A'];
 describe('useTableUrlState', () => {
   beforeEach(() => {
     replace.mockClear();
+    notify.mockClear();
     router.query = {};
   });
 
@@ -165,5 +168,123 @@ describe('useTableUrlState', () => {
     rerender();
 
     expect(result.current.tableState.search).toBe(value);
+  });
+
+  it.each(['des', 'fil'])(
+    'changing page size on the %s table returns to the first page',
+    (tableKey) => {
+      router.query = { [`${tableKey}_page`]: '3', [`${tableKey}_ps`]: '10' };
+      const { result } = renderHook(() => useTableUrlState({ ...options, tableKey }));
+
+      result.current.setPageSize(25);
+
+      expect(replace).toHaveBeenCalledWith(
+        { pathname: router.pathname, query: { [`${tableKey}_ps`]: '25' } },
+        undefined,
+        { shallow: true },
+      );
+    },
+  );
+
+  describe('copyRowDeepLink fallback', () => {
+    const originalClipboard = navigator.clipboard;
+    const originalExecCommand = document.execCommand;
+
+    beforeEach(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: vi.fn().mockRejectedValue(new Error('Clipboard unavailable')),
+        },
+      });
+    });
+
+    afterEach(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: originalClipboard,
+      });
+      Object.defineProperty(document, 'execCommand', {
+        configurable: true,
+        value: originalExecCommand,
+      });
+    });
+
+    it('notifies error and removes textarea when execCommand returns false', async () => {
+      Object.defineProperty(document, 'execCommand', {
+        configurable: true,
+        value: vi.fn().mockReturnValue(false),
+      });
+
+      const { result } = renderTableState();
+      await result.current.copyRowDeepLink('row-1');
+
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith({
+        message: 'Failed to copy link',
+        event_type: EVENT_TYPES.ERROR,
+      });
+      expect(document.querySelectorAll('textarea')).toHaveLength(0);
+    });
+
+    it('notifies error and removes textarea when execCommand throws', async () => {
+      Object.defineProperty(document, 'execCommand', {
+        configurable: true,
+        value: vi.fn().mockImplementation(() => {
+          throw new Error('Copy blocked');
+        }),
+      });
+
+      const { result } = renderTableState();
+      await result.current.copyRowDeepLink('row-1');
+
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith({
+        message: 'Failed to copy link',
+        event_type: EVENT_TYPES.ERROR,
+      });
+      expect(document.querySelectorAll('textarea')).toHaveLength(0);
+    });
+
+    it('notifies success and removes textarea when execCommand returns true', async () => {
+      Object.defineProperty(document, 'execCommand', {
+        configurable: true,
+        value: vi.fn().mockReturnValue(true),
+      });
+
+      const { result } = renderTableState();
+      await result.current.copyRowDeepLink('row-1');
+
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith({
+        message: 'Link copied to clipboard',
+        event_type: EVENT_TYPES.SUCCESS,
+      });
+      expect(document.querySelectorAll('textarea')).toHaveLength(0);
+    });
+
+    it('notifies error when creating the fallback textarea throws', async () => {
+      const originalCreateElement = document.createElement.bind(document);
+      const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName) => {
+        if (tagName === 'textarea') {
+          throw new Error('createElement failed');
+        }
+        return originalCreateElement(tagName);
+      });
+
+      try {
+        const { result } = renderTableState();
+        await result.current.copyRowDeepLink('row-1');
+
+        expect(notify).toHaveBeenCalledTimes(1);
+        expect(notify).toHaveBeenCalledWith({
+          message: 'Failed to copy link',
+          event_type: EVENT_TYPES.ERROR,
+        });
+        expect(document.querySelectorAll('textarea')).toHaveLength(0);
+      } finally {
+        createElementSpy.mockRestore();
+      }
+    });
   });
 });

@@ -1,0 +1,24 @@
+{{- /* The conditions are nested because `and` evaluates both of its arguments in older Helm versions, where a missing persistence block would fail. */ -}}
+{{- if include "meshery.persistenceEnabled" . -}}
+{{- if not .Values.persistence.existingClaim -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "meshery.persistenceClaimName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "meshery.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  {{- /* The defaults repeat values.yaml: `helm upgrade --reuse-values` from a chart without persistence has neither value. */}}
+  accessModes:
+    {{- toYaml (default (list "ReadWriteOnce") .Values.persistence.accessModes) | nindent 4 }}
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ default "5Gi" .Values.persistence.size | quote }}
+{{- end }}
+{{- end }}

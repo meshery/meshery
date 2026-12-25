@@ -130,7 +130,10 @@ mesheryctl design deploy [design-name]
 				}
 			} else {
 				// Multiple patterns with same name
-				index = multiplepatternsConfirmation(matches)
+				index, err = multiplepatternsConfirmation(matches)
+				if err != nil {
+					return utils.ErrInvalidArgument(fmt.Errorf("no design selected: %w", err))
+				}
 				patternFile, err = patterns.GetPatternFormat(matches[index].PatternFile)
 				if err != nil {
 					return ErrParseDesignFile(err)
@@ -196,7 +199,7 @@ mesheryctl design deploy [design-name]
 	},
 }
 
-func multiplepatternsConfirmation(profiles []models.MesheryPattern) int {
+func multiplepatternsConfirmation(profiles []models.MesheryPattern) (int, error) {
 	reader := bufio.NewReader(os.Stdin)
 
 	for index, a := range profiles {
@@ -208,23 +211,7 @@ func multiplepatternsConfirmation(profiles []models.MesheryPattern) int {
 		fmt.Println("---------------------")
 	}
 
-	for {
-		fmt.Printf("Enter the index of design: ")
-		response, err := reader.ReadString('\n')
-		if err != nil {
-			utils.Log.Info(err)
-		}
-		response = strings.ToLower(strings.TrimSpace(response))
-		index, err := strconv.Atoi(response)
-		if err != nil {
-			utils.Log.Info(err)
-		}
-		if index < 0 || index >= len(profiles) {
-			utils.Log.Info("Invalid index")
-		} else {
-			return index
-		}
-	}
+	return readDesignIndex(reader, "Enter the index of design: ", len(profiles))
 }
 
 func init() {
