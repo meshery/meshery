@@ -4635,6 +4635,24 @@
         "Check the design name or ID with `mesheryctl design list`",
         "Start Meshery Server and try again"
       ]
+    },
+    {
+      "code": "mesheryctl-1298",
+      "moniker": "ErrCloneFilterCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1298",
+      "severity": "alert",
+      "shortDescription": "Failed to clone filter",
+      "longDescription": "Meshery Server could not clone filter",
+      "probableCause": [
+        "The filter does not exist or is not visible to you, or Meshery Server could not be reached"
+      ],
+      "suggestedRemediation": [
+        "Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`"
+      ]
     }
   ],
   "schemaVersion": 2

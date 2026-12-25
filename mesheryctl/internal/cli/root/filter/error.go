@@ -34,6 +34,7 @@ const (
 	ErrExportFilterCode         = "mesheryctl-1293"
 	ErrEmptyFilterFileCode      = "mesheryctl-1294"
 	ErrFilterFileExistsCode     = "mesheryctl-1295"
+	ErrCloneFilterCode          = "mesheryctl-1298"
 )
 
 const (
@@ -53,6 +54,8 @@ func formatErrorWithReference(subCmdUsed string) string {
 		return fmt.Sprintf("\nSee %s for usage details\n", baseURL+"/list")
 	case "export":
 		return fmt.Sprintf("\nSee %s for usage details\n", baseURL+"/export")
+	case "clone":
+		return fmt.Sprintf("\nSee %s for usage details\n", baseURL+"/clone")
 
 	}
 	return fmt.Sprintf("\nSee %s for usage details\n", baseURL)
@@ -149,5 +152,24 @@ func ErrFilterFileExists(path string, subCmdUsed string) error {
 		[]string{"A file already exists at the output path"},
 		[]string{"Pass --force to overwrite it, or choose another path with --output-file", formatErrorWithReference(subCmdUsed)})
 	e.LongDescription[0] += " " + path
+	return e
+}
+
+// ErrCloneFilter keeps the message the server or the request sent back
+// (carried by cause), such as a missing filter.
+func ErrCloneFilter(cause error, filterNameOrID string, subCmdUsed string) error {
+	e := errors.New(ErrCloneFilterCode, errors.Alert,
+		[]string{"Failed to clone filter"},
+		[]string{"Meshery Server could not clone filter"},
+		[]string{"The filter does not exist or is not visible to you, or Meshery Server could not be reached"},
+		[]string{"Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`", formatErrorWithReference(subCmdUsed)})
+	// MeshKit joins parts with "." and no space, so the details go into the
+	// first part.
+	e.LongDescription[0] += " " + filterNameOrID
+	if description := errors.GetLDescription(cause); description != "" {
+		e.LongDescription[0] += ": " + description
+	} else if cause != nil {
+		e.LongDescription[0] += ": " + cause.Error()
+	}
 	return e
 }
