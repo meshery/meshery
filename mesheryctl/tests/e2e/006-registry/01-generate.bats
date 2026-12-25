@@ -36,7 +36,7 @@ require_spreadsheet_credentials() {
 @test "given no arguments when running mesheryctl registry generate then usage instructions are displayed" {
     run "$MESHERYCTL_BIN" registry generate
     assert_failure
-    assert_output --partial "[ Spreadsheet ID | Registrant Connection Definition Path | Local Directory | Individual CSV files ] isn't specified"
+    assert_output --partial "[ Spreadsheet ID | Local Directory | Individual CSV files ] isn't specified"
     assert_output --partial "Usage:"
     assert_output --partial "mesheryctl registry generate --spreadsheet-id [Spreadsheet ID] --spreadsheet-cred \$CRED"
 }
