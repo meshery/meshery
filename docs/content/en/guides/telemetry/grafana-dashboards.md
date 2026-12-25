@@ -102,12 +102,15 @@ The dashboard library remains available for browsing while pin edits are disable
   datasource of another type. If the catalog fails to load, Charts shows the
   error and a **Retry** control instead of treating the catalog as empty.
 - For **template variables** such as `$job`, Meshery uses the saved selection.
-  A text box saved as an empty string inserts no characters: `api${suffix}` becomes `api`.
+  A text box saved as an empty string inserts no characters. For example, in a
+  label matcher, `$job${suffix}_blue` becomes `api_blue` when `job` is saved as
+  `api` and the `suffix` text box is saved as an empty string.
   If the first selection is **All** and the variable has a **Custom all value**,
   Meshery uses that value. Otherwise it ignores **All**, passes a single
   selected value through unchanged, and joins multiple selections as regex
-  alternatives, escaping each to match literally. With no values left, it uses
-  `.*`. Inside a `label_replace` replacement string, Meshery escapes quotes,
+  alternatives, escaping each to match literally. With no saved selection, or
+  no values left after filtering, Meshery uses `.*`. Inside a `label_replace`
+  replacement string, Meshery escapes quotes,
   backslashes, and line feeds for `"` and `'` delimiters (preserving hex,
   Unicode, and octal escapes after an odd number of backslashes) in ordinary
   variable values, single-value selections referenced by Custom all values, and
