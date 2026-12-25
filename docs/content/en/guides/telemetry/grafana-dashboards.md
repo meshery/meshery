@@ -105,12 +105,16 @@ The dashboard library remains available for browsing while pin edits are disable
   A text box saved as an empty string inserts no characters. For example, in a
   label matcher, `$job${suffix}_blue` becomes `api_blue` when `job` is saved as
   `api` and the `suffix` text box is saved as an empty string.
-  If the first selection is **All** and the variable has a **Custom all value**,
-  Meshery uses that value. Otherwise it ignores **All**, passes a single
-  selected value through unchanged, and joins multiple selections as regex
-  alternatives, escaping each to match literally. With no saved selection, or
-  no values left after filtering, Meshery uses `.*`. Inside a `label_replace`
-  replacement string, Meshery escapes quotes,
+  Meshery discards empty strings from saved selections for other variable types.
+  Meshery uses a **Custom all value** only when **All** is first in the original
+  saved selection. Otherwise it ignores **All**, uses the single remaining value,
+  or joins multiple selections as regex alternatives, escaping each to match
+  literally. If no selection remains, Meshery uses `.*`.
+  A saved value can reference other variables in any declaration order. For
+  example, with `alias` saved as `api${suffix}`, `job="$alias"` becomes
+  `job="api"` when the `suffix` text box is saved as an empty string and
+  `job=~"api.*"` when `suffix` has no saved selection.
+  Inside a `label_replace` replacement string, Meshery escapes quotes,
   backslashes, and line feeds for `"` and `'` delimiters (preserving hex,
   Unicode, and octal escapes after an odd number of backslashes) in ordinary
   variable values, single-value selections referenced by Custom all values, and
@@ -134,9 +138,8 @@ The dashboard library remains available for browsing while pin edits are disable
   matcher values and label names when an interpolated value or the combined
   result is wrapped in backticks). Use an explicit
   regex matcher when a dot by itself should act as a wildcard.
-- A **Custom all value** can reference other variables. Meshery follows
-  references in each saved selection regardless of declaration order. If a
-  reference forms a cycle, expansion stops at the repeated variable. For
+- A **Custom all value** can also reference other variables. If a reference
+  forms a cycle, expansion stops at the repeated variable. For
   example, if `region` contains `$primary` and `eu`, and `primary` is `us`, then
   `$region` inside the custom value expands to `{us,eu}`. Use `${region:regex}`
   to match either region as `(us|eu)`.
