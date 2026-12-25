@@ -933,7 +933,9 @@ func TestMeshsyncEventErrorWrappedWithMeshKit(t *testing.T) {
 
 	subscribed := make(chan error)
 	go handler.subscribeToMeshsyncEvents(subscribed)
-	<-subscribed
+	if err := <-subscribed; err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
 
 	broker.mu.Lock()
 	if len(broker.subscriptions) == 0 {
@@ -982,7 +984,9 @@ func TestMeshsyncStoreUpdatesErrorWrappedWithMeshKit(t *testing.T) {
 	go handler.subsribeToStoreUpdates(statusChan)
 
 	// Wait for subscription to establish
-	<-statusChan
+	if err := <-statusChan; err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
 
 	broker.mu.Lock()
 	if len(broker.subscriptions) == 0 {
@@ -1030,7 +1034,9 @@ func TestMeshsyncStoreUpdatesNonErrorObjectWrapped(t *testing.T) {
 	go handler.subsribeToStoreUpdates(statusChan)
 
 	// Wait for subscription to establish
-	<-statusChan
+	if err := <-statusChan; err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
 
 	broker.mu.Lock()
 	if len(broker.subscriptions) == 0 {
