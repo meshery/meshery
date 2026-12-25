@@ -322,9 +322,25 @@ function alignPreviousItems(value, previousItems, itemSchema) {
     if (rowIndex >= previousItems.length) return;
     if (assignedRows.has(rowIndex)) return;
     const candidateIndex = rowIndex;
-    if (
-      countMatchingNumericArrays(value[rowIndex], previousItems[candidateIndex], itemSchema) <= 0
-    ) {
+    const sameIndexScore = countMatchingNumericArrays(
+      value[rowIndex],
+      previousItems[candidateIndex],
+      itemSchema,
+    );
+    if (sameIndexScore <= 0) {
+      return;
+    }
+    let bestAlternativeScore = 0;
+    availableCandidates.forEach((availableIndex) => {
+      if (availableIndex === candidateIndex) return;
+      const score = countMatchingNumericArrays(
+        value[rowIndex],
+        previousItems[availableIndex],
+        itemSchema,
+      );
+      if (score > bestAlternativeScore) bestAlternativeScore = score;
+    });
+    if (bestAlternativeScore > sameIndexScore) {
       return;
     }
     if (availableCandidates.has(candidateIndex)) {

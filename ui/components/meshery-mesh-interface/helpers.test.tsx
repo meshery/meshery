@@ -1192,6 +1192,47 @@ describe('sanitizeNumericArrayItems', () => {
     expect(value).toEqual(snapshot);
   });
 
+  it('preserves untouched numeric arrays when swapped edited rows share a numeric value', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              A: { type: 'array', items: { type: 'integer' } },
+              B: { type: 'array', items: { type: 'integer' } },
+              C: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'a', A: [null, 1], B: [null, 10], C: [null, 100] },
+        { name: 'b', A: [null, 1], B: [null, 20], C: [null, 200] },
+      ],
+    };
+    const value = {
+      items: [
+        { name: 'b-renamed', A: [null, 1], B: [null, 20], C: [null, 999] },
+        { name: 'a-renamed', A: [null, 1], B: [null, 10], C: [null, 888] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'b-renamed', A: [null, 1], B: [null, 20], C: [999] },
+        { name: 'a-renamed', A: [null, 1], B: [null, 10], C: [888] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
   it('preserves shifted ports-only rows when previous rows share stripped projection', () => {
     const schema = {
       type: 'object',
