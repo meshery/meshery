@@ -38,8 +38,8 @@ func (p *EdgeBindingPolicy) IdentifyRelationship(relDef *relationship.Relationsh
 }
 
 func (p *EdgeBindingPolicy) SideEffects(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []PolicyAction {
-	actions := patchMutatorsAction(rel, design)
-	if len(actions) > 0 {
+	actions, handledByPatch := patchMutatorsActionWithHandled(rel, design)
+	if len(actions) > 0 || handledByPatch {
 		return actions
 	}
 	return patchBindingMatchFields(rel, design)
