@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -442,17 +443,19 @@ func TestAskForConfirmation(t *testing.T) {
 }
 
 func TestCreateConfigFile(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Error(err, "failed to get users home directory")
-	}
 	originalDefaultConfigPath := DefaultConfigPath
 	defer func() { DefaultConfigPath = originalDefaultConfigPath }()
-	DefaultConfigPath = filepath.Join(home, "config.yaml")
-	err = CreateConfigFile()
+	DefaultConfigPath = filepath.Join(t.TempDir(), "config.yaml")
+	err := CreateConfigFile()
 	if err != nil {
 		t.Errorf("CreateConfigFile error = %v", err)
 	}
+
+	if _, err := os.Stat(DefaultConfigPath); os.IsNotExist(err) {
+		t.Errorf("expected config file to exist at %s", DefaultConfigPath)
+	}
+
+	assertFileDescriptorClosed(t, DefaultConfigPath)
 }
 
 func TestValidateURL(t *testing.T) {
@@ -1759,6 +1762,7 @@ func TestUploadFileWithParams(t *testing.T) {
 	if !strings.HasPrefix(req.Header.Get("Content-Type"), "multipart/form-data") {
 		t.Errorf("expected multipart/form-data content type, got %s", req.Header.Get("Content-Type"))
 	}
+	assertFileDescriptorClosed(t, sampleFile)
 
 	nonExistent := filepath.Join(tmpDir, "does-not-exist.txt")
 	_, err = UploadFileWithParams("http://localhost:9081/api/upload", params, "file", nonExistent)
@@ -1944,5 +1948,32 @@ func TestTrimKnownExtension(t *testing.T) {
 		if got := TrimKnownExtension(tt.in, exts...); got != tt.want {
 			t.Errorf("TrimKnownExtension(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func assertFileDescriptorClosed(t *testing.T, path string) {
+	t.Helper()
+	// On Linux, verify that no open file descriptor in /proc/self/fd points to the path.
+	if runtime.GOOS == "linux" {
+		fds, err := os.ReadDir("/proc/self/fd")
+		if err != nil {
+			t.Fatalf("cannot inspect /proc/self/fd: %v", err)
+		}
+		targetInfo, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("cannot stat path %s: %v", path, err)
+		}
+		for _, fd := range fds {
+			fdPath := filepath.Join("/proc/self/fd", fd.Name())
+			fdInfo, err := os.Stat(fdPath)
+			if err == nil && os.SameFile(targetInfo, fdInfo) {
+				t.Fatalf("expected file descriptor for %s to be closed, but found open fd /proc/self/fd/%s", path, fd.Name())
+			}
+		}
+	}
+	// On Windows, removing an open file fails with sharing violation / permission denied,
+	// verifying descriptor closure.
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("expected file descriptor to be closed so file can be removed, got error: %v", err)
 	}
 }
