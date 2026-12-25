@@ -86,7 +86,7 @@ function MesheryPatterns({
   const canDeleteDesign = useHasPermission(Keys.CatalogManagementDeleteADesign);
   const router = useRouter();
 
-  const { tableState, updateTableState } = useTableUrlState({
+  const { tableState, updateTableState, setPageSize } = useTableUrlState({
     tableKey: 'des',
     defaults: {
       page: 0,
@@ -99,10 +99,6 @@ function MesheryPatterns({
 
   const { page, pageSize, sortOrder, search } = tableState;
   const setPage = useCallback((p) => updateTableState({ page: p }), [updateTableState]);
-  const setPageSize = useCallback(
-    (ps) => updateTableState({ pageSize: ps, page: 0 }),
-    [updateTableState],
-  );
   const setSortOrder = useCallback((so) => updateTableState({ sortOrder: so }), [updateTableState]);
   const setSearch = useCallback(
     (s) => updateTableState({ search: s, page: 0 }),
