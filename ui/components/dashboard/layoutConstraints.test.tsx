@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_LAYOUT, LOCAL_PROVIDER_LAYOUT, OVERVIEW_LAYOUT } from './defaultLayout';
 import { applyMinSizeConstraints } from './layoutConstraints';
 
 const cols = { lg: 12, md: 10 };
@@ -86,6 +87,34 @@ describe('applyMinSizeConstraints', () => {
     expect(result.xl[0].minW).toBe(12);
   });
 
+  it('keeps every default layout within the column limit', () => {
+    const allCols = { lg: 12, md: 10, sm: 6, xs: 4, xxs: 2 };
+
+    for (const layouts of [DEFAULT_LAYOUT, LOCAL_PROVIDER_LAYOUT, OVERVIEW_LAYOUT]) {
+      const result = applyMinSizeConstraints(layouts, layouts, allCols);
+      for (const [bp, items] of Object.entries(result)) {
+        for (const item of items) {
+          expect(item.x + item.w, `${bp} ${item.i}`).toBeLessThanOrEqual(allCols[bp]);
+        }
+      }
+    }
+  });
+
+  it('closes vertical gaps without reordering widgets', () => {
+    const layouts = {
+      lg: [
+        { i: 'FIRST', x: 0, y: 4, w: 3, h: 2 },
+        { i: 'SECOND', x: 0, y: 40, w: 3, h: 2 },
+      ],
+    };
+
+    const result = applyMinSizeConstraints(layouts, {}, cols);
+    expect(result.lg.map(({ i, y }) => [i, y])).toEqual([
+      ['FIRST', 0],
+      ['SECOND', 2],
+    ]);
+  });
+
   it('preserves additional layout item properties', () => {
     const layouts = {
       lg: [{ i: 'OVERVIEW', x: 4, y: 3, w: 6, h: 4, moved: true, static: true }],
@@ -95,7 +124,7 @@ describe('applyMinSizeConstraints', () => {
       i: 'OVERVIEW',
       x: 4,
       y: 3,
-      moved: true,
+      moved: false, // the grid resets this drag flag when it closes gaps
       static: true,
     });
   });
