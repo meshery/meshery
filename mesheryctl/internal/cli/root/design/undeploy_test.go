@@ -575,4 +575,48 @@ func TestUndeployByID(t *testing.T) {
 		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+testContext.BaseURL+"/api/pattern/my-design"])
 		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
 	})
+
+	t.Run("ErrNotFound from pattern list lookup maps to ErrDesignNotFound", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			status int
+			body   string
+			arg    string
+		}{
+			{
+				name:   "null list body with design ID",
+				status: http.StatusOK,
+				body:   "null",
+				arg:    designID,
+			},
+			{
+				name:   "null patterns field with non-ID arg",
+				status: http.StatusOK,
+				body:   `{"patterns": null}`,
+				arg:    "my-design",
+			},
+			{
+				name:   "404 on pattern list endpoint with design ID",
+				status: http.StatusNotFound,
+				body:   "not found",
+				arg:    designID,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				setup(t)
+				httpmock.RegisterResponder(http.MethodGet, idListURL,
+					httpmock.NewStringResponder(tc.status, tc.body))
+
+				DesignCmd.SetArgs([]string{"undeploy", tc.arg})
+				err := DesignCmd.Execute()
+				require.Error(t, err)
+				utils.AssertMeshkitErrorsEqual(t, err, ErrDesignNotFound(tc.arg))
+				assert.Zero(t, httpmock.GetCallCountInfo()["GET "+testContext.BaseURL+"/api/pattern/"+tc.arg])
+				assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+testContext.BaseURL+"/api/pattern/"+tc.arg])
+				assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
+			})
+		}
+	})
 }
