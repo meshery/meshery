@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -304,5 +305,27 @@ func TestProcessEnvironmentData_EmptyDescriptionFallback(t *testing.T) {
 	}
 	if rows[2][3] != "Production Environment" {
 		t.Fatalf("expected preserved description 'Production Environment', got %q", rows[2][3])
+	}
+}
+
+// An unset timestamp decodes to the zero time; it must be shown as N/A, not as
+// 0001-01-01 00:00:00, while a real timestamp is formatted as before.
+func TestProcessEnvironmentData_UnsetTimestampShowsNA(t *testing.T) {
+	created := time.Date(2025, time.January, 2, 3, 4, 5, 0, time.UTC)
+	envPage := &environment.EnvironmentPage{
+		TotalCount: 1,
+		Environments: []environment.Environment{
+			{Name: "never-updated", CreatedAt: created},
+		},
+	}
+	rows, _ := processEnvironmentData(envPage)
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	if got := rows[0][4]; got != "2025-01-02 03:04:05" {
+		t.Errorf("created column = %q, want %q", got, "2025-01-02 03:04:05")
+	}
+	if got := rows[0][5]; got != "N/A" {
+		t.Errorf("updated column for an unset timestamp = %q, want %q", got, "N/A")
 	}
 }
