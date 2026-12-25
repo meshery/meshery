@@ -88,6 +88,12 @@ func TestUpdateEnvironment(t *testing.T) {
 			wantSent: map[string]any{"name": "staging", "description": "staging"},
 		},
 		{
+			name:    "a dashless orgId names the same organization",
+			args:    []string{"update", updateEnvID, "--name", "x", "--orgId", strings.ReplaceAll(updateOrgID, "-", "")},
+			getCode: 200, getBody: stored, putCode: 200,
+			wantSent: map[string]any{"name": "x", "organizationId": updateOrgID},
+		},
+		{
 			name:    "an environment of another organization is not updated",
 			args:    []string{"update", updateEnvID, "--name", "x", "--orgId", updateOrgID},
 			getCode: 200, getBody: strings.Replace(stored, updateOrgID, "7b1e6f3a-9c2d-4e5f-8a7b-6c5d4e3f2a1b", 1),

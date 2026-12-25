@@ -83,9 +83,13 @@ mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --de
 		if updateEnvironmentFlags.OrgID == "" {
 			return utils.ErrInvalidArgument(fmt.Errorf("[ orgId ] isn't specified\n\n%s", updateUsageMsg))
 		}
-		if !utils.IsUUID(updateEnvironmentFlags.OrgID) {
+		orgID, err := uuid.FromString(updateEnvironmentFlags.OrgID)
+		if err != nil {
 			return utils.ErrInvalidUUID(fmt.Errorf("invalid orgId: %s", updateEnvironmentFlags.OrgID))
 		}
+		// Canonical form, so the organization check below compares values
+		// rather than spellings (dashless and braced IDs are accepted too).
+		updateEnvironmentFlags.OrgID = orgID.String()
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -101,7 +105,7 @@ mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --de
 		// The Local Provider's GET does not filter by orgId, so an environment
 		// of another organization can come back. Stop instead of updating it
 		// there, as the Environments page does when the organization differs.
-		if current.OrganizationID != uuid.Nil && !strings.EqualFold(current.OrganizationID.String(), updateEnvironmentFlags.OrgID) {
+		if current.OrganizationID != uuid.Nil && current.OrganizationID.String() != updateEnvironmentFlags.OrgID {
 			return utils.ErrInvalidArgument(fmt.Errorf("environment %s belongs to organization %s, not %s\n\nPass the environment's organization with --orgId", environmentID, current.OrganizationID, updateEnvironmentFlags.OrgID))
 		}
 
