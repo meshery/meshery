@@ -8,7 +8,8 @@ const dispatchMock = vi.fn();
 const notifyMock = vi.fn();
 const fetchSystemSyncMock = vi.fn(() => ({ unwrap: () => Promise.resolve({ k8sConfig: [] }) }));
 const updateConnectionStatusMock = vi.fn(() => ({ unwrap: () => Promise.resolve({}) }));
-const useGetConnectionsQueryMock = vi.fn(() => ({ data: { connections: [] } }));
+const useGetConnectionsQueryMock = vi.fn((..._args: unknown[]) => ({ data: { connections: [] } }));
+const useHasPermissionMock = vi.fn(() => true);
 const useGetProviderCapabilitiesQueryMock = vi.fn(() => ({
   data: { providerUrl: 'https://x', extensions: {} },
   isError: false,
@@ -62,12 +63,12 @@ vi.mock('../../../rtk-query/system', () => ({
 
 vi.mock('../../../rtk-query/connection', () => ({
   useUpdateConnectionStatusMutation: () => [updateConnectionStatusMock],
-  useGetConnectionsQuery: () => useGetConnectionsQueryMock(),
+  useGetConnectionsQuery: (...args: unknown[]) => useGetConnectionsQueryMock(...args),
 }));
 
 vi.mock('@/rtk-query/connection', () => ({
   useUpdateConnectionStatusMutation: () => [updateConnectionStatusMock],
-  useGetConnectionsQuery: () => useGetConnectionsQueryMock(),
+  useGetConnectionsQuery: (...args: unknown[]) => useGetConnectionsQueryMock(...args),
 }));
 
 vi.mock('../../../utils/Enum', () => ({
@@ -152,15 +153,27 @@ vi.mock('@sistent/sistent', () => ({
     return Styled;
   },
   PROMPT_VARIANTS: { DANGER: 'danger' },
-  TextField: (props: any) => <input data-testid="search-field" {...props} />,
-  ClickAwayListener: ({ children }: any) => <>{children}</>,
-  IconButton: ({ children, onClick, ...props }: any) => (
+  TextField: ({ InputProps: _inputProps, ...props }: any) => (
+    <input data-testid="search-field" {...props} />
+  ),
+  IconButton: ({
+    children,
+    onClick,
+    permissionKey: _permissionKey,
+    permissionAction: _permissionAction,
+    ...props
+  }: any) => (
     <button type="button" onClick={onClick} {...props}>
       {children}
     </button>
   ),
-  Slide: ({ children, in: open }: any) =>
-    open ? <div data-testid="slide-open">{children}</div> : null,
+  Popover: ({ children, open, anchorEl, onClose }: any) =>
+    open ? (
+      <div data-testid="k8s-popover" data-has-anchor={String(Boolean(anchorEl))}>
+        <button type="button" data-testid="k8s-popover-backdrop" onClick={onClose} />
+        {children}
+      </div>
+    ) : null,
   Grid2: ({ children, ...props }: any) => <div {...props}>{children}</div>,
   Hidden: ({ children }: any) => <>{children}</>,
   NoSsr: ({ children }: any) => <>{children}</>,
@@ -184,7 +197,7 @@ vi.mock('@sistent/sistent', () => ({
     shadows: [],
   }),
   useMediaQuery: () => useMediaQueryMock(),
-  useHasPermission: () => true,
+  useHasPermission: () => useHasPermissionMock(),
   SearchIcon: () => <svg data-testid="search-icon" />,
   SettingsIcon: () => <svg data-testid="settings-icon" />,
   FilterAllIcon: () => <svg data-testid="filter-all-icon" />,
@@ -219,8 +232,12 @@ vi.mock('../../MesherySettingsEnvButtons', () => ({
 vi.mock('./Header.styles', () => {
   const make =
     (testId?: string) =>
-    ({ children, ...props }: any) => (
-      <div {...(testId ? { 'data-testid': testId } : {})} {...props}>
+    ({ children, sx, ...props }: any) => (
+      <div
+        {...(testId ? { 'data-testid': testId } : {})}
+        {...(sx ? { 'data-sx': JSON.stringify(sx) } : {})}
+        {...props}
+      >
         {children}
       </div>
     );
@@ -394,6 +411,8 @@ describe('Header (default export)', () => {
   beforeEach(() => {
     dispatchMock.mockReset();
     notifyMock.mockReset();
+    useGetConnectionsQueryMock.mockClear();
+    useHasPermissionMock.mockReturnValue(true);
     useGetProviderCapabilitiesQueryMock.mockReturnValue({
       data: { providerUrl: 'https://x', extensions: {} },
       isError: false,
@@ -447,5 +466,102 @@ describe('Header (default export)', () => {
       />,
     );
     expect(screen.getByTestId('cbadge')).toHaveTextContent('3');
+  });
+
+  it('keeps the cluster switcher visible on mobile (xs) viewports', () => {
+    render(
+      <Header
+        onDrawerToggle={vi.fn()}
+        contexts={{ totalCount: 1, contexts: [] }}
+        activeContexts={[]}
+        setActiveContexts={vi.fn()}
+        searchContexts={vi.fn()}
+      />,
+    );
+    const k8sWrapper = screen.getByTestId('cbadge').closest('[data-testid="user-span"]');
+    expect(k8sWrapper).not.toBeNull();
+    const display = JSON.parse(k8sWrapper?.getAttribute('data-sx') || '{}').display;
+    expect(display).not.toBe('none');
+    expect(display).not.toEqual(expect.objectContaining({ xs: 'none' }));
+  });
+
+  it('opens the cluster switcher menu in an anchored Popover and closes on backdrop close', () => {
+    render(
+      <Header
+        onDrawerToggle={vi.fn()}
+        contexts={{ totalCount: 1, contexts: [] }}
+        activeContexts={[]}
+        setActiveContexts={vi.fn()}
+        searchContexts={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('k8s-popover')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'contexts' }));
+
+    const popover = screen.getByTestId('k8s-popover');
+    expect(popover).toHaveAttribute('data-has-anchor', 'true');
+    expect(screen.getByTestId('search-field')).toBeInTheDocument();
+    expect(screen.getByTestId('meshery-env-buttons')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('k8s-popover-backdrop'));
+    expect(screen.queryByTestId('k8s-popover')).not.toBeInTheDocument();
+  });
+
+  it('closes the cluster switcher Popover when opening Configure Connections', () => {
+    render(
+      <Header
+        onDrawerToggle={vi.fn()}
+        contexts={{
+          totalCount: 1,
+          contexts: [{ id: 'ctx-1', name: 'cluster-a', server: 'https://a', connectionId: 'c-1' }],
+        }}
+        activeContexts={[]}
+        setActiveContexts={vi.fn()}
+        searchContexts={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'contexts' }));
+    expect(screen.getByTestId('k8s-popover')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('settings-icon').closest('button')!);
+    expect(screen.queryByTestId('k8s-popover')).not.toBeInTheDocument();
+    expect(screen.getByTestId('connection-modal')).toBeInTheDocument();
+  });
+
+  it('skips the kubernetes connections query when k8s cluster permission is denied', () => {
+    useHasPermissionMock.mockReturnValue(false);
+    render(
+      <Header
+        onDrawerToggle={vi.fn()}
+        contexts={{ totalCount: 0, contexts: [] }}
+        activeContexts={[]}
+        setActiveContexts={vi.fn()}
+        searchContexts={vi.fn()}
+      />,
+    );
+    expect(useGetConnectionsQueryMock).toHaveBeenCalledWith(
+      { kind: 'kubernetes', pageSize: 'all' },
+      { skip: true },
+    );
+  });
+
+  it('enables the kubernetes connections query when k8s cluster permission is granted', () => {
+    useHasPermissionMock.mockReturnValue(true);
+    render(
+      <Header
+        onDrawerToggle={vi.fn()}
+        contexts={{ totalCount: 0, contexts: [] }}
+        activeContexts={[]}
+        setActiveContexts={vi.fn()}
+        searchContexts={vi.fn()}
+      />,
+    );
+    expect(useGetConnectionsQueryMock).toHaveBeenCalledWith(
+      { kind: 'kubernetes', pageSize: 'all' },
+      { skip: false },
+    );
   });
 });

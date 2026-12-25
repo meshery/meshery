@@ -160,7 +160,10 @@ helm upgrade meshery meshery/meshery --namespace meshery \
 
 Keep your copy of
 [`values-upgrade.yaml`](https://github.com/meshery/meshery/blob/master/install/kubernetes/helm/meshery/values-upgrade.yaml)
-version-controlled alongside your own values.
+version-controlled alongside your own values. Pass your own values file too, or add
+`--reuse-values`. Otherwise Helm resets your other settings to the chart defaults,
+which turns off [`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}})
+if you enabled it.
 
 ### Managed-cluster components upgrade themselves
 
@@ -289,12 +292,36 @@ and Broker as connected under **Settings → Environment**.
 
 ## Rolling back
 
+If you're on revision 3 and you want to get back to 1, keep that number
+handy. You'll need it twice. Without it `helm rollback` would take you
+back to 2.
+
 ```bash
-helm rollback meshery --namespace meshery    # Kubernetes deployments
+helm history meshery -n meshery
+revision=1
+helm get manifest meshery -n meshery --revision "$revision"
+```
+
+Did you install Istio in between? Say you've since used Meshery to deploy
+a VirtualService. Can you find `networking.istio.io` in the Server's
+ClusterRole in revision 1? If you can't, have a look at the other rules.
+You may well have the old one with `*` for all three of `apiGroups`,
+`resources` and `verbs`. That'll let you delete the VirtualService too.
+
+Otherwise you can give the Server permission to delete it ahead of time
+with a Role and a RoleBinding in the same namespace. If you've already
+rolled back and you're getting a 403, you can still do a `helm upgrade` to
+the very version you just rolled back to.
+
+```bash
+helm rollback meshery "$revision" -n meshery
 ```
 
 Rolling back the Server is low-risk for data: durable state lives with your
-Remote Provider, and the local database is a rebuildable cache. Two notes:
+Remote Provider, and the local database is a rebuildable cache. If you enabled
+[`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}),
+the PVC is kept, so the older Server opens a database that a newer version has
+written to. This may not work. Back up the volume before you upgrade. Two more notes:
 
 - The Operator follows the Server: after a rollback, the Server re-applies the
   operator chart it resolves for the rolled-back release. Rolling back far

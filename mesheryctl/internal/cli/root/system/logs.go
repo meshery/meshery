@@ -258,12 +258,11 @@ mesheryctl system logs meshery
 						return err
 					}
 					if !systemLogsFlags.Follow {
-						logBuf, err := io.ReadAll(logs)
+						err := printLogStream(logs, formatLogSource(name, containerName))
 						_ = logs.Close()
 						if err != nil {
 							return utils.ErrReadResponseBody(err)
 						}
-						printLogs(string(logBuf), formatLogSource(name, containerName))
 					} else {
 						wg.Add(1)
 						go func(stream io.ReadCloser, source string) {

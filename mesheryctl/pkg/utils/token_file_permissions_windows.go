@@ -16,6 +16,7 @@ import (
 	"sync"
 	"unsafe"
 
+	meshErrors "github.com/meshery/meshkit/errors"
 	"golang.org/x/sys/windows"
 )
 
@@ -238,7 +239,7 @@ func writeTokenFile(path string, data []byte) error {
 		}
 	}()
 
-	if err := restrictTokenFileToCurrentUser(f); err != nil {
+	if err := restrictTokenFileToCurrentUser(f, path); err != nil {
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
@@ -306,9 +307,15 @@ func writeTokenFile(path string, data []byte) error {
 			return replacementFallbackError(err, "verify destination file", openErr)
 		}
 		destFile := os.NewFile(uintptr(destHandle), toPath)
-		if verifyErr := verifyDestinationTokenFile(destFile, beforeInfo, data); verifyErr != nil {
+		if verifyErr := verifyDestinationTokenFile(destFile, beforeInfo, data, toPath); verifyErr != nil {
 			_ = destFile.Close()
 			_ = windows.DeleteFile(to)
+			if meshErrors.GetCode(verifyErr) == ErrVerifyTokenFileACLCode {
+				return errors.Join(
+					fmt.Errorf("primary token-file replacement failed: %w", err),
+					verifyErr,
+				)
+			}
 			return replacementFallbackError(err, "verify destination file", verifyErr)
 		}
 		if closeErr := destFile.Close(); closeErr != nil {
@@ -341,7 +348,7 @@ func replacementFallbackError(extended error, operation string, operationErr err
 
 // verifyDestinationTokenFile verifies that the destination file after a MoveFileEx fallback
 // is the exact file that was created, written, and restricted.
-func verifyDestinationTokenFile(destFile *os.File, expectedInfo windows.ByHandleFileInformation, expectedData []byte) error {
+func verifyDestinationTokenFile(destFile *os.File, expectedInfo windows.ByHandleFileInformation, expectedData []byte, displayPath string) error {
 	var actualInfo windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(windows.Handle(destFile.Fd()), &actualInfo); err != nil {
 		return fmt.Errorf("read destination file info: %w", err)
@@ -363,8 +370,9 @@ func verifyDestinationTokenFile(destFile *os.File, expectedInfo windows.ByHandle
 	if err := verifyTokenFileOwner(destFile, user.User.Sid); err != nil {
 		return fmt.Errorf("verify destination owner: %w", err)
 	}
-	if err := verifyTokenFileACL(destFile, user.User.Sid); err != nil {
-		return fmt.Errorf("verify destination ACL: %w", err)
+	if err := verifyTokenFileACL(destFile, user.User.Sid, displayPath); err != nil {
+		// Return the structured ACL error directly so its MeshKit code remains discoverable.
+		return err
 	}
 	if len(expectedData) > 0 {
 		content := make([]byte, len(expectedData))
@@ -455,40 +463,49 @@ func isUnsupportedRenameClassError(err error) bool {
 		errors.Is(err, windows.ERROR_INVALID_NAME)
 }
 
+// Rename flags for the two classes replaceTokenFile uses. FILE_RENAME_INFO's
+// first member is a BOOLEAN ReplaceIfExists in a union with FileRenameInfoEx's
+// DWORD Flags, so 1 means ReplaceIfExists for the standard class too.
+const (
+	fileRenameStandardReplaceIfExists = 1
+	fileRenameExFlags                 = 0x1 | 0x2 // FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS
+)
+
 func replaceTokenFileEx(file *os.File, name []uint16) error {
-	type renameInfoEx struct {
-		Flags          uint32
-		RootDirectory  windows.Handle
-		FileNameLength uint32
-		FileName       [1]uint16
-	}
-	const replaceIfExists = 0x1
-	const posixSemantics = 0x2
-	var info renameInfoEx
-	offset := int(unsafe.Offsetof(info.FileName))
-	buffer := make([]byte, offset+len(name)*2)
-	entry := (*renameInfoEx)(unsafe.Pointer(&buffer[0]))
-	entry.Flags = replaceIfExists | posixSemantics
-	entry.FileNameLength = uint32(len(name) * 2)
-	copy(unsafe.Slice((*uint16)(unsafe.Pointer(&buffer[offset])), len(name)), name)
+	buffer := newFileRenameInfo(fileRenameExFlags, name)
 	return windows.SetFileInformationByHandle(windows.Handle(file.Fd()), windows.FileRenameInfoEx, &buffer[0], uint32(len(buffer)))
 }
 
 func replaceTokenFileStandard(file *os.File, name []uint16) error {
-	type renameInfoStd struct {
-		ReplaceIfExists uint32
-		RootDirectory   windows.Handle
-		FileNameLength  uint32
-		FileName        [1]uint16
-	}
-	var info renameInfoStd
-	offset := int(unsafe.Offsetof(info.FileName))
-	buffer := make([]byte, offset+len(name)*2)
-	entry := (*renameInfoStd)(unsafe.Pointer(&buffer[0]))
-	entry.ReplaceIfExists = 1
+	buffer := newFileRenameInfo(fileRenameStandardReplaceIfExists, name)
+	return windows.SetFileInformationByHandle(windows.Handle(file.Fd()), windows.FileRenameInfo, &buffer[0], uint32(len(buffer)))
+}
+
+// fileRenameInfo is the FILE_RENAME_INFO layout shared by FileRenameInfo and
+// FileRenameInfoEx; FileName extends past the struct for FileNameLength bytes.
+type fileRenameInfo struct {
+	Flags          uint32
+	RootDirectory  windows.Handle
+	FileNameLength uint32
+	FileName       [1]uint16
+}
+
+// newFileRenameInfo builds a FILE_RENAME_INFO buffer for name, which carries
+// no terminator of its own.
+//
+// The buffer ends with a NUL after the name, and FileNameLength excludes it.
+// SetFileInformationByHandle does not stop at FileNameLength: without the NUL
+// it reads whatever memory follows the buffer into the new name, so the token
+// file was intermittently renamed to "auth.json" followed by stray characters
+// and the real destination kept its old content.
+func newFileRenameInfo(flags uint32, name []uint16) []byte {
+	offset := int(unsafe.Offsetof(fileRenameInfo{}.FileName))
+	buffer := make([]byte, offset+(len(name)+1)*2) // zeroed, so the final uint16 is the NUL terminator
+	entry := (*fileRenameInfo)(unsafe.Pointer(&buffer[0]))
+	entry.Flags = flags
 	entry.FileNameLength = uint32(len(name) * 2)
 	copy(unsafe.Slice((*uint16)(unsafe.Pointer(&buffer[offset])), len(name)), name)
-	return windows.SetFileInformationByHandle(windows.Handle(file.Fd()), windows.FileRenameInfo, &buffer[0], uint32(len(buffer)))
+	return buffer
 }
 
 func tokenFileLongPath(path string) (string, error) {
@@ -552,7 +569,7 @@ func tokenFileWin32Path(path string) (string, error) {
 
 // restrictTokenFileToCurrentUser replaces inherited ACL entries with an ACL
 // granting full access only to the account running mesheryctl.
-func restrictTokenFileToCurrentUser(file *os.File) error {
+func restrictTokenFileToCurrentUser(file *os.File, displayPath string) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return fmt.Errorf("get current user SID: %w", err)
@@ -586,7 +603,7 @@ func restrictTokenFileToCurrentUser(file *os.File) error {
 	); err != nil {
 		return fmt.Errorf("restrict token file ACL: %w", err)
 	}
-	return verifyTokenFileACL(file, user.User.Sid)
+	return verifyTokenFileACL(file, user.User.Sid, displayPath)
 }
 
 func verifyTokenFileOwner(file *os.File, sid *windows.SID) error {
@@ -637,29 +654,52 @@ func isTrustedTokenOwner(owner, user, defaultOwner, administrators *windows.SID)
 		windows.EqualSid(owner, defaultOwner) && windows.EqualSid(owner, administrators))
 }
 
-func verifyTokenFileACL(file *os.File, sid *windows.SID) error {
+func tokenFileErrorPath(path string) string {
+	const ntUNCPathPrefix = `\??\UNC\`
+	if strings.HasPrefix(path, ntUNCPathPrefix) {
+		return `\\` + strings.TrimPrefix(path, ntUNCPathPrefix)
+	}
+
+	const ntPathPrefix = `\??\`
+	return strings.TrimPrefix(path, ntPathPrefix)
+}
+
+func verifyTokenFileACL(file *os.File, sid *windows.SID, displayPath string) error {
+	path := tokenFileErrorPath(displayPath)
 	actual, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
-		return fmt.Errorf("read token file ACL: %w", err)
+		return ErrVerifyTokenFileACL(path, 0, 0, fmt.Errorf("read token file ACL: %w", err))
 	}
 	control, _, err := actual.Control()
 	if err != nil {
-		return fmt.Errorf("read token file ACL control: %w", err)
+		return ErrVerifyTokenFileACL(path, 0, 0, fmt.Errorf("read token file ACL control: %w", err))
 	}
 	dacl, _, err := actual.DACL()
-	if err != nil || dacl == nil || dacl.AceCount != 1 || control&windows.SE_DACL_PROTECTED == 0 {
-		return fmt.Errorf("token file ACL is not restricted to the current user")
+	if err != nil {
+		return ErrVerifyTokenFileACL(path, 0, 0, fmt.Errorf("read token file DACL: %w", err))
+	}
+	if dacl == nil || dacl.AceCount != 1 || control&windows.SE_DACL_PROTECTED == 0 {
+		return ErrVerifyTokenFileACL(path, 0, 0, errors.New("token file ACL is not restricted to the current user"))
 	}
 	var ace *windows.ACCESS_ALLOWED_ACE
 	if err := windows.GetAce(dacl, 0, &ace); err != nil {
-		return fmt.Errorf("read token file ACL entry: %w", err)
+		return ErrVerifyTokenFileACL(path, 0, 0, fmt.Errorf("read token file ACL entry: %w", err))
 	}
 	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || !windows.EqualSid((*windows.SID)(unsafe.Pointer(&ace.SidStart)), sid) {
-		return fmt.Errorf("token file ACL grants access to an unexpected account")
+		return ErrVerifyTokenFileACL(path, 0, 0, errors.New("token file ACL grants access to an unexpected account"))
 	}
 	const fileAllAccess = 0x001f01ff
 	if ace.Mask != windows.GENERIC_ALL && ace.Mask != fileAllAccess {
-		return fmt.Errorf("token file ACL does not grant the current user full access")
+		return ErrVerifyTokenFileACL(
+			path,
+			uint32(ace.Mask),
+			fileAllAccess,
+			fmt.Errorf(
+				"token file ACL does not grant the current user full access; accepted masks are FILE_ALL_ACCESS (%#x) or GENERIC_ALL (%#x)",
+				fileAllAccess,
+				uint32(windows.GENERIC_ALL),
+			),
+		)
 	}
 	return nil
 }

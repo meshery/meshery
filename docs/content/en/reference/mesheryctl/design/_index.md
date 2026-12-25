@@ -87,6 +87,16 @@ mesheryctl design export [design-name | ID]
 </div>
 </pre> 
 
+Clone a design:
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design clone [design-name | ID] --name [new-name]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>

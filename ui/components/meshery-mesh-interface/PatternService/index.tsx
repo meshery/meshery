@@ -27,7 +27,13 @@ function PatternService({
   RJSFWrapperComponent,
   RJSFFormChildComponent,
 }) {
-  if (Object.keys(jsonSchema?.properties).length > 0)
+  const properties = jsonSchema?.properties;
+  if (
+    properties &&
+    typeof properties === 'object' &&
+    !Array.isArray(properties) &&
+    Object.keys(properties).length > 0
+  ) {
     return (
       <RJSFWrapper
         formData={formData}
@@ -41,6 +47,7 @@ function PatternService({
         RJSFFormChildComponent={RJSFFormChildComponent}
       />
     );
+  }
   return null;
 }
 

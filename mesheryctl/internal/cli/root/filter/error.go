@@ -31,6 +31,9 @@ const (
 	ErrViewAllWithNameCode      = "mesheryctl-1169"
 	ErrMultiWordFilterNameCode  = "mesheryctl-1170"
 	ErrInvalidFilterCommandCode = "mesheryctl-1171"
+	ErrExportFilterCode         = "mesheryctl-1293"
+	ErrEmptyFilterFileCode      = "mesheryctl-1294"
+	ErrFilterFileExistsCode     = "mesheryctl-1295"
 )
 
 const (
@@ -38,7 +41,7 @@ const (
 )
 
 func formatErrorWithReference(subCmdUsed string) string {
-	baseURL := "reference/mesheryctl/filter"
+	baseURL := "https://docs.meshery.io/reference/mesheryctl/filter"
 	switch subCmdUsed {
 	case "import":
 		return fmt.Sprintf("\nSee %s for usage details\n", baseURL+"/import")
@@ -48,6 +51,8 @@ func formatErrorWithReference(subCmdUsed string) string {
 		return fmt.Sprintf("\nSee %s for usage details\n", baseURL+"/delete")
 	case "list":
 		return fmt.Sprintf("\nSee %s for usage details\n", baseURL+"/list")
+	case "export":
+		return fmt.Sprintf("\nSee %s for usage details\n", baseURL+"/export")
 
 	}
 	return fmt.Sprintf("\nSee %s for usage details\n", baseURL)
@@ -64,11 +69,15 @@ func ErrFetchFilter(err error) error {
 }
 
 func ErrDeleteFilter(err error, filterName string, subCmdUsed string) error {
-	return errors.New(ErrDeleteFilterCode, errors.Alert,
+	e := errors.New(ErrDeleteFilterCode, errors.Alert,
 		[]string{"Failed to delete filter"},
-		[]string{fmt.Sprintf("failed to delete filter %s", filterName), err.Error()},
+		[]string{fmt.Sprintf("failed to delete filter %s", filterName)},
 		[]string{"Unable to delete the specified filter"},
 		[]string{"Verify the filter exists using `mesheryctl filter list`", formatErrorWithReference(subCmdUsed)})
+	// MeshKit joins parts with "." and no space, so the cause goes into the
+	// first part.
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrFilterNotFound(filterNameOrID string, subCmdUsed string) error {
@@ -109,4 +118,36 @@ func ErrInvalidFilterCommand(invalidCmd string, subCmdUsed string) error {
 		[]string{fmt.Sprintf("'%s' is an invalid command", invalidCmd)},
 		[]string{"The provided subcommand is not recognized"},
 		[]string{"Run `mesheryctl filter --help` to see available commands", formatErrorWithReference(subCmdUsed)})
+}
+
+func ErrExportFilter(err error, filterNameOrID string, subCmdUsed string) error {
+	e := errors.New(ErrExportFilterCode, errors.Alert,
+		[]string{"Failed to export filter"},
+		[]string{"failed to download the WASM file of filter"},
+		[]string{"The filter could not be fetched from Meshery Server, or the server could not be reached"},
+		[]string{"Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`", formatErrorWithReference(subCmdUsed)})
+	// MeshKit joins parts with "." and no space, so the details go into the
+	// first part.
+	e.LongDescription[0] += " " + filterNameOrID + ": " + err.Error()
+	return e
+}
+
+func ErrEmptyFilterFile(filterNameOrID string, subCmdUsed string) error {
+	e := errors.New(ErrEmptyFilterFileCode, errors.Alert,
+		[]string{"Filter has no WASM file"},
+		[]string{"Meshery Server returned an empty WASM file for filter"},
+		[]string{"The filter was saved without its WASM binary"},
+		[]string{"Import the filter again with `mesheryctl filter import`", formatErrorWithReference(subCmdUsed)})
+	e.LongDescription[0] += " " + filterNameOrID
+	return e
+}
+
+func ErrFilterFileExists(path string, subCmdUsed string) error {
+	e := errors.New(ErrFilterFileExistsCode, errors.Alert,
+		[]string{"Output file already exists"},
+		[]string{"refusing to overwrite existing file"},
+		[]string{"A file already exists at the output path"},
+		[]string{"Pass --force to overwrite it, or choose another path with --output-file", formatErrorWithReference(subCmdUsed)})
+	e.LongDescription[0] += " " + path
+	return e
 }

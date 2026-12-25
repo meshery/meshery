@@ -98,8 +98,14 @@ mesheryctl perf profile test --view
 		}
 
 		if len(profiles) == 0 {
-			utils.Log.Info("No Performance Profiles to display")
-			return nil
+			// Only the human-readable path short-circuits. With -o json/yaml an empty
+			// list is still a valid document, so fall through to the formatter.
+			if outputFormatFlag == "" {
+				utils.Log.Info("No Performance Profiles to display")
+				return nil
+			}
+			// A nil slice would serialise as null rather than [].
+			profiles = []perfprofile.PerformanceProfile{}
 		}
 
 		// get profiles as string arrays for printing tabular format profiles
@@ -133,8 +139,8 @@ mesheryctl perf profile test --view
 			fmt.Printf("Name: %v\n", a.Name)
 			fmt.Printf("ID: %s\n", a.ID.String())
 			fmt.Printf("Total Results: %d\n", a.TotalResults)
-			fmt.Printf("Endpoint: %v\n", firstString(a.Endpoints))
-			fmt.Printf("Load Generators: %v\n", firstString(a.LoadGenerators))
+			fmt.Printf("Endpoints: %v\n", joinStrings(a.Endpoints))
+			fmt.Printf("Load Generators: %v\n", joinStrings(a.LoadGenerators))
 			fmt.Printf("Test run duration: %v\n", a.Duration)
 			fmt.Printf("QPS: %d\n", a.QPS)
 			fmt.Printf("Infrastructure: %v\n", a.ServiceMesh)
@@ -299,6 +305,12 @@ func profilesToStringArrays(profiles []perfprofile.PerformanceProfile) [][]strin
 	}
 
 	return data
+}
+
+// joinStrings renders every value, comma separated, so a profile with several
+// endpoints or load generators is shown in full. A single value is unchanged.
+func joinStrings[S ~[]string](values S) string {
+	return strings.Join(values, ", ")
 }
 
 func firstString[S ~[]string](values S) string {

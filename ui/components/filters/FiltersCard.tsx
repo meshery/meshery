@@ -33,6 +33,7 @@ import CloneIcon from '../../public/static/img/CloneIcon';
 import { Public as PublicIcon, GetApp as GetAppIcon, Public, Lock } from '@/assets/icons';
 import TooltipButton from '../../utils/TooltipButton';
 import { VISIBILITY } from '../../utils/Enum';
+import { asObject } from '@/utils/objects';
 import { useResourceOwner } from '@/utils/hooks/useResourceOwner';
 import { MESHERY_CLOUD_PROD } from '../../constants/endpoints';
 import { Keys } from '@meshery/schemas/permissions';
@@ -97,8 +98,9 @@ function FiltersCard_({
     setFullScreen(!fullScreen);
   };
 
-  const catalogContentKeys = Object.keys(description);
-  const catalogContentValues = Object.values(description);
+  const safeDescription = asObject<FilterDescription>(description);
+  const catalogContentKeys = Object.keys(safeDescription);
+  const catalogContentValues = Object.values(safeDescription);
   const theme = useTheme<Theme>();
   const catalogAction = getFilterCatalogAction({ canPublishFilter, visibility });
 
@@ -259,8 +261,14 @@ function FiltersCard_({
                 ) : (
                   <Avatar alt="profile-avatar" src={owner?.avatarUrl} />
                 )}
-                <Tooltip title="Enter Fullscreen" arrow interactive placement="top">
+                <Tooltip
+                  title={fullScreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                  arrow
+                  interactive
+                  placement="top"
+                >
                   <IconButton
+                    aria-label={fullScreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
                     onClick={(ev) =>
                       genericClickHandler(ev, () => {
                         {
@@ -320,6 +328,7 @@ function FiltersCard_({
                 {/* Save button */}
                 <Tooltip title="Save" arrow interactive placement="bottom">
                   <IconButton
+                    aria-label={name ? `Save ${name}` : 'Save'}
                     permissionKey={Keys.CatalogManagementEditWasmFilter}
                     onClick={(ev) => genericClickHandler(ev, updateHandler)}
                   >
@@ -330,6 +339,7 @@ function FiltersCard_({
                 {/* Delete Button */}
                 <Tooltip title="Delete" arrow interactive placement="bottom">
                   <IconButton
+                    aria-label={name ? `Delete ${name}` : 'Delete'}
                     permissionKey={Keys.CatalogManagementDeleteWasmFilter}
                     onClick={(ev) => genericClickHandler(ev, deleteHandler)}
                   >

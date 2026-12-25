@@ -30,8 +30,8 @@ vi.mock('@sistent/sistent', () => ({
   Typography: ({ children, variant }: any) => <span data-variant={variant}>{children}</span>,
   Stack: ({ children }: any) => <div>{children}</div>,
   AddIcon: (props: any) => <svg data-testid="add-icon" data-fill={props.fill} />,
-  IconButton: ({ children, onClick }: any) => (
-    <button type="button" onClick={onClick}>
+  IconButton: ({ children, onClick, 'aria-label': ariaLabel }: any) => (
+    <button type="button" onClick={onClick} aria-label={ariaLabel}>
       {children}
     </button>
   ),
@@ -96,7 +96,10 @@ describe('AddWidgetsToLayoutPanel', () => {
     const img = screen.getByRole('img', { name: /overview/i });
     expect(img).toHaveAttribute('src', '/a.png');
 
-    await user.click(screen.getByRole('button'));
+    const addButton = screen.getByRole('button', { name: 'Add Overview' });
+    expect(addButton).toBeInTheDocument();
+
+    await user.click(addButton);
     expect(onAddWidget).toHaveBeenCalledTimes(1);
     expect(onAddWidget).toHaveBeenCalledWith(
       { title: 'Overview', thumbnail: '/a.png' },
@@ -266,9 +269,13 @@ describe('LayoutWidget', () => {
     expect(screen.getByTestId('delete-icon')).toBeInTheDocument();
     expect(screen.getByTestId('drag-icon')).toBeInTheDocument();
 
-    const buttons = screen.getAllByRole('button');
-    // First button is delete
-    await user.click(buttons[0]);
+    const removeButton = screen.getByRole('button', { name: 'Remove widget' });
+    const dragButton = screen.getByRole('button', { name: 'Drag widget' });
+
+    expect(removeButton).toBeInTheDocument();
+    expect(dragButton).toBeInTheDocument();
+
+    await user.click(removeButton);
     expect(removeWidget).toHaveBeenCalledWith('KEY');
   });
 });

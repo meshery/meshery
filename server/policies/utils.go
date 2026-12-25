@@ -114,22 +114,6 @@ func matchName(name, pattern string) bool {
 	return err == nil && matched
 }
 
-// getMapString safely retrieves a string value from a map.
-func getMapString(m map[string]interface{}, key string) string {
-	if m == nil {
-		return ""
-	}
-	v, ok := m[key]
-	if !ok {
-		return ""
-	}
-	s, ok := v.(string)
-	if !ok {
-		return ""
-	}
-	return s
-}
-
 // resolvePath resolves wildcards ("_") in a path against an object.
 // Wildcards represent array indices and are resolved to the last available index.
 func resolvePath(path []string, obj map[string]interface{}) []string {
@@ -181,7 +165,6 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	}
 	return results
 }
-
 
 // deepEqual does a deep comparison of two interface{} values.
 func deepEqual(a, b interface{}) bool {
@@ -309,5 +292,3 @@ func toGenericMap(v interface{}) (map[string]interface{}, error) {
 	err = json.Unmarshal(data, &result)
 	return result, err
 }
-
-

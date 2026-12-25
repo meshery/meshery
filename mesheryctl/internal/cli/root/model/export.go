@@ -57,6 +57,9 @@ mesheryctl model export [model-name] --discard-components --discard-relationship
 mesheryctl model export meshery-core --version 0.7.2
 `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		exportModelFlagsProvided.OutputFormat = strings.ToLower(strings.TrimSpace(exportModelFlagsProvided.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &exportModelFlagsProvided)
 	},
 	Args: func(_ *cobra.Command, args []string) error {
@@ -101,7 +104,7 @@ mesheryctl model export meshery-core --version 0.7.2
 			extension = "tar.gz"
 		}
 
-		exportedModelPath = filepath.Join(output.Path, fmt.Sprintf("%s.%s", modelName, extension))
+		exportedModelPath = filepath.Join(output.Path, buildModelCompileImageName(modelName, exportModelFlagsProvided.Version, extension))
 
 		err = os.WriteFile(exportedModelPath, exportedModelData, 0o644)
 		if err != nil {

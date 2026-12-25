@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -1201,6 +1202,105 @@ func TestDryRun_UnconfiguredNamespace(t *testing.T) {
 		}
 		if len(paths) != 1 || paths[0] != "/api/v1/namespaces" {
 			t.Errorf("expected a single cluster-scoped request, got %v", paths)
+		}
+	})
+}
+
+// TestDryRun_ExistingObject pins that an object which is already in the cluster is dry-run as the update a
+// deploy would make, not rejected because a create found the name taken.
+func TestDryRun_ExistingObject(t *testing.T) {
+	const jobPath = "/apis/batch/v1/namespaces/default/jobs"
+	const deploymentPath = "/apis/apps/v1/namespaces/default/deployments"
+	uidLabels := map[string]interface{}{"batch.kubernetes.io/controller-uid": "u1", "batch.kubernetes.io/job-name": "once"}
+
+	conflict := func(resource, name string) (*http.Response, error) {
+		status := kubeerror.NewAlreadyExists(schema.GroupResource{Resource: resource}, name).ErrStatus
+		status.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+		return jsonResponse(http.StatusConflict, status)
+	}
+	sentObject := func(t *testing.T, req *http.Request) map[string]interface{} {
+		var sent map[string]interface{}
+		if err := json.NewDecoder(req.Body).Decode(&sent); err != nil {
+			t.Fatalf("reading the request body: %v", err)
+		}
+		if req.URL.Query().Get("dryRun") != "All" {
+			t.Errorf("%s %s was not a dry run", req.Method, req.URL.Path)
+		}
+		if sent["metadata"].(map[string]interface{})["resourceVersion"] != "7" {
+			t.Errorf("update did not carry the live resourceVersion: %v", sent["metadata"])
+		}
+		return sent
+	}
+	object := func(apiVersion, kind, name string) map[string]interface{} {
+		return map[string]interface{}{
+			"apiVersion": apiVersion,
+			"kind":       kind,
+			"metadata":   map[string]interface{}{"name": name, "namespace": "default"},
+			"spec":       map[string]interface{}{"template": map[string]interface{}{}},
+		}
+	}
+
+	t.Run("a valid update passes", func(t *testing.T) {
+		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+			switch {
+			case req.Method == http.MethodPost:
+				return conflict("deployments", "web")
+			case req.Method == http.MethodGet && req.URL.Path == deploymentPath+"/web":
+				live := object("apps/v1", "Deployment", "web")
+				live["metadata"].(map[string]interface{})["resourceVersion"] = "7"
+				return jsonResponse(http.StatusOK, live)
+			case req.Method == http.MethodPut && req.URL.Path == deploymentPath+"/web":
+				sent := sentObject(t, req)
+				sent["status"] = map[string]interface{}{"replicas": 1}
+				return jsonResponse(http.StatusOK, sent)
+			}
+			t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
+			return jsonResponse(http.StatusNotFound, namespaceNotFoundStatus("default"))
+		})
+		workload := object("apps/v1", "Deployment", "web")
+
+		st, success, err := dryRun(rClient, workload, "default", false, DryRunOptions{})
+		if err != nil || !success {
+			t.Fatalf("expected the update to pass, got success=%v err=%v st=%v", success, err, st)
+		}
+		if _, ok := st["status"]; ok {
+			t.Errorf("expected no live status in the result, got %v", st["status"])
+		}
+		if _, ok := workload["metadata"].(map[string]interface{})["resourceVersion"]; ok {
+			t.Errorf("the component's own object was changed")
+		}
+	})
+
+	t.Run("a Job keeps the generated selector and a rejected update is reported", func(t *testing.T) {
+		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+			switch req.Method {
+			case http.MethodPost:
+				return conflict("jobs", "once")
+			case http.MethodGet:
+				live := object("batch/v1", "Job", "once")
+				live["metadata"].(map[string]interface{})["resourceVersion"] = "7"
+				live["spec"] = map[string]interface{}{
+					"selector": map[string]interface{}{"matchLabels": map[string]interface{}{"batch.kubernetes.io/controller-uid": "u1"}},
+					"template": map[string]interface{}{"metadata": map[string]interface{}{"labels": uidLabels}},
+				}
+				return jsonResponse(http.StatusOK, live)
+			}
+			if req.URL.Path != jobPath+"/once" {
+				t.Errorf("unexpected update path %s", req.URL.Path)
+			}
+			spec := sentObject(t, req)["spec"].(map[string]interface{})
+			labels := spec["template"].(map[string]interface{})["metadata"].(map[string]interface{})["labels"]
+			if spec["selector"] == nil || !reflect.DeepEqual(labels, uidLabels) {
+				t.Errorf("expected the live selector and labels, got selector=%v labels=%v", spec["selector"], labels)
+			}
+			status := kubeerror.NewBadRequest("spec.template: field is immutable").ErrStatus
+			status.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+			return jsonResponse(http.StatusUnprocessableEntity, status)
+		})
+
+		st, success, err := dryRun(rClient, object("batch/v1", "Job", "once"), "default", false, DryRunOptions{})
+		if err != nil || success || st["status"] != "Failure" || st["message"] != "spec.template: field is immutable" {
+			t.Fatalf("expected the rejected update's Status, got success=%v err=%v st=%v", success, err, st)
 		}
 	})
 }

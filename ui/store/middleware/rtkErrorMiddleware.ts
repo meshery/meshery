@@ -1,4 +1,5 @@
 import { isRejectedWithValue, Middleware } from '@reduxjs/toolkit';
+import { api } from '../../rtk-query';
 import { pushEvent } from '../slices/events';
 
 const ENDPOINT_RESOURCE_LABELS: Record<string, string> = {
@@ -83,12 +84,35 @@ export const rtkErrorMiddleware: Middleware = (storeApi) => (next) => (action) =
   if (isRejectedWithValue(action)) {
     const status = action.payload?.status || action.payload?.originalStatus;
     const endpointName = action.meta?.arg?.endpointName || 'API call';
+    const description = buildErrorDescription(endpointName, action.payload);
+    // RTK Query refetches without a new subscription and retains the last error
+    // until success. Coalesce repeats only while the notification still exists.
+    const { arg } = action.meta;
+    if (
+      endpointName === 'getMeshSyncResources' &&
+      arg.originalArgs?.deduplicateRefreshErrors &&
+      arg.subscribe === false &&
+      status
+    ) {
+      const state = storeApi.getState();
+      const previous = state[api.reducerPath]?.queries[arg.queryCacheKey]?.error;
+      if (
+        (previous?.status || previous?.originalStatus) === status &&
+        buildErrorDescription(endpointName, previous) === description &&
+        Object.values(state.events?.entities ?? {}).some(
+          (event: { action?: string; description?: string } | undefined) =>
+            event?.action === 'api_error' && event.description === description,
+        )
+      ) {
+        return next(action);
+      }
+    }
+
     const errorMessage =
       action.payload?.data?.message ||
       action.payload?.data?.error ||
       action.payload?.error ||
       `Request failed (${status || 'unknown status'})`;
-    const description = buildErrorDescription(endpointName, action.payload);
 
     console.error(`[RTK Query] ${endpointName} failed:`, errorMessage);
 

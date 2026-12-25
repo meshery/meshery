@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,7 +77,7 @@ func (h *Handler) PatternFileHandler(
 
 	patternFileByte = []byte(payload.PatternFile)
 
-	queryParams, err := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade")
+	queryParams, err := extractBoolQueryParams(r, "dryRun", "skipCRD", "verify", "upgrade", "wait")
 	if err != nil {
 		h.log.Error(err)
 		writeMeshkitError(rw, err, http.StatusBadRequest)
@@ -86,6 +87,15 @@ func (h *Handler) PatternFileHandler(
 	skipCRDAndOperator := queryParams["skipCRD"]
 	validate := queryParams["verify"]
 	upgradeExistingRelease := queryParams["upgrade"]
+	// wait is opt-in and off by default: without it deploy/undeploy succeed
+	// when the API server accepts each component, as before.
+	waitForReady := queryParams["wait"]
+	waitTimeout, err := extractWaitTimeout(r, waitForReady)
+	if err != nil {
+		h.log.Error(err)
+		writeMeshkitError(rw, err, http.StatusBadRequest)
+		return
+	}
 
 	isDelete := r.Method == http.MethodDelete
 	action := "deploy"
@@ -163,6 +173,8 @@ func (h *Handler) PatternFileHandler(
 		DryRun:                 isDryRun,
 		SkipCRDAndOperator:     skipCRDAndOperator,
 		UpgradeExistingRelease: upgradeExistingRelease,
+		WaitForReady:           waitForReady,
+		WaitTimeout:            waitTimeout,
 		SkipPrintLogs:          viper.GetBool("DEBUG"),
 		Registry:               h.registryManager,
 		EventBroadcaster:       h.config.EventBroadcaster,
@@ -188,6 +200,9 @@ func (h *Handler) PatternFileHandler(
 	// status and per-component errors.
 	metadata := buildPatternProcessEventMetadata(response, models.ServerURLFromRequest(r), patternID, patternFile.Name, string(patternFile.Version))
 	description = fmt.Sprintf("%s.", description)
+	if isDelete {
+		description += ignoredUndeployNotice(patternFile.Components, metadata)
+	}
 
 	var event *events.Event
 	if action == "deploy" || action == "dry-run" {
@@ -251,6 +266,8 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			skipPrintLogs:          opts.SkipPrintLogs,
 			skipCrdAndOperator:     opts.SkipCRDAndOperator,
 			upgradeExistingRelease: opts.UpgradeExistingRelease,
+			waitForReady:           opts.WaitForReady,
+			waitTimeout:            opts.WaitTimeout,
 			ctxTokubeconfig:        ctxToconfig,
 			accumulatedMsgs:        []string{},
 			err:                    nil,
@@ -264,7 +281,7 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			// Add(stages.Import(sip, sap)).
 			Add(stages.Format()).
 			// Add(stages.ServiceIdentifierAndMutator(sip, sap)).
-			Add(stages.Filler(opts.SkipPrintLogs)).
+			Add(stages.FillerFor(sip, opts.SkipPrintLogs)).
 			// Calling this stage `The Validation stage` is a bit deceiving considering
 			// that the validation stage also formats the `data` (chain function parameter) that the
 			// subsequent stages depend on.
@@ -274,6 +291,12 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			chain.Add(stages.DryRun(sip, sap))
 		}
 		if !opts.DryRun {
+			if opts.WaitForReady {
+				// Reject adapter-provisioned components before anything
+				// is provisioned, not when the plan reaches them after
+				// earlier components have already been applied.
+				chain.Add(sap.rejectAdapterComponentsForWaitStage())
+			}
 			chain.
 				Add(stages.Provision(sip, sap, sap.log))
 			// Removed Persist stage
@@ -315,12 +338,12 @@ type serviceInfoProvider struct {
 func (sip *serviceInfoProvider) GetMesheryPatternResource(name, namespace, typ, oamType string) (*core.Uuid, error) {
 	const page = "0"
 	const pageSize = "1"
-	res, err := sip.provider.GetMesheryPatternResources(sip.token, pageSize, page, "", "", name, namespace, typ, oamType)
+	res, err := sip.provider.GetMesheryPatternResources(sip.token, page, pageSize, "", "", name, namespace, typ, oamType)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(res.Resources) > 0 {
+	if res != nil && len(res.Resources) > 0 && res.Resources[0] != nil && res.Resources[0].ID != nil {
 		return res.Resources[0].ID, nil
 	}
 
@@ -344,6 +367,8 @@ type serviceActionProvider struct {
 	// kubecontext     *models.K8sContext
 	skipCrdAndOperator     bool
 	upgradeExistingRelease bool
+	waitForReady           bool
+	waitTimeout            time.Duration
 	skipPrintLogs          bool
 	accumulatedMsgs        []string
 	err                    error
@@ -531,7 +556,14 @@ func parseDryRunFailure(settings map[string]interface{}, name string) *patternco
 	dResp.Causes = make([]patterncore.DryRunFailureCause, 0)
 	if kubeStatus.Details != nil && len(kubeStatus.Details.Causes) > 0 {
 		for i, c := range kubeStatus.Details.Causes {
-			msg := longDescription[i+1]
+			var msg string
+			if i+1 < len(longDescription) && longDescription[i+1] != "" {
+				msg = longDescription[i+1]
+			} else if c.Message != "" {
+				msg = c.Message
+			} else {
+				msg = kubeStatus.Message
+			}
 			field := "unknown"
 			typ := "Failure"
 
@@ -573,6 +605,58 @@ func getComponentFieldPathFromK8sFieldPath(path string) (newpath string) {
 	return fmt.Sprintf("%s.%s", "settings", path)
 }
 
+// rejectAdapterComponentsForWaitStage is the chain stage between validation
+// and provisioning that rejects a wait-for-ready design containing
+// adapter-provisioned components. It runs after the Validator stage, which
+// resolves every component's definition, and before the Provision stage, so
+// no component of the design has been applied yet when it fails.
+func (sap *serviceActionProvider) rejectAdapterComponentsForWaitStage() stages.ChainStageFunction {
+	return func(data *stages.Data, err error, next stages.ChainStageNextFunction) {
+		if err != nil {
+			sap.Terminate(err)
+			return
+		}
+		if err := sap.rejectAdapterComponentsForWait(data); err != nil {
+			sap.Terminate(err)
+			return
+		}
+		if next != nil {
+			next(data, nil)
+		}
+	}
+}
+
+// rejectAdapterComponentsForWait names every component of the design that
+// would be provisioned through an adapter, which cannot report readiness.
+// A component is adapter-provisioned exactly when the host the Provision
+// stage would dispatch it to carries a port, mirroring how Provision itself
+// tells the two fulfillment paths apart.
+func (sap *serviceActionProvider) rejectAdapterComponentsForWait(data *stages.Data) error {
+	if sap.registry == nil {
+		return fmt.Errorf("wait-for-ready cannot be checked for adapter-provisioned components without the registry")
+	}
+	var adapterComponents []string
+	for _, comp := range data.Pattern.Components {
+		if comp == nil {
+			continue
+		}
+		definition, ok := data.DeclartionToDefinitionMapping[comp.ID]
+		if !ok {
+			definition = *comp
+		}
+		for _, host := range stages.GenerateHosts(definition, sap.registry) {
+			if _, isAdapter := host.Metadata["port"]; isAdapter {
+				adapterComponents = append(adapterComponents, comp.DisplayName)
+				break
+			}
+		}
+	}
+	if len(adapterComponents) > 0 {
+		return fmt.Errorf("wait-for-ready is not supported for adapter-provisioned components: %s", strings.Join(adapterComponents, ", "))
+	}
+	return nil
+}
+
 func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patterns.DeploymentMessagePerContext, error) { // Marshal the component
 	// jsonComp, err := json.Marshal(ccp.Component)
 	// if err != nil {
@@ -585,6 +669,21 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 	// if err != nil {
 	// 	return nil, fmt.Errorf("failed to serialize the data: %s", err)
 	// }
+
+	if sap.waitForReady {
+		// Adapters apply through gRPC and cannot report readiness, so
+		// waiting there would silently not wait. Fail explicitly instead,
+		// checking every host before provisioning on any of them: a local
+		// host listed first must not apply the component (and return)
+		// before an adapter host is seen. The design-wide check in
+		// rejectAdapterComponentsForWaitStage normally catches this
+		// before provisioning starts; this keeps direct callers honest.
+		for _, host := range ccp.Hosts {
+			if _, isAdapter := host.Metadata["port"]; isAdapter {
+				return nil, fmt.Errorf("wait-for-ready is not supported for adapter-provisioned component %s", ccp.Component.DisplayName)
+			}
+		}
+	}
 
 	msgs := []patterns.DeploymentMessagePerContext{}
 	for _, host := range ccp.Hosts {
@@ -605,7 +704,7 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 			if ctx == nil {
 				ctx = context.TODO()
 			}
-			resp, err := patterns.Process(
+			resp, err := patterns.ProcessWithOptions(
 				ctx,
 				kconfigs,
 				[]component.ComponentDefinition{ccp.Component},
@@ -617,6 +716,7 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 				host,
 				sap.skipCrdAndOperator,
 				sap.upgradeExistingRelease,
+				k8s.DeployOptions{WaitForReady: sap.waitForReady, WaitTimeout: sap.waitTimeout},
 			)
 			return resp, err
 		}
@@ -728,3 +828,44 @@ func (sap *serviceActionProvider) provisionOnAdapter(ctx context.Context, hostNa
 // 		svc.ID.String(),
 // 	)
 // }
+
+// maxWaitTimeout caps a caller-supplied waitTimeout. The wait holds the
+// deploy request open, so an unbounded value (waitTimeout=24h) would pin
+// it far past any rollout worth waiting for.
+const maxWaitTimeout = 30 * time.Minute
+
+// extractWaitTimeout reads the optional waitTimeout query parameter (a Go
+// duration such as "90s" or "2m") bounding a wait-for-ready deploy. Absent
+// means the deploy default. It is only meaningful together with wait=true,
+// so without wait the parameter is ignored entirely rather than validated:
+// a stray or stale waitTimeout must not fail a deploy that is not waiting.
+func extractWaitTimeout(r *http.Request, waitForReady bool) (time.Duration, error) {
+	if !waitForReady {
+		return 0, nil
+	}
+	// Parse the pair directly: URL.Query() silently drops a pair whose
+	// percent-encoding is malformed (waitTimeout=%zz), which would fall
+	// back to the default timeout instead of rejecting the invalid value.
+	raw := ""
+	for _, pair := range strings.Split(r.URL.RawQuery, "&") {
+		rawName, rawValue, _ := strings.Cut(pair, "=")
+		name, err := url.QueryUnescape(rawName)
+		if err != nil || name != "waitTimeout" {
+			continue
+		}
+		value, err := url.QueryUnescape(rawValue)
+		if err != nil {
+			return 0, ErrInvalidWaitTimeout(rawValue)
+		}
+		raw = value
+		break
+	}
+	if raw == "" {
+		return 0, nil
+	}
+	timeout, err := time.ParseDuration(raw)
+	if err != nil || timeout <= 0 || timeout > maxWaitTimeout {
+		return 0, ErrInvalidWaitTimeout(raw)
+	}
+	return timeout, nil
+}

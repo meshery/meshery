@@ -38,12 +38,13 @@ type GridPos struct {
 
 // Panel is a single visualization within a board.
 type Panel struct {
-	ID      int      `json:"id"`
-	Title   string   `json:"title"`
-	Type    string   `json:"type"`
-	GridPos GridPos  `json:"gridPos"`
-	Unit    string   `json:"unit,omitempty"`
-	Targets []Target `json:"targets"`
+	StatCalculation string   `json:"statCalculation,omitempty"`
+	ID              int      `json:"id"`
+	Title           string   `json:"title"`
+	Type            string   `json:"type"`
+	GridPos         GridPos  `json:"gridPos"`
+	Unit            string   `json:"unit,omitempty"`
+	Targets         []Target `json:"targets"`
 }
 
 // Target is a single query backing a panel.
@@ -54,9 +55,9 @@ type Target struct {
 	LegendFormat  string `json:"legendFormat,omitempty"`
 }
 
-// TemplateVar is a board-level template/dashboard variable. Current holds the
-// variable's currently-selected value(s), which the UI uses to resolve `$var`
-// references inside panel queries.
+// TemplateVar projects a saved Grafana variable into the board consumed by BoardView.
+// This package owns the board endpoint's response shape, including the optional
+// allValue field. The endpoint is outside the shared Meshery schemas.
 type TemplateVar struct {
 	Name       string   `json:"name"`
 	Label      string   `json:"label,omitempty"`
@@ -65,6 +66,7 @@ type TemplateVar struct {
 	Current    []string `json:"current,omitempty"`
 	Multi      bool     `json:"multi,omitempty"`
 	IncludeAll bool     `json:"includeAll,omitempty"`
+	AllValue   string   `json:"allValue,omitempty"`
 }
 
 // HealthInfo is Grafana's GET /api/health response: reachability plus the
@@ -129,6 +131,7 @@ type rawTemplateVar struct {
 	Query      json.RawMessage `json:"query"`
 	Multi      bool            `json:"multi"`
 	IncludeAll bool            `json:"includeAll"`
+	AllValue   string          `json:"allValue"`
 	Current    rawCurrent      `json:"current"`
 }
 
@@ -137,13 +140,15 @@ type rawCurrent struct {
 }
 
 type rawPanel struct {
-	ID          int             `json:"id"`
-	Title       string          `json:"title"`
-	Type        string          `json:"type"`
-	GridPos     GridPos         `json:"gridPos"`
-	Datasource  json.RawMessage `json:"datasource"`
-	FieldConfig rawFieldConfig  `json:"fieldConfig"`
-	Targets     []rawTarget     `json:"targets"`
+	Transformations json.RawMessage `json:"transformations"`
+	Options         json.RawMessage `json:"options"`
+	ID              int             `json:"id"`
+	Title           string          `json:"title"`
+	Type            string          `json:"type"`
+	GridPos         GridPos         `json:"gridPos"`
+	Datasource      json.RawMessage `json:"datasource"`
+	FieldConfig     rawFieldConfig  `json:"fieldConfig"`
+	Targets         []rawTarget     `json:"targets"`
 	// Panels holds a collapsed row's child panels. Grafana nests them here when
 	// the row is collapsed; an expanded row's children are top-level siblings.
 	Panels []rawPanel `json:"panels"`
@@ -156,6 +161,8 @@ type rawFieldConfig struct {
 }
 
 type rawTarget struct {
+	Hide         bool            `json:"hide"`
+	Instant      bool            `json:"instant"`
 	RefID        string          `json:"refId"`
 	Expr         string          `json:"expr"`
 	LegendFormat string          `json:"legendFormat"`
