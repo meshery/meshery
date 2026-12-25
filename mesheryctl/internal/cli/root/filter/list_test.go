@@ -208,7 +208,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    false,
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &shortOwner, Name: "short-owner.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678", "usr", "short-owner", "1-2-2025", "1-2-2025"},
+			wantRow:    []string{"12345678", "usr", "short-owner", "01-02-2025", "01-02-2025"},
 			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
@@ -217,7 +217,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    false,
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "short-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678", "user1234", "short-filter", "1-2-2025", "1-2-2025"},
+			wantRow:    []string{"12345678", "user1234", "short-filter", "01-02-2025", "01-02-2025"},
 			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
@@ -226,7 +226,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    false,
 			filter:     models.MesheryFilter{ID: &filterID, Owner: &longOwner, Name: "full-filter.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", longOwner, "full-filter", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", longOwner, "full-filter", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 			wantFooter: []string{"Total", "1", "", "", ""},
 		},
 		{
@@ -235,7 +235,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    true,
 			filter:     models.MesheryFilter{ID: &filterID, Name: "app.v2", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "app.v2", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "app.v2", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 			wantFooter: []string{"Total", "1", "", ""},
 		},
 		{
@@ -244,7 +244,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    true,
 			filter:     models.MesheryFilter{ID: &filterID, Name: "rate-limit.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "rate-limit", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "rate-limit", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 			wantFooter: []string{"Total", "1", "", ""},
 		},
 		{
@@ -253,7 +253,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    true,
 			filter:     models.MesheryFilter{ID: &filterID, Name: "Rate-Limit.WASM", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "Rate-Limit", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "Rate-Limit", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 			wantFooter: []string{"Total", "1", "", ""},
 		},
 		{
@@ -262,7 +262,7 @@ func TestProcessFilterData(t *testing.T) {
 			isLocal:    true,
 			filter:     models.MesheryFilter{ID: &filterID, Name: "full-local.wasm", CreatedAt: &ts, UpdatedAt: &ts},
 			wantHeader: []string{"FILTER ID", "NAME", "CREATED", "UPDATED"},
-			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "full-local", "1-2-2025 3:4:5", "1-2-2025 3:4:5"},
+			wantRow:    []string{"12345678-90ab-cdef-1234-567890abcdef", "full-local", "01-02-2025 03:04:05", "01-02-2025 03:04:05"},
 			wantFooter: []string{"Total", "1", "", ""},
 		},
 	}
