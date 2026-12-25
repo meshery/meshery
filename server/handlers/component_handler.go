@@ -1664,6 +1664,8 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
 		if err != nil {
 			h.log.Error(err)
+			writeMeshkitError(rw, ErrExportModel(err, "component definition write"), http.StatusInternalServerError)
+			return
 		}
 
 	}
@@ -1672,6 +1674,8 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 		err := rel.WriteRelationshipDefinition(relationshipsDir, outputFormat)
 		if err != nil {
 			h.log.Error(err)
+			writeMeshkitError(rw, ErrExportModel(err, "relationship definition write"), http.StatusInternalServerError)
+			return
 		}
 
 	}
