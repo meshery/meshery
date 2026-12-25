@@ -890,7 +890,6 @@ func auditCompareComponent(componentCSV meshkitRegistryUtils.ComponentCSV, repoP
 	if err != nil {
 		return auditCompareResult{message: fmt.Sprintf("decoding repository component definition: %v", err)}
 	}
-	beforeBytes = nil
 
 	updated := definition
 	csvCopy := componentCSV
@@ -909,7 +908,6 @@ func auditCompareComponent(componentCSV meshkitRegistryUtils.ComponentCSV, repoP
 	if err != nil {
 		return auditCompareResult{message: fmt.Sprintf("decoding updated component definition: %v", err)}
 	}
-	afterBytes = nil
 
 	return auditCompareResult{
 		diffs: auditDiffJSON("", before, after),
