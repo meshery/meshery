@@ -63,6 +63,8 @@ const MesheryPerformanceComponent_ = (props) => {
   const [meshNameState, setMeshName] = useState(meshName);
   const [meshModels, setMeshModels] = useState([]);
   const [urlState, setUrl] = useState(url);
+  const [endpointsState, setEndpoints] = useState(props.endpoints);
+  const [scheduleState, setSchedule] = useState(props.schedule);
   const [qpsState, setQps] = useState(qps);
   const [cState, setC] = useState(c);
   const [tState, setT] = useState(t);
@@ -136,6 +138,9 @@ const MesheryPerformanceComponent_ = (props) => {
     setUrl: (nextUrl) => {
       latestUrlRef.current = nextUrl;
       setUrl(nextUrl);
+      setEndpoints((previousEndpoints) =>
+        previousEndpoints?.length ? [nextUrl, ...previousEndpoints.slice(1)] : [nextUrl],
+      );
     },
     setCaCertificate,
     setAdditionalOptions,
@@ -203,6 +208,8 @@ const MesheryPerformanceComponent_ = (props) => {
       loadGenerator: loadGeneratorState,
       additional_options: additionalOptionsState,
       endpoint: urlState,
+      endpoints: endpointsState,
+      schedule: scheduleState,
       serviceMesh: meshNameState,
       concurrentRequest: +cState || 1,
       qps: +qpsState || 0,
@@ -224,6 +231,8 @@ const MesheryPerformanceComponent_ = (props) => {
     setLoadGenerator('');
     setAdditionalOptions('');
     setUrl('');
+    setEndpoints([]);
+    setSchedule(undefined);
     setMeshName('');
     setC(0);
     setQps(0);

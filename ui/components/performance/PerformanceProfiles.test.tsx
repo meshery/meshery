@@ -34,6 +34,7 @@ const {
     error: undefined,
     refetch: () => {},
   };
+
   const emptyResult = {
     data: {
       profiles: [],
@@ -45,6 +46,7 @@ const {
     error: undefined,
     refetch: () => {},
   };
+
   return {
     getProfilesQuery: vi.fn(),
     canSpy: vi.fn(() => true),
@@ -62,6 +64,10 @@ vi.mock('@/rtk-query/performance-profile', () => ({
     getProfilesQuery(args, options);
     return queryState.current;
   },
+  useGetPerformanceProfileByIdQuery: () => ({
+    currentData: undefined,
+    isFetching: false,
+  }),
 }));
 
 vi.mock('react-redux', () => ({
