@@ -61,7 +61,7 @@ The set of kinds is registry-driven, not hard-coded: a registered connection def
 
 Two flows cut across kinds:
 
-- **Auto-registration.** MeshSync marks a discovered Kubernetes resource that a Connection can be made from - a Grafana or Prometheus `Service`, for example - with a `connection` capability. Meshery queues it and drives a Connection for it through `Discovered → Registered → Connected`. The `Connected` step saves the Connection; on the local provider, a failure in the earlier `Register` status update (for example because the Connection row does not exist yet) skips `Connect` and leaves no saved Connection to inspect. After a successful upgrade, Meshery removes its inventory record (`KubernetesResource`) from the Kubernetes inventory. The Service in the cluster is not deleted.
+- **Auto-registration.** MeshSync marks a discovered Kubernetes resource that a Connection can be made from - a Grafana or Prometheus `Service`, for example - with a `connection` capability. Meshery queues it and drives a Connection for it through `Discovered → Registered → Connected`. The `Connected` step saves the Connection; on the local provider, a failure in the earlier `Register` status update (for example because the Connection row does not exist yet) skips `Connect` and leaves no saved Connection to inspect. On the local provider, when the Service is registered again (for example after Meshery Server restarts), the save follows the rules in [Save a Connection again](#save-a-connection-again): the linked credential is kept, but the metadata is replaced with the discovered name and URL, so dashboards and panels pinned on that Connection are lost. After a successful upgrade, Meshery removes its inventory record (`KubernetesResource`) from the Kubernetes inventory. The Service in the cluster is not deleted.
 - **Background discovery.** On each request to `/api/system/sync`, Meshery re-runs discovery for connected Kubernetes contexts and re-probes Connections in **Not Found**, subject to the probe interval. A cluster that goes away and comes back can therefore move through the states without a manual reconnect.
 
 The next three sections follow a Kubernetes Connection end to end. The sections after them apply to every kind.
@@ -178,6 +178,15 @@ Open the Connection's **Actions** menu:
 - **Configure** opens the [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md#updating-a-connection" >}}) in configure mode. For a Kubernetes Connection, this is where you rename it, change its status, switch the MeshSync deployment mode, and flush MeshSync data.
 - **Configure Controllers** (Kubernetes only) tunes the Operator, MeshSync, and Broker for that cluster. See [Configuring Meshery Operator, MeshSync, and Broker]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md" >}}).
 - **Copy link** copies a direct link to the Connection.
+
+### Save a Connection again
+
+On the local provider, sending `POST /api/integrations/connections` with the ID of a stored Connection updates that Connection:
+
+- **Every kind except Kubernetes:** a supplied credential ID, name, type, or subtype replaces the stored one, and an omitted one is kept. Metadata is always replaced, even when the request has none, so send all of it.
+- **Kubernetes:** a supplied credential ID replaces the linked one. Other stored details, including the MeshSync deployment mode, are kept, and only empty ones are filled in.
+- **Status** is not changed by a save, unless the stored Connection has none.
+- **Kind** cannot be changed. A request with a different kind fails and leaves the stored Connection as it was.
 
 ## Group Connections into Environments
 
