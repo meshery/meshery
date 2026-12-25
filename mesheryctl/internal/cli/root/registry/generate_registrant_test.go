@@ -8,16 +8,28 @@ import (
 )
 
 // Generation from registrant definitions is not implemented, so the command
-// must fail instead of exiting successfully without generating anything.
+// must refuse --registrant-def, with or without a credential, and must not
+// advertise it in its examples.
 func TestGenerateCmdRegistrantDefIsAnError(t *testing.T) {
-	previousDef, previousCwd, previousOutput, previousRegistry := pathToRegistrantConnDefinition, cwd, outputLocation, registryLocation
 	t.Cleanup(func() {
-		pathToRegistrantConnDefinition, cwd, outputLocation, registryLocation = previousDef, previousCwd, previousOutput, previousRegistry
+		for _, name := range []string{"registrant-def", "registrant-cred"} {
+			flag := generateCmd.Flags().Lookup(name)
+			_ = flag.Value.Set("")
+			flag.Changed = false
+		}
 	})
-	pathToRegistrantConnDefinition = "connection-def.json"
 
-	err := generateCmd.RunE(generateCmd, nil)
+	for _, args := range [][]string{
+		{"--registrant-def", "connection-def.json"},
+		{"--registrant-def", "connection-def.json", "--registrant-cred", "credential.json"},
+	} {
+		require.NoError(t, generateCmd.ParseFlags(args))
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not yet supported")
+		err := generateCmd.PreRunE(generateCmd, nil)
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "not yet supported")
+	}
+
+	assert.NotContains(t, generateCmd.Example, "registrant")
 }

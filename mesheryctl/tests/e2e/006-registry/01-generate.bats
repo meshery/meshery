@@ -47,10 +47,10 @@ require_spreadsheet_credentials() {
     assert_output --partial "Spreadsheet Credentials is required"
 }
 
-@test "given registrant-def without registrant-cred when running mesheryctl registry generate then an error message is displayed" {
+@test "given registrant-def when running mesheryctl registry generate then an unsupported error is displayed" {
     run "$MESHERYCTL_BIN" registry generate --registrant-def "$FIXTURES_DIR/connection-def.json"
     assert_failure
-    assert_output --partial "Registrant Credentials is required"
+    assert_output --partial "not yet supported"
 }
 
 @test "given an invalid directory when running mesheryctl registry generate then an error message is displayed" {

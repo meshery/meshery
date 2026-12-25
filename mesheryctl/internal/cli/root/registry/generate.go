@@ -71,9 +71,6 @@ Find more information at: https://docs.meshery.io/reference/mesheryctl/registry/
 // Generate Meshery Models from a Google Spreadsheet (i.e. "Meshery Integrations" spreadsheet).
 mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED"
 
-// Directly generate models from one of the supported registrants by using Registrant Connection Definition and (optional) Registrant Credential Definition
-mesheryctl registry generate --registrant-def [path to connection definition] --registrant-cred [path to credential definition]
-
 // Generate a specific Model from a Google Spreadsheet (i.e. "Meshery Integrations" spreadsheet).
 mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" --spreadsheet-cred "$CRED" --model "[model-name]"
 
@@ -96,14 +93,18 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		registrantDefFlag, _ := cmd.Flags().GetString("registrant-def")
+		if registrantDefFlag != "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("model generation from registrant definitions (--registrant-def) is not yet supported; use --spreadsheet-id, --directory or the --model-csv and --component-csv flags"))
+		}
+
 		if err := verifyRegistryPrerequisites(); err != nil {
 			return err
 		}
 
-		const errorMsg = "[ Spreadsheet ID | Registrant Connection Definition Path | Local Directory | Individual CSV files ] isn't specified\n\nUsage: \nmesheryctl registry generate --spreadsheet-id [Spreadsheet ID] --spreadsheet-cred $CRED\nmesheryctl registry generate --spreadsheet-id [Spreadsheet ID] --spreadsheet-cred $CRED --model \"[model-name]\"\nmesheryctl registry generate --model-csv [path] --component-csv [path] --relationship-csv [path]\nRun 'mesheryctl registry generate --help' to see detailed help message"
+		const errorMsg = "[ Spreadsheet ID | Local Directory | Individual CSV files ] isn't specified\n\nUsage: \nmesheryctl registry generate --spreadsheet-id [Spreadsheet ID] --spreadsheet-cred $CRED\nmesheryctl registry generate --spreadsheet-id [Spreadsheet ID] --spreadsheet-cred $CRED --model \"[model-name]\"\nmesheryctl registry generate --model-csv [path] --component-csv [path] --relationship-csv [path]\nRun 'mesheryctl registry generate --help' to see detailed help message"
 
 		spreadsheetIdFlag, _ := cmd.Flags().GetString("spreadsheet-id")
-		registrantDefFlag, _ := cmd.Flags().GetString("registrant-def")
 		directory, _ := cmd.Flags().GetString("directory")
 		modelCSV, _ := cmd.Flags().GetString("model-csv")
 		componentCSV, _ := cmd.Flags().GetString("component-csv")
@@ -111,19 +112,14 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		// Check if individual CSV flags are provided
 		hasIndividualCSVs := modelCSV != "" && componentCSV != ""
 
-		if spreadsheetIdFlag == "" && registrantDefFlag == "" && directory == "" && !hasIndividualCSVs {
+		if spreadsheetIdFlag == "" && directory == "" && !hasIndividualCSVs {
 			return errors.New(utils.RegistryError(errorMsg, "generate"))
 		}
 
 		spreadsheetCredFlag, _ := cmd.Flags().GetString("spreadsheet-cred")
-		registrantCredFlag, _ := cmd.Flags().GetString("registrant-cred")
 
 		if spreadsheetIdFlag != "" && spreadsheetCredFlag == "" {
 			return errors.New(utils.RegistryError("Spreadsheet Credentials is required\n\nUsage: \nmesheryctl registry generate --spreadsheet-id [Spreadsheet ID] --spreadsheet-cred $CRED\nmesheryctl registry generate --spreadsheet-id [Spreadsheet ID] --spreadsheet-cred $CRED --model \"[model-name]\"\nRun 'mesheryctl registry generate --help'", "generate"))
-		}
-
-		if registrantDefFlag != "" && registrantCredFlag == "" {
-			return errors.New(utils.RegistryError("Registrant Credentials is required\n\nUsage: mesheryctl registry generate --registrant-def [path to connection definition] --registrant-cred [path to credential definition]\nRun 'mesheryctl registry generate --help'", "generate"))
 		}
 
 		// Validate individual CSV files if provided
@@ -157,9 +153,6 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		}
 		registryLocation = resolveOutputLocation(cwd, outputLocation)
 
-		if pathToRegistrantConnDefinition != "" {
-			return utils.ErrInvalidArgument(fmt.Errorf("model generation from registrant definitions (--registrant-def) is not yet supported; use --spreadsheet-id, --directory or the --model-csv and --component-csv flags"))
-		}
 		var err error
 
 		// Print start message with timestamp
@@ -305,8 +298,8 @@ func init() {
 
 	generateCmd.MarkFlagsRequiredTogether("spreadsheet-id", "spreadsheet-cred")
 
-	generateCmd.PersistentFlags().StringVar(&pathToRegistrantConnDefinition, "registrant-def", "", "path pointing to the registrant connection definition")
-	generateCmd.PersistentFlags().StringVar(&pathToRegistrantCredDefinition, "registrant-cred", "", "path pointing to the registrant credential definition")
+	generateCmd.PersistentFlags().StringVar(&pathToRegistrantConnDefinition, "registrant-def", "", "path pointing to the registrant connection definition (not yet supported)")
+	generateCmd.PersistentFlags().StringVar(&pathToRegistrantCredDefinition, "registrant-cred", "", "path pointing to the registrant credential definition (not yet supported)")
 
 	generateCmd.MarkFlagsRequiredTogether("registrant-def", "registrant-cred")
 
