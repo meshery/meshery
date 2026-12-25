@@ -1,0 +1,14 @@
+{
+  "registeredContexts": [
+    {
+      "id": "2c26b46b68ffc68ff99b453c1d304134",
+      "name": "staging",
+      "server": "https://staging.example.com:6443",
+      "reachable": true,
+      "connectionId": "22222222-2222-2222-2222-222222222222"
+    }
+  ],
+  "connectedContexts": [],
+  "ignoredContexts": [],
+  "erroredContexts": []
+}

@@ -1,0 +1,8 @@
+[
+  {
+    "id": "9f86d081884c7d659a2feaa0c55ad015",
+    "name": "minikube",
+    "server": "https://192.168.49.2:8443",
+    "reachable": true
+  }
+]
