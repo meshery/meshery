@@ -206,6 +206,9 @@ func TestAtRestEncryptionKeyFileAndMap(t *testing.T) {
 	if decMap["token"] != "s3cr3t" || decMap["username"] != "admin" {
 		t.Fatalf("unexpected decrypted map: %#v", decMap)
 	}
+	if !IsEncryptedMapAtRest(encMap) {
+		t.Fatalf("expected valid envelope to be recognized: %#v", encMap)
+	}
 
 	t.Run("mixed map with __enc_v1 and other keys is encrypted not bypassed", func(t *testing.T) {
 		mixed := map[string]interface{}{
@@ -230,6 +233,28 @@ func TestAtRestEncryptionKeyFileAndMap(t *testing.T) {
 		pass, err := DecryptMapAtRest(mixed)
 		if err != nil || pass["apiKey"] != "plain-secret" {
 			t.Fatalf("expected unencrypted mixed map passthrough, got (%#v, %v)", pass, err)
+		}
+	})
+
+	t.Run("malformed single-key envelope remains plaintext", func(t *testing.T) {
+		malformed := map[string]interface{}{"__enc_v1": "enc:v1:!"}
+		if IsEncryptedMapAtRest(malformed) {
+			t.Fatalf("malformed envelope was recognized as encrypted: %#v", malformed)
+		}
+		got, err := DecryptMapAtRest(malformed)
+		if err != nil || got["__enc_v1"] != malformed["__enc_v1"] {
+			t.Fatalf("expected malformed envelope-like map passthrough, got (%#v, %v)", got, err)
+		}
+		encrypted, err := EncryptMapAtRest(malformed)
+		if err != nil {
+			t.Fatalf("EncryptMapAtRest malformed: %v", err)
+		}
+		if !IsEncryptedMapAtRest(encrypted) {
+			t.Fatalf("expected malformed input to be encrypted as ordinary data: %#v", encrypted)
+		}
+		roundTrip, err := DecryptMapAtRest(encrypted)
+		if err != nil || roundTrip["__enc_v1"] != malformed["__enc_v1"] {
+			t.Fatalf("malformed input round-trip = (%#v, %v)", roundTrip, err)
 		}
 	})
 

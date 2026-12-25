@@ -151,13 +151,19 @@ func isEncryptedMapEnvelope(m map[string]interface{}) (string, bool) {
 	return raw, true
 }
 
+// IsEncryptedMapAtRest reports whether m has the exact encrypted envelope shape.
+func IsEncryptedMapAtRest(m map[string]interface{}) bool {
+	_, ok := isEncryptedMapEnvelope(m)
+	return ok
+}
+
 // EncryptMapAtRest wraps a non-empty JSON-serializable map into an encrypted
 // envelope {"__enc_v1": "enc:v1:..."} when at-rest encryption is enabled.
 func EncryptMapAtRest(m map[string]interface{}) (map[string]interface{}, error) {
 	if len(m) == 0 || !AtRestEncryptionEnabled() {
 		return m, nil
 	}
-	if _, already := isEncryptedMapEnvelope(m); already {
+	if IsEncryptedMapAtRest(m) {
 		return m, nil
 	}
 	b, err := json.Marshal(m)
@@ -180,15 +186,7 @@ func DecryptMapAtRest(m map[string]interface{}) (map[string]interface{}, error) 
 	}
 	raw, ok := isEncryptedMapEnvelope(m)
 	if !ok {
-		if len(m) == 1 {
-			if candidate, isStr := m["__enc_v1"].(string); isStr && strings.HasPrefix(candidate, encryptedPrefixV1) {
-				raw = candidate
-				ok = true
-			}
-		}
-		if !ok {
-			return m, nil
-		}
+		return m, nil
 	}
 	pt, err := DecryptAtRest(raw)
 	if err != nil {

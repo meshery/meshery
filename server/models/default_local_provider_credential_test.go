@@ -615,4 +615,38 @@ func TestLocalCredentialAtRestEncryption(t *testing.T) {
 			t.Fatal("expected GetUserCredentials error when encrypted row cannot be decrypted")
 		}
 	})
+
+	t.Run("type change can clear encrypted secret without key", func(t *testing.T) {
+		t.Setenv(serverutils.EnvDatastoreEncryptionKey, encodedKey)
+		t.Setenv(serverutils.EnvDatastoreEncryptionKeyFile, "")
+
+		provider := newTestProviderWithCredentialDB(t)
+		userID := uuid.Must(uuid.NewV4())
+		cred, err := provider.SaveUserCredential("", &Credential{
+			Name:   "encrypted-credential",
+			Type:   "grafana",
+			UserId: userID,
+			Secret: core.Map{"grafanaAPIKey": "glsa_secret"},
+		})
+		if err != nil {
+			t.Fatalf("SaveUserCredential: %v", err)
+		}
+
+		t.Setenv(serverutils.EnvDatastoreEncryptionKey, "")
+		cleared, err := provider.UpdateUserCredential(nil, &Credential{
+			ID:     cred.ID,
+			UserId: userID,
+			Type:   "prometheus",
+			Secret: core.Map{},
+		})
+		if err != nil {
+			t.Fatalf("UpdateUserCredential type change without key: %v", err)
+		}
+		if len(cleared.Secret) != 0 {
+			t.Fatalf("expected cleared secret, got %#v", cleared.Secret)
+		}
+		if stored := rawSecretFromDB(t, provider, cred.ID); len(stored) != 0 {
+			t.Fatalf("expected empty secret in DB after clear, got %#v", stored)
+		}
+	})
 }

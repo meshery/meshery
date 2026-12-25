@@ -38,8 +38,9 @@ Meshery takes several measures to protect your credentials:
 - Credential reads can return secrets to the owning user; Meshery does not log credential secrets
 - Support for secret management integration
 
-Optional at-rest encryption for local-provider credential secrets is described
-in [Security Hardening]({{< ref "installation/production/security-hardening.md" >}}).
+Optional at-rest encryption for local-provider credential secrets and
+Kubernetes context auth/cluster data is described in
+[Security Hardening]({{< ref "installation/production/security-hardening.md" >}}).
 
 ### Using Credentials with Connections
 

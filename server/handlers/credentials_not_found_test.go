@@ -131,4 +131,24 @@ func TestGetUserCredentialByID_DecryptionFailureMasksNonOwnerAs404(t *testing.T)
 			}
 		})
 	}
+
+	foreignResponse := httptest.NewRecorder()
+	foreignRequest := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials/"+cred.ID.String(), nil)
+	foreignRequest = mux.SetURLVars(foreignRequest, map[string]string{"credentialID": cred.ID.String()})
+	h.GetUserCredentialByID(foreignResponse, foreignRequest, nil, &models.User{ID: otherUserID}, provider)
+
+	if err := db.Delete(&models.Credential{}, "id = ?", cred.ID).Error; err != nil {
+		t.Fatalf("delete credential for not-found comparison: %v", err)
+	}
+	missingResponse := httptest.NewRecorder()
+	missingRequest := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials/"+cred.ID.String(), nil)
+	missingRequest = mux.SetURLVars(missingRequest, map[string]string{"credentialID": cred.ID.String()})
+	h.GetUserCredentialByID(missingResponse, missingRequest, nil, &models.User{ID: otherUserID}, provider)
+
+	if foreignResponse.Code != http.StatusNotFound || missingResponse.Code != http.StatusNotFound {
+		t.Fatalf("foreign/missing status codes = (%d, %d), want (404, 404)", foreignResponse.Code, missingResponse.Code)
+	}
+	if foreignResponse.Body.String() != missingResponse.Body.String() {
+		t.Errorf("foreign credential response %q differs from missing credential response %q", foreignResponse.Body.String(), missingResponse.Body.String())
+	}
 }

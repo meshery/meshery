@@ -2125,16 +2125,16 @@ func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential 
 			}
 			return fmt.Errorf("error getting user credential: %v", err)
 		}
-		if updatedCredential.Secret != nil {
-			decSecret, err := serverutils.DecryptMapAtRest(updatedCredential.Secret)
-			if err != nil {
-				return fmt.Errorf("error decrypting credential with id %s: %w", credential.ID, err)
-			}
-			updatedCredential.Secret = decSecret
-		}
 		toUpdate := *credential
 		typeChanged := toUpdate.Type != "" && !strings.EqualFold(toUpdate.Type, updatedCredential.Type)
 		if !typeChanged {
+			if updatedCredential.Secret != nil {
+				decSecret, err := serverutils.DecryptMapAtRest(updatedCredential.Secret)
+				if err != nil {
+					return fmt.Errorf("error decrypting credential with id %s: %w", credential.ID, err)
+				}
+				updatedCredential.Secret = decSecret
+			}
 			toUpdate.Secret, migratedLegacyStringSecret = mergeCredentialSecretsForType(updatedCredential.Type, updatedCredential.Secret, credential.Secret)
 		} else if toUpdate.Secret == nil {
 			toUpdate.Secret = core.Map{}

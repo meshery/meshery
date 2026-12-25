@@ -148,17 +148,18 @@ startup.
 
 ### Optional At-Rest Datastore Encryption
 
-Meshery supports optional application-layer AES-256-GCM encryption for **user
-credentials** stored by the local provider (`credentials` table).
+Meshery supports optional application-layer AES-256-GCM encryption for local
+provider credential secrets (`credentials.secret`) and Kubernetes context
+authentication and cluster data (`k8s_contexts.auth` and `k8s_contexts.cluster`).
 
 - Set **only one** of:
   - `MESHERY_DATASTORE_ENCRYPTION_KEY` to a 32-byte key (base64- or hex-encoded, e.g. `openssl rand -base64 32`), **or**
   - `MESHERY_DATASTORE_ENCRYPTION_KEY_FILE` to the path of a mounted secret file containing the key.
   Setting both environment variables at the same time, or supplying an invalid key, fails startup validation immediately.
-- **Backward compatibility & scope:** Existing plaintext credential rows remain readable when encryption is enabled and are encrypted when updated. Other datastore tables (such as `K8sContext` kubeconfig material) are not yet encrypted by this setting.
-- **Backup & key loss:** Key material is never written to the datastore. Losing or removing the key makes encrypted credential rows unrecoverable (retrieval will fail with a decryption error), so back up the key alongside your datastore backups.
+- **Backward compatibility & migration:** Encryption is disabled by default. When enabled, new credential and Kubernetes context writes are encrypted, and existing plaintext rows remain readable. To encrypt existing rows, stop Meshery Server, back up the datastore, then run `mesheryctl system encrypt-datastore --dry-run` followed by `mesheryctl system encrypt-datastore`. The command uses the same key environment variable as the server and defaults to `$USER_DATA_FOLDER/mesherydb.sql` or `~/.meshery/config/mesherydb.sql`; use `--db-path` for a custom datastore location. Keep the server stopped until the migration finishes. Use `mesheryctl system encrypt-datastore --decrypt` with the same key to restore plaintext rows.
+- **Backup & key loss:** Key material is never written to the datastore. Losing or removing the key makes encrypted rows unrecoverable (retrieval will fail with a decryption error), so back up the key alongside your datastore backups.
 - **Key rotation:** Key rotation is not yet supported (only a single active key is read).
-- When disabled (the default), existing deployments are unaffected. `mesheryctl`'s CLI session token (`~/.meshery/auth.json`) remains protected by local filesystem permissions (`0600` on Unix).
+- **Scope:** This setting encrypts local-provider credentials and Kubernetes context auth/cluster data, not the remote provider's datastore. The separate `mesheryctl` session token (`~/.meshery/auth.json`) is client-side state, not a server datastore column, and remains protected by local filesystem permissions (`0600` on Unix); encrypting that file is out of scope for this setting.
 
 Meshery's most sensitive inputs are the credentials it uses to reach clusters
 and providers.
