@@ -3,11 +3,9 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"testing"
 	"time"
 
@@ -67,18 +65,19 @@ func (r *depthLimitRecorder) Warnf(format string, args ...interface{}) {
 	r.Handler.Warnf(format, args...)
 }
 
-// seedErrorRecorder collects the errors that registration records and then skips
-// past, which would otherwise leave definitions out of the registry unnoticed.
-type seedErrorRecorder struct {
-	errs []string
+// seedErrorReporter fails the test on every error that registration records and then
+// skips past, which would otherwise leave definitions out of the registry unnoticed.
+type seedErrorReporter struct {
+	t   *testing.T
+	dir string
 }
 
-func (r *seedErrorRecorder) AddInvalidDefinition(path string, err error) {
-	r.errs = append(r.errs, fmt.Sprintf("%s: %v", path, err))
-}
+// AddInvalidDefinition does nothing, because registration reports the same failure
+// through InsertEntityRegError.
+func (r *seedErrorReporter) AddInvalidDefinition(string, error) {}
 
-func (r *seedErrorRecorder) InsertEntityRegError(hostname, modelName string, entityType entity.EntityType, entityName string, err error) {
-	r.errs = append(r.errs, fmt.Sprintf("%s %s of model %q (%s): %v", entityType, entityName, modelName, hostname, err))
+func (r *seedErrorReporter) InsertEntityRegError(_, _ string, entityType entity.EntityType, entityName string, err error) {
+	r.t.Errorf("seeding %s: %s %q: %v", r.dir, entityType, entityName, err)
 }
 
 type catalogDesignFile struct {
@@ -130,15 +129,16 @@ func TestCatalogDesignsSettleWithinDepthLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listing model directories: %v", err)
 	}
-	seedErrors := &seedErrorRecorder{}
+	seedErrors := &seedErrorReporter{t: t}
 	regHelper := registration.NewRegistrationHelper(t.TempDir(), rm, seedErrors)
 	seedStart := time.Now()
 	for _, dir := range modelDirs {
+		seedErrors.dir = dir
 		regHelper.Register(registration.NewDir(dir))
 	}
 	t.Logf("seeded %d model directories in %s", len(modelDirs), time.Since(seedStart))
-	if len(seedErrors.errs) > 0 {
-		t.Fatalf("seeding the registry recorded %d errors:\n%s", len(seedErrors.errs), strings.Join(seedErrors.errs, "\n"))
+	if t.Failed() {
+		t.Fatal("the registry is incomplete, so the designs were not evaluated")
 	}
 
 	files := catalogDesignFiles(t)
