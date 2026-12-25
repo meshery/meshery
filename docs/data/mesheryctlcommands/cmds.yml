@@ -1532,6 +1532,10 @@ connection:
           name: --pagesize
           description: "(optional) Number of connections per page (max 100, default=10)."
           usage: mesheryctl connection list --pagesize [page size]
+        search:
+          name: --search
+          description: (optional) list only the connections whose name contains this text
+          usage: mesheryctl connection list --search [text]
         status:
           name: -s, --status
           description: (optional) Filter by status (repeatable)
