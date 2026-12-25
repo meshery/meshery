@@ -1,3 +1,4 @@
+
 import React, { useEffect, useState, useRef } from 'react';
 import Moment from 'react-moment';
 import {
@@ -86,6 +87,7 @@ function PerformanceProfile() {
   const dispatch = useDispatch();
 
   const [deletePerformanceProfile] = useDeletePerformanceProfileMutation();
+
   const {
     data: performanceProfilesData,
     isFetching: isFetchingProfiles,
@@ -103,15 +105,47 @@ function PerformanceProfile() {
       skip: !canViewPerformanceProfiles,
     },
   );
+
   const {
     currentData: selectedProfileDetails,
-    isFetching: isFetchingProfileDetails,
     isError: isProfileDetailsError,
     refetch: refetchProfileDetails,
   } = useGetPerformanceProfileByIdQuery(
     { id: profileForModal?.id },
-    { skip: !profileForModal?.id },
+    {
+      skip: !profileForModal?.id,
+    },
   );
+
+  const [profileDetailsSession, setProfileDetailsSession] = useState<{
+    id: NonNullable<typeof profileForModal>['id'];
+    details: NonNullable<typeof selectedProfileDetails>;
+  } | null>(null);
+
+  useEffect(() => {
+    const profileId = profileForModal?.id;
+
+    if (!profileId) {
+      setProfileDetailsSession(null);
+      return;
+    }
+
+    let isActive = true;
+    setProfileDetailsSession(null);
+
+    refetchProfileDetails()
+      .unwrap()
+      .then((details) => {
+        if (isActive) {
+          setProfileDetailsSession({ id: profileId, details });
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      isActive = false;
+    };
+  }, [profileForModal?.id, refetchProfileDetails]);
 
   useEffect(() => {
     dispatch(updateProgressAction({ showProgress: isFetchingProfiles }));
@@ -125,6 +159,7 @@ function PerformanceProfile() {
     setCount(total);
     setPageSize(size);
     setTestProfiles(performanceProfilesData.profiles || []);
+
     // Deleting the last profile on the last page makes that page vanish;
     // step back to the last valid page instead of showing an empty state.
     const clamped = clampPageToTotal(page, total, size);
@@ -178,6 +213,7 @@ function PerformanceProfile() {
   }
 
   const [selectedProfile, setSelectedProfile] = useState<SelectablePerformanceProfile>();
+
   useEffect(() => {
     setProfileForModal(selectedProfile);
   }, [selectedProfile]);
@@ -586,6 +622,7 @@ function PerformanceProfile() {
             columnVisibility={columnVisibility}
           />
         )}
+
         {testProfiles.length === 0 && viewType === 'grid' && (
           <Paper sx={{ padding: '0.5rem' }}>
             <ProfileContainer>
@@ -619,40 +656,67 @@ function PerformanceProfile() {
             />
           )}
 
-          {profileForModal?.id && isFetchingProfileDetails && !selectedProfileDetails && (
-            <Typography>Loading performance profile...</Typography>
-          )}
+          {profileForModal?.id &&
+            !profileDetailsSession &&
+            !isProfileDetailsError && (
+              <Typography>Loading performance profile...</Typography>
+            )}
 
-          {profileForModal?.id && isProfileDetailsError && !selectedProfileDetails && (
-            <div>
-              <Typography color="error">Failed to load performance profile details.</Typography>
-              <Button onClick={() => refetchProfileDetails()}>Retry</Button>
-            </div>
-          )}
+          {profileForModal?.id &&
+            isProfileDetailsError &&
+            !profileDetailsSession && (
+              <div>
+                <Typography color="error">
+                  Failed to load performance profile details.
+                </Typography>
+                <Button
+                  onClick={() => {
+                    const profileId = profileForModal.id;
 
-          {profileForModal?.id && selectedProfileDetails && (
-            <MesheryPerformanceComponent
-              key={selectedProfileDetails.id}
-              loadAsPerformanceProfile
-              performanceProfileID={selectedProfileDetails.id}
-              profileName={selectedProfileDetails.name}
-              meshName={selectedProfileDetails.serviceMesh}
-              url={selectedProfileDetails.endpoints?.[0]}
-              endpoints={selectedProfileDetails.endpoints}
-              schedule={selectedProfileDetails.schedule}
-              qps={selectedProfileDetails.qps}
-              loadGenerator={selectedProfileDetails.loadGenerators?.[0]}
-              t={selectedProfileDetails.duration}
-              c={selectedProfileDetails.concurrentRequest}
-              reqBody={selectedProfileDetails.requestBody}
-              headers={selectedProfileDetails.requestHeaders}
-              cookies={selectedProfileDetails.requestCookies}
-              contentType={selectedProfileDetails.contentType}
-              runTestOnMount={!!profileForModal.runTest}
-              metadata={selectedProfileDetails.metadata}
-              closeModal={() => setProfileForModal(undefined)}
-            />
-          )}
+                    if (!profileId) return;
+
+                    refetchProfileDetails()
+                      .unwrap()
+                      .then((details) => {
+                        setProfileDetailsSession({ id: profileId, details });
+                      })
+                      .catch(() => {});
+                  }}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
+
+          {profileForModal?.id &&
+            profileDetailsSession?.id === profileForModal.id &&
+            (() => {
+              const details = profileDetailsSession.details;
+
+              return (
+                <MesheryPerformanceComponent
+                  key={details.id}
+                  loadAsPerformanceProfile
+                  performanceProfileID={details.id}
+                  profileName={details.name}
+                  meshName={details.serviceMesh}
+                  url={details.endpoints?.[0]}
+                  endpoints={details.endpoints}
+                  schedule={details.schedule}
+                  qps={details.qps}
+                  loadGenerator={details.loadGenerators?.[0]}
+                  t={details.duration}
+                  c={details.concurrentRequest}
+                  reqBody={details.requestBody}
+                  headers={details.requestHeaders}
+                  cookies={details.requestCookies}
+                  contentType={details.contentType}
+                  runTestOnMount={!!profileForModal.runTest}
+                  metadata={details.metadata}
+                  closeModal={() => setProfileForModal(undefined)}
+                />
+              );
+            })()}
         </Modal>
       </div>
 
