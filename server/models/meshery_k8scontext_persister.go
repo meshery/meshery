@@ -35,7 +35,8 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContexts(search, order stri
 }
 
 // GetMesheryK8sContextsWithStatus returns contexts filtered optionally by their connection status.
-// When status is empty, no connection status filter is applied.
+// When status is empty, no connection status filter is applied. Single-token order values default
+// to ascending before SanitizeOrderInput runs, and a nil receiver or DB handler returns ErrDBConnection.
 func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, order string, page, pageSize uint64, status string) ([]byte, error) {
 	if !mkcp.hasDB() {
 		return nil, ErrDBConnection
@@ -99,7 +100,8 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, 
 }
 
 // SaveMesheryK8sContext persists the context, deriving its ID when unset. It returns
-// ErrContextAlreadyPersisted when a context with that ID already exists.
+// ErrDBConnection when the receiver or DB handler is nil, ErrContextAlreadyPersisted when
+// a context with that ID already exists, and ErrDBRead on other lookup errors.
 func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (connections.Connection, error) {
 	conn := connections.Connection{}
 	if !mkcp.hasDB() {
@@ -133,8 +135,9 @@ func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (c
 	return conn, err
 }
 
-// GetMesheryK8sContext returns the context matching the given ID, or falling back
-// to matching ConnectionID if no direct ID match is found.
+// GetMesheryK8sContext returns the context matching the given ID, falling back to
+// matching ConnectionID only when no direct ID match is found. It returns
+// ErrDBConnection when the receiver or DB handler is nil and propagates other lookup errors.
 func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContext(id string) (K8sContext, error) {
 	var mesheryK8sContext K8sContext
 	if !mkcp.hasDB() {
