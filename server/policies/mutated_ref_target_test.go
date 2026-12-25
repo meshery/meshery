@@ -592,3 +592,71 @@ func TestUnholdableEnvelopeMutatedRefIsNotReported(t *testing.T) {
 		t.Error("the dropped write must be reported as a patch error")
 	}
 }
+
+// TestDeleteRelationshipPreservesMetadataName verifies that deleting a
+// relationship whose mutatedRef targets configuration.metadata.name does not
+// remove the referenced component's own name (issue #26818).
+func TestDeleteRelationshipPreservesMetadataName(t *testing.T) {
+	log, _ := logger.New("metadata-name-cleanup", logger.Options{Format: logger.SyslogLogFormat})
+	engine := NewGoEngine(log)
+
+	design, _, targetID, relID := buildMutationDesign(
+		[]string{"configuration", "spec", "serviceAccountName"},
+		[]string{"configuration", "metadata", "name"},
+		"prometheus-sa",
+	)
+
+	// Set matching names on both sides, matching how reference/binding
+	// relationships link existing components.
+	design.Components[0].Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{
+			"serviceAccountName": "prometheus-sa",
+		},
+	}
+	design.Components[1].Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"name": "prometheus-sa",
+		},
+	}
+
+	// Evaluate the active link first.
+	linked, err := engine.EvaluateDesign(context.Background(), *design, nil)
+	if err != nil {
+		t.Fatalf("link evaluation failed: %v", err)
+	}
+	linkedTarget := componentByID(&linked.Design, targetID)
+	if linkedTarget == nil {
+		t.Fatal("target component missing after link evaluation")
+	}
+	if got := objectGetNested(linkedTarget.Configuration, []string{"metadata", "name"}, nil); got != "prometheus-sa" {
+		t.Fatalf("linked target metadata.name = %#v, want %q", got, "prometheus-sa")
+	}
+
+	// Delete the relationship and verify configuration.metadata.name is preserved.
+	deleted := roundTrip(t, linked.Design)
+	var targetRel *relationship.RelationshipDefinition
+	for _, r := range deleted.Relationships {
+		if r.ID == relID {
+			targetRel = r
+		}
+	}
+	if targetRel == nil {
+		t.Fatal("relationship missing before deletion step")
+	}
+	setRelStatus(targetRel, StatusDeleted)
+
+	final, err := engine.EvaluateDesign(context.Background(), deleted, nil)
+	if err != nil {
+		t.Fatalf("deletion evaluation failed: %v", err)
+	}
+	if got := countCleanupActions(final.Actions, targetID.String()); got != 0 {
+		t.Fatalf("expected 0 cleanup actions for configuration.metadata.name, got %d (actions=%v)", got, final.Actions)
+	}
+	targetAfter := componentByID(&final.Design, targetID)
+	if targetAfter == nil {
+		t.Fatal("target component missing after deletion evaluation")
+	}
+	if got := objectGetNested(targetAfter.Configuration, []string{"metadata", "name"}, nil); got != "prometheus-sa" {
+		t.Errorf("after deletion: target metadata.name = %#v, want %q", got, "prometheus-sa")
+	}
+}

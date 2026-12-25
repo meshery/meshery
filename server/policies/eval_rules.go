@@ -161,6 +161,15 @@ func schemaDefaultAtPath(comp *component.ComponentDefinition, path []string) (in
 	return def, ok
 }
 
+// isComponentNamePath reports whether path targets a component's own
+// configuration.metadata.name identity field.
+func isComponentNamePath(path []string) bool {
+	return len(path) == 3 &&
+		path[0] == "configuration" &&
+		path[1] == "metadata" &&
+		path[2] == "name"
+}
+
 // cleanupActionForPath returns the reverse patch for a mutated field on delete:
 // the schema default when one is declared, otherwise a remove of the field.
 func cleanupActionForPath(mutatedID string, mutatedPath []string, mutatedComp *component.ComponentDefinition) PolicyAction {
@@ -244,6 +253,13 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 				for j, mutatedPath := range resolvedMutatedPaths {
 					oldValue := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
 					if reverse {
+						// Never delete a component's identity (configuration.metadata.name)
+						// on relationship deletion: these relationships typically match
+						// because both names are already equal, so value equality cannot
+						// distinguish a relationship-written field from the component's own name.
+						if isComponentNamePath(mutatedPath) {
+							continue
+						}
 						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, mutatorComp, design) {
 							continue
 						}
