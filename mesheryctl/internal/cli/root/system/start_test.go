@@ -16,12 +16,16 @@ package system
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -86,6 +90,64 @@ func TestStartPreRunEValidatesBoundPlatformFlag(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, utils.ErrFlagsInvalidCode, meshkiterrors.GetCode(err))
 	assert.ErrorContains(t, err, "Invalid value for --platform 'invalid'")
+}
+
+// TestStartPreRunEPreflightUsesPlatformFlag verifies that --platform overrides
+// the saved context platform before preflight health checks run, so a
+// kubernetes-configured context does not require a reachable cluster when
+// starting with -p docker.
+func TestStartPreRunEPreflightUsesPlatformFlag(t *testing.T) {
+	if utils.RerunWithoutDockerTLSEnv(t) {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake Docker daemon listens on a unix socket")
+	}
+
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configPath, []byte(`contexts:
+  local:
+    endpoint: http://localhost:9081
+    platform: kubernetes
+    version: latest
+current-context: local
+`), 0o600))
+	previousCfgFile := utils.CfgFile
+	utils.CfgFile = configPath
+	t.Cleanup(func() { utils.CfgFile = previousCfgFile })
+	viper.SetConfigFile(configPath)
+	require.NoError(t, viper.ReadInConfig())
+
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_HOST", startFakeDockerDaemon(t))
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "missing-kubeconfig"))
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+	platformFlag := startCmd.PersistentFlags().Lookup("platform")
+	require.NotNil(t, platformFlag)
+	originalValue := platformFlag.Value.String()
+	originalChanged := platformFlag.Changed
+	originalSystemStart := systemStart
+	originalPlatformFlag := utils.PlatformFlag
+	originalTempContext := tempContext
+	t.Cleanup(func() {
+		_ = platformFlag.Value.Set(originalValue)
+		platformFlag.Changed = originalChanged
+		systemStart = originalSystemStart
+		utils.PlatformFlag = originalPlatformFlag
+		tempContext = originalTempContext
+	})
+	utils.PlatformFlag = ""
+	tempContext = ""
+
+	require.NoError(t, platformFlag.Value.Set(platformDocker))
+	platformFlag.Changed = true
+	mesheryctlflags.InitValidators(startCmd)
+
+	require.NoError(t, startCmd.PreRunE(startCmd, nil))
 }
 
 func TestImageRepository(t *testing.T) {

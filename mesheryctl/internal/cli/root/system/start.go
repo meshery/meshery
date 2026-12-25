@@ -93,6 +93,7 @@ mesheryctl system start --provider Meshery
 			IsPreRunE:  true,
 			PrintLogs:  false,
 			Subcommand: cmd.Use,
+			Platform:   systemStart.Platform,
 		}
 		hc, err := NewHealthChecker(hcOptions)
 		if err != nil {
@@ -638,7 +639,7 @@ func startKubernetesDeployment(currCtx *config.Context, mesheryImageVersion, cal
 }
 
 func init() {
-	startCmd.PersistentFlags().StringVarP(&systemStart.Platform, "platform", "p", "", "platform to deploy Meshery to.")
+	startCmd.PersistentFlags().StringVarP(&systemStart.Platform, "platform", "p", "", "platform to deploy Meshery to (docker or kubernetes).")
 	startCmd.Flags().BoolVarP(&systemStart.SkipUpdate, "skip-update", "", false, "(optional) skip checking for new Meshery's container images.")
 	startCmd.Flags().BoolVarP(&systemStart.Reset, "reset", "", false, "(optional) reset Meshery's configuration file to default settings.")
 	startCmd.Flags().BoolVarP(&systemStart.SkipBrowser, "skip-browser", "", false, "(optional) skip opening of MesheryUI in browser.")

@@ -83,10 +83,21 @@ mesheryctl system restart --skip-update
 		return err
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		systemStart.SkipUpdate = systemRestartFlags.SkipUpdate
-		systemStart.Provider = systemRestartFlags.Provider
-		return restart()
+		return withRestartStartFlags(restart)
 	},
+}
+
+// withRestartStartFlags scopes the restart flags to the nested start call so
+// they do not leak through the shared systemStart state.
+func withRestartStartFlags(run func() error) error {
+	previousSkipUpdate, previousProvider := systemStart.SkipUpdate, systemStart.Provider
+	systemStart.SkipUpdate = systemRestartFlags.SkipUpdate
+	systemStart.Provider = systemRestartFlags.Provider
+	defer func() {
+		systemStart.SkipUpdate = previousSkipUpdate
+		systemStart.Provider = previousProvider
+	}()
+	return run()
 }
 
 func restart() error {
