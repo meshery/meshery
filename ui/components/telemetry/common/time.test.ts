@@ -26,6 +26,82 @@ describe('renderLegend label escaping', () => {
     expect(renderLegend('{{pod}}', { pod: 'a"b' })).toBe('a"b');
   });
 
+  it.each(['service-name', '地域', '地域{区}名', 'service_name', 'service.name'])(
+    'resolves %s in a saved legend for each returned series',
+    (key) => {
+      const result = ['checkout', 'payments'].map((service) => ({
+        metric: { [key]: service, job: 'api' },
+        values: [[60, '1']],
+      }));
+      const series = parsePromMatrix(
+        { data: { resultType: 'matrix', result } },
+        `{{\njob\n}} / {{ ${key} }}`,
+      );
+      expect(series.map((s) => s.name)).toEqual(['api / checkout', 'api / payments']);
+    },
+  );
+
+  it.each(['\u3000地域\u3000', '地\r\n域'])(
+    'resolves the exact whitespace-bearing key %j',
+    (key) => {
+      const result = ['checkout', 'payments'].map((value) => ({
+        metric: { 地域: 'trimmed', [key]: value },
+        values: [[60, '1']],
+      }));
+      const series = parsePromMatrix({ data: { resultType: 'matrix', result } }, `{{${key}}}`);
+      expect(series.map((s) => s.name)).toEqual(['checkout', 'payments']);
+    },
+  );
+
+  it('preserves literal braces around legacy, extended, and missing tokens', () => {
+    expect(
+      renderLegend('{{{\njob\n}}} {{{地域{区}名}}} {{{missing}}} {{{missing-key}}}', {
+        job: 'api',
+        '地域{区}名': 'checkout',
+      }),
+    ).toBe('{api} {checkout} {} {{{missing-key}}}');
+  });
+
+  it.each(['\r', '\n', '\r\n'])('requires an exact token for an internal %j', (lineBreak) => {
+    const key = `地${lineBreak}域`;
+    expect(renderLegend(`{{${key}}} / {{ ${key} }}`, { [key]: 'checkout' })).toBe(
+      `checkout / {{ ${key} }}`,
+    );
+  });
+
+  it('distinguishes empty and missing labels without reading inherited properties', () => {
+    const result = [
+      {
+        metric: { 'service-name': '', constructor: 'checkout', ['__proto__']: 'primary' },
+        values: [[60, '1']],
+      },
+      { metric: {}, values: [[60, '2']] },
+    ];
+    const series = parsePromMatrix(
+      { data: { resultType: 'matrix', result } },
+      '[{{service-name}}] [{{constructor}}] [{{__proto__}}]',
+    );
+    expect(series.map((s) => s.name)).toEqual([
+      '[] [checkout] [primary]',
+      '[{{service-name}}] [] []',
+    ]);
+  });
+
+  it('preserves unmatched extended tokens and clears missing legacy tokens per series', () => {
+    const result = [
+      { metric: { job: 'api', 'service-name': 'checkout' }, values: [[60, '1']] },
+      { metric: { job: 'worker' }, values: [[60, '2']] },
+    ];
+    const series = parsePromMatrix(
+      { data: { resultType: 'matrix', result } },
+      '{{job}} [{{missing}}] {{service-name}} {{p95 / p99}}',
+    );
+    expect(series.map((s) => s.name)).toEqual([
+      'api [] checkout {{p95 / p99}}',
+      'worker [] {{service-name}} {{p95 / p99}}',
+    ]);
+  });
+
   it('keeps legacy identifier keys bare and quotes any other key', () => {
     expect(renderLegend(undefined, { job: 'api', _x1: 'v' })).toBe('{job="api", _x1="v"}');
     expect(renderLegend(undefined, { 'a="x", b': 'v' })).toBe('{"a=\\"x\\", b"="v"}');

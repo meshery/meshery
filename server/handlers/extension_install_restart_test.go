@@ -636,6 +636,31 @@ func TestHardResetSerializesConcurrentExtensionMutationsAndClearsOnMidResetError
 		require.Equal(t, "Snapshot", stored.Extensions.Navigator[0].Title)
 	})
 
+	t.Run("workspace index failure preserves reset acknowledgment and restores local provider state", func(t *testing.T) {
+		h, lp, _, dbHandler, user := setupEnv(t)
+		require.NoError(t, lp.SeedDefaultOrganization())
+		var injected atomic.Bool
+		require.NoError(t, dbHandler.DB.Callback().Raw().Before("gorm:raw").Register("test:fail_workspace_index", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "CREATE INDEX IF NOT EXISTS idx_workspaces_designs_mappings_workspace_design") && injected.CompareAndSwap(false, true) {
+				_ = tx.AddError(errors.New("injected workspace index failure"))
+			}
+		}))
+
+		rec := httptest.NewRecorder()
+		h.ResetSystemDatabase(rec, httptest.NewRequest(http.MethodDelete, "/api/system/database/reset", nil), nil, user, lp)
+		require.True(t, injected.Load(), "reset did not attempt the workspace index")
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Contains(t, rec.Body.String(), "Database reset successful")
+		require.True(t, waitForResetLock(), "background seeding did not finish")
+		var count int64
+		require.NoError(t, dbHandler.Table("organizations").Count(&count).Error)
+		require.EqualValues(t, 1, count, "default organization was not restored")
+		require.False(t, dbHandler.Migrator().HasIndex("workspaces_designs_mappings", "idx_workspaces_designs_mappings_workspace_design"))
+		require.True(t, dbHandler.Migrator().HasIndex("events", "idx_events_open_correlation"), "required migration must finish")
+		require.NoError(t, models.AutoMigrateSystemTables(dbHandler), "restart must retry the index")
+		require.True(t, dbHandler.Migrator().HasIndex("workspaces_designs_mappings", "idx_workspaces_designs_mappings_workspace_design"))
+	})
+
 	t.Run("hard reset from remote admin session clears shared local provider extensions", func(t *testing.T) {
 		h, lp, persister, dbHandler, localUser := setupEnv(t)
 

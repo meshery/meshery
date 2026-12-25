@@ -7,6 +7,10 @@
 {{- if ne $listenerPort (int .Values.service.target_port) -}}
   {{- fail "env.PORT and service.target_port must be set to the same value: the Meshery listener, Service target, and health probes must agree on one port (env.PORT defaults to 8080)." -}}
 {{- end -}}
+{{- $persistence := include "meshery.persistenceEnabled" . -}}
+{{- if and $persistence (gt (int .Values.replicaCount) 1) -}}
+  {{- fail "persistence.enabled requires replicaCount to be at most 1: Meshery Server keeps its database in a SQLite file that only one pod may open." -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,6 +22,10 @@ metadata:
     {{- toYaml .Values.annotations | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  {{- if $persistence }}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       {{- include "meshery.selectorLabels" . | nindent 6 }}
@@ -25,6 +33,9 @@ spec:
     metadata:
       labels:
         {{- include "meshery.selectorLabels" . | nindent 8 }}
+        {{- if $persistence }}
+        {{- include "meshery.persistenceLabels" . | nindent 8 }}
+        {{- end }}
     spec:
       restartPolicy: {{ .Values.restartPolicy }}
     {{- with .Values.imagePullSecrets }}
@@ -33,7 +44,7 @@ spec:
     {{- end }}
       serviceAccountName: {{ include "meshery.serviceAccountName" . }}
       securityContext:
-        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        {{- include "meshery.podSecurityContext" . | nindent 8 }}
       containers:
         - name: {{ .Chart.Name }}
           securityContext:
@@ -83,13 +94,24 @@ spec:
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          {{- if $persistence }}
+          volumeMounts:
+            - name: meshery-config
+              mountPath: {{ include "meshery.persistenceMountPath" . | quote }}
+          {{- end }}
+      {{- if $persistence }}
+      volumes:
+        - name: meshery-config
+          persistentVolumeClaim:
+            claimName: {{ include "meshery.persistenceClaimName" . | quote }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-    {{- with .Values.affinity }}
+    {{- with include "meshery.affinity" . }}
       affinity:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
     {{- end }}
     {{- with .Values.tolerations }}
       tolerations:

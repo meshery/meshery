@@ -45,6 +45,9 @@ mesheryctl model init [model-name] --path [path-to-location] (default is current
 mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
     `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		modelInitFlags.OutputFormat = strings.ToLower(strings.TrimSpace(modelInitFlags.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelInitFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {

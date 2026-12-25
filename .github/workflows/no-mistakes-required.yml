@@ -38,6 +38,7 @@ jobs:
   check:
     name: PR must be raised via no-mistakes
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       # Sparse-checkout the classifier only. The logic lives in the repository
       # so it can be unit-tested. Like the workflow file itself, the script

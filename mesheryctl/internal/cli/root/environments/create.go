@@ -76,7 +76,7 @@ mesheryctl environment create --orgId [orgId] --name [name] --description [descr
 		resp, err := api.Add(environmentApiPath, bytes.NewBuffer(payloadBytes), nil)
 		if err != nil {
 			if mErrors.GetCode(err) == utils.ErrFailReqStatusCode {
-				return errCreateEnvironment(createEnvironmentFlags.Name, createEnvironmentFlags.OrganizationID)
+				return errCreateEnvironment(createEnvironmentFlags.Name, createEnvironmentFlags.OrganizationID, err)
 			}
 			return err
 		}

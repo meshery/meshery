@@ -176,8 +176,8 @@ const MyComponent = () => {
 
 # Example: Good command design
 mesheryctl design apply -f my-design.yaml
-mesheryctl pattern delete my-pattern
-mesheryctl system context list --all
+mesheryctl design delete my-pattern
+mesheryctl system context view --all
 
 # Rational defaults with flag overrides
 mesheryctl system context create mycontext  # Uses default platform
@@ -580,7 +580,7 @@ cd ui && npm run lint               # UI linting
 
 ### Common Patterns
 - **CLI commands**: `mesheryctl <command> <subcommand> [flags]`
-- **API endpoints**: `/api/` (REST), `/api/graphql/query` (GraphQL)
+- **API endpoints**: `/api/` (REST), `/api/system/graphql/query` (GraphQL)
 - **Error handling**: MeshKit error utilities with context
 - **UI patterns**: Sistent design system → Material UI fallback
 

@@ -14,6 +14,7 @@ jobs:
   eslint:
     name: runner / eslint
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - name: Setup Node.js v22

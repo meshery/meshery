@@ -12,6 +12,7 @@ test('docs search announces the displayed results without moving focus', async t
     const index = [
         { ref: '/guide/', title: 'Meshery guide' },
         { ref: '/install/', title: 'Meshery installation' },
+        { ref: '/cert-manager/', title: 'cert-manager' },
         { ref: '/project/releases/1/', title: 'Meshery release' },
     ];
 
@@ -32,6 +33,8 @@ test('docs search announces the displayed results without moving focus', async t
     for (const [query, expected, links] of [
         ['meshery', '2 results found.', 2],
         ['guide', '1 result found.', 1],
+        ['cert-manager', '1 result found.', 1],
+        ['--', 'No results found.', 0],
         ['release', 'No results found.', 0],
         ['missing', 'No results found.', 0],
         ['  ', 'Please enter a search term.', 0],

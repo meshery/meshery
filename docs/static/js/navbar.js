@@ -65,6 +65,14 @@ function applyTheme(isDark) {
     } else {
         document.body.classList.toggle("dark-mode", isDark);
         updateLogos();
+        updateThemeToggle(isDark);
+    }
+}
+
+function updateThemeToggle(isDark) {
+    const toggleBtn = document.getElementById("mode-toggle-btn");
+    if (toggleBtn) {
+        toggleBtn.setAttribute("aria-pressed", String(Boolean(isDark)));
     }
 }
 

@@ -813,12 +813,15 @@ func ErrFlagsInvalid(err error) error {
 		[]string{"Provide valid flag value and try again."})
 }
 
+// MeshKit joins the parts of each list with "." and no space
+// (errors.GetCause, errors.GetRemedy), so every part after the first starts
+// with a space. Keep those spaces unless that join changes.
 func ErrMesheryServerNotRunning(platform string) error {
 	return errors.New(ErrMesheryServerNotRunningCode, errors.Alert,
 		[]string{"Meshery Server is not running"},
 		[]string{fmt.Sprintf("Meshery Server is not available on platform: %s", platform)},
-		[]string{"Meshery Server is not running or is unreachable", "Docker or Kubernetes environment is not ready", "Network connectivity issues"},
-		[]string{"Start Meshery Server with `mesheryctl system start`", "Verify system readiness with `mesheryctl system check --preflight`", "Check your network connection and firewall settings"})
+		[]string{"Meshery Server is not running or is unreachable", " Docker or Kubernetes environment is not ready", " Network connectivity issues"},
+		[]string{"Start Meshery Server with `mesheryctl system start`", " Verify system readiness with `mesheryctl system check --preflight`", " Check your network connection and firewall settings"})
 }
 
 func ErrHandlePagination(err error) error {
@@ -833,19 +836,25 @@ func ErrHandlePagination(err error) error {
 }
 
 func ErrCreateFile(filepath string, err error) error {
-	return errors.New(ErrCreateFileCode, errors.Alert,
+	e := errors.New(ErrCreateFileCode, errors.Alert,
 		[]string{"Error creating file"},
-		[]string{fmt.Sprintf("Failed to create the file at path: %s", filepath), err.Error()},
+		[]string{"Failed to create the file at path"},
 		[]string{"Insufficient disk space", " Filepath could be invalid", " Lack of permissions to create file at the specified path"},
 		[]string{"Verify that the file path is valid", " Ensure there is sufficient disk space available", " Check your permissions for the specified path"})
+	// Path and cause go into the same part: MeshKit joins parts with "." and
+	// no space, and errorutil reads only the literal above.
+	e.LongDescription[0] += fmt.Sprintf(" %s: %v", filepath, err)
+	return e
 }
 
 func ErrRetrieveHomeDir(err error) error {
-	return errors.New(ErrRetrieveHomeDirCode, errors.Alert,
+	e := errors.New(ErrRetrieveHomeDirCode, errors.Alert,
 		[]string{"Error retrieving user home/root directory"},
-		[]string{"Failed to retrieve the home/root directory,", err.Error()},
+		[]string{"Failed to retrieve the home/root directory"},
 		[]string{"Operating system environment issue or insufficient permissions."},
 		[]string{"Ensure that the operating system environment is set up correctly and run the application with elevated privileges."})
+	e.LongDescription[0] += fmt.Sprintf(": %v", err)
+	return e
 }
 
 func ErrMarkFlagRequire(flagName string, err error) error {
@@ -1056,14 +1065,17 @@ func ErrDockerComposeLog(err error) error {
 		[]string{"Please ensure Docker is installed and running, and that the docker-compose file is present in the Meshery folder. If the issue persists, check the Docker and Docker Compose configuration and logs for more details."})
 }
 
+// MeshKit joins the parts of each list with "." and no space
+// (errors.GetCause, errors.GetRemedy), so every part after the first starts
+// with a space. Keep those spaces unless that join changes.
 func ErrMesheryCheckRunningStatus(err error) error {
 	return errors.New(
 		ErrMesheryCheckRunningStatusCode,
 		errors.Alert,
 		[]string{"Failed to check if Meshery is running"},
 		[]string{err.Error()},
-		[]string{"You are not on correct context. ", "Meshery is not reachable. ", "There might be some issue with your Docker or Kubernetes environment. "},
-		[]string{"Please ensure Meshery is installed. ", "Validate that you are in the correct context. "})
+		[]string{"You are not on correct context", " Meshery is not reachable", " There might be some issue with your Docker or Kubernetes environment"},
+		[]string{"Please ensure Meshery is installed", " Validate that you are in the correct context"})
 }
 func ErrDockerComposeStop(err error) error {
 	return errors.New(

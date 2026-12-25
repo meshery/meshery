@@ -3,15 +3,23 @@ package handlers
 import (
 	"context"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models/pattern/stages"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/meshmodel/registry"
+	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta1/category"
 	"github.com/meshery/schemas/models/v1beta1/connection"
+	"github.com/meshery/schemas/models/v1beta2/component"
 	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
+	v1beta3comp "github.com/meshery/schemas/models/v1beta3/component"
+	pattern "github.com/meshery/schemas/models/v1beta3/design"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/stats"
 )
@@ -119,5 +127,123 @@ func TestProvisionClosesEachAdapterClientBeforeTheNextHost(t *testing.T) {
 		if open := adapter.waitForNoOpenConns(); open != 0 {
 			t.Errorf("the %s adapter still holds %d client connection(s) after Provision returned, want 0", name, open)
 		}
+	}
+}
+
+// With wait-for-ready on, an adapter host must be rejected before any host
+// is provisioned on, even when a local host is listed first (which would
+// otherwise apply the component and return before the adapter is seen).
+func TestProvisionWaitForReadyRejectsAdapterHostBeforeAnyHost(t *testing.T) {
+	log, err := logger.New("provision-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	adapter, adapterHost := startProvisionAdapter(t)
+	var provisioned atomic.Int32
+	adapter.onProvision = func() { provisioned.Add(1) }
+
+	comp := mutateTestComponent("workload", "Deployment")
+	sap := &serviceActionProvider{log: log, userID: "user", patternName: "design", waitForReady: true}
+	_, err = sap.Provision(stages.CompConfigPair{
+		Component: *comp,
+		Hosts:     []connection.Connection{{Kind: "kubernetes"}, adapterHost},
+	})
+	if err == nil || !strings.Contains(err.Error(), "wait-for-ready is not supported for adapter-provisioned component workload") {
+		t.Fatalf("Provision error = %v, want the adapter component rejected", err)
+	}
+	if got := provisioned.Load(); got != 0 {
+		t.Errorf("the adapter was provisioned on %d time(s), want none", got)
+	}
+}
+
+// seedWaitTestComponent registers a component of the given kind and model
+// under the given registrant connection, returning the definition the
+// Validator stage would map a design component to.
+func seedWaitTestComponent(t *testing.T, rm *registry.RegistryManager, kind, modelName string, conn connection.Connection) component.ComponentDefinition {
+	t.Helper()
+
+	enabled := v1beta3comp.Enabled
+	bgColor := "#326CE5"
+	shape := core.Shape("rectangle")
+	comp := v1beta3comp.ComponentDefinition{
+		DisplayName:   kind,
+		SchemaVersion: "core.meshery.io/v1beta1",
+		Status:        &enabled,
+		Component: v1beta3comp.Component{
+			Kind:    kind,
+			Version: "v1",
+			Schema:  `{"properties":{}}`,
+		},
+		Model: &modelv1beta2.ModelDefinition{
+			Name:          modelName,
+			DisplayName:   modelName,
+			SchemaVersion: "models.meshery.io/v1beta1",
+			Version:       "v1.0.0",
+			Model:         modelv1beta2.Model{Version: "v1.0.0"},
+			Category:      category.CategoryDefinition{Name: "Orchestration"},
+			Status:        modelv1beta2.Enabled,
+		},
+		Styles: &core.ComponentStyles{
+			BackgroundColor: &bgColor,
+			PrimaryColor:    "#326CE5",
+			Shape:           &shape,
+		},
+	}
+	id, err := comp.GenerateID()
+	if err != nil {
+		t.Fatalf("generate component ID: %v", err)
+	}
+	comp.ID = id
+	if _, _, err := rm.RegisterEntity(registry.RegistrantHostToV1beta3(conn), &comp); err != nil {
+		t.Fatalf("register %s component: %v", kind, err)
+	}
+	return component.ComponentDefinition{
+		ID:          comp.ID,
+		DisplayName: kind,
+		Component:   component.Component{Kind: kind, Version: "v1"},
+		Model:       comp.Model,
+	}
+}
+
+// A wait-for-ready design with an adapter-provisioned component is rejected
+// as a whole, naming that component, before provisioning starts, so the
+// local components listed ahead of it are not applied first. A design of
+// only local components passes the check.
+func TestRejectAdapterComponentsForWait(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	localDef := seedWaitTestComponent(t, rm, "Namespace", "kubernetes", connection.Connection{
+		Name: "test-registrant", Kind: "kubernetes", Type: "platform", SubType: "orchestration",
+		Status: connection.ConnectionStatusConnected,
+	})
+	adapterDef := seedWaitTestComponent(t, rm, "Widget", "adapter-model", connection.Connection{
+		Name: "test-adapter", Kind: "adapter", Type: "platform", SubType: "orchestration",
+		Status:   connection.ConnectionStatusConnected,
+		Metadata: map[string]interface{}{"host_name": "127.0.0.1", "port": 10000},
+	})
+
+	local := mutateTestComponent("ns", "Namespace")
+	widget := mutateTestComponent("widget", "Widget")
+	data := &stages.Data{
+		Pattern: &pattern.PatternFile{
+			ID:         uuid.Must(uuid.NewV4()),
+			Name:       "wait-test",
+			Components: []*component.ComponentDefinition{local, widget},
+		},
+		DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{
+			local.ID:  localDef,
+			widget.ID: adapterDef,
+		},
+	}
+
+	sap := &serviceActionProvider{registry: rm, waitForReady: true}
+	err := sap.rejectAdapterComponentsForWait(data)
+	if err == nil || !strings.Contains(err.Error(), "wait-for-ready is not supported for adapter-provisioned components: widget") {
+		t.Fatalf("rejectAdapterComponentsForWait error = %v, want it to name the adapter component", err)
+	}
+
+	data.Pattern.Components = []*component.ComponentDefinition{local}
+	if err := sap.rejectAdapterComponentsForWait(data); err != nil {
+		t.Fatalf("rejectAdapterComponentsForWait with only local components: %v", err)
 	}
 }

@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -225,7 +226,7 @@ func TestMutatedRefLifecycle(t *testing.T) {
 			design, _, busID, relID := buildMutationDesign(tc.mutatorRef, tc.mutatedRef, "bus-alpha")
 
 			// Step 1-4: first evaluation and applied mutation.
-			first, err := engine.EvaluateDesign(*design, nil)
+			first, err := engine.EvaluateDesign(context.Background(), *design, nil)
 			if err != nil {
 				t.Fatalf("first evaluation failed: %v", err)
 			}
@@ -241,7 +242,7 @@ func TestMutatedRefLifecycle(t *testing.T) {
 			}
 
 			// Step 5-6: the second evaluation must be a fixed point.
-			second, err := engine.EvaluateDesign(first.Design, nil)
+			second, err := engine.EvaluateDesign(context.Background(), first.Design, nil)
 			if err != nil {
 				t.Fatalf("second evaluation failed: %v", err)
 			}
@@ -251,7 +252,7 @@ func TestMutatedRefLifecycle(t *testing.T) {
 
 			// Step: serialization and reload must not change path interpretation.
 			reloaded := roundTrip(t, second.Design)
-			third, err := engine.EvaluateDesign(reloaded, nil)
+			third, err := engine.EvaluateDesign(context.Background(), reloaded, nil)
 			if err != nil {
 				t.Fatalf("post-reload evaluation failed: %v", err)
 			}
@@ -272,7 +273,7 @@ func TestMutatedRefLifecycle(t *testing.T) {
 			}
 			setRelStatus(target, StatusDeleted)
 
-			final, err := engine.EvaluateDesign(deleted, nil)
+			final, err := engine.EvaluateDesign(context.Background(), deleted, nil)
 			if err != nil {
 				t.Fatalf("deletion evaluation failed: %v", err)
 			}
@@ -481,7 +482,7 @@ func TestChainedEnvelopeMutationsConvergeAcrossPasses(t *testing.T) {
 	log, _ := logger.New("mutated-ref-chain", logger.Options{Format: logger.SyslogLogFormat})
 	engine := NewGoEngine(log)
 
-	first, err := engine.EvaluateDesign(*design, nil)
+	first, err := engine.EvaluateDesign(context.Background(), *design, nil)
 	if err != nil {
 		t.Fatalf("first evaluation failed: %v", err)
 	}
@@ -493,7 +494,7 @@ func TestChainedEnvelopeMutationsConvergeAcrossPasses(t *testing.T) {
 		t.Fatal("first pass produced no action for the dependent component, so the handler loop would stop with a stale value")
 	}
 
-	second, err := engine.EvaluateDesign(first.Design, nil)
+	second, err := engine.EvaluateDesign(context.Background(), first.Design, nil)
 	if err != nil {
 		t.Fatalf("second evaluation failed: %v", err)
 	}
@@ -501,7 +502,7 @@ func TestChainedEnvelopeMutationsConvergeAcrossPasses(t *testing.T) {
 		t.Errorf("after second pass: C displayName = %q, want %q", got, "bus-alpha")
 	}
 
-	third, err := engine.EvaluateDesign(second.Design, nil)
+	third, err := engine.EvaluateDesign(context.Background(), second.Design, nil)
 	if err != nil {
 		t.Fatalf("third evaluation failed: %v", err)
 	}
@@ -565,7 +566,7 @@ func TestUnholdableEnvelopeMutatedRefIsNotReported(t *testing.T) {
 
 	current := *design
 	for pass := 1; pass <= 2; pass++ {
-		resp, err := engine.EvaluateDesign(current, nil)
+		resp, err := engine.EvaluateDesign(context.Background(), current, nil)
 		if err != nil {
 			t.Fatalf("pass %d: evaluation failed: %v", pass, err)
 		}

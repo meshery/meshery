@@ -46,6 +46,7 @@ import { DefaultTableCell, SortableTableCell } from '../connections/common';
 import { useDispatch, useSelector } from 'react-redux';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
 import type { GetPerformanceProfilesApiResponse } from '@meshery/schemas/mesheryApi';
+import { clampPageToTotal } from './performance-helpers';
 
 /**
  * Type Definition for View Type
@@ -108,9 +109,15 @@ function PerformanceProfile() {
   useEffect(() => {
     if (!performanceProfilesData) return;
 
-    setCount(performanceProfilesData.totalCount || 0);
-    setPageSize(performanceProfilesData.pageSize || pageSize);
+    const total = performanceProfilesData.totalCount || 0;
+    const size = performanceProfilesData.pageSize || pageSize;
+    setCount(total);
+    setPageSize(size);
     setTestProfiles(performanceProfilesData.profiles || []);
+    // Deleting the last profile on the last page makes that page vanish;
+    // step back to the last valid page instead of showing an empty state.
+    const clamped = clampPageToTotal(page, total, size);
+    if (clamped !== page) setPage(clamped);
   }, [performanceProfilesData]);
 
   useEffect(() => {

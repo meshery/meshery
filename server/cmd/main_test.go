@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -149,5 +150,17 @@ func TestRun_MissingHomeForKubeconfigReturnsErrorAndClosesLog(t *testing.T) {
 	dbPath := filepath.Join(dataDir, "mesherydb.sql")
 	if _, err := os.Stat(dbPath); !os.IsNotExist(err) {
 		t.Fatalf("database was created before missing-home KUBECONFIG_FOLDER validation; stat %s returned %v", dbPath, err)
+	}
+}
+
+func TestFatalSystemMigrationError(t *testing.T) {
+	if fatalSystemMigrationError(nil) {
+		t.Fatal("nil error must not be fatal")
+	}
+	if fatalSystemMigrationError(models.ErrWorkspaceDesignMappingIndex(errors.New("boom"))) {
+		t.Fatal("optional workspace design mapping index error must not stop startup")
+	}
+	if !fatalSystemMigrationError(ErrDatabaseAutoMigration(errors.New("boom"))) {
+		t.Fatal("required migration error must stop startup")
 	}
 }

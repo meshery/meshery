@@ -99,6 +99,10 @@ setup_cluster() {
   docker image inspect --format '{{.RepoTags}}' $DOCKER_IMAGE:latest
   echo ""
 
+  echo "Building the integration image with the SQLite CLI..."
+  docker build -t "$DOCKER_IMAGE:$DOCKER_IMAGE_TAG" "$SCRIPT_DIR"
+  echo ""
+
   echo "Creating KinD cluster..."
   kind create cluster --name $CLUSTER_NAME
   echo ""
@@ -113,10 +117,6 @@ setup_cluster() {
 
   echo "Applying $CUSTOM_K8S_NAMESPACE resources..."
   kubectl --namespace $CUSTOM_K8S_NAMESPACE apply -f $SCRIPT_DIR/test-deployment.yaml
-  echo ""
-
-  echo "Taging image with custom tag..."
-  docker tag $DOCKER_IMAGE:latest $DOCKER_IMAGE:$DOCKER_IMAGE_TAG
   echo ""
 
   echo "Uploading image to kind..."
@@ -163,6 +163,8 @@ setup_cluster() {
 }
 
 setup_connection() {
+  rm -f -- "$LOCAL_SQLITE_PATH"
+
   # right now flush meshsync functionality is not working
   # to ensure meshsync will post messages to nats after server subscribe to subject
   # the flow is as follow: scale meshsync to 0, submit kube config, scale meshsync back to 1
@@ -259,13 +261,13 @@ setup_connection() {
   echo ""
   echo ""
 
-  echo "Copying sqlite database file from pod..."
-    NAMESPACE=$MESHERY_K8S_NAMESPACE \
+  echo "Exporting a SQLite snapshot from the Meshery pod..."
+  NAMESPACE="$MESHERY_K8S_NAMESPACE" \
     DEPLOYMENT="meshery" \
     REMOTE_PATH="/home/appuser/.meshery/config/mesherydb.sql" \
-    LOCAL_PATH=$LOCAL_SQLITE_PATH \
-  $SCRIPT_DIR/copy-file-from-deployment.sh
-  ls -la | grep "$LOCAL_SQLITE_PATH"
+    LOCAL_PATH="$LOCAL_SQLITE_PATH" \
+    "$SCRIPT_DIR/copy-file-from-deployment.sh"
+  ls -l -- "$LOCAL_SQLITE_PATH"
   echo ""
 }
 

@@ -46,6 +46,36 @@ func TestWorkspaces(t *testing.T) {
 			IsOutputGolden:   false,
 			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Please provide required options from [create, list, view]. Use 'mesheryctl workspace --help' to display usage guide", "invalidCommand")),
 		},
+		{
+			Name:             "Given invalid subcommand name with extra arguments trigger an invalid subcommand error",
+			Args:             []string{"invalidCommand", "extra"},
+			URL:              "",
+			Fixture:          "list.workspace.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("'%s' is an invalid subcommand. Please provide required options from [create, list, view]. Use 'mesheryctl workspace --help' to display usage guide", "invalidCommand")),
+		},
+		{
+			Name:             "Given a valid subcommand with extra arguments the subcommand reports them",
+			Args:             []string{"list", "extra"},
+			URL:              "",
+			Fixture:          "list.workspace.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", listUsageMsg)),
+		},
+		{
+			Name:             "Given a valid subcommand after -- trigger an error instead of doing nothing",
+			Args:             []string{"--", "list", "extra"},
+			URL:              "",
+			Fixture:          "list.workspace.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    errUnusedArguments([]string{"list", "extra"}),
+		},
 	}
 
 	utils.InvokeMesheryctlTestListCommand(t, update, WorkSpaceCmd, tests, currentDirectory, "workspace")

@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"context"
 	"testing"
 
 	"github.com/meshery/meshkit/logger"
@@ -215,7 +216,7 @@ func BenchmarkFullPipeline(b *testing.B) {
 	engine := NewGoEngine(log)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		engine.evaluate(deepCopyDesign(benchTypedDesign()), relDefs)
+		_, _, _ = engine.evaluate(context.Background(), deepCopyDesign(benchTypedDesign()), relDefs)
 	}
 }
 

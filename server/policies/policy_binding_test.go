@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"testing"
@@ -672,6 +673,7 @@ func evaluateBindingFixture(
 	relDef.Model.Name = "kubernetes"
 
 	resp, err := NewGoEngine(bindingPolicyTestLogger{}).EvaluateDesign(
+		context.Background(),
 		*design,
 		[]*relationship.RelationshipDefinition{relDef},
 	)

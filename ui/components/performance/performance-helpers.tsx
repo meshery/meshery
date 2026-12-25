@@ -76,3 +76,15 @@ export const infoloadGenerators = (
     </Link>
   </>
 );
+
+/**
+ * clampPageToTotal returns the last valid zero-based page for a total count.
+ * Deleting the last item on the last page shrinks the total so the current
+ * page no longer exists; clamping steps back instead of showing an empty
+ * state while earlier pages still have items.
+ */
+export function clampPageToTotal(page, totalCount, pageSize) {
+  if (!pageSize || pageSize <= 0 || !totalCount || totalCount <= 0) return 0;
+  const lastPage = Math.ceil(totalCount / pageSize) - 1;
+  return Math.min(Math.max(page, 0), lastPage);
+}

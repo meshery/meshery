@@ -13,6 +13,7 @@ import (
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/models"
+	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/spf13/viper"
 )
@@ -187,10 +188,16 @@ func (r *Resolver) resyncCluster(ctx context.Context, provider models.Provider, 
 				// re-create only a stale subset of tables.
 				err = models.AutoMigrateSystemTables(dbHandler)
 				if err != nil {
+					if mkerrors.GetCode(err) != models.ErrWorkspaceDesignMappingIndexCode {
+						if r.Log != nil {
+							r.Log.Error(err)
+						}
+						return err
+					}
+					// This optional lookup index must not prevent reset completion.
 					if r.Log != nil {
 						r.Log.Error(err)
 					}
-					return err
 				}
 
 				krh, err = models.NewKeysRegistrationHelper(dbHandler, r.Log)

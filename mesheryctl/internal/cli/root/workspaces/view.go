@@ -52,6 +52,9 @@ mesheryctl workspace view [workspace-id] --orgId [orgId] --output-format json --
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		workspaceViewFlagsProvided.OrgID = strings.TrimSpace(workspaceViewFlagsProvided.OrgID)
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		workspaceViewFlagsProvided.OutputFormat = strings.ToLower(strings.TrimSpace(workspaceViewFlagsProvided.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &workspaceViewFlagsProvided)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {

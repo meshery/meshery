@@ -69,13 +69,13 @@ func (h *Handler) PerformConnectionAction(w http.ResponseWriter, req *http.Reque
 
 	switch actionReq.Action {
 	case schemasConnection.SetMeshsyncMode:
-		if provider == nil {
+		if isNilProvider(provider) {
 			writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 			return
 		}
 		h.setMeshsyncDeploymentModeAction(w, req, connectionID, actionReq, user, provider)
 	case flushMeshsyncAction:
-		if provider == nil {
+		if isNilProvider(provider) {
 			writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 			return
 		}

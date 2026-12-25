@@ -214,3 +214,29 @@ func TestDefaultLocalProvider_GetConnectionsOfEnvironment_InvalidPagination(t *t
 		})
 	}
 }
+
+// TestDefaultLocalProvider_UpdateEnvironmentPreservesOmittedFields asserts that
+// updating only the description keeps the stored name and organization.
+func TestDefaultLocalProvider_UpdateEnvironmentPreservesOmittedFields(t *testing.T) {
+	provider := newTestLocalProviderWithEnvironmentDB(t)
+	orgID := uuid.Must(uuid.NewV4())
+	envID := uuid.Must(uuid.NewV4())
+	env := &environment.Environment{ID: envID, Name: "dev-env", Description: "before", OrganizationID: core.Uuid(orgID), CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := provider.EnvironmentPersister.DB.Create(env).Error; err != nil {
+		t.Fatalf("seed environment: %v", err)
+	}
+	updated, err := provider.UpdateEnvironment(nil, &environment.EnvironmentPayload{Description: "after"}, envID.String())
+	if err != nil {
+		t.Fatalf("UpdateEnvironment failed: %v", err)
+	}
+	if updated.Name != "dev-env" || updated.OrganizationID != core.Uuid(orgID) || updated.Description != "after" {
+		t.Fatalf("got name=%q org=%s description=%q, want dev-env/%s/after", updated.Name, updated.OrganizationID, updated.Description, orgID)
+	}
+	reloaded, err := provider.EnvironmentPersister.GetEnvironment(core.Uuid(envID))
+	if err != nil {
+		t.Fatalf("GetEnvironment: %v", err)
+	}
+	if reloaded.Name != "dev-env" || reloaded.OrganizationID != core.Uuid(orgID) {
+		t.Fatalf("stored name/org blanked: name=%q org=%s", reloaded.Name, reloaded.OrganizationID)
+	}
+}
