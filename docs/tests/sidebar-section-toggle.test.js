@@ -20,7 +20,15 @@ function makeClassList(initial = []) {
         contains: name => set.has(name),
         add: (...names) => names.forEach(name => set.add(name)),
         remove: (...names) => names.forEach(name => set.delete(name)),
-        toggle(name) {
+        toggle(name, force) {
+            if (force !== undefined) {
+                if (force) {
+                    set.add(name);
+                    return true;
+                }
+                set.delete(name);
+                return false;
+            }
             if (set.delete(name)) return false;
             set.add(name);
             return true;
@@ -206,34 +214,83 @@ test('collapsing an initially visible section without collapse class stays consi
 
     const btn = section.getButton();
     assert.equal(btn.getAttribute('aria-expanded'), 'true');
+    assert.equal(section.li.classList.contains('active-path'), false);
 
     btn.onclick({ preventDefault() {} });
     assert.equal(btn.getAttribute('aria-expanded'), 'false');
     assert.equal(section.childLi.classList.contains('collapse'), true);
     assert.equal(section.childLi.classList.contains('show'), false);
+    assert.equal(section.li.classList.contains('active-path'), false);
 
     btn.onclick({ preventDefault() {} });
     assert.equal(btn.getAttribute('aria-expanded'), 'true');
     assert.equal(section.childLi.classList.contains('show'), true);
+    assert.equal(section.li.classList.contains('active-path'), true);
 });
 
-test('queued rapid clicks skip stale intermediate slideToggle callbacks', () => {
-    const section = makeSection({ linkId: 'm-guides', linkText: 'Guides', childClasses: ['collapse'] });
-    const { flushNextSlide } = runSidebar([section], [], { deferSlideCallbacks: true });
+test('queued rapid clicks track requested state and skip stale slideToggle callbacks', () => {
+    // 1. Collapsed: open -> close
+    const openClose = makeSection({ linkId: 'm-guides', linkText: 'Guides', childClasses: ['collapse'] });
+    const q1 = runSidebar([openClose], [], { deferSlideCallbacks: true });
+    const b1 = openClose.getButton();
 
-    const btn = section.getButton();
-    btn.onclick({ preventDefault() {} }); // open queued
-    assert.equal(btn.getAttribute('aria-expanded'), 'true');
+    b1.onclick({ preventDefault() {} }); // open queued
+    assert.equal(b1.getAttribute('aria-expanded'), 'true');
+    assert.equal(openClose.li.classList.contains('active-path'), true);
 
-    btn.onclick({ preventDefault() {} }); // close queued before open completes
-    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    b1.onclick({ preventDefault() {} }); // close queued before open completes
+    assert.equal(b1.getAttribute('aria-expanded'), 'false');
+    assert.equal(openClose.li.classList.contains('active-path'), false);
 
-    flushNextSlide(); // stale open callback fires
-    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    q1.flushNextSlide(); // stale open callback fires
+    assert.equal(b1.getAttribute('aria-expanded'), 'false');
 
-    flushNextSlide(); // final close callback fires
-    assert.equal(btn.getAttribute('aria-expanded'), 'false');
-    assert.equal(section.childLi.classList.contains('collapse'), true);
-    assert.equal(section.childLi.classList.contains('show'), false);
-    assert.equal(section.ul.style.display, '');
+    q1.flushNextSlide(); // final close callback fires
+    assert.equal(b1.getAttribute('aria-expanded'), 'false');
+    assert.equal(openClose.childLi.classList.contains('collapse'), true);
+    assert.equal(openClose.childLi.classList.contains('show'), false);
+    assert.equal(openClose.ul.style.display, '');
+
+    // 2. Expanded: close -> open before close completes
+    const closeOpen = makeSection({ linkId: 'm-concepts', linkText: 'Concepts', childClasses: ['collapse', 'show'], liClasses: ['active-path'] });
+    const q2 = runSidebar([closeOpen], [], { deferSlideCallbacks: true });
+    const b2 = closeOpen.getButton();
+
+    b2.onclick({ preventDefault() {} }); // close queued
+    assert.equal(b2.getAttribute('aria-expanded'), 'false');
+    assert.equal(closeOpen.li.classList.contains('active-path'), false);
+
+    b2.onclick({ preventDefault() {} }); // open queued before close completes
+    assert.equal(b2.getAttribute('aria-expanded'), 'true');
+    assert.equal(closeOpen.li.classList.contains('active-path'), true);
+
+    q2.flushNextSlide(); // stale close callback fires (must not hide or flip false)
+    assert.equal(b2.getAttribute('aria-expanded'), 'true');
+    assert.equal(closeOpen.childLi.classList.contains('show'), true);
+
+    q2.flushNextSlide(); // final open callback fires
+    assert.equal(b2.getAttribute('aria-expanded'), 'true');
+    assert.equal(closeOpen.childLi.classList.contains('show'), true);
+
+    // 3. Collapsed: three rapid clicks (open -> close -> open)
+    const threeClicks = makeSection({ linkId: 'm-ref', linkText: 'Reference', childClasses: ['collapse'] });
+    const q3 = runSidebar([threeClicks], [], { deferSlideCallbacks: true });
+    const b3 = threeClicks.getButton();
+
+    b3.onclick({ preventDefault() {} }); // open
+    assert.equal(b3.getAttribute('aria-expanded'), 'true');
+    b3.onclick({ preventDefault() {} }); // close
+    assert.equal(b3.getAttribute('aria-expanded'), 'false');
+    b3.onclick({ preventDefault() {} }); // open again
+    assert.equal(b3.getAttribute('aria-expanded'), 'true');
+    assert.equal(threeClicks.li.classList.contains('active-path'), true);
+
+    q3.flushNextSlide(); // stale open
+    assert.equal(b3.getAttribute('aria-expanded'), 'true');
+    q3.flushNextSlide(); // stale close
+    assert.equal(b3.getAttribute('aria-expanded'), 'true');
+    assert.equal(threeClicks.childLi.classList.contains('show'), true);
+    q3.flushNextSlide(); // final open
+    assert.equal(b3.getAttribute('aria-expanded'), 'true');
+    assert.equal(threeClicks.childLi.classList.contains('show'), true);
 });

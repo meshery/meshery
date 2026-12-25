@@ -62,7 +62,8 @@
       btn.type = "button";
       btn.className = "sidebar-section-toggle " + (extraClass || "");
       btn.setAttribute("aria-label", labelText ? "Toggle " + labelText + " section" : "Toggle section");
-      btn.setAttribute("aria-expanded", String(!isSectionClosed(ul)));
+      var isExpanded = !isSectionClosed(ul);
+      btn.setAttribute("aria-expanded", String(isExpanded));
       if (ul.id) {
         btn.setAttribute("aria-controls", ul.id);
       }
@@ -73,17 +74,18 @@
 
         var $ul = $(ul);
         var childLis = ul.querySelectorAll(":scope > li");
-        var isClosed = isSectionClosed(ul);
+        var shouldExpand = !isExpanded;
+        isExpanded = shouldExpand;
         var seq = ++toggleSeq;
 
-        if (isClosed) {
+        if (shouldExpand && isSectionClosed(ul)) {
           $ul.hide();
           childLis.forEach(function (childLi) {
             childLi.classList.add("show");
           });
         }
 
-        btn.setAttribute("aria-expanded", String(isClosed));
+        btn.setAttribute("aria-expanded", String(shouldExpand));
 
         $ul.slideToggle(400, function () {
           if (seq !== toggleSeq) {
@@ -95,13 +97,15 @@
               childLi.classList.remove("show");
             });
             $ul.css("display", "");
+            isExpanded = false;
             btn.setAttribute("aria-expanded", "false");
           } else {
+            isExpanded = true;
             btn.setAttribute("aria-expanded", "true");
           }
         });
 
-        li.classList.toggle("active-path");
+        li.classList.toggle("active-path", shouldExpand);
       };
 
       var wrapper = document.createElement("div");
