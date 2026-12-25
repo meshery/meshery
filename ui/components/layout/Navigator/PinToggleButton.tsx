@@ -1,5 +1,5 @@
 import React from 'react';
-import { CustomTooltip, FavoriteIcon, IconButton, styled } from '@sistent/sistent';
+import { CustomTooltip, IconButton, OutlinedPinIcon, PinIcon, styled } from '@sistent/sistent';
 
 export interface PinToggleButtonProps {
   id: string;
@@ -62,9 +62,6 @@ export const StyledPinButton = styled(IconButton, {
     width: '16px',
     height: '16px',
   },
-  '& svg path[fill="none"]': {
-    stroke: 'none',
-  },
   '&:hover': {
     opacity: 1,
     color: pinned ? theme.palette.icon.brand : theme.palette.common.white,
@@ -108,15 +105,9 @@ export const PinToggleButton: React.FC<PinToggleButtonProps> = ({
         pinned={pinned}
       >
         {pinned ? (
-          <FavoriteIcon width="16px" height="16px" fill="currentColor" />
+          <PinIcon width="16px" height="16px" fill="currentColor" />
         ) : (
-          <FavoriteIcon
-            width="16px"
-            height="16px"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-          />
+          <OutlinedPinIcon width="16px" height="16px" fill="currentColor" />
         )}
       </StyledPinButton>
     </CustomTooltip>

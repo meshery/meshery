@@ -61,7 +61,8 @@ vi.mock('@sistent/sistent', () => ({
       </button>
     ),
   ),
-  FavoriteIcon: ({ ...props }: any) => <svg {...props} />,
+  PinIcon: ({ ...props }: any) => <svg data-testid="pin-icon" {...props} />,
+  OutlinedPinIcon: ({ ...props }: any) => <svg data-testid="outlined-pin-icon" {...props} />,
   ListItemIcon: ({ children }: any) => <div>{children}</div>,
   Grow: ({ children, in: open }: any) => (open ? <div>{children}</div> : null),
   ListItem: ({ children, button, ...props }: any) => (

@@ -23,7 +23,8 @@ vi.mock('@sistent/sistent', () => ({
       </button>
     ),
   ),
-  FavoriteIcon: (props: any) => <svg {...props} />,
+  PinIcon: (props: any) => <svg data-testid="pin-icon" {...props} />,
+  OutlinedPinIcon: (props: any) => <svg data-testid="outlined-pin-icon" {...props} />,
   ListItemIcon: ({ children }: any) => <div>{children}</div>,
   Zoom: ({ children }: any) => <>{children}</>,
   useTheme: () => ({
@@ -114,6 +115,11 @@ describe('NavigatorFavorites & PinToggleButton', () => {
 
     expect(screen.queryByTestId('favorites-header')).not.toBeInTheDocument();
     expect(screen.getByTestId('favorites-empty-state-collapsed')).toBeInTheDocument();
+    expect(
+      screen
+        .getByTestId('favorites-empty-state-collapsed')
+        .querySelector('[data-testid="outlined-pin-icon"]'),
+    ).toBeInTheDocument();
   });
 
   it('renders pinned items in order with distinct row IDs, active/permission metadata, and unpin triggers', () => {
@@ -202,6 +208,7 @@ describe('NavigatorFavorites & PinToggleButton', () => {
     const button = screen.getByRole('button', { name: 'Pin Dashboard to Favorites' });
     expect(button).toHaveAttribute('aria-pressed', 'false');
     expect(button).toHaveAttribute('data-pin-toggle', 'true');
+    expect(button.querySelector('[data-testid="outlined-pin-icon"]')).toBeInTheDocument();
 
     await user.click(button);
     await user.tab();

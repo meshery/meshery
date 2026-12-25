@@ -77,6 +77,7 @@ test.describe('Navigator Favorites', () => {
     const rowLink = navRow.locator('a').first();
     const pinButton = page.getByTestId('pin-button-dashboard');
     const favoritesSection = page.getByTestId('favorites-section');
+    const initialUrl = page.url();
 
     await page.mouse.move(0, 0);
     await expect(pinButton).toHaveCSS('opacity', '0');
@@ -107,9 +108,10 @@ test.describe('Navigator Favorites', () => {
     ).toBeFocused();
     await expect(pinButton).toHaveAttribute('aria-pressed', 'false');
 
-    // Enter pins the item into Favorites.
+    // Enter pins the item into Favorites without triggering navigation.
     await page.keyboard.press('Enter');
     await expect(pinButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).toHaveURL(initialUrl);
     await expect(
       page.getByRole('button', { name: 'Unpin Dashboard from Favorites', exact: true }).first(),
     ).toBeVisible();
@@ -125,10 +127,11 @@ test.describe('Navigator Favorites', () => {
     expect(mainPinBox!.width).toBeLessThanOrEqual(40);
     expect(favUnpinBox!.width).toBeLessThanOrEqual(40);
 
-    // Space unpins the item and restores the empty state.
+    // Space unpins the item and restores the empty state without triggering navigation.
     await expect(pinButton).toBeFocused();
     await page.keyboard.press('Space');
     await expect(pinButton).toHaveAttribute('aria-pressed', 'false');
+    await expect(page).toHaveURL(initialUrl);
     await expect(favoritesSection.getByTestId('favorite-dashboard')).toHaveCount(0);
     await expect(page.getByTestId('favorites-empty-state')).toBeVisible();
   });
@@ -156,10 +159,12 @@ test.describe('Navigator Favorites', () => {
     page,
   }) => {
     const favoritesSection = page.getByTestId('favorites-section');
+    const initialUrl = page.url();
 
     await page.getByTestId('dashboard').hover();
     await page.getByTestId('pin-button-dashboard').click();
     await expect(favoritesSection.getByTestId('favorite-dashboard')).toBeVisible();
+    await expect(page).toHaveURL(initialUrl);
 
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(favoritesSection).toBeVisible();
@@ -170,6 +175,7 @@ test.describe('Navigator Favorites', () => {
     await favoritesSection.getByTestId('unpin-button-dashboard').click();
     await expect(favoritesSection.getByTestId('favorite-dashboard')).toHaveCount(0);
     await expect(page.getByTestId('favorites-empty-state')).toBeVisible();
+    await expect(page).toHaveURL(initialUrl);
   });
 
   test('static Adapters favorite navigates to /management/adapter', async ({ page }) => {

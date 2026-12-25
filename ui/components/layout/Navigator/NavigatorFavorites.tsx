@@ -2,8 +2,8 @@ import React from 'react';
 import Link from 'next/link';
 import {
   CustomTooltip,
-  FavoriteIcon,
   ListItemIcon,
+  OutlinedPinIcon,
   styled,
   useTheme,
   Zoom,
@@ -35,9 +35,6 @@ const FavoritesEmptyCollapsed = styled('div')(({ theme }) => ({
   height: 36,
   color: theme.palette.background.constant.white,
   opacity: 0.35,
-  '& svg path[fill="none"]': {
-    stroke: 'none',
-  },
 }));
 
 const FavoritesEmptyExpanded = styled('div')(({ theme }) => ({
@@ -93,12 +90,10 @@ export const NavigatorFavorites: React.FC<NavigatorFavoritesProps> = ({
         isDrawerCollapsed ? (
           <CustomTooltip title="No pinned favorites" placement="right" TransitionComponent={Zoom}>
             <FavoritesEmptyCollapsed data-testid="favorites-empty-state-collapsed">
-              <FavoriteIcon
+              <OutlinedPinIcon
                 width="16px"
                 height="16px"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
+                fill="currentColor"
                 aria-hidden="true"
                 focusable="false"
               />
