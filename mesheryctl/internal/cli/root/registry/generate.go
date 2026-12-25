@@ -158,8 +158,7 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
 		registryLocation = resolveOutputLocation(cwd, outputLocation)
 
 		if pathToRegistrantConnDefinition != "" {
-			utils.Log.Info("Model generation from Registrant definitions not yet supported.")
-			return nil
+			return utils.ErrInvalidArgument(fmt.Errorf("model generation from registrant definitions (--registrant-def) is not yet supported; use --spreadsheet-id, --directory or the --model-csv and --component-csv flags"))
 		}
 		var err error
 
