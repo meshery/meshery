@@ -918,8 +918,16 @@ func (h *Handler) DeleteMesheryPatternHandler(
 		return
 	}
 
-	_ = json.Unmarshal(resp, &mesheryPattern)
-	event := eventBuilder.WithSeverity(events.Informational).WithDescription(fmt.Sprintf("Pattern %s deleted.", mesheryPattern.Name)).Build()
+	if len(resp) > 0 {
+		if err := json.Unmarshal(resp, &mesheryPattern); err != nil && h.log != nil {
+			h.log.Error(models.ErrUnmarshal(err, "pattern"))
+		}
+	}
+	patternLabel := mesheryPattern.Name
+	if patternLabel == "" {
+		patternLabel = patternID
+	}
+	event := eventBuilder.WithSeverity(events.Informational).WithDescription(fmt.Sprintf("Pattern %s deleted.", patternLabel)).Build()
 	h.persistAndPublish(provider, token, userID, event)
 
 	rw.Header().Set("Content-Type", "application/json")
