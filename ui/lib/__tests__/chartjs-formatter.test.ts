@@ -508,6 +508,18 @@ describe('makeMultiChart', () => {
     ]);
   });
 
+  it('keeps a name that contains the label delimiter intact', () => {
+    const res = makeResult({ Labels: 'api -_- prod -_- https://example.com' });
+    const multi = makeMultiChart(null, [res, res, res]);
+    const chartData = fortioResultToJsChartData(null, res);
+    const overlay = makeOverlayChart(chartData, chartData);
+    for (const metadata of [...multi.options.metadata, ...overlay.options.metadata]) {
+      expect(metadata.title.display.value).toBe('api -_- prod');
+      expect(metadata.url.display.value).toBe('https://example.com');
+    }
+    expect([multi.data.labels[0]].flat().join('')).toMatch(/ - api -_- prod$/);
+  });
+
   it('uses the QPS yAxisID for the QPS dataset', () => {
     const chart = makeMultiChart(null, [makeResult()]);
     const qps = chart.data.datasets.find((d: any) => d.label === 'QPS');

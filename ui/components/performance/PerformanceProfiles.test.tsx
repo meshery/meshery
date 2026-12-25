@@ -287,4 +287,22 @@ describe('PerformanceProfiles', () => {
     await user.click(screen.getByTestId('run-results'));
     expect(screen.queryByTestId('run-results')).toBeNull();
   });
+
+  it('queues a run that completes while another run is on display', async () => {
+    const user = userEvent.setup();
+    renderProfiles();
+    await user.click(screen.getByRole('button', { name: 'Add Performance Profile' }));
+    const { closeModal, onRunComplete } = wizardProps.current;
+    act(() => closeModal());
+
+    act(() => onRunComplete([{ mesheryId: 'run-a' }]));
+    act(() => onRunComplete([{ mesheryId: 'run-b' }]));
+    expect(screen.getByTestId('run-results')).toHaveTextContent('run-a');
+
+    await user.click(screen.getByTestId('run-results'));
+    expect(screen.getByTestId('run-results')).toHaveTextContent('run-b');
+
+    await user.click(screen.getByTestId('run-results'));
+    expect(screen.queryByTestId('run-results')).toBeNull();
+  });
 });

@@ -77,7 +77,9 @@ function PerformanceProfile() {
   const [testProfiles, setTestProfiles] = useState<PerformanceProfileItem[]>([]);
   const [profileForModal, setProfileForModal] = useState<Partial<SelectablePerformanceProfile>>();
   // Held here because the wizard unmounts on submit, before its run completes.
-  const [completedRunResults, setCompletedRunResults] = useState<any[]>();
+  // Runs can overlap, so each one waits until the run on display is dismissed.
+  const [completedRuns, setCompletedRuns] = useState<any[][]>([]);
+  const showNextCompletedRun = () => setCompletedRuns((runs) => runs.slice(1));
   const { notify } = useNotification();
   const { width } = useWindowDimensions();
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
@@ -621,19 +623,19 @@ function PerformanceProfile() {
             runTestOnMount={!!profileForModal?.runTest}
             metadata={profileForModal?.metadata}
             closeModal={() => setProfileForModal(undefined)}
-            onRunComplete={setCompletedRunResults}
+            onRunComplete={(results) => setCompletedRuns((runs) => [...runs, results])}
           />
         </Modal>
         <Modal
-          open={!!completedRunResults}
+          open={completedRuns.length > 0}
           title="Performance Test Results"
-          closeModal={() => setCompletedRunResults(undefined)}
+          closeModal={showNextCompletedRun}
           maxWidth="md"
         >
           <PerformanceTestResults
-            testResult={completedRunResults}
+            testResult={completedRuns[0]}
             chartStyle={{}}
-            onBack={() => setCompletedRunResults(undefined)}
+            onBack={showNextCompletedRun}
           />
         </Modal>
       </div>
