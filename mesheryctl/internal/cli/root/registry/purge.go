@@ -129,7 +129,7 @@ mesheryctl registry purge --retain 2 -y
 		}
 		for _, name := range strings.Split(purgeExclude, ",") {
 			name = strings.TrimSpace(name)
-			if name == "" || slices.Contains(alwaysExcludedModels, name) {
+			if name == "" {
 				continue
 			}
 			if !slices.Contains(plan.scannedModels, name) {
