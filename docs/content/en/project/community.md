@@ -8,7 +8,7 @@ Meshery is a CNCF project maintained by engineers from NetSkope, Google, VMware,
 
 ## Getting involved in the Community
 
-Get involved with Meshery and supporting projects. Start by reading through the [Newcomers Guide](https://meshery.io/community), which provides details on how to participate. Seek out other community members, who will make sure you are not left out. We always have a role for everyone whether to be a code-writer, a community manager, user, advocate, or just to listen in. The Meshery community is always open and warmly welcomes you.  If this is your first time making an open source contribution, you are in the right place!
+Get involved with Meshery and supporting projects. Start by reading through the [Newcomers Guide](https://meshery.io/community), which provides details on how to participate. Seek out other community members, who will make sure you are not left out. We always have a role for everyone whether to be a code-writer, a community manager, user, advocate, or just to listen in. The Meshery community is always open and warmly welcomes you. If this is your first time making an open source contribution, you are in the right place!
 
 Please see our [contributing guide]({{< ref "project/contributing/_index.md" >}}) for specific details about setting up your development environment and to start learning the inner workings of a specific Meshery component.
 
