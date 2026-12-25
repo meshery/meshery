@@ -37,9 +37,7 @@ func newTestCredentialsProvider(t *testing.T, baseURL string, rt http.RoundTripp
 		{Feature: PersistCredentials, Endpoint: "/api/integrations/credentials"},
 	}
 	if rt != nil {
-		prevTransport := http.DefaultTransport
-		http.DefaultTransport = rt
-		t.Cleanup(func() { http.DefaultTransport = prevTransport })
+		p.requestHTTPClient = &http.Client{Transport: rt}
 	}
 	return p
 }
@@ -83,6 +81,23 @@ func TestGetUserCredentials_ErrorHandling(t *testing.T) {
 		assert.Contains(t, err.Error(), "credentials")
 		assert.NotContains(t, err.Error(), "test profiles")
 	})
+
+	t.Run("non-200 with body read failure preserves status code", func(t *testing.T) {
+		readErr := errors.New("boom read error")
+		p := newTestCredentialsProvider(t, "http://example.invalid", staticRoundTripper(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Body:       failingReadCloser{err: readErr},
+				Header:     make(http.Header),
+			}, nil
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials", nil)
+		req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "tok"})
+		_, err := p.GetUserCredentials(req, "", 0, 10, "", "")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "502")
+		assert.Contains(t, err.Error(), readErr.Error())
+	})
 }
 
 func TestGetCredentialByID_ErrorHandling(t *testing.T) {
@@ -107,6 +122,21 @@ func TestGetCredentialByID_ErrorHandling(t *testing.T) {
 		_, status, err := p.GetCredentialByID("tok", id)
 		require.Error(t, err)
 		assert.Equal(t, http.StatusInternalServerError, status)
+		assert.Contains(t, err.Error(), readErr.Error())
+	})
+
+	t.Run("non-200 with body read failure preserves status code", func(t *testing.T) {
+		readErr := errors.New("boom read error")
+		p := newTestCredentialsProvider(t, "http://example.invalid", staticRoundTripper(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Body:       failingReadCloser{err: readErr},
+				Header:     make(http.Header),
+			}, nil
+		}))
+		_, status, err := p.GetCredentialByID("tok", id)
+		require.Error(t, err)
+		assert.Equal(t, http.StatusBadGateway, status)
 		assert.Contains(t, err.Error(), readErr.Error())
 	})
 }

@@ -6275,11 +6275,14 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 	}()
 
 	bdr, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		if err != nil {
+			return nil, ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d (body read error: %w)", resp.StatusCode, err), "", resp.StatusCode)
+		}
+		return nil, ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+	}
 	if err != nil {
 		return nil, ErrDataRead(err, "Credentials Page")
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d", resp.StatusCode), string(bdr), resp.StatusCode)
 	}
 
 	var cp CredentialsPage
@@ -6298,11 +6301,11 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 
 	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, credentialID))
 	if err != nil {
-		return nil, http.StatusInternalServerError, ErrFetch(err, "Credentials Page", http.StatusInternalServerError)
+		return nil, http.StatusInternalServerError, ErrFetch(err, "Credential", http.StatusInternalServerError)
 	}
 	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
-		return nil, http.StatusInternalServerError, ErrFetch(err, "Credentials Page", http.StatusInternalServerError)
+		return nil, http.StatusInternalServerError, ErrFetch(err, "Credential", http.StatusInternalServerError)
 	}
 
 	resp, err := l.DoRequest(cReq, token)
@@ -6320,11 +6323,14 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 	}()
 
 	bdr, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, http.StatusInternalServerError, ErrDataRead(err, "Credentials Page")
-	}
 	if resp.StatusCode != http.StatusOK {
+		if err != nil {
+			return nil, resp.StatusCode, ErrFetch(fmt.Errorf("could not retrieve credential with id %s (body read error: %w)", credentialID, err), "", resp.StatusCode)
+		}
 		return nil, resp.StatusCode, ErrFetch(fmt.Errorf("could not retrieve credential with id %s", credentialID), string(bdr), resp.StatusCode)
+	}
+	if err != nil {
+		return nil, http.StatusInternalServerError, ErrDataRead(err, "Credential")
 	}
 
 	var cp Credential
