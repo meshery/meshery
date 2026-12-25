@@ -431,7 +431,7 @@ func TestMeshsyncEventsAccumulator_MutationIsolationAndValueCopy(t *testing.T) {
 		t.Fatalf("meshsyncEventsAccumulator Add pod-1 failed: %v", err)
 	}
 
-	// Copy MeshsyncDataHandler by value (as MeshSyncRegistrationData does) and process pod-2.
+	// Copy MeshsyncDataHandler by value and process pod-2.
 	copied := *mh
 	res2 := meshsyncmodel.KubernetesResource{
 		APIVersion: "v1",
