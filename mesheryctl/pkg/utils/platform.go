@@ -791,25 +791,46 @@ func Startdockerdaemon(subcommand string) error {
 	}
 
 	log.Info("Attempting to start Docker...")
-	// once user gaves permission, start docker daemon on linux/macOS
-	if runtime.GOOS == "linux" {
-		if err := exec.Command("sudo", "service", "docker", "start").Run(); err != nil {
+	return startDockerDaemon(runtime.GOOS, subcommand)
+}
+
+const dockerDaemonStartWait = 30 * time.Second
+
+func startDockerDaemon(goos, subcommand string) error {
+	return startDockerDaemonWith(
+		goos,
+		subcommand,
+		func(name string, args ...string) error {
+			return exec.Command(name, args...).Run()
+		},
+		time.Sleep,
+	)
+}
+
+func startDockerDaemonWith(goos, subcommand string, run func(name string, args ...string) error, sleep func(time.Duration)) error {
+	switch goos {
+	case "linux":
+		if err := run("sudo", "service", "docker", "start"); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
-	} else {
-		// Assuming we are on macOS, try to start Docker
-		if err := exec.Command("open", "-a", "Docker").Run(); err != nil {
+	case "darwin":
+		if err := run("open", "-a", "Docker"); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
-		// wait for few seconds for docker to start
-		err := exec.Command("sleep", "30").Run()
-		if err != nil {
+		sleep(dockerDaemonStartWait)
+		if err := run("docker", "ps"); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
-		// check whether docker started successfully or not, throw an error message otherwise
-		if err := exec.Command("docker", "ps").Run(); err != nil {
-			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
+	case "windows":
+		if err := run("cmd", "/C", "start", "", "Docker Desktop"); err != nil {
+			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
 		}
+		sleep(dockerDaemonStartWait)
+		if err := run("docker", "ps"); err != nil {
+			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
+		}
+	default:
+		return errors.Errorf("starting Docker automatically is not supported on %s; please start Docker then run the command `mesheryctl system %s`", goos, subcommand)
 	}
 	log.Info("Prerequisite Docker started.")
 	return nil
