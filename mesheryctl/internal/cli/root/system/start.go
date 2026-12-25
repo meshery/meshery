@@ -183,6 +183,12 @@ func ensureMesheryFolder() error {
 }
 
 func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, string, string, error) {
+	if systemStart.Reset {
+		if err := resetMesheryConfig(); err != nil {
+			return nil, nil, "", "", "", ErrResetMeshconfig(err)
+		}
+	}
+
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
 		return nil, nil, "", "", "", errors.Wrap(err, "error processing config")
@@ -214,12 +220,6 @@ func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, s
 
 	if err := config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName()); err != nil {
 		return nil, nil, "", "", "", err
-	}
-
-	if systemStart.Reset {
-		if err := resetMesheryConfig(); err != nil {
-			return nil, nil, "", "", "", ErrResetMeshconfig(err)
-		}
 	}
 
 	callbackURL := viper.GetString(pkgconstants.CallbackURLENV)
