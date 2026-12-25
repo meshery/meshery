@@ -396,4 +396,73 @@ describe('PatternServiceFormCore', () => {
     });
     expect(onDelete).toHaveBeenCalledWith(expectedPattern, true);
   });
+
+  it('does not mutate live settings while building submit or delete payloads', () => {
+    const schemaSet = {
+      workload: {
+        _internal: { patternAttributeName: 'attr-name' },
+        type: 'object',
+        properties: {
+          rules: {
+            type: 'array',
+            items: { type: 'object', properties: { value: { type: 'string' } } },
+          },
+          tuple: {
+            type: 'array',
+            items: [{ type: 'object', properties: {} }, { type: 'string' }],
+          },
+          ports: { type: 'array', items: { type: 'integer' } },
+        },
+      },
+      type: 'workload',
+    };
+    const loadedSettings = {
+      rules: [{}, { value: 'x' }],
+      tuple: [{}, 'keep'],
+      ports: [],
+    };
+    const snapshot = structuredClone(loadedSettings);
+    const { getSettingsRefValue } = mockStoredSettings(loadedSettings);
+    const onSubmit = vi.fn();
+    const onDelete = vi.fn();
+    const children = vi.fn((SettingsForm) => (
+      <div data-testid="child">
+        <SettingsForm />
+      </div>
+    ));
+
+    render(
+      <PatternServiceFormCore
+        schemaSet={schemaSet}
+        onSubmit={onSubmit}
+        onDelete={onDelete}
+        namespace="ns"
+      >
+        {children}
+      </PatternServiceFormCore>,
+    );
+
+    const expectPayload = (handler: ReturnType<typeof vi.fn>) => {
+      expect(handler).toHaveBeenCalledTimes(1);
+      const settings = handler.mock.calls[0][0].services['attr-name'].settings;
+      expect(settings.rules).toEqual([{ value: 'x' }]);
+      expect(settings.tuple).toHaveLength(2);
+      expect(settings.tuple[0]).toBeUndefined();
+      expect(settings.tuple[1]).toBe('keep');
+      expect(JSON.stringify(settings.tuple)).toBe('[null,"keep"]');
+      expect(settings.ports).toEqual([]);
+      expect(loadedSettings).toEqual(snapshot);
+      expect(getSettingsRefValue()).toBe(loadedSettings);
+    };
+
+    act(() => {
+      patternServiceProps.current.onSubmit();
+    });
+    expectPayload(onSubmit);
+
+    act(() => {
+      patternServiceProps.current.onDelete();
+    });
+    expectPayload(onDelete);
+  });
 });

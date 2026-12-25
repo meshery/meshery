@@ -109,6 +109,57 @@ describe('createPatternFromConfig', () => {
       rules: [{ value: 'x' }],
     });
   });
+
+  it('preserves tuple positions and does not mutate input config during partial cleaning', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        ServiceT: {
+          type: 'object',
+          properties: {
+            settings: {
+              type: 'object',
+              properties: {
+                rules: {
+                  type: 'array',
+                  items: { type: 'object', properties: { value: { type: 'string' } } },
+                },
+                tuple: {
+                  type: 'array',
+                  items: [
+                    { type: 'object', properties: { name: { type: 'string' } } },
+                    { type: 'string' },
+                  ],
+                },
+                tags: { type: 'array', items: { type: 'string' } },
+              },
+            },
+          },
+        },
+      },
+    };
+    const config = {
+      ServiceT: {
+        settings: {
+          rules: [{}, { value: 'x' }],
+          tuple: [{}, 'keep'],
+          tags: [],
+        },
+      },
+    };
+    const snapshot = structuredClone(config);
+
+    const pattern = createPatternFromConfig(config, 'ns', true, schema);
+    const settings = pattern.services.ServiceT.settings;
+
+    expect(settings.rules).toEqual([{ value: 'x' }]);
+    expect(settings.tuple).toHaveLength(2);
+    expect(settings.tuple[0]).toBeUndefined();
+    expect(settings.tuple[1]).toBe('keep');
+    expect(JSON.stringify(settings.tuple)).toBe('[null,"keep"]');
+    expect(settings.tags).toEqual([]);
+    expect(config).toEqual(snapshot);
+  });
 });
 
 describe('buildUiSchema', () => {
@@ -1651,6 +1702,74 @@ describe('sanitizeNumericArrayItems', () => {
         { name: 'first', ports: [null, 80] },
         { name: 'second', ports: [80] },
       ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('preserves a matched untouched array when a surviving row is renamed to a removed row', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+              codes: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'old', ports: [null, 80], codes: [null, 1] },
+        { name: 'removed', ports: [null, 90], codes: [null, 2] },
+      ],
+    };
+    const value = {
+      items: [{ name: 'removed', ports: [null, 80], codes: [''] }],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ name: 'removed', ports: [null, 80], codes: [] }],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
+  it('keeps tied previous candidates for a renamed row instead of assigning the same-index row', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+              codes: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 't', ports: [null, 1], codes: [10] },
+        { name: 'u', ports: [20], codes: [null, 1] },
+      ],
+    };
+    const value = {
+      items: [{ name: 'renamed', ports: [null, 1], codes: [null, 1] }],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [{ name: 'renamed', ports: [null, 1], codes: [null, 1] }],
     });
     expect(value).toEqual(snapshot);
   });

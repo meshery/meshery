@@ -33,16 +33,35 @@ export function recursiveCleanObject(obj) {
 /**
  * recursiveCleanObjectExceptEmptyArray will take an object and will remove all
  * of the "falsy" objects except empty array, and will prune empty object
- * elements inside arrays.
+ * elements inside arrays. Tuples keep their item positions.
  * @param {*} obj object that needs to be cleaned
+ * @param {*} [schema] optional schema describing the object
  */
-export function recursiveCleanObjectExceptEmptyArray(obj) {
+export function recursiveCleanObjectExceptEmptyArray(obj, schema) {
   if (Array.isArray(obj)) {
+    if (isPlainObject(schema) && schema.type === 'array' && Array.isArray(schema.items)) {
+      for (let i = 0; i < obj.length; i++) {
+        const item = obj[i];
+        if (!item || typeof item !== 'object') continue;
+
+        recursiveCleanObjectExceptEmptyArray(item, schema.items[i]);
+
+        if (!Array.isArray(item) && Object.keys(item).length === 0) {
+          delete obj[i];
+        }
+      }
+      return;
+    }
+
+    const itemSchema =
+      isPlainObject(schema) && schema.type === 'array' && !Array.isArray(schema.items)
+        ? schema.items
+        : undefined;
     for (let i = obj.length - 1; i >= 0; i--) {
       const item = obj[i];
       if (!item || typeof item !== 'object') continue;
 
-      recursiveCleanObjectExceptEmptyArray(item);
+      recursiveCleanObjectExceptEmptyArray(item, itemSchema);
 
       if (!Array.isArray(item) && Object.keys(item).length === 0) {
         obj.splice(i, 1);
@@ -55,7 +74,8 @@ export function recursiveCleanObjectExceptEmptyArray(obj) {
     const value = obj[k];
     if (!value || typeof value !== 'object') continue;
 
-    recursiveCleanObjectExceptEmptyArray(value);
+    const childSchema = isPlainObject(schema) ? getPropertySchema(schema, k, value) : undefined;
+    recursiveCleanObjectExceptEmptyArray(value, childSchema);
 
     if (!Array.isArray(value) && Object.keys(value).length === 0) delete obj[k];
   }
@@ -68,19 +88,25 @@ export function recursiveCleanObjectExceptEmptyArray(obj) {
  * It will/may also perform some sanitization on the
  * given inputs
  * @param {*} config
+ * @param {string} namespace
+ * @param {boolean} [partialClean]
+ * @param {*} [schema] optional schema describing the config
  */
-export function createPatternFromConfig(config, namespace, partialClean = false) {
+export function createPatternFromConfig(config, namespace, partialClean = false, schema) {
   const pattern = {
     name: `pattern-${trueRandom().toString(36).substr(2, 5)}`,
     services: {},
   };
-  partialClean ? recursiveCleanObjectExceptEmptyArray(config) : recursiveCleanObject(config);
+  const cleanedConfig = structuredClone(config);
+  partialClean
+    ? recursiveCleanObjectExceptEmptyArray(cleanedConfig, schema)
+    : recursiveCleanObject(cleanedConfig);
 
-  Object.keys(config).forEach((key) => {
+  Object.keys(cleanedConfig).forEach((key) => {
     // Add it only if the settings are non empty or "true"
-    if (config[key].settings) {
+    if (cleanedConfig[key].settings) {
       // const name = PascalCaseToKebab(key);
-      pattern.services[key] = config[key];
+      pattern.services[key] = cleanedConfig[key];
 
       pattern.services[key].namespace = namespace;
     }
@@ -270,11 +296,12 @@ function alignPreviousItems(value, previousItems, itemSchema) {
     aligned[index] = candidates.map((candidateIndex) => previousItems[candidateIndex]);
   });
 
+  const unusedCandidates = uniqueCandidates(previousItems, used);
   value.forEach((item, index) => {
     if (resolved[index] || index >= previousItems.length) return;
     const changedCandidates = [];
     const unchangedCandidates = [];
-    uniqueCandidates(previousItems, used).forEach((candidateIndex) => {
+    unusedCandidates.forEach((candidateIndex) => {
       const candidate = previousItems[candidateIndex];
       if (
         deepEqual(stripNumericArrays(item, itemSchema), stripNumericArrays(candidate, itemSchema))
@@ -290,9 +317,18 @@ function alignPreviousItems(value, previousItems, itemSchema) {
         unchangedCandidates.push(candidateIndex);
       }
     });
-    const matchedCandidates = Array.from(new Set([...changedCandidates, ...unchangedCandidates]));
-    if (matchedCandidates.length > 0) {
-      aligned[index] = matchedCandidates.map((candidateIndex) => previousItems[candidateIndex]);
+    const matchedCandidates = new Set([...changedCandidates, ...unchangedCandidates]);
+    if (matchedCandidates.size > 0) {
+      unusedCandidates.forEach((candidateIndex) => {
+        if (countMatchingNumericArrays(item, previousItems[candidateIndex], itemSchema) > 0) {
+          matchedCandidates.add(candidateIndex);
+        }
+      });
+    }
+    if (matchedCandidates.size > 0) {
+      aligned[index] = Array.from(matchedCandidates).map(
+        (candidateIndex) => previousItems[candidateIndex],
+      );
     }
   });
 
@@ -343,6 +379,20 @@ function alignPreviousItems(value, previousItems, itemSchema) {
     });
     if (bestAlternativeScore > sameIndexScore) {
       return;
+    }
+    if (bestAlternativeScore === sameIndexScore) {
+      // Keep every tied candidate for per-array comparison and prevent the
+      // scored fallback from assigning the same-index row.
+      const tiedCandidates = Array.from(availableCandidates).filter(
+        (availableIndex) =>
+          countMatchingNumericArrays(value[rowIndex], previousItems[availableIndex], itemSchema) ===
+          sameIndexScore,
+      );
+      if (tiedCandidates.length > 1) {
+        assignedRows.add(rowIndex);
+        aligned[rowIndex] = tiedCandidates.map((availableIndex) => previousItems[availableIndex]);
+        return;
+      }
     }
     if (availableCandidates.has(candidateIndex)) {
       assignedRows.add(rowIndex);

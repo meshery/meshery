@@ -11,6 +11,18 @@ import React, { useEffect, useState } from 'react';
 import { scrollToTop } from '../../utils/utils';
 import { generateUUID } from '../performance/helper';
 
+function getPayloadSchema(workloadSchema) {
+  return {
+    type: 'object',
+    properties: {
+      [getPatternAttributeName(workloadSchema)]: {
+        type: 'object',
+        properties: { settings: workloadSchema },
+      },
+    },
+  };
+}
+
 /**
  * usePatternServiceForm seperates the form logic from its UI representation
  * @param {{
@@ -62,6 +74,7 @@ function PatternServiceFormCore_({
           { [getPatternAttributeName(schemaSet.workload)]: val },
           namespace,
           true,
+          getPayloadSchema(schemaSet.workload),
         ),
       );
     } catch (e) {
@@ -75,6 +88,7 @@ function PatternServiceFormCore_({
         { [getPatternAttributeName(schemaSet.workload)]: val },
         namespace,
         true,
+        getPayloadSchema(schemaSet.workload),
       ),
       true,
     );
