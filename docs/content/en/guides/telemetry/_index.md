@@ -20,7 +20,7 @@ Telemetry is **connection-driven**. Instead of pasting a URL and API key into a 
 
 - Credentials are stored once, securely, and reused - Meshery proxies every query server-side, so your browser never needs direct access to Grafana or Prometheus.
 - The same connection can be shared across an [Environment]({{< ref "concepts/logical/environments.md" >}}) and reused by other Meshery features.
-- Your pinned dashboards and saved metric panels are stored on the connection itself, so they persist and travel with it. On the local provider, a connection that Meshery auto-registered can lose them; see [Auto-registration]({{< ref "guides/infrastructure-management/lifecycle-management/index.md#the-lifecycle-by-integration" >}}).
+- Your pinned dashboards and saved metric panels are stored on the connection itself, so they persist and travel with it.
 
 {{% alert title="Authentication" color="info" %}}
 Telemetry derives the authentication scheme from the connection's credential secret automatically: a value containing a colon (e.g. `user:password`) is treated as HTTP Basic auth, any other non-empty value is sent as a Bearer token (Grafana API key or Prometheus bearer token), and an empty secret is treated as anonymous access.
