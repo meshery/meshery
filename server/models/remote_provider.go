@@ -5463,7 +5463,7 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		if resp.StatusCode != http.StatusOK {
-			return nil, ErrFetch(fmt.Errorf("could not retrieve list of connections: %d: %w", resp.StatusCode, err), "", resp.StatusCode)
+			return nil, ErrFetch(fmt.Errorf("could not retrieve list of connections: %d: %w", resp.StatusCode, err), string(bdr), resp.StatusCode)
 		}
 		return nil, ErrDataRead(err, "Connections Page")
 	}
