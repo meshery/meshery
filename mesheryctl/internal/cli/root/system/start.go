@@ -184,7 +184,7 @@ func ensureMesheryFolder() error {
 
 func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, string, string, error) {
 	if systemStart.Reset {
-		if err := resetMesheryConfig(); err != nil {
+		if err := resetMesheryConfig(systemStart.Platform); err != nil {
 			return nil, nil, "", "", "", ErrResetMeshconfig(err)
 		}
 	}
