@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"mime/multipart"
 	"net/http"
@@ -835,7 +836,9 @@ func ParseTotalCount(dat map[string]interface{}) (int64, bool) {
 		if v, ok := dat[key]; ok && v != nil {
 			switch val := v.(type) {
 			case float64:
-				return int64(val), true
+				if val == math.Trunc(val) {
+					return int64(val), true
+				}
 			case int:
 				return int64(val), true
 			case int64:
