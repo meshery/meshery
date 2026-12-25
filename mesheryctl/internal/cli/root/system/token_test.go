@@ -37,6 +37,7 @@ func TestCheckTokenNameRejectsBlankName(t *testing.T) {
 			err := checkTokenName(1)(nil, tt.args)
 			if tt.wantErr {
 				require.Error(t, err)
+				assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
 				assert.Contains(t, err.Error(), "token name is required")
 				return
 			}
@@ -382,6 +383,147 @@ func TestTokenSetCmd(t *testing.T) {
 		})
 	}
 }
+
+func TestTokenSetCmd_NameResolutionAndBlankRejection(t *testing.T) {
+	baseConfig := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: token-local
+    platform: docker
+    provider: Meshery
+  prod:
+    endpoint: http://localhost:9082
+    token: token-prod
+    platform: kubernetes
+    provider: Meshery
+current-context: local
+tokens:
+  - location: auth-local.json
+    name: token-local
+  - location: auth-prod.json
+    name: token-prod
+  - location: auth-padded.json
+    name: padded-token
+  - location: auth-padded2.json
+    name: " padded-token "
+`
+
+	run := func(t *testing.T, args ...string) (string, *config.MesheryCtlConfig, error) {
+		t.Helper()
+		configPath := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(configPath, []byte(baseConfig), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		origCfg, origDefault := utils.CfgFile, utils.DefaultConfigPath
+		viper.Reset()
+		utils.CfgFile = configPath
+		utils.DefaultConfigPath = configPath
+		t.Cleanup(func() {
+			utils.CfgFile = origCfg
+			utils.DefaultConfigPath = origDefault
+			utils.Log.UpdateErrorLogOutput(os.Stderr)
+			viper.Reset()
+			BreakupFunc()
+		})
+
+		b := utils.SetupMeshkitLoggerTesting(t, false)
+		var errBuf bytes.Buffer
+		utils.Log.UpdateErrorLogOutput(&errBuf)
+		SystemCmd.SetOut(b)
+		SystemCmd.SetErr(&errBuf)
+		SystemCmd.SetArgs(args)
+		err := SystemCmd.Execute()
+
+		v := viper.New()
+		v.SetConfigFile(configPath)
+		if readErr := v.ReadInConfig(); readErr != nil {
+			t.Fatal(readErr)
+		}
+		cfg, cfgErr := config.GetMesheryCtl(v)
+		if cfgErr != nil {
+			t.Fatal(cfgErr)
+		}
+		return b.String() + errBuf.String(), cfg, err
+	}
+
+	t.Run("rejects empty token name", func(t *testing.T) {
+		_, cfg, err := run(t, "token", "set", "")
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), "token name is required")
+		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 4)
+	})
+
+	t.Run("rejects single-space token name", func(t *testing.T) {
+		_, cfg, err := run(t, "token", "set", " ")
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), "token name is required")
+		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 4)
+	})
+
+	t.Run("rejects multiple-space token name", func(t *testing.T) {
+		_, cfg, err := run(t, "token", "set", "   ")
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), "token name is required")
+		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 4)
+	})
+
+	t.Run("accepts ordinary valid token name", func(t *testing.T) {
+		out, cfg, err := run(t, "token", "set", "token-local", "-c", "local")
+		require.NoError(t, err)
+		assert.Contains(t, out, "Token token-local set for context local")
+		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 4)
+	})
+
+	t.Run("padded input resolves to unpadded existing token", func(t *testing.T) {
+		out, cfg, err := run(t, "token", "set", "  token-local  ", "-c", "local")
+		require.NoError(t, err)
+		assert.Contains(t, out, "Token token-local set for context local")
+		assert.Equal(t, "token-local", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 4)
+	})
+
+	t.Run("exact padded-name match takes precedence over trimmed-name match", func(t *testing.T) {
+		out, cfg, err := run(t, "token", "set", " padded-token ", "-c", "local")
+		require.NoError(t, err)
+		assert.Contains(t, out, "Token  padded-token  set for context local")
+		assert.Equal(t, " padded-token ", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 4)
+	})
+
+	t.Run("unpadded token remains selectable when padded counterpart exists", func(t *testing.T) {
+		out, cfg, err := run(t, "token", "set", "padded-token", "-c", "local")
+		require.NoError(t, err)
+		assert.Contains(t, out, "Token padded-token set for context local")
+		assert.Equal(t, "padded-token", cfg.Contexts["local"].Token)
+		assert.Len(t, cfg.Tokens, 4)
+	})
+
+	t.Run("missing token returns not-found error without mutating config", func(t *testing.T) {
+		_, cfg, err := run(t, "token", "set", " missing ", "-c", "prod")
+		require.Error(t, err)
+		assert.Equal(t, ErrAssignTokenCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), `token " missing " does not exist in meshconfig`)
+		assert.Equal(t, "token-prod", cfg.Contexts["prod"].Token)
+		assert.Len(t, cfg.Tokens, 4)
+	})
+
+	t.Run("missing token without whitespace returns not-found error", func(t *testing.T) {
+		_, cfg, err := run(t, "token", "set", "nonexistent", "-c", "prod")
+		require.Error(t, err)
+		assert.Equal(t, ErrAssignTokenCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), `token "nonexistent" does not exist in meshconfig`)
+		assert.Equal(t, "token-prod", cfg.Contexts["prod"].Token)
+		assert.Len(t, cfg.Tokens, 4)
+	})
+}
+
 func TestTokenViewCmd(t *testing.T) {
 	// get current directory
 	_, filename, _, ok := runtime.Caller(0)
