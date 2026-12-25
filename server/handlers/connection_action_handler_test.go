@@ -462,7 +462,10 @@ func TestApplyControllersConfigToConnection_SkipsTheChartAfterAReconnect(t *test
 	if reads != 1 {
 		t.Fatalf("reads = %d, want 1", reads)
 	}
-	// An attempt to deploy the chart would have left an event.
+	// An attempt to deploy the chart would have left an error.
+	if err := s.machineCtx.MesheryCtrlsHelper.GetOperatorError(); err != nil {
+		t.Fatalf("the old session tried to deploy the chart: %v", err)
+	}
 	if persisted := s.provider.snapshot(); len(persisted) != 0 {
 		t.Fatalf("events = %+v, want none", persisted)
 	}
