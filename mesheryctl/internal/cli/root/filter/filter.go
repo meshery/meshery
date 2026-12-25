@@ -34,7 +34,7 @@ var availableSubcommands []*cobra.Command
 var FilterCmd = &cobra.Command{
 	Use:   "filter",
 	Short: "Manage WebAssembly filters",
-	Long: `View, list, delete, import and export WebAssembly filters
+	Long: `View, list, delete, import, export and clone WebAssembly filters
 Find more information at: https://docs.meshery.io/reference/mesheryctl/filter`,
 	Example: `
 // Display total count of all available filters
@@ -54,6 +54,9 @@ mesheryctl filter import [filepath | URI]
 
 // Export a filter's WASM file by name or ID
 mesheryctl filter export [filter-name | ID]
+
+// Clone a filter by name or ID
+mesheryctl filter clone [filter-name | ID] --name [new-name]
 `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.ValidateCmdFlags(cmd, &filterFlagsProvided)
@@ -85,7 +88,7 @@ mesheryctl filter export [filter-name | ID]
 func init() {
 	FilterCmd.PersistentFlags().StringVarP(&utils.TokenFlag, "token", "t", "", "Path to token file default from current context")
 	FilterCmd.Flags().BoolVarP(&filterFlagsProvided.Count, "count", "", false, "(optional) Get the number of filters in total")
-	availableSubcommands = []*cobra.Command{viewCmd, deleteCmd, listCmd, importCmd, exportCmd}
+	availableSubcommands = []*cobra.Command{viewCmd, deleteCmd, listCmd, importCmd, exportCmd, cloneCmd}
 
 	FilterCmd.AddCommand(availableSubcommands...)
 }

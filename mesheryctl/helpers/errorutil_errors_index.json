@@ -4615,6 +4615,62 @@
       "suggestedRemediation": [
         "Pass --force to overwrite it, or choose another path with --output-file"
       ]
+    },
+    {
+      "code": "mesheryctl-1296",
+      "moniker": "ErrNoMoreItemsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1296",
+      "severity": "alert",
+      "shortDescription": "No more items available",
+      "longDescription": "No more items are available to display for interactive selection.",
+      "probableCause": [
+        "The final page has been reached, or the server returned an empty page after the first page because the result set changed during pagination."
+      ],
+      "suggestedRemediation": [
+        "Re-run the command to refresh the list, or narrow your search criteria."
+      ]
+    },
+    {
+      "code": "mesheryctl-1297",
+      "moniker": "ErrCloneDesignCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1297",
+      "severity": "alert",
+      "shortDescription": "Failed to clone design",
+      "longDescription": "Meshery Server could not clone design",
+      "probableCause": [
+        "The design does not exist or is not visible to you",
+        "Meshery Server is not running or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Check the design name or ID with `mesheryctl design list`",
+        "Start Meshery Server and try again"
+      ]
+    },
+    {
+      "code": "mesheryctl-1298",
+      "moniker": "ErrCloneFilterCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1298",
+      "severity": "alert",
+      "shortDescription": "Failed to clone filter",
+      "longDescription": "Meshery Server could not clone filter",
+      "probableCause": [
+        "The filter does not exist or is not visible to you, or Meshery Server could not be reached"
+      ],
+      "suggestedRemediation": [
+        "Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`"
+      ]
     }
   ],
   "schemaVersion": 2

@@ -243,10 +243,20 @@ test.describe('Relationship Evaluation Properties', { tag: '@relationship' }, ()
       // 1. Structural integrity: every approved relationship's from/to components exist
       test('structural integrity', async ({ request }) => {
         const { design } = await getEvaluatedDesign(request, fixture);
+        const approvedRelationships = (design.relationships ?? []).filter(
+          (rel) => rel.status === 'approved',
+        );
+        const fixtureHasApproved = (fixture.relationships ?? []).some(
+          (rel) => rel.status === 'approved',
+        );
+        if (fixtureHasApproved) {
+          expect(
+            approvedRelationships.length,
+            `expected evaluated design for ${fixture.name} to have at least one approved relationship`,
+          ).toBeGreaterThan(0);
+        }
 
-        for (const rel of design.relationships ?? []) {
-          if (rel.status !== 'approved') continue;
-
+        for (const rel of approvedRelationships) {
           const from = fromSelector(rel);
           const to = toSelector(rel);
           if (!from?.id || !to?.id) continue;
@@ -265,10 +275,17 @@ test.describe('Relationship Evaluation Properties', { tag: '@relationship' }, ()
       // 2. Alias resolution: every resolvedAlias points to a valid value in the parent config
       test('alias resolution', async ({ request }) => {
         const { design } = await getEvaluatedDesign(request, fixture);
-        const aliases = design.metadata?.resolvedAliases;
-        if (!aliases || Object.keys(aliases).length === 0) return;
+        const aliasEntries = Object.entries(design.metadata?.resolvedAliases ?? {});
+        const fixtureHasAliases = Object.keys(fixture.metadata?.resolvedAliases ?? {}).length > 0;
+        if (fixtureHasAliases) {
+          expect(
+            aliasEntries.length,
+            `expected evaluated design for ${fixture.name} to have resolvedAliases`,
+          ).toBeGreaterThan(0);
+        }
+        if (aliasEntries.length === 0) return;
 
-        for (const [aliasId, alias] of Object.entries(aliases)) {
+        for (const [aliasId, alias] of aliasEntries) {
           const parent = findComponent(design, alias.resolvedParentId);
           expect(
             parent,
