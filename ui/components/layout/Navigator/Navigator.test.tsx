@@ -192,13 +192,13 @@ vi.mock('../../general/style', () => {
     ),
     RootDiv: make(),
     SecondaryDivider: make(),
-    SideBarListItem: ({ children, component: Component, href, onClick, ...props }: any) =>
+    SideBarListItem: ({ children, component: Component, href, onClick, isActive, ...props }: any) =>
       Component ? (
-        <Component href={href} onClick={onClick} {...props}>
+        <Component href={href} onClick={onClick} data-active={String(Boolean(isActive))} {...props}>
           {children}
         </Component>
       ) : (
-        <div onClick={onClick} {...props}>
+        <div onClick={onClick} data-active={String(Boolean(isActive))} {...props}>
           {children}
         </div>
       ),
@@ -438,6 +438,13 @@ describe('Navigator', () => {
         ...extraChildren,
       ],
     });
+    const syntheticAdapter = (title: string) => ({
+      id: title,
+      title,
+      href: '/management/adapter',
+      show: true,
+      link: true,
+    });
 
     it('pins, unpins from Favorites, and updates localStorage and aria metadata', async () => {
       render(<Navigator />);
@@ -567,7 +574,9 @@ describe('Navigator', () => {
     it('activates only the selected encoded adapter and updates the title', async () => {
       const istioLocation = 'meshery-istio:10000';
       const linkerdLocation = 'http://localhost:10001/linkerd?env=dev&mode=a';
-      stateContainer.extraComponents = [lifecycleCategory()];
+      stateContainer.extraComponents = [
+        lifecycleCategory([syntheticAdapter('Istio'), syntheticAdapter('Linkerd')]),
+      ];
       stateContainer.meshAdapters = [
         { name: 'Istio', adapterLocation: istioLocation },
         { name: 'Linkerd', adapterLocation: linkerdLocation },
@@ -604,15 +613,7 @@ describe('Navigator', () => {
       ['special URL characters', 'http://localhost:10000/istio?env=dev&mode=a#1'],
     ])('encodes %s for synthetic dynamic adapter children', async (_label, location) => {
       stateContainer.extraComponents = [
-        lifecycleCategory([
-          {
-            id: 'Istio',
-            title: 'Istio',
-            href: '/management/adapter',
-            show: true,
-            link: true,
-          },
-        ]),
+        lifecycleCategory([syntheticAdapter('Istio')]),
       ];
       stateContainer.meshAdapters = [{ name: 'Istio', adapterLocation: location }];
 
@@ -633,9 +634,7 @@ describe('Navigator', () => {
 
     it('skips dynamic adapter entries with missing or blank adapterLocation', async () => {
       stateContainer.extraComponents = [
-        lifecycleCategory([
-          { id: 'Istio', title: 'Istio', href: '/management/adapter', show: true, link: true },
-        ]),
+        lifecycleCategory([syntheticAdapter('Istio')]),
       ];
       stateContainer.meshAdapters = [
         { name: 'Istio' },
