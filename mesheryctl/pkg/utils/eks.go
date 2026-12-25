@@ -35,6 +35,10 @@ type eksDescribeClusterAPI interface {
 // credential chain, describes the requested EKS cluster, and merges its
 // connection details into the specified kubeconfig.
 func ProvisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string) error {
+	return provisionEKSClusterWithOptions(ctx, region, clusterName, kubeconfigPath)
+}
+
+func provisionEKSClusterWithOptions(ctx context.Context, region string, clusterName string, kubeconfigPath string, options ...func(*config.LoadOptions) error) error {
 	if _, err := exec.LookPath("aws"); err != nil {
 		return err
 	}
@@ -44,7 +48,7 @@ func ProvisionEKSCluster(ctx context.Context, region string, clusterName string,
 		profile = os.Getenv("AWS_DEFAULT_PROFILE")
 	}
 
-	cfg, err := loadEKSConfig(ctx, region, profile)
+	cfg, err := loadEKSConfig(ctx, region, profile, options...)
 	if err != nil {
 		return errors.Wrap(err, "failed to load AWS SDK configuration")
 	}
@@ -59,7 +63,7 @@ func ProvisionEKSCluster(ctx context.Context, region string, clusterName string,
 	)
 }
 
-func loadEKSConfig(ctx context.Context, region string, profile string) (aws.Config, error) {
+func loadEKSConfig(ctx context.Context, region string, profile string, options ...func(*config.LoadOptions) error) (aws.Config, error) {
 	loadOptions := []func(*config.LoadOptions) error{
 		config.WithRegion(region),
 	}
@@ -73,7 +77,7 @@ func loadEKSConfig(ctx context.Context, region string, profile string) (aws.Conf
 		loadOptions = append(loadOptions, config.WithSharedConfigProfile(profile))
 	}
 
-	return config.LoadDefaultConfig(ctx, loadOptions...)
+	return config.LoadDefaultConfig(ctx, append(loadOptions, options...)...)
 }
 
 // provisionEKSCluster describes and validates the cluster, builds its
@@ -216,10 +220,7 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 	}
 
 	if profile != "" {
-		authInfo.Exec.Env = []clientcmdapi.ExecEnvVar{
-			{Name: "AWS_PROFILE", Value: profile},
-			{Name: "AWS_DEFAULT_PROFILE", Value: profile},
-		}
+		authInfo.Exec.Args = append(authInfo.Exec.Args, "--profile", profile)
 	}
 	eksConfig.AuthInfos[clusterARN] = authInfo
 
@@ -282,7 +283,11 @@ func resolveKubeconfigPath(path string) (string, error) {
 		}
 
 		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(candidate), target)
+			parent, parentErr := filepath.EvalSymlinks(filepath.Dir(candidate))
+			if parentErr != nil {
+				return "", errors.Wrap(parentErr, "failed to resolve kubeconfig symlink parent")
+			}
+			target = filepath.Join(parent, target)
 		}
 
 		return resolve(target)

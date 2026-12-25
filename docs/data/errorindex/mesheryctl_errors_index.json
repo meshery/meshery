@@ -2718,6 +2718,21 @@
       ]
     },
     {
+      "code": "mesheryctl-1174",
+      "moniker": "ErrAwsCliNotFoundCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1174",
+      "severity": "alert",
+      "shortDescription": "AWS CLI not found",
+      "longDescription": "The AWS CLI is required to create an EKS connection but was not found on your system",
+      "suggestedRemediation": [
+        "Please install the AWS CLI from https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html and ensure it is accessible in your system's PATH"
+      ]
+    },
+    {
       "code": "mesheryctl-1175",
       "moniker": "ErrGcpGKEGetCredentialsCode",
       "component": {
@@ -3575,6 +3590,21 @@
       "longDescription": "The Azure CLI is required but was not found on your system",
       "suggestedRemediation": [
         "Please install the Azure CLI from https://learn.microsoft.com/en-us/cli/azure/install-azure-cli and ensure it is accessible in your system's PATH"
+      ]
+    },
+    {
+      "code": "mesheryctl-1236",
+      "moniker": "ErrSystemAwsCliNotFoundCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1236",
+      "severity": "alert",
+      "shortDescription": "[System] AWS CLI not found",
+      "longDescription": "The AWS CLI is required to configure an EKS connection but was not found on your system",
+      "suggestedRemediation": [
+        "Please install the AWS CLI from https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html and ensure it is accessible in your system's PATH"
       ]
     },
     {

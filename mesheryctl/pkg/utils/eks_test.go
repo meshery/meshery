@@ -27,16 +27,19 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/gofrs/flock"
@@ -111,20 +114,10 @@ func TestProvisionEKSCluster(t *testing.T) {
 					"eks", "get-token",
 					"--cluster-name", testEKSCluster,
 					"--output", "json",
+					"--profile", "meshery-profile",
 				}
-				if !equalStrings(execConfig.Args, wantArgs) {
-					t.Fatalf("generated exec arguments did not preserve the region and cluster")
-				}
-
-				wantEnv := []clientcmdapi.ExecEnvVar{
-					{
-						Name:  "AWS_PROFILE",
-						Value: "meshery-profile",
-					},
-					{Name: "AWS_DEFAULT_PROFILE", Value: "meshery-profile"},
-				}
-				if !reflect.DeepEqual(execConfig.Env, wantEnv) {
-					t.Fatalf("generated exec environment = %#v, want %#v", execConfig.Env, wantEnv)
+				if !slices.Equal(execConfig.Args, wantArgs) {
+					t.Fatalf("generated exec arguments = %v, want %v", execConfig.Args, wantArgs)
 				}
 
 				if authInfo.Token != "" {
@@ -151,7 +144,7 @@ func TestProvisionEKSCluster(t *testing.T) {
 				}
 				args := got.AuthInfos[testEKSClusterARN].Exec.Args
 				want := []string{"--region", testEKSRegion, "eks", "get-token", "--cluster-id", "local-cluster-id", "--output", "json"}
-				if !equalStrings(args, want) {
+				if !slices.Equal(args, want) {
 					t.Fatalf("Outposts exec arguments do not use the cluster ID")
 				}
 			},
@@ -356,10 +349,20 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
 		t.Fatalf("create fake AWS bin: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(fakeBin, "aws"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	awsExecutable := "aws"
+	awsScript := "#!/bin/sh\nexit 0\n"
+
+	if runtime.GOOS == "windows" {
+		awsExecutable = "aws.cmd"
+		awsScript = "@echo off\r\nexit /b 0\r\n"
+		t.Setenv("PATHEXT", ".CMD")
+	}
+
+	if err := os.WriteFile(filepath.Join(fakeBin, awsExecutable), []byte(awsScript), 0o755); err != nil {
 		t.Fatalf("write fake AWS executable: %v", err)
 	}
 
+	t.Setenv("PATH", fakeBin)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", credentialsPath)
 	t.Setenv("AWS_CONFIG_FILE", configPath)
 	t.Setenv("AWS_PROFILE", "team")
@@ -369,7 +372,26 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 	t.Setenv("AWS_SESSION_TOKEN", "")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	t.Setenv("AWS_ENDPOINT_URL_EKS", server.URL)
-	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "false")
+
+	localAddr := server.Listener.Addr().String()
+	client := server.Client()
+	client.Transport = &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if addr != localAddr {
+				return nil, fmt.Errorf("unexpected EKS test destination %q", addr)
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		},
+	}
+	defer client.CloseIdleConnections()
+
+	provision := func(ctx context.Context, path string) error {
+		return provisionEKSClusterWithOptions(
+			ctx, testEKSRegion, testEKSCluster, path,
+			awsconfig.WithHTTPClient(client),
+		)
+	}
 
 	kubeconfigPath := filepath.Join(dir, "kubeconfig")
 	existing := clientcmdapi.NewConfig()
@@ -381,8 +403,8 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 		t.Fatalf("write existing kubeconfig: %v", err)
 	}
 
-	if err := ProvisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, kubeconfigPath); err != nil {
-		t.Fatalf("ProvisionEKSCluster() live local SDK error = %v", err)
+	if err := provision(t.Context(), kubeconfigPath); err != nil {
+		t.Fatalf("provision() live local SDK error = %v", err)
 	}
 
 	got, err := clientcmd.LoadFromFile(kubeconfigPath)
@@ -405,9 +427,9 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 		t.Setenv("AWS_ACCESS_KEY_ID", "ENVIRONMENT")
 		t.Setenv("AWS_SECRET_ACCESS_KEY", "environment-secret")
 		rejectedPath := filepath.Join(dir, "environment-credentials-kubeconfig")
-		err := ProvisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, rejectedPath)
+		err := provision(t.Context(), rejectedPath)
 		if err == nil || !strings.Contains(err.Error(), "cannot be used for EKS provisioning") {
-			t.Fatalf("ProvisionEKSCluster() environment credential error = %v", err)
+			t.Fatalf("provision() environment credential error = %v", err)
 		}
 		if _, err := os.Stat(rejectedPath); !os.IsNotExist(err) {
 			t.Fatalf("environment credential provisioning created kubeconfig: stat error = %v", err)
@@ -419,9 +441,9 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 		t.Setenv("AWS_SECRET_ACCESS_KEY", "")
 		clusterStatus = "DELETING"
 		rejectedPath := filepath.Join(dir, "inactive-kubeconfig")
-		err := ProvisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, rejectedPath)
+		err := provision(t.Context(), rejectedPath)
 		if err == nil || !strings.Contains(err.Error(), "not ACTIVE or UPDATING") {
-			t.Fatalf("ProvisionEKSCluster() inactive cluster error = %v", err)
+			t.Fatalf("provision() inactive cluster error = %v", err)
 		}
 		if _, err := os.Stat(rejectedPath); !os.IsNotExist(err) {
 			t.Fatalf("inactive cluster provisioning created kubeconfig: stat error = %v", err)
@@ -434,9 +456,9 @@ func TestProvisionEKSClusterLiveLocalSDK(t *testing.T) {
 		clusterStatus = "ACTIVE"
 		responseClusterName = "different-cluster"
 		rejectedPath := filepath.Join(dir, "mismatched-cluster-kubeconfig")
-		err := ProvisionEKSCluster(t.Context(), testEKSRegion, testEKSCluster, rejectedPath)
+		err := provision(t.Context(), rejectedPath)
 		if err == nil || !strings.Contains(err.Error(), "does not match requested cluster") {
-			t.Fatalf("ProvisionEKSCluster() mismatched cluster error = %v", err)
+			t.Fatalf("provision() mismatched cluster error = %v", err)
 		}
 		if _, err := os.Stat(rejectedPath); !os.IsNotExist(err) {
 			t.Fatalf("mismatched cluster provisioning created kubeconfig: stat error = %v", err)
@@ -709,6 +731,32 @@ func TestMergeEKSKubeConfig(t *testing.T) {
 		assertEKSConfigEntries(t, got, testEKSEndpoint)
 	})
 
+	t.Run("resolves a dangling relative link through a directory alias", func(t *testing.T) {
+		dir := t.TempDir()
+		subdir := filepath.Join(dir, "real", "subdir")
+		if err := os.MkdirAll(subdir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		alias := filepath.Join(dir, "alias")
+		if err := os.Symlink(subdir, alias); err != nil {
+			t.Skipf("symlinks are not supported: %v", err)
+		}
+		link := filepath.Join(alias, "config")
+		if err := os.Symlink(filepath.Join("..", "new-config"), link); err != nil {
+			t.Fatal(err)
+		}
+		if err := mergeEKSKubeConfig(t.Context(), link, eksConfig); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{link, filepath.Join(dir, "real", "new-config")} {
+			got, err := clientcmd.LoadFromFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertEKSConfigEntries(t, got, testEKSEndpoint)
+		}
+	})
+
 	t.Run("preserves a multi-level dangling symlink chain", func(t *testing.T) {
 		dir := t.TempDir()
 		nestedDir := filepath.Join(dir, "nested")
@@ -866,16 +914,4 @@ func assertEKSConfigEntries(t *testing.T, config *clientcmdapi.Config, endpoint 
 	if config.CurrentContext != testEKSClusterARN {
 		t.Fatalf("current context is %q, want %q", config.CurrentContext, testEKSClusterARN)
 	}
-}
-
-func equalStrings(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for i := range left {
-		if left[i] != right[i] {
-			return false
-		}
-	}
-	return true
 }

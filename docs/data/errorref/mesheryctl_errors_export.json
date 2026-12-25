@@ -1443,6 +1443,15 @@
         "probable_cause": "Interactive pagination requires keyboard input support",
         "suggested_remediation": "Ensure you are running in an interactive terminal\nIf running in a non-interactive environment, use '--page' flag to skip pagination"
       },
+      "1174": {
+        "name": "ErrAwsCliNotFoundCode",
+        "code": "1174",
+        "severity": "Alert",
+        "long_description": "The AWS CLI is required to create an EKS connection but was not found on your system",
+        "short_description": "AWS CLI not found",
+        "probable_cause": "",
+        "suggested_remediation": "Please install the AWS CLI from https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html and ensure it is accessible in your system's PATH"
+      },
       "1175": {
         "name": "ErrGcpGKEGetCredentialsCode",
         "code": "1175",
@@ -1910,6 +1919,15 @@
         "short_description": "[System] Azure CLI not found",
         "probable_cause": "",
         "suggested_remediation": "Please install the Azure CLI from https://learn.microsoft.com/en-us/cli/azure/install-azure-cli and ensure it is accessible in your system's PATH"
+      },
+      "1236": {
+        "name": "ErrSystemAwsCliNotFoundCode",
+        "code": "1236",
+        "severity": "Alert",
+        "long_description": "The AWS CLI is required to configure an EKS connection but was not found on your system",
+        "short_description": "[System] AWS CLI not found",
+        "probable_cause": "",
+        "suggested_remediation": "Please install the AWS CLI from https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html and ensure it is accessible in your system's PATH"
       },
       "1237": {
         "name": "ErrSystemGkeGenerateConfigCode",
