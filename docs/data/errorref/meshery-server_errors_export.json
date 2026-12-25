@@ -4696,6 +4696,15 @@
         "short_description": "The pattern passed to the save is nil",
         "probable_cause": "The save was called with a nil pattern",
         "suggested_remediation": "Pass a pattern to the save"
+      },
+      "1538": {
+        "name": "ErrConnectionKindConflictCode",
+        "code": "1538",
+        "severity": "Alert",
+        "long_description": "A connection keeps the kind it was registered with",
+        "short_description": "",
+        "probable_cause": "The connection ID is already used by a connection of another kind",
+        "suggested_remediation": "Register the connection under a new ID, or delete the existing connection first"
       }
     }
   }
