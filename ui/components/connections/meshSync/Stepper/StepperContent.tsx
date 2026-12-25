@@ -26,6 +26,10 @@ import { useProcessConnectionRegistrationMutation } from '@/rtk-query/connection
 import { useAllUserCredentials } from '@/utils/hooks/useAllUserCredentials';
 import { resolveCredentialAuthSecret } from '@/utils/credentialSecret';
 
+type ExistingCredential = NonNullable<
+  ReturnType<typeof useAllUserCredentials>['credentials']
+>[number];
+
 const CONNECTION_TYPES = ['Prometheus Connection', 'Grafana Connection'];
 
 const schema = selectCompSchema(
@@ -34,6 +38,7 @@ const schema = selectCompSchema(
   'Select type of Connection to register',
   'selectedConnectionType',
 );
+
 export const SelectConnection = ({ setSharedData, handleNext }) => {
   const formRef = useRef();
   const [processConnectionRegistration] = useProcessConnectionRegistrationMutation();
@@ -54,7 +59,7 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
       // objects.
       const connectionComponent = result?.connection as { schema?: string } | undefined;
       const credentialComponent = result?.credential as { schema?: string } | undefined;
-      let schemaObj = {
+      const schemaObj = {
         connection: JsonParse(connectionComponent?.schema),
         credential: JsonParse(credentialComponent?.schema),
       };
@@ -77,12 +82,12 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
   };
 
   const handleChange = (data) => {
-    if (data.selectedConnectionType) {
+    if (data?.selectedConnectionType) {
       const selectedConnectionType = data.selectedConnectionType;
       // The selectedConnectionType is the concatentaion of connectionType, ' ' and 'Connection' suffix.
       // Therefore, when initiating connection we are removing ' ' and suffix so that correct schema is retrieved.
       handleRegisterConnection(
-        selectedConnectionType?.slice(0, selectedConnectionType.indexOf(' ')),
+        selectedConnectionType.slice(0, selectedConnectionType.indexOf(' ')),
       );
     }
   };
@@ -102,9 +107,9 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
 
 export const ConnectionDetails = ({ sharedData, setSharedData, handleNext }) => {
   const formRef = React.createRef();
-  const [selectedEndpoint, setSelectedEndpoint] = useState(null);
+  const [selectedEndpoint, setSelectedEndpoint] = useState<string | null>(null);
   // stores selected endpoint just before dropdown is closed
-  const [prevSelectedEndpoint, setPrevSelectedEndpoint] = useState(null);
+  const [prevSelectedEndpoint, setPrevSelectedEndpoint] = useState<string | null>(null);
 
   useEffect(() => {
     ConnectionDetailContent.title = `Connecting to ${sharedData?.kind}`;
@@ -144,6 +149,7 @@ export const ConnectionDetails = ({ sharedData, setSharedData, handleNext }) => 
       componentForm: data,
     }));
   };
+
   const isDisabledNextButton =
     sharedData?.componentForm &&
     sharedData?.componentForm['name'] !== undefined &&
@@ -151,6 +157,7 @@ export const ConnectionDetails = ({ sharedData, setSharedData, handleNext }) => 
     sharedData?.componentForm['url'] !== undefined
       ? false
       : true;
+
   return (
     <StepperContent
       {...ConnectionDetailContent}
@@ -219,28 +226,39 @@ export const ConnectionDetails = ({ sharedData, setSharedData, handleNext }) => 
 export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationComplete }) => {
   const { credentials: existingCredentials } = useAllUserCredentials();
   const [processConnectionRegistration] = useProcessConnectionRegistrationMutation();
-  const [selectedCredential, setSelectedCredential] = useState(null);
-  const [prevSelectedCredential, setPrevSelectedCredential] = useState(null);
-  const [formState, setFormState] = useState(null);
+  const [selectedCredential, setSelectedCredential] =
+    useState<ExistingCredential | null>(null);
+  const [prevSelectedCredential, setPrevSelectedCredential] = useState<string | null>(null);
+  const [formState, setFormState] = useState<Record<string, unknown> | null>(null);
   const [skipCredentialVerification, setSkipCredentialVerification] = useState(false);
-  const [disableVerify, setDisableVerify] = useState(true);
-  const [isSuccess, setIsSuccess] = React.useState(null);
+  const [isSuccess, setIsSuccess] = React.useState<boolean | null>(null);
   const formRef = React.createRef();
 
   useEffect(() => {
     CredentialDetailContent.title = `Credential for ${sharedData?.kind}`;
-  }, [sharedData.kind]);
+  }, [sharedData?.kind]);
+
+  // Enable verification only when the user has supplied a credential or opted to bypass it.
+  const hasSelectedCredential = Boolean(selectedCredential);
+  const hasSecret =
+    typeof formState?.secret === 'string' &&
+    formState.secret.trim().length > 0;
+  const disableVerify =
+    !skipCredentialVerification &&
+    !hasSelectedCredential &&
+    !hasSecret;
 
   const buildCredentialSecret = () => {
-    if (selectedCredential === null) {
+    if (!selectedCredential) {
       return formState;
     }
+
     return {
-      id: selectedCredential?.id,
-      name: selectedCredential?.name,
+      id: selectedCredential.id,
+      name: selectedCredential.name,
       // Which persisted shape holds the auth material is not this component's
       // business - see ui/utils/credentialSecret.ts for the shape catalogue.
-      secret: resolveCredentialAuthSecret(selectedCredential?.secret),
+      secret: resolveCredentialAuthSecret(selectedCredential.secret),
     };
   };
 
@@ -298,7 +316,7 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
 
   const handleSelectCredential = (e) => {
     const id = e.target.value;
-    const credential = existingCredentials.find((credential) => credential.id === id);
+    const credential = existingCredentials?.find((credential) => credential.id === id) ?? null;
     setSelectedCredential(credential);
     setPrevSelectedCredential(id);
   };
@@ -313,14 +331,6 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
       setPrevSelectedCredential(null);
     }
   };
-
-  useEffect(() => {
-    if (selectedCredential !== null || (formState !== null && formState['secret']) !== undefined) {
-      setDisableVerify(false);
-    } else {
-      setDisableVerify(true);
-    }
-  }, [selectedCredential, formState]);
 
   return (
     <StepperContent
@@ -341,7 +351,7 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
           labelId="credential-checkbox-label"
           id="credential-checkbox"
           onChange={handleSelectCredential}
-          value={selectedCredential?.name}
+          value={selectedCredential?.id ?? ''}
           onClose={handleClose}
           input={<OutlinedInput label="Select existing credential" />}
           renderValue={() => (
@@ -369,13 +379,12 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
             },
           }}
         >
-          {existingCredentials &&
-            existingCredentials?.map((credential) => (
-              <MenuItem key={credential.id} value={credential.id} name={credential.name}>
-                <Checkbox checked={selectedCredential?.id === credential.id} />
-                <ListItemText primary={credential.name} />
-              </MenuItem>
-            ))}
+          {existingCredentials?.map((credential) => (
+            <MenuItem key={credential.id} value={credential.id} name={credential.name}>
+              <Checkbox checked={selectedCredential?.id === credential.id} />
+              <ListItemText primary={credential.name} />
+            </MenuItem>
+          ))}
         </Select>
       </FormControl>
       <p style={{ display: 'flex', justifyContent: 'center' }}>-OR-</p>
@@ -385,7 +394,7 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
         jsonSchema={sharedData?.schemas?.credential}
         liveValidate={true}
         formRef={formRef}
-        disabled={selectedCredential !== null ? true : false}
+        disabled={Boolean(selectedCredential)}
         onChange={handleChange}
       />
       <Box
@@ -399,12 +408,12 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
           <Checkbox
             id="bypass_verification"
             color="success"
+            checked={skipCredentialVerification}
             onChange={(e) => {
               setSkipCredentialVerification(e.target.checked);
-              setDisableVerify(!e.target.checked);
             }}
           />
-          <label fontSize="inherit" for="bypass_verification">
+          <label htmlFor="bypass_verification">
             Bypass connection verification
           </label>
         </Typography>
@@ -433,6 +442,6 @@ export const Finish = ({ sharedData }) => {
       {...FinishContent}
       handleCallback={cancelCallback}
       disabled={false}
-    ></StepperContent>
+    />
   );
 };
