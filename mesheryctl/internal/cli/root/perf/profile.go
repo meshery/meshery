@@ -295,7 +295,7 @@ func profilesToStringArrays(profiles []perfprofile.PerformanceProfile) [][]strin
 	var data [][]string
 
 	for _, profile := range profiles {
-		loadGenerator := firstString(profile.LoadGenerators)
+		loadGenerator := joinStrings(profile.LoadGenerators)
 		// adding profile to data for list output
 		if profile.LastRun.Valid {
 			data = append(data, []string{profile.Name, profile.ID.String(), fmt.Sprintf("%d", profile.TotalResults), loadGenerator, profile.LastRun.Time.Format("2006-01-02 15:04:05")})
