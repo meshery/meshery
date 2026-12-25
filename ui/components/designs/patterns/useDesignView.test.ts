@@ -54,6 +54,18 @@ describe('useDesignView', () => {
     );
   });
 
+  it('normalizes an invalid view when grid is explicitly requested', () => {
+    router.query = { view: 'unknown', des_vis: 'public' };
+    const { result } = renderHook(() => useDesignView());
+    expect(result.current.viewType).toBe('grid');
+    act(() => result.current.setViewType('grid'));
+    expect(router.push).toHaveBeenCalledWith(
+      { pathname: '/configuration/designs', query: { view: 'grid', des_vis: 'public' } },
+      undefined,
+      { shallow: true },
+    );
+  });
+
   it('defaults to grid for a missing or invalid view', () => {
     const { result, rerender } = renderHook(() => useDesignView());
     expect(result.current.viewType).toBe('grid');

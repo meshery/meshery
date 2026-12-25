@@ -10,7 +10,7 @@ export function useDesignView() {
 
   const setViewType = useCallback(
     (view: DesignView) => {
-      if (view === viewType) return;
+      if (router.query.view === view) return;
 
       const query: typeof router.query = { ...router.query, view };
       // Preserve the existing behavior of clearing search and page when switching to grid.
@@ -21,7 +21,7 @@ export function useDesignView() {
 
       router.push({ pathname: router.pathname, query }, undefined, { shallow: true });
     },
-    [router, viewType],
+    [router],
   );
 
   return { viewType, setViewType };
