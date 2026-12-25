@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -1056,39 +1055,36 @@ func DeleteConfiguration(mesheryServerUrl, id, configuration string) error {
 	return nil
 }
 
-// ValidId - Check if args is a valid ID or a valid ID prefix and returns the full ID.
+// ValidId - Check if args resolves to a saved ID or ID prefix and returns the full ID.
 // An exact ID match wins; a prefix shared by more than one ID is rejected as ambiguous.
+// The ID's UUID version does not matter: an argument that resolved to a saved ID is an
+// ID, and an argument that matched no saved ID is left for name lookup even if it is
+// UUID-shaped.
 func ValidId(mesheryServerUrl, args string, configuration string) (string, bool, error) {
-	isID := false
 	if strings.TrimSpace(args) == "" {
 		return "", false, ErrInvalidArgument(errors.New("name or ID cannot be empty"))
 	}
 	configID, err := GetID(mesheryServerUrl, configuration)
-	if err == nil {
-		var matches []string
-		for _, id := range configID {
-			if id == args {
-				matches = []string{id}
-				break
-			}
-			if strings.HasPrefix(id, args) {
-				matches = append(matches, id)
-			}
-		}
-		if len(matches) > 1 {
-			return "", false, ErrAmbiguousID(args, matches)
-		}
-		if len(matches) == 1 {
-			args = matches[0]
-		}
-	} else {
+	if err != nil {
 		return "", false, err
 	}
-	isID, err = regexp.MatchString("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[8|9|aA|bB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$", args)
-	if err != nil {
-		return "", false, ErrInvalidNameOrID(err)
+	var matches []string
+	for _, id := range configID {
+		if id == args {
+			matches = []string{id}
+			break
+		}
+		if strings.HasPrefix(id, args) {
+			matches = append(matches, id)
+		}
 	}
-	return args, isID, nil
+	if len(matches) > 1 {
+		return "", false, ErrAmbiguousID(args, matches)
+	}
+	if len(matches) == 1 {
+		return matches[0], true, nil
+	}
+	return args, false, nil
 }
 
 // resolveName picks the one resource a name query identifies in one view of
