@@ -804,7 +804,7 @@ func (h *Handler) K8sFSMMiddleware(next func(http.ResponseWriter, *http.Request,
 }
 
 type dataHandlerToClusterID struct {
-	mdh       models.MeshsyncDataHandler
+	mdh       *models.MeshsyncDataHandler
 	clusterID string
 }
 
@@ -853,7 +853,7 @@ func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider,
 					continue
 				}
 				dataHandlers = append(dataHandlers, &dataHandlerToClusterID{
-					mdh:       *mdh,
+					mdh:       mdh,
 					clusterID: k8sContext.KubernetesServerID.String(),
 				})
 				clusterIDs = append(clusterIDs, k8sContext.KubernetesServerID.String())
@@ -893,7 +893,7 @@ func K8sFSMMiddleware(ctx context.Context, h *Handler, provider models.Provider,
 	for _, resource := range resources {
 		for _, dh := range dataHandlers {
 			if dh.clusterID == resource.ClusterID {
-				go regQueue.Send(models.MeshSyncRegistrationData{MeshsyncDataHandler: dh.mdh, Obj: resource})
+				go regQueue.Send(models.NewMeshSyncRegistrationData(dh.mdh, resource))
 			}
 		}
 	}

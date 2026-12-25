@@ -305,7 +305,7 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 				return ErrDBPut(err)
 			}
 		}
-		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
+		go regQueue.Send(NewMeshSyncRegistrationData(mh, obj))
 	case broker.Update:
 		stale, err := mh.isStaleEvent(&obj)
 		if err != nil {
@@ -429,7 +429,7 @@ func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.Kubernet
 		return ErrDBPut(err)
 	}
 
-	go GetMeshSyncRegistrationQueue().Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: *object})
+	go GetMeshSyncRegistrationQueue().Send(NewMeshSyncRegistrationData(mh, *object))
 	mh.log.Info(action, " object: ", incoming.Name, "/", incoming.Namespace, " of kind: ", object.Kind, " in the database")
 	return nil
 }
