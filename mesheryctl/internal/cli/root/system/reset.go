@@ -163,7 +163,7 @@ func fetchManifests(mctlCfg *config.MesheryCtlConfig) error {
 
 	case platformKubernetes:
 
-		utils.Log.Infof("Fetching Meshery Server and Meshery Operator manifests for  %s context...", mctlCfg.GetCurrentContextName())
+		utils.Log.Infof("Fetching Meshery Server and Meshery Operator manifests for %s context...", mctlCfg.GetCurrentContextName())
 		// fetch the manifest files corresponding to the version specified
 		_, err := utils.FetchManifests(currCtx)
 
