@@ -1001,6 +1001,46 @@ describe('sanitizeNumericArrayItems', () => {
     expect(value).toEqual(snapshot);
   });
 
+  it('preserves untouched numeric arrays when a displaced row is edited and another row took its positional slot', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              ports: { type: 'array', items: { type: 'integer' } },
+              codes: { type: 'array', items: { type: 'integer' } },
+            },
+          },
+        },
+      },
+    };
+    const previous = {
+      items: [
+        { name: 'a', ports: [null, 80], codes: [null, 1] },
+        { name: 'b', ports: [null, 90], codes: [null, 2] },
+      ],
+    };
+    const value = {
+      items: [
+        { name: 'b', ports: [null, 90], codes: [null, 2] },
+        { name: 'a-renamed', ports: [null, 99], codes: [null, 1] },
+      ],
+    };
+    const snapshot = structuredClone(value);
+
+    expect(sanitizeNumericArrayItems(value, schema, previous)).toEqual({
+      items: [
+        { name: 'b', ports: [null, 90], codes: [null, 2] },
+        { name: 'a-renamed', ports: [99], codes: [null, 1] },
+      ],
+    });
+    expect(value).toEqual(snapshot);
+  });
+
   it('preserves shifted ports-only rows when previous rows share stripped projection', () => {
     const schema = {
       type: 'object',

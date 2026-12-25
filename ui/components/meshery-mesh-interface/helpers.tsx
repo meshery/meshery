@@ -274,6 +274,11 @@ function alignPreviousItems(value, previousItems, itemSchema) {
     if (!used[index]) {
       used[index] = true;
       aligned[index] = [previousItems[index]];
+    } else {
+      const unusedCandidates = uniqueCandidates(previousItems, used);
+      if (unusedCandidates.length > 0) {
+        aligned[index] = unusedCandidates.map((candidateIndex) => previousItems[candidateIndex]);
+      }
     }
   });
 
