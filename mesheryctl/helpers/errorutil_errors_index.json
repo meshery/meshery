@@ -4671,6 +4671,24 @@
       "suggestedRemediation": [
         "Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`"
       ]
+    },
+    {
+      "code": "mesheryctl-1299",
+      "moniker": "ErrEnvironmentConnectionCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1299",
+      "severity": "alert",
+      "probableCause": [
+        "The environment or connection does not exist or is not visible to you",
+        "Meshery Server is not running or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Check the IDs with `mesheryctl environment list` and `mesheryctl connection list`",
+        "Start Meshery server and try again"
+      ]
     }
   ],
   "schemaVersion": 2

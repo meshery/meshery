@@ -2477,6 +2477,15 @@
         "short_description": "Failed to clone filter",
         "probable_cause": "The filter does not exist or is not visible to you, or Meshery Server could not be reached",
         "suggested_remediation": "Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`"
+      },
+      "1299": {
+        "name": "ErrEnvironmentConnectionCode",
+        "code": "1299",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "The environment or connection does not exist or is not visible to you\n Meshery Server is not running or not reachable",
+        "suggested_remediation": "Check the IDs with `mesheryctl environment list` and `mesheryctl connection list`\n Start Meshery server and try again"
       }
     }
   }
