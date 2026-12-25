@@ -218,7 +218,10 @@ func (cp *ConnectionPersister) SaveConnection(connection *connections.Connection
 		existingConnection := connections.Connection{}
 		if err := tx.First(&existingConnection, "id = ?", connection.ID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return tx.Create(connection).Error
+				if err := tx.Create(connection).Error; err != nil {
+					return ErrDBCreate(err)
+				}
+				return nil
 			}
 			// Only a missing row may lead to an insert: going ahead on any
 			// other failure would overwrite the stored row with the payload.
@@ -299,14 +302,38 @@ func replacesDetails(storedKind, incomingKind string) bool {
 	if kind == "" {
 		kind = incomingKind
 	}
-	return kind != "" && !strings.EqualFold(kind, kubernetesKind)
+	return kind != "" && !sameKind(kind, kubernetesKind)
+}
+
+// sameKind reports whether two kinds are equal ignoring ASCII case. It folds
+// only ASCII letters, as SQLite's lower() does, so it classifies a kind
+// exactly as the SQL in updateExistingConnection does. strings.EqualFold also
+// folds non-ASCII letters (U+212A KELVIN SIGN matches "k"), which would let Go
+// and SQL disagree on whether a row is Kubernetes.
+func sameKind(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
 }
 
 // kindsConflict reports whether a connection stored as storedKind cannot be
 // saved as incomingKind. A missing kind on either side is no conflict: an
 // omitted kind keeps the stored one, and an empty stored kind is filled in.
 func kindsConflict(storedKind, incomingKind string) bool {
-	return storedKind != "" && incomingKind != "" && !strings.EqualFold(storedKind, incomingKind)
+	return storedKind != "" && incomingKind != "" && !sameKind(storedKind, incomingKind)
 }
 
 // completeStoredConnection returns stored with the empty kind, name, type,

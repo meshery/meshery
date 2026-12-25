@@ -8324,7 +8324,7 @@
       },
       "numericCode": "1539",
       "severity": "alert",
-      "longDescription": "A connection keeps the kind it was registered with",
+      "shortDescription": "A connection cannot be saved under the ID of a connection of another kind",
       "probableCause": [
         "The connection ID is already used by a connection of another kind"
       ],

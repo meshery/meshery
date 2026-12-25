@@ -4701,8 +4701,8 @@
         "name": "ErrConnectionKindConflictCode",
         "code": "1539",
         "severity": "Alert",
-        "long_description": "A connection keeps the kind it was registered with",
-        "short_description": "",
+        "long_description": "",
+        "short_description": "A connection cannot be saved under the ID of a connection of another kind",
         "probable_cause": "The connection ID is already used by a connection of another kind",
         "suggested_remediation": "Register the connection under a new ID, or delete the existing connection first"
       }

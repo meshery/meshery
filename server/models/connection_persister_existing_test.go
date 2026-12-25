@@ -650,3 +650,56 @@ func TestSaveConnectionExistingIDFailsWhenTheUpdateMissesIt(t *testing.T) {
 		t.Fatalf("row changed by a failed save:\nbefore %v\nafter  %v", before, after)
 	}
 }
+
+// Kinds are compared the way SQLite's lower() compares them, folding ASCII
+// letters only. A kind spelled with U+212A KELVIN SIGN is therefore a kind of
+// its own, not Kubernetes, on both the SQL and the Go side of a save.
+func TestSaveConnectionComparesKindsLikeSQLite(t *testing.T) {
+	kelvinKubernetes := "\u212Aubernetes"
+	cp := &ConnectionPersister{DB: newMigratedDB(t)}
+	c := grafanaConnection(nil, "http://a:3000")
+	c.Kind = kelvinKubernetes
+	stored := storeConnection(t, cp, c)
+	before := readRawConnection(t, cp, stored.ID)
+
+	incoming := grafanaConnection(nil, "http://b:3000")
+	incoming.ID = stored.ID
+	incoming.Kind = "kubernetes"
+	_, err := cp.SaveConnection(&incoming)
+	if code := mkerrors.GetCode(err); code != ErrConnectionKindConflictCode {
+		t.Fatalf("error code = %q (%v), want %s", code, err, ErrConnectionKindConflictCode)
+	}
+	if after := readRawConnection(t, cp, stored.ID); !reflect.DeepEqual(before, after) {
+		t.Fatalf("row changed on a rejected save:\nbefore %v\nafter  %v", before, after)
+	}
+
+	incoming.Kind = ""
+	if _, err := cp.SaveConnection(&incoming); err != nil {
+		t.Fatalf("save with an omitted kind: %v", err)
+	}
+	if got := readConnection(t, cp, stored.ID); got.Metadata["url"] != "http://b:3000" {
+		t.Fatalf("url = %v, want http://b:3000", got.Metadata["url"])
+	}
+}
+
+func TestSaveConnectionReportsAnInsertFailure(t *testing.T) {
+	db := newMigratedDB(t)
+	cp := &ConnectionPersister{DB: db}
+	if err := db.Callback().Create().Before("gorm:create").Register("test:fail_insert", func(tx *gorm.DB) {
+		if tx.Statement.Table == "connections" {
+			_ = tx.AddError(errors.New("injected insert failure"))
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+
+	c := grafanaConnection(nil, "http://a:3000")
+	c.ID = mustUUID(t)
+	_, err := cp.SaveConnection(&c)
+	if code := mkerrors.GetCode(err); code != ErrDBCreateCode {
+		t.Fatalf("error code = %q (%v), want %s", code, err, ErrDBCreateCode)
+	}
+	if n := countPersistedConnections(t, cp); n != 0 {
+		t.Fatalf("stored %d connections, want 0", n)
+	}
+}

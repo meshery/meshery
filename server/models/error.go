@@ -1232,8 +1232,8 @@ func ErrConnectionKindConflict(id core.Uuid, storedKind, incomingKind string) er
 	return errors.New(
 		ErrConnectionKindConflictCode,
 		errors.Alert,
+		[]string{"A connection cannot be saved under the ID of a connection of another kind"},
 		[]string{fmt.Sprintf("Connection %s is a %q connection and cannot be saved as a %q connection", id, storedKind, incomingKind)},
-		[]string{"A connection keeps the kind it was registered with"},
 		[]string{"The connection ID is already used by a connection of another kind"},
 		[]string{"Register the connection under a new ID, or delete the existing connection first"},
 	)
