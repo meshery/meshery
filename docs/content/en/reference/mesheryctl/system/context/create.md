@@ -75,7 +75,7 @@ mesheryctl system context create [context-name] --components [meshery-nsm] --pla
 
 ## Screenshots
 
-Usage of mesheryctl context create
+Usage of mesheryctl system context create
 ![context-create-usage](../../../../images/newcontext.png)
 
 ## See Also

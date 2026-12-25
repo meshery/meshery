@@ -93,7 +93,7 @@ mesheryctl system context view --all
 
 ## Screenshots
 
-Usage of mesheryctl context view
+Usage of mesheryctl system context view
 ![context-view-usage](../../../../images/context-view.png)
 
 ## See Also
