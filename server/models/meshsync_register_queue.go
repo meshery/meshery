@@ -32,6 +32,9 @@ type MeshSyncRegistrationQueue struct {
 	closeOnce sync.Once
 }
 
+// MeshSyncRegistrationContext is an immutable snapshot of the
+// MeshsyncDataHandler fields that registration handling reads after the
+// registration is queued.
 type MeshSyncRegistrationContext struct {
 	Provider     Provider
 	UserID       core.Uuid
@@ -45,6 +48,10 @@ type MeshSyncRegistrationData struct {
 	Obj     meshsyncmodel.KubernetesResource
 }
 
+// NewMeshSyncRegistrationData snapshots handler's registration fields into a
+// MeshSyncRegistrationData. Queued work reads the snapshot instead of the
+// handler, so concurrent handler mutation (for example PauseSubscriptions on
+// the broker supervisor goroutine) cannot race with registration handling.
 func NewMeshSyncRegistrationData(
 	handler *MeshsyncDataHandler,
 	obj meshsyncmodel.KubernetesResource,
