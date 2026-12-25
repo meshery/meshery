@@ -1,0 +1,9 @@
+{
+  "page": 0,
+  "pageSize": 2,
+  "totalCount": 2,
+  "environments": [
+    {"id": "d56fb25b-f92c-4cd6-821b-2cfd6bb87259", "name": "staging", "description": "Pre-production clusters", "organizationId": "2d2c0b60-076a-4f0a-8a63-de538570a553", "owner": "2d2c0b60-076a-4f0a-8a63-de538570a553"},
+    {"id": "7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f", "name": "production", "description": "", "organizationId": "2d2c0b60-076a-4f0a-8a63-de538570a553", "owner": "2d2c0b60-076a-4f0a-8a63-de538570a553"}
+  ]
+}

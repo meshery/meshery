@@ -2487,6 +2487,15 @@
         "probable_cause": "Meshery Server refused the request, and its message shown above says why\n The environment or connection may not exist or may not be visible to you",
         "suggested_remediation": "Check the IDs with `mesheryctl environment list --orgId [orgId]` and `mesheryctl connection list`"
       },
+      "1300": {
+        "name": "ErrWorkspaceEnvironmentCode",
+        "code": "1300",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "",
+        "probable_cause": "The workspace or environment does not exist or is not visible to you\n Meshery Server is not running or not reachable",
+        "suggested_remediation": "Check the IDs with `mesheryctl workspace list` and `mesheryctl environment list`\n Start Meshery server and try again"
+      },
       "1301": {
         "name": "ErrUpdateEnvironmentCode",
         "code": "1301",

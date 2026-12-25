@@ -4690,6 +4690,24 @@
       ]
     },
     {
+      "code": "mesheryctl-1300",
+      "moniker": "ErrWorkspaceEnvironmentCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1300",
+      "severity": "alert",
+      "probableCause": [
+        "The workspace or environment does not exist or is not visible to you",
+        "Meshery Server is not running or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Check the IDs with `mesheryctl workspace list` and `mesheryctl environment list`",
+        "Start Meshery server and try again"
+      ]
+    },
+    {
       "code": "mesheryctl-1301",
       "moniker": "ErrUpdateEnvironmentCode",
       "component": {
