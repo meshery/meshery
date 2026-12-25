@@ -213,28 +213,38 @@ function inView(containerName) {
       */
      lineDataToElements(lineData) {
          return lineData.map(line => {
-             let div = document.createElement('div');
-             div.innerHTML = `<span ${this._attributes(line)}>${line.value || ''}</span>`;
+             const span = document.createElement('span');
+             for (const prop of Object.keys(line)) {
+                 if (prop === 'type') {
+                     span.setAttribute(this.pfx, String(line[prop]));
+                 } else if (prop !== 'value') {
+                     span.setAttribute(`${this.pfx}-${prop}`, String(line[prop]));
+                 }
+             }
+             span.textContent = line.value == null ? '' : String(line.value);
  
-             return div.firstElementChild;
+             return span;
          });
      }
  
      /**
-      * Helper function for generating attributes string.
+      * Helper function for generating escaped attributes string.
       * 
       * @param {Object} line - Line data object.
       * @returns {string} - String of attributes.
       */
      _attributes(line) {
+         const escapeAttr = value => String(value)
+             .replace(/&/g, '&amp;')
+             .replace(/"/g, '&quot;')
+             .replace(/</g, '&lt;')
+             .replace(/>/g, '&gt;');
          let attrs = '';
-         for (let prop in line) {
-             attrs += this.pfx;
- 
+         for (const prop of Object.keys(line)) {
              if (prop === 'type') {
-                 attrs += `="${line[prop]}" `
+                 attrs += `${this.pfx}="${escapeAttr(line[prop])}" `;
              } else if (prop !== 'value') {
-                 attrs += `-${prop}="${line[prop]}" `
+                 attrs += `${this.pfx}-${prop}="${escapeAttr(line[prop])}" `;
              }
          }
  
