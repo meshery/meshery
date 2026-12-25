@@ -194,7 +194,7 @@ func refreshLatestRelease(done chan struct{}) {
 func lookupLatestRelease() (latest string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			latest, err = "", fmt.Errorf("latest release lookup panicked: %v", r)
+			latest, err = "", ErrGetLatestVersion(fmt.Errorf("latest release lookup panicked: %v", r))
 		}
 	}()
 
@@ -203,7 +203,7 @@ func lookupLatestRelease() (latest string, err error) {
 		return "", err
 	}
 	if len(tags) == 0 {
-		return "", fmt.Errorf("no versions found")
+		return "", ErrGetLatestVersion(fmt.Errorf("no versions found"))
 	}
 	return tags[len(tags)-1], nil
 }
