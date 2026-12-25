@@ -16,9 +16,12 @@ package system
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -28,7 +31,6 @@ import (
 
 	"github.com/pkg/errors"
 
-	dockerclient "github.com/docker/docker/client"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
@@ -42,6 +44,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	dockerclient "github.com/docker/docker/client"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -324,6 +327,33 @@ func wrapDockerStartError(err error) error {
 	return ErrDockerStart(errors.Wrapf(err, "failed to start Docker "))
 }
 
+// dockerPingTimeout keeps an unresponsive remote daemon from blocking the check.
+var dockerPingTimeout = 5 * time.Second
+
+// isDockerAccessError reports a permission or certificate error. The Docker client
+// calls these connection failures too, the same as when Docker is stopped.
+func isDockerAccessError(err error) bool {
+	if errors.Is(err, fs.ErrPermission) {
+		return true
+	}
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		return true
+	}
+	// crypto/tls sets this when the server rejects the certificate.
+	for err != nil {
+		var opErr *net.OpError
+		if !errors.As(err, &opErr) {
+			return false
+		}
+		if opErr.Op == "remote error" {
+			return true
+		}
+		err = opErr.Err
+	}
+	return false
+}
+
 // Run healthchecks to verify if docker is running and active
 func (hc *HealthChecker) runDockerHealthChecks() error {
 	if hc.Options.PrintLogs {
@@ -332,35 +362,31 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 	isLocalhost := isLocalhostEndpoint(hc.context.GetEndpoint())
 
 	// Check whether docker daemon is running using Docker client API
-	dockerCli, err := dockerclient.NewClientWithOpts(dockerclient.FromEnv, dockerclient.WithAPIVersionNegotiation())
+	dockerCli, err := utils.NewDockerAPIClient()
 	if err != nil {
-		if !isLocalhost {
-			return wrapDockerContextError(err, hc)
+		// Bad Docker settings, like a missing context. Starting Docker won't fix that.
+		if hc.Options.IsPreRunE || !hc.Options.PrintLogs {
+			return ErrDockerContext(err)
 		}
-		if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
-			utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
-			//If preRunExecution and the current platform is docker then we trigger docker installation
-			//No auto installation of docker for windows
-			if runtime.GOOS == "windows" {
-				return wrapDockerNotRunningError(err, hc)
-			}
-			err = utils.Startdockerdaemon(hc.Options.Subcommand)
-			if err != nil {
-				return wrapDockerStartError(err)
-			}
-		} else if hc.Options.PrintLogs { // warn incase of printing logs
-			utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
-		} else { // else we're supposed to grab errors
-			return ErrDockerUnknown(err)
-		}
+		utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
 		if hc.context.Platform == platformDocker {
 			failure++
 		}
 	} else {
+		defer func() { _ = dockerCli.Close() }()
+
 		// Try to ping the Docker daemon to verify it's actually running
-		_, err = dockerCli.Ping(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), dockerPingTimeout)
+		defer cancel()
+		_, err = dockerCli.Ping(ctx)
 		if err != nil {
-			if !isLocalhost {
+			connFailed := dockerclient.IsErrConnectionFailed(err)
+			// Docker answered with an error, timed out or refused access, so starting it won't help
+			startWontHelp := !connFailed || isDockerAccessError(err)
+			if hc.Options.IsPreRunE && startWontHelp {
+				return ErrDockerContext(err)
+			}
+			if !isLocalhost && (!hc.Options.PrintLogs || connFailed) {
 				return wrapDockerContextError(err, hc)
 			}
 			if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
@@ -373,7 +399,11 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 					return wrapDockerStartError(err)
 				}
 			} else if hc.Options.PrintLogs { // warn incase of printing logs
-				utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
+				if startWontHelp {
+					utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
+				} else {
+					utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
+				}
 			} else { // else we're supposed to grab errors
 				return ErrDockerUnknown(err)
 			}
@@ -403,7 +433,9 @@ func isLocalhostEndpoint(endpoint string) bool {
 	if err != nil {
 		return false
 	}
-	return u.Hostname() == "localhost"
+	// A loopback IP (127.0.0.0/8, ::1) is as local as localhost, so it must not
+	// be treated as a remote Docker endpoint.
+	return isLoopbackHost(u.Hostname())
 }
 
 // Run healthchecks to verify if kubernetes client can be initialized and can be queried

@@ -391,3 +391,49 @@ func TestWithLogger_SetsTheLogger(t *testing.T) {
 		t.Error("WithLogger did not set the logger")
 	}
 }
+
+func TestWithPreRecoveryMiddleware_RunsBeforeRecovery(t *testing.T) {
+	log, _ := capturingLogger(t)
+
+	var seenStatus int
+	mw := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			rec := &statusSpyWriter{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(rec, req)
+			seenStatus = rec.status
+		})
+	}
+
+	var o routerOptions
+	WithPreRecoveryMiddleware(mw)(&o)
+	if len(o.preRecoveryMiddlewares) != 1 {
+		t.Fatalf("expected 1 pre-recovery middleware, got %d", len(o.preRecoveryMiddlewares))
+	}
+
+	r := mux.NewRouter()
+	r.Use(o.preRecoveryMiddlewares...)
+	r.Use(recoveryMiddleware(log))
+	r.HandleFunc("/boom", func(http.ResponseWriter, *http.Request) {
+		panic("boom")
+	})
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boom", nil))
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if seenStatus != http.StatusInternalServerError {
+		t.Fatalf("pre-recovery middleware observed status = %d, want 500", seenStatus)
+	}
+}
+
+type statusSpyWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusSpyWriter) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
+}

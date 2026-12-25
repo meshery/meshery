@@ -57,6 +57,9 @@ mesheryctl model export [model-name] --discard-components --discard-relationship
 mesheryctl model export meshery-core --version 0.7.2
 `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		exportModelFlagsProvided.OutputFormat = strings.ToLower(strings.TrimSpace(exportModelFlagsProvided.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &exportModelFlagsProvided)
 	},
 	Args: func(_ *cobra.Command, args []string) error {

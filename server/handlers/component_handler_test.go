@@ -566,3 +566,49 @@ func TestDeleteModel_Success(t *testing.T) {
 	dbHandler.Model(&model.ModelDefinition{}).Where("id = ?", modelID).Count(&count)
 	assert.Equal(t, int64(0), count, "model record must be deleted from database")
 }
+
+func TestParseOptionalBoolQueryParam(t *testing.T) {
+	tests := []struct {
+		name    string
+		query   string
+		want    bool
+		wantErr bool
+	}{
+		{name: "omitted uses default", query: "", want: true},
+		{name: "true parses as true", query: "components=true", want: true},
+		{name: "false parses as false", query: "components=false", want: false},
+		{name: "empty value is rejected", query: "components=", wantErr: true},
+		{name: "invalid value is rejected", query: "components=flase", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?"+tc.query, nil)
+			got, err := parseOptionalBoolQueryParam(req, "components", true)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestExportModelRejectsInvalidBooleanQueryParams(t *testing.T) {
+	h := &Handler{}
+	for _, query := range []string{
+		"name=kubernetes&components=invalid",
+		"name=kubernetes&components=",
+		"name=kubernetes&relationships=notabool",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/meshmodels/models/export?"+query, nil)
+		rw := httptest.NewRecorder()
+		h.ExportModel(rw, req)
+		assert.Equal(t, http.StatusBadRequest, rw.Code, "query=%s", query)
+		assert.Contains(t, rw.Header().Get("Content-Type"), "application/json", "query=%s", query)
+		var body map[string]interface{}
+		require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &body), "query=%s", query)
+		assert.NotEmpty(t, body["error"], "query=%s", query)
+	}
+}
