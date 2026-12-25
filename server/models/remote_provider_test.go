@@ -785,3 +785,95 @@ func TestRemoteProviderShareMethodsRejectURLWithoutHostname(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteProviderShareMethodsBoundRequestBodies(t *testing.T) {
+	tests := []struct {
+		name    string
+		feature Feature
+		share   func(*RemoteProvider, *http.Request) (int, error)
+	}{
+		{
+			name:    "ShareDesign",
+			feature: ShareDesigns,
+			share:   (*RemoteProvider).ShareDesign,
+		},
+		{
+			name:    "ShareFilter",
+			feature: ShareFilters,
+			share:   (*RemoteProvider).ShareFilter,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name+"/rejects over limit", func(t *testing.T) {
+			var forwardedRequests atomic.Int32
+
+			server := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					forwardedRequests.Add(1)
+					w.WriteHeader(http.StatusOK)
+				},
+			))
+			defer server.Close()
+
+			provider := newTestRemoteProvider(t, server.URL)
+			provider.Capabilities = Capabilities{{Feature: tc.feature, Endpoint: "/share"}}
+
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/share",
+				strings.NewReader(strings.Repeat("x", maxShareRequestBodySize+1)),
+			)
+			req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+
+			status, err := tc.share(provider, req)
+			if status != http.StatusRequestEntityTooLarge {
+				t.Errorf("status = %d, want %d", status, http.StatusRequestEntityTooLarge)
+			}
+			if err == nil {
+				t.Fatal("expected an error for an over-limit request body")
+			}
+			if forwardedRequests.Load() != 0 {
+				t.Error("over-limit request was forwarded")
+			}
+		})
+
+		t.Run(tc.name+"/accepts exact limit", func(t *testing.T) {
+			var receivedBodyBytes atomic.Int64
+
+			server := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					body, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Errorf("reading forwarded body: %v", err)
+					}
+					receivedBodyBytes.Store(int64(len(body)))
+					w.WriteHeader(http.StatusOK)
+				},
+			))
+			defer server.Close()
+
+			provider := newTestRemoteProvider(t, server.URL)
+			provider.Capabilities = Capabilities{{Feature: tc.feature, Endpoint: "/share"}}
+
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/share",
+				strings.NewReader(strings.Repeat("x", maxShareRequestBodySize)),
+			)
+			req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+
+			status, err := tc.share(provider, req)
+			if err != nil {
+				t.Fatalf("exact-limit share returned error: %v", err)
+			}
+			if status != http.StatusOK {
+				t.Errorf("status = %d, want %d", status, http.StatusOK)
+			}
+			if receivedBodyBytes.Load() != maxShareRequestBodySize {
+				t.Errorf("forwarded body bytes = %d, want %d",
+					receivedBodyBytes.Load(), maxShareRequestBodySize)
+			}
+		})
+	}
+}
