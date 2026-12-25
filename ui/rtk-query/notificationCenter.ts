@@ -1,6 +1,7 @@
 import { deleteEvent, deleteEvents, updateEventStatus, updateEvents } from '../store/slices/events';
 import { isLocalEventId } from '../utils/localEvents';
 import { api } from './index';
+import { appendInvalidatesTags } from './utils';
 
 /**
  * Converts an object with filters into a parsed object.
@@ -90,6 +91,11 @@ const splitEventIds = (ids) => ({
 export const notificationCenterApi = api
   .enhanceEndpoints({
     addTagTypes: Object.values(PROVIDER_TAGS),
+    endpoints: {
+      // The request itself is the schemas-generated endpoint (operationId markAllEventsRead);
+      // only the cache tag is local, so the unread counts and the bell badge refetch.
+      markAllEventsRead: appendInvalidatesTags('markAllEventsRead', PROVIDER_TAGS.EVENT),
+    },
   })
   .injectEndpoints({
     endpoints: (builder) => ({
@@ -275,4 +281,5 @@ export const {
   useGetEventFiltersQuery,
   useDeleteEventsMutation,
   useUpdateEventsMutation,
+  useMarkAllEventsReadMutation,
 } = notificationCenterApi;

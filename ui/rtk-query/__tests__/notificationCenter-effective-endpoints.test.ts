@@ -13,6 +13,29 @@ const { eventActions } = vi.hoisted(() => ({
 vi.mock('../../store/slices/events', () => eventActions);
 vi.mock('../store/slices/events', () => eventActions);
 
+// utils.ts imports the real Redux store, which is slow to load and not needed here.
+// Mirror appendInvalidatesTags so the endpoint is enhanced exactly as in the module.
+vi.mock('../utils', () => ({
+  initiateQuery: vi.fn(),
+  appendInvalidatesTags:
+    (operationId: string, ...localTags: unknown[]) =>
+    (definition: any) => {
+      if (!definition) throw new Error(`RTK Query endpoint "${operationId}" is not present`);
+      const generated = definition.invalidatesTags;
+      definition.invalidatesTags = (
+        result: unknown,
+        error: unknown,
+        arg: unknown,
+        meta: unknown,
+      ) => [
+        ...(typeof generated === 'function'
+          ? generated(result, error, arg, meta)
+          : (generated ?? [])),
+        ...localTags,
+      ];
+    },
+}));
+
 // Hoisted before module imports because the schemas client reads its base URL at
 // module load. Restored afterwards: test files sharing a worker process share
 // `process.env`, so a divergent value left behind is a way for suite order to
@@ -125,5 +148,18 @@ describe('notificationCenter effective endpoints', () => {
     const req = fetchMock.mock.calls[0][0] as Request;
     expect(req.method).toBe('DELETE');
     expect(req.url).toContain('/api/system/events/bulk');
+  });
+
+  it('markAllEventsRead POSTs /api/events/mark-all-read with no body (schemas-generated)', async () => {
+    fetchMock.mockResolvedValue(okResponse({ message: 'All user-owned events marked as read' }));
+    const { store, notificationCenterApi } = await setupStore();
+
+    await store.dispatch(notificationCenterApi.endpoints.markAllEventsRead.initiate());
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const req = fetchMock.mock.calls[0][0] as Request;
+    expect(req.method).toBe('POST');
+    expect(req.url).toContain('/api/events/mark-all-read');
+    expect(req.url).not.toContain('undefined');
   });
 });
