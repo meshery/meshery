@@ -21,6 +21,10 @@ type OrganizationPersister struct {
 // organization when all is set, in which case pageSize is ignored and the
 // response reports the number of organizations returned.
 func (op *OrganizationPersister) GetOrganizations(search, order string, page, pageSize uint64, all bool, updatedAfter string) ([]byte, error) {
+	if op == nil || op.DB == nil {
+		return nil, ErrDBConnection
+	}
+
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 
 	if order == "" {
@@ -37,13 +41,19 @@ func (op *OrganizationPersister) GetOrganizations(search, order string, page, pa
 		query = query.Where("(lower(organizations.name) like ?)", like)
 	}
 
-	query.Table("organizations").Count(&count)
+	if err := query.Table("organizations").Count(&count).Error; err != nil {
+		return nil, err
+	}
 
 	if all {
-		query.Find(&organizations)
+		if err := query.Find(&organizations).Error; err != nil {
+			return nil, err
+		}
 		pageSize = uint64(len(organizations))
 	} else {
-		Paginate(uint(page), uint(pageSize))(query).Find(&organizations)
+		if err := Paginate(uint(page), uint(pageSize))(query).Find(&organizations).Error; err != nil {
+			return nil, err
+		}
 	}
 
 	organizationsPage := &OrganizationsPage{
