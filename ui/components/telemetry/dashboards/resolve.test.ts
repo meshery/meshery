@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { describe, expect, it } from 'vitest';
 import { buildVarValues, resolveDatasource, resolveDatasourceUid, resolveExpr } from './resolve';
 import { variableReferences } from '../common/promql';
@@ -472,6 +473,145 @@ describe('buildVarValues', () => {
     ];
     expect(selected.filter((value) => specialRe.test(value))).toEqual(selected);
     expect(nearMisses.filter((value) => specialRe.test(value))).toEqual([]);
+  });
+
+  it('does not re-escape or demote nested regex, wildcard, custom All, or cycle results', () => {
+    const cases: [TemplateVar[], string][] = [
+      [
+        [
+          { name: 'a', current: ['us.east'] },
+          { name: 'b', current: ['$__all'], allValue: '${a:regex}' },
+          { name: 'alias', current: ['$b'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        String.raw`up{pod=~"us\\.east"}`,
+      ],
+      [
+        [
+          { name: 'a', current: ['api', 'web'] },
+          { name: 'b', current: ['$__all'], allValue: '${a:regex}' },
+          { name: 'alias', current: ['$b'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        'up{pod=~"(api|web)"}',
+      ],
+      [
+        [
+          { name: 'empty', current: [] },
+          { name: 'alias', current: ['$empty'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        'up{pod=~".*"}',
+      ],
+      [
+        [
+          { name: 'workload', current: ['$__all'], allValue: 'prod-.*' },
+          { name: 'alias', current: ['$workload'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        'up{pod=~"prod-.*"}',
+      ],
+      [
+        [
+          { name: 'workload', current: ['$__all'], allValue: '$workload' },
+          { name: 'alias', current: ['$workload'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        'up{pod=~"$workload"}',
+      ],
+      [
+        [
+          { name: 'empty', current: [] },
+          { name: 'alias', current: ['pre"-$empty-post"'] },
+          { name: 'scope', current: ['$__all'], allValue: '$alias' },
+        ],
+        String.raw`up{pod=~"pre\\x22-.*-post\\x22"}`,
+      ],
+    ];
+    for (const [vars, expected] of cases) {
+      expect(resolveExpr('up{pod="$scope"}', buildVarValues(vars), win)).toBe(expected);
+    }
+  });
+
+  it('matches single-selection literals verbatim when a custom All matcher upgrades to regex', () => {
+    for (const [value, match, nonMatch] of [
+      ['a.b', 'a.b-1', 'axb-1'],
+      ['a\\b', 'a\\b-1', 'a-1'],
+      ['a[b', 'a[b-1', 'ab-1'],
+      ['a`b', 'a`b-1', 'ab-1'],
+    ] as const) {
+      const vars = buildVarValues([
+        { name: 'inner', current: [value] },
+        { name: 'empty', current: [] },
+        { name: 'alias', current: ['$inner-$empty'] },
+        { name: 'scope', current: ['$__all'], allValue: '$alias' },
+      ]);
+      for (const quote of ['"', "'", '`'] as const) {
+        const query = resolveExpr(`up{pod=${quote}$scope${quote}}`, vars, win);
+        expect(query.startsWith(`up{pod=~${quote}`)).toBe(true);
+        const body = query.slice(`up{pod=~${quote}`.length, -(quote.length + 1));
+        const pattern =
+          quote === '`' ? body : (JSON.parse(`"${body.replaceAll("\\'", "'")}"`) as string);
+        const re = new RegExp(`^(?:${pattern})$`);
+        expect(re.test(match)).toBe(true);
+        expect(re.test(nonMatch)).toBe(false);
+      }
+    }
+  });
+
+  it('escapes literal backslash escape sequences verbatim in exact custom All matchers', () => {
+    for (const seq of [
+      String.raw`a\x22b`,
+      String.raw`a\x24b`,
+      String.raw`a\u0041b`,
+      String.raw`a\U00000041b`,
+      String.raw`a\044b`,
+    ]) {
+      const vars = buildVarValues([
+        { name: 'inner', current: [seq] },
+        { name: 'scope', current: ['$__all'], allValue: '$inner' },
+      ]);
+      const escaped = seq.replaceAll('\\', '\\\\');
+      expect(resolveExpr('up{pod="$scope"}', vars, win)).toBe(`up{pod="${escaped}"}`);
+      expect(resolveExpr("up{pod='$scope'}", vars, win)).toBe(`up{pod='${escaped}'}`);
+      expect(resolveExpr('up{pod=`$scope`}', vars, win)).toBe(`up{pod=\`${seq}\`}`);
+    }
+  });
+
+  it('escapes nested single-value literals once inside label_replace', () => {
+    const vars = buildVarValues([
+      { name: 'inner', current: ['a"b\\c'] },
+      { name: 'mid', current: ['$inner'] },
+      { name: 'scope', current: ['$__all'], allValue: '$mid' },
+      { name: 'whole', current: ['$__all'], allValue: '"$mid"' },
+    ]);
+    const query = (arg: string) => `label_replace(up, "service", ${arg}, "job", "(?P<app>.+)")`;
+    expect(resolveExpr(query('"$scope"'), vars, win)).toBe(query(String.raw`"a\"b\\c"`));
+    expect(resolveExpr(query('$whole'), vars, win)).toBe(query(String.raw`"a\"b\\c"`));
+  });
+
+  it('does not double-escape pre-escaped multi-value variables inside label_replace', () => {
+    const vars = buildVarValues([
+      { name: 'jobs', current: ['a"b', "a'b", 'a\\b', 'a^b', 'a]b', 'c'], multi: true },
+      { name: 'alias', current: ['$jobs'] },
+      { name: 'single', current: ['a"b'] },
+    ]);
+    const expectedDouble = String.raw`a\"b|a'b|a\\\\b|a\\^b|a\\]b|c`;
+    const expectedSingle = String.raw`a"b|a\'b|a\\\\b|a\\^b|a\\]b|c`;
+    const expectedBacktick = String.raw`a"b|a'b|a\\b|a\^b|a\]b|c`;
+    const query = (arg: string) => `label_replace(up, "service", ${arg}, "job", ".*")`;
+
+    expect(resolveExpr(query('"$jobs"'), vars, win)).toBe(query(`"${expectedDouble}"`));
+    expect(resolveExpr(query('"$alias"'), vars, win)).toBe(query(`"${expectedDouble}"`));
+    expect(resolveExpr(query("'$jobs'"), vars, win)).toBe(query(`'${expectedSingle}'`));
+    expect(resolveExpr(query('`$jobs`'), vars, win)).toBe(query('`' + expectedBacktick + '`'));
+    expect(resolveExpr(query('"$single"'), vars, win)).toBe(query(String.raw`"a\"b"`));
+
+    const mutated = Object.assign(
+      buildVarValues([{ name: 'jobs', current: ['a"b', 'c'], multi: true }]),
+      { jobs: 'x"y' },
+    );
+    expect(resolveExpr(query('"$jobs"'), mutated, win)).toBe(query(String.raw`"x\"y"`));
   });
 });
 

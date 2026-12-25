@@ -1346,6 +1346,38 @@ environment:
           usage: mesheryctl environment view --output-format [json|yaml] --save [filepath]
           example: mesheryctl environment view --save "bookInfo.yaml" --output-format yaml
 
+environment-connection:
+  name: environment connection
+  description: List the connections of an environment, assign a connection to it, or remove one from it
+  usage: mesheryctl environment connection [command]
+  subcommands:
+    list:
+      name: list
+      description: List the connections assigned to an environment
+      usage: mesheryctl environment connection list [environmentId] [flags]
+      example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259
+      flags:
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl environment connection list [environmentId] --page [page-number]
+          example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259 --page 2
+        pagesize:
+          name: --pagesize
+          description: Number of connections per page (default 10)
+          usage: mesheryctl environment connection list [environmentId] --pagesize [number]
+          example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259 --pagesize 5
+    add:
+      name: add
+      description: Assign a connection to an environment
+      usage: mesheryctl environment connection add [environmentId] [connectionId]
+      example: mesheryctl environment connection add d56fb25b-f92c-4cd6-821b-2cfd6bb87259 8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b
+    remove:
+      name: remove
+      description: Remove a connection from an environment; the connection itself is not deleted
+      usage: mesheryctl environment connection remove [environmentId] [connectionId]
+      example: mesheryctl environment connection remove d56fb25b-f92c-4cd6-821b-2cfd6bb87259 8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b
+
 connection:
   name: connection
   description: Manage Meshery connections
