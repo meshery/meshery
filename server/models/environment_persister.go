@@ -241,9 +241,15 @@ func (ep *EnvironmentPersister) UpdateEnvironment(environmentID core.Uuid, paylo
 		return nil, err
 	}
 
-	env.Name = payload.Name
-	env.Description = payload.Description
-	env.OrganizationID = core.Uuid(payload.OrgID)
+	if payload.Name != "" {
+		env.Name = payload.Name
+	}
+	if payload.Description != "" {
+		env.Description = payload.Description
+	}
+	if organizationID := core.Uuid(payload.OrgID); organizationID != uuid.Nil {
+		env.OrganizationID = organizationID
+	}
 
 	return ep.UpdateEnvironmentByID(env)
 }

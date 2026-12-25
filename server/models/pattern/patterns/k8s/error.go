@@ -9,7 +9,7 @@ import (
 const (
 	ErrDryRunCode       = "meshery-server-1318"
 	ErrWaitForReadyCode = "meshery-server-1532"
-	ErrCRDNotServedCode = "meshery-server-1536"
+	ErrCRDNotServedCode = "meshery-server-1538"
 )
 
 func ErrDryRun(err error, obj string) error {
@@ -26,9 +26,9 @@ func ErrCRDNotServed(crd, groupVersion string, err error) error {
 		ErrCRDNotServedCode,
 		errors.Alert,
 		[]string{"Custom resource definition is not served by the cluster"},
-		[]string{"The definition was applied, but the cluster does not serve its kind.", missing},
-		[]string{"The names in the definition are already used by another custom resource definition.", "The API server is overloaded."},
-		[]string{"Run `kubectl describe crd` for the definition and check its conditions.", "Deploy the design again."},
+		[]string{"The definition was applied and stays in the cluster, but the cluster does not serve its kind. The custom resources of this kind were not deployed.", missing},
+		[]string{"The names in the definition are already used by another custom resource definition.", "The API server is overloaded.", "The connection is not allowed to read the API group of the definition."},
+		[]string{"Run `kubectl describe crd` for the definition and check its conditions.", "Check that the connection can read the API group, for example with `kubectl get --raw /apis/<group>/<version>`.", "Deploy the design again."},
 	)
 }
 

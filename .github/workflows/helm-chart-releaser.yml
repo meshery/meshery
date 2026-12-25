@@ -73,6 +73,8 @@ jobs:
       run: /usr/bin/python3 install/scripts/test_meshsync_whitelist.py
     - name: Validate operator hook Job names
       run: /usr/bin/python3 install/scripts/test_operator_hook_names.py
+    - name: Validate operator hook image pull secrets
+      run: /usr/bin/python3 install/scripts/test_operator_hook_pull_secrets.py
     - name: Validate operator Ingress backends
       run: /usr/bin/python3 install/scripts/test_operator_ingress.py
     - name: validate meshery-operator

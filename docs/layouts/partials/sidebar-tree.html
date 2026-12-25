@@ -17,7 +17,7 @@
 <div id="td-sidebar-menu" class="td-sidebar__inner{{ if $shouldDelayActive }} d-none{{ end }}">
   {{ if not .Site.Params.ui.sidebar_search_disable -}}
 
-  <form class="td-sidebar__search d-flex align-items-center">
+  <form class="td-sidebar__search d-flex align-items-center" role="search" aria-label="Documentation">
     {{ partial "search-input.html" . }}
     <button class="btn btn-link td-sidebar__toggle" type="button" {{/**/ -}}
       data-bs-toggle="collapse" data-bs-target="#td-section-nav" {{/**/ -}}
@@ -28,7 +28,7 @@
   {{- else -}}
 
   <div id="content-mobile">
-  <form class="td-sidebar__search d-flex align-items-center">
+  <form class="td-sidebar__search d-flex align-items-center" role="search" aria-label="Documentation">
     {{ partial "search-input.html" . }}
     <button class="btn btn-link td-sidebar__toggle" type="button" {{/**/ -}}
       data-bs-toggle="collapse" data-bs-target="#td-section-nav" {{/**/ -}}
@@ -63,6 +63,7 @@
         {{- if .Site.Params.ui.sidebar_search_disable }} td-sidebar-nav--search-disabled{{ end -}}
         {{- if .Site.Params.ui.sidebar_menu_foldable }} foldable-nav{{ end }}" {{/**/ -}}
       id="td-section-nav"
+      aria-label="Sidebar"
       {{- if .Site.Params.ui.sidebar_root_enabled }} data-sidebar-root-id="{{ $sidebarRootID }}"{{ end -}}
       {{- with $treeSrc }} data-sidebar-src="{{ . }}"{{ end -}}
     >

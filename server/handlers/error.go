@@ -252,6 +252,9 @@ const (
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
 	ErrInvalidWaitTimeoutCode     = "meshery-server-1533"
+
+	ErrRelationshipModelNotRegisteredCode = "meshery-server-1536"
+	ErrRegisterRelationshipCode           = "meshery-server-1537"
 )
 
 var (
@@ -1393,5 +1396,32 @@ func ErrInvalidWaitTimeout(value string) error {
 		[]string{fmt.Sprintf("query parameter %q must be a positive duration of at most 30m, got %q", "waitTimeout", value)},
 		[]string{"The value is not a recognized positive duration within the maximum wait"},
 		[]string{"Use a duration such as 90s or 2m, up to 30m, or omit the parameter"},
+	)
+}
+
+// ErrRelationshipModelNotRegistered is returned when a relationship is posted
+// for registration but the model it references is not in the registry.
+func ErrRelationshipModelNotRegistered(name, version string) error {
+	return errors.New(
+		ErrRelationshipModelNotRegisteredCode,
+		errors.Alert,
+		[]string{"The relationship's model is not registered"},
+		[]string{fmt.Sprintf("no registered model matches the relationship's model reference (name %q, model version %q)", name, version)},
+		[]string{"The model has not been registered with this Meshery Server", "The model reference has neither the ID of a registered model nor both a name and a model version", "The model is registered under a different version or by a different kind of registrant", "The model is registered but ignored"},
+		[]string{"Register the model before registering its relationships", "Set the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models", "If the model is ignored, enable it in the registry"},
+	)
+}
+
+// ErrRegisterRelationship is returned when a relationship could not be written
+// to the registry. It omits the cause, which the caller logs, because the error is
+// sent to API clients.
+func ErrRegisterRelationship() error {
+	return errors.New(
+		ErrRegisterRelationshipCode,
+		errors.Alert,
+		[]string{"Could not register the relationship"},
+		[]string{"The relationship could not be written to the registry"},
+		[]string{"The registry datastore could not be written"},
+		[]string{"Check that the Meshery datastore is reachable and not locked, then retry", "If the failure persists, check the Meshery server logs for the underlying database error"},
 	)
 }
