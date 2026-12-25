@@ -83,8 +83,8 @@ mesheryctl system restart --skip-update
 		return err
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		skipUpdateFlag = systemRestartFlags.SkipUpdate
-		providerFlag = systemRestartFlags.Provider
+		systemStart.SkipUpdate = systemRestartFlags.SkipUpdate
+		systemStart.Provider = systemRestartFlags.Provider
 		return restart()
 	},
 }

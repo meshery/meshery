@@ -18,8 +18,10 @@ import (
 	"fmt"
 	"testing"
 
+	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -62,6 +64,28 @@ func TestStartCmdArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStartPreRunEValidatesBoundPlatformFlag(t *testing.T) {
+	platformFlag := startCmd.PersistentFlags().Lookup("platform")
+	require.NotNil(t, platformFlag)
+	originalValue := platformFlag.Value.String()
+	originalChanged := platformFlag.Changed
+	originalSystemStart := systemStart
+	t.Cleanup(func() {
+		_ = platformFlag.Value.Set(originalValue)
+		platformFlag.Changed = originalChanged
+		systemStart = originalSystemStart
+	})
+
+	require.NoError(t, platformFlag.Value.Set("invalid"))
+	platformFlag.Changed = true
+	mesheryctlflags.InitValidators(startCmd)
+
+	err := startCmd.PreRunE(startCmd, nil)
+	require.Error(t, err)
+	assert.Equal(t, utils.ErrFlagsInvalidCode, meshkiterrors.GetCode(err))
+	assert.ErrorContains(t, err, "Invalid value for --platform 'invalid'")
 }
 
 func TestImageRepository(t *testing.T) {
@@ -134,13 +158,13 @@ func TestBuildAllowedDockerServicesPreservesRegistryPort(t *testing.T) {
 	for k, v := range utils.Services {
 		origServices[k] = v
 	}
-	origProviderFlag := providerFlag
+	origProvider := systemStart.Provider
 	t.Cleanup(func() {
 		utils.Services = origServices
-		providerFlag = origProviderFlag
+		systemStart.Provider = origProvider
 	})
 
-	providerFlag = ""
+	systemStart.Provider = ""
 	utils.Services = map[string]utils.Service{
 		"meshery": {
 			Image: "localhost:5000/meshery/meshery:stable-latest",
@@ -171,13 +195,13 @@ func TestBuildAllowedDockerServicesSkipsWatchtowerRewrite(t *testing.T) {
 	for k, v := range utils.Services {
 		origServices[k] = v
 	}
-	origProviderFlag := providerFlag
+	origProvider := systemStart.Provider
 	t.Cleanup(func() {
 		utils.Services = origServices
-		providerFlag = origProviderFlag
+		systemStart.Provider = origProvider
 	})
 
-	providerFlag = ""
+	systemStart.Provider = ""
 	utils.Services = map[string]utils.Service{
 		"meshery": {
 			Image: "localhost:5000/meshery/meshery:stable-latest",

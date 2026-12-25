@@ -44,16 +44,11 @@ type cmdSystemStart struct {
 	SkipUpdate  bool   `json:"skipUpdate" validate:"boolean"`
 	SkipBrowser bool   `json:"skipBrowser" validate:"boolean"`
 	Reset       bool   `json:"reset" validate:"boolean"`
-	Platform    string `json:"platform" validate:"omitempty"`
+	Platform    string `json:"platform" validate:"omitempty,oneof=docker kubernetes"`
 	Provider    string `json:"provider" validate:"omitempty"`
 }
 
 var systemStart cmdSystemStart
-
-var (
-	skipUpdateFlag  bool
-	skipBrowserFlag bool
-)
 
 var startUsageMsg = `Usage: mesheryctl system start [flags]
 Run 'mesheryctl system start --help' to see detailed help message`
@@ -166,7 +161,7 @@ func start() error {
 		return unsupportedPlatformError(currCtx.GetPlatform())
 	}
 
-	if skipBrowserFlag {
+	if systemStart.SkipBrowser {
 		utils.Log.Info("Meshery deployed. Use `mesheryctl system dashboard` to access the UI.")
 		return nil
 	}
@@ -203,24 +198,24 @@ func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, s
 		return nil, nil, "", "", "", err
 	}
 
-	if utils.PlatformFlag != "" {
-		switch utils.PlatformFlag {
+	if systemStart.Platform != "" {
+		switch systemStart.Platform {
 		case platformDocker, platformKubernetes:
-			currCtx.SetPlatform(utils.PlatformFlag)
+			currCtx.SetPlatform(systemStart.Platform)
 		default:
-			return nil, nil, "", "", "", ErrUnsupportedPlatform(utils.PlatformFlag, utils.CfgFile)
+			return nil, nil, "", "", "", ErrUnsupportedPlatform(systemStart.Platform, utils.CfgFile)
 		}
 	}
 
-	if providerFlag != "" {
-		currCtx.SetProvider(providerFlag)
+	if systemStart.Provider != "" {
+		currCtx.SetProvider(systemStart.Provider)
 	}
 
 	if err := config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName()); err != nil {
 		return nil, nil, "", "", "", err
 	}
 
-	if utils.ResetFlag {
+	if systemStart.Reset {
 		if err := resetMesheryConfig(); err != nil {
 			return nil, nil, "", "", "", ErrResetMeshconfig(err)
 		}
@@ -260,7 +255,7 @@ func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		return err
 	}
 
-	if skipUpdateFlag {
+	if systemStart.SkipUpdate {
 		utils.Log.Info("Skipping Meshery update...")
 	} else if err := utils.UpdateMesheryContainers(); err != nil {
 		return ErrUpdateContainers(err)
@@ -372,8 +367,8 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 			service.Environment = upsertServiceEnvVar(service.Environment, pkgconstants.CallbackURLENV, callbackURL)
 
 			providerEnvVar := currCtx.GetProvider()
-			if providerFlag != "" {
-				providerEnvVar = providerFlag
+			if systemStart.Provider != "" {
+				providerEnvVar = systemStart.Provider
 			}
 			service.Environment = upsertServiceEnvVar(service.Environment, pkgconstants.ProviderENV, providerEnvVar)
 			service.Image = fmt.Sprintf("%s:%s-%s", repo, currCtx.GetChannel(), mesheryImageVersion)
@@ -643,11 +638,11 @@ func startKubernetesDeployment(currCtx *config.Context, mesheryImageVersion, cal
 }
 
 func init() {
-	startCmd.PersistentFlags().StringVarP(&utils.PlatformFlag, "platform", "p", "", "platform to deploy Meshery to.")
-	startCmd.Flags().BoolVarP(&skipUpdateFlag, "skip-update", "", false, "(optional) skip checking for new Meshery's container images.")
-	startCmd.Flags().BoolVarP(&utils.ResetFlag, "reset", "", false, "(optional) reset Meshery's configuration file to default settings.")
-	startCmd.Flags().BoolVarP(&skipBrowserFlag, "skip-browser", "", false, "(optional) skip opening of MesheryUI in browser.")
-	startCmd.PersistentFlags().StringVar(&providerFlag, "provider", "", "(optional) Defaults to the provider specified in the current context")
+	startCmd.PersistentFlags().StringVarP(&systemStart.Platform, "platform", "p", "", "platform to deploy Meshery to.")
+	startCmd.Flags().BoolVarP(&systemStart.SkipUpdate, "skip-update", "", false, "(optional) skip checking for new Meshery's container images.")
+	startCmd.Flags().BoolVarP(&systemStart.Reset, "reset", "", false, "(optional) reset Meshery's configuration file to default settings.")
+	startCmd.Flags().BoolVarP(&systemStart.SkipBrowser, "skip-browser", "", false, "(optional) skip opening of MesheryUI in browser.")
+	startCmd.PersistentFlags().StringVar(&systemStart.Provider, "provider", "", "(optional) Defaults to the provider specified in the current context")
 }
 
 // Apply Meshery helm charts
