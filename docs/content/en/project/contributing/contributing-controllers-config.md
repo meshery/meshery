@@ -530,9 +530,11 @@ or reconnect.
 Applies for one connection run one after another, and each one reads the saved
 settings when its turn comes. The retry reads them again for every attempt. The
 settings saved last are therefore the ones that stay on the cluster, also when a
-connect or a mode switch started before that save. A changed `operator.version`
-is deployed in the same turn. An apply that is still waiting when the connection
-is disconnected or leaves operator mode is skipped.
+connect or a mode switch started before that save. The caller's `prepare` step
+reconciles a changed `operator.version` from those same settings, in the same
+turn and under the apply lock; the background retry does not reconcile it. An
+apply that is still waiting when the connection is disconnected or leaves
+operator mode is skipped.
 
 ## Non-layered settings that govern the same components
 
@@ -773,8 +775,9 @@ Unit coverage that exists today:
 - `server/machines/kubernetes/controllers_config_test.go` - the retry for a
   missing target: it applies once the target exists, starts even when another
   target failed, newer settings replace it, and it stops on disconnect, a mode
-  change, or its time limit. Also the order of overlapping applies, and skipping
-  the ones that waited past a disconnect or a mode change.
+  change, or its time limit. Also the order of overlapping applies, skipping
+  the ones that waited past a disconnect or a mode change, and the prepare step
+  reconciling the chart version only when the settings changed.
 
 End-to-end coverage lives in `ui/tests/e2e/controllers-config.spec.ts`, keyed to
 the **Operator, MeshSync & Broker Settings** Test Plan Test Group via the Allure
