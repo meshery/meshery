@@ -127,6 +127,15 @@ mesheryctl registry purge --retain 2 -y
 		if err != nil {
 			return ErrPurgeReadModelsDir(err, modelsDir)
 		}
+		for _, name := range strings.Split(purgeExclude, ",") {
+			name = strings.TrimSpace(name)
+			if name == "" || slices.Contains(alwaysExcludedModels, name) {
+				continue
+			}
+			if !slices.Contains(plan.scannedModels, name) {
+				return utils.ErrInvalidArgument(fmt.Errorf("no model named %q found under %s, nothing was deleted", name, modelsDir))
+			}
+		}
 		utils.Log.Info(fmt.Sprintf("Found ./models directory at %s", modelsDir))
 
 		printPurgePlan(plan)
