@@ -241,6 +241,18 @@ func TestHandlers_TypedNilProviderPrecedence(t *testing.T) {
 					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusUnauthorized, rr.Code, rr.Body.String())
 				}
 			})
+
+			t.Run("handlePatternPOST nil logger with typed-nil provider", func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, "/api/pattern", bytes.NewReader([]byte(`{invalid-json`)))
+				h.handlePatternPOST(rr, req, nil, &models.User{}, tc.provider)
+				if rr.Code != http.StatusInternalServerError {
+					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusInternalServerError, rr.Code, rr.Body.String())
+				}
+				if !strings.Contains(rr.Body.String(), ErrNilProviderCode) {
+					t.Fatalf("expected body to contain %q, got %s", ErrNilProviderCode, rr.Body.String())
+				}
+			})
 		})
 	}
 }
@@ -277,6 +289,9 @@ func TestEventHelpers_NilAndTypedNilProvider(t *testing.T) {
 				if rr.Code != http.StatusInternalServerError {
 					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusInternalServerError, rr.Code, rr.Body.String())
 				}
+				if !strings.Contains(rr.Body.String(), ErrRetrieveUserTokenCode) {
+					t.Fatalf("expected body to contain %q, got %s", ErrRetrieveUserTokenCode, rr.Body.String())
+				}
 			})
 
 			t.Run("logErrorParsingRequestBody", func(t *testing.T) {
@@ -284,6 +299,9 @@ func TestEventHelpers_NilAndTypedNilProvider(t *testing.T) {
 				h.logErrorParsingRequestBody(rr, tc.provider, sampleErr, userID, eventBuilder)
 				if rr.Code != http.StatusBadRequest {
 					t.Fatalf("expected status %d, got %d (body: %s)", http.StatusBadRequest, rr.Code, rr.Body.String())
+				}
+				if !strings.Contains(rr.Body.String(), ErrRequestBodyCode) {
+					t.Fatalf("expected body to contain %q, got %s", ErrRequestBodyCode, rr.Body.String())
 				}
 			})
 
