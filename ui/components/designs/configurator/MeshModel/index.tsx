@@ -29,17 +29,6 @@ import useDesignLifecycle from './hooks/useDesignLifecycle';
 import { useRouter } from 'next/router';
 import { useTheme } from '@sistent/sistent';
 import { Keys } from '@meshery/schemas/permissions';
-import type {
-  MesheryPattern,
-  PatternSubmitPayload,
-  SelectedPatternState,
-} from '../../../../types/patterns';
-
-export interface DesignConfiguratorProps {
-  pattern?: MesheryPattern | null | undefined;
-  show?: React.Dispatch<React.SetStateAction<SelectedPatternState>> | undefined;
-  onSubmit?: ((payload: PatternSubmitPayload) => Promise<void> | void) | undefined;
-}
 
 const ScrollContainer = styled('div')({
   overflowY: 'auto',
@@ -47,7 +36,7 @@ const ScrollContainer = styled('div')({
   height: '58.5vh',
 });
 
-export default function DesignConfigurator(_props: DesignConfiguratorProps = {}) {
+export default function DesignConfigurator() {
   const [selectedCategory, setSelectedCategory] = useState('');
   const [selectedModel, setSelectedModel] = useState('');
   const { models, meshmodelComponents, getModelFromCategory, getComponentsFromModel, categories } =

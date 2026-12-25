@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EVENT_TYPES } from '../../../lib/event-types';
 import type {
   MesheryPattern,
   MesheryPatternGridProps,
@@ -68,9 +69,7 @@ vi.mock('./MesheryPatternCard', () => ({
 }));
 
 vi.mock('../configurator/MeshModel', () => ({
-  default: ({ pattern }: { pattern?: MesheryPattern | null }) => (
-    <div data-testid="design-configurator">{pattern?.name ?? 'none'}</div>
-  ),
+  default: () => <div data-testid="design-configurator" />,
 }));
 
 vi.mock('../PublishDesignModal', () => ({
@@ -195,8 +194,31 @@ describe('MesheryPatternGridView', () => {
       />,
     );
 
-    expect(screen.getByTestId('design-configurator')).toHaveTextContent('Istio Mesh');
+    expect(screen.getByTestId('design-configurator')).toBeInTheDocument();
     expect(screen.queryByTestId('meshery-patterns-grid')).not.toBeInTheDocument();
+  });
+
+  it('does not call downloadContent and notifies with error when exporting a design without an id', async () => {
+    const user = userEvent.setup();
+    const patternWithoutId: MesheryPattern = {
+      name: 'Unnamed Mesh',
+      patternFile: '{"name":"Unnamed Mesh"}',
+      visibility: 'private',
+    };
+    render(<MesheryPatternGrid {...createBaseProps({ patterns: [patternWithoutId] })} />);
+
+    await user.click(screen.getByRole('button', { name: 'Download Unnamed Mesh' }));
+    expect(screen.getByTestId('export-design-modal')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Confirm Export' }));
+    expect(downloadContentMock).not.toHaveBeenCalled();
+    expect(notifyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Error downloading "Unnamed Mesh" design',
+        event_type: EVENT_TYPES.ERROR,
+        details: 'Missing design id',
+      }),
+    );
   });
 
   it('triggers ExportDesignModal download and notifies on success', async () => {

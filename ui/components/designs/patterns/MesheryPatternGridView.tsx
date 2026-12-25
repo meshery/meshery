@@ -160,8 +160,11 @@ function MesheryPatternGrid({
     updateProgress({ showProgress: true });
     const targetDesign = design as MesheryPattern | null;
     try {
-      const id = targetDesign?.id ?? '';
-      const name = targetDesign?.name ?? '';
+      if (!targetDesign?.id) {
+        throw new Error('Missing design id');
+      }
+      const id = targetDesign.id;
+      const name = targetDesign.name ?? '';
       await downloadContent({ id, name, type: 'pattern', source_type, params });
       notify({ message: `"${name}" design downloaded`, event_type: EVENT_TYPES.INFO });
     } catch (e) {
@@ -194,18 +197,12 @@ function MesheryPatternGrid({
 
   return (
     <div>
-      {selectedPattern.show && (
-        <DesignConfigurator
-          pattern={selectedPattern.pattern}
-          show={setSelectedPattern}
-          onSubmit={handleSubmit}
-        />
-      )}
+      {selectedPattern.show && <DesignConfigurator />}
       {!selectedPattern.show && (
         <Grid2 container spacing={3} size="grow" data-testid={testId}>
-          {patterns.map((pattern) => (
+          {patterns.map((pattern, index) => (
             <PatternCardGridItem
-              key={pattern.id ?? pattern.name}
+              key={pattern.id ?? `${pattern.name}-${index}`}
               user={user}
               pattern={pattern}
               handleClone={() => handleClone(pattern.id ?? '', pattern.name)}
