@@ -14,7 +14,7 @@ Manage environments
 
 ## Synopsis
 
-Create, delete, list of view details of environment(s) of a specific organization
+Create, update, delete, list or view details of environment(s) of a specific organization
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
