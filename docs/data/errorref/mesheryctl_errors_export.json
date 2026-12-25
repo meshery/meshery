@@ -2468,6 +2468,15 @@
         "short_description": "Failed to clone design",
         "probable_cause": "The design does not exist or is not visible to you\n Meshery Server is not running or not reachable",
         "suggested_remediation": "Check the design name or ID with `mesheryctl design list`\n Start Meshery Server and try again"
+      },
+      "1298": {
+        "name": "ErrCloneFilterCode",
+        "code": "1298",
+        "severity": "Alert",
+        "long_description": "Meshery Server could not clone filter",
+        "short_description": "Failed to clone filter",
+        "probable_cause": "The filter does not exist or is not visible to you, or Meshery Server could not be reached",
+        "suggested_remediation": "Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`"
       }
     }
   }

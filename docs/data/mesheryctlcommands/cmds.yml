@@ -908,6 +908,17 @@ filter:
   usage: mesheryctl filter [command] or
   example: mesheryctl filter list
   subcommands:
+    clone:
+      name: clone
+      description: Make a private copy of a filter stored in Meshery
+      usage: mesheryctl filter clone [filter-name | ID] [flags]
+      example: mesheryctl filter clone RolloutAndIstio
+      flags:
+        name:
+          name: -n, --name
+          description: (optional) name of the copy (default "[filter-name] (Copy)")
+          usage: mesheryctl filter clone [filter-name | ID] --name [new-name]
+          example: mesheryctl filter clone RolloutAndIstio --name rollout-staging
     import:
       name: import
       description: Upload WASM filter file to Meshery Server
