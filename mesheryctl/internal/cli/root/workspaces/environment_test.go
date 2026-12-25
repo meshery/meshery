@@ -17,6 +17,8 @@ package workspaces
 import (
 	"errors"
 	"fmt"
+	"github.com/jarcoal/httpmock"
+	"net/http"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -176,5 +178,27 @@ func TestErrWorkspaceEnvironmentNamesBothIDs(t *testing.T) {
 	}
 	if got := meshkiterrors.GetCode(err); got != ErrWorkspaceEnvironmentCode {
 		t.Errorf("code = %q, want %q", got, ErrWorkspaceEnvironmentCode)
+	}
+}
+
+// A 404 on a list page is a refusal and names the workspace; a 500, which the
+// pagination helper wraps without saying what failed, keeps its own error.
+func TestWorkspaceEnvironmentListFailureKeepsItsError(t *testing.T) {
+	for status, refusal := range map[int]bool{404: true, 500: false} {
+		testContext := utils.InitTestEnvironment(t)
+		utils.TokenFlag = utils.GetToken(t)
+		_ = utils.SetupMeshkitLoggerTesting(t, false)
+		httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/workspaces/"+workspaceTestID+"/environments?page=0&pagesize=10",
+			httpmock.NewStringResponder(status, "failed"))
+		WorkSpaceCmd.SetArgs([]string{"environment", "list", workspaceTestID})
+		err := WorkSpaceCmd.Execute()
+		utils.ResetCommandFlags(WorkSpaceCmd, t)
+		utils.StopMockery(t)
+		if err == nil {
+			t.Fatalf("status %d: expected an error", status)
+		}
+		if got := meshkiterrors.GetCode(err); (got == ErrWorkspaceEnvironmentCode) != refusal {
+			t.Errorf("status %d: got %s, want a refusal: %v (%v)", status, got, refusal, err)
+		}
 	}
 }

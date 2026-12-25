@@ -170,11 +170,12 @@ func workspaceEnvironmentArgs(args []string, want int, usage string) error {
 }
 
 // isServerRefusal reports whether err is Meshery Server turning the request
-// down (a 404 or another failed status, also when paging wrapped it). Login,
-// network and server-side failures keep their own code and remedy instead.
+// down (a 404 or another failed status). Login, network and internal server
+// errors keep their own code and remedy, and so does a list page that failed:
+// the pagination error does not say which of these it was.
 func isServerRefusal(err error) bool {
 	switch meshkiterrors.GetCode(err) {
-	case utils.ErrFailReqStatusCode, utils.ErrNotFoundCode, display.ErrPaginationCode:
+	case utils.ErrFailReqStatusCode, utils.ErrNotFoundCode:
 		return true
 	}
 	return false
