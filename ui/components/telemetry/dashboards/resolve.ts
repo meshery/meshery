@@ -44,7 +44,9 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
       .filter((v) => v.type !== 'datasource')
       .map((v) => {
         const custom = v.current?.[0] === ALL_VALUE ? v.allValue : undefined;
-        const current = (v.current ?? []).filter((value) => value && value !== ALL_VALUE);
+        const current = (v.current ?? []).filter(
+          (value) => value !== ALL_VALUE && (value !== '' || v.type === 'textbox'),
+        );
         return [v.name, { current, custom }] as const;
       }),
   );

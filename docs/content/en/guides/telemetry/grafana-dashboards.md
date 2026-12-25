@@ -102,6 +102,7 @@ The dashboard library remains available for browsing while pin edits are disable
   datasource of another type. If the catalog fails to load, Charts shows the
   error and a **Retry** control instead of treating the catalog as empty.
 - For **template variables** such as `$job`, Meshery uses the saved selection.
+  A text box saved as an empty string inserts no characters: `api${suffix}` becomes `api`.
   If the first selection is **All** and the variable has a **Custom all value**,
   Meshery uses that value. Otherwise it ignores **All**, passes a single
   selected value through unchanged, and joins multiple selections as regex

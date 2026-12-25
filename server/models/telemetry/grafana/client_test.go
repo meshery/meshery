@@ -251,7 +251,7 @@ func TestCurrentValues(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := currentValues(json.RawMessage(tc.raw)); !reflect.DeepEqual(got, tc.want) {
+			if got := currentValues(json.RawMessage(tc.raw), "query"); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("currentValues(%s) = %#v, want %#v", tc.raw, got, tc.want)
 			}
 		})
@@ -476,7 +476,10 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 			{"name":"node","label":"Node","type":"query","query":"up","multi":true,"includeAll":true,
 				"current":{"value":["n1","n2"]}},
 			{"name":"job","type":"custom","query":{"query":"a,b"},"current":{"value":"a"}},
-			{"name":"Deployment","type":"query","includeAll":true,"allValue":"()","current":{"value":"$__all"}}
+			{"name":"Deployment","type":"query","includeAll":true,"allValue":"()","current":{"value":"$__all"}},
+			{"name":"suffix","type":"textbox","current":{"value":""}},
+			{"name":"missing","type":"textbox"},
+			{"name":"null","type":"textbox","current":{"value":null}}
 		]}}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(body))
@@ -487,9 +490,18 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetBoard: %v", err)
 	}
-	if len(board.TemplateVars) != 3 {
-		t.Fatalf("expected 3 template vars, got %d", len(board.TemplateVars))
+	if len(board.TemplateVars) != 6 {
+		t.Fatalf("expected 6 template vars, got %d", len(board.TemplateVars))
 	}
+	if got := board.TemplateVars[3].Current; !reflect.DeepEqual(got, []string{""}) {
+		t.Errorf("empty text box current = %#v, want one empty string", got)
+	}
+	for _, variable := range board.TemplateVars[4:] {
+		if len(variable.Current) != 0 {
+			t.Errorf("%s current = %#v, want no selection", variable.Name, variable.Current)
+		}
+	}
+
 	node := board.TemplateVars[0]
 	if !node.Multi || !node.IncludeAll || node.Query != "up" {
 		t.Errorf("unexpected node var: %+v", node)

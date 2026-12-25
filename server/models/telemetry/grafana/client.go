@@ -487,7 +487,7 @@ func normalizeBoard(d rawDashboard) *Board {
 			Multi:      rv.Multi,
 			IncludeAll: rv.IncludeAll,
 			AllValue:   rv.AllValue,
-			Current:    currentValues(rv.Current.Value),
+			Current:    currentValues(rv.Current.Value, rv.Type),
 		})
 	}
 	return board
@@ -594,16 +594,16 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 
 // currentValues flattens a template variable's "current.value", which may be a
 // single string or an array of strings, into a string slice.
-func currentValues(raw json.RawMessage) []string {
+func currentValues(raw json.RawMessage, variableType string) []string {
 	if len(raw) == 0 {
 		return nil
 	}
-	var s string
+	var s *string
 	if err := json.Unmarshal(raw, &s); err == nil {
-		if s == "" {
+		if s == nil || (*s == "" && variableType != "textbox") {
 			return nil
 		}
-		return []string{s}
+		return []string{*s}
 	}
 	var arr []string
 	if err := json.Unmarshal(raw, &arr); err == nil {

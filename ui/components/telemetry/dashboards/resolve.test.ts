@@ -29,6 +29,18 @@ describe('buildVarValues', () => {
     });
   });
 
+  it.each<[Omit<TemplateVar, 'name'>, string]>([
+    [{ type: 'textbox', current: [''] }, 'api'],
+    [{ type: 'textbox', current: ['-blue'] }, 'api-blue'],
+    [{ type: 'textbox' }, 'api.*'],
+    [{ type: 'query', current: [''] }, 'api.*'],
+  ])('resolves a saved suffix %j to %s', (variable, matcher) => {
+    const values = buildVarValues([{ name: 'suffix', ...variable }]);
+    expect(resolveExpr('sum(up{job=~"api${suffix}"})', values, win)).toBe(
+      `sum(up{job=~"${matcher}"})`,
+    );
+  });
+
   it('keeps the caller’s variable order when building references', () => {
     const names = ['a', 'alphabet'];
     variableReferences(names);
