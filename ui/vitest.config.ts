@@ -13,6 +13,7 @@ export default defineConfig({
     css: false,
     typecheck: {
       enabled: true,
+      tsconfig: './tsconfig.typecheck.json',
       include: ['types/patterns.test.ts'],
     },
     // @mui/x-internals ships ESM that imports a directory path from

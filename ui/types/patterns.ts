@@ -1,7 +1,23 @@
 import type React from 'react';
 import type { v1beta2, v1beta3 } from '@meshery/schemas';
-import type { OwnerProfile } from '@/utils/hooks/useResourceOwner';
-import type { PublishDesignFormSchema } from '@/components/designs/PublishDesignModal';
+
+/**
+ * Owner profile shape shared by resource-owner hooks and pattern types.
+ */
+export type OwnerProfile = {
+  id?: string;
+  firstName?: string;
+  lastName?: string;
+  avatarUrl?: string;
+};
+
+/**
+ * RJSF + UI schema bundle accepted by `PublishDesignModal`.
+ */
+export interface PublishDesignFormSchema {
+  rjsfSchema?: object;
+  uiSchema?: object;
+}
 
 /**
  * Structured Meshery Design (PatternFile) definition sourced from `@meshery/schemas`.
