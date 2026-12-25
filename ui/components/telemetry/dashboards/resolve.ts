@@ -79,6 +79,7 @@ export function buildVarValues(templateVars: TemplateVar[] = []): VariableValues
           bracketFormat,
           bare,
         ]: RegExpExecArray): CustomAllPart[] => {
+          charge(parents.length);
           const name = (braced ?? bracketed ?? bare)!;
           const { current, custom } = variables.get(name)!;
           if (parents.includes(name))

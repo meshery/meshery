@@ -1,7 +1,7 @@
 /* eslint-disable max-lines */
 import { describe, expect, it } from 'vitest';
 import { buildVarValues, resolveDatasource, resolveDatasourceUid, resolveExpr } from './resolve';
-import { variableReferences } from '../common/promql';
+import { type RenderCustomAll, variableReferences } from '../common/promql';
 import type { Datasource, TemplateVar, TimeWindow } from './types';
 
 const win: TimeWindow = { start: 1000, end: 4600, step: 15 };
@@ -166,6 +166,40 @@ describe('buildVarValues', () => {
         'Grafana variable expansion exceeds the query limit',
       );
     }
+  });
+
+  it('counts escape growth from both saved and inline literals only on promotion', () => {
+    // Leave a small allowance so this exercises the real counter with short inputs.
+    const reserve: RenderCustomAll = (_quote, _window, charge) => {
+      charge(0, 1_048_576 - 100, 0);
+      return { value: 'ok', regex: 'ok', pattern: false };
+    };
+    const dots = '.'.repeat(60);
+    const vars = { reserve, alias: dots, jobs: 'api|web' };
+    const query = (body: string) => `up{first="$reserve",job="${body}"}`;
+    expect(resolveExpr(query('$alias'), vars, win)).toBe(`up{first="ok",job="${dots}"}`);
+    for (const body of ['$alias$jobs', dots + '$jobs']) {
+      expect(() => resolveExpr(query(body), vars, win)).toThrow(
+        'expansion exceeds the query limit',
+      );
+    }
+  });
+
+  it('counts terminal unset and cyclic Custom All substitutions', () => {
+    const { scope } = buildVarValues([
+      { name: 'scope', current: ['$__all'], allValue: '${unset}${scope}' },
+      { name: 'unset', current: [] },
+    ]);
+    if (typeof scope !== 'function') throw new Error('Expected a Custom All renderer');
+    let work = 0;
+    scope(
+      '"',
+      (text) => text,
+      (_depth, _size, units = 1) => {
+        work += units;
+      },
+    );
+    expect(work).toBeGreaterThanOrEqual(3); // Template entry and both terminal references.
   });
 
   it('charges a quoted exact matcher name once', () => {

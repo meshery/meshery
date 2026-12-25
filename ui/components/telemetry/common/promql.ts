@@ -471,15 +471,20 @@ export function resolveExpr(expr: string, varValues: VariableValues, window: Tim
 
     let fixed = '';
     let result = '';
-    const literal = () => quotedRegexValue(stringValue(quote + fixed + quote), quote);
+    const escapeLiteral = (text: string, decode: boolean) => {
+      const escaped = quotedRegexValue(decode ? stringValue(quote + text + quote) : text, quote);
+      charge(0, Math.max(0, escaped.length - text.length), 0);
+      return escaped;
+    };
+    const literal = () => escapeLiteral(fixed, true);
     for (const part of parts) {
       if (typeof part === 'string') {
         fixed += part;
       } else if (!('regex' in part)) {
-        result += literal() + quotedRegexValue(part.value, quote);
+        result += literal() + escapeLiteral(part.value, false);
         fixed = '';
       } else if (!part.pattern) {
-        result += literal() + quotedRegexValue(stringValue(quote + part.value + quote), quote);
+        result += literal() + escapeLiteral(part.value, true);
         fixed = '';
       } else {
         result +=
