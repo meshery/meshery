@@ -106,12 +106,30 @@ The dashboard library remains available for browsing while pin edits are disable
   Meshery uses that value. Otherwise it ignores **All**, passes a single
   selected value through unchanged, and joins multiple selections as regex
   alternatives, escaping each to match literally. With no values left, it uses
-  `.*`.
+  `.*`. Inside a `label_replace` replacement string, Meshery escapes quotes,
+  backslashes, and line feeds for `"` and `'` delimiters (preserving hex,
+  Unicode, and octal escapes after an odd number of backslashes) in ordinary
+  variable values, single-value selections referenced by Custom all values, and
+  repeated cyclic references. It resolves variable references before escaping
+  or checking for embedded backticks, preserves outer delimiters supplied by
+  inner or split Custom all values, and avoids double-escaping multi-value
+  selections. Raw backtick-quoted replacements preserve literal line feeds, and
+  an embedded backtick in one (including Custom all values) fails that target
+  with an error instead of breaking the dashboard.
 - For exact label matchers, a plain Custom all value such as `api.v1` keeps `=`
   or `!=`. Values with regex operators such as `prod-.*` use `=~` or `!~`. Fixed
   text around the variable still matches literally, including in matchers with
-  PromQL comments. Use an explicit regex matcher when a dot by itself should act
-  as a wildcard.
+  PromQL comments. Single-value selections referenced by a Custom all value also
+  match literally: Meshery escapes quotes, backslashes (including escape-like
+  sequences such as `\x22`), and line feeds verbatim in `"` and `'` exact
+  matchers, escapes them as literal regex text when the matcher upgrades to `=~`
+  or `!~`, and leaves backtick-quoted matchers unescaped except for those
+  upgraded literal segments, failing that target with an error if interpolation
+  leaves an embedded backtick in the resolved raw string (including `=~`, `!~`,
+  upgraded Custom all values, backtick-quoted label names, and unquoted
+  matcher values and label names when an interpolated value or the combined
+  result is wrapped in backticks). Use an explicit
+  regex matcher when a dot by itself should act as a wildcard.
 - A **Custom all value** can reference other variables. Meshery follows
   references in each saved selection regardless of declaration order. If a
   reference forms a cycle, expansion stops at the repeated variable. For
@@ -120,9 +138,9 @@ The dashboard library remains available for browsing while pin edits are disable
   to match either region as `(us|eu)`.
 - If a query fails or its result is missing, the panel shows any available
   data points alongside “Some panel queries failed.” followed by the error
-  detail, including every distinct target datasource-resolution error. An
-  unsupported stat panel with available points shows its calculation message
-  alongside that warning.
+  detail, including every distinct target datasource- or expression-resolution
+  error. An unsupported stat panel with available points shows its calculation
+  message alongside that warning.
   If a query fails and the panel has no data points, it shows the full query
   error when available, or “Failed to load panel data” otherwise. This error takes
   precedence over the calculation message in that state.
