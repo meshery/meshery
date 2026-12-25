@@ -1056,7 +1056,7 @@ registry:
           example: mesheryctl registry purge --retain 3
         exclude:
           name: --exclude
-          description: Comma-delimited list of additional model names to exclude from purging
+          description: Comma-delimited list of model names to exclude; names other than the always-excluded models must match a folder under ./models
           usage: mesheryctl registry purge --exclude [model-name,...]
           example: mesheryctl registry purge --exclude aws-ec2-controller,cilium
         dry-run:
