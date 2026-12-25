@@ -1198,6 +1198,185 @@ func TestReplaceSeededPatterns_DuplicatePublishedNamesRemapMappings(t *testing.T
 	}
 }
 
+// catalogDesignWithID returns a catalog design whose display name is shared
+// with another catalog entry but whose top-level design ID and embedded name
+// identify the exact entry.
+func catalogDesignWithID(designID uuid.UUID, embeddedName string) string {
+	design := strings.Replace(persisterTestDesign, "00000000-0000-0000-0000-000000000000", designID.String(), 1)
+	return strings.Replace(design, "name: persister-test", "name: "+embeddedName, 1)
+}
+
+func TestReplaceSeededPatterns_DuplicateNamesPairByCatalogDesignID(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	if err := db.AutoMigrate(&schemasWorkspace.WorkspacesDesignsMapping{}); err != nil {
+		t.Fatalf("migrate workspace design mappings: %v", err)
+	}
+
+	type catalogEntry struct {
+		rowID        uuid.UUID
+		designID     uuid.UUID
+		embeddedName string
+		workspaceID  uuid.UUID
+	}
+	first := catalogEntry{
+		rowID:        uuid.Must(uuid.NewV4()),
+		designID:     uuid.Must(uuid.NewV4()),
+		embeddedName: "catalog-first",
+		workspaceID:  uuid.Must(uuid.NewV4()),
+	}
+	second := catalogEntry{
+		rowID:        uuid.Must(uuid.NewV4()),
+		designID:     uuid.Must(uuid.NewV4()),
+		embeddedName: "catalog-second",
+		workspaceID:  uuid.Must(uuid.NewV4()),
+	}
+
+	// Store the entries in the opposite order from the incoming catalog so a
+	// name-only pairing would swap their preserved IDs.
+	for _, entry := range []catalogEntry{second, first} {
+		pattern := MesheryPattern{
+			ID:          &entry.rowID,
+			Name:        "catalog-demo",
+			PatternFile: catalogDesignWithID(entry.designID, entry.embeddedName),
+			Visibility:  Published,
+		}
+		if err := db.Create(&pattern).Error; err != nil {
+			t.Fatalf("store %s: %v", entry.embeddedName, err)
+		}
+	}
+
+	wp := &WorkspacePersister{DB: &database.Handler{DB: db}}
+	for _, entry := range []catalogEntry{first, second} {
+		if _, err := wp.AddDesignToWorkspace(entry.workspaceID, entry.rowID); err != nil {
+			t.Fatalf("assign %s to workspace: %v", entry.embeddedName, err)
+		}
+	}
+
+	seeded := make([]*MesheryPattern, 0, 2)
+	for _, entry := range []catalogEntry{first, second} {
+		id := uuid.Must(uuid.NewV4())
+		seeded = append(seeded, &MesheryPattern{
+			ID:          &id,
+			Name:        "catalog-demo",
+			PatternFile: catalogDesignWithID(entry.designID, entry.embeddedName),
+			Visibility:  Published,
+		})
+	}
+	if err := mpp.ReplaceSeededPatterns(seeded); err != nil {
+		t.Fatalf("reseed duplicate catalog names: %v", err)
+	}
+
+	for _, entry := range []catalogEntry{first, second} {
+		var stored MesheryPattern
+		if err := db.First(&stored, "id = ?", entry.rowID).Error; err != nil {
+			t.Fatalf("load preserved row for %s: %v", entry.embeddedName, err)
+		}
+		pf, err := patterns.GetPatternFormat(stored.PatternFile)
+		if err != nil {
+			t.Fatalf("parse stored design for %s: %v", entry.embeddedName, err)
+		}
+		if pf.ID != entry.designID || pf.Name != entry.embeddedName {
+			t.Errorf("row %s content = (designID=%s, name=%q), want (%s, %q)", entry.rowID, pf.ID, pf.Name, entry.designID, entry.embeddedName)
+		}
+
+		raw, err := wp.GetWorkspaceDesigns(entry.workspaceID, "", "", "0", "10", `{"assigned":true}`, nil)
+		if err != nil {
+			t.Fatalf("list workspace designs for %s: %v", entry.embeddedName, err)
+		}
+		var page schemasWorkspace.MesheryDesignPage
+		if err := json.Unmarshal(raw, &page); err != nil {
+			t.Fatalf("decode workspace design page for %s %s: %v", entry.embeddedName, raw, err)
+		}
+		if page.TotalCount != 1 || len(page.Designs) != 1 {
+			t.Fatalf("workspace designs for %s = (totalCount=%d, len=%d), want (1, 1)", entry.embeddedName, page.TotalCount, len(page.Designs))
+		}
+		design := page.Designs[0]
+		if design.ID != entry.rowID || design.PatternFile == nil ||
+			design.PatternFile.ID != entry.designID || design.PatternFile.Name != entry.embeddedName {
+			t.Errorf("workspace %s resolved to design (rowID=%s, patternFile=%+v), want (rowID=%s, designID=%s, name=%q)",
+				entry.workspaceID, design.ID, design.PatternFile, entry.rowID, entry.designID, entry.embeddedName)
+		}
+	}
+}
+
+func TestReplaceSeededPatterns_RemovedDuplicateNameDesignDropsMappingsWithoutReassigning(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	if err := db.AutoMigrate(&schemasWorkspace.WorkspacesDesignsMapping{}); err != nil {
+		t.Fatalf("migrate workspace design mappings: %v", err)
+	}
+
+	keptRowID := uuid.Must(uuid.NewV4())
+	keptDesignID := uuid.Must(uuid.NewV4())
+	removedRowID := uuid.Must(uuid.NewV4())
+	removedDesignID := uuid.Must(uuid.NewV4())
+	for _, entry := range []struct {
+		rowID        uuid.UUID
+		designID     uuid.UUID
+		embeddedName string
+	}{
+		{removedRowID, removedDesignID, "catalog-removed"},
+		{keptRowID, keptDesignID, "catalog-kept"},
+	} {
+		pattern := MesheryPattern{
+			ID:          &entry.rowID,
+			Name:        "catalog-demo",
+			PatternFile: catalogDesignWithID(entry.designID, entry.embeddedName),
+			Visibility:  Published,
+		}
+		if err := db.Create(&pattern).Error; err != nil {
+			t.Fatalf("store %s: %v", entry.embeddedName, err)
+		}
+	}
+
+	wp := &WorkspacePersister{DB: &database.Handler{DB: db}}
+	keptWorkspace := uuid.Must(uuid.NewV4())
+	removedWorkspace := uuid.Must(uuid.NewV4())
+	if _, err := wp.AddDesignToWorkspace(keptWorkspace, keptRowID); err != nil {
+		t.Fatalf("assign kept design to workspace: %v", err)
+	}
+	if _, err := wp.AddDesignToWorkspace(removedWorkspace, removedRowID); err != nil {
+		t.Fatalf("assign removed design to workspace: %v", err)
+	}
+
+	seedID := uuid.Must(uuid.NewV4())
+	if err := mpp.ReplaceSeededPatterns([]*MesheryPattern{{
+		ID:          &seedID,
+		Name:        "catalog-demo",
+		PatternFile: catalogDesignWithID(keptDesignID, "catalog-kept"),
+		Visibility:  Published,
+	}}); err != nil {
+		t.Fatalf("reseed catalog: %v", err)
+	}
+
+	var stored MesheryPattern
+	if err := db.First(&stored, "id = ?", keptRowID).Error; err != nil {
+		t.Fatalf("load preserved kept row: %v", err)
+	}
+	pf, err := patterns.GetPatternFormat(stored.PatternFile)
+	if err != nil {
+		t.Fatalf("parse kept design: %v", err)
+	}
+	if pf.ID != keptDesignID || pf.Name != "catalog-kept" {
+		t.Errorf("kept row content = (designID=%s, name=%q), want (%s, %q)", pf.ID, pf.Name, keptDesignID, "catalog-kept")
+	}
+
+	var keptMappings []schemasWorkspace.WorkspacesDesignsMapping
+	if err := db.Where("workspace_id = ?", keptWorkspace).Find(&keptMappings).Error; err != nil {
+		t.Fatalf("load kept workspace mappings: %v", err)
+	}
+	if len(keptMappings) != 1 || keptMappings[0].DesignID != keptRowID {
+		t.Errorf("kept workspace mappings = %+v, want one mapping to %s", keptMappings, keptRowID)
+	}
+
+	var removedMappings []schemasWorkspace.WorkspacesDesignsMapping
+	if err := db.Where("workspace_id = ?", removedWorkspace).Find(&removedMappings).Error; err != nil {
+		t.Fatalf("load removed workspace mappings: %v", err)
+	}
+	if len(removedMappings) != 0 {
+		t.Errorf("removed workspace mappings = %+v, want none: the removed catalog entry must not be reassigned to a same-name design", removedMappings)
+	}
+}
+
 func TestReplaceSeededPatterns_ConcurrentWriterDoesNotFailReseed(t *testing.T) {
 	path := filepath.ToSlash(filepath.Join(t.TempDir(), "reseed.db"))
 	db, err := gorm.Open(sqlite.Open("file:"+path+"?_busy_timeout=10000&_journal_mode=WAL"), &gorm.Config{})

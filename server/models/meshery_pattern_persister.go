@@ -603,23 +603,38 @@ func (mpp *MesheryPatternPersister) SaveMesheryPatterns(mesheryPatterns []Mesher
 	return marshalMesheryPatterns(finalPatterns), mpp.DB.Create(finalPatterns).Error
 }
 
+// publishedDesignID returns the stable catalog design ID embedded in a
+// pattern's PatternFile, if present.
+func publishedDesignID(pattern *MesheryPattern) (uuid.UUID, bool) {
+	if pattern == nil || strings.TrimSpace(pattern.PatternFile) == "" {
+		return uuid.Nil, false
+	}
+	pf, err := patterns.GetPatternFormat(pattern.PatternFile)
+	if err != nil || pf == nil || pf.ID == uuid.Nil {
+		return uuid.Nil, false
+	}
+	return pf.ID, true
+}
+
 // ReplaceSeededPatterns makes the published designs in the database mirror the
 // supplied set, which SeedContent derives from the on-disk catalog directory.
 //
-// A supplied design reuses an existing published design's row ID when they
-// share a name, so workspace mappings keyed by design_id keep resolving to the
-// reseeded design after a catalog reload. If duplicate published rows share a
-// name, each supplied design with that name reuses one of their IDs; remaining
-// IDs are dropped and mappings to them are remapped to the retained ID, or
-// removed if no supplied design uses the name. Replacement still drops designs
-// whose catalog file has since been removed upstream, which an upsert would
-// leave orphaned; delete and inserts share one transaction so a failure part-way
-// through rolls back, rather than committing the delete and leaving the catalog
-// empty.
+// A supplied design reuses an existing published design's row ID when their
+// catalog design IDs parsed from PatternFile match, so workspace mappings
+// keyed by design_id keep resolving to the reseeded design after a catalog
+// reload. Content without a design ID falls back to matching by name. If
+// duplicate published rows share a name, each supplied design reuses at most
+// one of their IDs; remaining IDs are dropped and mappings to them are
+// remapped only when they belong to the same catalog design (or to legacy
+// content without a design ID), and removed otherwise.
+// Replacement still drops designs whose catalog file has since been removed
+// upstream, which an upsert would leave orphaned; delete and inserts share one
+// transaction so a failure part-way through rolls back, rather than committing
+// the delete and leaving the catalog empty.
 //
-// Safe to scope by visibility because a local user cannot create a published
-// design - PublishCatalogPattern returns ErrLocalProviderSupport - so published
-// rows here are always seeded, and private user-authored designs never match.
+// Scoped by visibility so private user-authored designs never match. That
+// treats published rows as seeded catalog entries, an assumption tracked in
+// meshery/meshery#25954.
 func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPattern) error {
 	hasMappings := mpp.DB.Migrator().HasTable(&schemasWorkspace.WorkspacesDesignsMapping{})
 	return mpp.DB.Transaction(func(tx *gorm.DB) error {
@@ -630,14 +645,21 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 		if err := tx.Where("visibility = ?", Published).Find(&existing).Error; err != nil {
 			return err
 		}
-		existingIDs := make(map[string][]uuid.UUID, len(existing))
+		existingByDesignID := make(map[uuid.UUID][]uuid.UUID, len(existing))
+		existingNoIDByName := make(map[string][]uuid.UUID, len(existing))
+		existingByName := make(map[string][]uuid.UUID, len(existing))
 		reservedIDs := make(map[uuid.UUID]struct{}, len(existing))
 		for _, pattern := range existing {
 			if pattern.ID == nil || *pattern.ID == uuid.Nil {
 				continue
 			}
-			existingIDs[pattern.Name] = append(existingIDs[pattern.Name], *pattern.ID)
 			reservedIDs[*pattern.ID] = struct{}{}
+			existingByName[pattern.Name] = append(existingByName[pattern.Name], *pattern.ID)
+			if designID, ok := publishedDesignID(&pattern); ok {
+				existingByDesignID[designID] = append(existingByDesignID[designID], *pattern.ID)
+			} else {
+				existingNoIDByName[pattern.Name] = append(existingNoIDByName[pattern.Name], *pattern.ID)
+			}
 		}
 
 		if err := tx.Where("visibility = ?", Published).
@@ -649,23 +671,54 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 			DB: &database.Handler{DB: tx, Mutex: &sync.Mutex{}},
 		}
 		usedIDs := make(map[uuid.UUID]struct{}, len(seeded))
-		retainedIDs := make(map[string]uuid.UUID, len(seeded))
+		retainedByDesignID := make(map[uuid.UUID]uuid.UUID, len(seeded))
+		retainedByName := make(map[string]uuid.UUID, len(seeded))
+		reusedIDs := make(map[uuid.UUID]struct{}, len(existing))
+		takeExistingID := func(ids []uuid.UUID) (uuid.UUID, []uuid.UUID, bool) {
+			for len(ids) > 0 {
+				id := ids[0]
+				ids = ids[1:]
+				if _, reused := reusedIDs[id]; reused {
+					continue
+				}
+				return id, ids, true
+			}
+			return uuid.Nil, ids, false
+		}
 		for _, pattern := range seeded {
 			if pattern == nil {
 				continue
 			}
-			if ids := existingIDs[pattern.Name]; len(ids) > 0 {
-				id := ids[0]
-				existingIDs[pattern.Name] = ids[1:]
+			designID, hasDesignID := publishedDesignID(pattern)
+			var id uuid.UUID
+			var ok bool
+			if hasDesignID {
+				var rest []uuid.UUID
+				id, rest, ok = takeExistingID(existingByDesignID[designID])
+				existingByDesignID[designID] = rest
+				if !ok {
+					id, rest, ok = takeExistingID(existingNoIDByName[pattern.Name])
+					existingNoIDByName[pattern.Name] = rest
+				}
+			} else {
+				var rest []uuid.UUID
+				id, rest, ok = takeExistingID(existingByName[pattern.Name])
+				existingByName[pattern.Name] = rest
+			}
+			if ok {
 				pattern.ID = &id
-				if _, ok := retainedIDs[pattern.Name]; !ok {
-					retainedIDs[pattern.Name] = id
+				reusedIDs[id] = struct{}{}
+				if hasDesignID {
+					retainedByDesignID[designID] = id
+				}
+				if _, retained := retainedByName[pattern.Name]; !retained {
+					retainedByName[pattern.Name] = id
 				}
 			} else if pattern.ID == nil || *pattern.ID == uuid.Nil {
 				pattern.ID = nil
-			} else if _, ok := reservedIDs[*pattern.ID]; ok {
+			} else if _, reserved := reservedIDs[*pattern.ID]; reserved {
 				pattern.ID = nil
-			} else if _, ok := usedIDs[*pattern.ID]; ok {
+			} else if _, used := usedIDs[*pattern.ID]; used {
 				pattern.ID = nil
 			}
 			if _, err := txPersister.SaveMesheryPattern(pattern); err != nil {
@@ -676,16 +729,29 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 			}
 		}
 
-		for name, ids := range existingIDs {
-			retained, ok := retainedIDs[name]
-			for _, id := range ids {
-				if ok {
-					if err := remapWorkspaceDesignMappings(tx, id, retained, hasMappings); err != nil {
-						return err
-					}
-				} else if err := deleteWorkspaceDesignMappings(tx, id, hasMappings); err != nil {
+		for _, pattern := range existing {
+			if pattern.ID == nil || *pattern.ID == uuid.Nil {
+				continue
+			}
+			id := *pattern.ID
+			if _, reused := reusedIDs[id]; reused {
+				continue
+			}
+			var retained uuid.UUID
+			var ok bool
+			if designID, hasDesignID := publishedDesignID(&pattern); hasDesignID {
+				// Only transfer mappings to a retained row for the same catalog
+				// design, never to a different design that happens to share a name.
+				retained, ok = retainedByDesignID[designID]
+			} else {
+				retained, ok = retainedByName[pattern.Name]
+			}
+			if ok {
+				if err := remapWorkspaceDesignMappings(tx, id, retained, hasMappings); err != nil {
 					return err
 				}
+			} else if err := deleteWorkspaceDesignMappings(tx, id, hasMappings); err != nil {
+				return err
 			}
 		}
 		return nil
