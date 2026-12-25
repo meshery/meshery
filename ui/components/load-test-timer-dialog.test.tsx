@@ -1,9 +1,10 @@
 import React from 'react';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', () => ({
   Box: ({ children }: any) => <div>{children}</div>,
+  Button: ({ children, onClick }: any) => <button onClick={onClick}>{children}</button>,
   CircularProgress: ({ value }: any) => <div data-testid="progress" data-value={value} />,
   NoSsr: ({ children }: any) => <>{children}</>,
   Typography: ({ children }: any) => <span data-testid="time-typography">{children}</span>,
@@ -58,6 +59,24 @@ describe('LoadTestTimerDialog', () => {
       vi.advanceTimersByTime(2000);
     });
     expect(cb).toHaveBeenCalled();
+  });
+
+  it('calls onClose, not countDownComplete, when the user hides the timer', () => {
+    const onClose = vi.fn();
+    const countDownComplete = vi.fn();
+    render(
+      <LoadTestTimerDialog
+        open={true}
+        t="30s"
+        onClose={onClose}
+        countDownComplete={countDownComplete}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide timer' }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(countDownComplete).not.toHaveBeenCalled();
   });
 
   it('treats unparseable duration values as zero', () => {

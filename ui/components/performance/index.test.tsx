@@ -124,7 +124,11 @@ vi.mock('./PerformanceTestResults', () => ({
 }));
 vi.mock('../load-test-timer-dialog', () => ({
   default: (props: any) => (
-    <div data-testid="timer-dialog" data-open={String(Boolean(props.open))} />
+    <div data-testid="timer-dialog" data-open={String(Boolean(props.open))}>
+      <button data-testid="timer-hide-btn" onClick={props.onClose}>
+        Hide timer
+      </button>
+    </div>
   ),
 }));
 vi.mock('./style', () => ({ CenterTimer: ({ children }: any) => <div>{children}</div> }));
@@ -470,6 +474,75 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     );
     expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('false');
     expect(screen.getByTestId('show-results-btn')).toBeInTheDocument();
+  });
+
+  it('shows the countdown timer as soon as Run Test is clicked, before any server event', async () => {
+    render(<MesheryPerformanceComponent url="https://example.com" performanceProfileID="p-1" />);
+    expect(screen.queryByTestId('timer-dialog')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('run-test-btn'));
+
+    await waitFor(() => expect(eventSources).toHaveLength(1));
+    expect(screen.getByTestId('timer-dialog').getAttribute('data-open')).toBe('true');
+  });
+
+  it('keeps the test running when the timer is hidden, and shows the timer again on the next run', async () => {
+    render(<MesheryPerformanceComponent url="https://example.com" performanceProfileID="p-1" />);
+    fireEvent.click(screen.getByTestId('run-test-btn'));
+    await waitFor(() => expect(eventSources).toHaveLength(1));
+    const stream = eventSources[0];
+
+    fireEvent.click(screen.getByTestId('timer-hide-btn'));
+    expect(screen.queryByTestId('timer-dialog')).toBeNull();
+    expect(stream.close).not.toHaveBeenCalled();
+    expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('true');
+
+    // A late server event must not bring back a timer the user has hidden.
+    act(() => {
+      stream.onmessage?.({ data: JSON.stringify({ status: 'info', message: 'starting' }) });
+    });
+    expect(screen.queryByTestId('timer-dialog')).toBeNull();
+
+    act(() => {
+      stream.onmessage?.({ data: JSON.stringify({ status: 'complete' }) });
+    });
+    expect(screen.getByTestId('run-test-btn').getAttribute('data-blocked')).toBe('false');
+
+    fireEvent.click(screen.getByTestId('run-test-btn'));
+    await waitFor(() => expect(eventSources).toHaveLength(2));
+    expect(screen.getByTestId('timer-dialog').getAttribute('data-open')).toBe('true');
+  });
+
+  it.each([
+    [
+      'completes without results',
+      (stream: FakeEventSource) =>
+        stream.onmessage?.({ data: JSON.stringify({ status: 'complete' }) }),
+    ],
+    ['disconnects', (stream: FakeEventSource) => stream.onerror?.(new Event('error'))],
+  ])('tells the host when a run starts and when it %s', async (_name, endRun) => {
+    const onRunStart = vi.fn();
+    const onRunEnd = vi.fn();
+    render(
+      <MesheryPerformanceComponent
+        url="https://example.com"
+        t="45s"
+        performanceProfileID="p-1"
+        onRunStart={onRunStart}
+        onRunEnd={onRunEnd}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('run-test-btn'));
+    await waitFor(() => expect(eventSources).toHaveLength(1));
+    expect(onRunStart).toHaveBeenCalledTimes(1);
+    expect(onRunStart).toHaveBeenCalledWith({ duration: '45s' });
+    expect(onRunEnd).not.toHaveBeenCalled();
+
+    act(() => {
+      endRun(eventSources[0]);
+    });
+    expect(onRunEnd).toHaveBeenCalledTimes(1);
+    expect(onRunEnd.mock.calls[0][0]).toBe(onRunStart.mock.calls[0][0]);
   });
 
   it('populates selectedMesh from control planes and meshModels from meshmodel API', async () => {

@@ -21,6 +21,7 @@ import { normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
 import PerformanceForm from './PerformanceForm';
 import PerformanceFormActions from './PerformanceFormActions';
 import PerformanceTestResults from './PerformanceTestResults';
+import type { TimedRun } from './RunTimerModal';
 import { generatePerformanceProfile } from './performance-helpers';
 import {
   createPerformanceFormChangeHandler,
@@ -56,6 +57,8 @@ const MesheryPerformanceComponent_ = (props) => {
     contentType,
     metadata,
     closeModal,
+    onRunStart,
+    onRunEnd,
     onRunComplete,
   } = props;
   // Create individual state variables for each property
@@ -91,6 +94,7 @@ const MesheryPerformanceComponent_ = (props) => {
   );
   const eventStreamRef = useRef<EventSource | null>(null);
   const runActiveRef = useRef(false);
+  const runRef = useRef<TimedRun | null>(null);
   const runResultsRef = useRef<any[]>([]);
   const latestUrlRef = useRef(urlState);
   latestUrlRef.current = urlState;
@@ -296,6 +300,10 @@ const MesheryPerformanceComponent_ = (props) => {
 
     const runURL = buildPerformanceRunUrl(id, selectedK8sContexts, params);
     setBlockRunTest(true); // to block the button
+    setTimerDialogOpen(true);
+    // A host that unmounts us on submit has to show the timer itself.
+    runRef.current = { duration: tState };
+    onRunStart?.(runRef.current);
     startEventStream(runURL);
   };
 
@@ -358,7 +366,6 @@ const MesheryPerformanceComponent_ = (props) => {
   }
 
   function handleEvents() {
-    let track = 0;
     return (e) => {
       if (!runActiveRef.current) return;
       const data = JSON.parse(e.data);
@@ -366,11 +373,6 @@ const MesheryPerformanceComponent_ = (props) => {
       switch (data.status) {
         case 'info':
           notify({ message: data.message, event_type: EVENT_TYPES.INFO });
-          if (track === 0) {
-            setTimerDialogOpen(true);
-            // setResult({});
-            track++;
-          }
           break;
         case 'error':
           // A target can fail while other targets or contexts are still running.
@@ -486,6 +488,7 @@ const MesheryPerformanceComponent_ = (props) => {
     closeEventStream();
     setBlockRunTest(false);
     setTimerDialogOpen(false);
+    onRunEnd?.(runRef.current);
   }
 
   const handleCertificateUpload = (event) => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Box, CircularProgress, NoSsr, Typography } from '@sistent/sistent';
+import { Box, Button, CircularProgress, NoSsr, Typography } from '@sistent/sistent';
 
 const parseDuration = (value) => {
   if (!value) {
@@ -23,7 +23,7 @@ const parseDuration = (value) => {
   }
 };
 
-const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
+const LoadTestTimerDialog = ({ countDownComplete, onClose, t, open }) => {
   const [dur, setDur] = useState(() => parseDuration(t));
   const [timeLeft, setTimeLeft] = useState(() => parseDuration(t));
 
@@ -114,6 +114,8 @@ const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
               right: 0,
               position: 'absolute',
               display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
               alignItems: 'center',
               justifyContent: 'center',
             }}
@@ -121,6 +123,9 @@ const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
             <Typography variant="h4" component="div" color="#667C89">
               {formattedTime}
             </Typography>
+            <Button variant="contained" onClick={onClose}>
+              Hide timer
+            </Button>
           </Box>
         </Box>
       </Box>

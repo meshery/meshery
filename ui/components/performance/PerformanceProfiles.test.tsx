@@ -305,4 +305,36 @@ describe('PerformanceProfiles', () => {
     await user.click(screen.getByTestId('run-results'));
     expect(screen.queryByTestId('run-results')).toBeNull();
   });
+
+  it('shows a timer the user can hide after the wizard has closed on submit', async () => {
+    const user = userEvent.setup();
+    renderProfiles();
+    await user.click(screen.getByRole('button', { name: 'Add Performance Profile' }));
+    const { closeModal, onRunStart } = wizardProps.current;
+    act(() => {
+      onRunStart({ duration: '30s' });
+      closeModal();
+    });
+    expect(screen.queryByTestId('profile-modal')).toBeNull();
+    expect(screen.getByText('30')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Hide timer' }));
+    expect(screen.queryByRole('button', { name: 'Hide timer' })).toBeNull();
+  });
+
+  it('closes the timer when its own run ends, not when an earlier run does', async () => {
+    const user = userEvent.setup();
+    renderProfiles();
+    await user.click(screen.getByRole('button', { name: 'Add Performance Profile' }));
+    const { onRunStart, onRunEnd } = wizardProps.current;
+    const [first, second] = [{ duration: '30s' }, { duration: '30s' }];
+    act(() => onRunStart(first));
+    act(() => onRunStart(second));
+
+    act(() => onRunEnd(first));
+    expect(screen.getByRole('button', { name: 'Hide timer' })).toBeInTheDocument();
+
+    act(() => onRunEnd(second));
+    expect(screen.queryByRole('button', { name: 'Hide timer' })).toBeNull();
+  });
 });

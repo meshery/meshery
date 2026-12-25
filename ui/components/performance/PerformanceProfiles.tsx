@@ -25,6 +25,7 @@ import MesheryPerformanceComponent from './index';
 import PerformanceProfileGrid from './PerformanceProfileGrid';
 import PerformanceResults from './PerformanceResults';
 import PerformanceTestResults from './PerformanceTestResults';
+import RunTimerModal, { type TimedRun } from './RunTimerModal';
 import _PromptComponent from '../general/PromptComponent';
 import ViewSwitch from '../general/ViewSwitch';
 import { EVENT_TYPES } from '../../lib/event-types';
@@ -79,6 +80,8 @@ function PerformanceProfile() {
   // Held here because the wizard unmounts on submit, before its run completes.
   // Runs can overlap, so each one waits until the run on display is dismissed.
   const [completedRuns, setCompletedRuns] = useState<any[][]>([]);
+  // The latest run whose timer is on display, for the same reason.
+  const [timedRun, setTimedRun] = useState<TimedRun>();
   const showNextCompletedRun = () => setCompletedRuns((runs) => runs.slice(1));
   const { notify } = useNotification();
   const { width } = useWindowDimensions();
@@ -623,9 +626,12 @@ function PerformanceProfile() {
             runTestOnMount={!!profileForModal?.runTest}
             metadata={profileForModal?.metadata}
             closeModal={() => setProfileForModal(undefined)}
+            onRunStart={setTimedRun}
+            onRunEnd={(run) => setTimedRun((current) => (current === run ? undefined : current))}
             onRunComplete={(results) => setCompletedRuns((runs) => [...runs, results])}
           />
         </Modal>
+        <RunTimerModal run={timedRun} onClose={() => setTimedRun(undefined)} />
         <Modal
           open={completedRuns.length > 0}
           title="Performance Test Results"
