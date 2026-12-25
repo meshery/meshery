@@ -521,7 +521,8 @@ cluster) are **skipped and reported** in `ControllersConfigApplyResult.Skipped`,
 not treated as errors. When a skipped target has settings waiting for it,
 `Pending` is also set and `MachineCtx.ApplyControllersConfig` keeps retrying in
 the background until Meshery Operator has created the target and the settings
-are applied. It also starts when the saved settings could not be read. Each
+are applied. It also starts when the saved settings could not be read, unless
+the connection disconnected or left operator mode while that read ran. Each
 connection has at most one such retry. It ends when a newer apply is about to
 write to the cluster, when the deployment mode changes, when the connection is
 disconnected or deleted, or after an hour. After that the settings are applied on
@@ -777,9 +778,10 @@ Unit coverage that exists today:
   event suppression when redeploy fails or the connection is disconnected, and
   applying the saved settings after a switch to `operator`.
 - `server/machines/kubernetes/controllers_config_test.go` - the retry for a
-  missing target: it applies once the target exists, starts even when another
-  target failed, newer settings replace it, and it stops on disconnect, a mode
-  change, or its time limit. Also the order of overlapping applies, skipping
+  missing target or a failed settings read: it applies once the target exists,
+  starts even when another target failed, keeps a pending one on a failed read,
+  newer settings replace it, and it stops on disconnect, a mode change, or its
+  time limit. Also the order of overlapping applies, skipping
   the ones that waited past a disconnect or a mode change, and the prepare step
   reconciling the chart version only when the settings changed.
 
