@@ -215,12 +215,11 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 	return header, data, footer
 }
 
+// formatFilterTime uses the same zero-padded layouts as design list, so a time
+// such as 10:05:03 is not shown as 10:5:3.
 func formatFilterTime(t *time.Time, isVerbose bool) string {
-	if t == nil {
-		return "N/A"
-	}
 	if isVerbose {
-		return fmt.Sprintf("%d-%d-%d %d:%d:%d", int(t.Month()), t.Day(), t.Year(), t.Hour(), t.Minute(), t.Second())
+		return utils.FormatTime(t, "01-02-2006 15:04:05", "N/A")
 	}
-	return fmt.Sprintf("%d-%d-%d", int(t.Month()), t.Day(), t.Year())
+	return utils.FormatTime(t, "01-02-2006", "N/A")
 }
