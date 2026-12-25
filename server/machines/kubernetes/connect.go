@@ -214,7 +214,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 				if errClient != nil {
 					machinectx.log.Error(ErrConnectAction(errClient))
 				} else if lifecycleCtx.Err() == nil {
-					prepare := controllersConfigPrepare(machinectx, lifecycleCtx, mergedControllersConfig, kubeClient)
+					prepare := controllersConfigPrepare(machinectx, lifecycleCtx, k8sCtx, mergedControllersConfig, kubeClient)
 					// Derive from the connection's lifecycle context so Disconnect/Delete
 					// cancels in-flight cluster applies without tying them to the HTTP request.
 					// The settings may have been saved again since they were resolved above.
@@ -291,18 +291,20 @@ func (ca *ConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface
 
 // controllersConfigPrepare returns the prepare step of a connect apply. When the
 // settings the apply reads differ from the attached ones, it reconciles the
-// operator chart version from them, unless the lifecycle has ended.
-func controllersConfigPrepare(machinectx *MachineCtx, lifecycleCtx context.Context, attached *controllersconfig.MesheryControllersConfig, kubeClient *mesherykube.Client) ControllersConfigPrepareFunc {
+// operator chart version from them, unless the lifecycle has ended. It uses the
+// k8sCtx that kubeClient was made from, so the chart and the other settings go to
+// the same cluster even if the connection's context was replaced meanwhile.
+func controllersConfigPrepare(machinectx *MachineCtx, lifecycleCtx context.Context, k8sCtx models.K8sContext, attached *controllersconfig.MesheryControllersConfig, kubeClient *mesherykube.Client) ControllersConfigPrepareFunc {
 	return func(saved *controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) {
 		if reflect.DeepEqual(saved, attached) {
 			return kubeClient, nil
 		}
-		_, _ = machinectx.WithConnectedK8sContext(func(snap models.K8sContext) error {
+		_, _ = machinectx.WithConnectedK8sContext(func(models.K8sContext) error {
 			if lifecycleCtx.Err() != nil {
 				return nil
 			}
 			machinectx.MesheryCtrlsHelper.SetControllersConfig(saved)
-			if _, _, err := machinectx.MesheryCtrlsHelper.ReconcileOperatorChartVersion(snap, machinectx.OperatorTracker); err != nil {
+			if _, _, err := machinectx.MesheryCtrlsHelper.ReconcileOperatorChartVersion(k8sCtx, machinectx.OperatorTracker); err != nil {
 				machinectx.log.Error(err)
 			}
 			return nil

@@ -391,6 +391,7 @@ func (h *Handler) applyControllersConfigToConnection(
 		// for the connection to reconnect. It runs in turn with the applies, so an
 		// older one can't put the previous version back.
 		failure := "Failed to apply the controllers configuration to the cluster."
+		lifecycleCtx := machineCtx.LifecycleContext()
 		prepare := func(merged *controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) {
 			var (
 				k8sCtx       models.K8sContext
@@ -399,12 +400,16 @@ func (h *Handler) applyControllersConfigToConnection(
 				verr         error
 			)
 			connected, _ := machineCtx.WithConnectedK8sContext(func(snap models.K8sContext) error {
+				// A reconnect that landed during the read owns the cluster now.
+				if lifecycleCtx.Err() != nil {
+					return nil
+				}
 				k8sCtx = snap
 				ctrlHelper.SetControllersConfig(merged)
 				chartVersion, redeployed, verr = ctrlHelper.ReconcileOperatorChartVersion(snap, machineCtx.OperatorTracker)
 				return nil
 			})
-			if !connected {
+			if !connected || lifecycleCtx.Err() != nil {
 				// The apply is skipped, its lifecycle has ended.
 				return nil, nil
 			}
@@ -423,7 +428,7 @@ func (h *Handler) applyControllersConfigToConnection(
 		// metadata may be older than what is saved by now, so the apply reads the
 		// connection again when its turn comes.
 		readSaved := kubernetes.SavedControllersConfig(provider, token, connectionID, ctrlHelper)
-		result, err := machineCtx.ApplyControllersConfig(context.Background(), machineCtx.LifecycleContext(), prepare, readSaved, h.applyControllersConfigToCluster)
+		result, err := machineCtx.ApplyControllersConfig(context.Background(), lifecycleCtx, prepare, readSaved, h.applyControllersConfigToCluster)
 		if err != nil {
 			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, failure, map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
 			return

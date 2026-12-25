@@ -430,6 +430,44 @@ func TestApplyControllersConfigToConnection_ReconcilesTheSavedChartVersion(t *te
 	}
 }
 
+// readHookProvider runs onRead whenever a connection is read.
+type readHookProvider struct {
+	*lockedEventsProvider
+	onRead func()
+}
+
+func (p *readHookProvider) GetConnectionByID(token string, id core.Uuid) (*connections.Connection, int, error) {
+	p.onRead()
+	return p.lockedEventsProvider.GetConnectionByID(token, id)
+}
+
+// A reconnect during the read starts a new session. The apply of the old one
+// must not touch the operator chart, or anything else, on its cluster.
+func TestApplyControllersConfigToConnection_SkipsTheChartAfterAReconnect(t *testing.T) {
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeOperator)
+	saved := core.Map{connections.ControllersConfigMetadataKey: `{"operator":{"version":"v99.0.2"},"meshsync":{"deploymentMode":"operator"}}`}
+	s.provider.stored[s.connID].Metadata = saved
+	s.handler.applyControllersConfigToCluster = func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+		t.Error("the apply of the old session wrote to the cluster")
+		return &models.ControllersConfigApplyResult{}, nil
+	}
+	reads := 0
+	provider := &readHookProvider{lockedEventsProvider: s.provider, onRead: func() {
+		reads++
+		s.machineCtx.SetDisconnected(true)
+		s.machineCtx.SetDisconnected(false)
+	}}
+	s.handler.applyControllersConfigToConnection(context.Background(), s.connID, saved, "test-token", s.userID, provider, s.newEventBuilder())
+
+	if reads != 1 {
+		t.Fatalf("reads = %d, want 1", reads)
+	}
+	// An attempt to deploy the chart would have left an event.
+	if persisted := s.provider.snapshot(); len(persisted) != 0 {
+		t.Fatalf("events = %+v, want none", persisted)
+	}
+}
+
 // A newer save that fails before it reaches the cluster must still end the
 // retry that carries the older settings.
 func TestApplyControllersConfigToConnection_FailedApplyEndsOlderRetry(t *testing.T) {

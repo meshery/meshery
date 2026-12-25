@@ -240,8 +240,8 @@ func TestApplyControllersConfig_RetryEndsWhenModeLeavesOperator(t *testing.T) {
 	waitUntil(t, "a retry", func() bool { lookups, _ := cluster.state(); return lookups > 2 })
 
 	helper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
-	cluster.deploy()
 	waitUntil(t, "the retry to end", func() bool { return !m.controllersConfigRetryPending() })
+	cluster.deploy()
 	if _, patches := cluster.state(); len(patches) != 0 {
 		t.Fatalf("a retry outlived the switch away from operator mode and patched the Deployment: %v", patches)
 	}
@@ -579,7 +579,7 @@ func TestControllersConfigPrepare_ReconcilesOnlyChangedSettings(t *testing.T) {
 				log:                testLogger(t),
 			}
 
-			prepare := controllersConfigPrepare(m, tt.lifecycle(m), attached, kubeClient)
+			prepare := controllersConfigPrepare(m, tt.lifecycle(m), models.K8sContext{}, attached, kubeClient)
 			if got, err := prepare(tt.saved); got != kubeClient || err != nil {
 				t.Fatalf("prepare = (%p, %v), want the client passed in", got, err)
 			}
@@ -587,6 +587,31 @@ func TestControllersConfigPrepare_ReconcilesOnlyChangedSettings(t *testing.T) {
 				t.Errorf("reconciled = %v, want %v", reconciled, tt.reconciled)
 			}
 		})
+	}
+}
+
+// The connection's context can be replaced while the settings are read. The
+// chart then still has to go to the cluster that the other settings go to.
+func TestControllersConfigPrepare_UsesTheContextOfTheClient(t *testing.T) {
+	helper := models.NewMesheryControllersHelper(testLogger(t), controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	helper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeOperator)
+	tracker := models.NewOperatorTracker(false)
+	// The operator was removed for the client's context, so there is no chart to
+	// reconcile. The replaced context would have one.
+	tracker.Undeployed("client", true)
+	m := &MachineCtx{
+		MesheryCtrlsHelper: helper,
+		OperatorTracker:    tracker,
+		K8sContext:         models.K8sContext{ConnectionID: "replaced"},
+		log:                testLogger(t),
+	}
+	saved := &controllersconfig.MesheryControllersConfig{}
+	prepare := controllersConfigPrepare(m, m.LifecycleContext(), models.K8sContext{ConnectionID: "client"}, nil, &mesherykube.Client{})
+	if _, err := prepare(saved); err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if err := helper.GetOperatorError(); err != nil {
+		t.Fatalf("the chart was reconciled on the replaced context: %v", err)
 	}
 }
 

@@ -33,10 +33,10 @@ func SavedControllersConfig(provider models.Provider, token string, connectionID
 	return func() (*controllersconfig.MesheryControllersConfig, error) {
 		connection, _, err := provider.GetConnectionByID(token, connectionID)
 		if err != nil {
-			return nil, err
+			return nil, ErrConnectAction(err)
 		}
 		if connection == nil {
-			return nil, fmt.Errorf("connection %s not found", connectionID)
+			return nil, ErrConnectAction(fmt.Errorf("connection %s not found", connectionID))
 		}
 		merged, _, err := helper.ResolveControllersConfigForConnection(connection.Metadata)
 		return merged, err
