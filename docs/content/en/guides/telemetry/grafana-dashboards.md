@@ -102,11 +102,24 @@ The dashboard library remains available for browsing while pin edits are disable
   datasource of another type. If the catalog fails to load, Charts shows the
   error and a **Retry** control instead of treating the catalog as empty.
 - For **template variables** such as `$job`, Meshery uses the saved selection.
-  If the first selection is **All** and the variable has a **Custom all value**,
-  Meshery uses that value. Otherwise it ignores **All**, passes a single
-  selected value through unchanged, and joins multiple selections as regex
-  alternatives, escaping each to match literally. With no values left, it uses
-  `.*`. Inside a `label_replace` replacement string, Meshery escapes quotes,
+  A text box saved as an empty string inserts no characters. For example, in a
+  label matcher, `$job${suffix}_blue` becomes `api_blue` when `job` is saved as
+  `api` and the `suffix` text box is saved as an empty string.
+  Meshery discards empty strings from saved selections for other variable types.
+  Meshery uses a **Custom all value** only when **All** is first in the original
+  saved selection. Otherwise it ignores **All**, uses the single remaining value,
+  or joins multiple selections as regex alternatives, escaping each to match
+  literally. If no selection remains, Meshery uses `.*`.
+  A saved value can reference other variables in any declaration order. With
+  `alias` saved as `api.v1${suffix}`, `job="$alias"` becomes `job="api.v1"`
+  when the `suffix` text box is saved as an empty string. With no saved
+  `suffix` selection, the matcher becomes `job=~"api\\.v1.*"`, with a literal
+  dot in `api.v1`. An explicit regex matcher such as `job=~"$alias"` expands
+  to `job=~"api.v1.*"` in that case, where the dot in `api.v1` is a wildcard.
+  A single saved text box value such as `east|west` also stays literal in an
+  exact matcher. For example, with that value saved for `suffix`, `job="$alias"`
+  becomes `job="api.v1east|west"`.
+  Inside a `label_replace` replacement string, Meshery escapes quotes,
   backslashes, and line feeds for `"` and `'` delimiters (preserving hex,
   Unicode, and octal escapes after an odd number of backslashes) in ordinary
   variable values, single-value selections referenced by Custom all values, and
@@ -128,18 +141,21 @@ The dashboard library remains available for browsing while pin edits are disable
   leaves an embedded backtick in the resolved raw string (including `=~`, `!~`,
   upgraded Custom all values, backtick-quoted label names, and unquoted
   matcher values and label names when an interpolated value or the combined
-  result is wrapped in backticks). Use an explicit
-  regex matcher when a dot by itself should act as a wildcard.
-- A **Custom all value** can reference other variables. Meshery follows
-  references in each saved selection regardless of declaration order. If a
-  reference forms a cycle, expansion stops at the repeated variable. For
+  result is wrapped in backticks).
+- A **Custom all value** can also reference other variables. If a reference
+  forms a cycle, expansion stops at the repeated variable. For
   example, if `region` contains `$primary` and `eu`, and `primary` is `us`, then
   `$region` inside the custom value expands to `{us,eu}`. Use `${region:regex}`
   to match either region as `(us|eu)`.
 - If a query fails or its result is missing, the panel shows any available
   data points alongside “Some panel queries failed.” followed by the error
   detail, including every distinct target datasource- or expression-resolution
-  error. An unsupported stat panel with available points shows its calculation
+  error. “Grafana variable expansion exceeds the query limit” identifies a
+  target that exceeded the limit while expanding saved variables. The limit
+  counts references in Custom all values even when they point to unset variables
+  or repeat a variable in a cycle. It also covers `label_replace` replacement
+  strings and the extra escaping added when an exact matcher becomes a regex
+  matcher. An unsupported stat panel with available points shows its calculation
   message alongside that warning.
   If a query fails and the panel has no data points, it shows the full query
   error when available, or “Failed to load panel data” otherwise. This error takes
