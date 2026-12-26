@@ -14,7 +14,7 @@ Manage the capability registry
 
 ## Synopsis
 
-Scaffold, generate, publish, update, and purge models and components in Meshery's capability registry.
+Scaffold, generate, publish, update, purge, and audit models and components in Meshery's capability registry.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -87,6 +87,16 @@ mesheryctl registry purge --retain 2
 </div>
 </div>
 </pre> 
+
+Audit repository definitions for drift from the registry spreadsheet
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl registry audit --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [base64-encoded-google-service-account-credential]
+
+</div>
+</div>
+</pre>
 
 ## Options
 
