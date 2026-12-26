@@ -579,7 +579,7 @@ func saveArchiveFile(archivePath string, mode os.FileMode, write func(*os.File) 
 	} else if !os.IsNotExist(statErr) {
 		return errors.New("archive appeared during replacement")
 	}
-	return archiveSaveStep("replacing the archive", os.Rename(tmpPath, archivePath))
+	return archiveSaveStep("replacing the archive", replaceArchive(tmpPath, archivePath, existing))
 }
 
 // maxArchiveSymlinks bounds how many symlinks resolveArchivePath follows, so a symlink loop fails
@@ -648,9 +648,11 @@ func createModelArchiveTempFile(archivePath string, mode os.FileMode) (*os.File,
 		_ = os.Remove(tmpDir)
 		return nil, err
 	}
-	if err := os.Chmod(tmpDir, 0o700|info.Mode()&os.ModeSetgid); err != nil {
-		_ = os.Remove(tmpDir)
-		return nil, err
+	if info.Mode().Perm() != 0o700 {
+		if err := os.Chmod(tmpDir, 0o700|info.Mode()&os.ModeSetgid); err != nil {
+			_ = os.Remove(tmpDir)
+			return nil, err
+		}
 	}
 	f, err := os.OpenFile(filepath.Join(tmpDir, "archive"+filepath.Ext(base)), os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
