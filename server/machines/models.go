@@ -23,6 +23,7 @@ const (
 	Delete     EventType = "delete"
 	NoOp       EventType = "noop"
 	Exit       EventType = "exit"
+	Halt       EventType = "halt"
 
 	DISCOVERED   StateType = "discovered"
 	REGISTERED   StateType = "registered"
@@ -309,7 +310,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	initialState := sm.CurrentState
 	initialPreviousState := sm.PreviousState
 
-	for eventType != NoOp && eventType != Exit {
+	for eventType != NoOp && eventType != Exit && eventType != Halt {
 		nextState, err := sm.getNextState(eventType)
 		if err != nil {
 			sm.Log.Error(err)
@@ -396,10 +397,13 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 					failureErr = err
 					failureEvent = event
 				}
-				if eventType == NoOp {
+				if eventType == NoOp || eventType == Halt {
 					haltedWithoutTransition = true
 					break
 				}
+			} else if eventType == Halt {
+				haltedWithoutTransition = true
+				break
 			} else {
 				eventType, event, err = state.Action.Execute(ctx, sm.Context, payload)
 
@@ -411,11 +415,14 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 						failureErr = err
 						failureEvent = event
 					}
-					if eventType == NoOp {
+					if eventType == NoOp || eventType == Halt {
 						haltedWithoutTransition = true
 						break
 					}
 
+				} else if eventType == Halt {
+					haltedWithoutTransition = true
+					break
 				}
 			}
 		}
@@ -626,6 +633,13 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 			}
 		}
 		return failureEvent, failureErr
+	}
+
+	// A clean Halt returned by an action aborted the transition before
+	// advancing, so return nothing rather than synthesizing a state-change
+	// confirmation event.
+	if haltedWithoutTransition {
+		return nil, nil
 	}
 
 	// The action func only emits event when an error occurs.

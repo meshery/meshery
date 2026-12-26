@@ -102,7 +102,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		if machinectx.log != nil {
 			machinectx.log.Infof("Skipping Kubernetes connection setup for %s: connection status is %s", machinectx.K8sContextSnapshot().Name, connection.Status)
 		}
-		return machines.NoOp, nil, nil
+		return machines.Halt, nil, nil
 	}
 	// Resolve the layered controllers configuration for this connection:
 	// per-connection override -> server-wide defaults (Settings) -> built-in
@@ -153,7 +153,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 			if machinectx.log != nil {
 				machinectx.log.Infof("Skipping Kubernetes connection setup for %s: connection status changed during discovery", machinectx.K8sContextSnapshot().Name)
 			}
-			return machines.NoOp, nil, nil
+			return machines.Halt, nil, nil
 		}
 	}
 	machinectx.setupLock.Lock()
@@ -163,7 +163,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		if machinectx.log != nil {
 			machinectx.log.Infof("Skipping Kubernetes connection setup for %s: Kubernetes connection lifecycle is disconnected", machinectx.K8sContextSnapshot().Name)
 		}
-		return machines.NoOp, nil, nil
+		return machines.Halt, nil, nil
 	}
 	prevLifecycleEpoch := machinectx.lifecycleEpoch
 	machinectx.setDisconnectedLocked(false)

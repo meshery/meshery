@@ -2749,3 +2749,198 @@ func TestSendEvent_DiscoveryPrecheckErrorPreservesDisconnectTransition(t *testin
 	}
 	machinectx.detachWG.Wait()
 }
+
+func TestSendEvent_DiscoveryRefusalPreservesQueuedConnect(t *testing.T) {
+	cases := []struct {
+		name          string
+		initialStatus connections.ConnectionStatus
+		onFetch       func(*mockConnectStatusProvider)
+	}{
+		{
+			name:          "fetched CONNECTED while lifecycle disconnected",
+			initialStatus: connections.CONNECTED,
+		},
+		{
+			name:          "fetched DISCONNECTED then operator saved CONNECTED before terminal write",
+			initialStatus: connections.DISCONNECTED,
+			onFetch: func(p *mockConnectStatusProvider) {
+				var calls atomic.Int32
+				p.lookup = func() (*connections.Connection, error) {
+					snap := *p.connection
+					if calls.Add(1) == 1 {
+						// Return DISCONNECTED to ConnectAction's initial fetch while
+						// advancing stored status to CONNECTED as a concurrent Connect would.
+						snap.Status = connections.DISCONNECTED
+						p.connection.Status = connections.CONNECTED
+					}
+					return &snap, nil
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			log, err := logger.New("test", logger.Options{})
+			if err != nil {
+				t.Fatalf("failed to create test logger: %v", err)
+			}
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+			if err != nil {
+				t.Fatalf("failed to open in-memory database: %v", err)
+			}
+			if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+				t.Fatalf("failed to migrate system_settings: %v", err)
+			}
+
+			connID := uuid.Must(uuid.NewV4())
+			userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+			systemID := core.Uuid(uuid.Must(uuid.NewV4()))
+			provider := &mockConnectStatusProvider{
+				mockConnectProvider: &mockConnectProvider{
+					connection: &connections.Connection{
+						ID:     connID,
+						Kind:   "kubernetes",
+						Status: tc.initialStatus,
+						Metadata: core.Map{
+							connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+						},
+					},
+				},
+			}
+			if tc.onFetch != nil {
+				tc.onFetch(provider)
+			}
+
+			mch := models.NewMesheryControllersHelper(
+				log,
+				controllers.OperatorDeploymentConfig{},
+				&database.Handler{DB: db, Mutex: &sync.Mutex{}},
+				models.NewBroadcaster("test"),
+				provider,
+				&systemID,
+			)
+			var libRuns atomic.Int32
+			started := make(chan struct{}, 1)
+			stopped := make(chan struct{}, 1)
+			mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+				libRuns.Add(1)
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				select {
+				case stopped <- struct{}{}:
+				default:
+				}
+				return nil
+			})
+
+			machinectx := &MachineCtx{
+				K8sContext: models.K8sContext{
+					ID:           "test-ctx-discovery-refusal-queued-connect",
+					Name:         "test-cluster",
+					ConnectionID: connID.String(),
+					Cluster: map[string]interface{}{
+						"name":    "test-cluster",
+						"cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"},
+					},
+					Auth: map[string]interface{}{
+						"name": "test-user",
+						"user": map[string]interface{}{"token": "test-token"},
+					},
+					Server: "https://127.0.0.1:6443",
+				},
+				MesheryCtrlsHelper: mch,
+				log:                log,
+				OperatorTracker:    models.NewOperatorTracker(true),
+			}
+			machinectx.SetDisconnected(true)
+
+			inst := &machines.StateMachine{
+				ID:           connID,
+				UserID:       userUUID,
+				Name:         "kubernetes",
+				InitialState: machines.InitialState,
+				CurrentState: machines.InitialState,
+				Context:      machinectx,
+				Log:          log,
+				Provider:     provider,
+				States: machines.States{
+					machines.InitialState: Initial(),
+					machines.DISCOVERED: {
+						Events: machines.Events{machines.Connect: machines.CONNECTED},
+						Action: &nextEventAction{next: machines.Connect},
+					},
+					machines.CONNECTED:    Connected(),
+					machines.DISCONNECTED: Disconnected(),
+				},
+			}
+
+			ctx := context.Background()
+			ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+			ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+			ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+			evt, sendErr := inst.SendEvent(ctx, machines.Discovery, nil)
+			if sendErr != nil {
+				t.Fatalf("expected nil error on refused Discovery, got: %v", sendErr)
+			}
+			if evt != nil {
+				t.Fatalf("expected nil event on refused Discovery, got: %+v", evt)
+			}
+			if inst.CurrentState != machines.InitialState {
+				t.Fatalf("expected CurrentState to roll back to %s so queued Connect can run, got %s", machines.InitialState, inst.CurrentState)
+			}
+			if !machinectx.IsDisconnected() {
+				t.Fatal("expected refused Discovery to keep disconnected flag true")
+			}
+			if machinectx.LifecycleContext().Err() == nil {
+				t.Fatal("expected refused Discovery to keep lifecycle context canceled")
+			}
+			if provider.connection.Status != connections.CONNECTED {
+				t.Fatalf("expected stored status to stay %s, got %s", connections.CONNECTED, provider.connection.Status)
+			}
+			if got := libRuns.Load(); got != 0 {
+				t.Fatalf("expected 0 attaches during refused Discovery, got %d", got)
+			}
+
+			connEvt, connErr := inst.SendEvent(ctx, machines.Connect, nil)
+			if connErr != nil {
+				t.Fatalf("expected queued explicit Connect to succeed, got: %v", connErr)
+			}
+			if connEvt == nil {
+				t.Fatal("expected non-nil confirmation event from explicit Connect")
+			}
+			if inst.CurrentState != machines.CONNECTED {
+				t.Fatalf("expected CurrentState %s after explicit Connect, got %s", machines.CONNECTED, inst.CurrentState)
+			}
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for explicit Connect attach to start")
+			}
+			if machinectx.IsDisconnected() {
+				t.Fatal("expected explicit Connect to clear disconnected flag")
+			}
+			if machinectx.LifecycleContext().Err() != nil {
+				t.Fatal("expected explicit Connect to activate lifecycle context")
+			}
+			if provider.connection.Status != connections.CONNECTED {
+				t.Fatalf("expected stored status %s after explicit Connect, got %s", connections.CONNECTED, provider.connection.Status)
+			}
+
+			da := &DisconnectAction{}
+			if _, _, err := da.Execute(ctx, machinectx, nil); err != nil {
+				t.Fatalf("cleanup disconnect failed: %v", err)
+			}
+			select {
+			case <-stopped:
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for cleanup disconnect stop")
+			}
+			machinectx.detachWG.Wait()
+		})
+	}
+}
