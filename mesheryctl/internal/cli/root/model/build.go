@@ -653,6 +653,14 @@ func createModelArchiveTempFile(archivePath string, mode os.FileMode) (*os.File,
 			_ = os.Remove(tmpDir)
 			return nil, err
 		}
+		updated, err := os.Stat(tmpDir)
+		if err != nil || updated.Mode()&os.ModeSetgid != info.Mode()&os.ModeSetgid {
+			_ = os.Remove(tmpDir)
+			if err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("staging directory lost inherited setgid")
+		}
 	}
 	f, err := os.OpenFile(filepath.Join(tmpDir, "archive"+filepath.Ext(base)), os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {

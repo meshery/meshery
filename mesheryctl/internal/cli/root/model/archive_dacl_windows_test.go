@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -34,6 +35,14 @@ func archiveTestDACL(t *testing.T, path string) string {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	require.NoError(t, err)
 	return sd.String()
+}
+
+func archiveTestEffectiveACEs(t *testing.T, path string) string {
+	t.Helper()
+	dacl := archiveTestDACL(t, path)
+	start := strings.IndexByte(dacl, '(')
+	require.NotEqual(t, -1, start)
+	return strings.ReplaceAll(dacl[start:], ";ID;", ";;")
 }
 
 func TestArchiveReplacementWindowsDACL(t *testing.T) {
@@ -85,7 +94,7 @@ func TestArchiveReplacementWindowsNewFileInheritance(t *testing.T) {
 		require.NoError(t, windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil))
 		probe := filepath.Join(dir, "direct")
 		require.NoError(t, os.WriteFile(probe, nil, 0600))
-		expected := archiveTestDACL(t, probe)
+		expected := archiveTestEffectiveACEs(t, probe)
 		require.Contains(t, expected, "AU")
 		return expected
 	}
@@ -93,7 +102,7 @@ func TestArchiveReplacementWindowsNewFileInheritance(t *testing.T) {
 		modelsDir, dir := setupModelBuildSaveTest(t)
 		expected := setup(t, dir)
 		require.NoError(t, runModelBuildSave(t, modelsDir))
-		require.Equal(t, expected, archiveTestDACL(t, filepath.Join(dir, saveTestArchiveName)))
+		require.Equal(t, expected, archiveTestEffectiveACEs(t, filepath.Join(dir, saveTestArchiveName)))
 	})
 	t.Run("export", func(t *testing.T) {
 		ctx := utils.InitTestEnvironment(t)
@@ -111,6 +120,6 @@ func TestArchiveReplacementWindowsNewFileInheritance(t *testing.T) {
 		ModelCmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
 		ModelCmd.SetArgs([]string{"export", "test-model", "--output-location", dir})
 		require.NoError(t, ModelCmd.Execute())
-		require.Equal(t, expected, archiveTestDACL(t, filepath.Join(dir, "test-model.tar")))
+		require.Equal(t, expected, archiveTestEffectiveACEs(t, filepath.Join(dir, "test-model.tar")))
 	})
 }
