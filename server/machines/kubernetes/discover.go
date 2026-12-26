@@ -332,19 +332,23 @@ func (m *MachineCtx) ProbeReachability(
 		targetStatus = connections.NOTFOUND
 	}
 
+	// Check FSM state before acquiring probeCommitLock so we never nest
+	// probeCommitLock -> inst.mx (RefreshK8sContext runs under inst.mx and
+	// acquires probeCommitLock).
+	if isUserStoppedState(inst.GetCurrentState()) {
+		return nil, nil
+	}
+
 	// Serialize credential-freshness validation with the conditional status
 	// write under probeCommitLock (lock order: probeCommitLock -> setupLock) so
 	// a concurrent RefreshK8sContext cannot rotate credentials between the
 	// freshness check and the DB write.
 	m.probeCommitLock.Lock()
-	if isUserStoppedState(inst.GetCurrentState()) || m.IsDisconnected() {
-		m.probeCommitLock.Unlock()
-		return nil, nil
-	}
 	m.setupLock.Lock()
+	disconnected := m.disconnected
 	stale := !m.isSnapshotCurrentLocked(res.snapshot, res.handler)
 	m.setupLock.Unlock()
-	if stale {
+	if disconnected || stale {
 		m.probeCommitLock.Unlock()
 		return nil, nil
 	}
