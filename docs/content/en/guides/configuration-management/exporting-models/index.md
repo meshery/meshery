@@ -46,7 +46,7 @@ mesheryctl model export istio-base --discard-components --discard-relationships
 
 On Linux, replacement requires a regular file with one hard link and preserves its owner, group, mode, and supported extended attributes. Security namespace attributes are preserved on a best-effort basis: filesystem or security policy may prevent changes to them without preventing replacement. On macOS, FreeBSD, OpenBSD, NetBSD, DragonFly BSD, AIX, and Solaris, replacement of an existing archive is refused because the command cannot guarantee preservation of native access control lists (ACLs). On Windows, replacement preserves the destination's discretionary ACL (DACL); ownership, audit ACLs, and hard links are not guaranteed to be preserved. The staged file can have a different ACL while it is being written.
 
-If writing or replacing the archive fails, the existing destination is left unchanged, and the temporary file is removed where possible.
+If writing or replacing the archive fails, the existing destination is normally left unchanged, and the temporary file is removed where possible. On Windows, if replacement fails and restoring the original also fails, the error reports the retained backup's location. A successful replacement can also leave a backup if its removal fails; the command prints a warning with its location.
 
 The commands check whether the destination or its symbolic-link target changed before replacement, but this check and the final rename are not atomic. Avoid concurrent writes or permission changes to the same destination. Data is synced before rename; the containing directory is not synced, so a crash may still affect rename durability.
 
