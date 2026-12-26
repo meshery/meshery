@@ -941,7 +941,7 @@ users:
 		{connections.NOTFOUND, 1},
 		{connections.MAINTENANCE, 1},
 		{connections.DELETED, 0},
-		{connections.ConnectionStatus("unknown"), 0},
+		{connections.ConnectionStatus("unknown"), 1},
 	} {
 		status := tc.status
 		t.Run(string(status), func(t *testing.T) {
@@ -970,6 +970,9 @@ users:
 			}
 			if len(resp.ErroredContexts) != 0 {
 				t.Fatalf("expected no errored contexts, got %d: %+v", len(resp.ErroredContexts), resp.ErroredContexts)
+			}
+			if len(resp.ConnectedContexts) != 0 || len(resp.IgnoredContexts) != 0 {
+				t.Fatalf("expected no connected or ignored contexts, got connected=%d ignored=%d", len(resp.ConnectedContexts), len(resp.IgnoredContexts))
 			}
 			if len(resp.RegisteredContexts) != tc.registered {
 				t.Fatalf("expected the re-imported context to be reported as registered, got registered=%d connected=%d ignored=%d errored=%d",

@@ -344,7 +344,10 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 				saveK8sContextResponse.RegisteredContexts = append(saveK8sContextResponse.RegisteredContexts, *ctx)
 				metadata["description"] = fmt.Sprintf("Connection registered with kubernetes context \"%s\" at %s.", ctx.Name, ctx.Server)
 
-			case connections.REGISTERED, connections.DISCONNECTED, connections.NOTFOUND, connections.MAINTENANCE:
+			case connections.DELETED:
+				// Deleted connections are deliberately excluded from import results.
+
+			default:
 				saveK8sContextResponse.RegisteredContexts = append(saveK8sContextResponse.RegisteredContexts, *ctx)
 				metadata["description"] = fmt.Sprintf("Connection with kubernetes context \"%s\" at %s already exists with status \"%s\".", ctx.Name, ctx.Server, status)
 			}
@@ -504,10 +507,10 @@ func retainSelectedContextMetadata(eventMetadata map[string]interface{}, context
 
 func k8sImportReportsAsRegistered(status connections.ConnectionStatus) bool {
 	switch status {
-	case connections.DISCOVERED, connections.REGISTERED, connections.DISCONNECTED, connections.NOTFOUND, connections.MAINTENANCE:
-		return true
-	default:
+	case connections.CONNECTED, connections.IGNORED, connections.DELETED:
 		return false
+	default:
+		return true
 	}
 }
 
