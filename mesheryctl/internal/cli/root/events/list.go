@@ -92,8 +92,8 @@ mesheryctl event list --output-format json
 		if err := mesheryctlflags.ValidateCmdFlags(cmd, &eventListFlags); err != nil {
 			return err
 		}
-		// The server ignores a filter it cannot match, so a typo would look
-		// like there are no events.
+		// The server does not reject an unknown severity: it returns an empty
+		// list, so a typo would look like there are no events.
 		for i, severity := range eventListFlags.Severity {
 			severity = strings.ToLower(strings.TrimSpace(severity))
 			if !slices.Contains(eventSeverities, severity) {
