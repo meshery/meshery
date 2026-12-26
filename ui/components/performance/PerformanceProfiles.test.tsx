@@ -312,7 +312,7 @@ describe('PerformanceProfiles', () => {
     await user.click(screen.getByRole('button', { name: 'Add Performance Profile' }));
     const { closeModal, onRunStart } = wizardProps.current;
     act(() => {
-      onRunStart({ duration: '30s' });
+      onRunStart({ id: 'run-1', duration: '30s' });
       closeModal();
     });
     expect(screen.queryByTestId('profile-modal')).toBeNull();
@@ -327,7 +327,10 @@ describe('PerformanceProfiles', () => {
     renderProfiles();
     await user.click(screen.getByRole('button', { name: 'Add Performance Profile' }));
     const { onRunStart, onRunEnd } = wizardProps.current;
-    const [first, second] = [{ duration: '30s' }, { duration: '30s' }];
+    const [first, second] = [
+      { id: 'run-1', duration: '30s' },
+      { id: 'run-2', duration: '30s' },
+    ];
     act(() => onRunStart(first));
     act(() => onRunStart(second));
 
@@ -336,5 +339,47 @@ describe('PerformanceProfiles', () => {
 
     act(() => onRunEnd(second));
     expect(screen.queryByRole('button', { name: 'Hide timer' })).toBeNull();
+  });
+
+  it('keeps the timer at zero until the run ends', async () => {
+    const user = userEvent.setup();
+    renderProfiles();
+    await user.click(screen.getByRole('button', { name: 'Add Performance Profile' }));
+    const { onRunStart, onRunEnd } = wizardProps.current;
+    const run = { id: 'run-1', duration: '2s' };
+    vi.useFakeTimers();
+    try {
+      act(() => onRunStart(run));
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(within(screen.getByTestId('other-modal')).getByText('0')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Hide timer' })).toBeInTheDocument();
+
+      act(() => onRunEnd(run));
+      expect(screen.queryByRole('button', { name: 'Hide timer' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('restarts the countdown when a new run of the same length replaces the one on display', async () => {
+    const user = userEvent.setup();
+    renderProfiles();
+    await user.click(screen.getByRole('button', { name: 'Add Performance Profile' }));
+    const { onRunStart } = wizardProps.current;
+    vi.useFakeTimers();
+    try {
+      act(() => onRunStart({ id: 'run-1', duration: '30s' }));
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(screen.getByText('20')).toBeInTheDocument();
+
+      act(() => onRunStart({ id: 'run-2', duration: '30s' }));
+      expect(screen.getByText('30')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

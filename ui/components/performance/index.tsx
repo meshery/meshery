@@ -193,8 +193,9 @@ const MesheryPerformanceComponent_ = (props) => {
       return;
     }
 
+    beginRun();
     if (!performanceProfileIDState) {
-      submitProfile(({ id }) => submitLoadTest(id));
+      submitProfile(({ id }) => submitLoadTest(id), endRun);
       closeModal && closeModal();
       return;
     }
@@ -202,7 +203,7 @@ const MesheryPerformanceComponent_ = (props) => {
     closeModal && closeModal();
   };
 
-  const submitProfile = (cb) => {
+  const submitProfile = (cb, onFailure) => {
     const profile = generatePerformanceProfile({
       name: profileNameState,
       loadGenerator: loadGeneratorState,
@@ -221,7 +222,7 @@ const MesheryPerformanceComponent_ = (props) => {
       id: performanceProfileIDState,
     });
 
-    handleProfileUpload(profile, true, cb);
+    handleProfileUpload(profile, true, cb, onFailure);
   };
 
   const handleAbort = () => {
@@ -243,7 +244,7 @@ const MesheryPerformanceComponent_ = (props) => {
     return;
   };
 
-  const handleProfileUpload = (body, generateNotif, cb) => {
+  const handleProfileUpload = (body, generateNotif, cb, onFailure) => {
     if (generateNotif) updateProgress({ showProgress: true });
     savePerformanceProfile({ body: body })
       .unwrap()
@@ -258,6 +259,8 @@ const MesheryPerformanceComponent_ = (props) => {
               event_type: EVENT_TYPES.SUCCESS,
             });
           }
+        } else {
+          onFailure?.();
         }
       })
       .catch((err) => {
@@ -268,6 +271,7 @@ const MesheryPerformanceComponent_ = (props) => {
           event_type: EVENT_TYPES.ERROR,
           details: err.toString(),
         });
+        onFailure?.();
       });
   };
 
@@ -299,13 +303,23 @@ const MesheryPerformanceComponent_ = (props) => {
       .join('&');
 
     const runURL = buildPerformanceRunUrl(id, selectedK8sContexts, params);
+    startEventStream(runURL);
+  };
+
+  // Runs on click, before an unsaved profile is saved, so the wait has a timer too.
+  function beginRun() {
     setBlockRunTest(true); // to block the button
     setTimerDialogOpen(true);
     // A host that unmounts us on submit has to show the timer itself.
-    runRef.current = { duration: tState };
+    runRef.current = { id: generateUUID(), duration: tState };
     onRunStart?.(runRef.current);
-    startEventStream(runURL);
-  };
+  }
+
+  function endRun() {
+    setBlockRunTest(false);
+    setTimerDialogOpen(false);
+    onRunEnd?.(runRef.current);
+  }
 
   function handleSuccess(result) {
     if (!runActiveRef.current || !(result?.runnerResults || result?.runner_results)) {
@@ -486,9 +500,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
   function finalizeEventStream() {
     closeEventStream();
-    setBlockRunTest(false);
-    setTimerDialogOpen(false);
-    onRunEnd?.(runRef.current);
+    endRun();
   }
 
   const handleCertificateUpload = (event) => {
@@ -579,7 +591,6 @@ const MesheryPerformanceComponent_ = (props) => {
                   open={timerDialogOpenState}
                   t={tState}
                   onClose={handleTimerDialogClose}
-                  countDownComplete={handleTimerDialogClose}
                 />
               </CenterTimer>
             ) : null}

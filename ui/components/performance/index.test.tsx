@@ -535,7 +535,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     fireEvent.click(screen.getByTestId('run-test-btn'));
     await waitFor(() => expect(eventSources).toHaveLength(1));
     expect(onRunStart).toHaveBeenCalledTimes(1);
-    expect(onRunStart).toHaveBeenCalledWith({ duration: '45s' });
+    expect(onRunStart).toHaveBeenCalledWith(expect.objectContaining({ duration: '45s' }));
     expect(onRunEnd).not.toHaveBeenCalled();
 
     act(() => {

@@ -23,7 +23,13 @@ const parseDuration = (value) => {
   }
 };
 
-const LoadTestTimerDialog = ({ countDownComplete, onClose, t, open }) => {
+interface LoadTestTimerDialogProps {
+  open: boolean;
+  t?: string;
+  onClose?: () => void;
+}
+
+const LoadTestTimerDialog = ({ onClose, t, open }: LoadTestTimerDialogProps) => {
   const [dur, setDur] = useState(() => parseDuration(t));
   const [timeLeft, setTimeLeft] = useState(() => parseDuration(t));
 
@@ -49,9 +55,6 @@ const LoadTestTimerDialog = ({ countDownComplete, onClose, t, open }) => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          if (countDownComplete) {
-            countDownComplete();
-          }
           return 0;
         }
 
@@ -60,7 +63,7 @@ const LoadTestTimerDialog = ({ countDownComplete, onClose, t, open }) => {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [countDownComplete, dur, open]);
+  }, [dur, open]);
 
   const formatTime = (seconds) => {
     const totalSeconds = Math.max(0, seconds);
@@ -123,9 +126,11 @@ const LoadTestTimerDialog = ({ countDownComplete, onClose, t, open }) => {
             <Typography variant="h4" component="div" color="#667C89">
               {formattedTime}
             </Typography>
-            <Button variant="contained" onClick={onClose}>
-              Hide timer
-            </Button>
+            {onClose ? (
+              <Button variant="contained" onClick={onClose}>
+                Hide timer
+              </Button>
+            ) : null}
           </Box>
         </Box>
       </Box>
