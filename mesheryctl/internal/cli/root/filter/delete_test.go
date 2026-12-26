@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -145,4 +146,10 @@ func TestDeleteCmdArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestErrDeleteFilterSeparatesCause(t *testing.T) {
+	err := ErrDeleteFilter(errors.New("Response Status Code 500"), "RolloutAndIstio", "delete")
+
+	assert.Equal(t, "failed to delete filter RolloutAndIstio: Response Status Code 500", meshkiterrors.GetLDescription(err))
 }

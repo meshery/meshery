@@ -35,8 +35,9 @@ import (
 )
 
 var (
-	skipSave   bool // skip saving a design
-	designFile string
+	skipSave       bool // skip saving a design
+	skipValidation bool // skip server-side validation of the design
+	designFile     string
 )
 
 var linkDocPatternApply = map[string]string{
@@ -90,7 +91,11 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 			return err
 		}
 
+		// By default, the CLI relies on the server to validate component configuration.
 		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy"
+		if !skipValidation {
+			deployURL += "?verify=true"
+		}
 		patternURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern"
 
 		// pattern name has been passed
@@ -144,7 +149,10 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 				designFile = matches[0].PatternFile
 			} else {
 				// Multiple patterns with same name
-				index = multiplePatternsConfirmation(matches)
+				index, err = multiplePatternsConfirmation(matches)
+				if err != nil {
+					return utils.ErrInvalidArgument(fmt.Errorf("no design selected: %w", err))
+				}
 				designFile = matches[index].PatternFile
 			}
 		} else {
@@ -195,7 +203,7 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 		s := newSpinner("Applying design " + pf.Name)
 		body, statusCode, err := requestDesignDeployment(req, s)
 		if err != nil {
-			return err
+			return designDeployRequestError(err, skipValidation)
 		}
 
 		if statusCode == http.StatusOK {
@@ -223,7 +231,7 @@ func requestDesignDeployment(req *http.Request, spinner applySpinner) ([]byte, i
 	return body, res.StatusCode, nil
 }
 
-func multiplePatternsConfirmation(profiles []models.MesheryPattern) int {
+func multiplePatternsConfirmation(profiles []models.MesheryPattern) (int, error) {
 	reader := bufio.NewReader(os.Stdin)
 
 	for index, a := range profiles {
@@ -235,26 +243,11 @@ func multiplePatternsConfirmation(profiles []models.MesheryPattern) int {
 		fmt.Println("---------------------")
 	}
 
-	for {
-		fmt.Printf("Enter the index of profile: ")
-		response, err := reader.ReadString('\n')
-		if err != nil {
-			utils.Log.Warn(err)
-		}
-		response = strings.ToLower(strings.TrimSpace(response))
-		index, err := strconv.Atoi(response)
-		if err != nil {
-			utils.Log.Info(err)
-		}
-		if index < 0 || index >= len(profiles) {
-			utils.Log.Info("Invalid index")
-		} else {
-			return index
-		}
-	}
+	return readDesignIndex(reader, "Enter the index of profile: ", len(profiles))
 }
 
 func init() {
 	applyCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file")
 	applyCmd.Flags().BoolVarP(&skipSave, "skip-save", "", false, "Skip saving a design")
+	applyCmd.Flags().BoolVarP(&skipValidation, "skip-validation", "", false, "Skip server-side validation of the design before deploying")
 }

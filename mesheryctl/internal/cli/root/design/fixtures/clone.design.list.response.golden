@@ -1,0 +1,9 @@
+{
+  "page": 0,
+  "page_size": 10000,
+  "total_count": 2,
+  "patterns": [
+    {"id": "a12b3c4d-5e6f-4890-abcd-ef1234567890", "name": "nginx-demo", "visibility": "private"},
+    {"id": "b5c6d7e8-1f2a-4b3c-8d4e-5f6a7b8c9d0e", "name": "istio-bookinfo", "visibility": "public"}
+  ]
+}

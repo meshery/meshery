@@ -124,7 +124,8 @@ func processDesignData(data *models.PatternsAPIResponse) ([][]string, int64) {
 	for _, v := range data.Patterns {
 		designId := utils.FormatUUID(v.ID, "N/A")
 
-		designName := utils.TrimFileExtension(v.Name)
+		// Hide only a design-file suffix; other dots belong to the name.
+		designName := utils.TrimKnownExtension(v.Name, ".yaml", ".yml", ".json")
 		createdAt := formatTimeToString(v.CreatedAt, verbose)
 		updatedAt := formatTimeToString(v.UpdatedAt, verbose)
 

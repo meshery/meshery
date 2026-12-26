@@ -106,15 +106,13 @@ type Metrics struct {
 
 // PerformanceSpec - represents SMP, see here https://github.com/service-mesh-performance-specification/service-mesh-performance-specification
 type PerformanceSpec struct {
-	SMPVersion   string            `yaml:"smp_version,omitempty"`
-	id           string            `yaml:"id,omitempty"`
-	labels       map[string]string `yaml:"labels,omitempty"`
-	StartTime    time.Time         `yaml:"start_time,omitempty"`
-	EndTime      time.Time         `yaml:"end_time,omitempty"`
-	Latencies    *LatenciesMs      `yaml:"latencies_ms,omitempty"`
-	ActualQPS    float64           `yaml:"actual_qps,omitempty"`
-	DetailsURI   string            `yaml:"details_uri,omitempty"`
-	TestID       string            `yaml:"test_id,omitempty"`
-	MeshConfigID string            `yaml:"mesh_config_id,omitempty"`
-	EnvID        string            `yaml:"env_id,omitempty"`
+	SMPVersion   string       `yaml:"smp_version,omitempty"`
+	StartTime    time.Time    `yaml:"start_time,omitempty"`
+	EndTime      time.Time    `yaml:"end_time,omitempty"`
+	Latencies    *LatenciesMs `yaml:"latencies_ms,omitempty"`
+	ActualQPS    float64      `yaml:"actual_qps,omitempty"`
+	DetailsURI   string       `yaml:"details_uri,omitempty"`
+	TestID       string       `yaml:"test_id,omitempty"`
+	MeshConfigID string       `yaml:"mesh_config_id,omitempty"`
+	EnvID        string       `yaml:"env_id,omitempty"`
 }

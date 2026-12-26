@@ -5,6 +5,8 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"fmt"
+	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -282,6 +284,12 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 
 			connectionPayload, id := getConnectionPayload(connType, data.Obj.KubernetesResourceMeta.Name, data.Obj.ID, url, userID, &connectionDef, connMetadata)
+			if err := keepStoredMetadata(data.MeshsyncDataHandler.Provider, data.MeshsyncDataHandler.Token, &connectionPayload); err != nil {
+				if arh.log != nil {
+					arh.log.Error(ErrAutoRegister(err, connType))
+				}
+				continue
+			}
 
 			machineInst, err := InitializeMachineWithContext(connectionPayload, ctx, id, data.MeshsyncDataHandler.UserID, arh.smInstanceTracker, arh.log, data.MeshsyncDataHandler.Provider, machines.DISCOVERED, connType, nil)
 			if err != nil {
@@ -331,6 +339,33 @@ func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data mod
 			}
 		}
 	}
+}
+
+// keepStoredMetadata adds the metadata of the stored connection with
+// payload's ID to payload's metadata, so that saving a discovered connection
+// again updates its name and URL and keeps every other key, such as pinned
+// Grafana dashboards. A connection that is not stored yet keeps payload's
+// metadata. Any other read failure is returned: saving without the stored
+// metadata would erase it.
+func keepStoredMetadata(provider models.Provider, token string, payload *connections.ConnectionPayload) error {
+	if provider == nil {
+		return nil
+	}
+	stored, status, err := provider.GetConnectionByID(token, payload.ID)
+	if err != nil {
+		if status == http.StatusNotFound {
+			return nil
+		}
+		return err
+	}
+	if stored == nil || len(stored.Metadata) == 0 {
+		return nil
+	}
+	metadata := make(map[string]interface{}, len(stored.Metadata)+len(payload.MetaData))
+	maps.Copy(metadata, stored.Metadata)
+	maps.Copy(metadata, payload.MetaData)
+	payload.MetaData = metadata
+	return nil
 }
 
 func getConnectionPayload(connType, objName, objID string, identifier interface{}, userID core.Uuid, connectionDef *component.ComponentDefinition, connMetadata map[string]interface{}) (connections.ConnectionPayload, core.Uuid) {

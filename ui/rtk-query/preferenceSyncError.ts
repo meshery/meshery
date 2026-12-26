@@ -25,3 +25,6 @@ export const isPreferenceSavedLocallyError = (error: unknown): boolean => {
     )
   );
 };
+
+export const PREFERENCE_SAVED_LOCALLY_WARNING =
+  'Your preference was saved locally, but remote synchronization was not queued.';

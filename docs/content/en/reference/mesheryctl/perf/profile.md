@@ -56,6 +56,7 @@ mesheryctl perf profile test --view
 </div>
 </div>
 </pre> 
+The view lists all nonblank endpoints and load generators in API order, separated by commas. Fields with no nonblank values remain empty.
 
 ## Options
 

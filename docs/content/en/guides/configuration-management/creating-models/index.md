@@ -181,11 +181,11 @@ A scaffold from a mesheryctl and Meshery Server release that predates the fixes 
 
 <h4>4. Package the model as an OCI image</h4>
 <code>mesheryctl model build digitalocean-icons/v0.1.0</code>
-<p>This writes an OCI artifact named <code>&lt;model&gt;-&lt;version&gt;.tar</code> (e.g. <code>digitalocean-icons-v0-1-0.tar</code>) to your current directory.</p>
+<p>This writes an OCI artifact named <code>&lt;model&gt;-&lt;version&gt;.tar</code> (e.g. <code>digitalocean-icons-v0.1.0.tar</code>) to your current directory.</p>
 
 <h4>5. Register the model into a Meshery Server</h4>
 <p>Import the packaged artifact (or the model directory) into your connected Meshery Server. This step requires a running server and an authenticated <code>mesheryctl</code> context (see <a href="{{< ref "reference/mesheryctl/system/login.md" >}}"><code>mesheryctl system login</code></a>):</p>
-<code>mesheryctl model import -f digitalocean-icons-v0-1-0.tar</code>
+<code>mesheryctl model import -f digitalocean-icons-v0.1.0.tar</code>
 <p>Verify the result:</p>
 <code>mesheryctl model view digitalocean-icons</code>
 <p>See <a href="{{< ref "guides/configuration-management/importing-models/index.md" >}}">Importing Models</a> for the full set of import sources and <a href="{{< ref "guides/configuration-management/push-pull-model-image.md" >}}">Push or Pull a Model Image</a> for packaging details.</p>

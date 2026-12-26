@@ -251,6 +251,11 @@ const (
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
+	ErrInvalidWaitTimeoutCode     = "meshery-server-1533"
+
+	ErrRelationshipModelNotRegisteredCode = "meshery-server-1536"
+	ErrRegisterRelationshipCode           = "meshery-server-1537"
+	ErrExportModelEntityTypeCode          = "meshery-server-1538"
 )
 
 var (
@@ -529,7 +534,7 @@ func ErrFailToLoadExtensions(err error) error {
 }
 
 func ErrInvalidLTURL(url string) error {
-	return errors.New(ErrInvalidLTURLCode, errors.Alert, []string{"invalid load test url: ", url}, []string{}, []string{"URL for load test could be invalid."}, []string{"Please refer to: https://docs.meshery.io/tasks/performance-management"})
+	return errors.New(ErrInvalidLTURLCode, errors.Alert, []string{"invalid load test url: ", url}, []string{}, []string{"URL for load test could be invalid."}, []string{"Please refer to: https://docs.meshery.io/guides/performance-management/performance-management/"})
 }
 
 func ErrVersionCompare(err error) error {
@@ -698,11 +703,12 @@ func ErrParsePattern(err error) error {
 	return errors.New(ErrParsePatternCode, errors.Alert, []string{"Error failed to parse pattern file"}, []string{err.Error()}, []string{}, []string{})
 }
 
-// ErrConvertPattern wraps failures in the in-place schema migration that
-// converts a stored design from an older schema version (e.g. v1alpha2)
-// to the current v1beta3 PatternFile shape. Emitted with HTTP 500
-// because the failure originates server-side during a download/view of
-// an already-persisted design, not from caller input.
+// ErrConvertPattern wraps failures converting a design from an older
+// schema version (e.g. v1alpha2) to the current v1beta3 PatternFile
+// shape. The HTTP status returned for this error is determined by the
+// calling handler: 400 when PatternFileHandler converts client-supplied
+// patternFile input, and 500 when migrating an already-persisted design
+// server-side during download, clone, or view.
 func ErrConvertPattern(err error) error {
 	return errors.New(ErrConvertPatternCode, errors.Alert, []string{"Failed to migrate design to current schema version"}, []string{err.Error()}, []string{"The persisted design is in an older schema version (e.g. v1alpha2) whose ConvertFrom path rejected one of its fields.", "A field present in the older schema has no clean mapping to the current v1beta3 PatternFile shape."}, []string{"Inspect server logs for the underlying conversion error. If the design is irrecoverable, re-import its source content via the design import endpoint, which re-runs the full conversion pipeline."})
 }
@@ -1379,5 +1385,61 @@ func ErrInvalidBoolQueryParam(param, value string) error {
 		[]string{fmt.Sprintf("query parameter %q must be a boolean, got %q", param, value)},
 		[]string{"The value is not a recognized boolean literal"},
 		[]string{"Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"},
+	)
+}
+
+// ErrInvalidWaitTimeout is returned when waitTimeout is present with
+// wait=true but is not a positive duration within the maximum wait.
+func ErrInvalidWaitTimeout(value string) error {
+	return errors.New(
+		ErrInvalidWaitTimeoutCode,
+		errors.Alert,
+		[]string{"Invalid waitTimeout query parameter"},
+		[]string{fmt.Sprintf("query parameter %q must be a positive duration of at most 30m, got %q", "waitTimeout", value)},
+		[]string{"The value is not a recognized positive duration within the maximum wait"},
+		[]string{"Use a duration such as 90s or 2m, up to 30m, or omit the parameter"},
+	)
+}
+
+// ErrRelationshipModelNotRegistered is returned when a relationship is posted
+// for registration but the model it references is not in the registry.
+func ErrRelationshipModelNotRegistered(name, version string) error {
+	return errors.New(
+		ErrRelationshipModelNotRegisteredCode,
+		errors.Alert,
+		[]string{"The relationship's model is not registered"},
+		[]string{fmt.Sprintf("no registered model matches the relationship's model reference (name %q, model version %q)", name, version)},
+		[]string{"The model has not been registered with this Meshery Server", "The model reference has neither the ID of a registered model nor both a name and a model version", "The model is registered under a different version or by a different kind of registrant", "The model is registered but ignored"},
+		[]string{"Register the model before registering its relationships", "Set the relationship's model to the id, or the name and model.version, of a model listed by GET /api/registry/models", "If the model is ignored, enable it in the registry"},
+	)
+}
+
+// ErrExportModelEntityType is returned when ExportModel receives an unexpected
+// runtime type from the registry for a model, its components, or its relationships.
+func ErrExportModelEntityType(entityName string, got interface{}) error {
+	e := errors.New(
+		ErrExportModelEntityTypeCode,
+		errors.Alert,
+		[]string{"Failed to export model due to an unexpected registry entity type"},
+		[]string{"Unexpected entity value type returned by registry"},
+		[]string{"The registry returned an unexpected entity type for the requested model."},
+		[]string{"Check the Meshery server logs and verify the model record in the registry datastore."},
+	)
+	// The descriptions stay literals for errorutil; the entity and type are appended after.
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf("Unexpected %s value type %T returned by registry", entityName, got))
+	return e
+}
+
+// ErrRegisterRelationship is returned when a relationship could not be written
+// to the registry. It omits the cause, which the caller logs, because the error is
+// sent to API clients.
+func ErrRegisterRelationship() error {
+	return errors.New(
+		ErrRegisterRelationshipCode,
+		errors.Alert,
+		[]string{"Could not register the relationship"},
+		[]string{"The relationship could not be written to the registry"},
+		[]string{"The registry datastore could not be written"},
+		[]string{"Check that the Meshery datastore is reachable and not locked, then retry", "If the failure persists, check the Meshery server logs for the underlying database error"},
 	)
 }

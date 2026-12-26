@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
+	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/schemas/models/core"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 )
@@ -58,7 +58,7 @@ func (h *Handler) UpdateControllersDefaultConfig(w http.ResponseWriter, req *htt
 
 	if err := models.SaveControllersConfigDefaults(h.dbHandler, cfg); err != nil {
 		h.log.Error(err)
-		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist server-wide controllers configuration defaults.").WithMetadata(map[string]interface{}{"error": err}).Build()
+		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist server-wide controllers configuration defaults.").WithMetadata(normalizeEventErrorMetadata(map[string]interface{}{"error": err})).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
@@ -182,7 +182,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 
 	if _, err := provider.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
 		h.log.Error(err)
-		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist the connection's controllers configuration override.").WithMetadata(map[string]interface{}{"error": err}).Build()
+		event := newEvent().WithSeverity(events.Error).WithDescription("Failed to persist the connection's controllers configuration override.").WithMetadata(normalizeEventErrorMetadata(map[string]interface{}{"error": err})).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		writeMeshkitError(w, err, http.StatusInternalServerError)
 		return
@@ -198,7 +198,7 @@ func (h *Handler) UpdateConnectionControllersConfig(w http.ResponseWriter, req *
 			h.log.Error(reconcileErr)
 			event := newEvent().WithSeverity(events.Error).
 				WithDescription("MeshSync deployment mode was saved, but reconciliation failed.").
-				WithMetadata(map[string]interface{}{"error": reconcileErr, "connectionId": connectionID}).Build()
+				WithMetadata(normalizeEventErrorMetadata(map[string]interface{}{"error": reconcileErr, "connectionId": connectionID})).Build()
 			h.persistAndPublish(provider, token, userID, event)
 			writeMeshkitError(w, reconcileErr, http.StatusInternalServerError)
 			return
@@ -384,55 +384,64 @@ func (h *Handler) applyControllersConfigToConnection(
 		// operator.version fixes the Helm chart version the operator is
 		// deployed at, and the controller handler captures it at construction,
 		// so a changed version has to be redeployed here rather than waiting
-		// for the connection to reconnect.
-		var (
-			k8sCtx       models.K8sContext
-			chartVersion string
-			redeployed   bool
-			verr         error
-		)
-		connected, _ := machineCtx.WithConnectedK8sContext(func(snap models.K8sContext) error {
-			k8sCtx = snap
-			ctrlHelper.SetControllersConfig(merged)
-			chartVersion, redeployed, verr = ctrlHelper.ReconcileOperatorChartVersion(snap, machineCtx.OperatorTracker)
-			return nil
-		})
-		if !connected {
-			h.log.Debugf("controllers config: skipped operator controllers config apply for disconnected connection %s; configuration applies on next connect", connectionID)
-			return
+		// for the connection to reconnect. It runs in turn with the applies, so an
+		// older one can't put the previous version back.
+		failure := "Failed to apply the controllers configuration to the cluster."
+		lifecycleCtx := machineCtx.LifecycleContext()
+		prepare := func(merged *controllersconfig.MesheryControllersConfig) (*mesherykube.Client, error) {
+			var (
+				k8sCtx       models.K8sContext
+				chartVersion string
+				redeployed   bool
+				verr         error
+			)
+			connected, _ := machineCtx.WithConnectedK8sContext(func(snap models.K8sContext) error {
+				// A reconnect that landed during the read owns the cluster now.
+				if lifecycleCtx.Err() != nil {
+					return nil
+				}
+				k8sCtx = snap
+				ctrlHelper.SetControllersConfig(merged)
+				chartVersion, redeployed, verr = ctrlHelper.ReconcileOperatorChartVersion(snap, machineCtx.OperatorTracker)
+				return nil
+			})
+			if !connected || lifecycleCtx.Err() != nil {
+				// The apply is skipped, its lifecycle has ended.
+				return nil, nil
+			}
+			if verr != nil {
+				h.log.Error(verr)
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to deploy Meshery Operator at the configured chart version.", map[string]interface{}{"error": verr, "connectionId": connectionID, "operatorChartVersion": chartVersion})
+			} else if redeployed {
+				h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("Meshery Operator redeployed at chart version %q.", chartVersion), map[string]interface{}{"connectionId": connectionID, "operatorChartVersion": chartVersion})
+			}
+			kubeClient, err := k8sCtx.GenerateKubeHandler()
+			if err != nil {
+				failure = "Failed to reach the connection's cluster to apply the controllers configuration."
+			}
+			return kubeClient, err
 		}
-		if verr != nil {
-			h.log.Error(verr)
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to deploy Meshery Operator at the configured chart version.", map[string]interface{}{"error": verr, "connectionId": connectionID, "operatorChartVersion": chartVersion})
-		} else if redeployed {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, fmt.Sprintf("Meshery Operator redeployed at chart version %q.", chartVersion), map[string]interface{}{"connectionId": connectionID, "operatorChartVersion": chartVersion})
-		}
-
-		if machineCtx.IsDisconnected() {
-			h.log.Debugf("controllers config: skipped operator controllers config apply for disconnected connection %s; configuration applies on next connect", connectionID)
-			return
-		}
-		kubeClient, err := k8sCtx.GenerateKubeHandler()
+		// metadata may be older than what is saved by now, so the apply reads the
+		// connection again when its turn comes.
+		readSaved := kubernetes.SavedControllersConfig(provider, token, connectionID, ctrlHelper)
+		result, err := machineCtx.ApplyControllersConfig(context.Background(), lifecycleCtx, prepare, readSaved, h.applyControllersConfigToCluster)
 		if err != nil {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to reach the connection's cluster to apply the controllers configuration.", map[string]interface{}{"error": err, "connectionId": connectionID})
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, failure, map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
 			return
 		}
-		applyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		apply := h.applyControllersConfigToCluster
-		if apply == nil {
-			apply = models.ApplyControllersConfigToCluster
-		}
-		result, err := apply(applyCtx, h.log, kubeClient, merged)
-		if err != nil {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Error, "Failed to apply the controllers configuration to the cluster.", map[string]interface{}{"error": err, "connectionId": connectionID, "result": result})
+		if result == nil {
+			h.log.Debugf("controllers config: skipped operator controllers config apply for connection %s, which was disconnected or left operator mode", connectionID)
 			return
 		}
 		// Cluster apply intentionally runs outside the lifecycle lock. Guard
 		// success publication separately so a disconnect during the apply
 		// cannot produce a misleading completion event.
+		description := "Controllers configuration applied to the cluster."
+		if result.Pending {
+			description = "Controllers configuration saved. The remaining settings will be applied when Meshery Operator has finished deploying."
+		}
 		stillConnected, guardErr := machineCtx.WithConnectedK8sContext(func(_ models.K8sContext) error {
-			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, "Controllers configuration applied to the cluster.", map[string]interface{}{"connectionId": connectionID, "result": result})
+			h.emitControllersConfigApplyEvent(newEvent, provider, token, userID, events.Informational, description, map[string]interface{}{"connectionId": connectionID, "result": result})
 			return nil
 		})
 		if guardErr != nil {
@@ -587,6 +596,25 @@ func (h *Handler) emitControllersConfigApplyEvent(
 	description string,
 	metadata map[string]interface{},
 ) {
-	event := newEvent().WithSeverity(severity).WithDescription(description).WithMetadata(metadata).Build()
+	event := newEvent().WithSeverity(severity).WithDescription(description).WithMetadata(normalizeEventErrorMetadata(metadata)).Build()
 	h.persistAndPublish(provider, token, userID, event)
+}
+
+// normalizeEventErrorMetadata converts errors under the "error" key that fail
+// to JSON-marshal or marshal to {} (such as errors.New or fmt.Errorf values
+// without exported fields) to their message string. Errors that marshal
+// without error to any other JSON value (such as MeshKit ErrorV2) are
+// preserved unchanged. It mutates metadata in place.
+func normalizeEventErrorMetadata(metadata map[string]interface{}) map[string]interface{} {
+	if metadata == nil {
+		return nil
+	}
+	errVal, ok := metadata["error"].(error)
+	if !ok || errVal == nil {
+		return metadata
+	}
+	if encoded, err := json.Marshal(errVal); err != nil || string(encoded) == "{}" {
+		metadata["error"] = errVal.Error()
+	}
+	return metadata
 }

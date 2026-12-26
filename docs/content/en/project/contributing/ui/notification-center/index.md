@@ -88,13 +88,13 @@ The chain looks like this:
 
 Connection failures are handled inside `subscribeToEvents`. `EventSource` reconnects on its own while the connection is merely dropping (or if the server closes the stream when a subscriber buffer overflows), carrying `Last-Event-ID` so the server makes a best-effort replay of missed events before streaming live events (the server retains up to the latest 256 ID-bearing events per user, falling back to replaying the full retained buffer as best effort if an evicted valid cursor or UUID was provided; older events beyond the buffer are unavailable after larger gaps, and events without IDs are not retained); an error is only surfaced to the caller once the browser permanently closes the stream. That notification is additionally delayed by a few seconds, which prevents a persistent failure (an expired session, for example) from turning caller-driven re-subscription into a request storm. The function returns a `{ dispose }` handle, and the state machine restarts the subscription actor when an error is finally reported.
 
-All other operations — listing, filtering, marking read/unread, deleting, and configuration — go through REST endpoints under `/api/system/events` defined in `ui/rtk-query/notificationCenter.ts`.
+All other operations — listing, filtering, marking read/unread, deleting, and configuration — go through REST endpoints under `/api/system/events` defined in `ui/rtk-query/notificationCenter.ts`. Browser-only error notifications raised by `ui/store/middleware/rtkErrorMiddleware.ts` (identified by the `rtk-error-` prefix via `ui/utils/localEvents.ts`) are unknown to the server: single-event status updates and deletes succeed locally without a request, and the `event` cache tag is not invalidated when only local notifications change. Bulk operations send only server IDs (skipping the request when every ID is local), apply and uncheck local IDs immediately without waiting for the server (even if the server request fails), and apply server IDs only after the request succeeds.
 
 ### State Management and Internal Details
 
 - The state on the client is managed using `Redux Toolkit` and `RTK Query`.
-- Update and Delete operations are optimistically handled.
-- Network requests are cached and invalidated when new events arrive or events are deleted/updated.
+- Server update and delete operations apply in Redux after the request succeeds; in bulk operations, local browser-only events are applied and unchecked immediately.
+- Network requests are cached and invalidated when new events arrive or server events are deleted/updated.
 - Due to the need for infinite scroll and optimistic updates, events are stored globally in Redux (`ui/store/slices/events.ts`) using an entity adapter.
 
 ### Bulk Operations

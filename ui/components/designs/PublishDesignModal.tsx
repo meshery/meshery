@@ -17,11 +17,9 @@ import { FC, memo } from 'react';
 import { publishCatalogItemSchema, publishCatalogItemUiSchema } from '@sistent/sistent';
 import { FormModal } from '@/components/shared/Modal';
 import { DesignModalHeaderIcon } from './design-modal-header';
+import type { PublishDesignFormSchema } from '../../types/patterns';
 
-export interface PublishDesignFormSchema {
-  rjsfSchema?: object;
-  uiSchema?: object;
-}
+export type { PublishDesignFormSchema };
 
 export interface PublishDesignModalProps {
   /** Dialog heading; typically the design's name. */

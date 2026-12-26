@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"testing"
@@ -1200,7 +1201,7 @@ func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
 		Name:          "multi-binding-test",
 		Components:    []*component.ComponentDefinition{role, sa, rb1},
 	}
-	resp1, err := engine.EvaluateDesign(design, []*relationship.RelationshipDefinition{&relDef})
+	resp1, err := engine.EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{&relDef})
 	if err != nil {
 		t.Fatalf("first EvaluateDesign failed: %v", err)
 	}
@@ -1209,7 +1210,7 @@ func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
 	}
 
 	resp1.Design.Components = append(resp1.Design.Components, rb2)
-	resp2, err := engine.EvaluateDesign(resp1.Design, []*relationship.RelationshipDefinition{&relDef})
+	resp2, err := engine.EvaluateDesign(context.Background(), resp1.Design, []*relationship.RelationshipDefinition{&relDef})
 	if err != nil {
 		t.Fatalf("second EvaluateDesign failed: %v", err)
 	}
@@ -1221,7 +1222,7 @@ func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
 	}
 
 	// Re-evaluating the same 2-binding design must remain idempotent.
-	resp3, err := engine.EvaluateDesign(resp2.Design, []*relationship.RelationshipDefinition{&relDef})
+	resp3, err := engine.EvaluateDesign(context.Background(), resp2.Design, []*relationship.RelationshipDefinition{&relDef})
 	if err != nil {
 		t.Fatalf("third EvaluateDesign failed: %v", err)
 	}
@@ -1374,7 +1375,7 @@ func TestEdgeNonBindingPolicy_NilMatchAgainstEmptyMatchDefinition(t *testing.T) 
 		Components:    []*component.ComponentDefinition{pvc, deploy},
 		Relationships: []*relationship.RelationshipDefinition{existingRel},
 	}
-	resp, err := engine.EvaluateDesign(design, []*relationship.RelationshipDefinition{&relDef})
+	resp, err := engine.EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{&relDef})
 	if err != nil {
 		t.Fatalf("EvaluateDesign failed: %v", err)
 	}
@@ -1984,7 +1985,7 @@ func TestGoEngineEvaluateDesign_PopulatesModelReferenceRegistrantAndAppliesDeny(
 		Components: []*component.ComponentDefinition{svcGithub, podGithub, podArtifacthub, podExistingRef},
 	}
 
-	resp, err := NewGoEngine(log).EvaluateDesign(design, []*relationship.RelationshipDefinition{relDef})
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{relDef})
 	if err != nil {
 		t.Fatalf("EvaluateDesign() failed: %v", err)
 	}
