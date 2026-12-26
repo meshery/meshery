@@ -622,11 +622,13 @@ func publishedDesignID(pattern *MesheryPattern) (uuid.UUID, bool) {
 // A supplied design reuses an existing published design's row ID when their
 // catalog design IDs parsed from PatternFile match, so workspace mappings
 // keyed by design_id keep resolving to the reseeded design after a catalog
-// reload. Content without a design ID falls back to matching by name. If
-// duplicate published rows share a name, each supplied design reuses at most
-// one of their IDs; remaining IDs are dropped and mappings to them are
-// remapped only when they belong to the same catalog design (or to legacy
-// content without a design ID), and removed otherwise.
+// reload. An ID-bearing design may fall back to a same-name legacy row without
+// a design ID; content without a design ID matches only legacy rows by name so
+// it cannot claim an ID-bearing row's ID and workspace mappings. If duplicate
+// published rows share a name, each supplied design reuses at most one of their
+// IDs; remaining IDs are dropped and mappings to them are remapped only when
+// they belong to the same catalog design (or to legacy content without a
+// design ID), and removed otherwise.
 // Replacement still drops designs whose catalog file has since been removed
 // upstream, which an upsert would leave orphaned; delete and inserts share one
 // transaction so a failure part-way through rolls back, rather than committing
@@ -647,14 +649,12 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 		}
 		existingByDesignID := make(map[uuid.UUID][]uuid.UUID, len(existing))
 		existingNoIDByName := make(map[string][]uuid.UUID, len(existing))
-		existingByName := make(map[string][]uuid.UUID, len(existing))
 		reservedIDs := make(map[uuid.UUID]struct{}, len(existing))
 		for _, pattern := range existing {
 			if pattern.ID == nil || *pattern.ID == uuid.Nil {
 				continue
 			}
 			reservedIDs[*pattern.ID] = struct{}{}
-			existingByName[pattern.Name] = append(existingByName[pattern.Name], *pattern.ID)
 			if designID, ok := publishedDesignID(&pattern); ok {
 				existingByDesignID[designID] = append(existingByDesignID[designID], *pattern.ID)
 			} else {
@@ -702,8 +702,8 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 				}
 			} else {
 				var rest []uuid.UUID
-				id, rest, ok = takeExistingID(existingByName[pattern.Name])
-				existingByName[pattern.Name] = rest
+				id, rest, ok = takeExistingID(existingNoIDByName[pattern.Name])
+				existingNoIDByName[pattern.Name] = rest
 			}
 			if ok {
 				pattern.ID = &id

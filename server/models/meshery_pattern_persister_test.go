@@ -1299,6 +1299,120 @@ func TestReplaceSeededPatterns_DuplicateNamesPairByCatalogDesignID(t *testing.T)
 	}
 }
 
+func TestReplaceSeededPatterns_MixedLegacyAndIDBearingDuplicateNames(t *testing.T) {
+	type catalogEntry struct {
+		rowID        uuid.UUID
+		designID     uuid.UUID
+		embeddedName string
+		patternFile  string
+		workspaceID  uuid.UUID
+	}
+	legacy := catalogEntry{
+		rowID:        uuid.Must(uuid.NewV4()),
+		embeddedName: "catalog-legacy",
+		patternFile:  strings.Replace(persisterTestDesign, "name: persister-test", "name: catalog-legacy", 1),
+		workspaceID:  uuid.Must(uuid.NewV4()),
+	}
+	idBearing := catalogEntry{
+		rowID:        uuid.Must(uuid.NewV4()),
+		designID:     uuid.Must(uuid.NewV4()),
+		embeddedName: "catalog-id-bearing",
+		workspaceID:  uuid.Must(uuid.NewV4()),
+	}
+	idBearing.patternFile = catalogDesignWithID(idBearing.designID, idBearing.embeddedName)
+
+	tests := []struct {
+		name   string
+		seeded []catalogEntry
+	}{
+		{name: "legacy seed first", seeded: []catalogEntry{legacy, idBearing}},
+		{name: "ID-bearing seed first", seeded: []catalogEntry{idBearing, legacy}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mpp := newPatternPersisterTestDB(t)
+			if err := db.AutoMigrate(&schemasWorkspace.WorkspacesDesignsMapping{}); err != nil {
+				t.Fatalf("migrate workspace design mappings: %v", err)
+			}
+
+			// Store the ID-bearing row first so a legacy seed that considers
+			// every same-name row would claim it instead of the legacy row.
+			for _, entry := range []catalogEntry{idBearing, legacy} {
+				pattern := MesheryPattern{
+					ID:          &entry.rowID,
+					Name:        "catalog-demo",
+					PatternFile: entry.patternFile,
+					Visibility:  Published,
+				}
+				if err := db.Create(&pattern).Error; err != nil {
+					t.Fatalf("store %s: %v", entry.embeddedName, err)
+				}
+			}
+
+			wp := &WorkspacePersister{DB: &database.Handler{DB: db}}
+			for _, entry := range []catalogEntry{legacy, idBearing} {
+				if _, err := wp.AddDesignToWorkspace(entry.workspaceID, entry.rowID); err != nil {
+					t.Fatalf("assign %s to workspace: %v", entry.embeddedName, err)
+				}
+			}
+
+			seeded := make([]*MesheryPattern, 0, len(tc.seeded))
+			for _, entry := range tc.seeded {
+				id := uuid.Must(uuid.NewV4())
+				seeded = append(seeded, &MesheryPattern{
+					ID:          &id,
+					Name:        "catalog-demo",
+					PatternFile: entry.patternFile,
+					Visibility:  Published,
+				})
+			}
+			if err := mpp.ReplaceSeededPatterns(seeded); err != nil {
+				t.Fatalf("reseed mixed legacy and ID-bearing catalog names: %v", err)
+			}
+
+			for _, entry := range []catalogEntry{legacy, idBearing} {
+				var stored MesheryPattern
+				if err := db.First(&stored, "id = ?", entry.rowID).Error; err != nil {
+					t.Fatalf("load preserved row for %s: %v", entry.embeddedName, err)
+				}
+				pf, err := patterns.GetPatternFormat(stored.PatternFile)
+				if err != nil {
+					t.Fatalf("parse stored design for %s: %v", entry.embeddedName, err)
+				}
+				if pf.Name != entry.embeddedName || pf.ID != entry.designID {
+					t.Errorf("row %s content = (designID=%s, name=%q), want (%s, %q)", entry.rowID, pf.ID, pf.Name, entry.designID, entry.embeddedName)
+				}
+
+				var mappings []schemasWorkspace.WorkspacesDesignsMapping
+				if err := db.Where("workspace_id = ?", entry.workspaceID).Find(&mappings).Error; err != nil {
+					t.Fatalf("load workspace mappings for %s: %v", entry.embeddedName, err)
+				}
+				if len(mappings) != 1 || mappings[0].DesignID != entry.rowID {
+					t.Errorf("workspace %s mappings = %+v, want one mapping to %s", entry.embeddedName, mappings, entry.rowID)
+				}
+
+				raw, err := wp.GetWorkspaceDesigns(entry.workspaceID, "", "", "0", "10", `{"assigned":true}`, nil)
+				if err != nil {
+					t.Fatalf("list workspace designs for %s: %v", entry.embeddedName, err)
+				}
+				var page schemasWorkspace.MesheryDesignPage
+				if err := json.Unmarshal(raw, &page); err != nil {
+					t.Fatalf("decode workspace design page for %s %s: %v", entry.embeddedName, raw, err)
+				}
+				if page.TotalCount != 1 || len(page.Designs) != 1 {
+					t.Fatalf("workspace designs for %s = (totalCount=%d, len=%d), want (1, 1)", entry.embeddedName, page.TotalCount, len(page.Designs))
+				}
+				design := page.Designs[0]
+				if design.ID != entry.rowID || design.PatternFile == nil ||
+					design.PatternFile.ID != entry.designID || design.PatternFile.Name != entry.embeddedName {
+					t.Errorf("workspace %s resolved to design (rowID=%s, patternFile=%+v), want (rowID=%s, designID=%s, name=%q)",
+						entry.workspaceID, design.ID, design.PatternFile, entry.rowID, entry.designID, entry.embeddedName)
+				}
+			}
+		})
+	}
+}
+
 func TestReplaceSeededPatterns_RemovedDuplicateNameDesignDropsMappingsWithoutReassigning(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 	if err := db.AutoMigrate(&schemasWorkspace.WorkspacesDesignsMapping{}); err != nil {
