@@ -619,4 +619,13 @@ func TestUndeployByID(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("whitespace-only argument in RunE returns ErrDesignNotFound without HTTP calls", func(t *testing.T) {
+		setup(t)
+
+		err := designUndeployCmd.RunE(designUndeployCmd, []string{"   "})
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignNotFound(""))
+		assert.Zero(t, httpmock.GetTotalCallCount())
+	})
 }
