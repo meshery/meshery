@@ -187,31 +187,31 @@ describe('MesheryPatterns visibility', () => {
     },
   );
   it('syncs selectedFilters.visibility with des_vis on initial load and Back/Forward navigation', async () => {
-  getMeshModels.mockResolvedValue({ models: [] });
-  toolbarProps.mockClear();
+    getMeshModels.mockResolvedValue({ models: [] });
+    toolbarProps.mockClear();
 
-  query.des_vis = 'private';
-  const { rerender } = render(<MesheryPatterns />);
-  await waitFor(() =>
-    expect(toolbarProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({ selectedFilters: { visibility: 'private' } }),
-    ),
-  );
+    query.des_vis = 'private';
+    const { rerender } = render(<MesheryPatterns />);
+    await waitFor(() =>
+      expect(toolbarProps).toHaveBeenLastCalledWith(
+        expect.objectContaining({ selectedFilters: { visibility: 'private' } }),
+      ),
+    );
 
-  delete query.des_vis;
-  rerender(<MesheryPatterns />);
-  await waitFor(() =>
-    expect(toolbarProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({ selectedFilters: { visibility: 'All' } }),
-    ),
-  );
+    delete query.des_vis;
+    rerender(<MesheryPatterns />);
+    await waitFor(() =>
+      expect(toolbarProps).toHaveBeenLastCalledWith(
+        expect.objectContaining({ selectedFilters: { visibility: 'All' } }),
+      ),
+    );
 
-  query.des_vis = 'private';
-  rerender(<MesheryPatterns />);
-  await waitFor(() =>
-    expect(toolbarProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({ selectedFilters: { visibility: 'private' } }),
-    ),
-  );
+    query.des_vis = 'private';
+    rerender(<MesheryPatterns />);
+    await waitFor(() =>
+      expect(toolbarProps).toHaveBeenLastCalledWith(
+        expect.objectContaining({ selectedFilters: { visibility: 'private' } }),
+      ),
+    );
+  });
 });
-
