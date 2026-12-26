@@ -86,7 +86,7 @@ kubectl -n meshery get deploy meshery-operator \
 
 ## Configuring MeshSync
 
-MeshSync's configuration spans three mechanisms: fields on the `MeshSync` custom resource, environment variables on the MeshSync Deployment, and CLI flags. The table below is the complete surface as of current releases; the sections that follow explain each in detail. Live changes need the `MeshSync` resource to exist when MeshSync starts; if you create it later, [restart MeshSync once](#watch-list-in-embedded-mode).
+MeshSync's configuration spans three mechanisms: fields on the `MeshSync` custom resource, environment variables on the MeshSync Deployment, and CLI flags. The table below is the complete surface as of current releases; the sections that follow explain each in detail. Live changes need the `MeshSync` resource to exist when MeshSync starts; if you create it later, [restart MeshSync once](#restarting-after-creating-the-resource).
 
 | Setting | Mechanism | Default | Takes effect |
 | --- | --- | --- | --- |
@@ -111,7 +111,7 @@ The watch-list is MeshSync's primary discovery-scope control. It lives on the `M
 
 MeshSync v1.0.3 always reads `meshery/meshery-meshsync`. A standalone Helm release in another namespace or with a different MeshSync resource name can publish to a working Broker without creating that fixed resource. A watch-list on the release's own resource does not configure the agent in this case. If the fixed resource is absent, the agent uses its built-in list, which includes Secrets.
 
-The watch-list holds exactly one of two keys:
+The watch-list holds one of two lists:
 
 - **`whitelist`** - includes the listed resource and event types. See the [MeshSync CRD reference]({{< relref "reference/meshery-operator-crds.md#meshsync-crd-properties" >}}) for the field format and Helm syntax.
 - **`blacklist`** - a JSON array of resource-type strings to exclude from MeshSync's default watch list. Everything else in the default list is watched.
@@ -140,7 +140,7 @@ spec:
       whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"deployments.v1.apps","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["MODIFIED"]}]'
 ```
 
-For an operator-managed MeshSync v1.0.3 or earlier, restart the running Deployment for the new scope to take effect. Newer releases don't need this step. Set `release_ns` and `meshsync` to the namespace and name of the MeshSync resource that owns the Deployment:
+For an operator-managed MeshSync v1.0.3 or earlier, restart the running Deployment for the new scope to take effect. Newer releases need it only if you created the `MeshSync` resource after MeshSync started. Set `release_ns` and `meshsync` to the namespace and name of the MeshSync resource that owns the Deployment:
 
 ```bash
 release_ns=observability
@@ -148,9 +148,12 @@ meshsync=meshery-meshsync
 kubectl -n "$release_ns" rollout restart "deploy/$meshsync"
 ```
 
+<a id="restarting-after-creating-the-resource"></a>
+If you create the `MeshSync` resource while MeshSync is running, restart MeshSync once, on any version, so that it finds the resource. If MeshSync runs in the cluster, use the command above. In embedded mode, restart Meshery Server.
+
 Behavioral details worth knowing:
 
-- **Exactly one list must contain entries.** Two populated lists, two empty lists (`'[]'`), and malformed JSON are configuration errors. Leaving out both lists, or leaving both blank, is also an error in MeshSync v1.0.3 and earlier; newer releases use the built-in list instead. With both lists populated, MeshSync v1.0.3 logs a conflict on startup and can fail to initialize discovery with `gvr not found` even when the Deployment becomes ready. Correct the watch-list, restart the running Deployment, and verify event delivery to its Broker.
+- **Fill in only one list.** Two populated lists, two empty lists (`'[]'`), and malformed JSON are configuration errors. Leaving out both lists, or leaving both blank, is also an error in MeshSync v1.0.3 and earlier; newer releases use the built-in list instead. With both lists populated, MeshSync v1.0.3 logs a conflict on startup and can fail to initialize discovery with `gvr not found` even when the Deployment becomes ready. Correct the watch-list, restart the running Deployment, and verify event delivery to its Broker.
 - **An explicit whitelist is authoritative.** If a whitelist matches nothing, MeshSync watches nothing; it does not silently fall back to defaults.
 - **Custom resources are handled dynamically.** Independent of the watch-list, MeshSync watches the cluster's CustomResourceDefinitions and rebuilds its discovery pipeline when a CRD is added or removed, so newly installed CRD-backed resource types begin to be tracked without a restart.
 - **The default watch list covers common types** such as namespaces, pods, deployments, services, nodes, secrets, configmaps, persistent volumes, and more. When no `meshery-meshsync` custom resource exists at all (standalone and typical embedded-mode runs), MeshSync uses this built-in default list.
@@ -201,6 +204,8 @@ In both cases, MeshSync applies the corrected configuration as soon as you save 
 ```bash
 kubectl -n meshery logs deploy/meshery-meshsync | grep -iE 'depth|tier-config'
 ```
+
+In embedded mode, check Meshery Server's log instead.
 
 If Secret values must never reach Meshery, even after a configuration mistake, [exclude Secrets from discovery](#redacting-secret-contents) instead of making them `shallow`.
 
