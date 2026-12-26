@@ -2629,7 +2629,6 @@ func TestEndpointSliceWalletUsesServiceName(t *testing.T) {
 	}
 }
 
-
 // TestEndpointSliceWalletDeleteClearsServiceLabel verifies the deletion path
 // for #26006: deleting the approved parent/wallet relationship clears the
 // EndpointSlice kubernetes.io/service-name label without stripping Service.metadata.name.
