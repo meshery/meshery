@@ -50,7 +50,15 @@ mesheryctl model build [model-name]/[model-version]
 		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 			return ErrModelBuildFromStrings(errBuildUsage)
 		}
-		args[0] = strings.TrimSpace(args[0])
+		// the rest of the command splits the argument on "/", so drop a leading "./" and a trailing
+		// separator, as added by shell completion, and turn Windows separators into "/"
+		arg := filepath.ToSlash(strings.TrimSpace(args[0]))
+		args[0] = filepath.ToSlash(filepath.Clean(arg))
+		// "." and ".." do not name a model or a version; ".." is looked for before cleaning, which
+		// would resolve demo/v1.0.0/.. to demo
+		if args[0] == "." || slices.Contains(strings.Split(arg, "/"), "..") {
+			return ErrModelBuildFromStrings(errBuildUsage)
+		}
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
