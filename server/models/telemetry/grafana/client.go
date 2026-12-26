@@ -203,6 +203,7 @@ func (c *Client) SearchBoards(ctx context.Context, query string) ([]BoardSummary
 	defer cancel()
 	remaining := telemetry.MaxResponseSize
 	boards := make([]BoardSummary, 0)
+	seen := make(map[string]struct{})
 	for page := 1; ; page++ {
 		q.Set("page", strconv.Itoa(page))
 		body, err := c.do(ctx, http.MethodGet, "/api/search", q, remaining)
@@ -218,6 +219,10 @@ func (c *Client) SearchBoards(ctx context.Context, query string) ([]BoardSummary
 			if h.Type != "" && h.Type != "dash-db" {
 				continue
 			}
+			if _, exists := seen[h.UID]; exists {
+				continue
+			}
+			seen[h.UID] = struct{}{}
 			boards = append(boards, BoardSummary{
 				UID:   h.UID,
 				Title: h.Title,

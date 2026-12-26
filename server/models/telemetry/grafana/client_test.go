@@ -173,6 +173,10 @@ func TestSearchBoardsPagination(t *testing.T) {
 					hits = append(hits, rawSearchHit{UID: strconv.Itoa(i), Type: "dash-db"})
 				}
 				// The upstream page length includes filtered rows.
+				if calls == 2 && len(hits) > 0 {
+					// An insertion before page two can shift the last hit of page one.
+					hits = append([]rawSearchHit{{UID: "4999", Title: "later occurrence", Type: "dash-db"}}, hits...)
+				}
 				if calls == 1 {
 					hits[0].Type = "dash-folder"
 				}
@@ -193,6 +197,9 @@ func TestSearchBoardsPagination(t *testing.T) {
 				t.Fatalf("got %d boards, err %v", len(boards), err)
 			}
 			for i, board := range boards {
+				if board.Title == "later occurrence" {
+					t.Fatal("repeated hit replaced the first occurrence")
+				}
 				if board.UID != strconv.Itoa(i+1) {
 					t.Fatalf("board %d has UID %q", i, board.UID)
 				}
@@ -243,8 +250,9 @@ func TestSearchBoardsResponseBudget(t *testing.T) {
 				return
 			}
 			if !tc.oversized {
-				if err != nil || len(boards) != 5000 {
-					t.Fatalf("got %d boards and %v, want 5000 boards", len(boards), err)
+				// The full page fixture contains two distinct UIDs.
+				if err != nil || len(boards) != 2 {
+					t.Fatalf("got %d boards and %v, want two unique boards", len(boards), err)
 				}
 				return
 			}
