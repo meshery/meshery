@@ -18,6 +18,15 @@ function getTitle(props: ArrayFieldTemplateProps): string {
   return safeStringTitle(props.uiSchema?.['ui:title'] ?? props.title) || 'Unknown';
 }
 
+function getLabelTitle(props: ArrayFieldTemplateProps): string {
+  return safeStringTitle(props.uiSchema?.['ui:title'] || props.title);
+}
+
+function getAddButtonLabel(props: ArrayFieldTemplateProps): string {
+  const labelTitle = getLabelTitle(props);
+  return `Add ${labelTitle ? pluralize.singular(labelTitle) : 'item'}`;
+}
+
 /**
  * Resolve whether this array's errors must be hidden.
  * RJSF's ArrayField passes rawErrors to this template even when the array
@@ -149,7 +158,7 @@ const DefaultFixedArrayFieldTemplate = (props: ArrayFieldTemplateProps) => {
             size="small"
             disableTouchRipple="true"
             disableRipple="true"
-            aria-label={`Validation errors for ${getTitle(props) || 'field'}`}
+            aria-label={`Validation errors for ${getLabelTitle(props) || 'field'}`}
           >
             <ErrorOutlineIcon
               width="16px"
@@ -209,7 +218,7 @@ const DefaultNormalArrayFieldTemplate = (props: ArrayFieldTemplateProps) => {
                 <IconButton
                   disableTouchRipple="true"
                   disableRipple="true"
-                  aria-label={`Help for ${getTitle(props) || 'field'}`}
+                  aria-label={`Help for ${getLabelTitle(props) || 'field'}`}
                 >
                   <HelpOutlineIcon
                     width="14px"
@@ -233,7 +242,7 @@ const DefaultNormalArrayFieldTemplate = (props: ArrayFieldTemplateProps) => {
                   size="small"
                   disableTouchRipple="true"
                   disableRipple="true"
-                  aria-label={`Validation errors for ${getTitle(props) || 'field'}`}
+                  aria-label={`Validation errors for ${getLabelTitle(props) || 'field'}`}
                 >
                   <ErrorOutlineIcon
                     width="16px"
@@ -252,7 +261,7 @@ const DefaultNormalArrayFieldTemplate = (props: ArrayFieldTemplateProps) => {
                   <Box mt={2}>
                     <IconButton
                       className="array-item-add"
-                      aria-label={`Add ${getTitle(props) || 'item'}`}
+                      aria-label={getAddButtonLabel(props)}
                       onClick={
                         typeof props.onAddClick === 'function' ? props.onAddClick : undefined
                       }

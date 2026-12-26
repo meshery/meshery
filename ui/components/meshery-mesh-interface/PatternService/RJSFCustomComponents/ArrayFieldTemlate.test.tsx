@@ -170,7 +170,7 @@ describe('ArrayFieldTemplate', () => {
 
   it('names the add button so assistive technology can announce it', () => {
     render(<ArrayFieldTemplate {...(baseProps as any)} />);
-    expect(screen.getByRole('button', { name: 'Add Items' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Item' })).toBeInTheDocument();
   });
 
   it('invokes onAddClick when the add button is clicked', () => {
@@ -314,7 +314,7 @@ describe('ArrayFieldTemplate', () => {
       />,
     );
 
-    const addButton = screen.getByRole('button', { name: 'Add Items' });
+    const addButton = screen.getByRole('button', { name: 'Add Item' });
     expect(addButton).toBeInTheDocument();
     fireEvent.click(addButton);
     expect(onAddClick).toHaveBeenCalledTimes(1);
@@ -337,5 +337,37 @@ describe('ArrayFieldTemplate', () => {
     );
 
     expect(screen.getByRole('button', { name: 'Validation errors for Items' })).toBeInTheDocument();
+  });
+
+  it('uses fallback aria-labels when the array has no title', () => {
+    render(
+      <ArrayFieldTemplate
+        {...(baseProps as any)}
+        title=""
+        uiSchema={{ 'ui:title': '', 'ui:description': 'array desc' }}
+        rawErrors={['oops']}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Add item' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Help for field' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Validation errors for field' })).toBeInTheDocument();
+  });
+
+  it('uses fallback aria-label for the fixed template error button when untitled', () => {
+    render(
+      <ArrayFieldTemplate
+        {...(baseProps as any)}
+        title={undefined}
+        uiSchema={{}}
+        schema={{
+          type: 'array',
+          items: [{ type: 'string' }, { type: 'string' }],
+        }}
+        rawErrors={['oops']}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Validation errors for field' })).toBeInTheDocument();
   });
 });
