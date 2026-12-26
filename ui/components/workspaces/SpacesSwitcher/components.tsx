@@ -186,7 +186,7 @@ export const VisibilitySelect = ({ visibility, handleVisibilityChange, visibilit
   );
 };
 
-export const SortBySelect = ({ sortBy, handleSortByChange }) => {
+export const SortBySelect = ({ sortBy, handleSortByChange, includeVisibility = false }) => {
   const sortOptions = [
     { value: 'name asc', label: 'A to Z' },
     { value: 'name desc', label: 'Z to A' },
@@ -194,6 +194,12 @@ export const SortBySelect = ({ sortBy, handleSortByChange }) => {
     { value: 'updated_at asc', label: 'Oldest Update' },
     { value: 'created_at desc', label: 'Newest' },
     { value: 'created_at asc', label: 'Oldest' },
+    ...(includeVisibility
+      ? [
+          { value: 'visibility asc', label: 'Visibility A to Z' },
+          { value: 'visibility desc', label: 'Visibility Z to A' },
+        ]
+      : []),
   ];
 
   return (

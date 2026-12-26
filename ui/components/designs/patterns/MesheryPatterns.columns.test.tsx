@@ -266,6 +266,25 @@ describe('buildPatternColumns', () => {
     render(createdAt!.options.customBodyRender('2024-01-02'));
     expect(screen.getByTestId('moment')).toHaveTextContent('2024-01-02');
   });
+
+  it('sorts visibility and disables name sorting on local designs', () => {
+    const sortColumn = vi.fn();
+    const columns = buildPatternColumns({
+      patterns: [],
+      handlers: makeHandlers(),
+      permissions: makePermissions(),
+      isLocalProvider: true,
+    });
+
+    expect(columns.find((c: any) => c.name === 'name')!.options.sort).toBe(false);
+    expect(columns.find((c: any) => c.name === 'created_at')!.options.sort).toBe(false);
+    expect(columns.find((c: any) => c.name === 'updated_at')!.options.sort).toBe(false);
+
+    const visibility = columns.find((c: any) => c.name === 'visibility')!;
+    render(visibility.options.customHeadRender({ index: 3, label: 'Visibility' }, sortColumn, {}));
+    screen.getByTestId('sortable-cell').click();
+    expect(sortColumn).toHaveBeenCalledWith(3);
+  });
 });
 
 describe('buildPatternsTableOptions', () => {
@@ -278,7 +297,6 @@ describe('buildPatternsTableOptions', () => {
       page: 3,
       search: '',
       sortOrder: 'name asc',
-      isLocalProvider: false,
       searchTimeout: { current: null },
       setPage: vi.fn(),
       setPageSize: vi.fn(),
@@ -301,8 +319,7 @@ describe('buildPatternsTableOptions', () => {
     expect(options.download).toBe(false);
   });
 
-  it('disables sort on the local provider and enables it on a remote provider', () => {
-    expect(build({ isLocalProvider: true }).sort).toBe(false);
+  it('enables sorting for the table', () => {
     expect(build().sort).toBe(true);
   });
 });
