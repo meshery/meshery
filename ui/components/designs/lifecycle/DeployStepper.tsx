@@ -67,7 +67,10 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
   const router = useRouter();
   const hasStartedDeploymentRef = useRef(false);
   const latestEventContextRef = useRef({ deployment_type, autoOpenView, router });
-  latestEventContextRef.current = { deployment_type, autoOpenView, router };
+
+  useEffect(() => {
+    latestEventContextRef.current = { deployment_type, autoOpenView, router };
+  }, [deployment_type, autoOpenView, router]);
 
   useEffect(() => {
     if (hasStartedDeploymentRef.current) {
