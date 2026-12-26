@@ -15,6 +15,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 export default function useDesignLifecycle() {
   // A design can be reopened with the same ID while a previous delete is pending.
   const editingSession = useRef(0);
+  const documentRevision = useRef(0);
   const pendingSaveSession = useRef();
   const persistedDesignId = useRef();
   const [designId, setDesignId] = useState();
@@ -44,6 +45,7 @@ export default function useDesignLifecycle() {
   );
 
   function updateDocument(update) {
+    documentRevision.current += 1;
     setEditorState((previous) => ({
       ...previous,
       document: update(previous.document),
@@ -216,11 +218,13 @@ export default function useDesignLifecycle() {
     const deletedDesignId = persistedDesignId.current;
     const deletedDesignName = designJson.name;
     const deletedSession = editingSession.current;
+    const deletedDocumentRevision = documentRevision.current;
     try {
       await deletePatternFile({ id: deletedDesignId }).unwrap();
       notify({ message: `Design "${deletedDesignName}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
       if (
         editingSession.current !== deletedSession ||
+        documentRevision.current !== deletedDocumentRevision ||
         pendingSaveSession.current === deletedSession
       ) {
         detachDeletedDesign(deletedDesignId);
@@ -267,6 +271,7 @@ export default function useDesignLifecycle() {
   };
 
   const updateDesignData = ({ yamlData }) => {
+    documentRevision.current += 1;
     // Keep the editor's text as typed, even while it does not parse yet.
     setDesignyaml(yamlData);
     // YAML is invalid for most of the time it is being typed. The code editor

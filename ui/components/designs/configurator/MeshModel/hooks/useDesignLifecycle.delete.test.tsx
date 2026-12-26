@@ -274,6 +274,90 @@ describe('Design Configurator deletion', () => {
 });
 
 describe('Additional overlap scenarios', () => {
+  it('preserves a renamed draft after its delete starts', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const deletion = startDelete(result);
+    act(() => result.current.updateDesignName('Renamed Alpha'));
+
+    await deletion.finish();
+
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(expectedDesign('Renamed Alpha'));
+  });
+
+  it('preserves settings-form edits after their delete starts', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const deletion = startDelete(result);
+    act(() => {
+      result.current.onSettingsChange(
+        {
+          component: {
+            kind: 'VirtualService',
+            version: 'networking.istio.io/v1alpha3',
+          },
+          schemaVersion: 'components.meshery.io/v1beta1',
+          version: 'v1.0.0',
+          model: {
+            name: 'istio-base',
+            registrant: { kind: 'github' },
+            version: 'v1.0.0',
+            category: { name: 'Cloud Native Network' },
+          },
+        },
+        { current: { referKey: 'reviews' } },
+      )({ name: 'Reviews', namespace: 'default', labels: {}, annotations: {}, spec: {} });
+    });
+
+    await deletion.finish();
+
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual({
+      name: 'Alpha',
+      components: [
+        {
+          id: 'reviews',
+          schemaVersion: 'components.meshery.io/v1beta1',
+          version: 'v1.0.0',
+          component: {
+            kind: 'VirtualService',
+            version: 'networking.istio.io/v1alpha3',
+          },
+          displayName: 'Reviews',
+          model: {
+            name: 'istio-base',
+            registrant: { kind: 'github' },
+            version: 'v1.0.0',
+            category: { name: 'Cloud Native Network' },
+          },
+          configuration: {
+            metadata: {
+              labels: {},
+              annotations: {},
+              namespace: 'default',
+            },
+            spec: {},
+          },
+        },
+      ],
+    });
+  });
+
+  it('preserves unfinished YAML entered after its delete starts', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const deletion = startDelete(result);
+    const yamlData = 'id: alpha\nname: Edited Alpha\ncomponents: [';
+    act(() => result.current.updateDesignData({ yamlData }));
+
+    await deletion.finish();
+
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(expectedDesign('Alpha'));
+    expect(result.current.designYaml).toBe(yamlData);
+  });
+
   it('retains raw invalid YAML in a reopened editing session while detaching its deleted ID', async () => {
     const { load, result } = await renderLifecycle();
     await load('alpha', 'Alpha');
