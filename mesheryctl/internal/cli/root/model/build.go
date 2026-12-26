@@ -639,7 +639,7 @@ func createModelArchiveTempFile(archivePath string, mode os.FileMode) (*os.File,
 	if dir == "" {
 		dir = "."
 	}
-	tmpDir, err := os.MkdirTemp(dir, ".meshery-")
+	tmpDir, err := createArchiveStagingDir(dir)
 	if err != nil {
 		return nil, err
 	}

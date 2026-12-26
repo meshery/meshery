@@ -139,3 +139,20 @@ func TestArchiveReplacementWindowsNewFileInheritance(t *testing.T) {
 		checkUpdate(t, dir, path)
 	})
 }
+
+func TestArchiveWindowsPrivateStaging(t *testing.T) {
+	dir := t.TempDir()
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;WD)(A;OICI;FR;;;AU)")
+	require.NoError(t, err)
+	acl, _, err := sd.DACL()
+	require.NoError(t, err)
+	require.NoError(t, windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil))
+	file, err := createModelArchiveTempFile(filepath.Join(dir, "archive.tar"), 0600)
+	require.NoError(t, err)
+	path := file.Name()
+	require.NoError(t, file.Close())
+	t.Cleanup(func() { _ = os.Remove(path); _ = os.Remove(filepath.Dir(path)) })
+	require.NotContains(t, archiveTestDACL(t, filepath.Dir(path)), ";;;AU)")
+	require.NotContains(t, archiveTestDACL(t, path), ";;;AU)")
+	require.NotContains(t, archiveTestDACL(t, path), ";;;WD)")
+}

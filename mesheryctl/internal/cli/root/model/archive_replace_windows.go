@@ -19,15 +19,22 @@ func replaceArchive(staged, destination string, existing bool) error {
 			return err
 		}
 		// Keep DELETE access acquired before the final DACL can deny reopening.
-		h, err := windows.CreateFile(path, windows.DELETE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, 0, 0)
+		h, err := windows.CreateFile(path, windows.DELETE|windows.WRITE_DAC, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, 0, 0)
 		if err != nil {
 			return err
 		}
 		defer windows.CloseHandle(h)
-		if err := inheritArchiveDACL(staged, destination); err != nil {
+		if err := renameArchiveHandle(h, destination); err != nil {
 			return err
 		}
-		return renameArchiveHandle(h, destination)
+		if err := inheritArchiveDACL(h, destination); err != nil {
+			remove := byte(1)
+			if removeErr := windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, &remove, 1); removeErr != nil {
+				return fmt.Errorf("setting archive DACL: %w; removing archive: %v", err, removeErr)
+			}
+			return err
+		}
+		return nil
 	}
 	backup := filepath.Join(filepath.Dir(staged), "backup")
 	destPtr, err := windows.UTF16PtrFromString(destination)
@@ -84,7 +91,7 @@ func renameArchiveHandle(h windows.Handle, destination string) error {
 	return windows.SetFileInformationByHandle(h, windows.FileRenameInfo, (*byte)(unsafe.Pointer(info)), uint32(size))
 }
 
-func inheritArchiveDACL(staged, destination string) error {
+func inheritArchiveDACL(h windows.Handle, destination string) error {
 	probe, err := os.CreateTemp(filepath.Dir(destination), ".meshery-acl-*")
 	if err != nil {
 		return err
@@ -102,5 +109,5 @@ func inheritArchiveDACL(staged, destination string) error {
 	if err != nil {
 		return err
 	}
-	return windows.SetNamedSecurityInfo(staged, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
 }
