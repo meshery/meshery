@@ -2519,6 +2519,7 @@ func TestApplyConfigRemoves_DedupKeyUnambiguous(t *testing.T) {
 		t.Errorf("Expected 'keep' to remain untouched, got %v", result["keep"])
 	}
 }
+
 // TestEndpointSliceWalletUsesServiceName verifies regression for #26006:
 // the Service name is the source of truth for the EndpointSlice
 // kubernetes.io/service-name label.
