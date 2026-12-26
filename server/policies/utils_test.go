@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -55,6 +56,7 @@ func TestMatchName(t *testing.T) {
 		{"Namespace", "Namespace", true},
 		{"Namespace", "Service", false},
 		{"Deployment", "Deploy.*", true},
+		{"Deployment", "[", false},
 	}
 
 	for _, tt := range tests {
@@ -64,6 +66,46 @@ func TestMatchName(t *testing.T) {
 				t.Errorf("matchName(%q, %q) = %v, want %v", tt.name, tt.pattern, result, tt.expected)
 			}
 		})
+	}
+}
+
+func TestCompileRegexCacheBounded(t *testing.T) {
+	regexCacheMu.Lock()
+	regexCache = make(map[string]compiledRegexEntry)
+	regexCacheMu.Unlock()
+
+	t.Cleanup(func() {
+		regexCacheMu.Lock()
+		regexCache = make(map[string]compiledRegexEntry)
+		regexCacheMu.Unlock()
+	})
+
+	const maxEntries = regexCacheMaxEntries
+
+	first, err := compileRegexCached("cache-reuse-pattern")
+	if err != nil {
+		t.Fatalf("compileRegexCached returned error: %v", err)
+	}
+	reused, err := compileRegexCached("cache-reuse-pattern")
+	if err != nil {
+		t.Fatalf("compileRegexCached returned error: %v", err)
+	}
+	if first != reused {
+		t.Fatal("compileRegexCached did not reuse the compiled regexp")
+	}
+
+	for i := 0; i < maxEntries*2; i++ {
+		pattern := fmt.Sprintf("cache-pattern-%d", i)
+		if _, err := compileRegexCached(pattern); err != nil {
+			t.Fatalf("compileRegexCached(%q) returned error: %v", pattern, err)
+		}
+	}
+
+	regexCacheMu.Lock()
+	entryCount := len(regexCache)
+	regexCacheMu.Unlock()
+	if entryCount > maxEntries {
+		t.Errorf("regex cache has %d entries, maximum is %d", entryCount, maxEntries)
 	}
 }
 
