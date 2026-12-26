@@ -182,49 +182,55 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, c
 	return docsJSON, nil
 }
 
-func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshkitRegistryUtils.ComponentCSV, relationships []meshkitRegistryUtils.RelationshipCSV, modelPath, imgPath string) error {
+func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshkitRegistryUtils.ComponentCSV, relationships []meshkitRegistryUtils.RelationshipCSV, modelPath, imgPath string) (err error) {
 
 	modelName := utils.FormatName(model.Model)
 	componentsCount := len(components)
 	relationshipsCount := len(relationships)
 	// dir for markdown
-	modelsOutputPath, _ := filepath.Abs(filepath.Join("../", modelPath))
-	mdDir := filepath.Join(modelsOutputPath) // path, "extensions", "models"
-	err := os.MkdirAll(mdDir, 0777)
+	modelsOutputPath, err := filepath.Abs(filepath.Join("../", modelPath))
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("resolving model output path", filepath.Join("../", modelPath), err)
+	}
+	mdDir := filepath.Join(modelsOutputPath, modelName)
+	err = os.MkdirAll(mdDir, 0o755)
+	if err != nil {
+		return ErrGenerateModelDocs("creating model directory", mdDir, err)
 	}
 
 	// dir for icons
-	imgsOutputPath, _ := filepath.Abs(filepath.Join("../", imgPath, modelName))
+	imgsOutputPath, err := filepath.Abs(filepath.Join("../", imgPath, modelName))
+	if err != nil {
+		return ErrGenerateModelDocs("resolving icons output path", filepath.Join("../", imgPath, modelName), err)
+	}
 	iconsDir := filepath.Join(imgsOutputPath)
 	err = os.MkdirAll(iconsDir, 0777)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("creating icons directory", iconsDir, err)
 	}
 
 	// for color icons
 	colorIconsDir := filepath.Join(iconsDir, "icons", "color")
 	err = os.MkdirAll(colorIconsDir, 0777)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("creating color icons directory", colorIconsDir, err)
 	}
 
 	err = utils.WriteToFile(filepath.Join(colorIconsDir, modelName+"-color.svg"), model.SVGColor)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("writing color icon", filepath.Join(colorIconsDir, modelName+"-color.svg"), err)
 	}
 
 	// for white icons
 	whiteIconsDir := filepath.Join(iconsDir, "icons", "white")
 	err = os.MkdirAll(whiteIconsDir, 0777)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("creating white icons directory", whiteIconsDir, err)
 	}
 
 	err = utils.WriteToFile(filepath.Join(whiteIconsDir, modelName+"-white.svg"), model.SVGWhite)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("writing white icon", filepath.Join(whiteIconsDir, modelName+"-white.svg"), err)
 	}
 
 	// generate components metadata and create svg files
@@ -232,24 +238,28 @@ func GenerateMDStyleDocs(model meshkitRegistryUtils.ModelCSV, components []meshk
 	_imgOutputPath := filepath.Join(imgsOutputPath, "components")
 	componentMetadata, err := meshkitRegistryUtils.CreateComponentsMetadataAndCreateSVGsForMDStyle(model, components, _imgOutputPath, _iconsSubDir)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("creating component metadata and SVGs", _imgOutputPath, err)
 	}
 	relationshipMetadata, err := meshkitRegistryUtils.CreateRelationshipsMetadata(model, relationships)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("creating relationship metadata", mdDir, err)
 	}
 
 	// generate markdown file
 	md := model.CreateMarkDownForMDStyle(componentMetadata, relationshipMetadata, componentsCount, relationshipsCount, "mesherydocs")
-	file, err := os.Create(filepath.Join(mdDir, modelName, "index.md"))
+	file, err := os.Create(filepath.Join(mdDir, "index.md"))
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("creating markdown file", filepath.Join(mdDir, "index.md"), err)
 	}
-	defer func() { _ = file.Close() }()
+	defer func() {
+		if cerr := file.Close(); cerr != nil && err == nil {
+			err = ErrGenerateModelDocs("closing markdown file", filepath.Join(mdDir, "index.md"), cerr)
+		}
+	}()
 
 	_, err = io.WriteString(file, md)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("writing markdown file", filepath.Join(mdDir, "index.md"), err)
 	}
 
 	return nil
