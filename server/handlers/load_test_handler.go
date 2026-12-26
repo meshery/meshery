@@ -830,9 +830,6 @@ func (h *Handler) cleanupCertificateFiles(files []string) {
 }
 
 func cloneLoadTestRequest(req *http.Request) *http.Request {
-	if req == nil {
-		return nil
-	}
 	cloned := req.Clone(context.WithoutCancel(req.Context()))
 	cloned.Body = http.NoBody
 	cloned.GetBody = nil

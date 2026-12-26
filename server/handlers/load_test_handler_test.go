@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1160,7 +1161,7 @@ func TestLoadTestHandler_ClientDisconnect_PreservesCACertUntilWorkerCompletes(t 
 		Name: "disconnect-tls-profile",
 		Metadata: map[string]interface{}{
 			"ca_certificate": map[string]interface{}{
-				"name": certPrefix + "*.pem",
+				"name": certPrefix + ".pem",
 				"file": caPEM,
 			},
 		},
@@ -1254,12 +1255,14 @@ func TestLoadTestHandler_ClientDisconnect_IsolatesRequestForPublishResults(t *te
 
 	publishDone := make(chan struct{}, 1)
 	var (
-		mu             sync.Mutex
-		publishedReq   *http.Request
-		publishedCtxEr error
-		publishedCook  string
-		publishedBody  io.ReadCloser
-		capturedResult *models.MesheryResult
+		mu                 sync.Mutex
+		publishedReq       *http.Request
+		publishedCtxEr     error
+		publishedCook      string
+		publishedBody      io.ReadCloser
+		publishedGetBody   func() (io.ReadCloser, error)
+		publishedMultipart *multipart.Form
+		capturedResult     *models.MesheryResult
 	)
 
 	provider := &blockingPublishProvider{
@@ -1270,6 +1273,8 @@ func TestLoadTestHandler_ClientDisconnect_IsolatesRequestForPublishResults(t *te
 			publishedCtxEr = req.Context().Err()
 			publishedCook = req.Header.Get("Cookie")
 			publishedBody = req.Body
+			publishedGetBody = req.GetBody
+			publishedMultipart = req.MultipartForm
 			capturedResult = result
 			mu.Unlock()
 			select {
@@ -1300,6 +1305,10 @@ func TestLoadTestHandler_ClientDisconnect_IsolatesRequestForPublishResults(t *te
 	profileID := uuid.Must(uuid.NewV4()).String()
 	trackedBody := &closeTrackingReadCloser{Reader: strings.NewReader("")}
 	req := httptest.NewRequest(http.MethodPost, "/api/user/performance/profiles/"+profileID+"/run?"+query.Encode(), trackedBody).WithContext(clientCtx)
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("")), nil
+	}
+	req.MultipartForm = &multipart.Form{Value: map[string][]string{"field": {"value"}}}
 	req.Header.Set("Cookie", "token=original-token")
 	req = mux.SetURLVars(req, map[string]string{"id": profileID})
 	rec := httptest.NewRecorder()
@@ -1323,6 +1332,8 @@ func TestLoadTestHandler_ClientDisconnect_IsolatesRequestForPublishResults(t *te
 	require.NotNil(t, publishedReq)
 	assert.NotSame(t, req, publishedReq, "worker must not receive the original *http.Request")
 	assert.Equal(t, http.NoBody, publishedBody, "cloned request must detach the original req.Body")
+	assert.Nil(t, publishedGetBody, "cloned request must clear req.GetBody")
+	assert.Nil(t, publishedMultipart, "cloned request must clear req.MultipartForm")
 	assert.NoError(t, publishedCtxEr, "cloned request context must be detached from client cancellation")
 	assert.Equal(t, "token=original-token", publishedCook, "cloned request headers must remain isolated after return")
 	require.NotNil(t, capturedResult)
@@ -1338,7 +1349,7 @@ func TestLoadTestHandler_NonFlusher_CleansUpCACertOnEarlyReturn(t *testing.T) {
 		Name: "non-flusher-profile",
 		Metadata: map[string]interface{}{
 			"ca_certificate": map[string]interface{}{
-				"name": certPrefix + "*.pem",
+				"name": certPrefix + ".pem",
 				"file": "dummy-cert-bytes",
 			},
 		},
@@ -1366,6 +1377,7 @@ func TestLoadTestHandler_NonFlusher_CleansUpCACertOnEarlyReturn(t *testing.T) {
 	h.LoadTestHandler(w, req, &models.Preference{}, &models.User{}, &savedProfileProvider{profile: profile})
 
 	assert.Equal(t, http.StatusInternalServerError, w.status)
+	assert.Contains(t, w.body.String(), ErrEventStreamingNotSupportedCode)
 	files, err := filepath.Glob(filepath.Join(tmpDir, certPrefix+"*"))
 	require.NoError(t, err)
 	assert.Empty(t, files, "temp CA cert must be removed when handoff to worker does not happen")
