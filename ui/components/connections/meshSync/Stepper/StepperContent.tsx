@@ -265,20 +265,10 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
       // A 2xx (empty body) is the success signal for non-initialize events;
       // failures reject through unwrap().
       await processConnectionRegistration({ body: buildRegistrationEvent('register') }).unwrap();
-      setIsSuccess(true);
-      handleConnectToConnection();
-    } catch (error) {
-      console.error('Error verifying connection:', error);
-      setIsSuccess(false);
-    }
-  };
-
-  const handleConnectToConnection = async () => {
-    try {
       await processConnectionRegistration({ body: buildRegistrationEvent('connect') }).unwrap();
       setIsSuccess(true);
     } catch (error) {
-      console.error('Error connecting to connection:', error);
+      console.error('Error verifying connection:', error);
       setIsSuccess(false);
     }
   };
