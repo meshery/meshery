@@ -94,7 +94,12 @@ func (c *GKEConfig) checkConnectivity() error {
 func (c *GKEConfig) generateScript() string {
 	return fmt.Sprintf(`
 set -e
-set -o pipefail
+# pipefail is not POSIX: enable it where the shell supports it (bash, ksh,
+# zsh) and skip it where it does not. executeScript runs this with sh -c,
+# which is dash on Debian/Ubuntu, where an unguarded set -o pipefail exits
+# immediately. The pipelines below capture kubectl output before decoding it,
+# so a failed lookup is still surfaced under dash.
+(set -o pipefail) 2>/dev/null && set -o pipefail || true
 
 KUBECFG_FILE_NAME="%s"
 SERVICE_ACCOUNT_NAME=%s
@@ -160,7 +165,7 @@ get_secret_name_from_service_account() {
 }
 
 extract_ca_crt_from_secret() {
-    if kubectl get secret --namespace "${NAMESPACE}" "${SECRET_NAME}" -o jsonpath='{.data.ca\.crt}' | base64 --decode > "${TARGET_FOLDER}/ca.crt"; then
+    if CA_CRT_B64=$(kubectl get secret --namespace "${NAMESPACE}" "${SECRET_NAME}" -o jsonpath='{.data.ca\.crt}') && [ -n "${CA_CRT_B64}" ] && printf '%s' "${CA_CRT_B64}" | base64 --decode > "${TARGET_FOLDER}/ca.crt"; then
         echo "✓ Extracted ca.crt from secret"
     else
         echo "!! Failed to extract ca.crt"
@@ -169,7 +174,11 @@ extract_ca_crt_from_secret() {
 }
 
 get_user_token_from_secret() {
-    USER_TOKEN=$(kubectl get secret --namespace "${NAMESPACE}" "${SECRET_NAME}" -o json | jq -r '.data["token"]' | base64 --decode)
+    if SECRET_JSON=$(kubectl get secret --namespace "${NAMESPACE}" "${SECRET_NAME}" -o json) && USER_TOKEN_B64=$(printf '%s' "${SECRET_JSON}" | jq -r '.data["token"]') && [ -n "${USER_TOKEN_B64}" ] && [ "${USER_TOKEN_B64}" != "null" ]; then
+        USER_TOKEN=$(printf '%s' "${USER_TOKEN_B64}" | base64 --decode)
+    else
+        USER_TOKEN=""
+    fi
     if [ -n "${USER_TOKEN}" ]; then
         echo "✓ Retrieved user token"
     else
@@ -186,7 +195,8 @@ set_kube_config_values() {
     echo "--------------"
     
     context=$(kubectl config current-context)
-    CLUSTER_NAME=$(kubectl config get-contexts "$context" | awk '{print $3}' | tail -n 1)
+    CONTEXTS=$(kubectl config get-contexts "$context")
+    CLUSTER_NAME=$(printf '%s\n' "${CONTEXTS}" | awk '{print $3}' | tail -n 1)
     ENDPOINT=$(kubectl config view -o jsonpath="{.clusters[?(@.name == \"${CLUSTER_NAME}\")].cluster.server}")
 
     if [ -z "${ENDPOINT}" ]; then
