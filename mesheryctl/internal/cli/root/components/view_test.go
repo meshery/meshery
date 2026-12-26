@@ -223,6 +223,27 @@ func TestComponentViewSaveDoesNotOverwriteDifferentVersions(t *testing.T) {
 			compVersion:  "apps/v1",
 			expectedFile: "component_unknown.yaml",
 		},
+		{
+			id:           "00000000-1111-4111-8111-111111111111",
+			displayName:  "",
+			version:      "v1.0.0",
+			compVersion:  "apps/v1",
+			expectedFile: "component_00000000-1111-4111-8111-111111111111.yaml",
+		},
+		{
+			id:           "00000000-2222-4222-8222-222222222222",
+			displayName:  "",
+			version:      "v2.0.0",
+			compVersion:  "apps/v2",
+			expectedFile: "component_00000000-2222-4222-8222-222222222222.yaml",
+		},
+		{
+			id:           "00000000-1111-4111-8111-111111111111",
+			displayName:  "Deployment",
+			version:      "v1.0.0",
+			compVersion:  "apps/v1",
+			expectedFile: "component_Deployment_00000000.yaml",
+		},
 	}
 
 	for _, tc := range cases {

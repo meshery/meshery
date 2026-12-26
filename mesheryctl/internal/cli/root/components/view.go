@@ -101,14 +101,15 @@ mesheryctl component view [component-name | component-id] -o [json|yaml] --save
 
 		if cmdComponentViewFlags.Save {
 			rawID := selectedComponent.ID.String()
+			isZeroID := rawID == "" || rawID == "00000000-0000-0000-0000-000000000000"
 			shortID := utils.TruncateID(rawID)
-			if shortID == "" || shortID == "00000000" {
+			if isZeroID {
 				shortID = "unknown"
 			}
 			componentString := utils.SanitizeFileName(fmt.Sprintf("%v", selectedComponent.DisplayName))
 			var fileName string
 			if componentString == "" {
-				if shortID == "unknown" {
+				if isZeroID {
 					fileName = fmt.Sprintf("component_unknown.%s", cmdComponentViewFlags.OutputFormat)
 				} else {
 					fileName = fmt.Sprintf("component_%s.%s", rawID, cmdComponentViewFlags.OutputFormat)
