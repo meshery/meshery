@@ -2,7 +2,7 @@
 title: Serverless Workflow
 subtitle: Collaborative and visual infrastructure as design for Serverless Workflow
 image: /extensions/models/serverless-workflow/icons/color/serverless-workflow-color.svg
-docURL: https://docs.meshery.io/extensibility/integrations/serverless workflow
+docURL: https://docs.meshery.io/extensibility/integrations/serverless-workflow
 description: 
 integrations-category: App Definition and Development
 integrations-subcategory: Application Definition & Image Build
