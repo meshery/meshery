@@ -36,7 +36,7 @@ require_spreadsheet_credentials() {
 @test "given no arguments when running mesheryctl registry generate then usage instructions are displayed" {
     run "$MESHERYCTL_BIN" registry generate
     assert_failure
-    assert_output --partial "[ Spreadsheet ID | Registrant Connection Definition Path | Local Directory | Individual CSV files ] isn't specified"
+    assert_output --partial "[ Spreadsheet ID | Local Directory | Individual CSV files ] isn't specified"
     assert_output --partial "Usage:"
     assert_output --partial "mesheryctl registry generate --spreadsheet-id [Spreadsheet ID] --spreadsheet-cred \$CRED"
 }
@@ -47,10 +47,10 @@ require_spreadsheet_credentials() {
     assert_output --partial "Spreadsheet Credentials is required"
 }
 
-@test "given registrant-def without registrant-cred when running mesheryctl registry generate then an error message is displayed" {
+@test "given registrant-def when running mesheryctl registry generate then an unsupported error is displayed" {
     run "$MESHERYCTL_BIN" registry generate --registrant-def "$FIXTURES_DIR/connection-def.json"
     assert_failure
-    assert_output --partial "Registrant Credentials is required"
+    assert_output --partial "not yet supported"
 }
 
 @test "given an invalid directory when running mesheryctl registry generate then an error message is displayed" {
