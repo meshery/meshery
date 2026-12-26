@@ -130,7 +130,7 @@ mesheryctl filter list 'Test Filter'
 	},
 }
 
-// Pagination(making multiple requests) to retrieve filter Data in batches
+// fetchFilters needs only one page for "filter --count" because it includes the total.
 func fetchFilters(baseURL, searchString string, pageSize, pageNumber int) (*models.FiltersAPIResponse, error) {
 	// Decode into a value, not a pointer: a response body of null leaves a value as
 	// an empty page, but would leave a pointer nil for the callers to crash on.
