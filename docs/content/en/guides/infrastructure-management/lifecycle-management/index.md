@@ -59,8 +59,8 @@ Every Connection kind is an integration, and every integration moves through the
 | Integration (kind) | State machine | What moves it |
 |---|---|---|
 | `kubernetes` | Kubernetes machine (`server/machines/kubernetes`) | Kubeconfig import, status changes, and background discovery. It adds the **Not Found** state, and **Connected** attaches the cluster's Operator, Broker, and MeshSync. |
-| `grafana`, `prometheus` | Default machine (`server/machines`) | The [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}), or auto-registration from a Service that MeshSync discovers. **Registered** verifies the endpoint before **Connected**. |
-| `artifacthub`, `github` | Default machine | The [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}). **Registered** carries no reachability probe, so the kind's definition decides when it may connect. |
+| `grafana`, `prometheus` | Default machine (`server/machines`) | The [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}), or auto-registration from a Service that MeshSync discovers. **Registered** stores the Connection. The wizard then verifies the stored endpoint and credential before **Connected**, unless you skip verification; auto-registration checks the Service first. |
+| `artifacthub`, `github` | Default machine | The [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}). Neither **Registered** nor **Connected** runs a reachability probe. |
 | `meshery` | Self-transitioning | Meshery Server's own registration with a remote provider moves itself to a valid state. |
 
 The set of kinds is registry-driven, not hard-coded: a registered connection definition (`models/<model>/<version>/connections/*.json`) surfaces the kind in the wizard and supplies the transition map that the default machine follows. Kubernetes is the one kind with a bespoke machine, because a cluster is both a Connection and the source of the resources MeshSync discovers.

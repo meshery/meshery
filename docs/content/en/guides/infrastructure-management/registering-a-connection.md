@@ -44,7 +44,7 @@ Most Connections follow the same generic flow. Each step is rendered from the co
    - **Reuse an existing credential** - the list is filtered to credentials that match the Connection's kind, or
    - **Create a new credential** - enter the token, API key, or `username:password` and give it a name (it defaults to the Connection's name).
 
-   You may also choose to **skip credential verification**, which registers the Connection without first probing reachability - useful when the target is not reachable yet but you still want it on record. This step is omitted entirely for kinds that do not define a credential (and for Kubernetes, whose kubeconfig _is_ its credential - see below).
+   You may also choose to **skip credential verification**, which moves the Connection to **Connected** without probing reachability - useful when the target is not reachable yet. This step is omitted entirely for kinds that do not define a credential (and for Kubernetes, whose kubeconfig _is_ its credential - see below).
 4. **Review & Create.** Confirm the summary and click **Create Connection**. Meshery registers the Connection and immediately attempts to connect to it.
 5. **Done.** On success, the Connection becomes a first-class resource, listed in the [Connections]({{< ref "concepts/logical/connections/index.md" >}}) table and ready to use.
 
@@ -106,7 +106,7 @@ Register a [GitHub](https://github.com) repository to generate models and compon
 - **Configure Connection.** Supply the **Repository URL** Meshery reads from (for example `https://github.com/meshery/meshery`); GitHub Enterprise Server URLs are accepted. Optionally set a **Branch** or tag (leave empty for the repository's default branch) and a friendly **Connection Name**.
 - **Associate Credential.** Provide an **Access Token** (a personal access token or GitHub App installation token). It is required for private repositories; for public repositories it is optional and raises the API rate limit.
 
-For both kinds you can **skip credential verification** to register the source without first probing it - useful when it is not reachable yet but you still want it on record. Once connected, a source's packages or manifests become available for [model and component generation]({{< ref "guides/configuration-management/importing-models/index.md" >}}).
+Meshery does not probe either kind when it connects, so a source moves to **Connected** whether or not you skip credential verification. Once connected, a source's packages or manifests become available for [model and component generation]({{< ref "guides/configuration-management/importing-models/index.md" >}}).
 
 ## Updating a Connection
 
