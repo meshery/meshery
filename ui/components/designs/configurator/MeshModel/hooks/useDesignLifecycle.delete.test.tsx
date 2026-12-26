@@ -1,10 +1,12 @@
 import { act, renderHook } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EVENT_TYPES } from '../../../../../lib/event-types';
 import useDesignLifecycle from './useDesignLifecycle';
 
-const { remove, fetchDesign, save } = vi.hoisted(() => ({
-  remove: vi.fn(),
+const { fetchDesign, notify, remove, save } = vi.hoisted(() => ({
   fetchDesign: vi.fn(),
+  notify: vi.fn(),
+  remove: vi.fn(),
   save: vi.fn(),
 }));
 
@@ -15,38 +17,51 @@ vi.mock('@/rtk-query/design', () => ({
 }));
 
 vi.mock('../../../../../utils/hooks/useNotification', () => ({
-  useNotification: () => ({ notify: vi.fn() }),
+  useNotification: () => ({ notify }),
 }));
 
-async function startDelete() {
+const untitledDesign = {
+  name: 'Untitled Design',
+  components: [],
+  schemaVersion: 'designs.meshery.io/v1beta1',
+};
+
+type Lifecycle = ReturnType<typeof useDesignLifecycle>;
+
+function expectedDesign(name: string) {
+  return { name, components: [] };
+}
+
+async function renderLifecycle() {
+  const rendered = renderHook(() => useDesignLifecycle());
+  const { result } = rendered;
+
+  async function load(id: string, name = id) {
+    fetchDesign.mockReturnValue({
+      unwrap: async () => ({ patternFile: `id: ${id}\nname: ${name}\ncomponents: []` }),
+    });
+    await act(async () => result.current.loadDesign(id));
+  }
+
+  return { ...rendered, load };
+}
+
+function startDelete(result: { current: Lifecycle }) {
   let resolve!: () => void;
   const pending = new Promise<void>((done) => {
     resolve = done;
   });
   remove.mockReturnValue({ unwrap: () => pending });
-  const { result } = renderHook(() => useDesignLifecycle());
-  async function load(id: string) {
-    fetchDesign.mockReturnValue({
-      unwrap: async () => ({ patternFile: `name: ${id}\ncomponents: []` }),
-    });
-    await act(async () => result.current.loadDesign(id));
-  }
-
-  await load('alpha');
   const deletion = result.current.designDelete();
-  expect(remove).toHaveBeenLastCalledWith({ id: 'alpha' });
   const finish = () =>
     act(async () => {
       resolve();
       await deletion;
     });
-  return { result, load, finish };
+  return { finish };
 }
 
-function startSave(
-  result: { current: ReturnType<typeof useDesignLifecycle> },
-  name = 'Saved copy',
-) {
+function startSave(result: { current: Lifecycle }, name = 'Saved copy') {
   let resolve!: (value: { id: string }[]) => void;
   let reject!: (reason: Error) => void;
   const pending = new Promise<{ id: string }[]>((done, fail) => {
@@ -63,72 +78,188 @@ function startSave(
   return { pending, reject, resolve };
 }
 
+async function resolveSave(saving: ReturnType<typeof startSave>) {
+  await act(async () => {
+    saving.resolve([{ id: 'copy' }]);
+    await saving.pending;
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
 describe('Design Configurator deletion', () => {
   it('resets the editor when the deleted design is still active', async () => {
-    const { result, finish } = await startDelete();
-    await finish();
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const deletion = startDelete(result);
+
+    expect(remove).toHaveBeenLastCalledWith({ id: 'alpha' });
+    await deletion.finish();
+
     expect(result.current.designId).toBeUndefined();
-    expect(result.current.designJson.name).toBe('Untitled Design');
+    expect(result.current.designJson).toEqual(untitledDesign);
   });
 
-  it('keeps a newly saved copy when it completes before the original delete', async () => {
-    const { result, finish } = await startDelete();
-    const saving = startSave(result);
-    await act(async () => {
-      saving.resolve([{ id: 'copy' }]);
-      await saving.pending;
-    });
-    expect(result.current.designId).toBe('copy');
-    await finish();
-    expect(result.current.designId).toBe('copy');
-    expect(result.current.designJson.name).toBe('Saved copy');
-  });
-
-  it('keeps the replacement content when the original delete completes first', async () => {
-    const { result, finish } = await startDelete();
+  it('preserves a pending replacement when the original delete completes first', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const deletion = startDelete(result);
     const saving = startSave(result);
 
-    await finish();
-    expect(result.current.designId).toBe('alpha');
-    expect(result.current.designJson.name).toBe('Saved copy');
+    await deletion.finish();
 
-    await act(async () => {
-      saving.resolve([{ id: 'copy' }]);
-      await saving.pending;
-    });
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
+
+    await resolveSave(saving);
+
     expect(result.current.designId).toBe('copy');
-    expect(result.current.designJson.name).toBe('Saved copy');
+    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
   });
 
-  it('keeps unsaved replacement content when the replacement save fails', async () => {
-    const { result, finish } = await startDelete();
+  it('preserves a saved replacement when the original delete completes last', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const deletion = startDelete(result);
+    const saving = startSave(result);
+
+    await resolveSave(saving);
+    await deletion.finish();
+
+    expect(result.current.designId).toBe('copy');
+    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
+  });
+
+  it('preserves a saved replacement when deletion starts after Save As', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const saving = startSave(result);
+    const deletion = startDelete(result);
+
+    await resolveSave(saving);
+    await deletion.finish();
+
+    expect(result.current.designId).toBe('copy');
+    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
+  });
+
+  it('preserves a pending replacement when deletion completes before Save As', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const saving = startSave(result);
+    const deletion = startDelete(result);
+
+    await deletion.finish();
+
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
+
+    await resolveSave(saving);
+
+    expect(result.current.designId).toBe('copy');
+    expect(result.current.designJson).toEqual(expectedDesign('Saved copy'));
+  });
+
+  it('keeps replacement content after its save fails', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
     const saving = startSave(result, 'Unsaved copy');
+    const deletion = startDelete(result);
 
-    await finish();
     await act(async () => {
       saving.reject(new Error('save failed'));
       await saving.pending.catch(() => undefined);
     });
+    await deletion.finish();
 
-    expect(result.current.designId).toBe('alpha');
-    expect(result.current.designJson.name).toBe('Unsaved copy');
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(expectedDesign('Unsaved copy'));
   });
 
-  it.each(['unchanged', 'edited', 'reopened'])(
-    'preserves the new editing session after an earlier delete resolves (%s)',
-    async (scenario) => {
-      const { result, load, finish } = await startDelete();
-      await load('bravo');
-      if (scenario === 'reopened') await load('alpha');
-      if (scenario !== 'unchanged') {
-        act(() => result.current.updateDesignName('Unsaved changes'));
-      }
-      const { designId, designJson, designYaml } = result.current;
-      expect(designId).toBe(scenario === 'reopened' ? 'alpha' : 'bravo');
-      await finish();
-      expect(result.current.designId).toBe(designId);
-      expect(result.current.designJson).toEqual(designJson);
-      expect(result.current.designYaml).toBe(designYaml);
-    },
-  );
+  it('does not bind a stale Save As response to a later loaded design', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const saving = startSave(result, 'Saved copy');
+
+    await load('bravo', 'Bravo');
+    await resolveSave(saving);
+
+    expect(result.current.designId).toBe('bravo');
+    expect(result.current.designJson).toEqual({ id: 'bravo', ...expectedDesign('Bravo') });
+  });
+
+  it('preserves a same-ID reopen while detaching the deleted identity', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const deletion = startDelete(result);
+
+    await load('alpha', 'Reopened Alpha');
+    await deletion.finish();
+
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(expectedDesign('Reopened Alpha'));
+  });
+
+  it('names the deleted design in its completion notification', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const deletion = startDelete(result);
+
+    await load('bravo', 'Bravo');
+    await deletion.finish();
+
+    expect(notify).toHaveBeenCalledWith({
+      message: 'Design "Alpha" Deleted',
+      event_type: EVENT_TYPES.SUCCESS,
+    });
+    expect(result.current.designId).toBe('bravo');
+    expect(result.current.designJson).toEqual({ id: 'bravo', ...expectedDesign('Bravo') });
+  });
+});
+
+describe('Additional overlap scenarios', () => {
+  it('retains raw invalid YAML in a reopened editing session while detaching its deleted ID', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const deletion = startDelete(result);
+    await load('alpha', 'Reopened Alpha');
+    const yamlData = 'id: alpha\nname: Reopened Alpha\n# work in progress\ncomponents: [';
+    act(() => result.current.updateDesignData({ yamlData }));
+    expect(result.current.designYaml).toBe(yamlData);
+    await deletion.finish();
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(expectedDesign('Reopened Alpha'));
+    expect(result.current.designYaml).toBe(yamlData);
+    const finishedYaml = yamlData + ']';
+    act(() => result.current.updateDesignData({ yamlData: finishedYaml }));
+    expect(result.current.designYaml).toBe(finishedYaml);
+    expect(result.current.designJson).toEqual(expectedDesign('Reopened Alpha'));
+    save.mockReturnValue({ unwrap: async () => [{ id: 'copy' }] });
+    await act(async () => {
+      result.current.designSave();
+    });
+    expect(save).toHaveBeenCalledWith({
+      updateBody: {
+        id: undefined,
+        name: 'Reopened Alpha',
+        design_file: expectedDesign('Reopened Alpha'),
+      },
+    });
+  });
+
+  it('retains unsaved content and detaches identity if delete succeeds before Save As rejects', async () => {
+    const { load, result } = await renderLifecycle();
+    await load('alpha', 'Alpha');
+    const deletion = startDelete(result);
+    const saving = startSave(result, 'Unsaved copy');
+    await deletion.finish();
+    await act(async () => {
+      saving.reject(new Error('save failed'));
+      await saving.pending.catch(() => undefined);
+    });
+    expect(result.current.designId).toBeUndefined();
+    expect(result.current.designJson).toEqual(expectedDesign('Unsaved copy'));
+  });
 });
