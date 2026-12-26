@@ -32,8 +32,8 @@ When a connection has been discovered, it will be listed in the MeshSync browser
 
 ### State: Registered
 
-The connection in this state has been verified for its use and reachability but is not yet being used. Almost all reachable connections will auto transition to Registered state from [Discovered](#state-discovered) state and it is up to the user what to do with this connection (i.e. User needs to administratively process the connection). It can be transitioned to [Connected](#state-connected) and [Maintenance](#state-maintenance).<br>
-Auto transition to [Not Found](#state-not-found) will occur if registration fails or Meshery can no longer reach the connection.
+The connection in this state is saved but is not yet being used. A Kubernetes cluster has been verified as reachable by this point; for any other kind, this state does not mean the connection was checked. Creating a connection checks it, if its kind has a check, before it moves to [Connected](#state-connected). Almost all reachable connections will auto transition to Registered state from [Discovered](#state-discovered) state and it is up to the user what to do with this connection (i.e. User needs to administratively process the connection). It can be transitioned to [Connected](#state-connected) and [Maintenance](#state-maintenance).<br>
+For a Kubernetes cluster, auto transition to [Not Found](#state-not-found) will occur if registration fails or Meshery can no longer reach the cluster.
 
 > Example: User manually selects the registered Prometheus connection and transition to the [connected](#state-connected) state (i.e. User administratively processes the connection).
 
