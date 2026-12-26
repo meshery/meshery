@@ -22,8 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
-
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
@@ -50,7 +50,7 @@ var listCmd = &cobra.Command{
 	Long: `Display list of all available filter files.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/filter/list`,
 	Example: `
-// List all WASM filter files present (maximum 25 filters)
+// List all WASM filter files present
 mesheryctl filter list
 
 // Search for filter
@@ -69,35 +69,17 @@ mesheryctl filter list 'Test Filter'
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
-		if err != nil {
+		if _, err := config.GetMesheryCtl(viper.GetViper()); err != nil {
 			return err
 		}
-		var searchString string
-		if len(args) > 0 {
-			searchString = strings.ReplaceAll(args[0], " ", "%20")
-		}
-
-		response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), searchString, filterListFlagsProvided.PageSize, filterListFlagsProvided.Page-1)
-		if err != nil {
-			if meshkiterrors.GetCode(err) == utils.ErrUnauthenticatedCode {
-				return err
+		previousToken := utils.TokenFlag
+		defer func() { utils.TokenFlag = previousToken }()
+		if utils.TokenFlag == "" {
+			tokenPath, err := utils.GetCurrentAuthToken()
+			if err != nil {
+				return utils.ErrAttachAuthToken(err)
 			}
-			utils.Log.Error(err)
-			return ErrFetchFilter(err)
-		}
-
-		if filterListFlagsProvided.Count {
-			utils.DisplayCount("filter", int64(response.TotalCount))
-			return nil
-		}
-
-		if len(args) > 0 && len(response.Filters) == 0 {
-			utils.Log.Info("No WASM Filter to display with name :", strings.Join(args, " "))
-			return nil
-		} else if len(response.Filters) == 0 {
-			utils.Log.Info("No WASM Filter to display")
-			return nil
+			utils.TokenFlag = tokenPath
 		}
 
 		tokenObj, err := utils.ReadToken(utils.TokenFlag)
@@ -107,22 +89,48 @@ mesheryctl filter list 'Test Filter'
 			}
 			return utils.ErrReadToken(err)
 		}
-		provider := tokenObj["meshery-provider"]
-		header, data, footer := processFilterData(response, filterListFlagsProvided.Verbose, utils.IsLocalProvider(provider))
+		isLocal := utils.IsLocalProvider(tokenObj["meshery-provider"])
 
-		if cmd.Flags().Changed("page") {
-			utils.PrintToTable(header, data, footer)
+		flags := filterListFlagsProvided
+		opts := display.DisplayDataAsync{
+			UrlPath:  "api/filter",
+			DataType: "filter",
+			Header:   filterHeader(isLocal),
+			Page:     flags.Page,
+			PageSize: flags.PageSize,
+			IsPage:   cmd.Flags().Changed("page"),
+		}
+		if len(args) > 0 {
+			opts.SearchTerm = args[0]
+		}
+		err = display.ListAsyncPagination(opts, func(response *models.FiltersAPIResponse) ([][]string, int64) {
+			if flags.Count {
+				return nil, int64(response.TotalCount)
+			}
+			if response.TotalCount == 0 {
+				if len(args) > 0 {
+					utils.Log.Info("No WASM Filter to display with name :", args[0])
+				} else {
+					utils.Log.Info("No WASM Filter to display")
+				}
+			}
+			return processFilterData(response, flags.Verbose, isLocal)
+		})
+		if err == nil {
 			return nil
 		}
-		err = utils.HandlePagination(filterListFlagsProvided.PageSize, "filter", int64(response.TotalCount), data, header, footer)
-		if err != nil {
+		switch meshkiterrors.GetCode(err) {
+		case utils.ErrUnauthenticatedCode:
+			return err
+		case "", strings.Join(meshkiterrors.NoneString, ""):
 			return utils.ErrHandlePagination(err)
+		default:
+			return ErrFetchFilter(err)
 		}
-		return nil
 	},
 }
 
-// Pagination(making multiple requests) to retrieve filter Data in batches
+// fetchFilters needs only one page for "filter --count" because it includes the total.
 func fetchFilters(baseURL, searchString string, pageSize, pageNumber int) (*models.FiltersAPIResponse, error) {
 	// Decode into a value, not a pointer: a response body of null leaves a value as
 	// an empty page, but would leave a pointer nil for the callers to crash on.
@@ -173,9 +181,16 @@ func init() {
 	listCmd.Flags().BoolVarP(&filterListFlagsProvided.Verbose, "verbose", "v", false, "Display full length user and filter file identifiers")
 }
 
-func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal bool) ([]string, [][]string, []string) {
+func filterHeader(isLocal bool) []string {
+	if isLocal {
+		return []string{"FILTER ID", "NAME", "CREATED", "UPDATED"}
+	}
+	return []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"}
+}
+
+func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal bool) ([][]string, int64) {
 	if response == nil {
-		return nil, nil, nil
+		return nil, 0
 	}
 
 	var data [][]string
@@ -204,15 +219,7 @@ func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal b
 		data = append(data, []string{filterID, owner, filterName, createdAt, updatedAt})
 	}
 
-	if isLocal {
-		header := []string{"FILTER ID", "NAME", "CREATED", "UPDATED"}
-		footer := []string{"Total", fmt.Sprintf("%d", response.TotalCount), "", ""}
-		return header, data, footer
-	}
-
-	header := []string{"FILTER ID", "OWNER", "NAME", "CREATED", "UPDATED"}
-	footer := []string{"Total", fmt.Sprintf("%d", response.TotalCount), "", "", ""}
-	return header, data, footer
+	return data, int64(response.TotalCount)
 }
 
 // formatFilterTime uses the same zero-padded layouts as design list, so a time

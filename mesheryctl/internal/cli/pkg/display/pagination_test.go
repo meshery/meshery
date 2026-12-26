@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"testing"
 
+	"github.com/eiannone/keyboard"
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
@@ -209,6 +211,94 @@ func TestListAsyncPagination(t *testing.T) {
 				assert.Equal(t, cleanExpected, cleanedActual)
 				assert.NoError(t, err)
 			}
+		})
+	}
+}
+
+func TestListAsyncPaginationNavigation(t *testing.T) {
+	utils.SetupContextEnv(t)
+	utils.StartMockery(t)
+	defer utils.StopMockery(t)
+	testContext := utils.NewTestHelper(t)
+	withTerminal(t, true)
+	originalToken := utils.TokenFlag
+	utils.TokenFlag = utils.GetToken(t)
+	t.Cleanup(func() { utils.TokenFlag = originalToken })
+
+	tests := []struct {
+		name      string
+		afterTab  keyboard.Key
+		afterRune rune
+		readErr   error
+		wantPages []string
+	}{
+		{
+			name:      "Tab_then_Enter_advances",
+			afterTab:  keyboard.KeyEnter,
+			wantPages: []string{"0", "1"},
+		},
+		{
+			name:      "Tab_then_Esc_stops",
+			afterTab:  keyboard.KeyEsc,
+			wantPages: []string{"0"},
+		},
+		{
+			name:      "Tab_then_q_stops",
+			afterRune: 'q',
+			wantPages: []string{"0"},
+		},
+		{
+			name:      "Tab_then_Q_stops",
+			afterRune: 'Q',
+			wantPages: []string{"0"},
+		},
+		{
+			name:      "Tab_then_read_error_returns_error",
+			readErr:   fmt.Errorf("key read failed"),
+			wantPages: []string{"0"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			originalReadKey := ReadNavigationKey
+			t.Cleanup(func() { ReadNavigationKey = originalReadKey })
+			opens, closes := 0, 0
+			ReadNavigationKey = func() (<-chan keyboard.KeyEvent, func(), error) {
+				opens++
+				if opens > 1 {
+					t.Fatal("reopened keyboard with a queued event")
+				}
+				events := make(chan keyboard.KeyEvent, 2)
+				events <- keyboard.KeyEvent{Key: keyboard.KeyTab}
+				events <- keyboard.KeyEvent{Key: tt.afterTab, Rune: tt.afterRune, Err: tt.readErr}
+				close(events)
+				return events, func() {
+					assert.Empty(t, events, "keyboard closed before consuming the queued event")
+					closes++
+				}, nil
+			}
+
+			var requested []string
+			httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/test", func(req *http.Request) (*http.Response, error) {
+				requested = append(requested, req.URL.Query().Get("page"))
+				return httpmock.NewStringResponse(http.StatusOK, `["item"]`), nil
+			})
+
+			err := ListAsyncPagination(DisplayDataAsync{
+				PageSize: 1,
+				Page:     1,
+				UrlPath:  "test",
+				DataType: "items",
+				Header:   []string{"Name"},
+			}, func(data *[]string) ([][]string, int64) {
+				return [][]string{*data}, 2
+			})
+
+			assert.ErrorIs(t, err, tt.readErr)
+			assert.Equal(t, tt.wantPages, requested)
+			assert.Equal(t, 1, opens)
+			assert.Equal(t, 1, closes)
 		})
 	}
 }

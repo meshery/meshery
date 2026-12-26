@@ -27,7 +27,7 @@ mesheryctl filter list [filter-name] [flags]
 
 ## Examples
 
-List all WASM filter files present (maximum 25 filters)
+List all WASM filter files present
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
