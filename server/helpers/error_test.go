@@ -42,3 +42,30 @@ func TestErrDetectServiceWithNameMessage(t *testing.T) {
 		t.Fatalf("error message = %q, want it to contain %q", got, want)
 	}
 }
+
+func TestDockerAdapterErrorMessages(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{
+			name: "deploy",
+			err:  ErrDeployingAdapterInDocker(errors.New("docker daemon unavailable")),
+			want: "Unable to deploy adapter in Docker environment",
+		},
+		{
+			name: "undeploy",
+			err:  ErrUnDeployingAdapterInDocker(errors.New("docker daemon unavailable")),
+			want: "Unable to undeploy Meshery Adapter in Docker environment",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.err.Error(); !strings.Contains(got, tt.want) {
+				t.Fatalf("error message = %q, want it to contain %q", got, tt.want)
+			}
+		})
+	}
+}
