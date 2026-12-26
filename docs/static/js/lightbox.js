@@ -3,8 +3,11 @@ function initLightbox() {
         return;
     }
 
-    var lightbox = document.createElement("div");
+    var lightbox = document.createElement("dialog");
+    // Leave image links alone when the browser cannot keep focus inside a modal.
+    if (!lightbox.showModal) return;
     lightbox.setAttribute("id", "lightbox");
+    lightbox.setAttribute("aria-label", "Image preview");
 
     var closeBtn = document.createElement("button");
     closeBtn.setAttribute("id", "lightbox-close");
@@ -21,18 +24,12 @@ function initLightbox() {
     lightbox.appendChild(caption);
     document.body.appendChild(lightbox);
 
-    function closeLightbox() {
-        lightbox.classList.remove("active");
-        document.body.style.overflow = "";
-    }
-
     function openLightbox(src, alt) {
         img.setAttribute("src", src);
         img.setAttribute("alt", alt);
         caption.textContent = alt;
         caption.style.display = alt ? "block" : "none";
-        lightbox.classList.add("active");
-        document.body.style.overflow = "hidden";
+        if (!lightbox.open) lightbox.showModal();
     }
 
     function isLightboxImage(element) {
@@ -62,31 +59,33 @@ function initLightbox() {
     }
 
     document.addEventListener("click", function (e) {
-        if (!e.defaultPrevented && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && isLightboxImage(e.target)) {
-            e.preventDefault();
-            e.stopPropagation();
-            var link = e.target.closest("a[href]");
-            openLightbox(link ? link.href : e.target.getAttribute("src"), e.target.getAttribute("alt") || "");
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+            return;
         }
+        // Keyboard activation targets the enclosing link rather than its image.
+        var target = e.target;
+        if (e.detail === 0 && target.tagName === "A" && target.childElementCount === 1 && !target.textContent.trim()) {
+            var images = target.querySelectorAll("img");
+            if (images.length !== 1) return;
+            target = images[0];
+        }
+        if (!isLightboxImage(target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        var link = target.closest("a[href]");
+        openLightbox(link ? link.href : target.getAttribute("src"), target.getAttribute("alt") || "");
     });
 
     lightbox.addEventListener("click", function (e) {
         if (e.target === lightbox || e.target.id === "lightbox-caption") {
-            closeLightbox();
+            lightbox.close();
         }
     });
 
     closeBtn.addEventListener("click", function (e) {
         e.preventDefault();
         e.stopPropagation();
-        closeLightbox();
-    });
-
-    document.addEventListener("keydown", function (e) {
-        if (e.key === "Escape" && lightbox.classList.contains("active")) {
-            e.preventDefault();
-            closeLightbox();
-        }
+        lightbox.close();
     });
 }
 
