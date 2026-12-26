@@ -1,0 +1,142 @@
+{
+  "id": "00000000-0000-0000-0000-000000000000",
+  "schemaVersion": "components.meshery.io/v1beta3",
+  "version": "v1.0.0",
+  "displayName": "Click House Restore",
+  "description": "",
+  "format": "JSON",
+  "model": {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "schemaVersion": "models.meshery.io/v1beta2",
+    "version": "v1.0.0",
+    "name": "clickhouse",
+    "displayName": "ClickHouse",
+    "status": "enabled",
+    "registrant": {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "name": "Github",
+      "credentialId": null,
+      "type": "registry",
+      "subType": "",
+      "kind": "github",
+      "modelReference": null,
+      "status": "discovered",
+      "owner": null,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "deletedAt": null,
+      "schemaVersion": "",
+      "styles": null,
+      "organizationId": "00000000-0000-0000-0000-000000000000"
+    },
+    "registrantId": "00000000-0000-0000-0000-000000000000",
+    "category": {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "name": "Database"
+    },
+    "subCategory": "App Definition and Development",
+    "metadata": {
+      "isAnnotation": false,
+      "primaryColor": "#ffcc00",
+      "secondaryColor": "#00D3A9",
+      "shape": "circle",
+      "source_uri": "git://github.com/Altinity/clickhouse-operator/master/deploy/helm/clickhouse-operator/crds",
+      "styleOverrides": "",
+      "svgColor": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\u003c!DOCTYPE svg\u003e\u003csvg xmlns=\"http://www.w3.org/2000/svg\" height=\"20\" viewBox=\"0 0 9 8\" width=\"20\"\u003e\u003cpath xmlns=\"http://www.w3.org/2000/svg\" d=\"m0 7h1v1h-1z\" fill=\"#f00\"\u003e\u003c/path\u003e\u003cpath xmlns=\"http://www.w3.org/2000/svg\" d=\"m0 0h1v7h-1zm2 0h1v8h-1zm2 0h1v8h-1zm2 0h1v8h-1zm2 3.25h1v1.5h-1z\" fill=\"#fc0\"\u003e\u003c/path\u003e\u003c/svg\u003e",
+      "svgComplete": "",
+      "svgWhite": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\u003c!DOCTYPE svg\u003e\u003csvg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" id=\"Layer_1\" xmlns:_xmlns=\"xmlns\" _xmlns:xlink=\"http://www.w3.org/1999/xlink\" x=\"0px\" y=\"0px\" viewBox=\"0 0 2500 2222\" style=\"enable-background:new 0 0 2500 2222;\" xml:space=\"preserve\" height=\"20\" width=\"20\"\u003e\n\u003cstyle xmlns=\"http://www.w3.org/2000/svg\" type=\"text/css\"\u003e\n.st0{opacity:0.8;fill:#FFFFFF;}\n.st1{fill:#FFFFFF;}\n\u003c/style\u003e\n\u003cpath xmlns=\"http://www.w3.org/2000/svg\" class=\"st0\" d=\"M0.1,1944.2h277.8V2222H0.1V1944.2z\"\u003e\u003c/path\u003e\n\u003cpath xmlns=\"http://www.w3.org/2000/svg\" class=\"st1\" d=\"M0.1,0h277.8v1944.2H0.1V0z M555.6,0h277.8v2222H555.6V0z M1111.1,0h277.8v2222h-277.8V0z M1666.6,0h277.8v2222\u0026#xA;h-277.8V0z M2222.1,902.7h277.8v416.6h-277.8V902.7z\"\u003e\u003c/path\u003e\n\u003c/svg\u003e"
+    },
+    "model": {
+      "version": "0.28.1"
+    },
+    "componentsCount": 0,
+    "relationshipsCount": 0,
+    "createdAt": "0001-01-01T00:00:00Z",
+    "updatedAt": "0001-01-01T00:00:00Z",
+    "components": null,
+    "relationships": null
+  },
+  "modelReference": {
+    "displayName": "",
+    "id": "00000000-0000-0000-0000-000000000000",
+    "model": {
+      "version": ""
+    },
+    "name": "",
+    "registrant": {
+      "kind": ""
+    },
+    "version": ""
+  },
+  "styles": {
+    "primaryColor": "#ffcc00",
+    "secondaryColor": "#00D3A9",
+    "shape": "circle",
+    "svgColor": "\u003csvg height=\"2222\" viewBox=\"0 0 9 8\" width=\"2500\" xmlns=\"http://www.w3.org/2000/svg\"\u003e\u003cpath d=\"m0 7h1v1h-1z\" fill=\"#f00\"/\u003e\u003cpath d=\"m0 0h1v7h-1zm2 0h1v8h-1zm2 0h1v8h-1zm2 0h1v8h-1zm2 3.25h1v1.5h-1z\" fill=\"#fc0\"/\u003e\u003c/svg\u003e",
+    "svgComplete": "",
+    "svgWhite": "\u003csvg version=\"1.1\" id=\"Layer_1\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" x=\"0px\" y=\"0px\"\nviewBox=\"0 0 2500 2222\" style=\"enable-background:new 0 0 2500 2222;\" xml:space=\"preserve\"\u003e\n\u003cstyle type=\"text/css\"\u003e\n.st0{opacity:0.8;fill:#FFFFFF;}\n.st1{fill:#FFFFFF;}\n\u003c/style\u003e\n\u003cpath class=\"st0\" d=\"M0.1,1944.2h277.8V2222H0.1V1944.2z\"/\u003e\n\u003cpath class=\"st1\" d=\"M0.1,0h277.8v1944.2H0.1V0z M555.6,0h277.8v2222H555.6V0z M1111.1,0h277.8v2222h-277.8V0z M1666.6,0h277.8v2222\nh-277.8V0z M2222.1,902.7h277.8v416.6h-277.8V902.7z\"/\u003e\n\u003c/svg\u003e"
+  },
+  "capabilities": [
+    {
+      "description": "Configure the visual styles for the component",
+      "displayName": "Styling",
+      "entityState": [
+        "declaration"
+      ],
+      "key": "",
+      "kind": "mutate",
+      "schemaVersion": "capability.meshery.io/v1beta1",
+      "status": "enabled",
+      "subType": "",
+      "type": "style",
+      "version": "0.7.0"
+    },
+    {
+      "description": "Change the shape of the component",
+      "displayName": "Change Shape",
+      "entityState": [
+        "declaration"
+      ],
+      "key": "",
+      "kind": "mutate",
+      "schemaVersion": "capability.meshery.io/v1beta1",
+      "status": "enabled",
+      "subType": "shape",
+      "type": "style",
+      "version": "0.7.0"
+    },
+    {
+      "description": "Drag and Drop a component into a parent component in graph view",
+      "displayName": "Compound Drag And Drop",
+      "entityState": [
+        "declaration"
+      ],
+      "key": "",
+      "kind": "interaction",
+      "schemaVersion": "capability.meshery.io/v1beta1",
+      "status": "enabled",
+      "subType": "compoundDnd",
+      "type": "graph",
+      "version": "0.7.0"
+    }
+  ],
+  "status": "enabled",
+  "metadata": {
+    "configurationUISchema": "",
+    "genealogy": "",
+    "instanceDetails": null,
+    "isAnnotation": false,
+    "isNamespaced": true,
+    "published": false,
+    "source_uri": "git://github.com/Altinity/clickhouse-operator/master/deploy/helm/clickhouse-operator/crds"
+  },
+  "configuration": null,
+  "component": {
+    "version": "clickhouse.altinity.com/v1",
+    "kind": "ClickHouseRestore",
+    "schema": "{\n \"description\": \"EXPERIMENTAL. ClickHouseRestore restores a backup into a ClickHouseInstallation.\\nThe operator runs clickhouse-backup through SQL on each backup-enabled cluster (see ClickHouseInstallation spec.backup).\\nRestore into a new, empty installation if possible. The API can change in a future release. See docs/backup.md.\\n\",\n \"properties\": {\n  \"spec\": {\n   \"properties\": {\n    \"activeDeadlineSeconds\": {\n     \"description\": \"Maximum run time in seconds on a cluster. After it, the restore fails. Default 24 hours.\",\n     \"format\": \"int64\",\n     \"maximum\": 2147483647,\n     \"minimum\": 1,\n     \"type\": \"integer\"\n    },\n    \"backupName\": {\n     \"description\": \"Backup to restore\",\n     \"maxLength\": 128,\n     \"pattern\": \"^[A-Za-z0-9](\\\\.?[A-Za-z0-9_-])*\\\\.?$\",\n     \"type\": \"string\"\n    },\n    \"clickHouseInstallation\": {\n     \"description\": \"Name of the target ClickHouseInstallation in the same namespace. A new, empty installation is recommended. Immutable.\",\n     \"maxLength\": 253,\n     \"minLength\": 1,\n     \"type\": \"string\"\n    },\n    \"cluster\": {\n     \"description\": \"Cluster to restore into. Empty restores all backup-enabled clusters, each with its own run. Immutable.\",\n     \"maxLength\": 15,\n     \"pattern\": \"^[a-zA-Z0-9-]{0,15}$\",\n     \"type\": \"string\"\n    },\n    \"configOverrides\": {\n     \"description\": \"clickhouse-backup settings for this restore that replace the sidecar settings.\\nEach item is KEY=VALUE, where KEY is the env var of the setting, e.g. DOWNLOAD_CONCURRENCY=8. A leading --env= is removed.\\nYou cannot override the settings that the operator sets: storage location, API and secrets.\\n\",\n     \"items\": {\n      \"pattern\": \"^(--env=)?[A-Z][A-Z0-9_]{0,63}=[A-Za-z0-9_.,:/@+=-]{1,256}$\",\n      \"type\": \"string\"\n     },\n     \"maxItems\": 16,\n     \"nullable\": true,\n     \"type\": \"array\",\n     \"x-kubernetes-list-type\": \"set\"\n    },\n    \"databaseMapping\": {\n     \"additionalProperties\": {\n      \"pattern\": \"^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$\",\n      \"type\": \"string\"\n     },\n     \"description\": \"Map from a backup database (key) to a target database (value) (clickhouse-backup --restore-database-mapping).\\n\",\n     \"type\": \"object\"\n    },\n    \"overwrite\": {\n     \"description\": \"Without tables: recreate the databases of the backup (clickhouse-backup restore --rm) and drop their tables that are not in the backup.\\nWith tables, or when false (default): recreate only the tables of the backup and keep all other tables.\\n\",\n     \"format\": \"textarea\",\n     \"type\": \"string\"\n    },\n    \"partitions\": {\n     \"description\": \"Partition IDs to restore (clickhouse-backup --partitions). Their data replaces these partitions in the existing tables.\\nThe schema is not restored, as in the Altinity usual backup workflow. Not allowed with schemaOnly or rbac.\\n\",\n     \"items\": {\n      \"pattern\": \"^[A-Za-z0-9_-]{1,128}$\",\n      \"type\": \"string\"\n     },\n     \"nullable\": true,\n     \"type\": \"array\"\n    },\n    \"rbac\": {\n     \"description\": \"Also restore users, roles, grants and other access entities from the backup.\\nAllowed only when cluster is empty, because these belong to the whole installation. Needs ClickHouse 23.3 or later.\\n\",\n     \"format\": \"textarea\",\n     \"type\": \"string\"\n    },\n    \"replicatedCopyToDetached\": {\n     \"description\": \"If true (default), all replicas download the data. The replicas other than the first copy it to the detached directories\\nof their Replicated*MergeTree tables (--replicated-copy-to-detached). Replication then uses these local parts, not the network.\\nIf false, the other replicas download only the schema and fetch the data by replication: less disk and download, more replication traffic.\\nSee docs/backup.md.\\n\",\n     \"format\": \"textarea\",\n     \"type\": \"string\"\n    },\n    \"resumeDownload\": {\n     \"description\": \"If true (default), a rerun by spec.taskID resumes the downloads of earlier runs on each host (--hardlink-exists-files).\\nIf false, a rerun deletes the local copies (delete local) and downloads the backup again. The first run is the same either way.\\n\",\n     \"format\": \"textarea\",\n     \"type\": \"string\"\n    },\n    \"schemaOnly\": {\n     \"description\": \"Restore only table and database definitions, no data.\",\n     \"format\": \"textarea\",\n     \"type\": \"string\"\n    },\n    \"skipTableEngines\": {\n     \"description\": \"Table engines to skip, e.g. Kafka (CLICKHOUSE_SKIP_TABLE_ENGINES).\",\n     \"items\": {\n      \"pattern\": \"^[A-Za-z][A-Za-z0-9_]{0,127}$\",\n      \"type\": \"string\"\n     },\n     \"maxItems\": 64,\n     \"nullable\": true,\n     \"type\": \"array\"\n    },\n    \"skipTables\": {\n     \"description\": \"Patterns of tables to skip, one per item, e.g. db.tmp* or logs.* (CLICKHOUSE_SKIP_TABLES). System databases are always skipped. Joined with commas, at most 1024 characters.\",\n     \"items\": {\n      \"maxLength\": 1024,\n      \"pattern\": \"^[A-Za-z0-9_.*?][A-Za-z0-9_.*?-]*$\",\n      \"type\": \"string\"\n     },\n     \"maxItems\": 64,\n     \"nullable\": true,\n     \"type\": \"array\"\n    },\n    \"sourceInstallation\": {\n     \"description\": \"ClickHouseInstallation that made the backup, if it is not the target installation.\\nThe restore reads the backup from its storage paths ({installation} macro). Empty means the target installation. Immutable.\\n\",\n     \"maxLength\": 253,\n     \"pattern\": \"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$\",\n     \"type\": \"string\"\n    },\n    \"sourceNamespace\": {\n     \"description\": \"Namespace of the ClickHouseInstallation that made the backup, if it is not the target namespace.\\nThe restore reads the backup from its storage paths ({namespace} macro). Empty means the target namespace. Immutable.\\n\",\n     \"maxLength\": 63,\n     \"pattern\": \"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$\",\n     \"type\": \"string\"\n    },\n    \"tables\": {\n     \"description\": \"clickhouse-backup --tables patterns, one per item, e.g. db.table or db.*. Joined with commas, at most 1024 characters. They limit both schema and data. Empty restores all tables.\",\n     \"items\": {\n      \"maxLength\": 1024,\n      \"pattern\": \"^[A-Za-z0-9_.*?][A-Za-z0-9_.*?-]*$\",\n      \"type\": \"string\"\n     },\n     \"maxItems\": 64,\n     \"nullable\": true,\n     \"type\": \"array\"\n    },\n    \"taskID\": {\n     \"description\": \"Set a new value to rerun a failed or aborted restore. A new value is one that is not in status.taskID, taskIDsStarted or taskIDsCompleted.\\nThe restore runs again on the clusters where it did not complete, and resumes their downloads (status.previousRuns).\\nA completed or running restore is not rerun.\\n\",\n     \"type\": \"string\"\n    },\n    \"timeouts\": {\n     \"description\": \"Wait limits for the clickhouse-backup commands of this restore. All fields are optional.\\nAn unset field comes from backup.timeouts of the operator configuration, then from the built-in default.\\n\",\n     \"properties\": {\n      \"actionTimeout\": {\n       \"description\": \"Maximum wait for one command on one host, a Go duration, e.g. 12h or 90m. Default 12h. Maximum 720h.\",\n       \"format\": \"duration\",\n       \"type\": \"string\"\n      },\n      \"errorResponsesMax\": {\n       \"description\": \"Number of polls in a row that can find no status row for a command before the operator treats the command as lost, e.g. after a sidecar restart. Default 5.\",\n       \"format\": \"int32\",\n       \"maximum\": 1000,\n       \"minimum\": 1,\n       \"type\": \"integer\"\n      },\n      \"httpReceiveTimeout\": {\n       \"description\": \"http_receive_timeout and http_send_timeout of the inserts into system.backup_actions, a Go duration. It must cover a synchronous delete local or delete remote. Default 4h. Maximum 168h.\",\n       \"format\": \"duration\",\n       \"type\": \"string\"\n      },\n      \"unreachableTimeout\": {\n       \"description\": \"How long the operator retries a host after its first error before the host fails. An error is: ClickHouse does not answer, or the sidecar returns an error. Go duration. Default 10m. Maximum 168h.\",\n       \"format\": \"duration\",\n       \"type\": \"string\"\n      }\n     },\n     \"type\": \"object\"\n    },\n    \"validateTopology\": {\n     \"description\": \"If true (default), the operator refuses the restore unless every target shard has the backup. This prevents a partial restore from a different layout.\",\n     \"format\": \"textarea\",\n     \"type\": \"string\"\n    }\n   },\n   \"required\": [\n    \"clickHouseInstallation\",\n    \"backupName\"\n   ],\n   \"type\": \"object\",\n   \"x-kubernetes-validations\": [\n    {\n     \"message\": \"clickHouseInstallation and cluster are immutable; create a new resource\",\n     \"rule\": \"self.clickHouseInstallation == oldSelf.clickHouseInstallation \\u0026\\u0026 (has(self.cluster) ? self.cluster : '') == (has(oldSelf.cluster) ? oldSelf.cluster : '')\"\n    },\n    {\n     \"message\": \"sourceInstallation and sourceNamespace are immutable; create a new resource\",\n     \"rule\": \"(has(self.sourceInstallation) ? self.sourceInstallation : '') == (has(oldSelf.sourceInstallation) ? oldSelf.sourceInstallation : '') \\u0026\\u0026 (has(self.sourceNamespace) ? self.sourceNamespace : '') == (has(oldSelf.sourceNamespace) ? oldSelf.sourceNamespace : '')\"\n    }\n   ]\n  }\n },\n \"required\": [\n  \"spec\"\n ],\n \"title\": \"Click House Restore\",\n \"type\": \"object\"\n}"
+  },
+  "createdAt": "0001-01-01T00:00:00Z",
+  "updatedAt": "0001-01-01T00:00:00Z",
+  "deletedAt": null
+}

@@ -1,0 +1,142 @@
+{
+  "id": "00000000-0000-0000-0000-000000000000",
+  "schemaVersion": "components.meshery.io/v1beta3",
+  "version": "v1.0.0",
+  "displayName": "Click House Backup Schedule",
+  "description": "",
+  "format": "JSON",
+  "model": {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "schemaVersion": "models.meshery.io/v1beta2",
+    "version": "v1.0.0",
+    "name": "clickhouse",
+    "displayName": "ClickHouse",
+    "status": "enabled",
+    "registrant": {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "name": "Github",
+      "credentialId": null,
+      "type": "registry",
+      "subType": "",
+      "kind": "github",
+      "modelReference": null,
+      "status": "discovered",
+      "owner": null,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "deletedAt": null,
+      "schemaVersion": "",
+      "styles": null,
+      "organizationId": "00000000-0000-0000-0000-000000000000"
+    },
+    "registrantId": "00000000-0000-0000-0000-000000000000",
+    "category": {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "name": "Database"
+    },
+    "subCategory": "App Definition and Development",
+    "metadata": {
+      "isAnnotation": false,
+      "primaryColor": "#ffcc00",
+      "secondaryColor": "#00D3A9",
+      "shape": "circle",
+      "source_uri": "git://github.com/Altinity/clickhouse-operator/master/deploy/helm/clickhouse-operator/crds",
+      "styleOverrides": "",
+      "svgColor": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\u003c!DOCTYPE svg\u003e\u003csvg xmlns=\"http://www.w3.org/2000/svg\" height=\"20\" viewBox=\"0 0 9 8\" width=\"20\"\u003e\u003cpath xmlns=\"http://www.w3.org/2000/svg\" d=\"m0 7h1v1h-1z\" fill=\"#f00\"\u003e\u003c/path\u003e\u003cpath xmlns=\"http://www.w3.org/2000/svg\" d=\"m0 0h1v7h-1zm2 0h1v8h-1zm2 0h1v8h-1zm2 0h1v8h-1zm2 3.25h1v1.5h-1z\" fill=\"#fc0\"\u003e\u003c/path\u003e\u003c/svg\u003e",
+      "svgComplete": "",
+      "svgWhite": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\u003c!DOCTYPE svg\u003e\u003csvg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" id=\"Layer_1\" xmlns:_xmlns=\"xmlns\" _xmlns:xlink=\"http://www.w3.org/1999/xlink\" x=\"0px\" y=\"0px\" viewBox=\"0 0 2500 2222\" style=\"enable-background:new 0 0 2500 2222;\" xml:space=\"preserve\" height=\"20\" width=\"20\"\u003e\n\u003cstyle xmlns=\"http://www.w3.org/2000/svg\" type=\"text/css\"\u003e\n.st0{opacity:0.8;fill:#FFFFFF;}\n.st1{fill:#FFFFFF;}\n\u003c/style\u003e\n\u003cpath xmlns=\"http://www.w3.org/2000/svg\" class=\"st0\" d=\"M0.1,1944.2h277.8V2222H0.1V1944.2z\"\u003e\u003c/path\u003e\n\u003cpath xmlns=\"http://www.w3.org/2000/svg\" class=\"st1\" d=\"M0.1,0h277.8v1944.2H0.1V0z M555.6,0h277.8v2222H555.6V0z M1111.1,0h277.8v2222h-277.8V0z M1666.6,0h277.8v2222\u0026#xA;h-277.8V0z M2222.1,902.7h277.8v416.6h-277.8V902.7z\"\u003e\u003c/path\u003e\n\u003c/svg\u003e"
+    },
+    "model": {
+      "version": "0.28.1"
+    },
+    "componentsCount": 0,
+    "relationshipsCount": 0,
+    "createdAt": "0001-01-01T00:00:00Z",
+    "updatedAt": "0001-01-01T00:00:00Z",
+    "components": null,
+    "relationships": null
+  },
+  "modelReference": {
+    "displayName": "",
+    "id": "00000000-0000-0000-0000-000000000000",
+    "model": {
+      "version": ""
+    },
+    "name": "",
+    "registrant": {
+      "kind": ""
+    },
+    "version": ""
+  },
+  "styles": {
+    "primaryColor": "#ffcc00",
+    "secondaryColor": "#00D3A9",
+    "shape": "circle",
+    "svgColor": "\u003csvg height=\"2222\" viewBox=\"0 0 9 8\" width=\"2500\" xmlns=\"http://www.w3.org/2000/svg\"\u003e\u003cpath d=\"m0 7h1v1h-1z\" fill=\"#f00\"/\u003e\u003cpath d=\"m0 0h1v7h-1zm2 0h1v8h-1zm2 0h1v8h-1zm2 0h1v8h-1zm2 3.25h1v1.5h-1z\" fill=\"#fc0\"/\u003e\u003c/svg\u003e",
+    "svgComplete": "",
+    "svgWhite": "\u003csvg version=\"1.1\" id=\"Layer_1\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" x=\"0px\" y=\"0px\"\nviewBox=\"0 0 2500 2222\" style=\"enable-background:new 0 0 2500 2222;\" xml:space=\"preserve\"\u003e\n\u003cstyle type=\"text/css\"\u003e\n.st0{opacity:0.8;fill:#FFFFFF;}\n.st1{fill:#FFFFFF;}\n\u003c/style\u003e\n\u003cpath class=\"st0\" d=\"M0.1,1944.2h277.8V2222H0.1V1944.2z\"/\u003e\n\u003cpath class=\"st1\" d=\"M0.1,0h277.8v1944.2H0.1V0z M555.6,0h277.8v2222H555.6V0z M1111.1,0h277.8v2222h-277.8V0z M1666.6,0h277.8v2222\nh-277.8V0z M2222.1,902.7h277.8v416.6h-277.8V902.7z\"/\u003e\n\u003c/svg\u003e"
+  },
+  "capabilities": [
+    {
+      "description": "Configure the visual styles for the component",
+      "displayName": "Styling",
+      "entityState": [
+        "declaration"
+      ],
+      "key": "",
+      "kind": "mutate",
+      "schemaVersion": "capability.meshery.io/v1beta1",
+      "status": "enabled",
+      "subType": "",
+      "type": "style",
+      "version": "0.7.0"
+    },
+    {
+      "description": "Change the shape of the component",
+      "displayName": "Change Shape",
+      "entityState": [
+        "declaration"
+      ],
+      "key": "",
+      "kind": "mutate",
+      "schemaVersion": "capability.meshery.io/v1beta1",
+      "status": "enabled",
+      "subType": "shape",
+      "type": "style",
+      "version": "0.7.0"
+    },
+    {
+      "description": "Drag and Drop a component into a parent component in graph view",
+      "displayName": "Compound Drag And Drop",
+      "entityState": [
+        "declaration"
+      ],
+      "key": "",
+      "kind": "interaction",
+      "schemaVersion": "capability.meshery.io/v1beta1",
+      "status": "enabled",
+      "subType": "compoundDnd",
+      "type": "graph",
+      "version": "0.7.0"
+    }
+  ],
+  "status": "enabled",
+  "metadata": {
+    "configurationUISchema": "",
+    "genealogy": "",
+    "instanceDetails": null,
+    "isAnnotation": false,
+    "isNamespaced": true,
+    "published": false,
+    "source_uri": "git://github.com/Altinity/clickhouse-operator/master/deploy/helm/clickhouse-operator/crds"
+  },
+  "configuration": null,
+  "component": {
+    "version": "clickhouse.altinity.com/v1",
+    "kind": "ClickHouseBackupSchedule",
+    "schema": "{\n \"description\": \"EXPERIMENTAL. ClickHouseBackupSchedule makes recurring backups of a ClickHouseInstallation.\\nThe operator runs clickhouse-backup through SQL on each backup-enabled cluster (see ClickHouseInstallation spec.backup).\\nRuns show in status.active and status.recentRuns. The operator creates no other resources for them.\\nAfter a successful run, retention deletes the backups that no entry keeps.\\nThe API can change in a future release. See docs/backup.md.\\n\",\n \"properties\": {\n  \"spec\": {\n   \"properties\": {\n    \"activeDeadlineSeconds\": {\n     \"description\": \"Maximum run time in seconds of each run. After it, the run fails. Default 24 hours.\",\n     \"format\": \"int64\",\n     \"maximum\": 2147483647,\n     \"minimum\": 1,\n     \"type\": \"integer\"\n    },\n    \"backupNamePrefix\": {\n     \"description\": \"Prefix of the backup names. Each run adds its scheduled time as -YYYYMMDDHHMMSS.\\nRetention deletes only backups with this prefix and such a time.\\nDefault: \\\"\\u003cnamespace\\u003e-\\u003cinstallation\\u003e-\\u003cschedule\\u003e\\\", shortened with a hash if too long. At most 112 characters, so the full name fits in 128.\\nYou can set it only once, also after creation. After that it is immutable, because retention does not delete backups of an old prefix.\\nSet it after creation only before the first run, e.g. for a schedule held for a recovery.\\n\",\n     \"maxLength\": 112,\n     \"pattern\": \"^[A-Za-z0-9](\\\\.?[A-Za-z0-9_-])*\\\\.?$\",\n     \"type\": \"string\"\n    },\n    \"clickHouseInstallation\": {\n     \"description\": \"Name of the target ClickHouseInstallation in the same namespace. Immutable.\",\n     \"maxLength\": 253,\n     \"minLength\": 1,\n     \"type\": \"string\"\n    },\n    \"cluster\": {\n     \"description\": \"Cluster to back up. Empty backs up all backup-enabled clusters, each with its own runs. Immutable.\",\n     \"maxLength\": 15,\n     \"pattern\": \"^[a-zA-Z0-9-]{0,15}$\",\n     \"type\": \"string\"\n    },\n    \"failedRunsHistoryLimit\": {\n     \"description\": \"Number of failed runs that status.recentRuns keeps, at least 1. Default 1.\\n\",\n     \"format\": \"int32\",\n     \"minimum\": 1,\n     \"type\": \"integer\"\n    },\n    \"partitions\": {\n     \"description\": \"Partition IDs to back up (clickhouse-backup --partitions).\",\n     \"items\": {\n      \"pattern\": \"^[A-Za-z0-9_-]{1,128}$\",\n      \"type\": \"string\"\n     },\n     \"nullable\": true,\n     \"type\": \"array\"\n    },\n    \"replicaSelection\": {\n     \"description\": \"Which replicas to back up:\\n- FirstPerShard (default): one replica per shard. This is enough for Replicated* tables.\\n- AllReplicas: every replica. Use it for non-replicated tables.\\nA shard is backed up when one of its replicas completes the backup.\\nWith AllReplicas, each replica needs its own storage path and object disk path, e.g. with {replica}.\\nThe operator aborts a backup or schedule whose replicas share a path (StoragePathConflict).\\n\",\n     \"enum\": [\n      \"FirstPerShard\",\n      \"AllReplicas\"\n     ],\n     \"type\": \"string\"\n    },\n    \"retention\": {\n     \"description\": \"Backups that retention keeps in addition to the entries: pinned backups,\\nand backups kept before a change of the entries or the time zone. See docs/backup.md.\\n\",\n     \"properties\": {\n      \"keepBackups\": {\n       \"description\": \"Backups that retention keeps in addition to the entries, as in the Altinity usual backup workflow.\\nWith until, retention keeps the backup until that time.\\nWithout until, retention keeps a backup held for a schedule change until it expires, and any other backup while it is listed.\\n\",\n       \"items\": {\n        \"properties\": {\n         \"name\": {\n          \"description\": \"Backup name. With a naming template, the name of the backup of any shard, or only the time if the template has no {prefix}.\\n\",\n          \"maxLength\": 128,\n          \"pattern\": \"^[A-Za-z0-9](\\\\.?[A-Za-z0-9_-])*\\\\.?$\",\n          \"type\": \"string\"\n         },\n         \"until\": {\n          \"description\": \"End of the pin, RFC 3339, e.g. 2026-12-31T00:00:00Z. After it, retention treats the backup as any other backup.\\n\",\n          \"format\": \"date-time\",\n          \"type\": \"string\"\n         }\n        },\n        \"required\": [\n         \"name\"\n        ],\n        \"type\": \"object\"\n       },\n       \"maxItems\": 512,\n       \"nullable\": true,\n       \"type\": \"array\"\n      },\n      \"onScheduleChange\": {\n       \"description\": \"What retention does after a change of the entries or the time zone:\\n- Hold (default): keep the backups that the old entries kept, until they expire under the old entries or until releaseHeld.\\n  status.clusters[].heldBackups lists those that the new entries would delete, with their expiry time.\\n- Prune: apply the change immediately.\\n\",\n       \"enum\": [\n        \"\",\n        \"Hold\",\n        \"Prune\"\n       ],\n       \"type\": \"string\"\n      },\n      \"releaseHeld\": {\n       \"description\": \"changeID from status.retention.previous to release, together with all earlier changes.\\nThe next run deletes their held backups that the entries and keepBackups do not keep. Later changes stay held.\\n\",\n       \"type\": \"string\"\n      }\n     },\n     \"type\": \"object\"\n    },\n    \"schedules\": {\n     \"description\": \"Backup entries, at most one per period. One run makes one backup, which counts for every entry with that scheduled time.\\nAll entries that set time must set the same time.\\nSee docs/backup.md.\\n\",\n     \"items\": {\n      \"properties\": {\n       \"configOverrides\": {\n        \"description\": \"clickhouse-backup settings for the runs of this entry that replace the sidecar settings.\\nEach item is KEY=VALUE, where KEY is the env var of the setting, e.g. S3_STORAGE_CLASS=GLACIER_IR. A leading --env= is removed.\\nIf a scheduled time matches more than one entry, the entry with the longest period applies.\\nYou cannot override the settings that the operator sets: storage location, API and secrets.\\n\",\n        \"items\": {\n         \"pattern\": \"^(--env=)?[A-Z][A-Z0-9_]{0,63}=[A-Za-z0-9_.,:/@+=-]{1,256}$\",\n         \"type\": \"string\"\n        },\n        \"maxItems\": 16,\n        \"nullable\": true,\n        \"type\": \"array\",\n        \"x-kubernetes-list-type\": \"set\"\n       },\n       \"day\": {\n        \"description\": \"Day of the entry. Required for weekly and monthly, not allowed for other periods.\\nweekly: 0..6, 0 is Sunday. monthly: 1..31. A day after the end of a short month means its last day.\\n\",\n        \"format\": \"int32\",\n        \"maximum\": 31,\n        \"minimum\": 0,\n        \"type\": \"integer\"\n       },\n       \"incremental\": {\n        \"description\": \"Make incremental backups, based on the newest backup of the series.\\nWhen the chain reaches keep backups, the next run makes a full backup. Only one entry can set it.\\n\",\n        \"format\": \"textarea\",\n        \"type\": \"string\"\n       },\n       \"keep\": {\n        \"description\": \"Number of the newest backups of this entry to keep, at least 1.\",\n        \"format\": \"int32\",\n        \"minimum\": 1,\n        \"type\": \"integer\"\n       },\n       \"period\": {\n        \"description\": \"How often the entry runs. A minute entry runs every minute and ignores time.\",\n        \"enum\": [\n         \"minute\",\n         \"hour\",\n         \"6hours\",\n         \"daily\",\n         \"weekly\",\n         \"monthly\"\n        ],\n        \"type\": \"string\"\n       }\n      },\n      \"required\": [\n       \"period\",\n       \"keep\"\n      ],\n      \"type\": \"object\"\n     },\n     \"minItems\": 1,\n     \"type\": \"array\",\n     \"x-kubernetes-list-map-keys\": [\n      \"period\"\n     ],\n     \"x-kubernetes-list-type\": \"map\"\n    },\n    \"schemaOnly\": {\n     \"description\": \"Back up only table and database definitions, no data.\",\n     \"format\": \"textarea\",\n     \"type\": \"string\"\n    },\n    \"skipTableEngines\": {\n     \"description\": \"Table engines to skip, e.g. Kafka (CLICKHOUSE_SKIP_TABLE_ENGINES).\",\n     \"items\": {\n      \"pattern\": \"^[A-Za-z][A-Za-z0-9_]{0,127}$\",\n      \"type\": \"string\"\n     },\n     \"maxItems\": 64,\n     \"nullable\": true,\n     \"type\": \"array\"\n    },\n    \"skipTables\": {\n     \"description\": \"Patterns of tables to skip, one per item, e.g. db.tmp* or logs.* (CLICKHOUSE_SKIP_TABLES). System databases are always skipped. Joined with commas, at most 1024 characters.\",\n     \"items\": {\n      \"maxLength\": 1024,\n      \"pattern\": \"^[A-Za-z0-9_.*?][A-Za-z0-9_.*?-]*$\",\n      \"type\": \"string\"\n     },\n     \"maxItems\": 64,\n     \"nullable\": true,\n     \"type\": \"array\"\n    },\n    \"startingDeadlineSeconds\": {\n     \"description\": \"Maximum delay in seconds to start a run after its scheduled time.\",\n     \"format\": \"int64\",\n     \"maximum\": 2147483647,\n     \"minimum\": 0,\n     \"type\": \"integer\"\n    },\n    \"successfulRunsHistoryLimit\": {\n     \"description\": \"Number of successful runs that status.recentRuns keeps, at least 1. Default 3.\\n\",\n     \"format\": \"int32\",\n     \"minimum\": 1,\n     \"type\": \"integer\"\n    },\n    \"suspend\": {\n     \"description\": \"Stop new runs. A run in progress continues.\",\n     \"format\": \"textarea\",\n     \"type\": \"string\"\n    },\n    \"tables\": {\n     \"description\": \"clickhouse-backup --tables patterns, one per item, e.g. db.table or db.*. Joined with commas, at most 1024 characters. Empty backs up all tables.\",\n     \"items\": {\n      \"maxLength\": 1024,\n      \"pattern\": \"^[A-Za-z0-9_.*?][A-Za-z0-9_.*?-]*$\",\n      \"type\": \"string\"\n     },\n     \"maxItems\": 64,\n     \"nullable\": true,\n     \"type\": \"array\"\n    },\n    \"taskID\": {\n     \"description\": \"Set a new value to reset an aborted schedule. A new value is one that is not in status.taskID, taskIDsStarted or taskIDsCompleted.\\nThe operator validates the schedule again and updates its phase. It does not start a run.\\n\",\n     \"type\": \"string\"\n    },\n    \"time\": {\n     \"description\": \"Time of day HH:MM in timeZone. Required for daily, weekly and monthly entries.\\nAn hour entry uses only the minute. A 6hours entry uses the hour modulo 6 and the minute.\\n\",\n     \"pattern\": \"^(([01][0-9]|2[0-3]):[0-5][0-9])?$\",\n     \"type\": \"string\"\n    },\n    \"timeZone\": {\n     \"description\": \"IANA time zone of the entries, e.g. Europe/Berlin. Empty means UTC.\\n\",\n     \"maxLength\": 64,\n     \"type\": \"string\"\n    },\n    \"timeouts\": {\n     \"description\": \"Wait limits for the clickhouse-backup commands of each run. They also apply to a ClickHouseBackup with scheduleRef that sets no timeouts.\\nAll fields are optional. An unset field comes from backup.timeouts of the operator configuration, then from the built-in default.\\n\",\n     \"properties\": {\n      \"actionTimeout\": {\n       \"description\": \"Maximum wait for one command on one host, a Go duration, e.g. 12h or 90m. Default 12h. Maximum 720h.\",\n       \"format\": \"duration\",\n       \"type\": \"string\"\n      },\n      \"errorResponsesMax\": {\n       \"description\": \"Number of polls in a row that can find no status row for a command before the operator treats the command as lost, e.g. after a sidecar restart. Default 5.\",\n       \"format\": \"int32\",\n       \"maximum\": 1000,\n       \"minimum\": 1,\n       \"type\": \"integer\"\n      },\n      \"httpReceiveTimeout\": {\n       \"description\": \"http_receive_timeout and http_send_timeout of the inserts into system.backup_actions, a Go duration. It must cover a synchronous delete local or delete remote. Default 4h. Maximum 168h.\",\n       \"format\": \"duration\",\n       \"type\": \"string\"\n      },\n      \"unreachableTimeout\": {\n       \"description\": \"How long the operator retries a host after its first error before the host fails. An error is: ClickHouse does not answer, or the sidecar returns an error. Go duration. Default 10m. Maximum 168h.\",\n       \"format\": \"duration\",\n       \"type\": \"string\"\n      }\n     },\n     \"type\": \"object\"\n    }\n   },\n   \"required\": [\n    \"clickHouseInstallation\",\n    \"schedules\"\n   ],\n   \"type\": \"object\",\n   \"x-kubernetes-validations\": [\n    {\n     \"message\": \"clickHouseInstallation and cluster are immutable; create a new resource\",\n     \"rule\": \"self.clickHouseInstallation == oldSelf.clickHouseInstallation \\u0026\\u0026 (has(self.cluster) ? self.cluster : '') == (has(oldSelf.cluster) ? oldSelf.cluster : '')\"\n    },\n    {\n     \"message\": \"backupNamePrefix can be set once and is immutable after: a changed prefix would leave the former series unpruned; create a new resource\",\n     \"rule\": \"(has(oldSelf.backupNamePrefix) ? oldSelf.backupNamePrefix : '') == '' || (has(self.backupNamePrefix) ? self.backupNamePrefix : '') == oldSelf.backupNamePrefix\"\n    }\n   ]\n  }\n },\n \"required\": [\n  \"spec\"\n ],\n \"title\": \"Click House Backup Schedule\",\n \"type\": \"object\"\n}"
+  },
+  "createdAt": "0001-01-01T00:00:00Z",
+  "updatedAt": "0001-01-01T00:00:00Z",
+  "deletedAt": null
+}
