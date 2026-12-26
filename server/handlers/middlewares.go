@@ -532,7 +532,6 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 		return nil, err
 	}
 	userUUID := user.ID
-	smInstanceTracker := h.ConnectionToStateMachineInstanceTracker
 	connectedK8sContexts, err := provider.LoadAllK8sContext(token)
 
 	k8sContextPassedByUser := []models.K8sContext{}
@@ -573,60 +572,11 @@ func KubernetesMiddleware(ctx context.Context, h *Handler, provider models.Provi
 	ctx = context.WithValue(ctx, models.KubeClustersKey, k8sContextPassedByUser)
 	ctx = context.WithValue(ctx, models.AllKubeClusterKey, connectedK8sContexts)
 
-	var operatorTracker *models.OperatorTracker
-	var k8scontextChannel *models.K8scontextChan
-	var eventBroadcaster *models.Broadcast
-	if h.config != nil {
-		operatorTracker = h.config.OperatorTracker
-		k8scontextChannel = h.config.K8scontextChannel
-		eventBroadcaster = h.config.EventBroadcaster
-	}
-
 	for _, k8sContext := range k8sContextsFromKubeConfig {
 		if k8sContext == nil {
 			continue
 		}
-		machineCtx := &kubernetes.MachineCtx{
-			K8sContext:         *k8sContext,
-			MesheryCtrlsHelper: h.MesheryCtrlsHelper,
-			K8sCompRegHelper:   h.K8sCompRegHelper,
-			OperatorTracker:    operatorTracker,
-			K8scontextChannel:  k8scontextChannel,
-			EventBroadcaster:   eventBroadcaster,
-			RegistryManager:    h.registryManager,
-		}
-		connectionUUID := uuid.FromStringOrNil(k8sContext.ConnectionID)
-
-		inst, err := mhelpers.InitializeMachineWithContext(
-			machineCtx,
-			ctx,
-			connectionUUID,
-			userUUID,
-			smInstanceTracker,
-			h.log,
-			provider,
-			machines.DefaultState,
-			"kubernetes",
-			kubernetes.AssignInitialCtx,
-		)
-		if err != nil && h.log != nil {
-			h.log.Error(err)
-		}
-
-		// Skip a machine that failed to initialize rather than nil-dereferencing
-		// on ResetState/SendEvent. The connection stays stuck until the tracker
-		// entry is removed; see mhelpers.HasMachineContext for why.
-		if !mhelpers.HasMachineContext(inst) {
-			continue
-		}
-		inst.ResetState()
-		go func(inst *machines.StateMachine) {
-			// Discovery outlives the request but must not wait indefinitely on Kubernetes.
-			discoveryCtx, cancel := backgroundDiscoveryContext(ctx)
-			defer cancel()
-			event, err := inst.SendEvent(discoveryCtx, machines.Discovery, nil)
-			h.reportBackgroundDiscovery(provider, token, userUUID, event, err)
-		}(inst)
+		h.discoverK8sContext(ctx, provider, token, userUUID, k8sContext, nil, false)
 	}
 	return ctx, nil
 }
@@ -642,20 +592,40 @@ func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token stri
 		return
 	}
 	// A Discovery resolution is reported only while the connection is
-	// still in the state the Discovery settled it in. SendEvent's
-	// conditional write (issue #23248) already refuses to move a
-	// connection the user has since disconnected, but the resolution is
-	// persisted later, in this goroutine, after SendEvent returns: a
-	// disconnect landing in between would otherwise close the
-	// unreachable condition and broadcast "reachable again" for a
-	// connection the user just disconnected. Re-read the stored status
-	// here and drop the resolution when it no longer matches the state
-	// the event says the Discovery settled in. Recurrences and failures
-	// are unaffected: they carry no resolution to drop.
-	if err == nil && event.ResolvedAt != nil && !discoveryResolutionStillCurrent(provider, token, event) {
+	// still in the state the Discovery settled it in (CONNECTED). Failures
+	// and recurrences are reported only while the connection is still in
+	// NOTFOUND, so a disconnect, delete, or ignore landing before PersistEvent
+	// drops the stale condition event.
+	if err == nil && event.ResolvedAt != nil {
+		if !discoveryResolutionStillCurrent(provider, token, event) {
+			return
+		}
+	} else if !event.ActedUpon.IsNil() && !discoveryConnectionHasStatus(provider, token, event.ActedUpon, connections.NOTFOUND) {
 		return
 	}
 	h.reportMachineOutcome(provider, token, userUUID, event, err)
+}
+
+func discoveryConnectionHasStatus(provider models.Provider, token string, connectionID core.Uuid, want connections.ConnectionStatus) bool {
+	var stored *connections.Connection
+	var statusCode int
+	var err error
+	for attempt := 0; attempt < discoveryResolutionStatusReadAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(discoveryResolutionStatusReadRetryDelay)
+		}
+		stored, statusCode, err = provider.GetConnectionByID(token, connectionID)
+		if err == nil {
+			break
+		}
+		if statusCode == http.StatusNotFound {
+			return false
+		}
+	}
+	if err != nil || stored == nil {
+		return false
+	}
+	return stored.Status == want
 }
 
 // discoveryResolutionStillCurrent reports whether a Discovery resolution
@@ -966,12 +936,14 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 	// because probing with the old clientset could report the connection
 	// recovered when the stored credentials cannot connect. The next
 	// request retries the refresh.
+	var storedMachineCtx *kubernetes.MachineCtx
 	var refreshErr error
 	inst.UpdateContext(func(oldCtx interface{}) interface{} {
 		stored, ok := oldCtx.(*kubernetes.MachineCtx)
 		if !ok || stored == nil {
 			return oldCtx
 		}
+		storedMachineCtx = stored
 		if _, err := stored.RefreshK8sContext(*k8sContext, models.NewServerEvent(ctx), h.log); err != nil {
 			refreshErr = err
 			if h.log != nil {
@@ -983,17 +955,32 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 	if refreshErr != nil && skipProbeOnRefreshFailure {
 		return nil
 	}
+	if storedMachineCtx == nil {
+		return inst
+	}
 
-	inst.ResetState()
-	go func(inst *machines.StateMachine) {
+	switch inst.GetCurrentState() {
+	case machines.DISCONNECTED, machines.IGNORED, machines.DELETED:
+		return inst
+	}
+	if storedMachineCtx.IsDisconnected() {
+		return inst
+	}
+
+	var systemID core.Uuid
+	if h.SystemID != nil {
+		systemID = *h.SystemID
+	}
+
+	go func(inst *machines.StateMachine, mCtx *kubernetes.MachineCtx) {
 		discoveryCtx, cancel := backgroundDiscoveryContext(ctx)
 		defer cancel()
-		event, err := inst.SendEvent(discoveryCtx, machines.Discovery, nil)
+		event, err := mCtx.ProbeReachability(discoveryCtx, inst, provider, token, userUUID, systemID)
 		h.reportBackgroundDiscovery(provider, token, userUUID, event, err)
 		if afterProbe != nil {
 			afterProbe(event, err)
 		}
-	}(inst)
+	}(inst, storedMachineCtx)
 	return inst
 }
 
