@@ -174,14 +174,42 @@ func conciseError(err *openapi3.SchemaError) string {
 	return sb.String()
 }
 
-// patternCodepoint matches the \uXXXX escapes used by JSON Schema patterns.
-var patternCodepoint = regexp.MustCompile(`(^|[^\\])((?:\\\\)*)\\u([0-9A-Fa-f]{4})`)
-
+// convertPatternCodepoints rewrites unescaped \uXXXX escapes to Go regexp syntax
+// while leaving escaped literal backslash sequences intact.
 func convertPatternCodepoints(pattern string) string {
-	return patternCodepoint.ReplaceAllStringFunc(pattern, func(match string) string {
-		parts := patternCodepoint.FindStringSubmatch(match)
-		return parts[1] + parts[2] + `\x{` + parts[3] + `}`
-	})
+	var b strings.Builder
+	for i := 0; i < len(pattern); {
+		if pattern[i] == '\\' {
+			j := i
+			for j < len(pattern) && pattern[j] == '\\' {
+				j++
+			}
+			if (j-i)%2 == 1 && j+5 <= len(pattern) && pattern[j] == 'u' && isHex4(pattern[j+1:j+5]) {
+				b.WriteString(pattern[i : j-1])
+				b.WriteString(`\x{`)
+				b.WriteString(pattern[j+1 : j+5])
+				b.WriteByte('}')
+				i = j + 5
+				continue
+			}
+			b.WriteString(pattern[i:j])
+			i = j
+			continue
+		}
+		b.WriteByte(pattern[i])
+		i++
+	}
+	return b.String()
+}
+
+func isHex4(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return len(s) == 4
 }
 
 // checkLoadable reports the first $ref in s that was not resolved, or the
