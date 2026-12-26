@@ -360,7 +360,7 @@ func newNotFoundProbeFixture(t *testing.T, probeAction machines.Action) (*Handle
 	if _, err := inst.Start(context.Background(), mCtx, log, kubernetes.AssignInitialCtx); err != nil {
 		t.Fatalf("inst.Start: %v", err)
 	}
-	mCtx.MesheryCtrlsHelper = nil
+	installProbeControllers(t, mCtx, log)
 	inst.CurrentState = machines.NOTFOUND
 	inst.PreviousState = machines.DISCOVERED
 	tracker.Add(connectionID, inst)

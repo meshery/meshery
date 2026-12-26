@@ -591,16 +591,11 @@ func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token stri
 	if provider == nil || event == nil || (err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err)) {
 		return
 	}
-	// A Discovery resolution is reported only while the connection is
-	// still in the state the Discovery settled it in (CONNECTED). Failures
-	// and recurrences are reported only while the connection is still in
-	// NOTFOUND, so a disconnect, delete, or ignore landing before PersistEvent
-	// drops the stale condition event.
+	want := connections.NOTFOUND
 	if err == nil && event.ResolvedAt != nil {
-		if !discoveryResolutionStillCurrent(provider, token, event) {
-			return
-		}
-	} else if !event.ActedUpon.IsNil() && !discoveryConnectionHasStatus(provider, token, event.ActedUpon, connections.NOTFOUND) {
+		want = connections.CONNECTED
+	}
+	if event.ActedUpon.IsNil() || !discoveryConnectionHasStatus(provider, token, event.ActedUpon, want) {
 		return
 	}
 	h.reportMachineOutcome(provider, token, userUUID, event, err)
@@ -626,68 +621,6 @@ func discoveryConnectionHasStatus(provider models.Provider, token string, connec
 		return false
 	}
 	return stored.Status == want
-}
-
-// discoveryResolutionStillCurrent reports whether a Discovery resolution
-// event may still be persisted: the connection's stored status must still
-// be the state the Discovery settled it in (the event's currentStatus
-// metadata, set by SendEvent). A disconnect, delete or ignore landing
-// after SendEvent wrote its state but before this report ran makes the
-// resolution stale, and persisting it would resolve the unreachable
-// condition for a connection the user just moved away (issue #23248).
-// A stored status that cannot be read is not treated as matching: the
-// lookup is retried briefly, so a transient provider blip does not
-// swallow a legitimate recovery, but a lookup that keeps failing drops
-// the resolution rather than resolving a condition for a connection
-// whose state is unknown — the safer side for a disconnect race. A
-// connection that is gone (404) has no condition left to resolve, so
-// its resolution is dropped without a retry. An event that does not say
-// what state the Discovery settled in fails open, as before.
-func discoveryResolutionStillCurrent(provider models.Provider, token string, event *events.Event) bool {
-	settled, ok := eventCurrentStatus(event)
-	if !ok || event.ActedUpon.IsNil() {
-		return true
-	}
-	var stored *connections.Connection
-	var statusCode int
-	var err error
-	for attempt := 0; attempt < discoveryResolutionStatusReadAttempts; attempt++ {
-		if attempt > 0 {
-			time.Sleep(discoveryResolutionStatusReadRetryDelay)
-		}
-		stored, statusCode, err = provider.GetConnectionByID(token, event.ActedUpon)
-		if err == nil {
-			break
-		}
-		if statusCode == http.StatusNotFound {
-			return false
-		}
-	}
-	if err != nil {
-		return false
-	}
-	if stored == nil {
-		return false
-	}
-	return stored.Status == connections.ConnectionStatus(settled)
-}
-
-// eventCurrentStatus reads the state SendEvent settled in from a success
-// event's currentStatus metadata. The value is a machines.StateType
-// in-process and a plain string after a JSON round trip, so both shapes
-// are accepted.
-func eventCurrentStatus(event *events.Event) (machines.StateType, bool) {
-	if event == nil || event.Metadata == nil {
-		return "", false
-	}
-	switch v := event.Metadata["currentStatus"].(type) {
-	case string:
-		return machines.StateType(v), v != ""
-	case machines.StateType:
-		return v, v != ""
-	default:
-		return "", false
-	}
 }
 
 // reportMachineOutcome reports what a connection's StateMachine.SendEvent
@@ -920,7 +853,7 @@ func (h *Handler) discoverK8sContext(ctx context.Context, provider models.Provid
 	}
 
 	// Skip a machine that failed to initialize rather than nil-dereferencing
-	// on ResetState/SendEvent. See mhelpers.HasMachineContext for why.
+	// while refreshing the context or scheduling the probe.
 	if !mhelpers.HasMachineContext(inst) {
 		return nil
 	}

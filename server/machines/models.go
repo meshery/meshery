@@ -174,14 +174,21 @@ func (sm *StateMachine) GetCurrentState() StateType {
 // SyncStateIfIn transitions CurrentState to target only when CurrentState is
 // currently one of fromStates, without running state actions or clobbering
 // user-driven states such as DISCONNECTED, IGNORED, or DELETED.
-func (sm *StateMachine) SyncStateIfIn(fromStates []StateType, target StateType) bool {
+func (sm *StateMachine) SyncStateIfIn(fromStates []StateType, target StateType, admit ...func(StateType) bool) bool {
 	sm.mx.Lock()
 	defer sm.mx.Unlock()
 
 	for _, s := range fromStates {
 		if sm.CurrentState == s {
-			sm.PreviousState = sm.CurrentState
-			sm.CurrentState = target
+			for _, check := range admit {
+				if !check(sm.CurrentState) {
+					return false
+				}
+			}
+			if sm.CurrentState != target {
+				sm.PreviousState = sm.CurrentState
+				sm.CurrentState = target
+			}
 			return true
 		}
 	}
@@ -256,9 +263,6 @@ var DiscoveryManagedStatuses = []connections.ConnectionStatus{
 	connections.CONNECTED,
 	connections.NOTFOUND,
 }
-
-// discoveryManagedStatuses is kept as an alias for internal callers.
-var discoveryManagedStatuses = DiscoveryManagedStatuses
 
 // IsDiscoveryManagedStatus reports whether status is in DiscoveryManagedStatuses.
 func IsDiscoveryManagedStatus(status connections.ConnectionStatus) bool {
@@ -536,7 +540,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		// write: a user-initiated action must always be able to move the
 		// connection it was asked to move.
 		if originalEventType == Discovery {
-			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, discoveryManagedStatuses, connections.ConnectionStatus(targetState))
+			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, DiscoveryManagedStatuses, connections.ConnectionStatus(targetState))
 			if uerr != nil {
 				// An update error can be an ambiguous write (e.g. the
 				// database write succeeded, but a post-write read-back or

@@ -19,8 +19,10 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/models/events"
+	libmeshsync "github.com/meshery/meshsync/pkg/lib/meshsync"
 	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/viper"
 	"gorm.io/driver/sqlite"
@@ -32,14 +34,16 @@ import (
 // is non-nil, the first /api/v1/namespaces/kube-system request signals
 // probeStarted and waits on releaseProbe before replying.
 type probeBarrierK8sServer struct {
-	server       *httptest.Server
-	probeStarted chan struct{}
-	releaseProbe chan struct{}
-	once         sync.Once
-	reachable    atomic.Bool
-	livezCalled  atomic.Int32
-	probeCount   atomic.Int32
-	clusterUID   string
+	server             *httptest.Server
+	probeStarted       chan struct{}
+	releaseProbe       chan struct{}
+	releaseOnce        sync.Once
+	reachable          atomic.Bool
+	livezCalled        atomic.Int32
+	probeCount         atomic.Int32
+	registrationCalls  atomic.Int32
+	versionUnavailable atomic.Bool
+	clusterUID         string
 }
 
 func newProbeBarrierK8sServer(t *testing.T, reachable bool, pauseOnCall int32) *probeBarrierK8sServer {
@@ -56,10 +60,12 @@ func newProbeBarrierK8sServer(t *testing.T, reachable bool, pauseOnCall int32) *
 		case "/api/v1/namespaces/kube-system":
 			callNum := s.probeCount.Add(1)
 			if pauseOnCall > 0 && callNum == pauseOnCall {
-				s.once.Do(func() {
-					close(s.probeStarted)
-					<-s.releaseProbe
-				})
+				close(s.probeStarted)
+				select {
+				case <-s.releaseProbe:
+				case <-r.Context().Done():
+					return
+				}
 			}
 			w.Header().Set("Content-Type", "application/json")
 			if !s.reachable.Load() {
@@ -70,10 +76,13 @@ func newProbeBarrierK8sServer(t *testing.T, reachable bool, pauseOnCall int32) *
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"metadata": map[string]string{"uid": s.clusterUID},
 			})
+		case "/apis/apiextensions.k8s.io/v1/customresourcedefinitions":
+			s.registrationCalls.Add(1)
+			http.NotFound(w, r)
 		case "/version":
 			w.Header().Set("Content-Type", "application/json")
-			if !s.reachable.Load() {
-				w.WriteHeader(http.StatusInternalServerError)
+			if !s.reachable.Load() || s.versionUnavailable.Load() {
+				w.WriteHeader(http.StatusForbidden)
 				_, _ = w.Write([]byte("version unavailable"))
 				return
 			}
@@ -96,7 +105,63 @@ func newProbeBarrierK8sServer(t *testing.T, reachable bool, pauseOnCall int32) *
 		}
 	}))
 	t.Cleanup(s.server.Close)
+	t.Cleanup(s.release)
 	return s
+}
+
+func (s *probeBarrierK8sServer) release() {
+	s.releaseOnce.Do(func() { close(s.releaseProbe) })
+}
+
+func completeWhileProbePaused(t *testing.T, operation func() error) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- operation() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("lifecycle operation blocked while the Kubernetes probe was paused")
+	}
+}
+
+func newProbeDB(t *testing.T, tables ...any) *database.Handler {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(tables...); err != nil {
+		t.Fatal(err)
+	}
+	return &database.Handler{DB: db, Mutex: &sync.Mutex{}}
+}
+
+func installProbeControllers(t *testing.T, m *kubernetes.MachineCtx, log logger.Handler) {
+	t.Helper()
+	db := newProbeDB(t, &models.SystemSetting{})
+	mode := connections.MeshsyncDeploymentModeEmbedded
+	if err := models.SetSystemSetting(db, models.ControllersConfigDefaultsSettingKey, fmt.Sprintf(`{"operator":{"deploymentMode":%q}}`, mode)); err != nil {
+		t.Fatal(err)
+	}
+	helper := models.NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, db, nil, nil, nil)
+	helper.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		<-ctx.Done()
+		return nil
+	})
+	m.MesheryCtrlsHelper = helper
+	t.Cleanup(func() {
+		m.SetDisconnected(true)
+		helper.RemoveMeshSyncDataHandler(context.Background(), m.K8sContextSnapshot().ID)
+	})
 }
 
 func makeTestK8sContextForURL(connID core.Uuid, name, serverURL string) *models.K8sContext {
@@ -320,6 +385,7 @@ func newRaceProbeFixture(t *testing.T, initialStatus connections.ConnectionStatu
 	if _, err := inst.Start(context.Background(), mCtx, h.log, kubernetes.AssignInitialCtx); err != nil {
 		t.Fatalf("inst.Start: %v", err)
 	}
+	installProbeControllers(t, mCtx, h.log)
 	if initialFSMState != machines.InitialState {
 		// Seed initial FSM state without driving actions.
 		inst.CurrentState = initialFSMState
@@ -370,6 +436,7 @@ func TestK8sFSMMiddlewareProbeRaceWithDisconnectAndDelete(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newProbeBarrierK8sServer(t, tc.reachable, 1)
+			defer srv.release()
 			h, provider, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
 
 			probeDone := make(chan struct{})
@@ -390,16 +457,16 @@ func TestK8sFSMMiddlewareProbeRaceWithDisconnectAndDelete(t *testing.T) {
 			// User triggers Disconnect or Delete while the probe is paused mid-flight.
 			provider.setStatus(tc.wantStatus)
 			evCtx := context.WithValue(context.Background(), models.TokenCtxKey, "")
-			_, err := inst.SendEvent(evCtx, tc.userEvent, nil)
-			if err != nil {
-				t.Fatalf("user SendEvent(%s) failed: %v", tc.userEvent, err)
-			}
+			completeWhileProbePaused(t, func() error {
+				_, err := inst.SendEvent(evCtx, tc.userEvent, nil)
+				return err
+			})
 			if tc.userEvent == machines.Delete {
 				h.ConnectionToStateMachineInstanceTracker.CompareAndDelete(connID, inst)
 			}
 
 			// Release the paused probe and wait for it to finish.
-			close(srv.releaseProbe)
+			srv.release()
 			select {
 			case <-probeDone:
 			case <-time.After(3 * time.Second):
@@ -426,6 +493,7 @@ func TestKubernetesMiddlewareFallbackProbeDoesNotResetFSM(t *testing.T) {
 	// Call 1 hits /api/v1/namespaces/kube-system during synchronous kubeconfig
 	// import; Call 2 is the background ProbeReachability goroutine.
 	srv := newProbeBarrierK8sServer(t, true, 2)
+	defer srv.release()
 	connID := uuid.Must(uuid.NewV4())
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
 
@@ -509,9 +577,10 @@ users:
 	fallbackProv := &emptyLoadAllProvider{raceProbeProvider: provider}
 
 	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "")
-	if _, err := KubernetesMiddleware(ctx, h, fallbackProv, user, []string{"all"}); err != nil {
-		t.Fatalf("KubernetesMiddleware: %v", err)
-	}
+	completeWhileProbePaused(t, func() error {
+		_, err := KubernetesMiddleware(ctx, h, fallbackProv, user, []string{"all"})
+		return err
+	})
 
 	select {
 	case <-srv.probeStarted:
@@ -522,10 +591,11 @@ users:
 	// Disconnect while fallback probe is paused mid-flight.
 	provider.setStatus(connections.DISCONNECTED)
 	evCtx := context.WithValue(context.Background(), models.TokenCtxKey, "")
-	if _, err := inst.SendEvent(evCtx, machines.Disconnect, nil); err != nil {
-		t.Fatalf("Disconnect during fallback probe failed: %v", err)
-	}
-	close(srv.releaseProbe)
+	completeWhileProbePaused(t, func() error {
+		_, err := inst.SendEvent(evCtx, machines.Disconnect, nil)
+		return err
+	})
+	srv.release()
 
 	// Wait for the background probe (call 2) to enter its conditional write / exit.
 	deadline := time.Now().Add(2 * time.Second)
@@ -563,6 +633,7 @@ func (p *emptyLoadAllProvider) SaveK8sContext(_ string, _ models.K8sContext, _ m
 
 func TestK8sFSMMiddlewareProbeStaleCredentialsOnUnreachableResult(t *testing.T) {
 	srv := newProbeBarrierK8sServer(t, false, 1)
+	defer srv.release()
 	h, provider, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
 
 	probeDone := make(chan struct{})
@@ -579,20 +650,24 @@ func TestK8sFSMMiddlewareProbeStaleCredentialsOnUnreachableResult(t *testing.T) 
 	}
 
 	// Rotate credentials on the tracked MachineCtx while the old probe is in flight.
-	inst.UpdateContext(func(oldCtx interface{}) interface{} {
-		stored := oldCtx.(*kubernetes.MachineCtx)
-		rotated := makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL)
-		rotated.Auth = map[string]interface{}{
-			"name": "race-ctx-user",
-			"user": map[string]interface{}{
-				"token": "rotated-token",
-			},
-		}
-		_, _ = stored.RefreshK8sContext(*rotated, models.NewServerEvent(context.Background()), h.log)
-		return stored
+	completeWhileProbePaused(t, func() error {
+		var refreshErr error
+		inst.UpdateContext(func(oldCtx interface{}) interface{} {
+			stored := oldCtx.(*kubernetes.MachineCtx)
+			rotated := makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL)
+			rotated.Auth = map[string]interface{}{
+				"name": "race-ctx-user",
+				"user": map[string]interface{}{
+					"token": "rotated-token",
+				},
+			}
+			_, refreshErr = stored.RefreshK8sContext(*rotated, models.NewServerEvent(context.Background()), h.log)
+			return stored
+		})
+		return refreshErr
 	})
 
-	close(srv.releaseProbe)
+	srv.release()
 	select {
 	case <-probeDone:
 	case <-time.After(3 * time.Second):
@@ -607,6 +682,91 @@ func TestK8sFSMMiddlewareProbeStaleCredentialsOnUnreachableResult(t *testing.T) 
 	}
 }
 
+func TestK8sFSMMiddlewareProbeCannotCrossReconnect(t *testing.T) {
+	srv := newProbeBarrierK8sServer(t, false, 1)
+	defer srv.release()
+	h, provider, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
+	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "")
+	done := make(chan struct{})
+	h.discoverK8sContext(ctx, provider, "", user.ID, makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL), func(*events.Event, error) {
+		close(done)
+	}, false)
+	select {
+	case <-srv.probeStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("probe did not reach Kubernetes")
+	}
+	completeWhileProbePaused(t, func() error {
+		if _, err := inst.SendEvent(ctx, machines.Disconnect, nil); err != nil {
+			return err
+		}
+		_, err := inst.SendEvent(ctx, machines.Connect, nil)
+		return err
+	})
+	srv.release()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("probe did not finish")
+	}
+	if got := provider.status(); got != connections.CONNECTED {
+		t.Errorf("the old probe set the new session to %s", got)
+	}
+	if got := provider.eventsCount(); got != 0 {
+		t.Errorf("the old probe emitted %d condition events for the new session", got)
+	}
+}
+
+func TestK8sFSMMiddlewareProbeOmitsUnavailableVersion(t *testing.T) {
+	srv := newProbeBarrierK8sServer(t, true, 0)
+	srv.versionUnavailable.Store(true)
+	h, provider, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
+	db := newProbeDB(t, &connections.Connection{}, &models.K8sContext{})
+	local := &localWithPersisterProvider{raceProbeProvider: provider, db: db}
+	oldUID := uuid.Must(uuid.NewV4())
+	if err := db.Create(&connections.Connection{
+		ID: connID, Name: "race-ctx", Kind: "kubernetes", Status: connections.CONNECTED,
+		Metadata: map[string]any{"version": "v1.29.0", "kubernetesServerId": oldUID.String()},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	storedContext := models.K8sContext{ID: provider.k8sContext.ID, ConnectionID: connID.String(), Version: "v1.29.0", KubernetesServerID: &oldUID}
+	if err := db.Create(&storedContext).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	m := inst.GetContext().(*kubernetes.MachineCtx)
+	m.K8sContext.Version = "v1.28.0"
+	m.K8sContext.KubernetesServerID = &oldUID
+	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "")
+	done := make(chan struct{})
+	h.discoverK8sContext(ctx, local, "", user.ID, makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL), func(*events.Event, error) {
+		close(done)
+	}, false)
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("probe did not finish")
+	}
+
+	var stored connections.Connection
+	if err := db.First(&stored, "id = ?", connID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := stored.Metadata["kubernetesServerId"]; got != srv.clusterUID {
+		t.Errorf("stored server ID = %v, want %q", got, srv.clusterUID)
+	}
+	if got := stored.Metadata["version"]; got != "v1.29.0" {
+		t.Errorf("stored version = %v, want the existing v1.29.0", got)
+	}
+	if err := db.First(&storedContext, "connection_id = ?", connID.String()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedContext.Version != "v1.29.0" || storedContext.KubernetesServerID == nil || storedContext.KubernetesServerID.String() != srv.clusterUID {
+		t.Errorf("context version = %q and server ID = %v after an unavailable version response", storedContext.Version, storedContext.KubernetesServerID)
+	}
+}
+
 func TestK8sFSMMiddlewareRecoveryRegistersComponentsAndAllowsDisconnect(t *testing.T) {
 	srv := newProbeBarrierK8sServer(t, true, 0)
 	h, provider, inst, connID, user := newRaceProbeFixture(t, connections.NOTFOUND, machines.NOTFOUND, srv.server.URL)
@@ -617,12 +777,21 @@ func TestK8sFSMMiddlewareRecoveryRegistersComponentsAndAllowsDisconnect(t *testi
 	// Attach a real K8sCompRegHelper and MesheryCtrlsHelper to verify recovery triggers both.
 	mCtx := inst.GetContext().(*kubernetes.MachineCtx)
 	mCtx.K8sCompRegHelper = models.NewComponentsRegistrationHelper(h.log)
-	mCtx.MesheryCtrlsHelper = models.NewMesheryControllersHelper(h.log, controllers.OperatorDeploymentConfig{}, nil, h.config.EventBroadcaster, provider, &user.ID)
+	mCtx.MesheryCtrlsHelper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+	k8sCtx := makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL)
+	mCtx.MesheryCtrlsHelper.AddMeshsyncDataHandlers(context.Background(), *k8sCtx, user.ID, uuid.Nil, provider)
+	previousSession := mCtx.MesheryCtrlsHelper.GetMeshSyncDataHandlersForEachContext()
+	if previousSession == nil {
+		t.Fatal("failed to attach the pre-recovery MeshSync session")
+	}
+	originalSkip := viper.Get("SKIP_COMP_GEN")
+	viper.Set("SKIP_COMP_GEN", false)
+	t.Cleanup(func() { viper.Set("SKIP_COMP_GEN", originalSkip) })
+	remote := &remoteWithPersisterProvider{raceProbeProvider: provider}
 
 	probeDone := make(chan struct{})
-	k8sCtx := makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL)
 	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "")
-	h.discoverK8sContext(ctx, provider, "", user.ID, k8sCtx, func(_ *events.Event, _ error) {
+	h.discoverK8sContext(ctx, remote, "", user.ID, k8sCtx, func(_ *events.Event, _ error) {
 		close(probeDone)
 	}, true)
 
@@ -651,16 +820,19 @@ func TestK8sFSMMiddlewareRecoveryRegistersComponentsAndAllowsDisconnect(t *testi
 		t.Errorf("persisted kubernetesServerId = %q, want %q", got, srv.clusterUID)
 	}
 
-	// Verify MeshSync attachment/setup ran during NOTFOUND recovery before disconnecting.
-	attachDeadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(attachDeadline) {
-		if mCtx.MesheryCtrlsHelper.GetMeshsyncDeploymentMode() == connections.MeshsyncDeploymentModeEmbedded {
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		session := mCtx.MesheryCtrlsHelper.GetMeshSyncDataHandlersForEachContext()
+		if session != nil && session != previousSession && srv.registrationCalls.Load() > 0 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got := mCtx.MesheryCtrlsHelper.GetMeshsyncDeploymentMode(); got != connections.MeshsyncDeploymentModeEmbedded {
-		t.Errorf("MeshsyncDeploymentMode after recovery = %q, want %q", got, connections.MeshsyncDeploymentModeEmbedded)
+	if session := mCtx.MesheryCtrlsHelper.GetMeshSyncDataHandlersForEachContext(); session == nil || session == previousSession {
+		t.Error("recovery did not attach a new MeshSync session")
+	}
+	if srv.registrationCalls.Load() == 0 {
+		t.Error("recovery did not start Kubernetes component discovery")
 	}
 
 	// Subsequent user Disconnect must succeed cleanly.
@@ -815,11 +987,12 @@ func TestUpdateK8sContextMetadataIfManaged_RemoteProviderWithGenericPersister(t 
 			Metadata: map[string]interface{}{},
 		},
 	}
-	// Non-nil GenericPersister (matching production RemoteProvider initialization).
-	prov := &remoteWithPersisterProvider{
-		raceProbeProvider: base,
-		db:                &database.Handler{},
+	db := newProbeDB(t, &connections.Connection{}, &models.K8sContext{})
+	localRow := connections.Connection{ID: connID, Name: "local-cluster", Kind: "kubernetes", Status: connections.CONNECTED, Metadata: map[string]any{"version": "local-version"}}
+	if err := db.Create(&localRow).Error; err != nil {
+		t.Fatal(err)
 	}
+	prov := &remoteWithPersisterProvider{raceProbeProvider: base, db: db}
 	k8sCtx := models.K8sContext{
 		ConnectionID:       connID.String(),
 		KubernetesServerID: &serverUID,
@@ -833,6 +1006,13 @@ func TestUpdateK8sContextMetadataIfManaged_RemoteProviderWithGenericPersister(t 
 	}
 	if got := base.serverIDMetadata(); got != serverUID.String() {
 		t.Errorf("persisted kubernetesServerId = %q, want %q", got, serverUID.String())
+	}
+	var stored connections.Connection
+	if err := db.First(&stored, "id = ?", connID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Metadata) != 1 || stored.Metadata["version"] != "local-version" {
+		t.Errorf("remote backfill changed the local row: %v", stored.Metadata)
 	}
 }
 
@@ -881,13 +1061,8 @@ func (p *localWithPersisterProvider) GetGenericPersister() *database.Handler {
 }
 
 func TestUpdateK8sContextMetadataIfManaged_LocalSQLitePreservesControllersConfig(t *testing.T) {
-	gdb, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	if err := gdb.AutoMigrate(&connections.Connection{}); err != nil {
-		t.Fatalf("automigrate connections: %v", err)
-	}
+	db := newProbeDB(t, &connections.Connection{}, &models.K8sContext{})
+	gdb := db.DB
 
 	connID := uuid.Must(uuid.NewV4())
 	serverUID := uuid.Must(uuid.NewV4())
@@ -908,7 +1083,7 @@ func TestUpdateK8sContextMetadataIfManaged_LocalSQLitePreservesControllersConfig
 
 	prov := &localWithPersisterProvider{
 		raceProbeProvider: &raceProbeProvider{},
-		db:                &database.Handler{DB: gdb},
+		db:                db,
 	}
 	k8sCtx := models.K8sContext{
 		ConnectionID:       connID.String(),
