@@ -1,5 +1,5 @@
-type UserLike = { id?: string } | null | undefined;
-type DesignLike = { userId?: string } | null | undefined;
+type UserLike = { id?: string | undefined } | null | undefined;
+type DesignLike = { userId?: string | undefined } | null | undefined;
 
 /**
  * canEditDesign is the single source of truth for the "can edit this design"

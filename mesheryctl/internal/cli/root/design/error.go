@@ -211,5 +211,5 @@ func ErrCloneDesign(cause error, design string) error {
 	} else if cause != nil {
 		e.LongDescription[0] += ": " + cause.Error()
 	}
-	return e
+	return utils.WithServerAdvice(e, cause)
 }

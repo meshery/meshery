@@ -15,22 +15,23 @@
 package connections
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"os"
-	"os/exec"
-	"slices"
-	"strings"
-
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"io"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"net/http"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
 )
 
 var (
@@ -76,7 +77,7 @@ mesheryctl connection create --type gke --token auth.json
 		case "aks":
 			return createAKSConnection()
 		case "eks":
-			return createEKSConnection()
+			return createEKSConnection(cmd.Context())
 		case "gke":
 			return createGKEConnection()
 		case "minikube":
@@ -145,48 +146,97 @@ func createAKSConnection() error {
 	return nil
 }
 
-func createEKSConnection() error {
-	eksCheck := exec.Command("aws", "--version")
-	eksCheck.Stdout = os.Stdout
-	eksCheck.Stderr = os.Stderr
-	err := eksCheck.Run()
-	if err != nil {
-		return errAwsCliNotFound(err)
-
-	}
-
+func createEKSConnection(ctx context.Context) error {
 	utils.Log.Info("Configuring Meshery to access EKS...")
-	var regionName, clusterName string
 
-	regionName, err = getUserPrompt(userPrompt{request: "Please enter the AWS region name:", errorReadingResourceMsg: "AWS region name"})
+	regionName, err := getUserPrompt(userPrompt{
+		request:                 "Please enter the AWS region name:",
+		errorReadingResourceMsg: "AWS region name",
+	})
 	if err != nil {
 		return err
 	}
 
-	clusterName, err = getUserPrompt(userPrompt{request: "Please enter the EKS cluster name:", errorReadingResourceMsg: "EKS cluster name"})
+	clusterName, err := getUserPrompt(userPrompt{
+		request:                 "Please enter the EKS cluster name:",
+		errorReadingResourceMsg: "EKS cluster name",
+	})
 	if err != nil {
 		return err
 	}
 
-	// Build the aws CLI syntax to fetch cluster config in kubeconfig.yaml file
-	eksCmd := exec.Command("aws", "eks", "--region", regionName, "update-kubeconfig", "--name", clusterName, "--kubeconfig", utils.ConfigPath)
-	eksCmd.Stdout = os.Stdout
-	eksCmd.Stderr = os.Stderr
-	// Write EKS compatible config to the filesystem
-	err = eksCmd.Run()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	requestedContext, err := utils.ProvisionEKSCluster(
+		ctx,
+		regionName,
+		clusterName,
+		utils.ConfigPath,
+	)
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return errAwsCliNotFound(err)
+		}
 		return errAwsEksGetCredentials(err)
 	}
+
 	utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
 
-	// set the token in the chosen context
-	err = setToken()
+	connectionID, err := RegisterEKSContext(utils.ConfigPath, requestedContext)
 	if err != nil {
 		return err
 	}
+
+	utils.Log.Infof("Token set in context %s", requestedContext)
+	utils.Log.Infof("connection_id: %s", connectionID)
 
 	utils.Log.Infof("EKS connection on cluster %s created.", clusterName)
 	return nil
+}
+
+// RegisterEKSContext registers only the requested EKS context.
+func RegisterEKSContext(configFile, requestedContext string) (string, error) {
+	return registerEKSContext(configFile, requestedContext, getContexts, setContext)
+}
+
+// registerEKSContext verifies registration of the requested EKS context
+// without falling back to unrelated contexts. Server-side support for
+// uploaded exec-auth contexts is outside this provisioning workflow.
+func registerEKSContext(
+	configFile, requestedContext string,
+	discover func(string) ([]string, error),
+	register func(string, string) (string, error),
+) (string, error) {
+	if requestedContext == "" {
+		return "", fmt.Errorf("provisioned EKS kubeconfig has no current context")
+	}
+
+	contexts, err := discover(configFile)
+	if err != nil {
+		return "", utils.ErrGetKubernetesContexts(err)
+	}
+
+	if !slices.Contains(contexts, requestedContext) {
+		return "", fmt.Errorf(
+			"local EKS kubeconfig was provisioned, but context %q is not available "+
+				"for registration on Meshery Server; uploaded exec-auth contexts may be skipped",
+			requestedContext,
+		)
+	}
+
+	connectionID, err := register(configFile, requestedContext)
+	if err != nil {
+		return "", utils.ErrSetKubernetesContext(err)
+	}
+
+	if connectionID == "" {
+		return "", fmt.Errorf(
+			"Meshery Server did not confirm registration of EKS context %q",
+			requestedContext,
+		)
+	}
+
+	return connectionID, nil
 }
 
 func createGKEConnection() error {
