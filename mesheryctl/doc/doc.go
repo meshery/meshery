@@ -47,6 +47,10 @@ categories: [%s]
 // generated page carries an alias under this prefix so old links keep working.
 const legacyReferencePath = "/reference/references/"
 
+// longFooterRe matches the "Find more information at" footer when it begins a
+// line, allowing indentation. Mid-sentence occurrences are not matched.
+var longFooterRe = regexp.MustCompile(`(?m)^[ \t]*(Find more information at)`)
+
 // aliasesFor returns the front matter aliases block for a generated page.
 func aliasesFor(parts []string) string {
 	if len(parts) == 0 {
@@ -200,6 +204,16 @@ func printOptions(buf *bytes.Buffer, cmd *cobra.Command) error {
 	return nil
 }
 
+// synopsisFromLong returns the Long description with the trailing footer removed.
+// Only the full footer phrase is matched, so ordinary text such as "Find and list
+// all models" or "Finding ..." is preserved.
+func synopsisFromLong(long string) string {
+	if loc := longFooterRe.FindStringSubmatchIndex(long); loc != nil {
+		return long[:loc[2]] // cut at "Find", keeping any indentation as before
+	}
+	return long
+}
+
 // GenMarkdownCustom creates custom markdown output.
 func GenMarkdownCustom(cmd *cobra.Command, w io.Writer, manuallyAddedContent map[int]string) error {
 	// InitDefaultHelpCmd add the help command to the command tree.
@@ -215,14 +229,9 @@ func GenMarkdownCustom(cmd *cobra.Command, w io.Writer, manuallyAddedContent map
 	buf.WriteString(cmd.Short + "\n\n")
 	if len(cmd.Long) > 0 {
 		buf.WriteString("## Synopsis\n\n")
-		longContent := cmd.Long
-		// Since the long description is used for synopsis, we need to remove the "Find more information at:" line
-		findIndex := strings.Index(longContent, "Find")
-		if findIndex != -1 {
-			buf.WriteString(longContent[:findIndex])
-		} else {
-			buf.WriteString(longContent)
-		}
+		// The long description doubles as the synopsis, so drop the
+		// "Find more information at" footer line.
+		buf.WriteString(synopsisFromLong(cmd.Long))
 		buf.WriteString("\n")
 	}
 

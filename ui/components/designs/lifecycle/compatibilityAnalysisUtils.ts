@@ -57,16 +57,23 @@ export interface CompatibilityAnalysisData {
   nextSteps: string[];
 }
 
-/**
- * Generates heuristic possible fix advice based on the error message and resource kind.
- */
-export function generatePossibleFix(
-  errorMessage: string = '',
-  kind: string = 'Resource',
-  clusterName: string = 'the target cluster',
-): string {
-  const lowerMsg = errorMessage.toLowerCase();
+const LABEL_VALUE_GUIDANCE =
+  'Use a label value of at most 63 characters. Leave it empty or start and end with a letter or digit. Inside the value, use only letters, digits, hyphens, underscores, and periods.';
 
+function isInvalidLabelValueError(errorMessage: string, fieldPath: string): boolean {
+  const lowerMsg = errorMessage.toLowerCase();
+  const lowerFieldPath = fieldPath.toLowerCase();
+
+  return (
+    (lowerMsg.includes('a valid label must') ||
+      (lowerMsg.includes('must be no more than 63 characters') &&
+        !lowerMsg.includes('name part must be no more than 63 characters'))) &&
+    (/(^|\.)labels(?:[.[]|$)/.test(lowerFieldPath) ||
+      /^field '(?:[^']*\.)?labels(?:\[[^\]]*\]|\.[^']*)?':/.test(lowerMsg))
+  );
+}
+
+function generateGeneralPossibleFix(lowerMsg: string, kind: string, clusterName: string): string {
   if (
     lowerMsg.includes('no matches for kind') ||
     lowerMsg.includes('crd') ||
@@ -75,11 +82,7 @@ export function generatePossibleFix(
     return `The required Custom Resource Definition (CRD) for ${kind} is not installed on ${clusterName}. Install the CRD on this cluster or use a supported resource alternative.`;
   }
 
-  if (
-    lowerMsg.includes('apiversion') ||
-    lowerMsg.includes('no matches for version') ||
-    lowerMsg.includes('deprecated')
-  ) {
+  if (lowerMsg.includes('apiversion') || lowerMsg.includes('no matches for version')) {
     return `The specified apiVersion is unavailable or deprecated on Kubernetes ${clusterName}. Verify the cluster Kubernetes version and update the apiVersion in your design.`;
   }
 
@@ -100,6 +103,22 @@ export function generatePossibleFix(
   }
 
   return `Verify that the configuration of ${kind} adheres to the target schema for ${clusterName} and that required cluster operators are healthy.`;
+}
+
+/**
+ * Generates heuristic possible fix advice based on the error message and resource kind.
+ */
+export function generatePossibleFix(
+  errorMessage: string = '',
+  kind: string = 'Resource',
+  clusterName: string = 'the target cluster',
+  fieldPath: string = '',
+): string {
+  if (isInvalidLabelValueError(errorMessage, fieldPath)) {
+    return LABEL_VALUE_GUIDANCE;
+  }
+
+  return generateGeneralPossibleFix(errorMessage.toLowerCase(), kind, clusterName);
 }
 
 /**
@@ -272,17 +291,26 @@ export function buildCompatibilityAnalysis({
             }
           }
 
-          let status: CompatibilityStatus = isSuccess ? 'success' : 'failed';
+          const status: CompatibilityStatus = isSuccess ? 'success' : 'failed';
           let errorMessage = '';
           let errorType = '';
           let fieldPath = '';
+          let hasCauses = false;
+          let matchedLabelCause = false;
 
           if (!isSuccess && result?.error) {
             const err = result.error;
             if (Array.isArray(err.Causes) && err.Causes.length > 0) {
+              hasCauses = true;
               errorMessage = err.Causes.map((c: any) => c.Message || c).join('; ');
               errorType = err.Causes[0]?.Type || '';
               fieldPath = err.Causes[0]?.FieldPath || '';
+              matchedLabelCause = err.Causes.some((c: any) =>
+                isInvalidLabelValueError(
+                  typeof c?.Message === 'string' ? c.Message : typeof c === 'string' ? c : '',
+                  typeof c?.FieldPath === 'string' ? c.FieldPath : '',
+                ),
+              );
             } else if (err.Status) {
               errorMessage = String(err.Status);
             } else if (typeof err === 'string') {
@@ -290,20 +318,23 @@ export function buildCompatibilityAnalysis({
             } else {
               errorMessage = JSON.stringify(err);
             }
-
-            // Detect warnings (e.g. non-blocking annotations or deprecations)
-            const normalizedMessage = errorMessage.toLowerCase();
-            if (
-              normalizedMessage.startsWith('warning') ||
-              normalizedMessage.includes('deprecated')
-            ) {
-              status = 'warning';
-            }
           }
 
-          const possibleFix = !isSuccess
-            ? generatePossibleFix(errorMessage, resourcesMap[compName].kind, clusterName)
-            : undefined;
+          const kind = resourcesMap[compName].kind;
+          let possibleFix: string | undefined;
+          if (!isSuccess) {
+            if (matchedLabelCause) {
+              possibleFix = LABEL_VALUE_GUIDANCE;
+            } else if (hasCauses) {
+              possibleFix = generateGeneralPossibleFix(
+                errorMessage.toLowerCase(),
+                kind,
+                clusterName,
+              );
+            } else {
+              possibleFix = generatePossibleFix(errorMessage, kind, clusterName, fieldPath);
+            }
+          }
 
           const dependencyImpact = !isSuccess
             ? generateDependencyImpact(compName, resourcesMap[compName].kind, allResourceNames)

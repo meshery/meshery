@@ -4,13 +4,20 @@ export const ToolWrapper = styled(Box)(({ theme }) => ({
   marginBottom: '2rem',
   display: 'flex',
   justifyContent: 'space-between',
+  alignItems: 'center',
   backgroundColor: theme.palette.background.card,
   boxShadow: '0px 2px 4px -1px rgba(0,0,0,0.2)',
-  height: '4rem',
+  minHeight: '4rem',
   padding: '0.68rem',
   borderRadius: '0.5rem',
   position: 'relative',
   zIndex: '101',
+  [theme.breakpoints.down('md')]: {
+    flexWrap: 'wrap',
+    gap: '0.5rem',
+    padding: '0.5rem',
+    marginBottom: '1rem',
+  },
 }));
 
 export const WorkloadsContainer = styled('div')(() => ({

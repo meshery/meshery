@@ -19,42 +19,41 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
-	"github.com/meshery/meshkit/models/patterns"
+	"github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v2"
 )
 
 var designUndeployCmd = &cobra.Command{
-	Use:   "undeploy",
+	Use:   "undeploy [design-id]",
 	Short: "Undeploy design",
-	Long: `Undeploy design will trigger undeploy of design.
-	With -f, Meshery imports and saves the design file before removal, as it does with design deploy -f.
+	Long: `Undeploy design will trigger undeploy of design by ID or from a file or URL.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/undeploy`,
 	Example: `
-// Undeploy design by providing file path
-mesheryctl design undeploy -f [filepath]
+// Undeploy design by providing its ID (or unique ID prefix)
+mesheryctl design undeploy [design-id]
 
-// Undeploy design without an interactive prompt
-mesheryctl design undeploy -f [filepath] --yes
+// Undeploy design by providing file path or URL
+mesheryctl design undeploy -f [file | URL]
 	`,
 
 	Args: func(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("file") && strings.TrimSpace(file) == "" {
-			errMsg := `Usage: mesheryctl design undeploy -f [filepath]`
+			errMsg := `Usage: mesheryctl design undeploy -f [file | URL]`
 			return ErrUndeployDesign(fmt.Errorf("%s", errMsg))
 		}
 
 		if len(args) == 0 && file == "" {
 			return ErrUndeployDesign(
-				fmt.Errorf("provide either a design ID or -f [filepath]"),
+				fmt.Errorf("provide either a design ID or -f [file | URL]"),
 			)
 		}
 
@@ -78,70 +77,63 @@ mesheryctl design undeploy -f [filepath] --yes
 			return err
 		}
 
-		design := ""
-		isID := false
+		var payload models.MesheryPatternFileDeployPayload
 		if len(args) > 0 {
-			design, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), args[0], "pattern")
+			designArg := strings.TrimSpace(args[0])
+			if designArg == "" {
+				return ErrDesignNotFound(designArg)
+			}
+			design, isID, err := utils.ValidId(mctlCfg.GetBaseMesheryURL(), designArg, "pattern")
 			if err != nil {
+				if errors.GetCode(err) == utils.ErrNotFoundCode {
+					return ErrDesignNotFound(designArg)
+				}
 				return err
 			}
-		}
-
-		// Delete the design using the id
-		if isID {
-			err := utils.DeleteConfiguration(mctlCfg.GetBaseMesheryURL(), design, "pattern")
-			if err != nil {
-				return ErrDeleteDesign(err, args[0])
+			if !isID {
+				return ErrDesignNotFound(designArg)
 			}
-			utils.Log.Infof("design %s deleted", args[0])
-			return nil
-		}
 
-		if !utils.IsValidUrl(file) {
-			content, err := os.ReadFile(file)
+			patternURL := fmt.Sprintf("%s/api/pattern/%s", mctlCfg.GetBaseMesheryURL(), url.PathEscape(design))
+			pattern, err := fetchPatternData(patternURL)
 			if err != nil {
-				return utils.ErrFileRead(err)
+				if errors.GetCode(err) == utils.ErrNotFoundCode {
+					return ErrDesignNotFound(designArg)
+				}
+				return err
 			}
-			designFile = string(content)
+			if strings.TrimSpace(pattern.PatternFile) == "" {
+				return ErrDesignInvalidApiResponse(fmt.Sprintf("design %q has an empty pattern file", designArg))
+			}
+
+			payload.PatternFile = pattern.PatternFile
+			if pattern.ID != nil {
+				payload.PatternID = *pattern.ID
+			}
 		} else {
-			return utils.ErrInvalidArgument(fmt.Errorf("URLs are not currently supported"))
+			trimmedFile := strings.TrimSpace(file)
+			if utils.IsValidUrl(trimmedFile) {
+				content, err := fetchDesignFile(trimmedFile)
+				if err != nil {
+					return err
+				}
+				payload.PatternFile = string(content)
+			} else {
+				content, err := os.ReadFile(file)
+				if err != nil {
+					return utils.ErrFileRead(err)
+				}
+				payload.PatternFile = string(content)
+			}
 		}
 
-		contextIDs, err := confirmClusterRemoval(file, []byte(designFile))
-		if err != nil {
-			return err
-		}
-		if len(contextIDs) == 0 {
-			utils.Log.Info("Undeploy cancelled")
-			return nil
-		}
-		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy?" + utils.ContextsQuery(contextIDs)
-
-		importURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/import"
-		fileName := filepath.Base(file)
-		imported, err := importDesignFile(importURL, fileName, fileName, []byte(designFile))
-		if err != nil {
-			return err
-		}
-
-		pf, err := patterns.GetPatternFormat(imported.PatternFile)
-		if err != nil {
-			return ErrParseDesignFile(err)
-		}
-
-		pfByt, err := yaml.Marshal(pf)
+		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy"
+		payloadBytes, err := json.Marshal(payload)
 		if err != nil {
 			return utils.ErrMarshal(err)
 		}
 
-		payloadBytes, err := json.Marshal(models.MesheryPatternFileDeployPayload{
-			PatternFile: string(pfByt),
-		})
-		if err != nil {
-			return utils.ErrMarshal(err)
-		}
-
-		req, err := utils.NewRequest("DELETE", deployURL, bytes.NewBuffer(payloadBytes))
+		req, err := utils.NewRequest(http.MethodDelete, deployURL, bytes.NewBuffer(payloadBytes))
 		if err != nil {
 			return err
 		}
@@ -152,14 +144,16 @@ mesheryctl design undeploy -f [filepath] --yes
 		}
 
 		defer func() { _ = res.Body.Close() }()
+		if res.StatusCode != http.StatusOK {
+			return utils.ErrResponseStatus(res.StatusCode)
+		}
+
 		body, err := io.ReadAll(res.Body)
 		if err != nil {
 			return utils.ErrReadFromBody(err)
 		}
 
-		if res.StatusCode == 200 {
-			utils.Log.Info("design undeployed")
-		}
+		utils.Log.Info("design undeployed")
 		utils.Log.Info(string(body))
 
 		return nil
@@ -167,6 +161,5 @@ mesheryctl design undeploy -f [filepath] --yes
 }
 
 func init() {
-	designUndeployCmd.Flags().BoolVarP(&utils.SilentFlag, "yes", "y", false, "(optional) assume yes for user interactive prompts.")
-	designUndeployCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file")
+	designUndeployCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file or URL")
 }

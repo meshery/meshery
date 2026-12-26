@@ -25,6 +25,7 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkitutils "github.com/meshery/meshkit/utils"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 
 	"github.com/spf13/cobra"
@@ -53,7 +54,7 @@ var statusCmd = &cobra.Command{
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/status`,
 	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) != 0 {
-			return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s)\n\n%s", statusUsageMsg))
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", statusUsageMsg))
 		}
 		return nil
 	},
@@ -88,11 +89,6 @@ mesheryctl system status --verbose
 		return err
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if len(args) != 0 {
-			return utils.ErrInvalidArgument(
-				fmt.Errorf("this command takes no arguments. See '%s --help' for more information", cmd.CommandPath()),
-			)
-		}
 		// Get viper instance used for context
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -224,8 +220,8 @@ mesheryctl system status --verbose
 			if err != nil && systemStatusFlags.Verbose {
 				utils.Log.Warnf("Could not discover Meshery service endpoint: %v", err)
 			}
-			if err == nil && endpoint.External != nil && endpoint.External.Address != "" && endpoint.External.Address != "localhost" {
-				displayEndpoint = fmt.Sprintf("%s://%s:%d", utils.EndpointProtocol, endpoint.External.Address, endpoint.External.Port)
+			if err == nil {
+				displayEndpoint = resolveDisplayEndpoint(configuredEndpoint, endpoint)
 			}
 		}
 
@@ -237,6 +233,23 @@ mesheryctl system status --verbose
 
 		return nil
 	},
+}
+
+// resolveDisplayEndpoint returns the external Meshery UI endpoint URL when a
+// non-localhost external address and positive port are discovered, formatting
+// IPv6 hosts with net.JoinHostPort via formatHostPort. Otherwise it falls back
+// to configuredEndpoint.
+func resolveDisplayEndpoint(configuredEndpoint string, endpoint *meshkitutils.Endpoint) string {
+	if endpoint == nil || endpoint.External == nil {
+		return configuredEndpoint
+	}
+	addr := strings.TrimSpace(endpoint.External.Address)
+	// localhost and loopback IPs (127.0.0.0/8, ::1) are not usable external
+	// addresses, so they fall back to the configured endpoint alike.
+	if addr == "" || isLoopbackHost(addr) || endpoint.External.Port <= 0 {
+		return configuredEndpoint
+	}
+	return fmt.Sprintf("%s://%s", utils.EndpointProtocol, formatHostPort(addr, endpoint.External.Port))
 }
 
 func init() {

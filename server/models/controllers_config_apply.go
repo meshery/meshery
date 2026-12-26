@@ -59,6 +59,10 @@ type ControllersConfigApplyResult struct {
 	DeploymentOverlayApplied bool     `json:"deploymentOverlayApplied"`
 	MeshSyncRestarted        bool     `json:"meshSyncRestarted"`
 	Skipped                  []string `json:"skipped,omitempty"`
+	// Pending is set when a target does not exist yet and there are settings
+	// for that target, so the apply has to run again. It can be set together
+	// with an error from another target.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // ApplyControllersConfigToCluster propagates the merged (explicitly-set)
@@ -80,8 +84,8 @@ type ControllersConfigApplyResult struct {
 // watch-list at startup only, so a watch-list change also triggers a rolling
 // restart of the MeshSync Deployment. Absent CRs or Deployment (operator not
 // deployed yet, or embedded-mode cluster) are skipped and reported, not
-// treated as errors: configuration re-applies when the connection
-// reconnects.
+// treated as errors. Pending tells the caller to apply again when a skipped
+// target has settings waiting for it.
 func ApplyControllersConfigToCluster(
 	ctx context.Context,
 	log logger.Handler,
@@ -138,6 +142,9 @@ func applyMeshSyncCR(
 	if err != nil {
 		if k8serrors.IsNotFound(err) || isNoKindMatch(err) {
 			result.Skipped = append(result.Skipped, "MeshSync custom resource not present; watch-list, version, and replica settings apply when the Meshery Operator is deployed")
+			if cfg != nil && (cfg.Version != nil || cfg.Replicas != nil || cfg.WatchList != nil) {
+				result.Pending = true
+			}
 			return false, nil
 		}
 		return false, err
@@ -261,6 +268,7 @@ func jsonStringsEquivalent(a, b string) bool {
 // applyBrokerCR server-side-applies the explicitly-set Broker fields onto
 // the Broker custom resource under the meshery-server field manager, with
 // the same complete-owned-set withdrawal semantics as applyMeshSyncCR.
+// An empty loadBalancerSourceRanges slice is omitted from spec.service.
 // Broker service changes reconcile in place; version and size changes roll
 // the NATS statefulset under operator control.
 func applyBrokerCR(
@@ -270,14 +278,6 @@ func applyBrokerCR(
 	result *ControllersConfigApplyResult,
 ) error {
 	crClient := kubeClient.DynamicKubeClient.Resource(brokerGVR).Namespace(controllersNamespace)
-	if _, err := crClient.Get(ctx, brokerCRName, metav1.GetOptions{}); err != nil {
-		if k8serrors.IsNotFound(err) || isNoKindMatch(err) {
-			result.Skipped = append(result.Skipped, "Broker custom resource not present; broker settings apply when the Meshery Operator is deployed")
-			return nil
-		}
-		return err
-	}
-
 	spec := map[string]interface{}{}
 	if cfg != nil {
 		if cfg.Version != nil {
@@ -297,7 +297,7 @@ func applyBrokerCR(
 			if svc.LoadBalancerClass != nil {
 				service["loadBalancerClass"] = *svc.LoadBalancerClass
 			}
-			if svc.LoadBalancerSourceRanges != nil {
+			if len(svc.LoadBalancerSourceRanges) > 0 {
 				service["loadBalancerSourceRanges"] = svc.LoadBalancerSourceRanges
 			}
 			if svc.ExternalEndpointOverride != nil {
@@ -307,6 +307,17 @@ func applyBrokerCR(
 				spec["service"] = service
 			}
 		}
+	}
+
+	if _, err := crClient.Get(ctx, brokerCRName, metav1.GetOptions{}); err != nil {
+		if k8serrors.IsNotFound(err) || isNoKindMatch(err) {
+			result.Skipped = append(result.Skipped, "Broker custom resource not present; broker settings apply when the Meshery Operator is deployed")
+			if len(spec) > 0 {
+				result.Pending = true
+			}
+			return nil
+		}
+		return err
 	}
 
 	applyConfig := map[string]interface{}{
@@ -349,6 +360,10 @@ func applyMeshSyncDeploymentOverlay(
 	if err != nil {
 		if k8serrors.IsNotFound(err) {
 			result.Skipped = append(result.Skipped, "MeshSync deployment not present; env and output-filter settings apply when the Meshery Operator has deployed MeshSync")
+			if cfg != nil && (cfg.RedactSecrets != nil || cfg.BrokerContentDedup != nil || cfg.DebugLogging != nil ||
+				len(cfg.OutputNamespaces) > 0 || len(cfg.OutputResources) > 0) {
+				result.Pending = true
+			}
 			return nil
 		}
 		return err

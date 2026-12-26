@@ -65,6 +65,14 @@ function applyTheme(isDark) {
     } else {
         document.body.classList.toggle("dark-mode", isDark);
         updateLogos();
+        updateThemeToggle(isDark);
+    }
+}
+
+function updateThemeToggle(isDark) {
+    const toggleBtn = document.getElementById("mode-toggle-btn");
+    if (toggleBtn) {
+        toggleBtn.setAttribute("aria-pressed", String(Boolean(isDark)));
     }
 }
 
@@ -96,7 +104,7 @@ function setMode() {
 }
 
 function updateLogos() {
-    const allLogos = document.querySelectorAll(".logo-dark-light");
+    const allLogos = document.querySelectorAll(".logo-dark-light, #logo-dark-light");
     allLogos.forEach(logo => {
         if (document.body.classList.contains("dark-mode")) {
             logo.src = logo.dataset.logoForDark;

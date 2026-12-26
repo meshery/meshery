@@ -76,6 +76,31 @@ func TestUpdateConnectionByIDUnknownIDIsNotFound(t *testing.T) {
 	assert.Zero(t, countConnections(t, provider), "an update must not create a connection")
 }
 
+type notFoundUpdateProvider struct {
+	models.Provider
+}
+
+func (p notFoundUpdateProvider) UpdateConnectionById(_ string, _ *connections.ConnectionPayload, _ string) (*connections.Connection, error) {
+	return nil, models.ErrResultNotFound(errors.New("record not found"))
+}
+
+// TestUpdateConnectionByIDNotFoundDuringWriteIsNotFound checks that a delete
+// racing the write remains a not-found response instead of becoming a generic
+// save failure.
+func TestUpdateConnectionByIDNotFoundDuringWriteIsNotFound(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+	saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Name: "original", Kind: "prometheus", ConnectionType: "observability",
+	})
+	require.NoError(t, err)
+
+	rec := putConnection(h, notFoundUpdateProvider{Provider: provider}, saved.ID.String())
+
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), models.ErrResultNotFoundCode)
+	assert.Equal(t, int64(1), countConnections(t, provider), "the existing connection remains unchanged")
+}
+
 // failingLookupProvider wraps a real provider and fails the existence lookup
 // with a non-404 error, as a database outage would.
 type failingLookupProvider struct {

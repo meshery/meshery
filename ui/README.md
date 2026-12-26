@@ -24,8 +24,10 @@ Located at `utils/hooks/useTableUrlState.ts`. Each table gets a short, stable ke
 | `<key>_q`       | Search query                                        |
 | `<key>_<field>` | Custom filter fields declared in `defaults.filters` |
 
+When read from the URL, `<key>_page` must be a single non-negative integer and `<key>_ps` a single positive integer (both within the safe-integer range). Anything else (negative, decimal, numeric prefix such as `3abc`, repeated param) falls back to that field's configured default, independently per field.
+
 ```tsx
-const { tableState, updateTableState, copyRowDeepLink } = useTableUrlState({
+const { tableState, updateTableState, setPageSize, copyRowDeepLink } = useTableUrlState({
   tableKey: 'con', // short stable prefix — never change once deployed
   rowParam: 'connectionId', // URL param for row deep-links (default: <key>_row)
   defaults: {
@@ -38,10 +40,11 @@ const { tableState, updateTableState, copyRowDeepLink } = useTableUrlState({
 
 // tableState.page / .pageSize / .sortOrder / .search / .filters are read-only
 // updateTableState({ page: 2 }) writes only the changed fields to the URL
+// setPageSize(25) changes the page size and resets page to 0
 // copyRowDeepLink(id) builds a URL pointing at that row and copies it to the clipboard
 ```
 
-`updateTableState` is referentially stable across renders (uses internal refs for router and defaults), so it is safe to include in child `useCallback` dependency arrays without causing cascade re-renders.
+`updateTableState` and `setPageSize` are referentially stable across renders (they use internal refs for router and defaults), so they are safe to include in child `useCallback` dependency arrays without causing cascade re-renders. Changing the page size through `setPageSize` resets the page to 0 so the table does not land on an empty page.
 
 #### `useColumnVisibilityPreference` — localStorage-backed column visibility
 

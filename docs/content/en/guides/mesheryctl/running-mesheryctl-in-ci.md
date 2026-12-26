@@ -85,7 +85,7 @@ mesheryctl connection list
 - Pass `--yes` (`-y`) to commands that ask for confirmation, such as `system` subcommands, `perf apply`, `adapter remove`, and file-based `design undeploy` and `design delete` invocations. Use a local file for `design undeploy` and a local file or URL for `design delete`.
 - Refer to designs, profiles, and other resources by ID, or by a name that matches only one of them. Some commands prompt you to choose when a name matches more than one resource, and a prompt stalls the job.
 - Use `--output-format json` (`-o json`) on `view` commands, and parse the result with `jq`, instead of scraping table output.
-- Add `--verbose` when a step fails, to see the requests `mesheryctl` makes.
+- Add `--verbose` when a step fails, to see the requests `mesheryctl` makes. When `--output-format` is `json` or `yaml`, diagnostics go to stderr, so stdout stays parseable.
 
 Common pipeline steps:
 
@@ -95,7 +95,7 @@ mesheryctl design import -f deploy/app.yaml -n "my-app"
 
 # Package and import a model you maintain
 mesheryctl model build my-model/v1.0.0
-mesheryctl model import -f my-model-v1-0-0.tar
+mesheryctl model import -f my-model-v1.0.0.tar
 
 # Run a saved performance profile and fail the job if mesheryctl fails
 mesheryctl perf apply "checkout latency" -y

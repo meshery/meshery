@@ -13,7 +13,7 @@ weight: 10
 
 ## Deploying Meshery on Docker
 
-Follow these steps to run Meshery with Docker and Docker Compose, a common way to run Meshery on your local machine. To install Docker, see [Getting Started with Docker](https://docs.docker.com/get-started/). To install Docker Compose, see [Installing Docker Compose](https://docs.docker.com/compose/install/).
+Follow these steps to run Meshery with Docker and Docker Compose, a common way to run Meshery on your local machine. To install Docker, see [Getting Started with Docker](https://docs.docker.com/get-started/). On Windows, Docker Desktop requires WSL 2 when using the WSL 2 backend. For setup steps, see [Install Docker Desktop on Windows](https://docs.docker.com/desktop/setup/install/windows-install/). To install Docker Compose, see [Installing Docker Compose](https://docs.docker.com/compose/install/).
 
 Start Meshery:
 
@@ -23,7 +23,7 @@ Start Meshery:
 
 ### Customizing Kubernetes Configuration Location
 
-By default, Meshery Server looks for Kubernetes configuration in the `$HOME/.kube` directory of the user it runs as, and `mesheryctl` mounts your `$HOME/.kube` there read-only. To use a different location, set the `KUBECONFIG_FOLDER` environment variable and mount the folder into the `meshery` container.
+By default, Meshery Server looks for Kubernetes configuration in the `$HOME/.kube` directory of the user it runs as, and `mesheryctl` mounts your `$HOME/.kube` there read-only. On Windows, it mounts `%USERPROFILE%\.kube`, or `%HOME%\.kube` if `HOME` is set and that folder has a `config` file. To connect a minikube cluster on Windows, follow the [Minikube]({{< ref "installation/kubernetes/minikube/index.md" >}}) guide, including its steps for the Docker driver. Its `mesheryctl connection create --type minikube` command reads `%USERPROFILE%\.kube\config` unless `KUBECONFIG` is set. To use a different location, set the `KUBECONFIG_FOLDER` environment variable and mount the folder into the `meshery` container.
 
 `mesheryctl system start` rewrites the `meshery` service in `~/.meshery/meshery.yaml` each time it starts, so edits to that file do not persist. To use a custom kubeconfig location, run Meshery with Docker Compose directly, using a copy of [`install/docker/docker-compose.yaml`](https://github.com/meshery/meshery/blob/master/install/docker/docker-compose.yaml), and change the `meshery` service:
 
@@ -33,6 +33,8 @@ By default, Meshery Server looks for Kubernetes configuration in the `$HOME/.kub
       - "KUBECONFIG_FOLDER=/custom/path/to/.kube"
     volumes:
       - /custom/path/to/.kube:/custom/path/to/.kube:ro` >}}
+
+On Windows, also remove the `$HOME/.kube` and `$HOME/.minikube` volumes from your copy.
 
 Then start it with `docker compose up -d`. A custom location is useful when you are:
 

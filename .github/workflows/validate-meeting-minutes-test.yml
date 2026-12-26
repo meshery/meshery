@@ -30,5 +30,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
       - name: Run validation unit tests
         run: node --test .github/scripts/validate-meeting-minutes.test.js

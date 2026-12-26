@@ -3,6 +3,8 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,14 +19,29 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
+	"github.com/meshery/meshkit/database"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	_events "github.com/meshery/meshkit/utils/events"
 	"github.com/meshery/schemas/models/core"
+	eventv1beta3 "github.com/meshery/schemas/models/v1beta3/event"
 	"google.golang.org/grpc"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 const testTimeout = time.Second
+
+type markAllEventsReadErrorProvider struct {
+	*models.DefaultLocalProvider
+	err error
+}
+
+func (p *markAllEventsReadErrorProvider) MarkAllEventsRead(context.Context, string, core.Uuid) error {
+	return p.err
+}
 
 type testFlusher struct {
 	flushes atomic.Int32
@@ -118,6 +135,141 @@ func newTestLogger(t *testing.T) logger.Handler {
 	}
 
 	return log
+}
+
+func TestMarkAllEventsRead(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	if err := db.AutoMigrate(&events.Event{}); err != nil {
+		t.Fatalf("failed to migrate event schema: %v", err)
+	}
+
+	userID := uuid.Must(uuid.NewV4())
+	seededEvent := events.Event{Owner: &userID, Status: events.Unread}
+	if err := db.Create(&seededEvent).Error; err != nil {
+		t.Fatalf("failed to seed event: %v", err)
+	}
+
+	provider := &models.DefaultLocalProvider{
+		EventsPersister: &models.EventsPersister{DB: &database.Handler{DB: db}},
+	}
+	handler := &Handler{log: newTestLogger(t)}
+	req := httptest.NewRequest(http.MethodPost, "/api/events/mark-all-read", nil)
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+	recorder := httptest.NewRecorder()
+
+	handler.MarkAllEventsRead(recorder, req, nil, &models.User{ID: userID}, provider)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+	var response eventv1beta3.MarkAllEventsReadResponse
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if response.Message == "" {
+		t.Error("response message is empty")
+	}
+
+	var stored events.Event
+	if err := db.First(&stored, "id = ?", seededEvent.ID).Error; err != nil {
+		t.Fatalf("failed to load event: %v", err)
+	}
+	if stored.Status != events.Read {
+		t.Errorf("event status = %q, want %q", stored.Status, events.Read)
+	}
+}
+
+func TestMarkAllEventsReadPropagatesProviderStatus(t *testing.T) {
+	tests := []struct {
+		name           string
+		providerErr    error
+		wantStatus     int
+		wantRetryAfter string
+	}{
+		{
+			name:        "remote bad request",
+			providerErr: models.ErrPost(stderrors.New("bad request"), "mark all events read", http.StatusBadRequest),
+			wantStatus:  http.StatusBadRequest,
+		},
+		{
+			name:        "remote unauthorized",
+			providerErr: models.ErrPost(stderrors.New("unauthorized"), "mark all events read", http.StatusUnauthorized),
+			wantStatus:  http.StatusUnauthorized,
+		},
+		{
+			name: "remote rate limited",
+			providerErr: httputil.WithProviderRetryAfter(
+				models.ErrPost(stderrors.New("rate limited"), "mark all events read", http.StatusTooManyRequests),
+				"17",
+			),
+			wantStatus:     http.StatusTooManyRequests,
+			wantRetryAfter: "17",
+		},
+		{
+			name:        "local database failure",
+			providerErr: stderrors.New("database unavailable"),
+			wantStatus:  http.StatusInternalServerError,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &markAllEventsReadErrorProvider{
+				DefaultLocalProvider: &models.DefaultLocalProvider{},
+				err:                  tc.providerErr,
+			}
+			handler := &Handler{log: newTestLogger(t)}
+			req := httptest.NewRequest(http.MethodPost, "/api/events/mark-all-read", nil)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			recorder := httptest.NewRecorder()
+
+			handler.MarkAllEventsRead(recorder, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, tc.wantStatus, recorder.Body.String())
+			}
+			if got := recorder.Header().Get("Retry-After"); got != tc.wantRetryAfter {
+				t.Fatalf("Retry-After = %q, want %q", got, tc.wantRetryAfter)
+			}
+		})
+	}
+}
+
+func TestMarkAllEventsReadRejectsMissingDependencies(t *testing.T) {
+	tests := []struct {
+		name     string
+		user     *models.User
+		provider models.Provider
+	}{
+		{
+			name: "missing provider",
+			user: &models.User{ID: uuid.Must(uuid.NewV4())},
+		},
+		{
+			name:     "missing user",
+			provider: &models.DefaultLocalProvider{},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := &Handler{log: newTestLogger(t)}
+			req := httptest.NewRequest(http.MethodPost, "/api/events/mark-all-read", nil)
+			recorder := httptest.NewRecorder()
+
+			handler.MarkAllEventsRead(recorder, req, nil, tc.user, tc.provider)
+
+			if recorder.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500; body=%s", recorder.Code, recorder.Body.String())
+			}
+		})
+	}
 }
 
 func waitForPayload(t *testing.T, ch <-chan []byte, name string) []byte {
@@ -544,6 +696,8 @@ type eventsSpyProvider struct {
 
 	lastUserID core.Uuid
 	lastSysID  core.Uuid
+
+	getEventsFn func(token string, filter *events.EventsFilter, page int, userID core.Uuid, sysID core.Uuid) (*models.EventsResponse, error)
 }
 
 // newEventsSpyProvider instantiates a new eventsSpyProvider with an embedded DefaultLocalProvider.
@@ -557,6 +711,9 @@ func (s *eventsSpyProvider) GetEvents(token string, filter *events.EventsFilter,
 	s.getEventsCalled.Store(true)
 	s.lastUserID = userID
 	s.lastSysID = sysID
+	if s.getEventsFn != nil {
+		return s.getEventsFn(token, filter, page, userID, sysID)
+	}
 	return &models.EventsResponse{Events: []*events.Event{}}, nil
 }
 
@@ -1108,5 +1265,50 @@ func TestEventStreamHandler_WriteErrorStopsCoreProducer(t *testing.T) {
 	waitForSignal(t, writeFailed, "core event causes HTTP writer failure")
 	if _, err := io.Copy(io.Discard, response.Body); err != nil {
 		t.Fatalf("read completed event stream response: %v", err)
+	}
+}
+
+func TestErrGetEventsAndFailToSave_NilError_DoNotPanic(t *testing.T) {
+	if err := ErrGetEvents(nil); err == nil {
+		t.Fatal("ErrGetEvents(nil) returned nil, want non-nil error")
+	} else if got := meshkiterrors.GetCode(err); got != ErrGetEventsCode {
+		t.Fatalf("ErrGetEvents(nil) code = %q, want %q", got, ErrGetEventsCode)
+	}
+
+	if err := ErrFailToSave(nil, "connection"); err == nil {
+		t.Fatal("ErrFailToSave(nil, ...) returned nil, want non-nil error")
+	} else if got := meshkiterrors.GetCode(err); got != ErrFailToSaveCode {
+		t.Fatalf("ErrFailToSave(nil, ...) code = %q, want %q", got, ErrFailToSaveCode)
+	}
+}
+
+func TestGetAllEvents_ProviderReturnsNilEventsAndNilError_DoesNotPanic(t *testing.T) {
+	for _, withLogger := range []bool{true, false} {
+		name := "with_logger"
+		if !withLogger {
+			name = "nil_logger"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := &Handler{}
+			if withLogger {
+				h.log = newTestLogger(t)
+			}
+			spy := newEventsSpyProvider()
+			spy.getEventsFn = func(string, *events.EventsFilter, int, core.Uuid, core.Uuid) (*models.EventsResponse, error) {
+				return nil, nil
+			}
+			user := &models.User{ID: uuid.Must(uuid.NewV4())}
+			req := httptest.NewRequest(http.MethodGet, "/api/system/events", nil)
+			rec := httptest.NewRecorder()
+
+			h.GetAllEvents(rec, req, nil, user, spy)
+
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500; body=%s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), ErrGetEventsCode) {
+				t.Errorf("expected response body to contain %s, got: %s", ErrGetEventsCode, rec.Body.String())
+			}
+		})
 	}
 }

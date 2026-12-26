@@ -7,9 +7,8 @@ import (
 )
 
 var (
-	update                 = flag.Bool("update", false, "update golden files")
-	invalidFilePath        = "/invalid/path/design.yaml"
-	validDesignSourceTypes = []string{"Helm Chart", "Kubernetes Manifest", "Docker Compose", "Meshery Design"}
+	update          = flag.Bool("update", false, "update golden files")
+	invalidFilePath = "/invalid/path/design.yaml"
 )
 
 func resetVariables() {
@@ -20,4 +19,6 @@ func resetVariables() {
 	designViewFlagsProvided = designViewFlags{
 		OutputFormat: "yaml",
 	}
+	sourceType = ""
+	designDeployFlags = cmdDesignDeployFlags{}
 }
