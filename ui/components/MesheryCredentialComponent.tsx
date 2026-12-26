@@ -388,7 +388,7 @@ const MesheryCredentialComponent: React.FC = () => {
             <ActionContainer>
               <Tooltip key={`edit_credential-${tableMeta.rowIndex}`} title="Edit Credential">
                 <IconButton
-                  aria-label="edit"
+                  aria-label={rowData?.name ? `Edit ${rowData.name}` : 'Edit Credential'}
                   onClick={(e) => handleEditCredential(e, rowData)}
                   size="large"
                   permissionKey={Keys.SecurityManagementEditCredential}
@@ -398,7 +398,7 @@ const MesheryCredentialComponent: React.FC = () => {
               </Tooltip>
               <Tooltip key={`delete_credential-${tableMeta.rowIndex}`} title="Delete Credential">
                 <IconButton
-                  aria-label="delete"
+                  aria-label={rowData?.name ? `Delete ${rowData.name}` : 'Delete Credential'}
                   onClick={(e) => handleDeleteCredentialConfirm(e, rowData)}
                   size="large"
                   permissionKey={Keys.SecurityManagementDeleteCredential}
