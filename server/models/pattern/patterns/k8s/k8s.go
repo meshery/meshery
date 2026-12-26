@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -102,7 +103,10 @@ func waitUntilServed(ctx context.Context, cluster rest.Interface, crd map[string
 			// The discovery client takes no context, so a request that hangs would outlast the limit.
 			resources := &metav1.APIResourceList{}
 			err := cluster.Get().AbsPath("/apis/" + groupVersion).Do(ctx).Into(resources)
-			if err == nil || ctx.Err() == nil {
+			// Keep only what the cluster or the connection said, not a refusal of the client such as its rate limiter.
+			var answer kubeerror.APIStatus
+			var transport *url.Error
+			if err == nil || errors.As(err, &answer) || (errors.As(err, &transport) && ctx.Err() == nil) {
 				lastErr = err
 			}
 			return err == nil && slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool { return r.Name == plural }), nil

@@ -26,6 +26,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/rest/fake"
+	"k8s.io/client-go/util/flowcontrol"
 )
 
 // newTestRESTMapper constructs a mock meta.RESTMapper configured with irregular plural Kubernetes resources for unit testing.
@@ -1532,5 +1533,29 @@ func TestWaitUntilServedStopsWhenTheDeploymentIsCancelled(t *testing.T) {
 
 	if err := waitUntilServed(ctx, cluster, comp.Configuration, time.Minute); err != context.DeadlineExceeded {
 		t.Errorf("got %v, want %v", err, context.DeadlineExceeded)
+	}
+}
+
+// A client-side refusal near the limit, such as one of the rate limiter, is not an answer of the cluster, so it is not
+// reported as one. Here the cluster serves the group without the kind and answers every request.
+func TestWaitUntilServedDoesNotReportTheRateLimiterAsTheAnswerOfTheCluster(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(metav1.APIResourceList{GroupVersion: "example.com/v1", APIResources: []metav1.APIResource{{Name: "gadgets", Kind: "Gadget"}}})
+	}))
+	t.Cleanup(server.Close)
+	// One request per second: the second poll, 200ms later, would wait past the limit, so the rate limiter refuses it.
+	client, err := discovery.NewDiscoveryClientForConfig(&rest.Config{Host: server.URL, RateLimiter: flowcontrol.NewTokenBucketRateLimiter(1, 1)})
+	if err != nil {
+		t.Fatalf("no client for the stand-in cluster: %v", err)
+	}
+	comp := widgetDefinition()
+
+	err = waitUntilServed(context.Background(), client.RESTClient(), comp.Configuration, 500*time.Millisecond)
+	if meshkiterrors.GetCode(err) != ErrWaitForReadyCode {
+		t.Fatalf("got %v, want the error %s", err, ErrWaitForReadyCode)
+	}
+	if long := meshkiterrors.GetLDescription(err); strings.Contains(long, "rate limiter") {
+		t.Errorf("the error reports the client-side rate limiter as the answer of the cluster: %s", long)
 	}
 }
