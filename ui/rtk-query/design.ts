@@ -4,10 +4,48 @@ import { ctxUrl } from '@/utils/multi-ctx';
 import { appendInvalidatesTags, initiateQuery } from './utils';
 import _ from 'lodash';
 import { defaultSerializeQueryArgs } from '@reduxjs/toolkit/query';
+import type { BaseQueryApi } from '@reduxjs/toolkit/query';
 
 const TAGS = {
   DESIGNS: 'designs',
 } as const;
+
+const DESIGN_LIST = { type: TAGS.DESIGNS, id: 'LIST' } as const;
+
+const userDesignsUrl = (queryArg) => {
+  const params = urlEncodeParams({
+    page: queryArg.page,
+    pagesize: queryArg.pagesize,
+    order: queryArg.order,
+    userId: queryArg.userId,
+    expandUser: queryArg.expandUser,
+    metrics: queryArg.metrics,
+    search: queryArg.search,
+    visibility: queryArg.visibility,
+    orgId: queryArg.orgId,
+    shared: queryArg.shared || false,
+  });
+  return mesheryApiPath(`extensions/api/content/patterns?${params}`);
+};
+
+const uniqueDesigns = <T extends { id?: string | null }>(patterns: T[]) => {
+  const seenIds = new Set<string>();
+  return patterns.filter(({ id }) => {
+    if (id == null) return true;
+    if (seenIds.has(id)) return false;
+    seenIds.add(id);
+    return true;
+  });
+};
+
+type UserDesignsPage = {
+  patterns?: { id?: string | null }[];
+  pageSize?: number;
+  totalCount?: number;
+};
+
+const lastDesignPage = (totalCount: number, pageSize: number) =>
+  Math.max(0, Math.ceil(totalCount / pageSize) - 1);
 
 export const designsApi = api
   .enhanceEndpoints({
@@ -35,30 +73,51 @@ export const designsApi = api
           });
           return mesheryApiPath(`pattern?${params}`);
         },
-        providesTags: () => [{ type: TAGS.DESIGNS }],
+        providesTags: [DESIGN_LIST],
       }),
       getDesign: builder.query({
         query: ({ design_id }) => ({
           url: mesheryApiPath(`pattern/${design_id}`),
           method: 'GET',
         }),
-        providesTags: () => [{ type: TAGS.DESIGNS }],
+        providesTags: (_result, _error, { design_id }) => [{ type: TAGS.DESIGNS, id: design_id }],
       }),
       getUserDesigns: builder.query({
-        query: (queryArg) => {
-          const params = urlEncodeParams({
-            page: queryArg.page,
-            pagesize: queryArg.pagesize,
-            order: queryArg.order,
-            userId: queryArg.userId,
-            expandUser: queryArg.expandUser,
-            metrics: queryArg.metrics,
-            search: queryArg.search,
-            visibility: queryArg.visibility,
-            orgId: queryArg.orgId,
-            shared: queryArg.shared || false,
-          });
-          return mesheryApiPath(`extensions/api/content/patterns?${params}`);
+        async queryFn(arg, { getState }, _extraOptions, baseQuery) {
+          const cached = selectUserDesigns(arg, getState()).data;
+          const rebuilding = arg.page > 0 && (!cached || cached.needsRefresh);
+          if (!rebuilding) return baseQuery(userDesignsUrl(arg));
+
+          // Deleting a row can shift every subsequent offset. Read the loaded
+          // range from the beginning and replace it as one cache update.
+          const first = await baseQuery(userDesignsUrl({ ...arg, page: 0 }));
+          if (first.error) return { error: first.error };
+
+          let data = first.data as UserDesignsPage;
+          const pageSize = data.pageSize && data.pageSize > 0 ? data.pageSize : arg.pagesize;
+          const requestedPage = Math.max(arg.page, cached?.page ?? 0);
+          const refreshThrough = (total?: number) =>
+            typeof total === 'number' && pageSize > 0
+              ? Math.min(requestedPage, lastDesignPage(total, pageSize))
+              : requestedPage;
+          let lastPage = refreshThrough(data.totalCount);
+          const patterns = [...(data.patterns ?? [])];
+          for (let page = 1; page <= lastPage; page++) {
+            const result = await baseQuery(userDesignsUrl({ ...arg, page }));
+            if (result.error) return { error: result.error };
+            data = result.data as UserDesignsPage;
+            // Another deletion can shrink the range between page requests.
+            lastPage = refreshThrough(data.totalCount);
+            patterns.push(...(data.patterns ?? []));
+          }
+          return {
+            data: {
+              ...data,
+              page: lastPage,
+              pageSize,
+              patterns: uniqueDesigns(patterns).slice(0, data.totalCount),
+            },
+          };
         },
         // Key the cache on every filter except `page`, so infinite scroll still
         // merges pages of one list while callers with different filters (the
@@ -72,23 +131,44 @@ export const designsApi = api
             endpointDefinition,
           }),
 
-        // Always merge incoming data to the cache entry
+        // Replace a refetched page instead of appending its rows twice.
         merge: (currentCache, newItems, { arg }) => {
-          if (arg.page === 0) {
+          if (arg.page === 0 || currentCache.needsRefresh) {
             return newItems;
           }
+          const previous = currentCache?.patterns || [];
+          const pageSize = newItems?.pageSize > 0 ? newItems.pageSize : arg.pagesize;
+          const pageStart = pageSize > 0 ? arg.page * pageSize : previous.length;
+          const prefix = previous.slice(0, pageStart);
+          const tail = pageSize > 0 ? previous.slice(pageStart + pageSize) : [];
+          // A design can cross either page boundary between requests. Keep its
+          // first occurrence without conflating rows that have no ID.
+          const patterns = uniqueDesigns([...prefix, ...(newItems?.patterns || []), ...tail]);
+          const highestLoadedPage = Math.max(currentCache?.page ?? arg.page, arg.page);
+          const lastPage =
+            typeof newItems?.totalCount === 'number' && pageSize > 0
+              ? lastDesignPage(newItems.totalCount, pageSize)
+              : highestLoadedPage;
           return {
             ...(currentCache || {}),
             ...(newItems || {}),
-            patterns: [...(currentCache?.patterns || []), ...(newItems?.patterns || [])],
+            pageSize,
+            page: Math.min(highestLoadedPage, lastPage),
+            patterns:
+              typeof newItems?.totalCount === 'number'
+                ? patterns.slice(0, newItems.totalCount)
+                : patterns,
           };
         },
 
         // Refetch when any arg changes
-        forceRefetch({ currentArg, previousArg }) {
-          return !_.isEqual(currentArg, previousArg);
+        forceRefetch({ currentArg, previousArg, endpointState }) {
+          return endpointState?.data?.needsRefresh || !_.isEqual(currentArg, previousArg);
         },
-        providesTags: () => [{ type: TAGS.DESIGNS }],
+        // Deletion reconciles paged entries explicitly. List invalidation
+        // refreshes page-zero consumers such as the dashboard widget.
+        providesTags: (_result, _error, arg) =>
+          arg.page > 0 ? [{ type: TAGS.DESIGNS }] : [DESIGN_LIST],
       }),
       deployPattern: builder.mutation({
         query: ({
@@ -166,11 +246,16 @@ export const designsApi = api
         invalidatesTags: [{ type: TAGS.DESIGNS }],
       }),
       deletePatternFile: builder.mutation({
-        query: (queryArg) => ({
-          url: mesheryApiPath(`pattern/${queryArg.id}`),
-          method: 'DELETE',
-        }),
-        invalidatesTags: [{ type: TAGS.DESIGNS }],
+        async queryFn({ id }, { dispatch, getState }, _extraOptions, baseQuery) {
+          const result = await baseQuery({
+            url: mesheryApiPath(`pattern/${id}`),
+            method: 'DELETE',
+          });
+          if (!result.error) await reconcileDeletedDesign(id, { dispatch, getState });
+          return result;
+        },
+        invalidatesTags: (_result, error, { id }) =>
+          error ? [] : [DESIGN_LIST, { type: TAGS.DESIGNS, id }],
       }),
       updatePatternFile: builder.mutation({
         query: (queryArg) => ({
@@ -194,6 +279,64 @@ export const designsApi = api
       }),
     }),
   });
+
+const selectUserDesigns = (args, state: unknown) => {
+  const select = designsApi.endpoints.getUserDesigns.select(args);
+  return select(state as Parameters<typeof select>[0]);
+};
+
+const reconcileDeletedDesign = async (
+  id: string,
+  { dispatch, getState }: Pick<BaseQueryApi, 'dispatch' | 'getState'>,
+): Promise<void> => {
+  const { getRunningQueryThunk, selectCachedArgsForQuery, updateQueryData } = designsApi.util;
+  const query = designsApi.endpoints.getUserDesigns;
+  const state = getState() as Parameters<typeof selectCachedArgsForQuery>[0];
+  await Promise.all(
+    selectCachedArgsForQuery(state, 'getUserDesigns').map(async (args) => {
+      const { data, isLoading } = selectUserDesigns(args, state);
+      const running = isLoading
+        ? dispatch(getRunningQueryThunk('getUserDesigns', args))
+        : undefined;
+      const paged = args.page > 0;
+      const complete =
+        typeof data?.totalCount === 'number' && data.patterns?.length === data.totalCount;
+      const needsRefresh = paged && (!complete || data?.needsRefresh || isLoading);
+
+      // A pre-delete read could put back both the deleted row and the old total.
+      // Abort the thunk before changing the cache, even if the transport ignores abort.
+      running?.abort();
+      if (data && (paged || isLoading)) {
+        dispatch(
+          updateQueryData('getUserDesigns', args, (draft) => {
+            if (needsRefresh) draft.needsRefresh = true;
+            const patterns = draft.patterns?.filter((pattern) => pattern.id !== id);
+            if (patterns?.length === draft.patterns?.length) return;
+            draft.patterns = patterns;
+            if (typeof draft.totalCount === 'number') {
+              draft.totalCount = Math.max(0, draft.totalCount - 1);
+              if (draft.pageSize > 0) {
+                draft.page = Math.min(draft.page, lastDesignPage(draft.totalCount, draft.pageSize));
+              }
+            }
+          }),
+        );
+      }
+      if (!needsRefresh && !isLoading) return;
+
+      // Finish before the delete caller tries a page-zero reset on this key.
+      await running;
+      while (true) {
+        const refresh =
+          dispatch(getRunningQueryThunk('getUserDesigns', args)) ??
+          dispatch(query.initiate(args, { subscribe: false, forceRefetch: true }));
+        const { error } = await refresh;
+        // A concurrent delete may cancel this read and start a newer refresh.
+        if (!error || !('name' in error) || error.name !== 'AbortError') return;
+      }
+    }),
+  );
+};
 
 export const getDesign = async ({ design_id }) => {
   return await initiateQuery(
