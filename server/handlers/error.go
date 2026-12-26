@@ -1040,7 +1040,9 @@ func ErrTelemetryGrafana(err error, op string) error {
 	}
 	if stderrors.Is(err, grafana.ErrResponseTooLarge) {
 		if op == grafanaBoardSearchOp && status == 0 {
-			return telemetrySizeError(err, "Narrow the dashboard name filter, then retry.")
+			sizeErr := telemetrySizeError(err)
+			sizeErr.SuggestedRemediation = []string{"Narrow the dashboard name filter, then retry."}
+			return sizeErr
 		}
 		return ErrTelemetrySize(err)
 	}
@@ -1080,15 +1082,15 @@ func ErrTelemetryPrometheus(err error, op string) error {
 
 // ErrTelemetrySize gives users a useful error when an upstream telemetry response exceeds the limit.
 func ErrTelemetrySize(err error) error {
-	return telemetrySizeError(err, "Reduce the response size, then retry.", "For panel queries, shorten the time range or use more selective label matchers.")
+	return telemetrySizeError(err)
 }
 
-func telemetrySizeError(err error, remediation ...string) error {
+func telemetrySizeError(err error) *errors.Error {
 	return errors.New(ErrTelemetrySizeCode, errors.Alert,
 		[]string{"Telemetry response exceeds Meshery's 16 MiB limit"},
 		[]string{err.Error()},
 		[]string{"The upstream response contains more data than Meshery can return."},
-		remediation)
+		[]string{"Reduce the response size, then retry.", "For panel queries, shorten the time range or use more selective label matchers."})
 }
 
 // ErrTelemetryPrometheusAuth reports that Prometheus rejected the connection's
