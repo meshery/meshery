@@ -14,10 +14,20 @@ var replaceFileW = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReplaceFile
 
 func replaceArchive(staged, destination string, existing bool) error {
 	if !existing {
+		path, err := windows.UTF16PtrFromString(staged)
+		if err != nil {
+			return err
+		}
+		// Keep DELETE access acquired before the final DACL can deny reopening.
+		h, err := windows.CreateFile(path, windows.DELETE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, 0, 0)
+		if err != nil {
+			return err
+		}
+		defer windows.CloseHandle(h)
 		if err := inheritArchiveDACL(staged, destination); err != nil {
 			return err
 		}
-		return os.Rename(staged, destination)
+		return renameArchiveHandle(h, destination)
 	}
 	backup := filepath.Join(filepath.Dir(staged), "backup")
 	destPtr, err := windows.UTF16PtrFromString(destination)
@@ -45,6 +55,33 @@ func replaceArchive(staged, destination string, existing bool) error {
 		}
 	}
 	return callErr
+}
+
+func renameArchiveHandle(h windows.Handle, destination string) error {
+	absolute, err := filepath.Abs(destination)
+	if err != nil {
+		return err
+	}
+	name, err := windows.UTF16FromString(absolute)
+	if err != nil {
+		return err
+	}
+	name = name[:len(name)-1]
+	// FILE_RENAME_INFO uses a variable-length UTF-16 filename and native alignment.
+	type renameInfo struct {
+		ReplaceIfExists byte
+		RootDirectory   windows.Handle
+		FileNameLength  uint32
+		FileName        [1]uint16
+	}
+	var layout renameInfo
+	offset := int(unsafe.Offsetof(layout.FileName))
+	size := offset + len(name)*2
+	buffer := make([]uintptr, (size+int(unsafe.Sizeof(uintptr(0)))-1)/int(unsafe.Sizeof(uintptr(0))))
+	info := (*renameInfo)(unsafe.Pointer(&buffer[0]))
+	info.FileNameLength = uint32(len(name) * 2)
+	copy(unsafe.Slice((*uint16)(unsafe.Add(unsafe.Pointer(info), offset)), len(name)), name)
+	return windows.SetFileInformationByHandle(h, windows.FileRenameInfo, (*byte)(unsafe.Pointer(info)), uint32(size))
 }
 
 func inheritArchiveDACL(staged, destination string) error {
