@@ -804,10 +804,11 @@ const (
 type dockerDaemonRunner func(ctx context.Context, name string, args ...string) error
 
 type dockerDaemonDependencies struct {
-	run   dockerDaemonRunner
-	probe dockerDaemonRunner
-	sleep func(time.Duration)
-	now   func() time.Time
+	run      dockerDaemonRunner
+	probe    dockerDaemonRunner
+	apiProbe func(ctx context.Context) error
+	sleep    func(time.Duration)
+	now      func() time.Time
 }
 
 type syncBuffer struct {
@@ -862,7 +863,7 @@ func startDockerDaemonWith(goos, subcommand string, deps dockerDaemonDependencie
 		if err := run("sudo", "service", "docker", "start"); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
-		if err := waitForDockerDaemon(deps); err != nil {
+		if err := waitForDockerDaemonAPI(deps); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
 	case "darwin":
@@ -890,11 +891,33 @@ func startDockerDaemonWith(goos, subcommand string, deps dockerDaemonDependencie
 	return nil
 }
 
-func waitForDockerDaemon(deps dockerDaemonDependencies) error {
-	probe := deps.probe
+func waitForDockerDaemonAPI(deps dockerDaemonDependencies) error {
+	probe := deps.apiProbe
 	if probe == nil {
-		probe = deps.run
+		cli, err := NewDockerAPIClient()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = cli.Close() }()
+		probe = func(ctx context.Context) error {
+			_, err := cli.Ping(ctx)
+			return err
+		}
 	}
+	return waitForDockerDaemonProbe(deps, probe)
+}
+
+func waitForDockerDaemon(deps dockerDaemonDependencies) error {
+	runner := deps.probe
+	if runner == nil {
+		runner = deps.run
+	}
+	return waitForDockerDaemonProbe(deps, func(ctx context.Context) error {
+		return runner(ctx, "docker", "ps")
+	})
+}
+
+func waitForDockerDaemonProbe(deps dockerDaemonDependencies, probe func(context.Context) error) error {
 	deadline := deps.now().Add(dockerDaemonReadyTimeout)
 	var lastErr error
 	for {
@@ -907,7 +930,7 @@ func waitForDockerDaemon(deps dockerDaemonDependencies) error {
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), remaining)
-		err := probe(ctx, "docker", "ps")
+		err := probe(ctx)
 		ctxErr := ctx.Err()
 		cancel()
 		if err == nil {

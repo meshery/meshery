@@ -18,6 +18,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +27,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	dockerconfig "github.com/docker/cli/cli/config"
 )
 
 func writeDockerDesktopExecutable(t *testing.T, path string) string {
@@ -81,19 +85,20 @@ func (c *fakeDockerDaemonClock) sleep(d time.Duration) {
 
 func TestStartDockerDaemonDispatchesByOS(t *testing.T) {
 	tests := []struct {
-		name         string
-		goos         string
-		setup        func(t *testing.T) [][]string
-		wantCommands [][]string
-		wantErr      string
+		name          string
+		goos          string
+		setup         func(t *testing.T) [][]string
+		wantCommands  [][]string
+		wantAPIProbes int
+		wantErr       string
 	}{
 		{
-			name: "linux starts the docker service with sudo",
+			name: "linux starts the docker service and verifies readiness through the Docker API",
 			goos: "linux",
 			wantCommands: [][]string{
 				{"sudo", "service", "docker", "start"},
-				{"docker", "ps"},
 			},
+			wantAPIProbes: 1,
 		},
 		{
 			name: "darwin opens Docker Desktop and verifies the daemon",
@@ -136,9 +141,18 @@ func TestStartDockerDaemonDispatchesByOS(t *testing.T) {
 				hasDeadlines = append(hasDeadlines, hasDeadline)
 				return nil
 			}
+			var apiProbes int
+			var apiProbeHasDeadline bool
+			apiProbe := func(ctx context.Context) error {
+				apiProbes++
+				_, apiProbeHasDeadline = ctx.Deadline()
+				return nil
+			}
 			clock := newFakeDockerDaemonClock()
+			deps := clock.dependencies(run)
+			deps.apiProbe = apiProbe
 
-			err := startDockerDaemonWith(tt.goos, "start", clock.dependencies(run))
+			err := startDockerDaemonWith(tt.goos, "start", deps)
 			if tt.wantErr != "" {
 				if err == nil {
 					t.Fatalf("startDockerDaemonWith(%q) returned nil error, want %q", tt.goos, tt.wantErr)
@@ -149,13 +163,22 @@ func TestStartDockerDaemonDispatchesByOS(t *testing.T) {
 				if len(commands) != 0 {
 					t.Fatalf("startDockerDaemonWith(%q) ran commands %v, want none", tt.goos, commands)
 				}
+				if apiProbes != 0 {
+					t.Fatalf("startDockerDaemonWith(%q) ran %d Docker API probes, want none", tt.goos, apiProbes)
+				}
 				return
 			}
 			if err != nil {
 				t.Fatalf("startDockerDaemonWith(%q) returned unexpected error: %v", tt.goos, err)
 			}
 			if len(clock.waits) != 0 {
-				t.Fatalf("startDockerDaemonWith(%q) waited %v even though docker ps succeeded immediately", tt.goos, clock.waits)
+				t.Fatalf("startDockerDaemonWith(%q) waited %v even though the readiness probe succeeded immediately", tt.goos, clock.waits)
+			}
+			if apiProbes != tt.wantAPIProbes {
+				t.Fatalf("startDockerDaemonWith(%q) ran %d Docker API probes, want %d", tt.goos, apiProbes, tt.wantAPIProbes)
+			}
+			if tt.wantAPIProbes > 0 && !apiProbeHasDeadline {
+				t.Fatalf("startDockerDaemonWith(%q) Docker API probe had no context deadline", tt.goos)
 			}
 			if !reflect.DeepEqual(commands, wantCommands) {
 				t.Fatalf("startDockerDaemonWith(%q) commands = %v, want %v", tt.goos, commands, wantCommands)
@@ -329,13 +352,15 @@ func TestFindWindowsDockerDesktopHandlesStatErrors(t *testing.T) {
 
 func TestStartDockerDaemonPollsUntilReady(t *testing.T) {
 	tests := []struct {
-		name  string
-		goos  string
-		setup func(t *testing.T) [][]string
+		name    string
+		goos    string
+		usesAPI bool
+		setup   func(t *testing.T) [][]string
 	}{
 		{
-			name: "linux",
-			goos: "linux",
+			name:    "linux",
+			goos:    "linux",
+			usesAPI: true,
 			setup: func(t *testing.T) [][]string {
 				return [][]string{{"sudo", "service", "docker", "start"}}
 			},
@@ -362,28 +387,55 @@ func TestStartDockerDaemonPollsUntilReady(t *testing.T) {
 			launchCommands := tt.setup(t)
 			var commands [][]string
 			psCalls := 0
+			readyErr := errors.New("daemon not ready")
 			run := func(_ context.Context, name string, args ...string) error {
 				command := append([]string{name}, args...)
 				commands = append(commands, command)
 				if name == "docker" && len(args) == 1 && args[0] == "ps" {
 					psCalls++
 					if psCalls <= 2 {
-						return errors.New("daemon not ready")
+						return readyErr
 					}
 				}
 				return nil
 			}
+			apiCalls := 0
+			apiProbe := func(ctx context.Context) error {
+				apiCalls++
+				if _, ok := ctx.Deadline(); !ok {
+					t.Fatal("Docker API readiness probe has no context deadline")
+				}
+				if apiCalls <= 2 {
+					return readyErr
+				}
+				return nil
+			}
 			clock := newFakeDockerDaemonClock()
+			deps := clock.dependencies(run)
+			deps.apiProbe = apiProbe
 
-			err := startDockerDaemonWith(tt.goos, "start", clock.dependencies(run))
+			err := startDockerDaemonWith(tt.goos, "start", deps)
 			if err != nil {
 				t.Fatalf("startDockerDaemonWith(%q) returned unexpected error: %v", tt.goos, err)
 			}
-			wantCommands := append(launchCommands,
-				[]string{"docker", "ps"},
-				[]string{"docker", "ps"},
-				[]string{"docker", "ps"},
-			)
+			wantCommands := append([][]string{}, launchCommands...)
+			if tt.usesAPI {
+				if apiCalls != 3 {
+					t.Fatalf("startDockerDaemonWith(%q) ran %d Docker API probes, want 3", tt.goos, apiCalls)
+				}
+				if psCalls != 0 {
+					t.Fatalf("startDockerDaemonWith(%q) ran docker ps %d times, want none", tt.goos, psCalls)
+				}
+			} else {
+				wantCommands = append(wantCommands,
+					[]string{"docker", "ps"},
+					[]string{"docker", "ps"},
+					[]string{"docker", "ps"},
+				)
+				if apiCalls != 0 {
+					t.Fatalf("startDockerDaemonWith(%q) ran %d Docker API probes, want none", tt.goos, apiCalls)
+				}
+			}
 			if !reflect.DeepEqual(commands, wantCommands) {
 				t.Fatalf("startDockerDaemonWith(%q) commands = %v, want %v", tt.goos, commands, wantCommands)
 			}
@@ -396,45 +448,129 @@ func TestStartDockerDaemonPollsUntilReady(t *testing.T) {
 }
 
 func TestStartDockerDaemonTimesOutWaitingForReady(t *testing.T) {
-	psErr := errors.New("daemon never became ready")
+	readinessErr := errors.New("daemon never became ready")
+	tests := []struct {
+		name          string
+		goos          string
+		apiReadiness  bool
+		launchCommand []string
+	}{
+		{
+			name:          "linux polls the Docker API",
+			goos:          "linux",
+			apiReadiness:  true,
+			launchCommand: []string{"sudo", "service", "docker", "start"},
+		},
+		{
+			name:          "darwin polls the Docker CLI",
+			goos:          "darwin",
+			launchCommand: []string{"open", "-a", "Docker"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var commands [][]string
+			psCalls := 0
+			apiCalls := 0
+			run := func(_ context.Context, name string, args ...string) error {
+				commands = append(commands, append([]string{name}, args...))
+				if name == "docker" && len(args) == 1 && args[0] == "ps" {
+					psCalls++
+					return readinessErr
+				}
+				return nil
+			}
+			apiProbe := func(ctx context.Context) error {
+				apiCalls++
+				if _, ok := ctx.Deadline(); !ok {
+					t.Fatal("Docker API readiness probe has no context deadline")
+				}
+				return readinessErr
+			}
+			clock := newFakeDockerDaemonClock()
+			deps := clock.dependencies(run)
+			deps.apiProbe = apiProbe
+
+			err := startDockerDaemonWith(tt.goos, "start", deps)
+			if err == nil {
+				t.Fatalf("startDockerDaemonWith(%q) returned nil error, want readiness timeout", tt.goos)
+			}
+			if !errors.Is(err, readinessErr) {
+				t.Fatalf("startDockerDaemonWith(%q) error = %v, want wrapped readiness probe error", tt.goos, err)
+			}
+			if !strings.Contains(err.Error(), "mesheryctl system start") {
+				t.Fatalf("startDockerDaemonWith(%q) error = %q, want remediation for system start", tt.goos, err)
+			}
+			wantChecks := int(dockerDaemonReadyTimeout / dockerDaemonReadyPollInterval)
+			if tt.apiReadiness {
+				if apiCalls != wantChecks {
+					t.Fatalf("startDockerDaemonWith(%q) ran %d Docker API probes, want %d", tt.goos, apiCalls, wantChecks)
+				}
+				if psCalls != 0 {
+					t.Fatalf("startDockerDaemonWith(%q) ran docker ps %d times, want none", tt.goos, psCalls)
+				}
+				if !reflect.DeepEqual(commands, [][]string{tt.launchCommand}) {
+					t.Fatalf("startDockerDaemonWith(%q) commands = %v, want only %v", tt.goos, commands, tt.launchCommand)
+				}
+			} else {
+				if psCalls != wantChecks {
+					t.Fatalf("startDockerDaemonWith(%q) ran docker ps %d times, want %d", tt.goos, psCalls, wantChecks)
+				}
+				if apiCalls != 0 {
+					t.Fatalf("startDockerDaemonWith(%q) ran %d Docker API probes, want none", tt.goos, apiCalls)
+				}
+				if len(commands) != wantChecks+1 {
+					t.Fatalf("startDockerDaemonWith(%q) ran %d commands, want %d", tt.goos, len(commands), wantChecks+1)
+				}
+				if !reflect.DeepEqual(commands[0], tt.launchCommand) {
+					t.Fatalf("startDockerDaemonWith(%q) launch command = %v, want %v", tt.goos, commands[0], tt.launchCommand)
+				}
+			}
+			var waited time.Duration
+			for _, d := range clock.waits {
+				waited += d
+				if d > dockerDaemonReadyPollInterval {
+					t.Fatalf("startDockerDaemonWith(%q) slept %v, want polls no longer than %v", tt.goos, d, dockerDaemonReadyPollInterval)
+				}
+			}
+			if waited != dockerDaemonReadyTimeout {
+				t.Fatalf("startDockerDaemonWith(%q) waited %v, want %v", tt.goos, waited, dockerDaemonReadyTimeout)
+			}
+		})
+	}
+}
+
+func TestStartDockerDaemonLinuxReadinessDoesNotUseDockerCLI(t *testing.T) {
 	var commands [][]string
-	psCalls := 0
 	run := func(_ context.Context, name string, args ...string) error {
 		commands = append(commands, append([]string{name}, args...))
-		if name == "docker" && len(args) == 1 && args[0] == "ps" {
-			psCalls++
-			return psErr
+		if name == "docker" {
+			return errors.New("docker CLI is not installed")
 		}
 		return nil
 	}
+	apiProbes := 0
 	clock := newFakeDockerDaemonClock()
-
-	err := startDockerDaemonWith("linux", "start", clock.dependencies(run))
-	if err == nil {
-		t.Fatal("startDockerDaemonWith(linux) returned nil error, want readiness timeout")
-	}
-	if !errors.Is(err, psErr) {
-		t.Fatalf("startDockerDaemonWith(linux) error = %v, want wrapped docker ps error", err)
-	}
-	if !strings.Contains(err.Error(), "mesheryctl system start") {
-		t.Fatalf("startDockerDaemonWith(linux) error = %q, want remediation for system start", err)
-	}
-	wantChecks := int(dockerDaemonReadyTimeout / dockerDaemonReadyPollInterval)
-	if psCalls != wantChecks {
-		t.Fatalf("startDockerDaemonWith(linux) ran docker ps %d times, want %d", psCalls, wantChecks)
-	}
-	var waited time.Duration
-	for _, d := range clock.waits {
-		waited += d
-		if d > dockerDaemonReadyPollInterval {
-			t.Fatalf("startDockerDaemonWith(linux) slept %v, want polls no longer than %v", d, dockerDaemonReadyPollInterval)
+	deps := clock.dependencies(run)
+	deps.apiProbe = func(ctx context.Context) error {
+		apiProbes++
+		if _, ok := ctx.Deadline(); !ok {
+			t.Fatal("Docker API readiness probe has no context deadline")
 		}
+		return nil
 	}
-	if waited != dockerDaemonReadyTimeout {
-		t.Fatalf("startDockerDaemonWith(linux) waited %v, want %v", waited, dockerDaemonReadyTimeout)
+
+	err := startDockerDaemonWith("linux", "start", deps)
+	if err != nil {
+		t.Fatalf("startDockerDaemonWith(linux) returned unexpected error: %v", err)
 	}
-	if len(commands) != wantChecks+1 {
-		t.Fatalf("startDockerDaemonWith(linux) ran %d commands, want %d", len(commands), wantChecks+1)
+	wantCommands := [][]string{{"sudo", "service", "docker", "start"}}
+	if !reflect.DeepEqual(commands, wantCommands) {
+		t.Fatalf("startDockerDaemonWith(linux) commands = %v, want %v", commands, wantCommands)
+	}
+	if apiProbes != 1 {
+		t.Fatalf("startDockerDaemonWith(linux) ran %d Docker API probes, want 1", apiProbes)
 	}
 }
 
@@ -610,5 +746,115 @@ func TestRunCommandWithStderrBoundsPipeCleanupAtDeadline(t *testing.T) {
 	}
 	if elapsed > 1500*time.Millisecond {
 		t.Fatalf("runCommandWithStderr returned after %v, want descendant stderr cleanup bounded", elapsed)
+	}
+}
+
+func TestWaitForDockerDaemonAPIUsesDockerAPIClient(t *testing.T) {
+	if RerunWithoutDockerTLSEnv(t) {
+		return
+	}
+	previousDir := dockerconfig.Dir()
+	dockerconfig.SetDir(t.TempDir())
+	t.Cleanup(func() { dockerconfig.SetDir(previousDir) })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/_ping") {
+			w.Header().Set("Api-Version", "1.45")
+			_, _ = w.Write([]byte("OK"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("DOCKER_HOST", "tcp://"+server.Listener.Addr().String())
+	t.Setenv("DOCKER_CONTEXT", "")
+
+	clock := newFakeDockerDaemonClock()
+	if err := waitForDockerDaemonAPI(clock.dependencies(nil)); err != nil {
+		t.Fatalf("waitForDockerDaemonAPI returned unexpected error: %v", err)
+	}
+}
+
+func TestWaitForDockerDaemonAPIStopsStalledProbeAtDeadline(t *testing.T) {
+	if RerunWithoutDockerTLSEnv(t) {
+		return
+	}
+	previousDir := dockerconfig.Dir()
+	dockerconfig.SetDir(t.TempDir())
+	t.Cleanup(func() { dockerconfig.SetDir(previousDir) })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/_ping") {
+			<-r.Context().Done()
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("DOCKER_HOST", "tcp://"+server.Listener.Addr().String())
+	t.Setenv("DOCKER_CONTEXT", "")
+
+	base := time.Unix(0, 0)
+	nowCalls := 0
+	now := func() time.Time {
+		nowCalls++
+		switch nowCalls {
+		case 1:
+			return base
+		case 2:
+			return base.Add(dockerDaemonReadyTimeout - 50*time.Millisecond)
+		default:
+			return base.Add(dockerDaemonReadyTimeout)
+		}
+	}
+	var slept []time.Duration
+	started := time.Now()
+	err := waitForDockerDaemonAPI(dockerDaemonDependencies{
+		sleep: func(d time.Duration) { slept = append(slept, d) },
+		now:   now,
+	})
+	elapsed := time.Since(started)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waitForDockerDaemonAPI error = %v, want context deadline exceeded", err)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("waitForDockerDaemonAPI returned after %v, want API probe bounded by its remaining deadline", elapsed)
+	}
+	if len(slept) != 0 {
+		t.Fatalf("waitForDockerDaemonAPI slept %v after readiness deadline expired", slept)
+	}
+}
+
+func TestWaitForDockerDaemonAPIPreservesProbeDiagnosticsAtDeadline(t *testing.T) {
+	base := time.Unix(0, 0)
+	nowCalls := 0
+	now := func() time.Time {
+		nowCalls++
+		switch nowCalls {
+		case 1:
+			return base
+		case 2:
+			return base.Add(dockerDaemonReadyTimeout - 50*time.Millisecond)
+		default:
+			return base.Add(dockerDaemonReadyTimeout)
+		}
+	}
+	apiProbe := func(ctx context.Context) error {
+		<-ctx.Done()
+		return errors.New("permission denied while trying to connect to the Docker daemon socket")
+	}
+
+	err := waitForDockerDaemonAPI(dockerDaemonDependencies{
+		apiProbe: apiProbe,
+		sleep:    func(time.Duration) {},
+		now:      now,
+	})
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waitForDockerDaemonAPI error = %v, want context deadline exceeded", err)
+	}
+	if !strings.Contains(err.Error(), "permission denied while trying to connect to the Docker daemon socket") {
+		t.Fatalf("waitForDockerDaemonAPI error = %q, want probe diagnostics preserved", err)
 	}
 }
