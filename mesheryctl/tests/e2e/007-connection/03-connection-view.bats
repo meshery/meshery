@@ -161,9 +161,20 @@ require_connection_id() {
     # server's by-name search is a substring match, so grep -F (fixed-string,
     # substring) is the conservative mirror — any collision over-counts and
     # skips rather than risking the interactive prompt.
-    run $MESHERYCTL_BIN connection list --kind kubernetes --pagesize 10000
-    assert_success
-    MATCH_COUNT="$(echo "$output" | grep -cF "$CONNECTION_NAME" || true)"
+    # list caps --pagesize at 100, so walk every page and add up the matches: a
+    # second connection with this name may sit beyond the first page. A page
+    # with fewer than 100 rows is the last one.
+    MATCH_COUNT=0
+    PAGE=1
+    while true; do
+        run $MESHERYCTL_BIN connection list --kind kubernetes --output-format json --page "$PAGE" --pagesize 100
+        assert_success
+        PAGE_MATCHES="$(echo "$output" | jq --arg name "$CONNECTION_NAME" '[.connections[] | select(.name | contains($name))] | length')"
+        PAGE_ROWS="$(echo "$output" | jq '.connections | length')"
+        MATCH_COUNT=$((MATCH_COUNT + PAGE_MATCHES))
+        [ "$PAGE_ROWS" -eq 100 ] || break
+        PAGE=$((PAGE + 1))
+    done
     [ "$MATCH_COUNT" -eq 1 ] || skip "connection name '$CONNECTION_NAME' is not unique (matched $MATCH_COUNT); by-name resolution would prompt"
 
     run $MESHERYCTL_BIN connection view "$CONNECTION_NAME" --output-format json
