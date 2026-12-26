@@ -29,13 +29,14 @@ func TestCreateEnvironment_SendsTrimmedOrgID(t *testing.T) {
 	httpmock.RegisterRegexpResponder("POST", regexp.MustCompile(`/api/environments`), func(req *http.Request) (*http.Response, error) {
 		b, _ := io.ReadAll(req.Body)
 		capturedBody = string(b)
-		return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+		return httpmock.NewStringResponse(http.StatusCreated, `{}`), nil
 	})
 
 	EnvironmentCmd.SetArgs([]string{"create", "--name", testConstants["environmentName"], "--description", "integration test", "--orgId", "  " + orgID + "  "})
 	defer EnvironmentCmd.SetArgs(nil)
-	// The mocked response body is minimal, so only the captured request is asserted.
-	_ = EnvironmentCmd.Execute()
+	if err := EnvironmentCmd.Execute(); err != nil {
+		t.Fatalf("expected no error creating environment, got: %v", err)
+	}
 
 	if capturedBody == "" {
 		t.Fatal("expected a POST request to be sent, but none was captured")
@@ -46,5 +47,11 @@ func TestCreateEnvironment_SendsTrimmedOrgID(t *testing.T) {
 	}
 	if got := payload["organization_id"]; got != orgID {
 		t.Fatalf("expected payload organization_id %q, got %v; body: %s", orgID, got, capturedBody)
+	}
+	if got := payload["name"]; got != testConstants["environmentName"] {
+		t.Fatalf("expected payload name %q, got %v; body: %s", testConstants["environmentName"], got, capturedBody)
+	}
+	if got := payload["description"]; got != "integration test" {
+		t.Fatalf("expected payload description %q, got %v; body: %s", "integration test", got, capturedBody)
 	}
 }
