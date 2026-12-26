@@ -402,9 +402,16 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 		writeMeshkitError(w, ErrGenerateUUID(err), http.StatusInternalServerError)
 		return
 	}
-	// Record the owner first: the adapter may send the operation's events
-	// before ApplyOperation returns.
-	h.adapterOperations.record(operationID.String(), user.ID.String())
+	token, _ := req.Context().Value(models.TokenCtxKey).(string)
+	// Record the owner and start listening first: the adapter may send the
+	// operation's events before ApplyOperation returns.
+	h.adapterOperations.record(operationID.String(), adapterOperationOwner{
+		userID:   user.ID.String(),
+		location: meshAdapters[aID].Location,
+		provider: provider,
+		token:    token,
+	})
+	h.listenForAdapterResults(req.Context(), meshAdapters[aID].Location)
 	_, err = mClient.MClient.ApplyOperation(req.Context(), &meshes.ApplyRuleRequest{
 		OperationId: operationID.String(),
 		OpName:      opName,

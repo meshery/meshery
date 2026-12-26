@@ -1,0 +1,186 @@
+package handlers
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/meshes"
+	"github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/models/events"
+	"github.com/meshery/schemas/models/core"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/keepalive"
+)
+
+const (
+	// adapterSubscribeTimeout bounds how long an operation waits for the
+	// listener to subscribe.
+	adapterSubscribeTimeout = 5 * time.Second
+	// A listener that lost its adapter retries for about a minute. The next
+	// operation starts a new one.
+	adapterListenRetryInterval = 2 * time.Second
+	adapterListenMaxRetries    = 30
+	// adapterKeepaliveInterval is how often the listener checks an idle
+	// connection. gRPC servers reject pings more often than every 5 minutes.
+	adapterKeepaliveInterval = 6 * time.Minute
+)
+
+// adapterResultListeners saves the results of adapter operations. Adapters
+// report a result only to clients that are subscribed at that moment, so the
+// server keeps its own subscription instead of relying on an open event stream.
+// There is one per adapter: adapters never drop a subscriber that has left.
+type adapterResultListeners struct {
+	mu         sync.Mutex
+	byLocation map[string]*adapterResultListener
+}
+
+type adapterResultListener struct {
+	// attempted is closed once the current try to subscribe worked or failed.
+	// A failed one is replaced, so a closed channel here means subscribed.
+	attempted chan struct{}
+	// retry skips the wait before the next try.
+	retry chan struct{}
+}
+
+// listenForAdapterResults returns once the server is subscribed to the
+// adapter's events, or can't be. A failure isn't returned, since the operation
+// that follows runs into the same problem and reports it.
+func (h *Handler) listenForAdapterResults(ctx context.Context, location string) {
+	ctx, cancel := context.WithTimeout(ctx, adapterSubscribeTimeout)
+	defer cancel()
+	// The current try may have started before the adapter was up, so wait for
+	// one more if it fails.
+	for range 2 {
+		select {
+		case <-h.adapterSubscribeAttempt(location):
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// adapterSubscribeAttempt starts the adapter's listener if needed. The returned
+// channel is closed once the current try to subscribe worked or failed.
+func (h *Handler) adapterSubscribeAttempt(location string) <-chan struct{} {
+	l := &h.adapterResults
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	listener, ok := l.byLocation[location]
+	if !ok {
+		if l.byLocation == nil {
+			l.byLocation = map[string]*adapterResultListener{}
+		}
+		listener = &adapterResultListener{attempted: make(chan struct{}), retry: make(chan struct{}, 1)}
+		l.byLocation[location] = listener
+		go h.runAdapterResultListener(location, listener)
+		return listener.attempted
+	}
+	select {
+	case <-listener.attempted: // subscribed
+	case listener.retry <- struct{}{}:
+	default:
+	}
+	return listener.attempted
+}
+
+func (h *Handler) runAdapterResultListener(location string, listener *adapterResultListener) {
+	l := &h.adapterResults
+	for retries := 0; ; retries++ {
+		subscribed := false
+		started := time.Now()
+		err := h.collectAdapterResults(location, func() {
+			subscribed = true
+			close(listener.attempted)
+		})
+		h.log.Debugf("stopped listening to adapter %s: %v", location, err)
+
+		l.mu.Lock()
+		if !subscribed {
+			close(listener.attempted)
+		}
+		// Only a connection that lasted counts as recovered, so an adapter that
+		// keeps dropping the stream isn't retried forever.
+		if time.Since(started) > adapterListenMaxRetries*adapterListenRetryInterval {
+			retries = 0
+		}
+		listener.attempted = make(chan struct{})
+		if retries >= adapterListenMaxRetries && len(listener.retry) == 0 {
+			delete(l.byLocation, location)
+			l.mu.Unlock()
+			return
+		}
+		l.mu.Unlock()
+
+		select {
+		case <-listener.retry:
+		case <-time.After(adapterListenRetryInterval):
+		}
+	}
+}
+
+// collectAdapterResults saves the adapter's results until the connection ends.
+func (h *Handler) collectAdapterResults(location string, onSubscribed func()) error {
+	// Not tied to a request: the result arrives after the request is over.
+	ctx := context.Background()
+	mClient, err := meshes.CreateClient(ctx, location, grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: adapterKeepaliveInterval}))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = mClient.Close() }()
+
+	stream, err := mClient.MClient.StreamEvents(ctx, &meshes.EventsRequest{})
+	if err != nil {
+		return err
+	}
+	// The adapter doesn't confirm a subscription. A reply to a later call on
+	// the same connection means it has received the request.
+	pingCtx, cancel := context.WithTimeout(ctx, adapterSubscribeTimeout)
+	defer cancel()
+	if _, err := mClient.MClient.MeshName(pingCtx, &meshes.MeshNameRequest{}); err != nil {
+		return err
+	}
+	onSubscribed()
+
+	for {
+		event, err := stream.Recv()
+		if err != nil {
+			return err
+		}
+		h.saveAdapterResult(event, location)
+	}
+}
+
+// saveAdapterResult saves the event for the user who started the operation. An
+// adapter known under two addresses has two listeners that both get the event,
+// so only the one the operation was sent through saves it.
+func (h *Handler) saveAdapterResult(event *meshes.EventsResponse, location string) {
+	owner, ok := h.adapterOperations.owner(event.GetOperationId())
+	if !ok || owner.location != location {
+		return
+	}
+	userID := uuid.FromStringOrNil(owner.userID)
+	h.persistAndPublish(owner.provider, owner.token, userID, buildAdapterEvent(event, userID))
+}
+
+// buildAdapterEvent converts an adapter's event to a Meshery event.
+func buildAdapterEvent(event *meshes.EventsResponse, userID core.Uuid) *events.Event {
+	builder := events.NewEvent().FromSystem(uuid.FromStringOrNil(event.Component)).
+		WithSeverity(events.Informational).WithDescription(event.Summary).WithCategory(event.ComponentName).WithAction("deploy").FromOwner(userID)
+	if strings.Contains(event.Summary, "removed") {
+		builder.WithAction("undeploy")
+	}
+
+	switch event.EventType {
+	case meshes.EventType_WARN:
+		builder.WithSeverity(events.Warning)
+	case meshes.EventType_ERROR:
+		err := errors.New(event.ErrorCode, errors.Alert, []string{event.Summary}, []string{event.Details}, []string{event.ProbableCause}, []string{event.SuggestedRemediation})
+		builder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+			"error": err,
+		})
+	}
+	return builder.Build()
+}

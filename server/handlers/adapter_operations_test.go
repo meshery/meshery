@@ -14,7 +14,7 @@ func TestAdapterOperationOwners(t *testing.T) {
 	now := time.Now()
 	owners.now = func() time.Time { return now }
 
-	owners.record("op-1", "alice")
+	owners.record("op-1", adapterOperationOwner{userID: "alice"})
 
 	if !owners.ownedBy("op-1", "alice") {
 		t.Error("expected op-1 to belong to alice")
@@ -31,13 +31,13 @@ func TestAdapterOperationOwners(t *testing.T) {
 		t.Error("expected a forgotten operation to belong to nobody")
 	}
 
-	owners.record("op-2", "alice")
+	owners.record("op-2", adapterOperationOwner{userID: "alice"})
 	now = now.Add(adapterOperationOwnerTTL + time.Minute)
 	if owners.ownedBy("op-2", "alice") {
 		t.Error("expected an expired operation to belong to nobody")
 	}
 
-	owners.record("op-3", "bob")
+	owners.record("op-3", adapterOperationOwner{userID: "bob"})
 	if _, ok := owners.owners["op-2"]; ok {
 		t.Error("expected recording an operation to drop expired ones")
 	}
@@ -47,7 +47,7 @@ func TestAdapterOperationOwners(t *testing.T) {
 // tracker drops operation events instead of panicking.
 func TestAdapterOperationOwnersNil(t *testing.T) {
 	var owners *adapterOperationOwners
-	owners.record("op-1", "alice")
+	owners.record("op-1", adapterOperationOwner{userID: "alice"})
 	owners.forget("op-1")
 	if owners.ownedBy("op-1", "alice") {
 		t.Error("expected no operation to belong to anyone without a tracker")
@@ -58,7 +58,7 @@ func TestAdapterOperationOwnersNil(t *testing.T) {
 // their own operations, plus events that aren't tied to an operation.
 func TestForwardAdapterEvent(t *testing.T) {
 	owners := newAdapterOperationOwners()
-	owners.record("alice-op", "alice")
+	owners.record("alice-op", adapterOperationOwner{userID: "alice"})
 
 	tests := []struct {
 		name        string
