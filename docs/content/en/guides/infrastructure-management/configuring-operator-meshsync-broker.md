@@ -107,7 +107,7 @@ MeshSync's discovery never creates, modifies, or deletes anything in your cluste
 
 ### Scoping discovery with the watch-list
 
-The watch-list is MeshSync's primary discovery-scope control. It lives on the `MeshSync` custom resource (`meshery-meshsync` in the `meshery` namespace) under `spec.watch-list`, and it is read by the MeshSync agent itself. Note that the Operator deploys MeshSync but does not act on the watch-list; the agent reads its own custom resource. MeshSync v1.0.3 and earlier read it only at startup, so changes need a pod restart. Newer releases apply watch-list changes live.
+The watch-list is MeshSync's primary discovery-scope control. It lives on the `MeshSync` custom resource (`meshery-meshsync` in the `meshery` namespace) under `spec.watch-list`, and it is read by the MeshSync agent itself. Note that the Operator deploys MeshSync but does not act on the watch-list; the agent reads its own custom resource. MeshSync v1.0.3 and earlier read it only at startup, so changes need a pod restart. Newer releases apply watch-list changes live, as long as the resource existed when MeshSync started.
 
 MeshSync v1.0.3 always reads `meshery/meshery-meshsync`. A standalone Helm release in another namespace or with a different MeshSync resource name can publish to a working Broker without creating that fixed resource. A watch-list on the release's own resource does not configure the agent in this case. If the fixed resource is absent, the agent uses its built-in list, which includes Secrets.
 
@@ -158,12 +158,12 @@ Behavioral details worth knowing:
 
 <a id="watch-list-in-embedded-mode"></a>
 {{% alert color="info" title="Watch-list in embedded mode" %}}
-In embedded mode against a cluster that has never run Meshery Operator, the MeshSync custom resource and its CRD are absent, so MeshSync uses its built-in default watch list. To customize discovery scope for an embedded-mode connection, install the MeshSync CRD in the target cluster and create the <code>meshery-meshsync</code> resource in that cluster's <code>meshery</code> namespace.
+In embedded mode against a cluster that has never run Meshery Operator, the MeshSync custom resource and its CRD are absent, so MeshSync uses its built-in default watch list. To customize discovery scope for an embedded-mode connection, install the MeshSync CRD in the target cluster and create the <code>meshery-meshsync</code> resource in that cluster's <code>meshery</code> namespace. MeshSync looks for this resource only when it starts. If you create it while MeshSync is running, restart Meshery Server so that MeshSync reads it. After that, releases newer than v1.0.3 apply watch-list changes live.
 {{% /alert %}}
 
 ### Choosing discovery depth
 
-By default, MeshSync fetches whole objects. For a resource type set to `shallow`, it asks the Kubernetes API server for metadata only: name, namespace, labels, annotations, and owner references. The API server leaves out the `spec`, `status`, and `data` of those objects. The `kubectl.kubernetes.io/last-applied-configuration` annotation can still contain a copy of them, so MeshSync removes that annotation before it stores or publishes the object. Use it for types with many or large objects, such as ConfigMaps, or to keep Secret values out of Meshery while still discovering that the Secrets exist.
+By default, MeshSync fetches whole objects. For a resource type set to `shallow`, it asks the Kubernetes API server for metadata only: name, namespace, labels, annotations, and owner references. The API server leaves out the `spec`, `status`, and `data` of those objects. The `kubectl.kubernetes.io/last-applied-configuration` annotation can still contain a copy of them, so MeshSync removes that annotation before it stores or publishes the object. Use `shallow` for types with many or large objects, such as ConfigMaps, or to keep Secret values out of Meshery while still discovering that the Secrets exist.
 
 {{% alert color="info" title="Requires a MeshSync release newer than v1.0.3" %}}
 MeshSync v1.0.3 and earlier ignore <code>tier-config</code> and fetch every watched type in full. In embedded mode, the MeshSync version is the one built into Meshery Server.
@@ -470,7 +470,7 @@ In Meshery UI, the connection's MeshSync state should read **CONNECTED**; the me
 <a id="what-is-coming"></a>
 ## What is coming
 
-Several discovery and delivery controls are designed but not yet shipped. They are listed here so you can plan; none of the knobs below exist in current releases.
+Several discovery and delivery controls are designed but not yet shipped. They are listed here so you can plan; unless noted, none of the knobs below exist in current releases.
 
 - **Tiered, user-configurable discovery** ([meshery/meshsync#577](https://github.com/meshery/meshsync/issues/577)) - replaces flat discovery with a funnel: a cheap broad first pass, deeper inspection of what was found, and infrastructure-specific tiers activated only when the relevant platform is detected. The first part, a per-resource [discovery depth](#choosing-discovery-depth), is available in MeshSync releases newer than v1.0.3, which also pick up watch-list changes live rather than on restart.
 - **Rate-limited work queue** ([meshery/meshsync#578](https://github.com/meshery/meshsync/issues/578)) - a bounded queue between informers and the output path, decoupling a slow Broker from event ingestion, coalescing rapid successive updates, and introducing worker-count and queue-size knobs.

@@ -78,9 +78,10 @@ For the specific service-networking and endpoint knobs, see [Configuring Meshery
 
 ### Scale: the initial snapshot on a large estate
 
-The first sync lists every object of every watched resource type. On a large brownfield cluster, this causes a burst of load on the API server, a burst of traffic to the Broker (operator mode), and a burst of writes into Meshery's database. There are no rate or depth tuning knobs in MeshSync today; **scoping is the lever**:
+The first sync lists every object of every watched resource type. On a large brownfield cluster, this causes a burst of load on the API server, a burst of traffic to the Broker (operator mode), and a burst of writes into Meshery's database. MeshSync has no rate tuning knobs today; **scoping is the main lever**:
 
 - Narrow *what is watched* with the whitelist or blacklist in the `MeshSync` custom resource's `watch-list` (see the [MeshSync FAQs]({{< ref "concepts/architecture/meshsync.md#meshsync-faqs" >}}) for exact syntax).
+- Narrow *how much is fetched* for selected types by setting their [discovery depth]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#choosing-discovery-depth" >}}) to `shallow`, which fetches only their metadata (requires a MeshSync release newer than v1.0.3).
 - Narrow *what is published* with MeshSync's `--outputNamespaces` and `--outputResources` filters.
 - Expect re-discovery on CRD churn: installing or removing a CRD triggers MeshSync to rebuild its pipeline and re-list. Estates with heavy CRD turnover resync more often.
 
@@ -120,7 +121,7 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
    ```bash
    mesheryctl connection list --kind kubernetes
    ```
-5. **Scope discovery to what you care about.** If the inventory is noisier than useful - or the initial sync is heavier than you want - narrow the watch list and output filters (see the [checklist above](#scale-the-initial-snapshot-on-a-large-estate)) and restart MeshSync to apply.
+5. **Scope discovery to what you care about.** If the inventory is noisier than useful - or the initial sync is heavier than you want - narrow the watch list and output filters (see the [checklist above](#scale-the-initial-snapshot-on-a-large-estate)). On MeshSync v1.0.3 and earlier, restart MeshSync to apply a watch-list change.
 6. **Organize and share.** Assign the Connection to an [Environment]({{< ref "concepts/logical/environments.md" >}}), and the Environment to a [Workspace]({{< ref "concepts/logical/workspaces.md" >}}), to make the cluster available to your team with scoped access.
 7. **Operate deliberately.** Discovery has populated the inventory; management actions remain yours to initiate:
    - Meshery can render the discovered state of a cluster as a [Design]({{< ref "concepts/logical/designs.md" >}}) on the fly (the resource API supports `?asDesign=true`) for visualization and evaluation. There is no import source that persists a design *from* live cluster state today - designs are imported from Kubernetes manifests, Helm charts, Docker Compose files, or existing design files. If your estate's manifests live in Git, import those directly: `mesheryctl design import -f ./manifests.yaml` (see [design import]({{< ref "reference/mesheryctl/design/import.md" >}})).
@@ -174,7 +175,8 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 - **Disconnecting is non-destructive; deleting flushes.** Disconnecting a cluster (or undeploying Meshery's components) leaves every workload untouched and retains the collected inventory - which then goes stale. Deleting the Connection removes the collected inventory from Meshery, though only when it is the last Connection referencing that cluster (several kubeconfig contexts can point at the same cluster). Either way, the cluster itself is unaffected.
 - **Drift is surfaced, not prevented.** Resources changed or created outside Meshery keep flowing into the inventory - that is the design. A design you deployed reflects what you declared; the inventory reflects what is observed. Meshery does not block out-of-band changes, and a design does not "adopt" the live resources it happens to describe.
 - **Operator-mode discovery breadth is watch-list-bounded.** As noted [above](#rbac-what-mesherys-components-can-actually-do), MeshSync can list and watch every resource type in operator mode; what it discovers is what its watch-list names.
-- **Watch-list changes require a MeshSync restart**, and the Maintenance connection state is not currently implemented for Kubernetes Connections (both noted in the sections above).
+- **Watch-list changes require a MeshSync restart in v1.0.3 and earlier.** Newer releases apply them live.
+- **The Maintenance connection state is not currently implemented for Kubernetes Connections**, as noted above.
 
 ## Related
 
