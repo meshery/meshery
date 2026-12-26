@@ -202,14 +202,14 @@ describe('PerformanceProfiles', () => {
     expect(
       within(leftSection).getByRole('button', { name: 'Add Performance Profile' }),
     ).toBeInTheDocument();
-    expect(within(trailingControls).getByLabelText('Switch View')).toBeInTheDocument();
+    expect(within(trailingControls).getByLabelText('Switch to table view')).toBeInTheDocument();
     expect(within(trailingControls).queryByTestId('column-visibility-control')).toBeNull();
 
-    await user.click(within(trailingControls).getByLabelText('Switch View'));
+    await user.click(within(trailingControls).getByLabelText('Switch to table view'));
 
     expect(screen.getByTestId('profiles-table')).toBeInTheDocument();
     expect(within(trailingControls).getByTestId('column-visibility-control')).toBeInTheDocument();
-    expect(within(trailingControls).getByLabelText('Switch View')).toBeInTheDocument();
+    expect(within(trailingControls).getByLabelText('Switch to grid view')).toBeInTheDocument();
   });
 
   it('passes compactTrailing={false} to DataTableToolbar on narrow mobile viewports', async () => {
@@ -222,7 +222,7 @@ describe('PerformanceProfiles', () => {
     );
 
     const trailingControls = screen.getByTestId('data-table-toolbar-trailing-controls');
-    const switchViewButton = within(trailingControls).getByLabelText('Switch View');
+    const switchViewButton = within(trailingControls).getByLabelText('Switch to table view');
     expect(switchViewButton).toBeInTheDocument();
 
     await user.click(switchViewButton);
@@ -231,7 +231,7 @@ describe('PerformanceProfiles', () => {
       expect.objectContaining({ compactTrailing: false }),
     );
     expect(within(trailingControls).getByTestId('column-visibility-control')).toBeInTheDocument();
-    expect(within(trailingControls).getByLabelText('Switch View')).toBeInTheDocument();
+    expect(within(trailingControls).getByLabelText('Switch to grid view')).toBeInTheDocument();
   });
 
   it('hides toolbar Add button while search is expanded on narrow viewports', async () => {
@@ -256,7 +256,7 @@ describe('PerformanceProfiles', () => {
     const addButtons = screen.getAllByRole('button', { name: 'Add Performance Profile' });
     expect(addButtons).toHaveLength(1);
 
-    await user.click(screen.getByLabelText('Switch View'));
+    await user.click(screen.getByLabelText('Switch to table view'));
     expect(
       within(screen.getByTestId('data-table-toolbar-left-section')).getByRole('button', {
         name: 'Add Performance Profile',

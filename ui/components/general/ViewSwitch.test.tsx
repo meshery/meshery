@@ -49,7 +49,7 @@ describe('ViewSwitch', () => {
     const changeView = vi.fn();
     render(<ViewSwitch view="grid" changeView={changeView} />);
 
-    await user.click(screen.getByRole('button', { name: 'Switch View' }));
+    await user.click(screen.getByRole('button', { name: 'Switch to table view' }));
     expect(changeView).toHaveBeenCalledWith('table');
   });
 
@@ -58,8 +58,20 @@ describe('ViewSwitch', () => {
     const changeView = vi.fn();
     render(<ViewSwitch view="table" changeView={changeView} />);
 
-    await user.click(screen.getByRole('button', { name: 'Switch View' }));
+    await user.click(screen.getByRole('button', { name: 'Switch to grid view' }));
     expect(changeView).toHaveBeenCalledWith('grid');
+  });
+
+  it('names the view it switches to, not the current view', () => {
+    render(<ViewSwitch view="grid" changeView={vi.fn()} />);
+
+    expect(screen.getByRole('button', { name: 'Switch to table view' })).toBeInTheDocument();
+  });
+
+  it('names the grid view while the table view shows', () => {
+    render(<ViewSwitch view="table" changeView={vi.fn()} />);
+
+    expect(screen.getByRole('button', { name: 'Switch to grid view' })).toBeInTheDocument();
   });
 
   it('passes the current view as the icon button value', () => {
