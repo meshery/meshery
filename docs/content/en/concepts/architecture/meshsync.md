@@ -218,7 +218,8 @@ spec:
 
 MeshSync v1.0.3 and earlier need a restart
 (`kubectl -n meshery rollout restart deploy/meshery-meshsync`) for the new filter
-to take effect. Newer releases apply it live.
+to take effect. Newer releases apply it live, as long as the resource existed
+when MeshSync started.
 
 
 {{% alert color="info" title="Still seeing issues?" %}}

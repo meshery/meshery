@@ -189,7 +189,7 @@ Here, ConfigMaps and Secrets are discovered as metadata only, and Deployments ar
 - **Data that Meshery already stored is not removed** when you change a type from `full` to `shallow`.
 - **Meshery UI doesn't show this setting.** Saving a watch-list there leaves `tier-config` in place, but `shallow` still applies only to types in the saved whitelist.
 
-Changes to `depth` apply without a restart. If a `tier-config` that sets `depth` has an error, the result depends on when MeshSync reads it:
+Changes to `depth` apply without a restart, as long as the `MeshSync` resource existed when MeshSync started. If a `tier-config` that sets `depth` has an error, the result depends on when MeshSync reads it:
 
 | When | What MeshSync does |
 | --- | --- |
@@ -441,7 +441,7 @@ On large or busy clusters, tune in this order:
 | `Broker` `spec.service.*` (type, annotations, override) | Live; Service updated in place, endpoint re-derived, MeshSync reconnected |
 | `Broker` `spec.size`, `spec.version` | Operator-driven StatefulSet rollout |
 | `MeshSync` `spec.version`, `spec.size`, `spec.broker` | Operator-driven Deployment update/rollout |
-| `MeshSync` `spec.watch-list` | Edit the [resource the agent reads](#scoping-discovery-with-the-watch-list), then, in MeshSync v1.0.3 and earlier, restart the running MeshSync Deployment by name and namespace. Newer releases apply the change live |
+| `MeshSync` `spec.watch-list` | Edit the [resource the agent reads](#scoping-discovery-with-the-watch-list), then, in MeshSync v1.0.3 and earlier, restart the running MeshSync Deployment by name and namespace. Newer releases apply the change live if the resource existed when MeshSync started |
 | `MeshSync` [discovery depth](#choosing-discovery-depth) (`tier-config`, releases newer than v1.0.3) | Live; MeshSync rebuilds its pipeline automatically |
 | Env vars (`DEBUG`, `MESHSYNC_REDACT_SECRETS`, `MESHSYNC_BROKER_CONTENT_DEDUP`) | Setting them on the Deployment triggers an automatic rollout |
 | CRDs added/removed in the cluster | Live; MeshSync rebuilds its pipeline automatically |

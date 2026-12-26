@@ -175,7 +175,7 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 - **Disconnecting is non-destructive; deleting flushes.** Disconnecting a cluster (or undeploying Meshery's components) leaves every workload untouched and retains the collected inventory - which then goes stale. Deleting the Connection removes the collected inventory from Meshery, though only when it is the last Connection referencing that cluster (several kubeconfig contexts can point at the same cluster). Either way, the cluster itself is unaffected.
 - **Drift is surfaced, not prevented.** Resources changed or created outside Meshery keep flowing into the inventory - that is the design. A design you deployed reflects what you declared; the inventory reflects what is observed. Meshery does not block out-of-band changes, and a design does not "adopt" the live resources it happens to describe.
 - **Operator-mode discovery breadth is watch-list-bounded.** As noted [above](#rbac-what-mesherys-components-can-actually-do), MeshSync can list and watch every resource type in operator mode; what it discovers is what its watch-list names.
-- **Watch-list changes require a MeshSync restart in v1.0.3 and earlier.** Newer releases apply them live.
+- **Watch-list changes require a MeshSync restart in v1.0.3 and earlier.** Newer releases apply them live, but if you create the `MeshSync` resource while MeshSync is running, [restart MeshSync once]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#watch-list-in-embedded-mode" >}}) so that it finds the resource.
 - **The Maintenance connection state is not currently implemented for Kubernetes Connections**, as noted above.
 
 ## Related
