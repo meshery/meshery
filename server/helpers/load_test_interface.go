@@ -17,6 +17,9 @@ import (
 
 // FortioLoadTest is the actual code which invokes Fortio to run the load test
 func FortioLoadTest(opts *models.LoadTestOptions, log logger.Handler) (map[string]interface{}, *periodic.RunnerResults, error) {
+	if opts == nil {
+		return nil, nil, ErrGeneratingLoadTest(fmt.Errorf("load test options are nil"))
+	}
 	defaults := &periodic.DefaultRunnerOptions
 	httpOpts, err := sharedHTTPOptions(opts)
 	if err != nil {
@@ -87,11 +90,17 @@ func FortioLoadTest(opts *models.LoadTestOptions, log logger.Handler) (map[strin
 	var result *periodic.RunnerResults
 	var bd []byte
 	if opts.SupportedLoadTestMethods == 2 {
-		gres, _ := res.(*fgrpc.GRPCRunnerResults)
+		gres, ok := res.(*fgrpc.GRPCRunnerResults)
+		if !ok || gres == nil {
+			return nil, nil, ErrConvertingResultToMap(fmt.Errorf("unexpected gRPC runner result type %T", res))
+		}
 		bd, err = json.Marshal(gres)
 		result = gres.Result()
 	} else {
-		hres, _ := res.(*fhttp.HTTPRunnerResults)
+		hres, ok := res.(*fhttp.HTTPRunnerResults)
+		if !ok || hres == nil {
+			return nil, nil, ErrConvertingResultToMap(fmt.Errorf("unexpected HTTP runner result type %T", res))
+		}
 		bd, err = json.Marshal(hres)
 		result = hres.Result()
 	}
@@ -130,18 +139,36 @@ func (r *HTTPRunnerResults) UnmarshalJSON(data []byte) error {
 	r.RequestedQPS = fmt.Sprint(rr.RequestedQPS)
 
 	updatedMap := make(map[int]int64)
-	marshalledMap := rr.RetCodes.(map[string]interface{})
-
-	for k, v := range marshalledMap {
-		key, _ := strconv.Atoi(k)
-		val, ok := v.(uint64)
-		if ok {
-			updatedMap[key] = int64(val)
+	if rr.RetCodes != nil {
+		marshalledMap, ok := rr.RetCodes.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("invalid RetCodes field type %T", rr.RetCodes)
+		}
+		for k, v := range marshalledMap {
+			key, err := strconv.Atoi(k)
+			if err != nil {
+				return fmt.Errorf("invalid RetCodes key %q: %w", k, err)
+			}
+			switch val := v.(type) {
+			case float64:
+				updatedMap[key] = int64(val)
+			case int64:
+				updatedMap[key] = val
+			case uint64:
+				updatedMap[key] = int64(val)
+			default:
+				return fmt.Errorf("invalid RetCodes count type %T for status %q", v, k)
+			}
 		}
 	}
 
-	duration := rr.ActualDuration.(float64)
-	r.ActualDuration = time.Duration(duration * 1e9)
+	if rr.ActualDuration != nil {
+		duration, ok := rr.ActualDuration.(float64)
+		if !ok {
+			return fmt.Errorf("invalid ActualDuration field type %T", rr.ActualDuration)
+		}
+		r.ActualDuration = time.Duration(duration * 1e9)
+	}
 	r.RetCodes = updatedMap
 	return nil
 }
@@ -149,6 +176,9 @@ func (r *HTTPRunnerResults) UnmarshalJSON(data []byte) error {
 // sharedHTTPOptions is the flag->httpoptions transfer code shared between
 // fortio_main and fcurl.
 func sharedHTTPOptions(opts *models.LoadTestOptions) (*fhttp.HTTPOptions, error) {
+	if opts == nil {
+		return nil, fmt.Errorf("load test options are nil")
+	}
 	url := strings.TrimLeft(opts.URL, " \t\r\n")
 	httpOpts := fhttp.HTTPOptions{}
 	httpOpts.URL = url
