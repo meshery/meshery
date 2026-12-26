@@ -34,7 +34,7 @@ const ControllersConfigDefaultsSettingKey = "controllers_config_defaults"
 // GetSystemSetting reads a raw setting value. The second return reports
 // whether the key exists.
 func GetSystemSetting(dbHandler *database.Handler, key string) (string, bool, error) {
-	if dbHandler == nil {
+	if dbHandler == nil || dbHandler.DB == nil || dbHandler.Mutex == nil {
 		return "", false, ErrSystemSettings(ErrDBConnection)
 	}
 	dbHandler.Lock()

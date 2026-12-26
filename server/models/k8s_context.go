@@ -780,6 +780,140 @@ func ReconcileK8sContextServerID(provider Provider, token string, k8sContext K8s
 	return nil
 }
 
+// UpdateK8sContextMetadataIfManaged persists observed kubernetesServerId and
+// version onto an existing connection (and local k8s_contexts row when backed
+// by a local DB) without creating a new connection or overwriting status.
+// On a local provider with a DB persister, the connections update is gated on
+// status IN managedStatuses. On a remote provider (or in-memory test provider),
+// it falls back to reading the existing connection and calling
+// UpdateConnectionById only if its status is still in managedStatuses and the
+// metadata actually changed.
+func UpdateK8sContextMetadataIfManaged(provider Provider, token string, k8sContext K8sContext, managedStatuses []connections.ConnectionStatus) error {
+	if provider == nil {
+		return nil
+	}
+	connectionID := uuid.FromStringOrNil(k8sContext.ConnectionID)
+	if connectionID == uuid.Nil {
+		return nil
+	}
+	var serverID string
+	if k8sContext.KubernetesServerID != nil && *k8sContext.KubernetesServerID != uuid.Nil {
+		serverID = k8sContext.KubernetesServerID.String()
+	}
+	version := k8sContext.Version
+	if serverID == "" && version == "" {
+		return nil
+	}
+
+	isManaged := func(status connections.ConnectionStatus) bool {
+		for _, s := range managedStatuses {
+			if status == s {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Local DB path: update k8s_contexts and connections.metadata without
+	// touching connections.status. RemoteProvider also carries a GenericPersister
+	// for local MeshSync data, so gate on LocalProviderType explicitly.
+	if provider.GetProviderType() == LocalProviderType {
+		if db := provider.GetGenericPersister(); db != nil && db.DB != nil {
+		var conn connections.Connection
+		if err := db.DB.Where("id = ? AND deleted_at IS NULL", connectionID).First(&conn).Error; err != nil {
+			if stderrors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return ErrReconcileServerID(err)
+		}
+		if !isManaged(conn.Status) {
+			return nil
+		}
+		metadata := conn.Metadata
+		if metadata == nil {
+			metadata = map[string]interface{}{}
+		}
+		changed := false
+		if serverID != "" {
+			if persisted, _ := metadata["kubernetesServerId"].(string); persisted != serverID {
+				metadata["kubernetesServerId"] = serverID
+				changed = true
+			}
+		}
+		if version != "" {
+			if persisted, _ := metadata["version"].(string); persisted != version {
+				metadata["version"] = version
+				changed = true
+			}
+		}
+		if changed {
+			rawMeta, err := json.Marshal(metadata)
+			if err != nil {
+				return ErrReconcileServerID(err)
+			}
+			if err := db.DB.Model(&connections.Connection{}).
+				Where("id = ? AND deleted_at IS NULL AND status IN ?", connectionID, managedStatuses).
+				UpdateColumn("metadata", string(rawMeta)).Error; err != nil {
+				return ErrReconcileServerID(err)
+			}
+		}
+		// Keep local k8s_contexts table in sync for LoadAllK8sContext / GetK8sContexts.
+		k8sUpdates := map[string]interface{}{}
+		if serverID != "" {
+			k8sUpdates["kubernetes_server_id"] = k8sContext.KubernetesServerID
+		}
+		if version != "" {
+			k8sUpdates["version"] = version
+		}
+		if len(k8sUpdates) > 0 && db.DB.Migrator().HasTable(&K8sContext{}) {
+			_ = db.DB.Model(&K8sContext{}).
+				Where("connection_id = ?", connectionID.String()).
+				Updates(k8sUpdates).Error
+		}
+			return nil
+		}
+	}
+
+	// Remote / mock provider path: best-effort existing-row metadata backfill.
+	connection, _, err := provider.GetConnectionByID(token, connectionID)
+	if err != nil {
+		return ErrReconcileServerID(err)
+	}
+	if connection == nil || !isManaged(connection.Status) {
+		return nil
+	}
+	metadata := connection.Metadata
+	if metadata == nil {
+		metadata = map[string]interface{}{}
+	}
+	changed := false
+	if serverID != "" {
+		if persisted, _ := metadata["kubernetesServerId"].(string); persisted != serverID {
+			metadata["kubernetesServerId"] = serverID
+			changed = true
+		}
+	}
+	if version != "" {
+		if persisted, _ := metadata["version"].(string); persisted != version {
+			metadata["version"] = version
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	payload := &connections.ConnectionPayload{
+		ID:       connectionID,
+		Kind:     connection.Kind,
+		MetaData: metadata,
+		Status:   connection.Status,
+	}
+	if _, err := provider.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
+		return ErrReconcileServerID(err)
+	}
+	return nil
+}
+
 // FlushMeshSyncData will flush the meshsync data for the passed kubernetes contextID.
 // Resource deletion proceeds even when no active user ID is present in context,
 // preventing stale cluster resources from leaking on background or unauthenticated deletions.

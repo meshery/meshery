@@ -440,6 +440,9 @@ func (mch *MesheryControllersHelper) getControllersConfig() *controllersconfig.M
 // because the override is unreadable or because the defaults store failed, and
 // no resolution is returned.
 func (mch *MesheryControllersHelper) ResolveControllersConfigForConnection(metadata core.Map) (merged, effective *controllersconfig.MesheryControllersConfig, err error) {
+	if mch == nil || mch.dbHandler == nil {
+		return nil, nil, ErrDBConnection
+	}
 	override, overrideErr := connections.ControllersConfigFromMetadata(metadata)
 	if overrideErr != nil {
 		return nil, nil, fmt.Errorf("controllers configuration override is unreadable: %w", overrideErr)
