@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 )
@@ -77,6 +79,10 @@ func (p *notFoundProbeTestProvider) GetProviderURL() string {
 
 func (p *notFoundProbeTestProvider) GetProviderType() models.ProviderType {
 	return models.LocalProviderType
+}
+
+func (p *notFoundProbeTestProvider) GetGenericPersister() *database.Handler {
+	return nil
 }
 
 func (p *notFoundProbeTestProvider) PersistEvent(event events.Event, token string) (models.PersistedEvent, error) {
@@ -249,6 +255,78 @@ func (a *resolvingProbeAction) ExecuteOnExit(context.Context, interface{}, inter
 func newNotFoundProbeFixture(t *testing.T, probeAction machines.Action) (*Handler, *notFoundProbeTestProvider, *fakeClock, core.Uuid, *models.User, chan interface{}) {
 	t.Helper()
 
+	var (
+		reachable bool
+		probed    chan struct{}
+		seen      chan string
+	)
+	switch a := probeAction.(type) {
+	case *resolvingProbeAction:
+		reachable = true
+		probed = a.probed
+	case *probeCountingAction:
+		reachable = false
+		probed = a.probed
+	case *contextCapturingAction:
+		reachable = true
+		probed = a.probed
+		seen = a.seen
+	default:
+		t.Fatalf("unsupported probeAction type %T", probeAction)
+	}
+
+	clusterUID := uuid.Must(uuid.NewV4()).String()
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/namespaces/kube-system":
+			if seen != nil {
+				select {
+				case seen <- srv.URL:
+				default:
+				}
+			}
+			if probed != nil {
+				select {
+				case probed <- struct{}{}:
+				default:
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if !reachable {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("unreachable"))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"metadata": map[string]string{"uid": clusterUID},
+			})
+		case "/version":
+			w.Header().Set("Content-Type", "application/json")
+			if !reachable {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("unreachable"))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"major":      "1",
+				"minor":      "30",
+				"gitVersion": "v1.30.0",
+			})
+		case "/livez":
+			if !reachable {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("not live"))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
 	connectionID := uuid.Must(uuid.NewV4())
 	clock := &fakeClock{now: time.Now()}
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
@@ -259,6 +337,9 @@ func newNotFoundProbeFixture(t *testing.T, probeAction machines.Action) (*Handle
 		ID:           connectionID.String(),
 		Name:         "dead-ctx",
 		ConnectionID: connectionID.String(),
+		Server:       srv.URL,
+		Auth:         sql.Map{"name": "dead-user", "user": sql.Map{"token": "dead-token"}},
+		Cluster:      sql.Map{"name": "dead-cluster", "cluster": sql.Map{"server": srv.URL}},
 	}
 	page, err := json.Marshal(models.MesheryK8sContextPage{
 		Page:       0,
@@ -274,54 +355,45 @@ func newNotFoundProbeFixture(t *testing.T, probeAction machines.Action) (*Handle
 		notFoundPage:   page,
 		filterByStatus: true,
 		connection: &connections.Connection{
-			ID:     connectionID,
-			Name:   "dead-cluster",
-			Kind:   "kubernetes",
-			Status: connections.NOTFOUND,
+			ID:       connectionID,
+			Name:     "dead-cluster",
+			Kind:     "kubernetes",
+			Status:   connections.NOTFOUND,
+			Metadata: map[string]interface{}{},
 		},
 	}
 
 	tracker := &machines.ConnectionToStateMachineInstanceTracker{
 		ConnectToInstanceMap: map[uuid.UUID]*machines.StateMachine{},
 	}
-	tracker.Add(connectionID, &machines.StateMachine{
-		ID:                 connectionID,
-		Name:               "kubernetes",
-		ConditionComponent: "k8s-connection",
-		InitialState:       machines.InitialState,
-		CurrentState:       machines.NOTFOUND,
-		PreviousState:      machines.DISCOVERED,
-		Log:                newTestLogger(t),
-		Provider:           provider,
-		Context:            &kubernetes.MachineCtx{MesheryCtrlsHelper: &models.MesheryControllersHelper{}},
-		States: machines.States{
-			machines.InitialState: machines.State{Events: machines.Events{machines.Discovery: machines.DISCOVERED}},
-			machines.DISCOVERED: machines.State{
-				Events: machines.Events{machines.Register: machines.REGISTERED, machines.NotFound: machines.NOTFOUND},
-				Action: probeAction,
-			},
-			machines.REGISTERED: machines.State{
-				Events: machines.Events{machines.Connect: machines.CONNECTED, machines.NotFound: machines.NOTFOUND},
-				Action: &nextEventAction{next: machines.Connect},
-			},
-			machines.CONNECTED: machines.State{
-				Events: machines.Events{machines.Disconnect: machines.DISCONNECTED, machines.NotFound: machines.NOTFOUND},
-				Action: &nextEventAction{next: machines.NoOp},
-			},
-			machines.NOTFOUND: machines.State{
-				Events: machines.Events{machines.Discovery: machines.DISCOVERED},
-				Action: &nextEventAction{next: machines.NoOp},
-			},
-		},
-	})
+	log := newTestLogger(t)
+	inst, err := kubernetes.New(connectionID.String(), user.ID, log)
+	if err != nil {
+		t.Fatalf("kubernetes.New: %v", err)
+	}
+	inst.AssignProvider(provider)
+	mCtx := &kubernetes.MachineCtx{
+		K8sContext:      *notFoundCtx,
+		OperatorTracker: models.NewOperatorTracker(true),
+	}
+	if _, err := inst.Start(context.Background(), mCtx, log, kubernetes.AssignInitialCtx); err != nil {
+		t.Fatalf("inst.Start: %v", err)
+	}
+	mCtx.MesheryCtrlsHelper = nil
+	inst.CurrentState = machines.NOTFOUND
+	inst.PreviousState = machines.DISCOVERED
+	tracker.Add(connectionID, inst)
 
 	broadcaster := models.NewBroadcaster("test")
 	broadcastCh, unsubscribe := broadcaster.Subscribe(user.ID)
 	t.Cleanup(unsubscribe)
 
 	h := &Handler{
-		config:                                  &models.HandlerConfig{EventBroadcaster: broadcaster},
-		log:                                     newTestLogger(t),
+		config: &models.HandlerConfig{
+			EventBroadcaster: broadcaster,
+			OperatorTracker:  models.NewOperatorTracker(true),
+		},
+		log:                                     log,
 		ConnectionToStateMachineInstanceTracker: tracker,
 		notFoundProbeThrottle:                   newNotFoundProbeThrottle(clock.Now, notFoundProbeInterval),
 	}
@@ -774,6 +846,35 @@ func TestK8sFSMMiddlewareProbeRefreshesChangedCredentials(t *testing.T) {
 	action := &contextCapturingAction{probed: probed, seen: seen}
 	h, provider, _, connectionID, user, _ := newNotFoundProbeFixture(t, action)
 
+	var newSrv *httptest.Server
+	newClusterUID := uuid.Must(uuid.NewV4()).String()
+	newSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/namespaces/kube-system":
+			select {
+			case seen <- newSrv.URL:
+			default:
+			}
+			select {
+			case probed <- struct{}{}:
+			default:
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"metadata": map[string]string{"uid": newClusterUID},
+			})
+		case "/version":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"major": "1", "minor": "30", "gitVersion": "v1.30.0"})
+		case "/livez":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer newSrv.Close()
+
 	// GenerateKubeConfig consumes the cluster/auth blocks as kubeconfig
 	// named entries: the cluster block carries the server under a nested
 	// "cluster" key and the auth block carries credentials under a nested
@@ -782,9 +883,9 @@ func TestK8sFSMMiddlewareProbeRefreshesChangedCredentials(t *testing.T) {
 		ID:           connectionID.String(),
 		Name:         "dead-ctx",
 		ConnectionID: connectionID.String(),
-		Server:       "https://new:6443",
+		Server:       newSrv.URL,
 		Auth:         sql.Map{"name": "new-user", "user": sql.Map{"token": "new-token"}},
-		Cluster:      sql.Map{"name": "new-cluster", "cluster": sql.Map{"server": "https://new:6443", "insecure-skip-tls-verify": true}},
+		Cluster:      sql.Map{"name": "new-cluster", "cluster": sql.Map{"server": newSrv.URL}},
 	}
 	setNotFoundPage(t, provider, newCtx)
 
@@ -812,8 +913,8 @@ func TestK8sFSMMiddlewareProbeRefreshesChangedCredentials(t *testing.T) {
 
 	select {
 	case server := <-seen:
-		if server != "https://new:6443" {
-			t.Errorf("probe ran against server %q, want %q (the refreshed credentials)", server, "https://new:6443")
+		if server != newSrv.URL {
+			t.Errorf("probe ran against server %q, want %q (the refreshed credentials)", server, newSrv.URL)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("probe action never reported the server it ran against")
@@ -891,14 +992,13 @@ func TestK8sFSMMiddlewareProbeSkipsRefreshFailure(t *testing.T) {
 func TestK8sFSMMiddlewareSkipsConnectedNotFoundContext(t *testing.T) {
 	probed := make(chan struct{}, 16)
 	action := &probeCountingAction{probed: probed}
-	h, provider, _, connectionID, user, _ := newNotFoundProbeFixture(t, action)
+	h, provider, _, _, user, _ := newNotFoundProbeFixture(t, action)
 
-	connected := []*models.K8sContext{{
-		ID:           connectionID.String(),
-		Name:         "dead-ctx",
-		ConnectionID: connectionID.String(),
-	}}
-	runFSMWithConnected(t, h, provider, user, connected)
+	var page models.MesheryK8sContextPage
+	if err := json.Unmarshal(provider.notFoundPage, &page); err != nil {
+		t.Fatalf("unmarshal notFoundPage: %v", err)
+	}
+	runFSMWithConnected(t, h, provider, user, page.Contexts)
 
 	// The NOTFOUND list still loads once.
 	if got := provider.getContextsCallCount(); got != 1 {
