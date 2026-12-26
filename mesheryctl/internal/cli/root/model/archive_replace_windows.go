@@ -23,11 +23,11 @@ func replaceArchive(staged, destination string, existing bool) error {
 		// Keep DELETE access acquired before the final DACL can deny reopening.
 		h, err := windows.CreateFile(path, windows.DELETE|windows.WRITE_DAC, 0, nil, windows.OPEN_EXISTING, 0, 0)
 		if err != nil {
-			return err
+			return fmt.Errorf("opening staged archive for publication: %w", err)
 		}
 		defer windows.CloseHandle(h)
 		if err := renameArchiveHandle(h, destination); err != nil {
-			return err
+			return fmt.Errorf("publishing staged archive: %w", err)
 		}
 		if err := setArchiveInheritance(h, destination); err != nil {
 			remove := byte(1)
@@ -99,20 +99,23 @@ func renameArchiveHandle(h windows.Handle, destination string) error {
 func inheritArchiveDACL(h windows.Handle, destination string) error {
 	probe, err := os.CreateTemp(filepath.Dir(destination), ".meshery-acl-*")
 	if err != nil {
-		return err
+		return fmt.Errorf("creating destination ACL probe: %w", err)
 	}
 	probePath := probe.Name()
 	defer os.Remove(probePath)
 	if err := probe.Close(); err != nil {
-		return err
+		return fmt.Errorf("closing destination ACL probe: %w", err)
 	}
 	sd, err := windows.GetNamedSecurityInfo(probePath, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading destination ACL probe security info: %w", err)
 	}
 	acl, _, err := sd.DACL()
 	if err != nil {
-		return err
+		return fmt.Errorf("reading destination ACL probe DACL: %w", err)
 	}
-	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	if err := windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		return fmt.Errorf("setting inherited archive DACL: %w", err)
+	}
+	return nil
 }
