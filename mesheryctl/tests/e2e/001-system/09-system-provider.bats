@@ -114,3 +114,51 @@ assert_provider_error() {
     run "$MESHERYCTL_BIN" --config "$config" system provider set first second
     assert_provider_error "too many arguments" "Usage: mesheryctl system provider set [provider]"
 }
+
+# bats test_tags=system:provider
+@test "[cut=System][tg=Provider Management] mesheryctl system provider reset clears the active context provider" {
+    run "$MESHERYCTL_BIN" --config "$config" system provider reset
+    assert_success
+    assert_output --partial "Provider has been reset."
+
+    run "$MESHERYCTL_BIN" --config "$config" system provider view --all
+    assert_success
+    assert_output $'Context: alpha\nProvider: Local\n\nContext: local\nProvider: \n\nCurrent Context: local'
+
+    run "$MESHERYCTL_BIN" --config "$config" system context view
+    assert_success
+    assert_line "Current Context: local"
+    assert_line "endpoint: http://localhost:9081"
+    assert_line "platform: docker"
+    refute_line --regexp '^provider:'
+}
+
+# bats test_tags=system:provider
+@test "[cut=System][tg=Provider Management] mesheryctl system provider reset -c clears only the targeted context provider" {
+    run "$MESHERYCTL_BIN" --config "$config" system provider reset -c alpha
+    assert_success
+    assert_output --partial "Provider has been reset."
+
+    run "$MESHERYCTL_BIN" --config "$config" system provider view --all
+    assert_success
+    assert_output $'Context: alpha\nProvider: \n\nContext: local\nProvider: Meshery\n\nCurrent Context: local'
+
+    run "$MESHERYCTL_BIN" --config "$config" system context view -c alpha
+    assert_success
+    assert_line "Current Context: alpha"
+    assert_line "endpoint: http://localhost:9082"
+    assert_line "platform: kubernetes"
+    refute_line --regexp '^provider:'
+}
+
+# bats test_tags=system:provider
+@test "[cut=System][tg=Provider Management] mesheryctl system provider reset rejects a nonexistent context" {
+    run "$MESHERYCTL_BIN" --config "$config" system provider reset --context missing
+    assert_provider_error "current context missing does not exist"
+}
+
+# bats test_tags=system:provider
+@test "[cut=System][tg=Provider Management] mesheryctl system provider reset rejects extra arguments" {
+    run "$MESHERYCTL_BIN" --config "$config" system provider reset extra
+    assert_provider_error "too many arguments specified" "Usage: mesheryctl system provider reset"
+}
