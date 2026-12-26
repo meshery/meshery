@@ -22,8 +22,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/clusters"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
@@ -39,10 +41,13 @@ var designUndeployCmd = &cobra.Command{
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/undeploy`,
 	Example: `
 // Undeploy design by providing its ID (or unique ID prefix)
-mesheryctl design undeploy [design-id]
+mesheryctl design undeploy [design-id] --contexts [connection-id]
 
 // Undeploy design by providing file path or URL
-mesheryctl design undeploy -f [file | URL]
+mesheryctl design undeploy -f [file | URL] --contexts [connection-id]
+
+// Undeploy design from every cluster connected to Meshery Server without a prompt
+mesheryctl design undeploy -f [file | URL] --contexts all --yes
 	`,
 
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -73,6 +78,11 @@ mesheryctl design undeploy -f [file | URL]
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			return err
+		}
+
+		targets, err := clusters.Select(cmd)
 		if err != nil {
 			return err
 		}
@@ -127,7 +137,16 @@ mesheryctl design undeploy -f [file | URL]
 			}
 		}
 
-		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy"
+		confirmed, err := clusters.ConfirmRemoval(fmt.Sprintf("Design %q will be undeployed", designTarget(args)), targets)
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			utils.Log.Info("Undeploy cancelled")
+			return nil
+		}
+
+		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy?" + clusters.Query(targets)
 		payloadBytes, err := json.Marshal(payload)
 		if err != nil {
 			return utils.ErrMarshal(err)
@@ -160,6 +179,16 @@ mesheryctl design undeploy -f [file | URL]
 	},
 }
 
+// designTarget names the design an undeploy acts on, for the confirmation prompt.
+func designTarget(args []string) string {
+	if len(args) > 0 {
+		return strings.TrimSpace(args[0])
+	}
+	return filepath.Base(file)
+}
+
 func init() {
 	designUndeployCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file or URL")
+	designUndeployCmd.Flags().BoolVarP(&utils.SilentFlag, "yes", "y", false, "(optional) assume yes for user interactive prompts.")
+	clusters.AddFlag(designUndeployCmd)
 }

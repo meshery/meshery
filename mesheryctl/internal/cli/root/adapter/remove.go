@@ -18,8 +18,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/clusters"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
-	"github.com/meshery/meshery/mesheryctl/internal/cli/root/design"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -53,11 +53,15 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			contextIDs, err := design.ConfirmClusterRemoval(fmt.Sprintf("Adapter '%s' will be removed", strings.ToLower(meshName)))
+			targets, err := clusters.Select(cmd)
 			if err != nil {
 				return err
 			}
-			if len(contextIDs) == 0 {
+			confirmed, err := clusters.ConfirmRemoval(fmt.Sprintf("Adapter '%s' will be removed", strings.ToLower(meshName)), targets)
+			if err != nil {
+				return err
+			}
+			if !confirmed {
 				utils.Log.Info("Remove cancelled")
 				return nil
 			}
@@ -69,7 +73,7 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 			}
 
 			s.Start()
-			_, err = sendOperationRequest(mctlCfg, strings.ToLower(meshName), true, "null", contextIDs)
+			_, err = sendOperationRequest(mctlCfg, strings.ToLower(meshName), true, "null", targets)
 			if err != nil {
 				s.Stop()
 				return ErrSendOperation(err)
@@ -87,4 +91,5 @@ func init() {
 		&namespace, "namespace", "n", "default",
 		"Kubernetes namespace where the mesh is deployed",
 	)
+	clusters.AddFlag(removeCmd)
 }

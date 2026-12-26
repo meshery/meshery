@@ -23,6 +23,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/clusters"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
@@ -63,16 +64,16 @@ var deleteCmd = &cobra.Command{
 	},
 	Example: `
 // delete a design file
-mesheryctl design delete [file | URL]
+mesheryctl design delete [file | URL] --contexts [connection-id]
 
 // delete a design by ID
 mesheryctl design delete [ID]
 
 // delete a design using --file
-mesheryctl design delete -f [file | URL]
+mesheryctl design delete -f [file | URL] --contexts [connection-id]
 
 // delete a design file without an interactive prompt
-mesheryctl design delete -f [file | URL] --yes
+mesheryctl design delete -f [file | URL] --contexts [connection-id] --yes
 	`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var req *http.Request
@@ -111,6 +112,9 @@ mesheryctl design delete -f [file | URL] --yes
 
 		// Delete the pattern using the id
 		if isID {
+			if cmd.Flags().Changed("contexts") {
+				return utils.ErrInvalidArgument(fmt.Errorf("--contexts targets Kubernetes clusters, and deleting a design by ID contacts none"))
+			}
 			err := utils.DeleteConfiguration(mctlCfg.GetBaseMesheryURL(), pattern, "pattern")
 			if err != nil {
 				if errors.GetCode(err) == utils.ErrNotFoundCode {
@@ -121,6 +125,11 @@ mesheryctl design delete -f [file | URL] --yes
 			utils.Log.Info("Design ", args[0], " deleted")
 			return nil
 		}
+		targets, err := clusters.Select(cmd)
+		if err != nil {
+			return err
+		}
+
 		var patternFileByt []byte
 		// If file path not a valid URL, treat it like a local file path
 		if !utils.IsValidUrl(targetFile) {
@@ -138,15 +147,16 @@ mesheryctl design delete -f [file | URL] --yes
 			}
 		}
 
-		contextIDs, err := confirmClusterRemoval(targetFile, patternFileByt)
+		confirmed, err := clusters.ConfirmRemoval(fmt.Sprintf("Design %s will be deleted", designFileName(targetFile)), targets)
 		if err != nil {
 			return err
 		}
-		if len(contextIDs) == 0 {
+		if !confirmed {
 			utils.Log.Info("Delete cancelled")
 			return nil
 		}
-		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy?" + utils.ContextsQuery(contextIDs)
+
+		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy?" + clusters.Query(targets)
 
 		// The server decodes this endpoint's body as a JSON
 		// MesheryPatternFileDeployPayload, so send the design the same way
@@ -183,4 +193,5 @@ mesheryctl design delete -f [file | URL] --yes
 func init() {
 	deleteCmd.Flags().BoolVarP(&utils.SilentFlag, "yes", "y", false, "(optional) assume yes for user interactive prompts.")
 	deleteCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file")
+	clusters.AddFlag(deleteCmd)
 }

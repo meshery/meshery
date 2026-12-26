@@ -34,11 +34,13 @@ func TestDeployDeploysTheExactNameDesignFromThePageTwo(t *testing.T) {
 	utils.TokenFlag = utils.GetToken(t)
 	base := testContext.BaseURL
 
+	mockClusters(t, base)
+
 	httpmock.RegisterResponder("GET", base+"/api/pattern?populate=pattern_file&search=nginx", httpmock.NewStringResponder(http.StatusOK, read("design.search.page0.response.golden")))
 	httpmock.RegisterResponder("GET", base+"/api/pattern?page=1&populate=pattern_file&search=nginx", httpmock.NewStringResponder(http.StatusOK, read("design.search.page1.response.golden")))
 
 	var deployBody []byte
-	httpmock.RegisterResponder("POST", base+"/api/pattern/deploy", func(req *http.Request) (*http.Response, error) {
+	httpmock.RegisterResponder("POST", base+"/api/pattern/deploy?"+clustersQuery, func(req *http.Request) (*http.Response, error) {
 		payload, err := io.ReadAll(req.Body)
 		if err != nil {
 			return nil, err
@@ -47,6 +49,8 @@ func TestDeployDeploysTheExactNameDesignFromThePageTwo(t *testing.T) {
 		return httpmock.NewStringResponse(http.StatusOK, read("deploy.designdeploy.response.golden")), nil
 	})
 
+	require.NoError(t, deployDesignCmd.Flags().Set("contexts", "all"))
+	defer func() { _ = deployDesignCmd.Flags().Set("contexts", "") }()
 	require.NoError(t, deployDesignCmd.RunE(deployDesignCmd, []string{"nginx"}))
 
 	var deployed struct {

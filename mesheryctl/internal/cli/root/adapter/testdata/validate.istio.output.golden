@@ -1,3 +1,6 @@
 Verifying prerequisites...
 verified prerequisites
 Starting cloud and cloud native infrastructure validation...
+Target clusters:
+  east (https://east.example.com:6443)
+  west (https://west.example.com:6443)

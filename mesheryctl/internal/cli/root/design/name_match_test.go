@@ -22,28 +22,28 @@ func TestDesignByNameRejectsSubstringMatch(t *testing.T) {
 	}
 	currDir := filepath.Dir(filename)
 
-	urls := []utils.MockURL{
-		{Method: "GET", URL: testContext.BaseURL + "/api/pattern?populate=pattern_file&search=nginx", Response: "deploy.substringMatch.response.golden", ResponseCode: 200},
-		{Method: "POST", URL: testContext.BaseURL + "/api/pattern/deploy", Response: "deploy.designdeploy.response.golden", ResponseCode: 200},
-	}
+	urls := append(clustersURLs(testContext.BaseURL),
+		utils.MockURL{Method: "GET", URL: testContext.BaseURL + "/api/pattern?populate=pattern_file&search=nginx", Response: "deploy.substringMatch.response.golden", ResponseCode: 200},
+		utils.MockURL{Method: "POST", URL: testContext.BaseURL + "/api/pattern/deploy?" + clustersQuery, Response: "deploy.designdeploy.response.golden", ResponseCode: 200},
+	)
 	tests := []utils.MesheryMultiURLCommamdTest{
 		{
 			Name:          "given only nginx-prod is stored when design deploy nginx then report not found",
-			Args:          []string{"deploy", "nginx"},
+			Args:          []string{"deploy", "nginx", "--contexts", "all"},
 			URLs:          urls,
 			ExpectError:   true,
 			ExpectedError: ErrDesignNotFound("nginx"),
 		},
 		{
 			Name:          "given only nginx-prod is stored when design apply nginx then report not found",
-			Args:          []string{"apply", "nginx"},
+			Args:          []string{"apply", "nginx", "--contexts", "all"},
 			URLs:          urls,
 			ExpectError:   true,
 			ExpectedError: ErrDesignNotFound("nginx"),
 		},
 		{
 			Name:          "given whitespace around an unmatched apply name then report the trimmed name",
-			Args:          []string{"apply", " nginx "},
+			Args:          []string{"apply", " nginx ", "--contexts", "all"},
 			URLs:          urls,
 			ExpectError:   true,
 			ExpectedError: ErrDesignNotFound("nginx"),
@@ -63,23 +63,23 @@ func TestDesignByNameFindsExactMatchOnSecondPage(t *testing.T) {
 	}
 	currDir := filepath.Dir(filename)
 
-	searchURLs := []utils.MockURL{
-		{Method: "GET", URL: testContext.BaseURL + "/api/pattern?populate=pattern_file&search=nginx", Response: "design.search.page0.response.golden", ResponseCode: 200},
-		{Method: "GET", URL: testContext.BaseURL + "/api/pattern?page=1&populate=pattern_file&search=nginx", Response: "design.search.page1.response.golden", ResponseCode: 200},
-	}
+	searchURLs := append(clustersURLs(testContext.BaseURL),
+		utils.MockURL{Method: "GET", URL: testContext.BaseURL + "/api/pattern?populate=pattern_file&search=nginx", Response: "design.search.page0.response.golden", ResponseCode: 200},
+		utils.MockURL{Method: "GET", URL: testContext.BaseURL + "/api/pattern?page=1&populate=pattern_file&search=nginx", Response: "design.search.page1.response.golden", ResponseCode: 200},
+	)
 	withDeploy := func(response string) []utils.MockURL {
-		return append(slices.Clone(searchURLs), utils.MockURL{Method: "POST", URL: testContext.BaseURL + "/api/pattern/deploy", Response: response, ResponseCode: 200})
+		return append(slices.Clone(searchURLs), utils.MockURL{Method: "POST", URL: testContext.BaseURL + "/api/pattern/deploy?" + clustersQuery, Response: response, ResponseCode: 200})
 	}
 	tests := []utils.MesheryMultiURLCommamdTest{
 		{
 			Name:             "given nginx is on the second page when design deploy nginx then design is deployed",
-			Args:             []string{"deploy", "nginx"},
+			Args:             []string{"deploy", "nginx", "--contexts", "all"},
 			URLs:             withDeploy("deploy.designdeploy.response.golden"),
 			ExpectedResponse: "deploy.output.golden",
 		},
 		{
 			Name:             "given nginx is on the second page when design apply nginx then design is applied",
-			Args:             []string{"apply", "nginx"},
+			Args:             []string{"apply", "nginx", "--contexts", "all"},
 			URLs:             withDeploy("apply.designDeploy.response.golden"),
 			ExpectedResponse: "apply.output.golden",
 		},

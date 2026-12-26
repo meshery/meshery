@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/clusters"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
@@ -51,10 +52,13 @@ var applyCmd = &cobra.Command{
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/apply`,
 	Example: `
 // apply a design file
-mesheryctl design apply -f [file | URL]
+mesheryctl design apply -f [file | URL] --contexts [connection-id]
 
 // deploy a saved design
-mesheryctl design apply [design-name]
+mesheryctl design apply [design-name] --contexts [connection-id]
+
+// apply a design file to every cluster connected to Meshery Server
+mesheryctl design apply -f [file | URL] --contexts all
 	`,
 	Annotations: linkDocPatternApply,
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -90,7 +94,12 @@ func runApply(newSpinner func(string) applySpinner) func(*cobra.Command, []strin
 			return err
 		}
 
-		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy?" + utils.AllK8sContextsQuery
+		targets, err := clusters.Select(cmd)
+		if err != nil {
+			return err
+		}
+
+		deployURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern/deploy?" + clusters.Query(targets)
 		patternURL := mctlCfg.GetBaseMesheryURL() + "/api/pattern"
 
 		// pattern name has been passed
@@ -244,4 +253,5 @@ func multiplePatternsConfirmation(profiles []models.MesheryPattern) (int, error)
 func init() {
 	applyCmd.Flags().StringVarP(&file, "file", "f", "", "Path to design file")
 	applyCmd.Flags().BoolVarP(&skipSave, "skip-save", "", false, "Skip saving a design")
+	clusters.AddFlag(applyCmd)
 }

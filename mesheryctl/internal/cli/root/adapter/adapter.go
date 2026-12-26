@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/manifoldco/promptui"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/clusters"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/spf13/cobra"
@@ -168,12 +169,8 @@ func parseAndValidateMesh(mctlCfg *config.MesheryCtlConfig, args []string) error
 	return validateAdapter(mctlCfg, meshName)
 }
 
-func sendOperationRequest(mctlCfg *config.MesheryCtlConfig, query string, delete bool, spec string, contextIDs []string) (string, error) {
-	contexts := utils.AllK8sContextsQuery
-	if len(contextIDs) > 0 {
-		contexts = utils.ContextsQuery(contextIDs)
-	}
-	path := mctlCfg.GetBaseMesheryURL() + "/api/system/adapter/operation?" + contexts
+func sendOperationRequest(mctlCfg *config.MesheryCtlConfig, query string, delete bool, spec string, targets []clusters.Target) (string, error) {
+	path := mctlCfg.GetBaseMesheryURL() + "/api/system/adapter/operation?" + clusters.Query(targets)
 	method := "POST"
 	data := url.Values{}
 	data.Set("adapter", adapterURL)

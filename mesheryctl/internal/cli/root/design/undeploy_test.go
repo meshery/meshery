@@ -37,65 +37,65 @@ func TestUndeployCmd(t *testing.T) {
 	tests := []utils.MesheryMultiURLCommamdTest{
 		{
 			Name:             "given valid file when design undeploy then design is undeployed",
-			Args:             []string{"undeploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden")},
+			Args:             []string{"undeploy", "--yes", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--contexts", "all"},
 			ExpectedResponse: "undeploy.output.golden",
-			URLs: []utils.MockURL{
-				{
+			URLs: append(clustersURLs(""),
+				utils.MockURL{
 					Method:       "DELETE",
-					URL:          "/api/pattern/deploy",
+					URL:          "/api/pattern/deploy?" + clustersQuery,
 					Response:     "undeploy.response.golden",
 					ResponseCode: 200,
 				},
-			},
+			),
 			ExpectError: false,
 		},
 		{
 			Name:             "given valid relative file when design undeploy then design is undeployed",
-			Args:             []string{"undeploy", "-f", filepath.Join("fixtures", "sampleDesign.golden")},
+			Args:             []string{"undeploy", "--yes", "-f", filepath.Join("fixtures", "sampleDesign.golden"), "--contexts", "all"},
 			ExpectedResponse: "undeploy.output.golden",
-			URLs: []utils.MockURL{
-				{
+			URLs: append(clustersURLs(""),
+				utils.MockURL{
 					Method:       "DELETE",
-					URL:          "/api/pattern/deploy",
+					URL:          "/api/pattern/deploy?" + clustersQuery,
 					Response:     "undeploy.response.golden",
 					ResponseCode: 200,
 				},
-			},
+			),
 			ExpectError: false,
 		},
 		{
 			Name:             "given invalid file path when design undeploy then error is thrown",
-			Args:             []string{"undeploy", "-f", invalidFilePath},
+			Args:             []string{"undeploy", "-f", invalidFilePath, "--yes", "--contexts", "all"},
 			ExpectedResponse: "",
-			URLs:             []utils.MockURL{},
+			URLs:             clustersURLs(""),
 			ExpectError:      true,
 			IsOutputGolden:   false,
 			ExpectedError:    utils.ErrFileRead(expectedFileReadErr),
 		},
 		{
 			Name:             "given github URL when design undeploy then design is undeployed",
-			Args:             []string{"undeploy", "-f", "https://github.com/meshery/meshery/blob/master/mesheryctl/internal/cli/root/design/fixtures/sampleDesign.golden"},
+			Args:             []string{"undeploy", "--yes", "-f", "https://github.com/meshery/meshery/blob/master/mesheryctl/internal/cli/root/design/fixtures/sampleDesign.golden", "--contexts", "all"},
 			ExpectedResponse: "undeploy.output.golden",
-			URLs: []utils.MockURL{
-				{
+			URLs: append(clustersURLs(""),
+				utils.MockURL{
 					Method:       "GET",
 					URL:          "https://raw.githubusercontent.com/meshery/meshery/master/mesheryctl/internal/cli/root/design/fixtures/sampleDesign.golden",
 					Response:     "sampleDesign.golden",
 					ResponseCode: 200,
 				},
-				{
+				utils.MockURL{
 					Method:       "POST",
 					URL:          "/api/pattern",
 					Response:     "apply.designSave.response.golden",
 					ResponseCode: 200,
 				},
-				{
+				utils.MockURL{
 					Method:       "DELETE",
-					URL:          "/api/pattern/deploy",
+					URL:          "/api/pattern/deploy?" + clustersQuery,
 					Response:     "undeploy.response.golden",
 					ResponseCode: 200,
 				},
-			},
+			),
 			ExpectError: false,
 		},
 		{
@@ -181,7 +181,8 @@ func TestUndeployFileDoesNotSaveDesign(t *testing.T) {
 
 	var capturedPayload models.MesheryPatternFileDeployPayload
 	deleteCalled := false
-	httpmock.RegisterResponder(http.MethodDelete, testContext.BaseURL+"/api/pattern/deploy",
+	mockClusters(t, testContext.BaseURL)
+	httpmock.RegisterResponder(http.MethodDelete, testContext.BaseURL+"/api/pattern/deploy?"+clustersQuery,
 		func(req *http.Request) (*http.Response, error) {
 			deleteCalled = true
 			body, readErr := io.ReadAll(req.Body)
@@ -190,7 +191,7 @@ func TestUndeployFileDoesNotSaveDesign(t *testing.T) {
 			return httpmock.NewStringResponse(http.StatusOK, "undeployed"), nil
 		})
 
-	DesignCmd.SetArgs([]string{"undeploy", "-f", samplePath})
+	DesignCmd.SetArgs([]string{"undeploy", "--yes", "-f", samplePath, "--contexts", "all"})
 	err = DesignCmd.Execute()
 	require.NoError(t, err)
 	assert.True(t, deleteCalled, "expected DELETE /api/pattern/deploy to be called")
@@ -215,11 +216,12 @@ func TestUndeployWithGenericURL(t *testing.T) {
 		var sentK8sManifest string
 
 		httpmock.Reset()
+		mockClusters(t, testContext.BaseURL)
 		httpmock.RegisterResponder("GET", genericURL, func(req *http.Request) (*http.Response, error) {
 			getCalled = true
 			return httpmock.NewStringResponse(http.StatusOK, expectedContent), nil
 		})
-		httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy",
+		httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy?"+clustersQuery,
 			func(req *http.Request) (*http.Response, error) {
 				deleteCalled = true
 				if req.Body != nil {
@@ -234,7 +236,7 @@ func TestUndeployWithGenericURL(t *testing.T) {
 			},
 		)
 
-		DesignCmd.SetArgs([]string{"undeploy", "-f", genericURL})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "-f", genericURL, "--contexts", "all"})
 		err := DesignCmd.Execute()
 		assert.NoError(t, err)
 		assert.True(t, getCalled, "expected GET request to download generic URL via fetchDesignFile")
@@ -248,9 +250,10 @@ func TestUndeployWithGenericURL(t *testing.T) {
 		utils.TokenFlag = utils.GetToken(t)
 
 		httpmock.Reset()
+		mockClusters(t, testContext.BaseURL)
 		httpmock.RegisterResponder("GET", genericURL, httpmock.NewStringResponder(http.StatusNotFound, "not found"))
 
-		DesignCmd.SetArgs([]string{"undeploy", "-f", genericURL})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "-f", genericURL, "--contexts", "all"})
 		err := DesignCmd.Execute()
 		utils.AssertMeshkitErrorsEqual(t, err, utils.ErrResponseStatus(http.StatusNotFound))
 	})
@@ -260,7 +263,7 @@ func TestUndeployWithGenericURL(t *testing.T) {
 		defer utils.ResetCommandFlags(DesignCmd, t)
 		utils.TokenFlag = utils.GetToken(t)
 
-		DesignCmd.SetArgs([]string{"undeploy", "-f", "ftp://example.com/design.yaml"})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "-f", "ftp://example.com/design.yaml", "--contexts", "all"})
 		err := DesignCmd.Execute()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unsupported URL scheme")
@@ -278,11 +281,12 @@ func TestUndeployWithGenericURL(t *testing.T) {
 		var sentK8sManifest string
 
 		httpmock.Reset()
+		mockClusters(t, testContext.BaseURL)
 		httpmock.RegisterResponder("GET", rawURL, func(req *http.Request) (*http.Response, error) {
 			rawCalled = true
 			return httpmock.NewStringResponse(http.StatusOK, expectedContent), nil
 		})
-		httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy",
+		httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy?"+clustersQuery,
 			func(req *http.Request) (*http.Response, error) {
 				deleteCalled = true
 				if req.Body != nil {
@@ -297,7 +301,7 @@ func TestUndeployWithGenericURL(t *testing.T) {
 			},
 		)
 
-		DesignCmd.SetArgs([]string{"undeploy", "-f", port443BlobURL})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "-f", port443BlobURL, "--contexts", "all"})
 		err := DesignCmd.Execute()
 		assert.NoError(t, err)
 		assert.True(t, rawCalled, "expected GET request to raw.githubusercontent.com")
@@ -317,6 +321,7 @@ func TestUndeployWithGenericURL(t *testing.T) {
 		var sentK8sManifest string
 
 		httpmock.Reset()
+		mockClusters(t, testContext.BaseURL)
 		httpmock.RegisterResponder("GET", assetURL, func(req *http.Request) (*http.Response, error) {
 			assetCalled = true
 			resp := httpmock.NewStringResponse(http.StatusFound, "")
@@ -327,7 +332,7 @@ func TestUndeployWithGenericURL(t *testing.T) {
 			redirectCalled = true
 			return httpmock.NewStringResponse(http.StatusOK, expectedContent), nil
 		})
-		httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy",
+		httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy?"+clustersQuery,
 			func(req *http.Request) (*http.Response, error) {
 				deleteCalled = true
 				if req.Body != nil {
@@ -342,7 +347,7 @@ func TestUndeployWithGenericURL(t *testing.T) {
 			},
 		)
 
-		DesignCmd.SetArgs([]string{"undeploy", "-f", assetURL})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "-f", assetURL, "--contexts", "all"})
 		err := DesignCmd.Execute()
 		assert.NoError(t, err)
 		assert.True(t, assetCalled, "expected GET request to release-asset URL")
@@ -360,11 +365,12 @@ func TestUndeployWithGenericURL(t *testing.T) {
 		var sentK8sManifest string
 
 		httpmock.Reset()
+		mockClusters(t, testContext.BaseURL)
 		httpmock.RegisterResponder("GET", genericURL, func(req *http.Request) (*http.Response, error) {
 			getCalled = true
 			return httpmock.NewStringResponse(http.StatusOK, expectedContent), nil
 		})
-		httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy",
+		httpmock.RegisterResponder("DELETE", testContext.BaseURL+"/api/pattern/deploy?"+clustersQuery,
 			func(req *http.Request) (*http.Response, error) {
 				deleteCalled = true
 				if req.Body != nil {
@@ -379,7 +385,7 @@ func TestUndeployWithGenericURL(t *testing.T) {
 			},
 		)
 
-		DesignCmd.SetArgs([]string{"undeploy", "-f", "  " + genericURL + "  "})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "-f", "  " + genericURL + "  ", "--contexts", "all"})
 		err := DesignCmd.Execute()
 		assert.NoError(t, err)
 		assert.True(t, getCalled, "expected GET request for padded URL")
@@ -393,7 +399,7 @@ func TestUndeployWithGenericURL(t *testing.T) {
 
 		deleteCalled = false
 		sentK8sManifest = ""
-		DesignCmd.SetArgs([]string{"undeploy", "-f", spacedPath})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "-f", spacedPath, "--contexts", "all"})
 		err = DesignCmd.Execute()
 		assert.NoError(t, err)
 		assert.True(t, deleteCalled)
@@ -412,7 +418,7 @@ func TestUndeployByID(t *testing.T) {
 
 	idListURL := testContext.BaseURL + "/api/pattern?populate=pattern_file&pagesize=10000"
 	patternURL := testContext.BaseURL + "/api/pattern/" + designID
-	deployURL := testContext.BaseURL + "/api/pattern/deploy"
+	deployURL := testContext.BaseURL + "/api/pattern/deploy?" + clustersQuery
 	idListBody := fmt.Sprintf(`{"patterns":[{"id":%q,"name":"sample-design"}]}`, designID)
 	patternBody, err := json.Marshal(map[string]string{
 		"id":          designID,
@@ -429,6 +435,7 @@ func TestUndeployByID(t *testing.T) {
 		})
 		utils.TokenFlag = utils.GetToken(t)
 		httpmock.Reset()
+		mockClusters(t, testContext.BaseURL)
 		httpmock.RegisterResponder(http.MethodGet, idListURL,
 			httpmock.NewStringResponder(http.StatusOK, idListBody))
 		return utils.SetupMeshkitLoggerTesting(t, false)
@@ -456,7 +463,7 @@ func TestUndeployByID(t *testing.T) {
 			return httpmock.NewStringResponse(http.StatusOK, "undeployed sample-design"), nil
 		})
 
-		DesignCmd.SetArgs([]string{"undeploy", designID})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "--contexts", "all", designID})
 		require.NoError(t, DesignCmd.Execute())
 
 		assert.True(t, getByIDCalled)
@@ -487,7 +494,7 @@ func TestUndeployByID(t *testing.T) {
 			return httpmock.NewStringResponse(http.StatusOK, "undeployed"), nil
 		})
 
-		DesignCmd.SetArgs([]string{"undeploy", "a12b3c4d"})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "--contexts", "all", "a12b3c4d"})
 		require.NoError(t, DesignCmd.Execute())
 
 		assert.True(t, getByIDCalled)
@@ -500,7 +507,7 @@ func TestUndeployByID(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodGet, patternURL,
 			httpmock.NewStringResponder(http.StatusNotFound, "not found"))
 
-		DesignCmd.SetArgs([]string{"undeploy", designID})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "--contexts", "all", designID})
 		err := DesignCmd.Execute()
 		require.Error(t, err)
 		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignNotFound(designID))
@@ -513,7 +520,7 @@ func TestUndeployByID(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodGet, patternURL,
 			httpmock.NewStringResponder(http.StatusInternalServerError, "server error"))
 
-		DesignCmd.SetArgs([]string{"undeploy", designID})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "--contexts", "all", designID})
 		err := DesignCmd.Execute()
 		require.Error(t, err)
 		assert.Equal(t, utils.ErrMesheryServerInternalErrorCode, meshkiterrors.GetCode(err))
@@ -526,7 +533,7 @@ func TestUndeployByID(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodGet, patternURL,
 			httpmock.NewStringResponder(http.StatusOK, fmt.Sprintf(`{"id":%q,"name":"empty","patternFile":"   "}`, designID)))
 
-		DesignCmd.SetArgs([]string{"undeploy", designID})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "--contexts", "all", designID})
 		err := DesignCmd.Execute()
 		require.Error(t, err)
 		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignInvalidApiResponse(fmt.Sprintf("design %q has an empty pattern file", designID)))
@@ -541,7 +548,7 @@ func TestUndeployByID(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodDelete, deployURL,
 			httpmock.NewStringResponder(http.StatusInternalServerError, "undeploy failed"))
 
-		DesignCmd.SetArgs([]string{"undeploy", designID})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "--contexts", "all", designID})
 		err := DesignCmd.Execute()
 		require.Error(t, err)
 		assert.Equal(t, utils.ErrMesheryServerInternalErrorCode, meshkiterrors.GetCode(err))
@@ -556,7 +563,7 @@ func TestUndeployByID(t *testing.T) {
 		httpmock.RegisterResponder(http.MethodDelete, deployURL,
 			httpmock.NewStringResponder(http.StatusNoContent, ""))
 
-		DesignCmd.SetArgs([]string{"undeploy", designID})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "--contexts", "all", designID})
 		err := DesignCmd.Execute()
 		require.Error(t, err)
 		utils.AssertMeshkitErrorsEqual(t, err, utils.ErrResponseStatus(http.StatusNoContent))
@@ -567,7 +574,7 @@ func TestUndeployByID(t *testing.T) {
 	t.Run("non-ID positional argument returns ErrDesignNotFound", func(t *testing.T) {
 		setup(t)
 
-		DesignCmd.SetArgs([]string{"undeploy", "my-design"})
+		DesignCmd.SetArgs([]string{"undeploy", "--yes", "--contexts", "all", "my-design"})
 		err := DesignCmd.Execute()
 		require.Error(t, err)
 		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignNotFound("my-design"))
@@ -609,7 +616,7 @@ func TestUndeployByID(t *testing.T) {
 				httpmock.RegisterResponder(http.MethodGet, idListURL,
 					httpmock.NewStringResponder(tc.status, tc.body))
 
-				DesignCmd.SetArgs([]string{"undeploy", tc.arg})
+				DesignCmd.SetArgs([]string{"undeploy", "--yes", "--contexts", "all", tc.arg})
 				err := DesignCmd.Execute()
 				require.Error(t, err)
 				utils.AssertMeshkitErrorsEqual(t, err, ErrDesignNotFound(tc.arg))
@@ -623,9 +630,37 @@ func TestUndeployByID(t *testing.T) {
 	t.Run("whitespace-only argument in RunE returns ErrDesignNotFound without HTTP calls", func(t *testing.T) {
 		setup(t)
 
+		require.NoError(t, designUndeployCmd.Flags().Set("contexts", "all"))
+		defer func() { _ = designUndeployCmd.Flags().Set("contexts", "") }()
+
 		err := designUndeployCmd.RunE(designUndeployCmd, []string{"   "})
 		require.Error(t, err)
 		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignNotFound(""))
-		assert.Zero(t, httpmock.GetTotalCallCount())
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
 	})
+}
+
+// TestUndeployRejectsNon2xx pins that a cluster rejecting the removal makes the
+// command fail without reporting the design as undeployed.
+func TestUndeployRejectsNon2xx(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusBadRequest} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			t.Cleanup(func() {
+				utils.StopMockery(t)
+				utils.ResetCommandFlags(DesignCmd, t)
+			})
+			output := utils.SetupMeshkitLoggerTesting(t, false)
+			utils.TokenFlag = utils.GetToken(t)
+			mockClusters(t, testContext.BaseURL)
+			httpmock.RegisterResponder(http.MethodDelete, testContext.BaseURL+"/api/pattern/deploy?"+clustersQuery,
+				httpmock.NewStringResponder(status, `{"message":"rejected"}`))
+
+			DesignCmd.SetArgs([]string{"undeploy", "--yes", "-f", filepath.Join("fixtures", "sampleDesign.golden"), "--contexts", "all"})
+			err := DesignCmd.Execute()
+
+			require.Error(t, err)
+			assert.NotContains(t, output.String(), "design undeployed")
+		})
+	}
 }

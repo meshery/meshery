@@ -40,9 +40,6 @@ const (
 	ErrEvaluateDesignResponseCode     = "mesheryctl-1248"
 	ErrDesignInvalidSelectionCode     = "mesheryctl-1282"
 	ErrCloneDesignCode                = "mesheryctl-1297"
-	ErrConfirmClusterRemovalCode      = "mesheryctl-1278"
-	ErrNoConnectedClustersCode        = "mesheryctl-1279"
-	ErrClusterContextIDCode           = "mesheryctl-1281"
 )
 
 const (
@@ -217,26 +214,3 @@ func ErrCloneDesign(cause error, design string) error {
 	return utils.WithServerAdvice(e, cause)
 }
 
-func ErrConfirmClusterRemoval(err error) error {
-	return errors.New(ErrConfirmClusterRemovalCode, errors.Alert,
-		[]string{"Unable to read cluster removal confirmation. Pass --yes for non-interactive use"},
-		[]string{err.Error()},
-		[]string{"Interactive confirmation could not be read"},
-		[]string{"Pass --yes for non-interactive use"})
-}
-
-func ErrNoConnectedClusters() error {
-	return errors.New(ErrNoConnectedClustersCode, errors.Alert,
-		[]string{"No Kubernetes cluster is connected"},
-		[]string{"No connected Kubernetes cluster is available to target"},
-		[]string{"Meshery has no connected Kubernetes clusters"},
-		[]string{"Connect a Kubernetes cluster using mesheryctl connection create or the Meshery UI and retry"})
-}
-
-func ErrClusterContextIDNotFound() error {
-	return errors.New(ErrClusterContextIDCode, errors.Alert,
-		[]string{"A connected Kubernetes cluster carries no context ID in its connection metadata"},
-		[]string{"The connection for one of the connected Kubernetes clusters carries no Kubernetes context ID in its metadata"},
-		[]string{"The connection was registered without the context ID Meshery Server targets"},
-		[]string{"Reconnect the cluster using 'mesheryctl connection create' or the Meshery UI so its connection metadata carries the context ID"})
-}

@@ -28,66 +28,66 @@ func TestDeployCmd(t *testing.T) {
 	tests := []utils.MesheryMultiURLCommamdTest{
 		{
 			Name:             "given valid file when design deploy then design is deployed",
-			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden")},
+			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--contexts", "all"},
 			ExpectedResponse: "deploy.output.golden",
-			URLs: []utils.MockURL{
-				{
+			URLs: append(clustersURLs(testContext.BaseURL),
+				utils.MockURL{
 					Method:       "POST",
 					URL:          testContext.BaseURL + "/api/pattern/import",
 					Response:     "apply.designSave.response.golden",
 					ResponseCode: 200,
 				},
-				{
+				utils.MockURL{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + clustersQuery,
 					Response:     "deploy.designdeploy.response.golden",
 					ResponseCode: 200,
 				},
-			},
+			),
 			ExpectError: false,
 		},
 		{
 			Name:             "given valid file and --skip-save when design deploy then design is deployed without being saved",
-			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save"},
+			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--skip-save", "--contexts", "all"},
 			ExpectedResponse: "deploy.output.golden",
-			URLs: []utils.MockURL{
-				{
+			URLs: append(clustersURLs(testContext.BaseURL),
+				utils.MockURL{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/pattern/deploy?contexts=all",
+					URL:          testContext.BaseURL + "/api/pattern/deploy?" + clustersQuery,
 					Response:     "deploy.designdeploy.response.golden",
 					ResponseCode: 200,
 				},
-			},
+			),
 			ExpectError: false,
 		},
 		{
 			Name:             "given non-existent design name when design deploy then throw error",
-			Args:             []string{"deploy", "nonexistent-design"},
+			Args:             []string{"deploy", "nonexistent-design", "--contexts", "all"},
 			ExpectedResponse: "",
-			URLs: []utils.MockURL{
-				{
+			URLs: append(clustersURLs(testContext.BaseURL),
+				utils.MockURL{
 					Method:       "GET",
 					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=nonexistent-design",
 					Response:     "pattern.empty.response.golden",
 					ResponseCode: 200,
 				},
-			},
+			),
 			ExpectError:    true,
 			IsOutputGolden: false,
 			ExpectedError:  ErrDesignNotFound("nonexistent-design"),
 		},
 		{
 			Name:             "given malformed pattern file when design deploy by name then throw parse error",
-			Args:             []string{"deploy", "malformed-design"},
+			Args:             []string{"deploy", "malformed-design", "--contexts", "all"},
 			ExpectedResponse: "",
-			URLs: []utils.MockURL{
-				{
+			URLs: append(clustersURLs(testContext.BaseURL),
+				utils.MockURL{
 					Method:       "GET",
 					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=malformed-design",
 					Response:     "deploy.invalidPattern.response.golden",
 					ResponseCode: 200,
 				},
-			},
+			),
 			ExpectError:    true,
 			IsOutputGolden: false,
 			// Keep this malformed input in sync with deploy.invalidPattern.response.golden.
@@ -98,16 +98,16 @@ func TestDeployCmd(t *testing.T) {
 		},
 		{
 			Name:             "given malformed imported pattern file when design deploy then throw parse error",
-			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden")},
+			Args:             []string{"deploy", "-f", filepath.Join(fixturesDir, "sampleDesign.golden"), "--contexts", "all"},
 			ExpectedResponse: "",
-			URLs: []utils.MockURL{
-				{
+			URLs: append(clustersURLs(testContext.BaseURL),
+				utils.MockURL{
 					Method:       "POST",
 					URL:          testContext.BaseURL + "/api/pattern/import",
 					Response:     "deploy.invalidImport.response.golden",
 					ResponseCode: 200,
 				},
-			},
+			),
 			ExpectError:    true,
 			IsOutputGolden: false,
 			// Keep this malformed input in sync with deploy.invalidImport.response.golden.
@@ -136,16 +136,16 @@ func TestDeployCmd(t *testing.T) {
 		multiTests := []utils.MesheryMultiURLCommamdTest{
 			{
 				Name:             "multiple patterns with malformed selected pattern",
-				Args:             []string{"deploy", "malformed-multi-design"},
+				Args:             []string{"deploy", "malformed-multi-design", "--contexts", "all"},
 				ExpectedResponse: "",
-				URLs: []utils.MockURL{
-					{
+				URLs: append(clustersURLs(testContext.BaseURL),
+					utils.MockURL{
 						Method:       "GET",
 						URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&search=malformed-multi-design",
 						Response:     "deploy.invalidMultiPattern.response.golden",
 						ResponseCode: 200,
 					},
-				},
+				),
 				ExpectError:    true,
 				IsOutputGolden: false,
 				// Keep this malformed input in sync with deploy.invalidMultiPattern.response.golden.

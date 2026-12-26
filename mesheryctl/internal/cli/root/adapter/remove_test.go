@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,7 +40,7 @@ func TestRemoveMesh(t *testing.T) {
 	}{
 		{
 			Name: "Test Remove Linkerd ",
-			Args: []string{"remove", "--yes", "linkerd"},
+			Args: []string{"remove", "--yes", "linkerd", "--contexts", "all"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -49,7 +50,7 @@ func TestRemoveMesh(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + removeContextsQuery,
+					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + clustersQuery,
 					Response:     "deploy.golden",
 					ResponseCode: 200,
 				},
@@ -60,7 +61,7 @@ func TestRemoveMesh(t *testing.T) {
 		},
 		{
 			Name: "Test Remove Linkerd with Namespace",
-			Args: []string{"remove", "--yes", "linkerd", "--namespace", "linkerd-ns"},
+			Args: []string{"remove", "--yes", "linkerd", "--namespace", "linkerd-ns", "--contexts", "all"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -70,7 +71,7 @@ func TestRemoveMesh(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + removeContextsQuery,
+					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + clustersQuery,
 					Response:     "deploy.golden",
 					ResponseCode: 200,
 				},
@@ -81,7 +82,7 @@ func TestRemoveMesh(t *testing.T) {
 		},
 		{
 			Name: "Test Remove Cilium ",
-			Args: []string{"remove", "--yes", "cilium", "service", "mesh"},
+			Args: []string{"remove", "--yes", "cilium", "service", "mesh", "--contexts", "all"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",
@@ -91,7 +92,7 @@ func TestRemoveMesh(t *testing.T) {
 				},
 				{
 					Method:       "POST",
-					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + removeContextsQuery,
+					URL:          testContext.BaseURL + "/api/system/adapter/operation?" + clustersQuery,
 					Response:     "deploy.golden",
 					ResponseCode: 200,
 				},
@@ -104,8 +105,7 @@ func TestRemoveMesh(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Cleanup(func() { utils.ResetCommandFlags(AdapterCmd, t) })
-			httpmock.RegisterResponder("GET", testContext.BaseURL+"/"+removeClustersPath,
-				httpmock.NewStringResponder(200, connectedRemoveClusters))
+			mockClusters(t, testContext.BaseURL)
 			for _, url := range tc.URLs {
 				apiResponse := utils.NewGoldenFile(t, url.Response, fixturesDir).Load()
 				// mock response
@@ -150,26 +150,17 @@ func TestRemoveMesh(t *testing.T) {
 	utils.StopMockery(t)
 }
 
-const (
-	removeClustersPath      = "api/integrations/connections?kind=kubernetes&status=connected&pagesize=all"
-	connectedRemoveClusters = `{"totalCount":2,"connections":[` +
-		`{"id":"3f2504e0-4f89-41d3-9a0c-0305e82c3301","name":"east","metadata":{"id":"adapter-east-ctx"}},` +
-		`{"id":"9e107d9d-372b-4b55-9c1c-2d3f7a1b2c4d","name":"west","metadata":{"id":"adapter-west-ctx"}}]}`
-	// removeContextsQuery is the explicit set matching connectedRemoveClusters.
-	removeContextsQuery = "contexts=adapter-east-ctx&contexts=adapter-west-ctx"
-)
-
 func TestRemoveMeshConfirmation(t *testing.T) {
-	const removalPrompt = "Adapter 'linkerd' will be removed from 2 connected Kubernetes cluster(s): east, west."
+	const removalPrompt = "Adapter 'linkerd' will be removed from 2 Kubernetes cluster(s): east (https://east.example.com:6443), west (https://west.example.com:6443)."
 	for _, tc := range []struct {
-		name, input, clusters, flag, wantError string
+		name, input, connections, flag, wantError string
 		wantPosts                              int
 		wantPrompt                             bool
 	}{
-		{name: "decline", input: "n\n", clusters: connectedRemoveClusters, wantPrompt: true},
-		{name: "yes", flag: "--yes", clusters: connectedRemoveClusters, wantPosts: 1},
-		{name: "zero clusters", flag: "-y", clusters: `{"totalCount":0,"connections":[]}`, wantError: "No Kubernetes cluster is connected"},
-		{name: "EOF", clusters: connectedRemoveClusters, wantError: "--yes", wantPrompt: true},
+		{name: "decline", input: "n\n", connections: clustersConnectionsBody, wantPrompt: true},
+		{name: "yes", flag: "--yes", connections: clustersConnectionsBody, wantPosts: 1},
+		{name: "zero clusters", flag: "-y", connections: `{"totalCount":0,"connections":[]}`, wantError: "No Kubernetes cluster is connected"},
+		{name: "EOF", connections: clustersConnectionsBody, wantError: "--yes", wantPrompt: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := utils.InitTestEnvironment(t)
@@ -178,11 +169,13 @@ func TestRemoveMeshConfirmation(t *testing.T) {
 				utils.ResetCommandFlags(AdapterCmd, t)
 			})
 			utils.TokenFlag = utils.GetToken(t)
-			clusterURL := ctx.BaseURL + "/" + removeClustersPath
-			operationURL := ctx.BaseURL + "/api/system/adapter/operation?" + removeContextsQuery
+			clusterURL := ctx.BaseURL + "/" + clustersConnectionsPath
+			operationURL := ctx.BaseURL + "/api/system/adapter/operation?" + clustersQuery
 			httpmock.RegisterResponder("GET", ctx.BaseURL+"/api/system/sync", httpmock.NewStringResponder(200,
 				utils.NewGoldenFile(t, "sync.golden", "fixtures").Load()))
-			httpmock.RegisterResponder("GET", clusterURL, httpmock.NewStringResponder(200, tc.clusters))
+			httpmock.RegisterResponder("GET", clusterURL, httpmock.NewStringResponder(200, tc.connections))
+			httpmock.RegisterResponder("GET", ctx.BaseURL+"/"+clustersContextsPath,
+				httpmock.NewStringResponder(200, clustersContextsBody))
 			httpmock.RegisterResponder("POST", operationURL, httpmock.NewStringResponder(200,
 				utils.NewGoldenFile(t, "deploy.golden", "fixtures").Load()))
 
@@ -199,7 +192,7 @@ func TestRemoveMeshConfirmation(t *testing.T) {
 			_, err = input.Seek(0, 0)
 			require.NoError(t, err)
 
-			args := []string{"remove", "linkerd"}
+			args := []string{"remove", "linkerd", "--contexts", "all"}
 			if tc.flag != "" {
 				args = append(args, tc.flag)
 			}
@@ -237,4 +230,58 @@ func TestRemoveMeshConfirmation(t *testing.T) {
 			assert.Equal(t, tc.wantPosts, calls["POST "+operationURL])
 		})
 	}
+}
+
+// TestRemoveRejectsNon2xx pins that a cluster rejecting the removal makes the
+// command fail without reporting the infrastructure as removed.
+func TestRemoveRejectsNon2xx(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusBadRequest} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			ctx := utils.InitTestEnvironment(t)
+			t.Cleanup(func() {
+				utils.StopMockery(t)
+				utils.ResetCommandFlags(AdapterCmd, t)
+			})
+			output := utils.SetupMeshkitLoggerTesting(t, false)
+			utils.TokenFlag = utils.GetToken(t)
+			httpmock.RegisterResponder(http.MethodGet, ctx.BaseURL+"/api/system/sync", httpmock.NewStringResponder(200,
+				utils.NewGoldenFile(t, "sync.golden", "fixtures").Load()))
+			mockClusters(t, ctx.BaseURL)
+			httpmock.RegisterResponder(http.MethodPost, ctx.BaseURL+"/api/system/adapter/operation?"+clustersQuery,
+				httpmock.NewStringResponder(status, `{"message":"rejected"}`))
+
+			AdapterCmd.SetArgs([]string{"remove", "--yes", "linkerd", "--contexts", "all"})
+			err := AdapterCmd.Execute()
+
+			require.Error(t, err)
+			assert.NotContains(t, output.String(), "infrastructure removed")
+		})
+	}
+}
+
+// TestRemoveTargetsOneCluster pins that an explicit connection ID reaches the
+// adapter operation as that cluster's context ID.
+func TestRemoveTargetsOneCluster(t *testing.T) {
+	ctx := utils.InitTestEnvironment(t)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		utils.ResetCommandFlags(AdapterCmd, t)
+	})
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+	httpmock.RegisterResponder(http.MethodGet, ctx.BaseURL+"/api/system/sync", httpmock.NewStringResponder(200,
+		utils.NewGoldenFile(t, "sync.golden", "fixtures").Load()))
+	mockClusters(t, ctx.BaseURL)
+
+	removed := 0
+	httpmock.RegisterResponder(http.MethodPost, ctx.BaseURL+"/api/system/adapter/operation?contexts=west-context-id",
+		func(*http.Request) (*http.Response, error) {
+			removed++
+			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+		})
+
+	AdapterCmd.SetArgs([]string{"remove", "--yes", "linkerd", "--contexts", "9e107d9d-372b-4b55-9c1c-2d3f7a1b2c4d"})
+	require.NoError(t, AdapterCmd.Execute())
+
+	assert.Equal(t, 1, removed)
 }
