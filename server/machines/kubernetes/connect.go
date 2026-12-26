@@ -98,7 +98,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		eventBuilder.WithMetadata(map[string]interface{}{"error": errConnection})
 		return machines.NoOp, eventBuilder.Build(), errConnection
 	}
-	if isConnectionDisabled(connection) {
+	if machines.IsBackgroundDiscovery(ctx) && isConnectionDisabled(connection) {
 		if machinectx.log != nil {
 			machinectx.log.Infof("Skipping Kubernetes connection setup for %s: connection status is %s", machinectx.K8sContextSnapshot().Name, connection.Status)
 		}
