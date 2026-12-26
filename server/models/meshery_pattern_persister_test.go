@@ -1413,6 +1413,162 @@ func TestReplaceSeededPatterns_MixedLegacyAndIDBearingDuplicateNames(t *testing.
 	}
 }
 
+func TestReplaceSeededPatterns_MixedDuplicateLegacyRowsKeepLegacyRemap(t *testing.T) {
+	type storedEntry struct {
+		rowID        uuid.UUID
+		designID     uuid.UUID
+		embeddedName string
+		patternFile  string
+		workspaceID  uuid.UUID
+	}
+	legacyPattern := strings.Replace(persisterTestDesign, "name: persister-test", "name: catalog-legacy", 1)
+	idBearing := storedEntry{
+		rowID:        uuid.Must(uuid.NewV4()),
+		designID:     uuid.Must(uuid.NewV4()),
+		embeddedName: "catalog-id-bearing",
+		workspaceID:  uuid.Must(uuid.NewV4()),
+	}
+	idBearing.patternFile = catalogDesignWithID(idBearing.designID, idBearing.embeddedName)
+	legacyRows := []storedEntry{
+		{
+			rowID:        uuid.Must(uuid.NewV4()),
+			embeddedName: "catalog-legacy",
+			patternFile:  legacyPattern,
+			workspaceID:  uuid.Must(uuid.NewV4()),
+		},
+		{
+			rowID:        uuid.Must(uuid.NewV4()),
+			embeddedName: "catalog-legacy",
+			patternFile:  legacyPattern,
+			workspaceID:  uuid.Must(uuid.NewV4()),
+		},
+	}
+
+	tests := []struct {
+		name   string
+		seeded []string
+	}{
+		{name: "legacy seed first", seeded: []string{legacyPattern, idBearing.patternFile}},
+		{name: "ID-bearing seed first", seeded: []string{idBearing.patternFile, legacyPattern}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mpp := newPatternPersisterTestDB(t)
+			if err := db.AutoMigrate(&schemasWorkspace.WorkspacesDesignsMapping{}); err != nil {
+				t.Fatalf("migrate workspace design mappings: %v", err)
+			}
+
+			existing := append([]storedEntry{idBearing}, legacyRows...)
+			for _, entry := range existing {
+				pattern := MesheryPattern{
+					ID:          &entry.rowID,
+					Name:        "catalog-demo",
+					PatternFile: entry.patternFile,
+					Visibility:  Published,
+				}
+				if err := db.Create(&pattern).Error; err != nil {
+					t.Fatalf("store %s: %v", entry.embeddedName, err)
+				}
+			}
+
+			wp := &WorkspacePersister{DB: &database.Handler{DB: db}}
+			for _, entry := range existing {
+				if _, err := wp.AddDesignToWorkspace(entry.workspaceID, entry.rowID); err != nil {
+					t.Fatalf("assign %s to workspace: %v", entry.embeddedName, err)
+				}
+			}
+
+			seeded := make([]*MesheryPattern, 0, len(tc.seeded))
+			for _, patternFile := range tc.seeded {
+				id := uuid.Must(uuid.NewV4())
+				seeded = append(seeded, &MesheryPattern{
+					ID:          &id,
+					Name:        "catalog-demo",
+					PatternFile: patternFile,
+					Visibility:  Published,
+				})
+			}
+			if err := mpp.ReplaceSeededPatterns(seeded); err != nil {
+				t.Fatalf("reseed mixed legacy duplicates and ID-bearing catalog names: %v", err)
+			}
+
+			var stored []MesheryPattern
+			if err := db.Where("visibility = ?", Published).Find(&stored).Error; err != nil {
+				t.Fatalf("load reseeded designs: %v", err)
+			}
+			if len(stored) != 2 {
+				t.Fatalf("rows = %d, want 2 (one legacy duplicate and one ID-bearing design)", len(stored))
+			}
+			var retainedLegacyID uuid.UUID
+			for _, pattern := range stored {
+				pf, err := patterns.GetPatternFormat(pattern.PatternFile)
+				if err != nil {
+					t.Fatalf("parse stored design: %v", err)
+				}
+				switch pf.Name {
+				case "catalog-legacy":
+					if retainedLegacyID != uuid.Nil {
+						t.Fatalf("stored two legacy designs; want one")
+					}
+					if pattern.ID == nil {
+						t.Fatalf("legacy design stored without id")
+					}
+					retainedLegacyID = *pattern.ID
+					if pf.ID != uuid.Nil {
+						t.Errorf("legacy design id = %s, want nil", pf.ID)
+					}
+				case "catalog-id-bearing":
+					if pattern.ID == nil || *pattern.ID != idBearing.rowID {
+						t.Errorf("ID-bearing row id = %v, want %s", pattern.ID, idBearing.rowID)
+					}
+					if pf.ID != idBearing.designID {
+						t.Errorf("ID-bearing design id = %s, want %s", pf.ID, idBearing.designID)
+					}
+				default:
+					t.Errorf("unexpected stored design name %q", pf.Name)
+				}
+			}
+			if retainedLegacyID == uuid.Nil {
+				t.Fatalf("no legacy design retained")
+			}
+			if retainedLegacyID != legacyRows[0].rowID && retainedLegacyID != legacyRows[1].rowID {
+				t.Errorf("retained legacy row id = %s, want one of the existing legacy ids %s or %s", retainedLegacyID, legacyRows[0].rowID, legacyRows[1].rowID)
+			}
+
+			for _, entry := range existing {
+				wantID := retainedLegacyID
+				wantName := "catalog-legacy"
+				if entry.embeddedName == "catalog-id-bearing" {
+					wantID = idBearing.rowID
+					wantName = "catalog-id-bearing"
+				}
+				var mappings []schemasWorkspace.WorkspacesDesignsMapping
+				if err := db.Where("workspace_id = ?", entry.workspaceID).Find(&mappings).Error; err != nil {
+					t.Fatalf("load workspace mappings for %s: %v", entry.workspaceID, err)
+				}
+				if len(mappings) != 1 || mappings[0].DesignID != wantID {
+					t.Errorf("workspace %s mappings = %+v, want one mapping to %s", entry.workspaceID, mappings, wantID)
+				}
+				raw, err := wp.GetWorkspaceDesigns(entry.workspaceID, "", "", "0", "10", `{"assigned":true}`, nil)
+				if err != nil {
+					t.Fatalf("list workspace designs for %s: %v", entry.workspaceID, err)
+				}
+				var page schemasWorkspace.MesheryDesignPage
+				if err := json.Unmarshal(raw, &page); err != nil {
+					t.Fatalf("decode workspace design page %s: %v", raw, err)
+				}
+				if page.TotalCount != 1 || len(page.Designs) != 1 {
+					t.Fatalf("workspace designs for %s = (totalCount=%d, len=%d), want (1, 1)", entry.workspaceID, page.TotalCount, len(page.Designs))
+				}
+				design := page.Designs[0]
+				if design.ID != wantID || design.PatternFile == nil || design.PatternFile.Name != wantName {
+					t.Errorf("workspace %s resolved to (rowID=%s, patternFile=%+v), want (rowID=%s, name=%q)", entry.workspaceID, design.ID, design.PatternFile, wantID, wantName)
+				}
+			}
+		})
+	}
+}
+
 func TestReplaceSeededPatterns_RemovedDuplicateNameDesignDropsMappingsWithoutReassigning(t *testing.T) {
 	db, mpp := newPatternPersisterTestDB(t)
 	if err := db.AutoMigrate(&schemasWorkspace.WorkspacesDesignsMapping{}); err != nil {

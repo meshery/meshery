@@ -673,6 +673,7 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 		usedIDs := make(map[uuid.UUID]struct{}, len(seeded))
 		retainedByDesignID := make(map[uuid.UUID]uuid.UUID, len(seeded))
 		retainedByName := make(map[string]uuid.UUID, len(seeded))
+		retainedLegacyByName := make(map[string]uuid.UUID, len(seeded))
 		reusedIDs := make(map[uuid.UUID]struct{}, len(existing))
 		takeExistingID := func(ids []uuid.UUID) (uuid.UUID, []uuid.UUID, bool) {
 			for len(ids) > 0 {
@@ -710,6 +711,8 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 				reusedIDs[id] = struct{}{}
 				if hasDesignID {
 					retainedByDesignID[designID] = id
+				} else if _, retained := retainedLegacyByName[pattern.Name]; !retained {
+					retainedLegacyByName[pattern.Name] = id
 				}
 				if _, retained := retainedByName[pattern.Name]; !retained {
 					retainedByName[pattern.Name] = id
@@ -744,7 +747,10 @@ func (mpp *MesheryPatternPersister) ReplaceSeededPatterns(seeded []*MesheryPatte
 				// design, never to a different design that happens to share a name.
 				retained, ok = retainedByDesignID[designID]
 			} else {
-				retained, ok = retainedByName[pattern.Name]
+				retained, ok = retainedLegacyByName[pattern.Name]
+				if !ok {
+					retained, ok = retainedByName[pattern.Name]
+				}
 			}
 			if ok {
 				if err := remapWorkspaceDesignMappings(tx, id, retained, hasMappings); err != nil {
