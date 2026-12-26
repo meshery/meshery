@@ -197,6 +197,29 @@ func TestVersionCmd(t *testing.T) {
 	}
 }
 
+// A context with no endpoint still has a client version worth printing, so the
+// endpoint error is reported after the output instead of replacing it.
+func TestVersionWithoutEndpointStillShowsClientVersion(t *testing.T) {
+	logs := setupVersionTest(t)
+
+	ctx := mctlCfg.Contexts[mctlCfg.CurrentContext]
+	ctx.Endpoint = ""
+	mctlCfg.Contexts[mctlCfg.CurrentContext] = ctx
+
+	var runErr error
+	stdout := captureVersionStdout(t, func() {
+		runErr = versionCmd.RunE(versionCmd, nil)
+	})
+
+	require.Error(t, runErr)
+	assert.Contains(t, runErr.Error(), "no endpoint")
+	assert.Contains(t, stdout, "Client")
+	assert.Contains(t, stdout, "unavailable")
+	assert.Equal(t, 0, httpmock.GetCallCountInfo()["GET "+versionTestServerURL],
+		"version must not call the server without an endpoint")
+	assert.NotContains(t, logs.String(), "Unable to communicate with Meshery server")
+}
+
 func TestVersionStructuredOutput(t *testing.T) {
 	for _, tt := range []struct {
 		name                 string

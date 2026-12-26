@@ -143,6 +143,24 @@ func (mc *MesheryCtlConfig) CheckIfGivenContextIsValid(name string) (*Context, e
 	return &Context{}, errors.New("context " + name + " does not exist")
 }
 
+// endpointPadding is the set of characters that cannot make up an endpoint on their own:
+// GetEndpoint only trims trailing slashes, so a stored "/// " keeps its slashes and would
+// otherwise pass a whitespace-only check while still building a URL without a scheme.
+const endpointPadding = "/ \t\r\n\v\f"
+
+// ValidateEndpoint reports a context that has no usable endpoint. Such a context is
+// accepted by CheckIfCurrentContextIsValid, because commands that never talk to the
+// server (such as `system stop`) still work from it, but every request built from it
+// fails later with an opaque `unsupported protocol scheme ""`. The request path calls
+// this before it builds a URL.
+func (mc *MesheryCtlConfig) ValidateEndpoint(ctx *Context) error {
+	if strings.Trim(ctx.GetEndpoint(), endpointPadding) == "" {
+		return fmt.Errorf("current context %q has no endpoint; set one in the meshconfig for that context, or add one with `mesheryctl system context create <name> --url <url> --set`", mc.CurrentContext)
+	}
+
+	return nil
+}
+
 // GetBaseMesheryURL returns the base meshery server URL
 func (mc *MesheryCtlConfig) GetBaseMesheryURL() string {
 	currentContext, err := mc.CheckIfCurrentContextIsValid()
