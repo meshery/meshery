@@ -444,3 +444,77 @@ func TestDeleteMesheryPatternHandler_ProviderErrorStatus(t *testing.T) {
 		})
 	}
 }
+
+type captureEventDeletePatternProvider struct {
+	*mockPatternDeleteProvider
+	events []events.Event
+}
+
+func (c *captureEventDeletePatternProvider) PersistEvent(event events.Event, _ string) (models.PersistedEvent, error) {
+	c.events = append(c.events, event)
+	return models.PersistedEvent{Event: &event, Disposition: models.EventCreated}, nil
+}
+
+func TestDeleteMesheryPatternHandler_EventDescription(t *testing.T) {
+	id := uuid.Must(uuid.NewV4()).String()
+
+	tests := []struct {
+		name     string
+		resp     []byte
+		wantDesc string
+	}{
+		{
+			name:     "valid JSON with pattern name",
+			resp:     []byte(`{"name":"my-design"}`),
+			wantDesc: "Pattern my-design deleted.",
+		},
+		{
+			name:     "valid JSON with empty name falls back to pattern ID",
+			resp:     []byte(`{"name":""}`),
+			wantDesc: "Pattern " + id + " deleted.",
+		},
+		{
+			name:     "malformed JSON does not fail delete and falls back to pattern ID",
+			resp:     []byte(`{invalid-json`),
+			wantDesc: "Pattern " + id + " deleted.",
+		},
+		{
+			name:     "partial JSON with type mismatch falls back to pattern ID",
+			resp:     []byte(`{"name":"my-design","viewCount":"invalid"}`),
+			wantDesc: "Pattern " + id + " deleted.",
+		},
+		{
+			name:     "empty response body falls back to pattern ID",
+			resp:     nil,
+			wantDesc: "Pattern " + id + " deleted.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			h.config.EventBroadcaster = models.NewBroadcaster("test")
+			base := newTestDeletePatternProvider(t)
+			base.deleteOneFn = func(*http.Request, string) ([]byte, error) {
+				return tt.resp, nil
+			}
+			provider := &captureEventDeletePatternProvider{mockPatternDeleteProvider: base}
+			user := &models.User{ID: uuid.Must(uuid.NewV4())}
+			req := httptest.NewRequest(http.MethodDelete, "/api/pattern/"+id, nil)
+			req = mux.SetURLVars(req, map[string]string{"id": id})
+			rec := httptest.NewRecorder()
+
+			h.DeleteMesheryPatternHandler(rec, req, nil, user, provider)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+			}
+			if len(provider.events) != 1 {
+				t.Fatalf("expected 1 persisted event, got %d", len(provider.events))
+			}
+			if got := provider.events[0].Description; got != tt.wantDesc {
+				t.Errorf("event description = %q, want %q", got, tt.wantDesc)
+			}
+		})
+	}
+}
