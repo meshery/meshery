@@ -2,7 +2,11 @@
 // @ts-check
 import useStateCB from '../../utils/hooks/useStateCB';
 import PatternService from './PatternService';
-import { getPatternAttributeName, createPatternFromConfig } from './helpers';
+import {
+  getPatternAttributeName,
+  createPatternFromConfig,
+  sanitizeNumericArrayItems,
+} from './helpers';
 import React, { useEffect, useState } from 'react';
 import { scrollToTop } from '../../utils/utils';
 import { generateUUID } from '../performance/helper';
@@ -50,10 +54,15 @@ function PatternServiceFormCore_({
 
   const child = React.useRef(null);
 
+  // Preserve empty arrays (e.g. a numeric array the user cleared) in both handlers.
   const submitHandler = (val) => {
     try {
       onSubmit?.(
-        createPatternFromConfig({ [getPatternAttributeName(schemaSet.workload)]: val }, namespace),
+        createPatternFromConfig(
+          { [getPatternAttributeName(schemaSet.workload)]: val },
+          namespace,
+          true,
+        ),
       );
     } catch (e) {
       console.log('error while submitting form-data', e);
@@ -62,9 +71,19 @@ function PatternServiceFormCore_({
 
   const deleteHandler = (val) => {
     onDelete?.(
-      createPatternFromConfig({ [getPatternAttributeName(schemaSet.workload)]: val }, namespace),
+      createPatternFromConfig(
+        { [getPatternAttributeName(schemaSet.workload)]: val },
+        namespace,
+        true,
+      ),
       true,
     );
+  };
+
+  const handleSettingsChange = (nextSettings) => {
+    // Only arrays whose value changed since the stored settings are sanitized;
+    // pre-existing items in untouched arrays are preserved.
+    setSettings(sanitizeNumericArrayItems(nextSettings, schemaSet.workload, getSettingsRefValue()));
   };
 
   const propagatedChildren = () => [
@@ -74,7 +93,7 @@ function PatternServiceFormCore_({
           type="workload"
           formData={settings}
           jsonSchema={schemaSet.workload}
-          onChange={setSettings}
+          onChange={handleSettingsChange}
           onSubmit={() => submitHandler({ settings: getSettingsRefValue() })}
           onDelete={() => deleteHandler({ settings: getSettingsRefValue() })}
           {...props}
@@ -103,7 +122,7 @@ function PatternServiceFormCore_({
             formData={settings}
             type="workload"
             jsonSchema={schemaSet.workload}
-            onChange={setSettings}
+            onChange={handleSettingsChange}
             onSubmit={() => submitHandler({ settings: getSettingsRefValue() })}
             onDelete={() => deleteHandler({ settings: getSettingsRefValue() })}
             {...props}
