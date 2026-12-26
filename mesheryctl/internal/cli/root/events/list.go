@@ -87,13 +87,16 @@ mesheryctl event list --output-format json
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-		eventListFlags.Status = strings.ToLower(eventListFlags.Status)
-		eventListFlags.OutputFormat = strings.ToLower(eventListFlags.OutputFormat)
+		eventListFlags.Status = strings.ToLower(strings.TrimSpace(eventListFlags.Status))
+		eventListFlags.OutputFormat = strings.ToLower(strings.TrimSpace(eventListFlags.OutputFormat))
 		if err := mesheryctlflags.ValidateCmdFlags(cmd, &eventListFlags); err != nil {
 			return err
 		}
 		// The server does not reject an unknown severity: it returns an empty
 		// list, so a typo would look like there are no events.
+		if cmd.Flags().Changed("severity") && len(eventListFlags.Severity) == 0 {
+			eventListFlags.Severity = []string{""}
+		}
 		for i, severity := range eventListFlags.Severity {
 			severity = strings.ToLower(strings.TrimSpace(severity))
 			if !slices.Contains(eventSeverities, severity) {
@@ -101,9 +104,20 @@ mesheryctl event list --output-format json
 			}
 			eventListFlags.Severity[i] = severity
 		}
-		for _, values := range [][]string{eventListFlags.Category, eventListFlags.Action} {
+		// Category and action keep their case: the server matches them exactly
+		// and stores the ones a client or an adapter reports as they are sent.
+		for name, values := range map[string][]string{
+			"category": eventListFlags.Category,
+			"action":   eventListFlags.Action,
+		} {
+			if cmd.Flags().Changed(name) && len(values) == 0 {
+				values = []string{""}
+			}
 			for i, value := range values {
 				values[i] = strings.TrimSpace(value)
+				if values[i] == "" {
+					return utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --%s '%s': must not be blank", name, value))
+				}
 			}
 		}
 		return nil
