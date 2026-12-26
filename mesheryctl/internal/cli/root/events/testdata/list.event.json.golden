@@ -1,0 +1,47 @@
+{
+  "countBySeverityLevel": [
+    {
+      "count": 1,
+      "severity": "error"
+    }
+  ],
+  "events": [
+    {
+      "actedUpon": "d56fb25b-f92c-4cd6-821b-2cfd6bb87259",
+      "action": "update",
+      "category": "connection",
+      "createdAt": "2026-12-20T10:15:30Z",
+      "description": "Unable to reach cluster prod.\nCheck the kubeconfig.",
+      "id": "5f0c1f1e-6a55-4f0e-9d0c-0f4f3a7e9b11",
+      "metadata": {
+        "error": {
+          "code": "meshery-server-1100"
+        }
+      },
+      "operationId": "3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f",
+      "owner": "2d2c0b60-076a-4f0a-8a63-de538570a553",
+      "severity": "error",
+      "status": "unread",
+      "systemId": "7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+      "updatedAt": "2026-12-20T10:15:30Z"
+    },
+    {
+      "actedUpon": "d56fb25b-f92c-4cd6-821b-2cfd6bb87259",
+      "action": "deploy",
+      "category": "pattern",
+      "createdAt": "2026-12-19T08:00:00Z",
+      "description": "Design istio-demo deployed",
+      "id": "0a8c2f3d-3f0e-4a43-8a3b-7a2f2b0a9c22",
+      "metadata": {},
+      "operationId": "4f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f",
+      "severity": "success",
+      "status": "read",
+      "systemId": "7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+      "updatedAt": "2026-12-19T08:00:00Z"
+    }
+  ],
+  "page": 0,
+  "pageSize": 10,
+  "readCount": 1,
+  "totalCount": 2
+}

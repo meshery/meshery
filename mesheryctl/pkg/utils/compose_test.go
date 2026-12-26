@@ -261,7 +261,7 @@ func Test_windowsVolumes(t *testing.T) {
 			name:    "built-in meshery service",
 			home:    `C:\Users\me`,
 			volumes: Services["meshery"].Volumes,
-			want:    []string{`C:\Users\me/.kube:/home/appuser/.kube:ro`, "meshery-config:/home/appuser/.meshery/config"},
+			want:    []string{`C:\Users\me/.kube:/home/appuser/.kube:ro`, "/var/run/docker.sock:/var/run/docker.sock", "meshery-config:/home/appuser/.meshery/config"},
 		},
 		{
 			name:    "volumes without HOME are kept",

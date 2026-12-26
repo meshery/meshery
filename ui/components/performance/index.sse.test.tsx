@@ -213,4 +213,59 @@ describe('MesheryPerformanceComponent SSE completion lifecycle', () => {
     expect(onRunComplete).toHaveBeenCalledTimes(1);
     expect(onRunComplete).toHaveBeenCalledWith([result, secondResult]);
   });
+
+  it('closes the stream, re-enables Run Test, and notifies on malformed SSE JSON frame', async () => {
+    render(
+      <MesheryPerformanceComponent
+        url="http://target.example"
+        t="1s"
+        performanceProfileID="profile-id"
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.click(screen.getByTestId('run-test'));
+    const stream = MockEventSource.instances[0];
+    expect(stream).toBeDefined();
+    expect(screen.getByTestId('run-test')).toBeDisabled();
+
+    expect(() => {
+      act(() => stream.onmessage?.({ data: 'not-valid-json' }));
+    }).not.toThrow();
+
+    expect(stream.closeCalls).toBe(1);
+    expect(screen.getByTestId('run-test')).toBeEnabled();
+    expect(notify.mock.calls.filter(([event]) => event.event_type?.type === 'error')).toHaveLength(
+      1,
+    );
+  });
+
+  it('ignores non-object JSON SSE frames without throwing or closing the stream', async () => {
+    render(
+      <MesheryPerformanceComponent
+        url="http://target.example"
+        t="1s"
+        performanceProfileID="profile-id"
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.click(screen.getByTestId('run-test'));
+    const stream = MockEventSource.instances[0];
+    expect(stream).toBeDefined();
+
+    expect(() => {
+      act(() => stream.onmessage?.({ data: 'null' }));
+    }).not.toThrow();
+
+    expect(stream.closeCalls).toBe(0);
+    expect(screen.getByTestId('run-test')).toBeDisabled();
+    expect(notify.mock.calls.filter(([event]) => event.event_type?.type === 'error')).toHaveLength(
+      0,
+    );
+  });
 });
