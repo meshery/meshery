@@ -22,7 +22,7 @@ Kanvas is a GitOps-infused cloud native <b>visual designer</b> for Kubernetes an
 
 ### GitOps
 
-This extension is a valuable GitOps tool for DevOps teams as it allows them to configure, and manage infrastructure resources. This enables streamlining the process of deploying and undeploying large resources and reduces the time and effort required to set up and maintain environments. Additionally,this extension provides features such as visualization, collaboration, and snapshots, which can make cloud native business faster. This extension also helps DevOps teams maintain a high level of control, and governance by providing a way to define and manage their infrastructure as code. This reduces human error by overcoming the traditional way of configuring YAMLs and ensures compliance with best practices and industry standards.
+This extension is a valuable GitOps tool for DevOps teams as it allows them to configure and manage infrastructure resources. This enables streamlining the process of deploying and undeploying large resources and reduces the time and effort required to set up and maintain environments. Additionally, this extension provides features such as visualization, collaboration, and snapshots, which can make cloud native business faster. This extension also helps DevOps teams maintain a high level of control and governance by providing a way to define and manage their infrastructure as code. This reduces human error by overcoming the traditional way of configuring YAMLs and ensures compliance with best practices and industry standards.
 
 ### For Developers
 

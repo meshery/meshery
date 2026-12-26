@@ -121,6 +121,67 @@ describe('formatDate', () => {
   });
 });
 
+describe('Fortio error reporting', () => {
+  const checkErrors = (result, metadata: string, title = metadata) => {
+    expect(getMetadata(null, result).errors.display.value).toBe(metadata);
+    expect(makeTitle(null, result)).toContain(`Errors: ${title}`);
+  };
+
+  it.each([201, 204, 299, 418])('counts HTTP %i as successful in older results', (status) => {
+    checkErrors(makeResult({ RetCodes: { [status]: 100 } }), 'No Errors', 'No Error');
+  });
+
+  it('counts mixed HTTP outcomes when only status codes are available', () => {
+    checkErrors(makeResult({ RetCodes: { 200: 20, 204: 60, 500: 20 } }), '20% errors');
+  });
+
+  it.each([
+    [0, 'No Errors', 'No Error'],
+    [100, '100% errors!', '100% errors!'],
+  ] as const)('uses the measured failure count of %i', (count, metadata, title) => {
+    const result = makeResult({ ErrorsDurationHistogram: { Count: count }, RetCodes: null });
+    checkErrors(result, metadata, title);
+  });
+
+  it('prefers two measured failures in ten requests even when all returned HTTP 200', () => {
+    const result = makeResult({
+      DurationHistogram: {
+        ...makeResult().DurationHistogram,
+        Count: 10,
+        Data: [{ Start: 0.001, End: 0.02, Count: 10, Percent: 100 }],
+      },
+      ErrorsDurationHistogram: { Count: 2 },
+      RetCodes: { 200: 10 },
+    });
+    checkErrors(result, '20% errors');
+  });
+
+  it('falls back to status codes for an invalid measured count', () => {
+    const result = makeResult({ ErrorsDurationHistogram: { Count: 101 }, RetCodes: { 204: 75 } });
+    checkErrors(result, '25% errors');
+  });
+
+  it.each([-1, 100.5])('reports N/A for an invalid request total of %s', (total) => {
+    const result = makeResult({
+      DurationHistogram: { ...makeResult().DurationHistogram, Count: total },
+      ErrorsDurationHistogram: { Count: 0 },
+    });
+    checkErrors(result, 'N/A');
+  });
+
+  it('reports N/A when successful status counts add up to more than the request total', () => {
+    checkErrors(makeResult({ RetCodes: { 200: 60, 204: 41 } }), 'N/A');
+  });
+
+  it.each([-1, 0.5])('reports N/A for an invalid successful status count of %s', (count) => {
+    checkErrors(makeResult({ RetCodes: { 204: count } }), 'N/A');
+  });
+
+  it('keeps gRPC health checks compatible with older results', () => {
+    checkErrors(makeResult({ RetCodes: { SERVING: 75, NOT_SERVING: 25 } }), '25% errors');
+  });
+});
+
 describe('getMetadata', () => {
   it('uses Labels when rawdata is not supplied', () => {
     const md = getMetadata(null, makeResult());
@@ -432,6 +493,31 @@ describe('makeMultiChart', () => {
     const chart = makeMultiChart(null, [res]);
     // labels should still exist
     expect(chart.data.labels.length).toBe(1);
+  });
+
+  it('carries one metadata object per result, titled from its own labels', () => {
+    const results = ['one', 'two', 'three'].map((name) =>
+      makeResult({ Labels: `${name} -_- https://${name}.example` }),
+    );
+    const { metadata } = makeMultiChart([{ name: 'shared' }], results).options;
+    expect(metadata.map((m: any) => m.title.display.value)).toEqual(['one', 'two', 'three']);
+    expect(metadata.map((m: any) => m.url.display.value)).toEqual([
+      'https://one.example',
+      'https://two.example',
+      'https://three.example',
+    ]);
+  });
+
+  it('keeps a name that contains the label delimiter intact', () => {
+    const res = makeResult({ Labels: 'api -_- prod -_- https://example.com' });
+    const multi = makeMultiChart(null, [res, res, res]);
+    const chartData = fortioResultToJsChartData(null, res);
+    const overlay = makeOverlayChart(chartData, chartData);
+    for (const metadata of [...multi.options.metadata, ...overlay.options.metadata]) {
+      expect(metadata.title.display.value).toBe('api -_- prod');
+      expect(metadata.url.display.value).toBe('https://example.com');
+    }
+    expect([multi.data.labels[0]].flat().join('')).toMatch(/ - api -_- prod$/);
   });
 
   it('uses the QPS yAxisID for the QPS dataset', () => {

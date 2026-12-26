@@ -6,11 +6,11 @@ import {
   useHasPermission,
 } from '@sistent/sistent';
 import { NoSsr } from '@sistent/sistent';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import MesheryPatternGrid from './MesheryPatternGridView';
 import _PromptComponent from '../../general/PromptComponent';
 import LoadingScreen from '../../shared/LoadingState/LoadingComponent';
-import { FILE_OPS, MesheryPatternsCatalog, VISIBILITY } from '../../../utils/Enum';
+import { FILE_OPS, MesheryPatternsCatalog } from '../../../utils/Enum';
 import { useRouter } from 'next/router';
 import { useNotification } from '../../../utils/hooks/useNotification';
 import _ from 'lodash';
@@ -60,6 +60,7 @@ import {
 } from './MesheryPatterns.columns';
 import { buildDesignLifecycleHandlers } from './design-lifecycle-handlers';
 import { createPatternsActions } from './patterns-actions';
+import { useDesignView } from './useDesignView';
 
 function MesheryPatterns({
   disableCreateImportDesignButton = false,
@@ -86,7 +87,7 @@ function MesheryPatterns({
   const canDeleteDesign = useHasPermission(Keys.CatalogManagementDeleteADesign);
   const router = useRouter();
 
-  const { tableState, updateTableState } = useTableUrlState({
+  const { tableState, updateTableState, setPageSize } = useTableUrlState({
     tableKey: 'des',
     defaults: {
       page: 0,
@@ -99,19 +100,16 @@ function MesheryPatterns({
 
   const { page, pageSize, sortOrder, search } = tableState;
   const setPage = useCallback((p) => updateTableState({ page: p }), [updateTableState]);
-  const setPageSize = useCallback((ps) => updateTableState({ pageSize: ps }), [updateTableState]);
   const setSortOrder = useCallback((so) => updateTableState({ sortOrder: so }), [updateTableState]);
   const setSearch = useCallback(
     (s) => updateTableState({ search: s, page: 0 }),
     [updateTableState],
   );
 
-  // visibilityFilter is persisted in URL — no separate useState needed.
-  const visibilityFilter = tableState.filters.vis || null;
+  const fixedVisibility = initialFilters.visibility === 'All' ? '' : initialFilters.visibility;
+  const visibilityFilter = hideVisibility ? fixedVisibility : tableState.filters.vis;
 
-  const [count, setCount] = useState(0);
   const modalRef = useRef();
-  const [patterns, setPatterns] = useState([]);
   const [selectedRowData, setSelectedRowData] = useState(null);
   const [selectedPattern, setSelectedPattern] = useState(resetSelectedPattern());
   const [meshModels, setMeshModels] = useState([]);
@@ -124,8 +122,7 @@ function MesheryPatterns({
     selectedResource: {},
   });
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
-  const { view } = router.query;
-  const [viewType, setViewType] = useState(view === 'table' ? 'table' : 'grid');
+  const { viewType, setViewType } = useDesignView();
   const { notify } = useNotification();
   const { selectedK8sContexts, catalogVisibility, user } = useSelector((state) => state.ui);
   const [deployPatternMutation] = useDeployPatternMutation();
@@ -152,19 +149,13 @@ function MesheryPatterns({
   const [deletePatternFile] = useDeletePatternFileMutation();
   const [evaluateRelationships] = useEvaluateRelationshipsMutation();
 
-  useEffect(() => {
-    if (patternsData) {
-      const filteredPatterns = patternsData.patterns.filter((content) => {
-        if (visibilityFilter === null || content.visibility === visibilityFilter) {
-          return true;
-        }
-        return false;
-      });
-      setCount(patternsData.totalCount || 0);
-      handleSetPatterns(filteredPatterns);
-      setPatterns(patternsData.patterns || []);
-    }
-  }, [patternsData]);
+  const count = patternsData?.totalCount ?? 0;
+  const patterns = useMemo(() => {
+    const items = patternsData?.patterns ?? [];
+    return visibilityFilter
+      ? items.filter((pattern) => pattern.visibility === visibilityFilter)
+      : items;
+  }, [patternsData, visibilityFilter]);
 
   const [importModal, setImportModal] = useState({
     open: false,
@@ -254,9 +245,6 @@ function MesheryPatterns({
   // const [loading, stillLoading] = useState(true);
   const { width } = useWindowDimensions();
 
-  const catalogVisibilityRef = useRef(false);
-  const catalogContentRef = useRef();
-
   /**
    * Checking whether users are signed in under a provider that doesn't have
    * publish pattern capability and setting the canPublishPattern state accordingly
@@ -285,20 +273,6 @@ function MesheryPatterns({
   }, []);
 
   useEffect(() => {
-    if (viewType === 'grid') {
-      setSearch('');
-    }
-    router.push(
-      {
-        pathname: router.pathname,
-        query: { ...router.query, view: viewType },
-      },
-      undefined,
-      { shallow: true },
-    );
-  }, [viewType]);
-
-  useEffect(() => {
     const fetchMeshModels = async () => {
       try {
         const { models } = await getMeshModels();
@@ -325,31 +299,10 @@ function MesheryPatterns({
         console.error(err);
         handleError(ACTION_TYPES.SCHEMA_FETCH)(err);
       }
-
-      catalogVisibilityRef.current = catalogVisibility;
     };
 
     void fetchMeshModels();
-
-    // Meshery's REST API already returns catalog items with `published`
-    // visibility, so no separate catalog-pattern fetch is needed here.
   }, []);
-
-  // useEffect(() => {
-  //   handleSetPatterns(patterns);
-  // }, [catalogVisibility]);
-
-  const handleSetPatterns = (patterns) => {
-    if (catalogVisibilityRef.current && catalogContentRef.current?.length > 0) {
-      setPatterns([
-        ...(catalogContentRef.current || []),
-        ...(patterns?.filter((content) => content.visibility !== VISIBILITY.PUBLISHED) || []),
-      ]);
-      return;
-    }
-
-    setPatterns(patterns?.filter((content) => content.visibility !== VISIBILITY.PUBLISHED) || []);
-  };
 
   const { openDeployModal, openUndeployModal, openDryRunModal, openValidateModal } =
     buildDesignLifecycleHandlers({

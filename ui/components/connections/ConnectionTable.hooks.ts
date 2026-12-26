@@ -74,7 +74,7 @@ export const useConnectionActions = ({ organizationId }: UseConnectionActionsArg
         const response = await saveEnvironmentMutator({
           body: {
             name: environmentName,
-            organization_id: organizationId,
+            organizationId,
           },
         }).unwrap();
 

@@ -15,6 +15,7 @@ description: Guides for common tasks while using Meshery's CLI, mesheryctl.
 - `mesheryctl registry` - capability registry generation and publishing
 - `mesheryctl connection` - connection management
 - `mesheryctl environment` - environment management
+- `mesheryctl event` - events from the notification center
 - `mesheryctl workspace` - workspace management
 - `mesheryctl organization` - organization management
 - `mesheryctl filter` - WebAssembly filter management
@@ -81,7 +82,7 @@ mesheryctl system context view test
 
 ### What does the `--config` flag do?
 
-`--config` is a global flag that every `mesheryctl` command accepts. It points `mesheryctl` at a meshconfig other than `~/.meshery/config.yaml`, which is useful when you keep a separate meshconfig per project or per CI job.
+`--config` is a global flag that every `mesheryctl` command accepts. It points `mesheryctl` at a meshconfig other than `~/.meshery/config.yaml`, which is useful when you keep a separate meshconfig per project or per CI job. The path must name an existing file: if it is missing or is a directory, the command fails with an error that names the path. `help` and `completion` do not read the meshconfig, so they still work. Only the default `~/.meshery/config.yaml` is created for you when it is missing.
 
 ### How do endpoints work in meshconfig?
 

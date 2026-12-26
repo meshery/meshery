@@ -24,10 +24,11 @@ func SetupLogrusFormatter() {
 	log.SetFormatter(new(TerminalFormatter))
 }
 
-// SetupMeshkitLogger initializes a Meshkit logger instance
+// SetupMeshkitLogger initializes a Meshkit logger instance.
+// A true debugLevel forces debug logging; false preserves the Viper log level.
 func SetupMeshkitLogger(name string, debugLevel bool, output io.Writer) logger.Handler {
 	logLevel := viper.GetInt("LOG_LEVEL")
-	if !debugLevel {
+	if debugLevel {
 		logLevel = int(log.DebugLevel)
 	}
 	logger, err := logger.New(name, logger.Options{

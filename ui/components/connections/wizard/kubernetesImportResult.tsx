@@ -10,6 +10,7 @@ import {
   type KubernetesImportPresentation,
 } from '../ConnectionWizard.helpers';
 import FormatConnectionMetadata from '../metadata';
+import type { ConnectionMetadataMap } from '@/utils/fallback';
 import { ConnectionStateChip } from '../ConnectionChip';
 import { StepHeader } from '../ConnectionWizardStepContent';
 import type { GenericRecord, WizardContext, WizardStep } from './types';
@@ -73,8 +74,10 @@ const ConnectionsLink = styled(Link)(({ theme }) => ({
 // ---------------------------------------------------------------------------
 
 const KubernetesReceiptBody = ({ ctx }: { ctx: WizardContext }) => {
-  const controllerState = useSelector(
-    (state: { ui: { controllerState: unknown } }) => state.ui.controllerState,
+  const { controllerState, connectionMetadataState } = useSelector(
+    (state: {
+      ui: { controllerState: unknown; connectionMetadataState?: ConnectionMetadataMap };
+    }) => state.ui,
   );
 
   // Configure mode operates on a single connection: show the same live detail
@@ -95,6 +98,7 @@ const KubernetesReceiptBody = ({ ctx }: { ctx: WizardContext }) => {
         <FormatConnectionMetadata
           connection={configuredConnection}
           meshsyncControllerState={controllerState}
+          connectionMetadataState={connectionMetadataState}
         />
       </Box>
     );
