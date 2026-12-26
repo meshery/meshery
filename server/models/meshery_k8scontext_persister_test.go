@@ -223,14 +223,15 @@ func TestGetMesheryK8sContexts_SingleTokenOrder(t *testing.T) {
 	middle := older.Add(time.Hour)
 	newer := older.Add(2 * time.Hour)
 	// Give Name, CreatedAt, and UpdatedAt distinct orderings so each sort
-	// column produces a unique sequence:
+	// column (and direction) produces a unique sequence:
 	//   name asc:       [alpha, middle, zebra]
+	//   name desc:      [zebra, middle, alpha]
 	//   createdAt asc:  [zebra, alpha, middle]
-	//   updated_at desc:[zebra, middle, alpha]
+	//   updated_at desc:[alpha, zebra, middle]
 	for _, c := range []K8sContext{
-		{ID: "1", Name: "alpha", CreatedAt: &middle, UpdatedAt: &older},
-		{ID: "2", Name: "middle", CreatedAt: &newer, UpdatedAt: &middle},
-		{ID: "3", Name: "zebra", CreatedAt: &older, UpdatedAt: &newer},
+		{ID: "1", Name: "alpha", CreatedAt: &middle, UpdatedAt: &newer},
+		{ID: "2", Name: "middle", CreatedAt: &newer, UpdatedAt: &older},
+		{ID: "3", Name: "zebra", CreatedAt: &older, UpdatedAt: &middle},
 	} {
 		if err := persister.DB.Create(&c).Error; err != nil {
 			t.Fatalf("failed to seed context %s: %v", c.Name, err)
@@ -244,9 +245,9 @@ func TestGetMesheryK8sContexts_SingleTokenOrder(t *testing.T) {
 	}{
 		{name: "bare column name", order: "name", want: []string{"alpha", "middle", "zebra"}},
 		{name: "bare camelCase column", order: "createdAt", want: []string{"zebra", "alpha", "middle"}},
-		{name: "disallowed bare column falls back", order: "unknown", want: []string{"zebra", "middle", "alpha"}},
-		{name: "malformed comma-separated token falls back", order: "name,updated_at", want: []string{"zebra", "middle", "alpha"}},
-		{name: "bare direction keyword falls back", order: "asc", want: []string{"zebra", "middle", "alpha"}},
+		{name: "disallowed bare column falls back", order: "unknown", want: []string{"alpha", "zebra", "middle"}},
+		{name: "malformed comma-separated token falls back", order: "name,updated_at", want: []string{"alpha", "zebra", "middle"}},
+		{name: "bare direction keyword falls back", order: "asc", want: []string{"alpha", "zebra", "middle"}},
 		{name: "extra whitespace between two tokens", order: "name  desc", want: []string{"zebra", "middle", "alpha"}},
 	}
 
