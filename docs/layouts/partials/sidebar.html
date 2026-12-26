@@ -64,6 +64,7 @@
       btn.setAttribute("aria-label", labelText ? "Toggle " + labelText + " section" : "Toggle section");
       var isExpanded = !isSectionClosed(ul);
       btn.setAttribute("aria-expanded", String(isExpanded));
+      btn.classList.toggle("is-expanded", isExpanded);
       if (ul.id) {
         btn.setAttribute("aria-controls", ul.id);
       }
@@ -86,6 +87,7 @@
         }
 
         btn.setAttribute("aria-expanded", String(shouldExpand));
+        btn.classList.toggle("is-expanded", shouldExpand);
 
         $ul.slideToggle(400, function () {
           if (seq !== toggleSeq) {
@@ -99,9 +101,11 @@
             $ul.css("display", "");
             isExpanded = false;
             btn.setAttribute("aria-expanded", "false");
+            btn.classList.remove("is-expanded");
           } else {
             isExpanded = true;
             btn.setAttribute("aria-expanded", "true");
+            btn.classList.add("is-expanded");
           }
         });
 

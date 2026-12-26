@@ -5,6 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const sidebarTemplate = readFileSync(join(__dirname, '../layouts/partials/sidebar.html'), 'utf8');
+const sidebarStyles = readFileSync(join(__dirname, '../assets/scss/_sidebar.scss'), 'utf8');
 
 function extractSidebarScript() {
     const match = sidebarTemplate.match(/<script>\s*([\s\S]*?)\s*<\/script>/);
@@ -171,21 +172,32 @@ test('section toggle exposes accessible name, aria-controls, and initial aria-ex
     assert.equal(collapsedBtn.type, 'button');
     assert.equal(collapsedBtn.getAttribute('aria-label'), 'Toggle Guides section');
     assert.equal(collapsedBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(collapsedBtn.classList.contains('is-expanded'), false);
     assert.equal(collapsed.ul.id, 'm-guides-sub');
     assert.equal(collapsedBtn.getAttribute('aria-controls'), 'm-guides-sub');
 
     const expandedBtn = expanded.getButton();
     assert.equal(expandedBtn.getAttribute('aria-label'), 'Toggle Concepts section');
     assert.equal(expandedBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(expandedBtn.classList.contains('is-expanded'), true);
     assert.equal(expanded.ul.id, 'custom-concepts-list');
     assert.equal(expandedBtn.getAttribute('aria-controls'), 'custom-concepts-list');
 
     const visibleBtn = alwaysVisible.getButton();
     assert.equal(visibleBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(visibleBtn.classList.contains('is-expanded'), true);
+    assert.equal(alwaysVisible.li.classList.contains('active-path'), false);
 
     const unnamedBtn = unnamed.getButton();
     assert.equal(unnamedBtn.getAttribute('aria-label'), 'Toggle section');
     assert.equal(unnamedBtn.getAttribute('aria-controls'), null);
+});
+
+test('sidebar stylesheet rotates caret for is-expanded without tying it to link color rules', () => {
+    const caretRuleMatch = sidebarStyles.match(/& li\.active-path > \.sidebar-section-flex-wrapper > \.sidebar-section-toggle \.caret-icon,\s*& \.sidebar-section-toggle\.is-expanded \.caret-icon\s*\{([^}]*)\}/);
+    assert.ok(caretRuleMatch, 'expected shared active-path and is-expanded caret rotation rule');
+    assert.match(caretRuleMatch[1], /transform:\s*rotate\(90deg\)/);
+    assert.doesNotMatch(sidebarStyles, /\.td-sidebar-link[^\{]*is-expanded|is-expanded[^\{]*--sidebar-active-text-color/);
 });
 
 test('clicking a section toggle updates aria-expanded, show class, and active-path', () => {
@@ -194,15 +206,18 @@ test('clicking a section toggle updates aria-expanded, show class, and active-pa
 
     const btn = section.getButton();
     assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    assert.equal(btn.classList.contains('is-expanded'), false);
     assert.equal(section.childLi.classList.contains('show'), false);
 
     btn.onclick({ preventDefault() {} });
     assert.equal(btn.getAttribute('aria-expanded'), 'true');
+    assert.equal(btn.classList.contains('is-expanded'), true);
     assert.equal(section.childLi.classList.contains('show'), true);
     assert.equal(section.li.classList.contains('active-path'), true);
 
     btn.onclick({ preventDefault() {} });
     assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    assert.equal(btn.classList.contains('is-expanded'), false);
     assert.equal(section.childLi.classList.contains('show'), false);
     assert.equal(section.li.classList.contains('active-path'), false);
     assert.equal(section.ul.style.display, '');
@@ -214,16 +229,19 @@ test('collapsing an initially visible section without collapse class stays consi
 
     const btn = section.getButton();
     assert.equal(btn.getAttribute('aria-expanded'), 'true');
+    assert.equal(btn.classList.contains('is-expanded'), true);
     assert.equal(section.li.classList.contains('active-path'), false);
 
     btn.onclick({ preventDefault() {} });
     assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    assert.equal(btn.classList.contains('is-expanded'), false);
     assert.equal(section.childLi.classList.contains('collapse'), true);
     assert.equal(section.childLi.classList.contains('show'), false);
     assert.equal(section.li.classList.contains('active-path'), false);
 
     btn.onclick({ preventDefault() {} });
     assert.equal(btn.getAttribute('aria-expanded'), 'true');
+    assert.equal(btn.classList.contains('is-expanded'), true);
     assert.equal(section.childLi.classList.contains('show'), true);
     assert.equal(section.li.classList.contains('active-path'), true);
 });
@@ -236,17 +254,21 @@ test('queued rapid clicks track requested state and skip stale slideToggle callb
 
     b1.onclick({ preventDefault() {} }); // open queued
     assert.equal(b1.getAttribute('aria-expanded'), 'true');
+    assert.equal(b1.classList.contains('is-expanded'), true);
     assert.equal(openClose.li.classList.contains('active-path'), true);
 
     b1.onclick({ preventDefault() {} }); // close queued before open completes
     assert.equal(b1.getAttribute('aria-expanded'), 'false');
+    assert.equal(b1.classList.contains('is-expanded'), false);
     assert.equal(openClose.li.classList.contains('active-path'), false);
 
     q1.flushNextSlide(); // stale open callback fires
     assert.equal(b1.getAttribute('aria-expanded'), 'false');
+    assert.equal(b1.classList.contains('is-expanded'), false);
 
     q1.flushNextSlide(); // final close callback fires
     assert.equal(b1.getAttribute('aria-expanded'), 'false');
+    assert.equal(b1.classList.contains('is-expanded'), false);
     assert.equal(openClose.childLi.classList.contains('collapse'), true);
     assert.equal(openClose.childLi.classList.contains('show'), false);
     assert.equal(openClose.ul.style.display, '');
@@ -258,18 +280,22 @@ test('queued rapid clicks track requested state and skip stale slideToggle callb
 
     b2.onclick({ preventDefault() {} }); // close queued
     assert.equal(b2.getAttribute('aria-expanded'), 'false');
+    assert.equal(b2.classList.contains('is-expanded'), false);
     assert.equal(closeOpen.li.classList.contains('active-path'), false);
 
     b2.onclick({ preventDefault() {} }); // open queued before close completes
     assert.equal(b2.getAttribute('aria-expanded'), 'true');
+    assert.equal(b2.classList.contains('is-expanded'), true);
     assert.equal(closeOpen.li.classList.contains('active-path'), true);
 
     q2.flushNextSlide(); // stale close callback fires (must not hide or flip false)
     assert.equal(b2.getAttribute('aria-expanded'), 'true');
+    assert.equal(b2.classList.contains('is-expanded'), true);
     assert.equal(closeOpen.childLi.classList.contains('show'), true);
 
     q2.flushNextSlide(); // final open callback fires
     assert.equal(b2.getAttribute('aria-expanded'), 'true');
+    assert.equal(b2.classList.contains('is-expanded'), true);
     assert.equal(closeOpen.childLi.classList.contains('show'), true);
 
     // 3. Collapsed: three rapid clicks (open -> close -> open)
@@ -279,18 +305,24 @@ test('queued rapid clicks track requested state and skip stale slideToggle callb
 
     b3.onclick({ preventDefault() {} }); // open
     assert.equal(b3.getAttribute('aria-expanded'), 'true');
+    assert.equal(b3.classList.contains('is-expanded'), true);
     b3.onclick({ preventDefault() {} }); // close
     assert.equal(b3.getAttribute('aria-expanded'), 'false');
+    assert.equal(b3.classList.contains('is-expanded'), false);
     b3.onclick({ preventDefault() {} }); // open again
     assert.equal(b3.getAttribute('aria-expanded'), 'true');
+    assert.equal(b3.classList.contains('is-expanded'), true);
     assert.equal(threeClicks.li.classList.contains('active-path'), true);
 
     q3.flushNextSlide(); // stale open
     assert.equal(b3.getAttribute('aria-expanded'), 'true');
+    assert.equal(b3.classList.contains('is-expanded'), true);
     q3.flushNextSlide(); // stale close
     assert.equal(b3.getAttribute('aria-expanded'), 'true');
+    assert.equal(b3.classList.contains('is-expanded'), true);
     assert.equal(threeClicks.childLi.classList.contains('show'), true);
     q3.flushNextSlide(); // final open
     assert.equal(b3.getAttribute('aria-expanded'), 'true');
+    assert.equal(b3.classList.contains('is-expanded'), true);
     assert.equal(threeClicks.childLi.classList.contains('show'), true);
 });

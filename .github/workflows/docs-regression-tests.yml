@@ -33,6 +33,7 @@ on:
       - "docs/layouts/shortcodes/error-codes-*.html"
       - "docs/static/js/error-code-handler.js"
       - "docs/assets/scss/_layout.scss"
+      - "docs/assets/scss/_sidebar.scss"
       - ".github/workflows/docs-regression-tests.yml"
   push:
     branches:
@@ -66,6 +67,7 @@ on:
       - "docs/layouts/shortcodes/error-codes-*.html"
       - "docs/static/js/error-code-handler.js"
       - "docs/assets/scss/_layout.scss"
+      - "docs/assets/scss/_sidebar.scss"
       - ".github/workflows/docs-regression-tests.yml"
 
 permissions:
