@@ -91,7 +91,7 @@ When it starts, MeshSync serves two HTTP endpoints on port `11000`:
 
 # Scalability and Performance
 
-One Meshery Operator and one MeshSync are deployed to each Kubernetes cluster under management. MeshSync uses a single [`DynamicSharedInformerFactory`](https://pkg.go.dev/k8s.io/client-go/dynamic/dynamicinformer) scoped to all namespaces, registering one informer per watched resource type. Types with a `shallow` [discovery depth]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#choosing-discovery-depth" >}}) use a metadata-only informer instead, which lowers memory use and API traffic. Discovery is watch-driven with no periodic resync; MeshSync re-lists a resource type only on start, on an explicit resync request, or when a CRD change triggers a rebuild. Releases newer than v1.0.3 also rebuild when the watch-list changes.
+One Meshery Operator and one MeshSync are deployed to each Kubernetes cluster under management. MeshSync uses a single [`DynamicSharedInformerFactory`](https://pkg.go.dev/k8s.io/client-go/dynamic/dynamicinformer) scoped to all namespaces, registering one informer per watched resource type. Types with a `shallow` [discovery depth]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#choosing-discovery-depth" >}}) use a metadata-only informer instead, which lowers memory use and API traffic. Discovery is watch-driven with no periodic resync; MeshSync re-lists a resource type only on start, on an explicit resync request, or when a CRD change triggers a rebuild. Releases newer than v1.0.3 can also rebuild when the watch-list changes; see [when watch-list changes apply]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#when-watch-list-changes-apply" >}}).
 
 ## Tiered Discovery (roadmap)
 
@@ -216,10 +216,8 @@ spec:
       whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["MODIFIED"]}]'
 ```
 
-MeshSync v1.0.3 and earlier need a restart
-(`kubectl -n meshery rollout restart deploy/meshery-meshsync`) for the new filter
-to take effect. Newer releases apply it live, as long as the resource existed
-when MeshSync started.
+Depending on the MeshSync version and setup, the new filter may need a restart
+to take effect. See [when watch-list changes apply]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#when-watch-list-changes-apply" >}}).
 
 
 {{% alert color="info" title="Still seeing issues?" %}}
