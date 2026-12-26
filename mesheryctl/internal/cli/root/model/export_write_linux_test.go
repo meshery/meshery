@@ -45,7 +45,12 @@ func TestExportPreservesArchiveOnWriteFailure(t *testing.T) {
 	if caseName == "existing" {
 		require.NoError(t, os.WriteFile(path, []byte("original archive"), 0o644))
 	}
-	require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 4, Max: 4}))
+	var originalLimit syscall.Rlimit
+	require.NoError(t, syscall.Getrlimit(syscall.RLIMIT_FSIZE, &originalLimit))
+	defer func() {
+		require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &originalLimit))
+	}()
+	require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 4, Max: originalLimit.Max}))
 	ModelCmd.SetArgs([]string{"export", "test-model", "--output-location", dir})
 	require.Error(t, ModelCmd.Execute())
 	if caseName == "existing" {
@@ -92,7 +97,8 @@ func TestExportWithRestrictiveUmask(t *testing.T) {
 	if caseName == "existing" {
 		require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
 	}
-	syscall.Umask(0o200)
+	originalUmask := syscall.Umask(0o200)
+	defer syscall.Umask(originalUmask)
 	ModelCmd.SetArgs([]string{"export", "test-model", "--output-location", dir})
 	require.NoError(t, ModelCmd.Execute())
 	got, err := os.ReadFile(path)
