@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Hook results must be referentially stable across renders: the container
 // keys effects on them.
-const { notify, getMeshModels, actionDeps, PATTERNS_QUERY_RESULT, query, REDUX_STATE } = vi.hoisted(
+const { notify, getMeshModels, actionDeps, toolbarProps, PATTERNS_QUERY_RESULT, query, REDUX_STATE } = vi.hoisted(
   () => ({
     notify: vi.fn(),
     getMeshModels: vi.fn(),
