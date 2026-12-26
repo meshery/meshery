@@ -17,6 +17,7 @@ import CloneIcon from '../../../public/static/img/CloneIcon';
 import { DefaultTableCell, SortableTableCell } from '../../connections/common';
 import CheckIcon from '@/assets/icons/CheckIcon';
 import DryRunIcon from '@/assets/icons/DryRunIcon';
+import PatternConfigureIcon from '@/assets/icons/PatternConfigure';
 import ActionPopover from './ActionPopover';
 import CustomToolbarSelect from './CustomToolbarSelect';
 import { VISIBILITY } from '../../../utils/Enum';
@@ -24,10 +25,16 @@ import { genericClickHandler } from './MesheryPatterns.constants';
 
 /**
  * Builds the per-row action items list for the Designs table.
+ * Extracted from the original Actions-column customBodyRender so the
+ * entry-point file stays under the line-budget. Behavior is identical:
+ * the same set of actions are returned in the same order, and each item's
+ * onClick / disabled / condition values are wired to the same handlers.
  */
 export function buildPatternActions({
   rowData,
   visibility,
+  patterns,
+  tableMeta,
   handlers,
   permissions,
   arePatternsReadOnly = false,
@@ -69,6 +76,17 @@ export function buildPatternActions({
       disabled: !permissions.cloneDesign,
       permissionKey: Keys.CatalogManagementCloneDesign,
       condition: visibility === VISIBILITY.PUBLISHED,
+    },
+    {
+      label: 'Edit',
+      icon: <PatternConfigureIcon />,
+      onClick: (e) => {
+        e.stopPropagation();
+        handleOpenInConfigurator(patterns[tableMeta.rowIndex].id);
+      },
+      disabled: !permissions.editDesign,
+      permissionKey: Keys.CatalogManagementEditDesign,
+      condition: visibility !== VISIBILITY.PUBLISHED,
     },
     {
       label: 'Validate Design',
@@ -286,6 +304,8 @@ export function buildPatternColumns({
           const actions = buildPatternActions({
             rowData,
             visibility,
+            patterns,
+            tableMeta,
             handlers,
             permissions,
             arePatternsReadOnly,
