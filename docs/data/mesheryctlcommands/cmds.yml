@@ -690,10 +690,15 @@ adapter:
           description: (required) path to token for authenticating to Meshery API
           usage: mesheryctl adapter validate --token [path to token for authentication]
           example: mesheryctl adapter validate --token "~/Downloads/auth.json"
+        contexts:
+          name: --contexts
+          description: (required) Kubernetes clusters to target, as connection IDs from "mesheryctl connection list --kind kubernetes", or "all" for every connected cluster
+          usage: mesheryctl adapter validate [mesh-name] --contexts [connection-id]
+          example: mesheryctl adapter validate [mesh-name] --contexts [connection-id]
 
     remove:
       name: remove
-      description: Remove infrastructure in every Kubernetes cluster connected to Meshery Server
+      description: Remove infrastructure from the Kubernetes clusters selected with --contexts
       usage: mesheryctl adapter remove [args] [flags] [args]
       flags:
         namespace:
@@ -706,10 +711,15 @@ adapter:
           description: (optional) assume yes for user interactive prompts.
           usage: mesheryctl adapter remove linkerd --yes
           example: mesheryctl adapter remove linkerd --yes
+        contexts:
+          name: --contexts
+          description: (required) Kubernetes clusters to target, as connection IDs from "mesheryctl connection list --kind kubernetes", or "all" for every connected cluster
+          usage: mesheryctl adapter remove [mesh-name] --contexts [connection-id]
+          example: mesheryctl adapter remove [mesh-name] --contexts [connection-id]
 
     deploy:
       name: deploy
-      description: Deploy infrastructure into every Kubernetes cluster connected to Meshery Server
+      description: Deploy infrastructure into the Kubernetes clusters selected with --contexts
       usage: mesheryctl adapter deploy [flags]
       example: mesheryctl adapter deploy -t "~/Downloads/auth.json"
       flags:
@@ -725,6 +735,11 @@ adapter:
           description: (required) path to token for authenticating to Meshery API
           usage: mesheryctl adapter deploy --token [path to token for authentication]
           example: mesheryctl adapter deploy --token "~/Downloads/auth.json"
+        contexts:
+          name: --contexts
+          description: (required) Kubernetes clusters to target, as connection IDs from "mesheryctl connection list --kind kubernetes", or "all" for every connected cluster
+          usage: mesheryctl adapter deploy [mesh-name] --contexts [connection-id]
+          example: mesheryctl adapter deploy [mesh-name] --contexts [connection-id]
 
 dev:
   name: dev
@@ -786,6 +801,11 @@ design:
           description: apply design file will trigger deploy of the design file and also supports file retrieval from GitHub
           usage: mesheryctl design apply --file [path to design file]
           example: mesheryctl design apply -f "bookInfo.yaml"
+        contexts:
+          name: --contexts
+          description: (required) Kubernetes clusters to target, as connection IDs from "mesheryctl connection list --kind kubernetes", or "all" for every connected cluster
+          usage: mesheryctl design apply -f [file | URL] --contexts [connection-id]
+          example: mesheryctl design apply -f "bookInfo.yaml" --contexts [connection-id]
     delete:
       name: delete
       description: Deprovision cloud native infrastructure using a design file
@@ -801,6 +821,11 @@ design:
           description: (optional) assume yes for user interactive prompts.
           usage: mesheryctl design delete -f [filepath] --yes
           example: mesheryctl design delete -f "bookInfo.yaml" --yes
+        contexts:
+          name: --contexts
+          description: (required) Kubernetes clusters to target, as connection IDs from "mesheryctl connection list --kind kubernetes", or "all" for every connected cluster. Deleting a stored design by ID contacts no cluster and rejects this flag
+          usage: mesheryctl design delete [file | URL] --contexts [connection-id]
+          example: mesheryctl design delete "bookInfo.yaml" --contexts [connection-id]
     deploy:
       name: deploy
       description: Deploy application
@@ -816,6 +841,11 @@ design:
           description: Skip saving an application
           usage: mesheryctl design deploy --file [filepath] --skip-save
           example: mesheryctl design deploy -f "bookInfo.yaml" --skip-save
+        contexts:
+          name: --contexts
+          description: (required) Kubernetes clusters to target, as connection IDs from "mesheryctl connection list --kind kubernetes", or "all" for every connected cluster
+          usage: mesheryctl design deploy [design-name] --contexts [connection-id]
+          example: mesheryctl design deploy [design-name] --contexts [connection-id]
     evaluate:
       name: evaluate
       description: Evaluate a design by running relationship evaluation policies
@@ -901,6 +931,11 @@ design:
           description: (optional) assume yes for user interactive prompts.
           usage: mesheryctl design undeploy -f [filepath] --yes
           example: mesheryctl design undeploy -f "bookInfo.yaml" --yes
+        contexts:
+          name: --contexts
+          description: (required) Kubernetes clusters to target, as connection IDs from "mesheryctl connection list --kind kubernetes", or "all" for every connected cluster
+          usage: mesheryctl design undeploy -f [file | URL] --contexts [connection-id]
+          example: mesheryctl design undeploy -f "bookInfo.yaml" --contexts [connection-id]
     view:
       name: view
       description: Displays the contents of a specific design file
