@@ -45,10 +45,14 @@ Error: Unable to list the environments of workspace: workspace not found (mesher
 ```
 
 A body that is not in that format, such as plain text from a proxy, is shown as
-it is. Do not add the response body to the error yourself. To tell failures
-apart, compare `errors.GetCode(err)` with `utils.ErrNotFoundCode`,
-`utils.ErrMesheryServerInternalErrorCode` or `utils.ErrFailReqStatusCode`, not
-the text.
+text without control characters. Either is cut to 4 KiB. Do not add the response
+body to the error yourself.
+
+A command that wraps the error in its own returns
+`utils.WithServerAdvice(err, cause)`, which keeps the server's probable cause and
+remediation. To tell failures apart, compare `errors.GetCode(err)` with
+`utils.ErrNotFoundCode`, `utils.ErrMesheryServerInternalErrorCode` or
+`utils.ErrFailReqStatusCode`, not the text.
 
 ### Documenting
 

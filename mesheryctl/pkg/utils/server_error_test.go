@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
@@ -90,6 +91,78 @@ func TestMakeRequestKeepsOtherBodies(t *testing.T) {
 	}
 }
 
+// A proxy can write a body that is not JSON, so it gets no trust either.
+func TestMakeRequestDropsTerminalEscapesFromOtherBodies(t *testing.T) {
+	err := requestError(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("bad \x1b[2Jgate\u200bway\a\n\tretry later"))
+	})
+	assert.Equal(t, "Response Status Code 502. Server emitted an error: bad [2Jgateway\n\tretry later", errors.GetLDescription(err))
+}
+
+// "é" takes two bytes and the odd-sized text before it puts the limit in the
+// middle of one.
+func TestMakeRequestLimitsServerText(t *testing.T) {
+	long := "x" + strings.Repeat("é", maxServerErrorBytes)
+	for name, handler := range map[string]http.HandlerFunc{
+		"JSON": func(w http.ResponseWriter, _ *http.Request) {
+			httputil.WriteMeshkitError(w, errors.New("1", errors.Alert, []string{long}, []string{long}, []string{long}, []string{long}), http.StatusNotFound)
+		},
+		"plain text": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(long))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := requestError(t, handler)
+			description := errors.GetLDescription(err)
+			assert.True(t, utf8.ValidString(description))
+			assert.Len(t, description, maxServerErrorBytes-1)
+			assert.NotContains(t, errors.GetCause(err)+errors.GetRemedy(err), "é", "the advice has no room left")
+			assert.NotEmpty(t, errors.GetRemedy(err))
+		})
+	}
+
+	t.Run("advice gets the rest", func(t *testing.T) {
+		err := requestError(t, func(w http.ResponseWriter, _ *http.Request) {
+			httputil.WriteMeshkitError(w, errors.New("1", errors.Alert, []string{"Denied"}, []string{"Denied"}, []string{long}, []string{"Sign in again."}), http.StatusForbidden)
+		})
+		assert.Equal(t, "Sign in again.", errors.GetRemedy(err))
+		assert.True(t, utf8.ValidString(errors.GetCause(err)))
+		assert.LessOrEqual(t, len("Denied (1)Sign in again."+errors.GetCause(err)), maxServerErrorBytes)
+	})
+}
+
+func TestWithServerAdvice(t *testing.T) {
+	wrap := func(cause error) error {
+		return WithServerAdvice(errors.New("mesheryctl-1", errors.Alert, []string{"short"}, []string{"long"}, []string{"own cause"}, []string{"own remedy"}), cause)
+	}
+	respond := func(body string) error {
+		return requestError(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(body))
+		})
+	}
+	for name, tt := range map[string]struct {
+		cause                 error
+		wantCause, wantRemedy string
+	}{
+		"both":               {respond(`{"error":"denied","probableCause":["No role."],"suggestedRemediation":["Ask an admin."]}`), "No role.", "Ask an admin."},
+		"remediation only":   {respond(`{"error":"denied","suggestedRemediation":["Ask an admin."]}`), "own cause", "Ask an admin."},
+		"no server advice":   {respond(`{"error":"denied"}`), "own cause", "own remedy"},
+		"wrapped once more":  {wrap(respond(`{"error":"denied","probableCause":["No role."]}`)), "No role.", "own remedy"},
+		"not a server error": {stderrors.New("offline"), "own cause", "own remedy"},
+		"no cause":           {nil, "own cause", "own remedy"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := wrap(tt.cause)
+			assert.Equal(t, "mesheryctl-1", errors.GetCode(err))
+			assert.Equal(t, tt.wantCause, errors.GetCause(err))
+			assert.Equal(t, tt.wantRemedy, errors.GetRemedy(err))
+		})
+	}
+}
+
 func TestServerErrorMessage(t *testing.T) {
 	for name, tt := range map[string]struct{ body, want string }{
 		"details repeat the error":  {`{"error":"denied","longDescription":["denied"]}`, "denied"},
@@ -110,14 +183,12 @@ func TestServerErrorMessage(t *testing.T) {
 func TestParseTokenResponseShowsServerError(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	httputil.WriteMeshkitError(recorder, errors.New("meshery-server-1000", errors.Alert,
-		[]string{"Session expired"}, []string{strings.Repeat("y", maxErrorBodyBytes)},
+		[]string{"Session expired"}, []string{"token rejected"},
 		[]string{"The token is too old."}, []string{"Sign in again."}), http.StatusUnauthorized)
 
 	_, err := parseTokenResponse(recorder.Result())
 	require.Error(t, err)
 	assert.Equal(t, ErrFailReqStatusCode, errors.GetCode(err))
-	assert.Contains(t, errors.GetLDescription(err), "Server emitted an error: Session expired: y")
-	assert.NotContains(t, errors.GetLDescription(err), "{")
-	assert.LessOrEqual(t, strings.Count(errors.GetLDescription(err), "y"), maxErrorBodyBytes-len("Session expired: "))
+	assert.Contains(t, errors.GetLDescription(err), "Server emitted an error: Session expired: token rejected (meshery-server-1000)")
 	assert.Equal(t, "Sign in again.", errors.GetRemedy(err))
 }

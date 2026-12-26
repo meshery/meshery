@@ -844,9 +844,6 @@ func getTokenObjFromMesheryServer(mctl *config.MesheryCtlConfig, provider, token
 // maxTokenResponseBytes bounds how much of the /api/token response is read.
 const maxTokenResponseBytes = 1 << 20
 
-// maxErrorBodyBytes bounds how much of an error response is echoed back to the user.
-const maxErrorBodyBytes = 512
-
 // parseTokenResponse validates the /api/token response and returns the token
 // object to persist. Anything other than a 200 JSON body carrying a provider
 // name and a string token is rejected, so a failed login can never replace
@@ -865,9 +862,6 @@ func parseTokenResponse(resp *http.Response) ([]byte, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, errFromServer(body, func(message string) error {
-			if len(message) > maxErrorBodyBytes {
-				message = message[:maxErrorBodyBytes]
-			}
 			return ErrFailReqStatus(resp.StatusCode, message)
 		})
 	}

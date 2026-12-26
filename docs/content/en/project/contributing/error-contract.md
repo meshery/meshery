@@ -76,7 +76,7 @@ message instead.
 - When `suggestedRemediation` is non-empty, surface every entry alongside `error`.
 - When the body is not valid JSON, treat the response as a bug and report
   the offending endpoint; do not attempt a text fallback. `mesheryctl` is the
-  exception: it shows such a body as it is, because a proxy in front of the
+  exception: it shows such a body as text, because a proxy in front of the
   server may have written it. See
   [Reporting errors from Meshery Server]({{< ref "project/contributing/cli/cli.md#reporting-errors-from-meshery-server" >}}).
 
