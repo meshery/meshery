@@ -63,7 +63,7 @@ test('showCompatability updates the nested link without removing it', () => {
   const cases = [
     ['✓', 'Passing', 'passing.svg'],
     ['✗', 'Failing', 'failing.svg'],
-    ['—', 'Partial', 'passing.svg'],
+    ['—', 'Partial', null],
     ['N/A', 'Not Applicable', 'na-icon.svg'],
   ];
   const cells = cases.map(([symbol]) => {
@@ -89,10 +89,21 @@ test('showCompatability updates the nested link without removing it', () => {
   for (let i = 0; i < cases.length; i++) {
     const [, expectedLabel, expectedIcon] = cases[i];
     assert.equal(cells[i].innerHTML, 'SHOULD_NOT_BE_OVERWRITTEN');
-    assert.match(cells[i].link.innerHTML, new RegExp(expectedIcon));
+    if (expectedIcon) {
+      assert.match(cells[i].link.innerHTML, new RegExp(expectedIcon));
+      assert.match(cells[i].link.innerHTML, /alt="" aria-hidden="true"/);
+    } else {
+      assert.doesNotMatch(cells[i].link.innerHTML, /passing\.svg/);
+      assert.doesNotMatch(cells[i].link.innerHTML, /failing\.svg/);
+      assert.match(cells[i].link.innerHTML, /<span class="partialIndicator" aria-hidden="true">—<\/span>/);
+    }
     assert.match(cells[i].link.innerHTML, new RegExp(`<span class="tooltiptext">${expectedLabel}</span>`));
-    assert.match(cells[i].link.innerHTML, /alt="" aria-hidden="true"/);
   }
+
+  assert.match(source, /\.tooltipss\s*\{[^}]*--compat-indicator-size:\s*2\.5rem;/);
+  assert.match(source, /\.yellowCheckbox\s*\{[^}]*width:\s*var\(--compat-indicator-size\);/);
+  assert.match(source, /\.partialIndicator\s*\{[^}]*width:\s*var\(--compat-indicator-size\);/);
+  assert.match(source, /else if \(label === "Partial"\)/);
 });
 
 test('template validator rejects missing scope or td onclick regressions', () => {

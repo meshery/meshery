@@ -17,6 +17,8 @@ on:
       - "docs/layouts/compatibility-matrix/single.html"
       - "docs/layouts/shortcodes/integration-tests.html"
       - "docs/tests/integration-tests-a11y.test.js"
+      - "docs/layouts/shortcodes/compatibility-matrix-kubernetes.html"
+      - "docs/tests/compatibility-matrix-a11y.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/tests/theme-toggle.test.js"
@@ -48,6 +50,8 @@ on:
       - "docs/layouts/compatibility-matrix/single.html"
       - "docs/layouts/shortcodes/integration-tests.html"
       - "docs/tests/integration-tests-a11y.test.js"
+      - "docs/layouts/shortcodes/compatibility-matrix-kubernetes.html"
+      - "docs/tests/compatibility-matrix-a11y.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/tests/theme-toggle.test.js"
@@ -91,6 +95,7 @@ jobs:
           # The tests find the repository root by looking for both docs/ and .github/.
           sparse-checkout: |
             .github/workflows
+            docs/content/en/project/compatibility-matrix
             docs/tests
             docs/data/errorref
             docs/layouts/_default
@@ -117,6 +122,9 @@ jobs:
 
       - name: Test integration test table accessibility
         run: node --test docs/tests/integration-tests-a11y.test.js
+
+      - name: Test compatibility matrix accessibility
+        run: node --test docs/tests/compatibility-matrix-a11y.test.js
 
       - name: Install Hugo Extended
         uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3
