@@ -175,7 +175,7 @@ The Kubernetes state machine (`server/machines/kubernetes`) also handles interna
 | Not Found | `delete` | Deleted |
 | Deleted | `delete` | Deleted |
 
-Background discovery resets the machine before sending `discovery`, which is why a Connection in any managed status can be re-checked. On the local provider, the result is written back only while the stored status is **Discovered**, **Registered**, **Connected**, or **Not Found**. The remote provider reads the stored status and then sends a PUT, so a concurrent status change (for example to **Ignored**, **Disconnected**, **Deleted**, or **Maintenance**) can be overwritten.
+Background discovery resets the machine before sending `discovery`, which is why a Connection in any managed status can be re-checked. Setup is eligible only when the fetched status is **Discovered**, **Registered**, **Connected**, or **Not Found**, and background discovery does not clear a locally disconnected lifecycle. On the local provider, the stored status is checked again atomically before setup, so a concurrent change to **Ignored**, **Disconnected**, **Deleted**, or **Maintenance** prevents setup and controller attachment. The remote provider reads the stored status and then sends a PUT, so a concurrent status change can still be overwritten.
 
 ## Reconfigure a Connection
 
