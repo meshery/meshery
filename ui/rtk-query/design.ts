@@ -86,9 +86,7 @@ export const designsApi = api
           const prefix = pageSize > 0 ? previous.slice(0, pageStart) : previous;
           const pagePatterns = newItems?.patterns || [];
           const seenIds = new Set(
-            [...prefix, ...pagePatterns]
-              .map((pattern) => pattern.id)
-              .filter((id) => id != null),
+            [...prefix, ...pagePatterns].map((pattern) => pattern.id).filter((id) => id != null),
           );
           const tail =
             pageSize > 0
