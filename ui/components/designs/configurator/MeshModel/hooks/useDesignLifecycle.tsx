@@ -115,6 +115,7 @@ export default function useDesignLifecycle() {
   function onDelete() {}
 
   function designSave() {
+    editingSession.current += 1;
     updatePatternFile({
       updateBody: {
         id: designJson.id,
@@ -125,7 +126,6 @@ export default function useDesignLifecycle() {
       .unwrap()
       .then((data) => {
         setDesignId(data[0].id);
-        editingSession.current += 1;
         notify({
           message: `"${designJson.name}" saved`,
           event_type: EVENT_TYPES.SUCCESS,

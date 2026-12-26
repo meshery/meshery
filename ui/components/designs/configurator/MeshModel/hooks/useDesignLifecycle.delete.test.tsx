@@ -43,6 +43,23 @@ async function startDelete() {
   return { result, load, finish };
 }
 
+function startSave(result: { current: ReturnType<typeof useDesignLifecycle> }, name = 'Saved copy') {
+  let resolve!: (value: { id: string }[]) => void;
+  let reject!: (reason: Error) => void;
+  const pending = new Promise<{ id: string }[]>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  save.mockReturnValue({ unwrap: () => pending });
+  act(() => {
+    result.current.updateDesignName(name);
+  });
+  act(() => {
+    result.current.designSave();
+  });
+  return { pending, reject, resolve };
+}
+
 describe('Design Configurator deletion', () => {
   it('resets the editor when the deleted design is still active', async () => {
     const { result, finish } = await startDelete();
@@ -51,17 +68,47 @@ describe('Design Configurator deletion', () => {
     expect(result.current.designJson.name).toBe('Untitled Design');
   });
 
-  it('keeps a newly saved copy when the original delete completes', async () => {
+  it('keeps a newly saved copy when it completes before the original delete', async () => {
     const { result, finish } = await startDelete();
-    save.mockReturnValue({ unwrap: async () => [{ id: 'copy' }] });
-    act(() => result.current.updateDesignName('Saved copy'));
+    const saving = startSave(result);
     await act(async () => {
-      result.current.designSave();
+      saving.resolve([{ id: 'copy' }]);
+      await saving.pending;
     });
     expect(result.current.designId).toBe('copy');
     await finish();
     expect(result.current.designId).toBe('copy');
     expect(result.current.designJson.name).toBe('Saved copy');
+  });
+
+  it('keeps the replacement content when the original delete completes first', async () => {
+    const { result, finish } = await startDelete();
+    const saving = startSave(result);
+
+    await finish();
+    expect(result.current.designId).toBe('alpha');
+    expect(result.current.designJson.name).toBe('Saved copy');
+
+    await act(async () => {
+      saving.resolve([{ id: 'copy' }]);
+      await saving.pending;
+    });
+    expect(result.current.designId).toBe('copy');
+    expect(result.current.designJson.name).toBe('Saved copy');
+  });
+
+  it('keeps unsaved replacement content when the replacement save fails', async () => {
+    const { result, finish } = await startDelete();
+    const saving = startSave(result, 'Unsaved copy');
+
+    await finish();
+    await act(async () => {
+      saving.reject(new Error('save failed'));
+      await saving.pending.catch(() => undefined);
+    });
+
+    expect(result.current.designId).toBe('alpha');
+    expect(result.current.designJson.name).toBe('Unsaved copy');
   });
 
   it.each(['unchanged', 'edited', 'reopened'])(
