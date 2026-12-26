@@ -770,8 +770,8 @@ func TestUserHandlers_NilLogger_Safe(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/user/design/share", nil)
 		rec := httptest.NewRecorder()
 		h.ShareDesignHandler(rec, req, nil, nil, failingProvider)
-		if rec.Code < http.StatusBadRequest {
-			t.Fatalf("status = %d, want error status", rec.Code)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusForbidden, rec.Body.String())
 		}
 	})
 
@@ -779,8 +779,8 @@ func TestUserHandlers_NilLogger_Safe(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/user/filter/share", nil)
 		rec := httptest.NewRecorder()
 		h.ShareFilterHandler(rec, req, nil, nil, failingProvider)
-		if rec.Code < http.StatusBadRequest {
-			t.Fatalf("status = %d, want error status", rec.Code)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusForbidden, rec.Body.String())
 		}
 	})
 }
