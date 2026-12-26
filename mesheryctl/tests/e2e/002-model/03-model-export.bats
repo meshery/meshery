@@ -147,3 +147,14 @@ assert_no_export_artifacts() {
   refute_output --partial "Exported model to"
   assert_no_export_artifacts "$export_dir"
 }
+
+@test "[cut=Model][tg=Model Export] mesheryctl model export fails when model does not exist" {
+  local export_dir="$BATS_TEST_TMPDIR/nonexistent-export"
+  mkdir -p "$export_dir"
+
+  run "$MESHERYCTL_BIN" model export nonexistent-model -l "$export_dir"
+  assert_failure
+
+  assert_output --partial "model with name nonexistent-model has not been found"
+  assert_no_export_artifacts "$export_dir"
+}
