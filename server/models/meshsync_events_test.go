@@ -1190,37 +1190,42 @@ func TestReplaceMeshsyncResourceClearsRemovedValues(t *testing.T) {
 
 func TestStaleLiveEventKeepsNewerSnapshot(t *testing.T) {
 	designID := googleuuid.New()
-	newSecret := func(version string) *meshsyncmodel.KubernetesResource {
+	newSecret := func(uid, version string) *meshsyncmodel.KubernetesResource {
 		return &meshsyncmodel.KubernetesResource{
 			APIVersion: "v1", Kind: "Secret", ClusterID: "cluster",
 			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
-				Name: "app", Namespace: "default", UID: "uid", ResourceVersion: version,
+				Name: "app", Namespace: "default", UID: uid, ResourceVersion: version,
 			},
 		}
 	}
 
 	for _, tt := range []struct {
-		name, version string
-		event         meshkitBroker.EventType
-		wantKept      bool
+		name, uid, version, data string
+		event                    meshkitBroker.EventType
+		wantKept                 bool
 	}{
-		{name: "older update", event: meshkitBroker.Update, version: "101", wantKept: true},
-		{name: "older add", event: meshkitBroker.Add, version: "101", wantKept: true},
-		{name: "newer update", event: meshkitBroker.Update, version: "103"},
-		{name: "newer add", event: meshkitBroker.Add, version: "103"},
-		{name: "version that cannot be compared", event: meshkitBroker.Update, version: "opaque"},
+		{name: "older update", event: meshkitBroker.Update, uid: "uid", version: "101", wantKept: true},
+		{name: "older add", event: meshkitBroker.Add, uid: "uid", version: "101", wantKept: true},
+		{name: "newer update", event: meshkitBroker.Update, uid: "uid", version: "103"},
+		{name: "newer add", event: meshkitBroker.Add, uid: "uid", version: "103"},
+		{name: "version that cannot be compared", event: meshkitBroker.Update, uid: "uid", version: "opaque"},
+		{name: "older update with another UID", event: meshkitBroker.Update, uid: "new-uid", version: "101", data: `{"password":"b3RoZXI="}`},
+		{name: "older add with another UID", event: meshkitBroker.Add, uid: "new-uid", version: "101", data: `{"password":"b3RoZXI="}`},
+		{name: "older update without a UID", event: meshkitBroker.Update, version: "101"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			db := newMeshSyncTestDB(t)
 			handler := newTestMeshsyncHandler(t, nil, nil)
 			handler.dbHandler = *db
 
-			snapshot := newSecret("102")
+			snapshot := newSecret("uid", "102")
 			snapshot.Data = `{"password":"bmV3"}`
 			snapshot.PatternResource = &designID
 			require.NoError(t, handler.persistStoreUpdate(snapshot))
 
-			require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{EventType: tt.event, Object: newSecret(tt.version)}))
+			event := newSecret(tt.uid, tt.version)
+			event.Data = tt.data
+			require.NoError(t, handler.meshsyncEventsAccumulator(&meshkitBroker.Message{EventType: tt.event, Object: event}))
 
 			var stored meshsyncmodel.KubernetesResource
 			require.NoError(t, db.Preload("KubernetesResourceMeta").First(&stored).Error)
@@ -1233,7 +1238,10 @@ func TestStaleLiveEventKeepsNewerSnapshot(t *testing.T) {
 				return
 			}
 			assert.Equal(t, tt.version, stored.KubernetesResourceMeta.ResourceVersion)
-			assert.Empty(t, stored.Data)
+			if tt.uid != "" {
+				assert.Equal(t, tt.uid, stored.KubernetesResourceMeta.UID)
+			}
+			assert.Equal(t, tt.data, stored.Data)
 			assert.Nil(t, stored.PatternResource)
 		})
 	}

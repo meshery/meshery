@@ -334,7 +334,8 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 }
 
 // isStaleEvent reports whether a newer version of the object is already stored, for
-// example from a snapshot. Versions that cannot be compared are not stale.
+// example from a snapshot. An event with another UID, or a version that cannot be
+// compared, is not stale.
 func (mh *MeshsyncDataHandler) isStaleEvent(obj *meshsyncmodel.KubernetesResource) (bool, error) {
 	meshsyncmodel.SetID(obj)
 	incoming := obj.KubernetesResourceMeta
@@ -350,7 +351,7 @@ func (mh *MeshsyncDataHandler) isStaleEvent(obj *meshsyncmodel.KubernetesResourc
 		return false, err
 	}
 	stored := cached.KubernetesResourceMeta
-	if stored == nil {
+	if stored == nil || incoming.UID == "" || incoming.UID != stored.UID {
 		return false, nil
 	}
 
