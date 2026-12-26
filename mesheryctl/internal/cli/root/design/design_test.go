@@ -16,4 +16,7 @@ func resetVariables() {
 	}
 	sourceType = ""
 	designDeployFlags = cmdDesignDeployFlags{}
+	designDeployOpts = designDeployOptions{}
+	designApplyOpts = designDeployOptions{}
+	designUndeployOpts = designDeployOptions{}
 }
