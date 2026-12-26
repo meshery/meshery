@@ -104,6 +104,20 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		}
 		return machines.NoOp, nil, nil
 	}
+	if machines.IsBackgroundDiscovery(ctx) {
+		applied, _, err := provider.UpdateConnectionStatusIf(token, connectionID, []connections.ConnectionStatus{connection.Status}, connection.Status)
+		if err != nil {
+			errStatus := ErrConnectAction(err)
+			eventBuilder.WithMetadata(map[string]interface{}{"error": errStatus})
+			return machines.NoOp, eventBuilder.Build(), errStatus
+		}
+		if !applied {
+			if machinectx.log != nil {
+				machinectx.log.Infof("Skipping Kubernetes connection setup for %s: connection status changed during discovery", machinectx.K8sContextSnapshot().Name)
+			}
+			return machines.NoOp, nil, nil
+		}
+	}
 
 	// Resolve the layered controllers configuration for this connection:
 	// per-connection override -> server-wide defaults (Settings) -> built-in

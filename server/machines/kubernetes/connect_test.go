@@ -1989,6 +1989,11 @@ func TestSendEvent_DiscoveryAfterDisconnectPreservesDisconnectedStateAndSkipsAtt
 			},
 		},
 	}
+	provider.mockConnectProvider.lookup = func() (*connections.Connection, error) {
+		stale := *provider.connection
+		stale.Status = connections.CONNECTED
+		return &stale, nil
+	}
 
 	mch := models.NewMesheryControllersHelper(
 		log,
