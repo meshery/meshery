@@ -100,7 +100,7 @@ Codify relationships using your domain expertise. The `kind`, `type`, and `subTy
 |---|---|---|---|
 | `hierarchical` | `parent` | `inventory` | Parent contains/scopes children. Parent identity is patched onto the child: the Namespace's name lands in each namespaced resource's `metadata.namespace`. |
 | `hierarchical` | `parent` | `alias` | Child is a nested object inside the parent (Container inside Pod). |
-| `hierarchical` | `parent` | `wallet` | Child configuration is held/patched into the parent (WASMFilter → EnvoyFilter). |
+| `hierarchical` | `parent` | `wallet` | Configuration is copied between child and parent according to `mutatorRef` and `mutatedRef` (for example, WASMFilter → EnvoyFilter or Service → EndpointSlice). |
 | `hierarchical` | `sibling` | `matchlabels` | **In-tree tagsets encoding.** Components that share labels. Schema also allows `kind: sibling`; do not mix encodings in one model. |
 | `edge` | `non-binding` | `reference` | Logical name/id pointer (Deployment → ConfigMap). |
 | `edge` | `non-binding` | `network` | Documented network selection without provisioning an attachment (Service → Deployment). |
@@ -118,7 +118,7 @@ Codify relationships using your domain expertise. The `kind`, `type`, and `subTy
 **Hierarchical `from` / `to`:** `from` is the child, `to` is the parent.
 
 - Inventory: parent **mutates** the child.
-- Alias and wallet: child **mutates** the parent.
+- Alias and wallet: patch direction is definition-specific and follows `mutatorRef` / `mutatedRef`. The WASMFilter wallet reads the child and writes the parent; the Kubernetes Service wallet reads the Service name and writes the EndpointSlice service-name label.
 
 **Binding vs non-binding:** `binding` means forming the relationship assigns, mounts, or entitles. `non-binding` means the link is real (selector, name, policy match) but does not itself provision the attachment.
 
