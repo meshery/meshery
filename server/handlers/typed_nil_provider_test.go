@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -360,6 +361,219 @@ func TestEventHelpers_NilAndTypedNilProvider(t *testing.T) {
 				if got := typedNilPersistEventCalls.Load(); got != beforeCalls {
 					t.Fatalf("expected PersistEvent not to be called, got %d call(s)", got-beforeCalls)
 				}
+				if after := snapshotEvent(t, event); !bytes.Equal(before, after) {
+					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
+				}
+			})
+		})
+	}
+}
+
+func TestIssue26982_NilAndTypedNilProvider(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	log, err := logger.New("issue-26982-typed-nil-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+	h := &Handler{log: log}
+	hNilLog := &Handler{log: nil}
+
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+
+	providerClasses := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
+
+	newCtxReq := func(method, target string, vars map[string]string) *http.Request {
+		req := httptest.NewRequest(method, target, nil)
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "tok"))
+		if len(vars) > 0 {
+			req = mux.SetURLVars(req, vars)
+		}
+		return req
+	}
+
+	idVars := map[string]string{"id": id.String(), "contextID": id.String(), "credentialID": id.String()}
+
+	for _, tc := range providerClasses {
+		t.Run(tc.name, func(t *testing.T) {
+			cases := []struct {
+				name   string
+				req    *http.Request
+				invoke func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider)
+			}{
+				{
+					name: "GetAllContexts",
+					req:  newCtxReq(http.MethodGet, "/api/system/kubernetes/contexts", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetAllContexts(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "GetContext",
+					req:  newCtxReq(http.MethodGet, "/api/system/kubernetes/contexts/"+id.String(), idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetContext(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "DeleteContext",
+					req:  newCtxReq(http.MethodDelete, "/api/system/kubernetes/contexts/"+id.String(), idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.DeleteContext(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "SaveUserCredential",
+					req:  newCtxReq(http.MethodPost, "/api/integrations/credentials", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.SaveUserCredential(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "GetUserCredentialByID",
+					req:  newCtxReq(http.MethodGet, "/api/integrations/credentials/"+id.String(), idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetUserCredentialByID(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "GetUserCredentials",
+					req:  newCtxReq(http.MethodGet, "/api/integrations/credentials", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetUserCredentials(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "UpdateUserCredential",
+					req:  newCtxReq(http.MethodPut, "/api/integrations/credentials", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.UpdateUserCredential(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "DeleteUserCredential",
+					req:  newCtxReq(http.MethodDelete, "/api/integrations/credentials", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.DeleteUserCredential(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "GetEventTypes",
+					req:  newCtxReq(http.MethodGet, "/api/v2/events/types", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.GetEventTypes(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "UpdateEventStatus",
+					req:  newCtxReq(http.MethodPut, "/api/v2/events/"+id.String()+"/status", idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.UpdateEventStatus(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "BulkUpdateEventStatus",
+					req:  newCtxReq(http.MethodPut, "/api/v2/events/status", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.BulkUpdateEventStatus(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "MarkAllEventsRead",
+					req:  newCtxReq(http.MethodPut, "/api/v2/events/mark-all-read", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.MarkAllEventsRead(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "BulkDeleteEvent",
+					req:  newCtxReq(http.MethodDelete, "/api/v2/events", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.BulkDeleteEvent(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "DeleteEvent",
+					req:  newCtxReq(http.MethodDelete, "/api/v2/events/"+id.String(), idVars),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.DeleteEvent(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "ClientEventHandler",
+					req:  newCtxReq(http.MethodPost, "/api/v2/events", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.ClientEventHandler(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "InstallExtensionHandler",
+					req:  newCtxReq(http.MethodPost, "/api/extensions/install", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.InstallExtensionHandler(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "RemoveExtensionHandler",
+					req:  newCtxReq(http.MethodDelete, "/api/extensions/remove", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.RemoveExtensionHandler(w, req, nil, &models.User{}, p)
+					},
+				},
+				{
+					name: "EvaluateRelationshipPolicy",
+					req:  newCtxReq(http.MethodPost, "/api/meshmodels/relationships/evaluate", nil),
+					invoke: func(handler *Handler, w http.ResponseWriter, req *http.Request, p models.Provider) {
+						handler.EvaluateRelationshipPolicy(w, req, nil, &models.User{}, p)
+					},
+				},
+			}
+
+			for _, c := range cases {
+				t.Run(c.name, func(t *testing.T) {
+					rr := httptest.NewRecorder()
+					c.invoke(h, rr, c.req, tc.provider)
+					if rr.Code != http.StatusInternalServerError {
+						t.Fatalf("expected status %d, got %d (body: %s)", http.StatusInternalServerError, rr.Code, rr.Body.String())
+					}
+					if !strings.Contains(rr.Body.String(), ErrNilProviderCode) {
+						t.Fatalf("expected body to contain %q, got %s", ErrNilProviderCode, rr.Body.String())
+					}
+				})
+			}
+
+			t.Run("nil logger GetAllContexts", func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				hNilLog.GetAllContexts(rr, newCtxReq(http.MethodGet, "/api/system/kubernetes/contexts", nil), nil, &models.User{}, tc.provider)
+				if rr.Code != http.StatusInternalServerError {
+					t.Fatalf("expected status %d, got %d", http.StatusInternalServerError, rr.Code)
+				}
+				if !strings.Contains(rr.Body.String(), ErrNilProviderCode) {
+					t.Fatalf("expected body to contain %q, got %s", ErrNilProviderCode, rr.Body.String())
+				}
+			})
+
+			event := events.NewEvent().WithDescription("issue-26982").Build()
+			sampleErr := errors.New("boom")
+
+			t.Run("reportBackgroundDiscovery", func(t *testing.T) {
+				before := snapshotEvent(t, event)
+				h.reportBackgroundDiscovery(tc.provider, "tok", id, event, sampleErr)
+				if after := snapshotEvent(t, event); !bytes.Equal(before, after) {
+					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
+				}
+			})
+
+			t.Run("reportMachineOutcome", func(t *testing.T) {
+				before := snapshotEvent(t, event)
+				h.reportMachineOutcome(tc.provider, "tok", id, event, sampleErr)
 				if after := snapshotEvent(t, event); !bytes.Equal(before, after) {
 					t.Fatalf("expected event to remain unchanged, got %s (want %s)", after, before)
 				}
