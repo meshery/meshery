@@ -57,6 +57,8 @@ jobs:
           file: install/docker/Dockerfile
           tags: meshery-server:ci
           outputs: type=docker,dest=meshery.tar
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
   
       - name: Upload Docker artifact
         uses: actions/upload-artifact@v6
