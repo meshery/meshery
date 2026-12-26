@@ -591,14 +591,26 @@ func (h *Handler) reportBackgroundDiscovery(provider models.Provider, token stri
 	if provider == nil || event == nil || (err == nil && event.ResolvedAt == nil && !machines.IsRecurrence(event, err)) {
 		return
 	}
-	want := connections.NOTFOUND
-	if err == nil && event.ResolvedAt != nil {
-		want = connections.CONNECTED
-	}
-	if event.ActedUpon.IsNil() || !discoveryConnectionHasStatus(provider, token, event.ActedUpon, want) {
-		return
+	if want, ok := eventCurrentStatus(event); ok && !event.ActedUpon.IsNil() {
+		if !discoveryConnectionHasStatus(provider, token, event.ActedUpon, connections.ConnectionStatus(want)) {
+			return
+		}
 	}
 	h.reportMachineOutcome(provider, token, userUUID, event, err)
+}
+
+func eventCurrentStatus(event *events.Event) (machines.StateType, bool) {
+	if event == nil || event.Metadata == nil {
+		return "", false
+	}
+	switch v := event.Metadata["currentStatus"].(type) {
+	case string:
+		return machines.StateType(v), v != ""
+	case machines.StateType:
+		return v, v != ""
+	default:
+		return "", false
+	}
 }
 
 func discoveryConnectionHasStatus(provider models.Provider, token string, connectionID core.Uuid, want connections.ConnectionStatus) bool {

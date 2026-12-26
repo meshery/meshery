@@ -249,7 +249,7 @@ func ResolveUserAndSystemID(ctx context.Context) (core.Uuid, core.Uuid) {
 	return userUUID, systemID
 }
 
-// DiscoveryManagedStatuses are the stored statuses a background probe or
+// discoveryManagedStatuses are the stored statuses a background probe or
 // Discovery may move a connection out of. They are the statuses
 // connections.ShouldConnectionBeManaged lists (discovered, registered,
 // connected, not found): the statuses a background process is allowed to
@@ -257,16 +257,16 @@ func ResolveUserAndSystemID(ctx context.Context) (core.Uuid, core.Uuid) {
 // ignored — or put in maintenance — is not one of them, so a background
 // probe that completes after such a move must not write its state back over
 // the user's change (issue #23248).
-var DiscoveryManagedStatuses = []connections.ConnectionStatus{
+var discoveryManagedStatuses = []connections.ConnectionStatus{
 	connections.DISCOVERED,
 	connections.REGISTERED,
 	connections.CONNECTED,
 	connections.NOTFOUND,
 }
 
-// IsDiscoveryManagedStatus reports whether status is in DiscoveryManagedStatuses.
+// IsDiscoveryManagedStatus reports whether status is in discoveryManagedStatuses.
 func IsDiscoveryManagedStatus(status connections.ConnectionStatus) bool {
-	for _, s := range DiscoveryManagedStatuses {
+	for _, s := range discoveryManagedStatuses {
 		if status == s {
 			return true
 		}
@@ -540,7 +540,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		// write: a user-initiated action must always be able to move the
 		// connection it was asked to move.
 		if originalEventType == Discovery {
-			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, DiscoveryManagedStatuses, connections.ConnectionStatus(targetState))
+			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, discoveryManagedStatuses, connections.ConnectionStatus(targetState))
 			if uerr != nil {
 				// An update error can be an ambiguous write (e.g. the
 				// database write succeeded, but a post-write read-back or

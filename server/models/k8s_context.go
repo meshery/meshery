@@ -824,7 +824,7 @@ func UpdateK8sContextMetadataIfManaged(provider Provider, token string, k8sConte
 			"json_set(CASE WHEN metadata IS NULL OR metadata = '' OR metadata = 'null' THEN '{}' ELSE metadata END, %s)",
 			strings.Join(exprParts, ", "),
 		)
-		if err := db.DB.Transaction(func(tx *gorm.DB) error {
+		if err := db.Transaction(func(tx *gorm.DB) error {
 			patch := tx.Model(&connections.Connection{}).
 				Where("id = ? AND kind = ? AND deleted_at IS NULL AND status = ?", connectionID, "kubernetes", connections.CONNECTED).
 				UpdateColumn("metadata", gorm.Expr(jsonSetSQL, exprArgs...))

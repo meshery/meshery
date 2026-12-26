@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -721,13 +722,18 @@ users:
 	})
 	srv.release()
 
-	// Wait for the background probe (call 2) to enter its conditional write / exit.
+	// Wait for the background probe (call 2) to finish without fixed sleeps.
+	// Call 2 sees disconnected == true right after probeK8sReachability and exits
+	// without overwriting status.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if provider.status() != connections.DISCONNECTED {
 			t.Fatalf("fallback probe overwrote DISCONNECTED status to %q", provider.status())
 		}
-		time.Sleep(10 * time.Millisecond)
+		if srv.probeCount.Load() >= 2 {
+			break
+		}
+		runtime.Gosched()
 	}
 	if srv.probeCount.Load() < 2 {
 		t.Errorf("probeCount = %d, want >= 2 (import + background probe)", srv.probeCount.Load())
@@ -923,7 +929,7 @@ func TestK8sFSMMiddlewareRecoveryRegistersComponentsAndAllowsDisconnect(t *testi
 			previousSession = s
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		runtime.Gosched()
 	}
 	if previousSession == nil {
 		t.Fatal("failed to attach the initial MeshSync session via Connect")
@@ -984,7 +990,7 @@ func TestK8sFSMMiddlewareRecoveryRegistersComponentsAndAllowsDisconnect(t *testi
 		if session != nil && session != previousSession && registeredCount > 0 && regStatus == models.RegistrationComplete {
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
+		runtime.Gosched()
 	}
 	if session := mCtx.MesheryCtrlsHelper.GetMeshSyncDataHandlersForEachContext(); session == nil || session == previousSession {
 		t.Error("recovery did not attach a new MeshSync session")
@@ -1502,4 +1508,88 @@ func TestReportMachineOutcomeBroadcastsRecurrenceWhenCreated(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("expected recurrence with EventCreated disposition to be broadcast")
 	}
+}
+
+func TestK8sFSMMiddlewareProbeCommitSerializesCredentialRotation(t *testing.T) {
+	srv := newProbeBarrierK8sServer(t, false, 1)
+	h, provider, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
+
+	probeDone := make(chan struct{})
+	k8sCtx := makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL)
+	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "")
+	h.discoverK8sContext(ctx, provider, "", user.ID, k8sCtx, func(_ *events.Event, _ error) {
+		close(probeDone)
+	}, false)
+
+	select {
+	case <-srv.probeStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for probe to enter Kubernetes HTTP handler")
+	}
+
+	// Rotate credentials while the old unreachable probe is paused in flight,
+	// before it reaches the probeCommitLock-guarded status write.
+	rotated := makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL)
+	rotated.Auth = map[string]interface{}{
+		"name": "race-ctx-user",
+		"user": map[string]interface{}{"token": "rotated-token"},
+	}
+	inst.UpdateContext(func(oldCtx interface{}) interface{} {
+		stored := oldCtx.(*kubernetes.MachineCtx)
+		if _, err := stored.RefreshK8sContext(*rotated, models.NewServerEvent(context.Background()), h.log); err != nil {
+			t.Errorf("RefreshK8sContext: %v", err)
+		}
+		return stored
+	})
+
+	srv.release()
+	select {
+	case <-probeDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for probe to finish")
+	}
+
+	if got := provider.status(); got != connections.CONNECTED {
+		t.Errorf("DB status = %q, want %q (rotated credentials must block stale commit)", got, connections.CONNECTED)
+	}
+	if got := inst.GetCurrentState(); got != machines.CONNECTED {
+		t.Errorf("FSM CurrentState = %q, want %q", got, machines.CONNECTED)
+	}
+}
+
+type failingStatusUpdateProvider struct {
+	*raceProbeProvider
+}
+
+func (p *failingStatusUpdateProvider) UpdateConnectionStatusIf(_ string, _ core.Uuid, _ []connections.ConnectionStatus, _ connections.ConnectionStatus) (bool, *connections.Connection, error) {
+	return false, nil, fmt.Errorf("simulated status write failure")
+}
+
+func TestReportBackgroundDiscovery_ReportsStatusUpdateFailureEvent(t *testing.T) {
+	srv := newProbeBarrierK8sServer(t, false, 0)
+	h, baseProvider, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
+
+	broadcaster := models.NewBroadcaster("test")
+	h.config.EventBroadcaster = broadcaster
+	ch, unsub := broadcaster.Subscribe(user.ID)
+	t.Cleanup(unsub)
+
+	prov := &failingStatusUpdateProvider{raceProbeProvider: baseProvider}
+	mCtx := inst.GetContext().(*kubernetes.MachineCtx)
+	ev, err := mCtx.ProbeReachability(context.Background(), inst, prov, "", user.ID, uuid.Nil)
+	if err == nil {
+		t.Fatal("expected ProbeReachability to return status update error")
+	}
+
+	h.reportBackgroundDiscovery(prov, "", user.ID, ev, err)
+
+	if got := baseProvider.eventsCount(); got != 1 {
+		t.Fatalf("persisted events = %d, want 1 (status update failure must not be swallowed)", got)
+	}
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatal("expected status update failure event to be broadcast")
+	}
+	_ = connID
 }

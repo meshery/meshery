@@ -268,15 +268,6 @@ func (m *MachineCtx) ProbeReachability(
 		return nil, nil
 	}
 
-	m.probeCommitLock.Lock()
-	m.setupLock.Lock()
-	current := m.isProbeSnapshotCurrentLocked(epoch, handler, snapshot)
-	m.setupLock.Unlock()
-	m.probeCommitLock.Unlock()
-	if !current || ctx.Err() != nil {
-		return nil, nil
-	}
-
 	targetStatus := connections.CONNECTED
 	targetFSMState := machines.CONNECTED
 	if res.err != nil {
@@ -284,19 +275,36 @@ func (m *MachineCtx) ProbeReachability(
 		targetFSMState = machines.NOTFOUND
 	}
 
+	// Hold probeCommitLock across snapshot revalidation and the conditional
+	// status write so a concurrent credential rotation cannot land between the
+	// check and UpdateConnectionStatusIf. Bound the status write with ctx so a
+	// slow remote provider cannot hold probeCommitLock indefinitely.
+	m.probeCommitLock.Lock()
+	m.setupLock.Lock()
+	current := m.isProbeSnapshotCurrentLocked(epoch, handler, snapshot)
+	m.setupLock.Unlock()
+	if !current || ctx.Err() != nil {
+		m.probeCommitLock.Unlock()
+		return nil, nil
+	}
+
 	applied, _, updateErr := provider.UpdateConnectionStatusIf(
 		token, connectionID, []connections.ConnectionStatus{observedPreStatus}, targetStatus,
 	)
-	if updateErr != nil {
+	if updateErr != nil && ctx.Err() == nil {
 		if stored, _, err := provider.GetConnectionByID(token, connectionID); err == nil && stored != nil && stored.Status == targetStatus {
 			applied, updateErr = true, nil
 		}
 	}
+	m.probeCommitLock.Unlock()
 	if updateErr != nil {
 		return events.NewEvent().
 			WithDescription(fmt.Sprintf("Operation succeeded but failed to update the status of the connection to %s.", targetStatus)).
 			WithSeverity(events.Error).
-			WithMetadata(map[string]interface{}{"error": updateErr}).
+			WithMetadata(map[string]interface{}{
+				"error":         updateErr,
+				"currentStatus": observedPreStatus,
+			}).
 			FromSystem(systemID).
 			FromOwner(userUUID).
 			ActedUpon(connectionID).
@@ -342,6 +350,10 @@ func (m *MachineCtx) ProbeReachability(
 		if condKey != "" {
 			errEvent.CorrelationKey = &condKey
 		}
+		if errEvent.Metadata == nil {
+			errEvent.Metadata = map[string]interface{}{}
+		}
+		errEvent.Metadata["currentStatus"] = machines.NOTFOUND
 		if observedPreStatus == connections.NOTFOUND {
 			// Recurrence on an already-open ConditionUnreachable.
 			return errEvent, nil
