@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/gofrs/uuid"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
@@ -244,7 +245,66 @@ func getModelsInDesign(design *pattern.PatternFile) []string {
 	return names
 }
 
-// filterRelationshipsInScope filters relationships to those matching models in the design.
+// newestRegisteredVersions returns the newest version of each model in modelSet
+// among allRels. The registry can hold several versions of a model, and each
+// version's copy of a relationship would otherwise be identified again.
+func newestRegisteredVersions(allRels []*relationship.RelationshipDefinition, modelSet map[string]bool) map[string]string {
+	newest := make(map[string]string, len(modelSet))
+	for _, rel := range allRels {
+		name := rel.Model.Name
+		if !modelSet[name] {
+			continue
+		}
+		version := rel.Model.Model.Version
+		if current, ok := newest[name]; !ok || versionLess(current, version) {
+			newest[name] = version
+		}
+	}
+	return newest
+}
+
+// versionLess orders model versions by semver precedence. Versions that are not
+// semver rank below all that are, and string order breaks the remaining ties.
+func versionLess(a, b string) bool {
+	if a == b {
+		return false
+	}
+	va, vb := strictVersion(a), strictVersion(b)
+	switch {
+	case va != nil && vb != nil:
+		if c := va.Compare(vb); c != 0 {
+			return c < 0
+		}
+		return a < b
+	case va != nil:
+		return false
+	case vb != nil:
+		return true
+	default:
+		return a < b
+	}
+}
+
+// semverPattern is strict semver with an optional leading "v". Capping numeric
+// identifiers at 18 digits keeps each one within 64 bits, so the semver package
+// compares prerelease numbers as numbers instead of falling back to string order.
+var semverPattern = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})\.(0|[1-9][0-9]{0,17})` +
+	`(-(0|[1-9][0-9]{0,17}|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]{0,17}|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?` +
+	`(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$`)
+
+func strictVersion(v string) *semver.Version {
+	if !semverPattern.MatchString(v) {
+		return nil
+	}
+	sv, err := semver.StrictNewVersion(strings.TrimPrefix(v, "v"))
+	if err != nil {
+		return nil
+	}
+	return sv
+}
+
+// filterRelationshipsInScope filters relationships to those of the newest registered
+// version of each model in the design, minus categories disabled in the design preferences.
 func filterRelationshipsInScope(
 	allRels []*relationship.RelationshipDefinition,
 	modelNames []string,
@@ -264,9 +324,11 @@ func filterRelationshipsInScope(
 		}
 	}
 
+	newest := newestRegisteredVersions(allRels, modelSet)
+
 	var result []*relationship.RelationshipDefinition
 	for _, rel := range allRels {
-		if !modelSet[rel.Model.Name] {
+		if !modelSet[rel.Model.Name] || rel.Model.Model.Version != newest[rel.Model.Name] {
 			continue
 		}
 		if layerPrefs != nil {
