@@ -46,12 +46,12 @@ mesheryctl system reset
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return resetMesheryConfig()
+		return resetMesheryConfig("")
 	},
 }
 
 // resets meshery config, skips conirmation if skipConfirmation is true
-func resetMesheryConfig() error {
+func resetMesheryConfig(platformOverride string) error {
 	var err error
 	userResponse := false
 	if utils.SilentFlag {
@@ -94,7 +94,11 @@ func resetMesheryConfig() error {
 	utils.Log.Infof("Platform: %s\n", currCtx.GetPlatform())
 
 	// Reset the config file to the default context
-	err = resetContextInConfig(mctlCfg.GetCurrentContextName(), currCtx.Platform)
+	platform := currCtx.Platform
+	if platformOverride != "" {
+		platform = platformOverride
+	}
+	err = resetContextInConfig(mctlCfg.GetCurrentContextName(), platform)
 	if err != nil {
 		return ErrSettingDefaultContextToConfig(err)
 	}

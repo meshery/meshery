@@ -1,0 +1,6 @@
+Total number of events: 2
+Page: 1
+CREATED AT           SEVERITY  STATUS  CATEGORY    ACTION  DESCRIPTION                              
+2026-12-20 10:15:30  error     unread  connection  update  Unable to reach cluster prod. Check the  
+                                                           kubeconfig.                              
+2026-12-19 08:00:00  success   read    pattern     deploy  Design istio-demo deployed               

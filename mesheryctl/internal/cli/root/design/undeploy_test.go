@@ -1,6 +1,7 @@
 package design
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -396,5 +398,234 @@ func TestUndeployWithGenericURL(t *testing.T) {
 		assert.NoError(t, err)
 		assert.True(t, deleteCalled)
 		assert.Equal(t, expectedContent, sentK8sManifest)
+	})
+}
+
+func TestUndeployByID(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+
+	const (
+		designID    = "a12b3c4d-5e6f-4890-abcd-ef1234567890"
+		patternYAML = "name: sample-design\nservices:\n  app:\n    type: Application\n"
+	)
+
+	idListURL := testContext.BaseURL + "/api/pattern?populate=pattern_file&pagesize=10000"
+	patternURL := testContext.BaseURL + "/api/pattern/" + designID
+	deployURL := testContext.BaseURL + "/api/pattern/deploy"
+	idListBody := fmt.Sprintf(`{"patterns":[{"id":%q,"name":"sample-design"}]}`, designID)
+	patternBody, err := json.Marshal(map[string]string{
+		"id":          designID,
+		"name":        "sample-design",
+		"patternFile": patternYAML,
+	})
+	require.NoError(t, err)
+
+	setup := func(t *testing.T) *bytes.Buffer {
+		t.Helper()
+		t.Cleanup(func() {
+			utils.ResetCommandFlags(DesignCmd, t)
+			resetVariables()
+		})
+		utils.TokenFlag = utils.GetToken(t)
+		httpmock.Reset()
+		httpmock.RegisterResponder(http.MethodGet, idListURL,
+			httpmock.NewStringResponder(http.StatusOK, idListBody))
+		return utils.SetupMeshkitLoggerTesting(t, false)
+	}
+
+	t.Run("valid design ID undeploys via DELETE /api/pattern/deploy", func(t *testing.T) {
+		logBuf := setup(t)
+		var getByIDCalled, deleteByIDCalled, undeployCalled bool
+		var capturedPayload models.MesheryPatternFileDeployPayload
+
+		httpmock.RegisterResponder(http.MethodGet, patternURL, func(_ *http.Request) (*http.Response, error) {
+			getByIDCalled = true
+			return httpmock.NewBytesResponse(http.StatusOK, patternBody), nil
+		})
+		httpmock.RegisterResponder(http.MethodDelete, patternURL, func(_ *http.Request) (*http.Response, error) {
+			deleteByIDCalled = true
+			return httpmock.NewStringResponse(http.StatusOK, "deleted"), nil
+		})
+		httpmock.RegisterResponder(http.MethodDelete, deployURL, func(req *http.Request) (*http.Response, error) {
+			undeployCalled = true
+			defer func() { _ = req.Body.Close() }()
+			body, readErr := io.ReadAll(req.Body)
+			require.NoError(t, readErr)
+			require.NoError(t, json.Unmarshal(body, &capturedPayload))
+			return httpmock.NewStringResponse(http.StatusOK, "undeployed sample-design"), nil
+		})
+
+		DesignCmd.SetArgs([]string{"undeploy", designID})
+		require.NoError(t, DesignCmd.Execute())
+
+		assert.True(t, getByIDCalled)
+		assert.True(t, undeployCalled)
+		assert.False(t, deleteByIDCalled)
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+patternURL])
+		assert.Equal(t, patternYAML, capturedPayload.PatternFile)
+		assert.Equal(t, designID, capturedPayload.PatternID.String())
+		assert.Contains(t, logBuf.String(), "design undeployed")
+		assert.Contains(t, logBuf.String(), "undeployed sample-design")
+		assert.NotContains(t, logBuf.String(), "deleted")
+	})
+
+	t.Run("valid ID prefix resolves and undeploys", func(t *testing.T) {
+		setup(t)
+		var getByIDCalled, deleteByIDCalled, undeployCalled bool
+
+		httpmock.RegisterResponder(http.MethodGet, patternURL, func(_ *http.Request) (*http.Response, error) {
+			getByIDCalled = true
+			return httpmock.NewBytesResponse(http.StatusOK, patternBody), nil
+		})
+		httpmock.RegisterResponder(http.MethodDelete, patternURL, func(_ *http.Request) (*http.Response, error) {
+			deleteByIDCalled = true
+			return httpmock.NewStringResponse(http.StatusOK, "deleted"), nil
+		})
+		httpmock.RegisterResponder(http.MethodDelete, deployURL, func(_ *http.Request) (*http.Response, error) {
+			undeployCalled = true
+			return httpmock.NewStringResponse(http.StatusOK, "undeployed"), nil
+		})
+
+		DesignCmd.SetArgs([]string{"undeploy", "a12b3c4d"})
+		require.NoError(t, DesignCmd.Execute())
+
+		assert.True(t, getByIDCalled)
+		assert.True(t, undeployCalled)
+		assert.False(t, deleteByIDCalled)
+	})
+
+	t.Run("404 on GET /api/pattern/{id} returns ErrDesignNotFound", func(t *testing.T) {
+		setup(t)
+		httpmock.RegisterResponder(http.MethodGet, patternURL,
+			httpmock.NewStringResponder(http.StatusNotFound, "not found"))
+
+		DesignCmd.SetArgs([]string{"undeploy", designID})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignNotFound(designID))
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+patternURL])
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
+	})
+
+	t.Run("500 on GET /api/pattern/{id} returns error without deleting", func(t *testing.T) {
+		setup(t)
+		httpmock.RegisterResponder(http.MethodGet, patternURL,
+			httpmock.NewStringResponder(http.StatusInternalServerError, "server error"))
+
+		DesignCmd.SetArgs([]string{"undeploy", designID})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrMesheryServerInternalErrorCode, meshkiterrors.GetCode(err))
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+patternURL])
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
+	})
+
+	t.Run("empty patternFile returns error without calling DELETE", func(t *testing.T) {
+		setup(t)
+		httpmock.RegisterResponder(http.MethodGet, patternURL,
+			httpmock.NewStringResponder(http.StatusOK, fmt.Sprintf(`{"id":%q,"name":"empty","patternFile":"   "}`, designID)))
+
+		DesignCmd.SetArgs([]string{"undeploy", designID})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignInvalidApiResponse(fmt.Sprintf("design %q has an empty pattern file", designID)))
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+patternURL])
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
+	})
+
+	t.Run("500 on DELETE /api/pattern/deploy returns error without logging success", func(t *testing.T) {
+		logBuf := setup(t)
+		httpmock.RegisterResponder(http.MethodGet, patternURL,
+			httpmock.NewBytesResponder(http.StatusOK, patternBody))
+		httpmock.RegisterResponder(http.MethodDelete, deployURL,
+			httpmock.NewStringResponder(http.StatusInternalServerError, "undeploy failed"))
+
+		DesignCmd.SetArgs([]string{"undeploy", designID})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrMesheryServerInternalErrorCode, meshkiterrors.GetCode(err))
+		assert.NotContains(t, logBuf.String(), "design undeployed")
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+patternURL])
+	})
+
+	t.Run("non-200 on DELETE /api/pattern/deploy returns response status error", func(t *testing.T) {
+		logBuf := setup(t)
+		httpmock.RegisterResponder(http.MethodGet, patternURL,
+			httpmock.NewBytesResponder(http.StatusOK, patternBody))
+		httpmock.RegisterResponder(http.MethodDelete, deployURL,
+			httpmock.NewStringResponder(http.StatusNoContent, ""))
+
+		DesignCmd.SetArgs([]string{"undeploy", designID})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, utils.ErrResponseStatus(http.StatusNoContent))
+		assert.NotContains(t, logBuf.String(), "design undeployed")
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+patternURL])
+	})
+
+	t.Run("non-ID positional argument returns ErrDesignNotFound", func(t *testing.T) {
+		setup(t)
+
+		DesignCmd.SetArgs([]string{"undeploy", "my-design"})
+		err := DesignCmd.Execute()
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignNotFound("my-design"))
+		assert.Zero(t, httpmock.GetCallCountInfo()["GET "+testContext.BaseURL+"/api/pattern/my-design"])
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+testContext.BaseURL+"/api/pattern/my-design"])
+		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
+	})
+
+	t.Run("ErrNotFound from pattern list lookup maps to ErrDesignNotFound", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			status int
+			body   string
+			arg    string
+		}{
+			{
+				name:   "null list body with design ID",
+				status: http.StatusOK,
+				body:   "null",
+				arg:    designID,
+			},
+			{
+				name:   "null patterns field with non-ID arg",
+				status: http.StatusOK,
+				body:   `{"patterns": null}`,
+				arg:    "my-design",
+			},
+			{
+				name:   "404 on pattern list endpoint with design ID",
+				status: http.StatusNotFound,
+				body:   "not found",
+				arg:    designID,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				setup(t)
+				httpmock.RegisterResponder(http.MethodGet, idListURL,
+					httpmock.NewStringResponder(tc.status, tc.body))
+
+				DesignCmd.SetArgs([]string{"undeploy", tc.arg})
+				err := DesignCmd.Execute()
+				require.Error(t, err)
+				utils.AssertMeshkitErrorsEqual(t, err, ErrDesignNotFound(tc.arg))
+				assert.Zero(t, httpmock.GetCallCountInfo()["GET "+testContext.BaseURL+"/api/pattern/"+tc.arg])
+				assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+testContext.BaseURL+"/api/pattern/"+tc.arg])
+				assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+deployURL])
+			})
+		}
+	})
+
+	t.Run("whitespace-only argument in RunE returns ErrDesignNotFound without HTTP calls", func(t *testing.T) {
+		setup(t)
+
+		err := designUndeployCmd.RunE(designUndeployCmd, []string{"   "})
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignNotFound(""))
+		assert.Zero(t, httpmock.GetTotalCallCount())
 	})
 }

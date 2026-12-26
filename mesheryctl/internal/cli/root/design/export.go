@@ -54,6 +54,7 @@ var exportCmd = &cobra.Command{
 	Short: "Export a design from Meshery",
 	Long: `The 'export' command allows you to export a specific design from your Meshery server.
 You can specify the design by its name or ID and optionally define the type of design.
+A design name or ID is required; an empty or blank name is rejected.
 The command also supports specifying an output directory where the exported design will be saved.
 By default, the exported design will be saved in the current directory. The different types of design
 type allowed are oci, original, and current. The default design type is current.`,
@@ -70,7 +71,13 @@ mesheryctl design export [design-name | ID] --output ./designs
 // Export a design with a specific type and save it to a directory
 mesheryctl design export [design-name | ID] --type [design-type] --output ./exports
 	`,
-	Args: cobra.MinimumNArgs(1),
+	Args: func(_ *cobra.Command, args []string) error {
+		if strings.TrimSpace(strings.Join(args, " ")) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("design name or ID is required\nUsage: mesheryctl design export [design-name | ID]"))
+		}
+		return nil
+	},
+
 	RunE: func(cmd *cobra.Command, args []string) error {
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -87,7 +94,7 @@ mesheryctl design export [design-name | ID] --type [design-type] --output ./expo
 			return utils.ErrInvalidArgument(fmt.Errorf("invalid --type %q: use one of current, original or oci", designType))
 		}
 
-		patternNameOrID := strings.Join(args, " ")
+		patternNameOrID := strings.TrimSpace(strings.Join(args, " "))
 		design, isID, err := utils.ValidId(mctlCfg.GetBaseMesheryURL(), patternNameOrID, "pattern")
 		if err != nil {
 			return err

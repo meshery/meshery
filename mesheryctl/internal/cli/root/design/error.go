@@ -39,6 +39,7 @@ const (
 	ErrEvaluateDesignCode             = "mesheryctl-1247"
 	ErrEvaluateDesignResponseCode     = "mesheryctl-1248"
 	ErrDesignInvalidSelectionCode     = "mesheryctl-1282"
+	ErrCloneDesignCode                = "mesheryctl-1297"
 )
 
 const (
@@ -191,4 +192,24 @@ func ErrEvaluateDesignResponse(err error) error {
 		[]string{err.Error()},
 		[]string{"The Meshery server returned an error while evaluating the design", "The design file may be invalid or the server may be experiencing issues"},
 		[]string{"Ensure the design file is valid", "Check that the Meshery server is running and accessible", "Verify that the server has the required policies loaded"})
+}
+
+// ErrCloneDesign keeps the message the server or the request sent back
+// (carried by cause), such as a missing design.
+func ErrCloneDesign(cause error, design string) error {
+	// MeshKit joins the parts of each list with "." and no space, so the
+	// later parts start with a space and the details go into the first part.
+	e := errors.New(ErrCloneDesignCode, errors.Alert,
+		[]string{"Failed to clone design"},
+		[]string{"Meshery Server could not clone design"},
+		[]string{"The design does not exist or is not visible to you", " Meshery Server is not running or not reachable"},
+		[]string{"Check the design name or ID with `mesheryctl design list`", " Start Meshery Server and try again"},
+	)
+	e.LongDescription[0] += " " + design
+	if description := errors.GetLDescription(cause); description != "" {
+		e.LongDescription[0] += ": " + description
+	} else if cause != nil {
+		e.LongDescription[0] += ": " + cause.Error()
+	}
+	return utils.WithServerAdvice(e, cause)
 }

@@ -92,7 +92,9 @@ as well. Deleting shop will take the worker down with it.
 **I've imported the chart and there's no worker. Will it show up if I open
 the design again?**
 
-No. Look for `metadata.helmDiscoveryIncomplete` in the design.
+No. Did the import end with a warning that some disabled resources
+may be missing? Open the notification to see why. You can also look
+for `metadata.helmDiscoveryIncomplete` in the design.
 Did you get `true` there? See how far you get with `helm template`
 and the same settings in the values file. Say you can turn on
 the worker but as soon as you set `debugging.enabled` to `true`

@@ -112,7 +112,7 @@ MeshSync v1.0.3 always reads `meshery/meshery-meshsync`. A standalone Helm relea
 
 The watch-list holds exactly one of two keys:
 
-- **`whitelist`** - a JSON array of objects, each naming a resource type and the event types to publish for it. Only listed types are watched.
+- **`whitelist`** - includes the listed resource and event types. See the [MeshSync CRD reference]({{< relref "reference/meshery-operator-crds.md#meshsync-crd-properties" >}}) for the field format and Helm syntax.
 - **`blacklist`** - a JSON array of resource-type strings to exclude from MeshSync's default watch list. Everything else in the default list is watched.
 
 Resource types are identified as `<plural>.<version>.<group>`; core-group resources end with a trailing dot (for example, `pods.v1.` or `deployments.v1.apps`). Event types are `ADDED`, `MODIFIED`, and `DELETED`.
@@ -376,7 +376,7 @@ Meshery UI exposes this configuration surface in the connection wizard, on the C
 - **Per-connection overrides on the Connections page** - the **Configure Controllers** action on each Kubernetes connection opens the **Operator, MeshSync & Broker Configuration** modal. Each field can stay on **Inherit** or be overridden, and a chip beside it shows where its value comes from: **Override**, **Server default**, or **Built-in default**. **Save & Apply** stores the override and applies it to that cluster.
 - **Precedence and apply behavior** - each field resolves as connection override, else server-wide default, else built-in default (except `LoadBalancer`-only Broker service fields, which are dropped rather than inherited when a connection overrides `broker.service.type` away from `LoadBalancer`); the deployment mode follows the order in [Where the mode is set, and precedence](#where-the-mode-is-set-and-precedence), and `DISABLE_OPERATOR` is still honored. On a connection running in embedded mode, the settings that configure in-cluster objects are shown as inert. Applying a watch-list change restarts MeshSync pods automatically.
 
-The `kubectl` mechanisms in this guide still work, but Meshery writes the settings saved in Meshery UI to the cluster with server-side apply under the `meshery-server` field manager. It re-applies them on the next save or reconnect, replacing a manual `kubectl` edit of the same field.
+The `kubectl` mechanisms in this guide still work, but Meshery writes the settings saved in Meshery UI to the cluster with server-side apply under the `meshery-server` field manager. It re-applies them on the next save, reconnect, or switch to operator mode, replacing a manual `kubectl` edit of the same field.
 
 ## Performance tuning for large clusters
 
