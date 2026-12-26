@@ -3,6 +3,8 @@
 setup() {
   load "$E2E_HELPERS_PATH/bats_libraries"
   _load_bats_libraries
+  load "$E2E_HELPERS_PATH/meshery_api"
+  meshery_api_env
 
   export TESTDATA_DIR="$TEMP_DATA_DIR/testdata/design"
   mkdir -p "$TESTDATA_DIR"
@@ -12,7 +14,7 @@ setup() {
 }
 
 @test "given --file and --source flags provided when mesheryctl design deploy --file file-path --source source-type then design is deployed" {
-  run $MESHERYCTL_BIN design deploy -f "$SHARED_FIXTURES_DIR/nginx.yaml" -s "Kubernetes Manifest"
+  run $MESHERYCTL_BIN design deploy -f "$SHARED_FIXTURES_DIR/nginx.yaml" -s "Kubernetes Manifest" --contexts "$(_this_servers_connection_id)"
 
   assert_success
   assert_output --partial "design deployed"
@@ -26,7 +28,7 @@ setup() {
 }
 
 @test "given an ignored source type when mesheryctl design deploy --file file-path --source invalid-source-type then design is deployed with a deprecation message" {
-  run $MESHERYCTL_BIN design deploy -f "$SHARED_FIXTURES_DIR/nginx.yaml" -s "InvalidSourceType"
+  run $MESHERYCTL_BIN design deploy -f "$SHARED_FIXTURES_DIR/nginx.yaml" -s "InvalidSourceType" --contexts "$(_this_servers_connection_id)"
 
   assert_success
   assert_output --partial "Flag --source-type has been deprecated"
@@ -37,4 +39,11 @@ setup() {
 
   assert_failure
   assert_output --partial "Unable to deploy design"
+}
+
+@test "given no --contexts flag when mesheryctl design deploy --file then the clusters to target are listed" {
+  run $MESHERYCTL_BIN design deploy -f "$SHARED_FIXTURES_DIR/nginx.yaml"
+
+  assert_failure
+  assert_output --partial "--contexts"
 }

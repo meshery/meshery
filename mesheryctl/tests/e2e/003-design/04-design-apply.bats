@@ -5,13 +5,17 @@
 setup() {
   load "$E2E_HELPERS_PATH/bats_libraries"
   _load_bats_libraries
+  load "$E2E_HELPERS_PATH/meshery_api"
+  meshery_api_env
 
   export FIXTURES_DIR="$BATS_TEST_DIRNAME/fixtures"
   export TESTDATA_PATH="$FIXTURES_DIR/design-import/nginx.yaml"
 }
 
 @test "mesheryctl design apply applies design file" {
-  run $MESHERYCTL_BIN design apply -f "$TESTDATA_PATH"
+  # Target this server's own cluster: the CI provider account carries hundreds
+  # of connections, most of them other clusters'.
+  run $MESHERYCTL_BIN design apply -f "$TESTDATA_PATH" --contexts "$(_this_servers_connection_id)"
 
   assert_success
 }

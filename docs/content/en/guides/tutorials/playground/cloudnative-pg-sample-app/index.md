@@ -110,7 +110,7 @@ helm upgrade --install cnpg \
   cnpg/cloudnative-pg
 ```
 
-With `mesheryctl`, import the Design and then deploy it from Meshery UI. `mesheryctl design deploy` does not currently tell Meshery Server which cluster to target (see [Deploying a Design]({{< ref "guides/infrastructure-management/deploying-a-design.md" >}})).
+With `mesheryctl`, import the Design and deploy it to the cluster you name with `--contexts` (see [Deploying a Design]({{< ref "guides/infrastructure-management/deploying-a-design.md" >}})).
 
 ```sh
 # Point mesheryctl at the Playground first, if you have not already:
@@ -118,6 +118,9 @@ With `mesheryctl`, import the Design and then deploy it from Meshery UI. `mesher
 # mesheryctl system login
 mesheryctl design import -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.31/releases/cnpg-1.31.0.yaml -n cnpg-operator
 mesheryctl design list
+# Find the connection ID of the Playground's cluster, then deploy to it:
+mesheryctl connection list --kind kubernetes
+mesheryctl design deploy cnpg-operator --contexts <connection-id>
 ```
 
 </details>
