@@ -350,6 +350,17 @@ func (h *Handler) handleRegistrationInitEvent(w http.ResponseWriter, event *conn
 	}
 }
 
+// isValidConnectionStatus reports whether status is empty (left unchanged or
+// defaulted) or one of the schema's ConnectionStatus values.
+func isValidConnectionStatus(status connections.ConnectionStatus) bool {
+	switch status {
+	case "", connections.DISCOVERED, connections.REGISTERED, connections.CONNECTED, connections.IGNORED,
+		connections.MAINTENANCE, connections.DISCONNECTED, connections.DELETED, connections.NOTFOUND:
+		return true
+	}
+	return false
+}
+
 func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	if user == nil {
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
@@ -390,6 +401,15 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 			h.log.Error(err)
 		}
 		writeMeshkitError(w, err, http.StatusBadRequest)
+		return
+	}
+
+	if strings.TrimSpace(connection.Kind) == "" || !isValidConnectionStatus(connection.Status) {
+		invalidErr := ErrInvalidRequestObject("kind is required and status, when set, must be a known connection status")
+		if h.log != nil {
+			h.log.Error(invalidErr)
+		}
+		writeMeshkitError(w, invalidErr, http.StatusBadRequest)
 		return
 	}
 
@@ -785,6 +805,15 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 			h.log.Error(err)
 		}
 		writeMeshkitError(w, err, http.StatusBadRequest)
+		return
+	}
+
+	if !isValidConnectionStatus(connection.Status) {
+		invalidErr := ErrInvalidRequestObject("status is not a known connection status")
+		if h.log != nil {
+			h.log.Error(invalidErr)
+		}
+		writeMeshkitError(w, invalidErr, http.StatusBadRequest)
 		return
 	}
 
