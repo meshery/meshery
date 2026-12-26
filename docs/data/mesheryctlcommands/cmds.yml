@@ -1452,7 +1452,7 @@ connection:
           usage: mesheryctl connection list --page [page number]
         pagesize:
           name: --pagesize
-          description: "(optional) Number of connections per page (default=10)."
+          description: "(optional) Number of connections per page (max 100, default=10)."
           usage: mesheryctl connection list --pagesize [page size]
         status:
           name: -s, --status
