@@ -44,6 +44,8 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, 
 
 	if fields := strings.Fields(order); len(fields) == 1 {
 		order = fields[0] + " asc"
+	} else if len(fields) == 2 {
+		order = strings.Join(fields, " ")
 	}
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 

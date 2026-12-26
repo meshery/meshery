@@ -247,6 +247,7 @@ func TestGetMesheryK8sContexts_SingleTokenOrder(t *testing.T) {
 		{name: "disallowed bare column falls back", order: "unknown", want: []string{"zebra", "middle", "alpha"}},
 		{name: "malformed comma-separated token falls back", order: "name,updated_at", want: []string{"zebra", "middle", "alpha"}},
 		{name: "bare direction keyword falls back", order: "asc", want: []string{"zebra", "middle", "alpha"}},
+		{name: "extra whitespace between two tokens", order: "name  desc", want: []string{"zebra", "middle", "alpha"}},
 	}
 
 	for _, tc := range cases {
@@ -265,7 +266,11 @@ func TestGetMesheryK8sContexts_SingleTokenOrder(t *testing.T) {
 			}
 			for i, wantName := range tc.want {
 				if page.Contexts[i].Name != wantName {
-					t.Fatalf("order %q: expected %v, got [%s, %s]", tc.order, tc.want, page.Contexts[0].Name, page.Contexts[1].Name)
+					got := make([]string, len(page.Contexts))
+					for j, c := range page.Contexts {
+						got[j] = c.Name
+					}
+					t.Fatalf("order %q: expected %v, got %v", tc.order, tc.want, got)
 				}
 			}
 		})
