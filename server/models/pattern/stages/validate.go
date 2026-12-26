@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/jsonschema"
 	"github.com/meshery/meshery/server/models/pattern/resource/selector"
+	mutils "github.com/meshery/meshkit/utils"
 	"github.com/meshery/schemas/models/v1beta2/component"
 
 	"gopkg.in/yaml.v2"
@@ -66,8 +68,57 @@ func formatValue(path string, val map[string]interface{}) error {
 	if err := yaml.Unmarshal([]byte(byt), &updatedValue); err != nil {
 		return ErrYAMLUnmarshal(err)
 	}
-	val[path] = updatedValue
+	val[path] = mutils.ConvertToJSONCompatible(updatedValue)
 	return nil
+}
+
+// freeFormFormat is the format MeshKit gives a field that accepts any content
+// (x-kubernetes-preserve-unknown-fields), so that the UI shows it as a text box.
+const freeFormFormat = "textarea"
+
+// hydrateFreeFormFields replaces the text of the free-form fields in the
+// configuration with the object it describes, because Kubernetes expects an
+// object there. Text that does not describe an object is kept as it is.
+func hydrateFreeFormFields(schema string, configuration map[string]interface{}) {
+	if !strings.Contains(schema, freeFormFormat) {
+		return
+	}
+	var parsed map[string]interface{}
+	// Reporting a broken schema is up to validateWorkload.
+	if err := json.Unmarshal([]byte(schema), &parsed); err != nil {
+		return
+	}
+	hydrateFreeFormValue(parsed, configuration)
+}
+
+func hydrateFreeFormValue(schema map[string]interface{}, value interface{}) interface{} {
+	switch v := value.(type) {
+	case string:
+		if schema["type"] != "string" || schema["format"] != freeFormFormat {
+			return v
+		}
+		var object map[string]interface{}
+		if err := yaml.Unmarshal([]byte(v), &object); err != nil || object == nil {
+			return v
+		}
+		return mutils.ConvertToJSONCompatible(object)
+	case map[string]interface{}:
+		properties, _ := schema["properties"].(map[string]interface{})
+		additional, _ := schema["additionalProperties"].(map[string]interface{})
+		for key, item := range v {
+			itemSchema, ok := properties[key].(map[string]interface{})
+			if !ok {
+				itemSchema = additional
+			}
+			v[key] = hydrateFreeFormValue(itemSchema, item)
+		}
+	case []interface{}:
+		itemSchema, _ := schema["items"].(map[string]interface{})
+		for i, item := range v {
+			v[i] = hydrateFreeFormValue(itemSchema, item)
+		}
+	}
+	return value
 }
 
 func Validator(prov ServiceInfoProvider, act ServiceActionProvider, validate bool) ChainStageFunction {
@@ -118,6 +169,8 @@ func Validator(prov ServiceInfoProvider, act ServiceActionProvider, validate boo
 					return
 				}
 			}
+
+			hydrateFreeFormFields(wc.Component.Schema, component.Configuration)
 
 			// Store the corresponding definition
 			data.DeclartionToDefinitionMapping[component.ID] = wc

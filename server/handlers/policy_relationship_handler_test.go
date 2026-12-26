@@ -396,6 +396,13 @@ func seedNamespaceComponent(t *testing.T, rm *registry.RegistryManager) {
 // seedKubernetesComponent registers a component of the given kind under the kubernetes model.
 func seedKubernetesComponent(t *testing.T, rm *registry.RegistryManager, kind string) {
 	t.Helper()
+	seedKubernetesComponentWithSchema(t, rm, kind, `{"properties":{}}`)
+}
+
+// seedKubernetesComponentWithSchema registers a component of the given kind and configuration schema under the
+// kubernetes model.
+func seedKubernetesComponentWithSchema(t *testing.T, rm *registry.RegistryManager, kind, schema string) {
+	t.Helper()
 	conn := connection.Connection{
 		Name:    "test-registrant",
 		Kind:    "kubernetes",
@@ -414,7 +421,7 @@ func seedKubernetesComponent(t *testing.T, rm *registry.RegistryManager, kind st
 		Component: v1beta3comp.Component{
 			Kind:    kind,
 			Version: "v1",
-			Schema:  `{"properties":{}}`,
+			Schema:  schema,
 		},
 		Model: &modelv1beta2.ModelDefinition{
 			Name:          "kubernetes",

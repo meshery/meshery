@@ -1,6 +1,7 @@
 package stages
 
 import (
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -189,6 +190,44 @@ func TestValidateWorkloadOpenAPISchemas(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if err := validateWorkload(tt.config, definitionWithSchema(tt.schema)); err != nil {
 				t.Fatalf("expected the configuration to be valid, got %v", err)
+			}
+		})
+	}
+}
+
+func TestHydrateFreeFormFields(t *testing.T) {
+	const schema = `{"type": "object", "properties": {"spec": {"type": "object", "properties": {
+		"note": {"type": "string"},
+		"values": {"type": "string", "format": "textarea"},
+		"patches": {"type": "array", "items": {"type": "string", "format": "textarea"}},
+		"plugins": {"type": "object", "additionalProperties": {"type": "string", "format": "textarea"}}
+	}}}}`
+	object := map[string]interface{}{"a": map[string]interface{}{"b": 1}}
+
+	tests := []struct {
+		name   string
+		schema string
+		spec   map[string]interface{}
+		want   map[string]interface{}
+	}{
+		{"YAML text", schema, map[string]interface{}{"values": "a:\n  b: 1\n"}, map[string]interface{}{"values": object}},
+		{"JSON text", schema, map[string]interface{}{"values": `{"a": {"b": 1}}`}, map[string]interface{}{"values": object}},
+		{"items of a list", schema, map[string]interface{}{"patches": []interface{}{"a: {b: 1}"}}, map[string]interface{}{"patches": []interface{}{object}}},
+		{"values of a map", schema, map[string]interface{}{"plugins": map[string]interface{}{"x": "a: {b: 1}"}}, map[string]interface{}{"plugins": map[string]interface{}{"x": object}}},
+		{"already an object", schema, map[string]interface{}{"values": object}, map[string]interface{}{"values": object}},
+		{"text that is not an object", schema, map[string]interface{}{"values": "plain"}, map[string]interface{}{"values": "plain"}},
+		{"empty text", schema, map[string]interface{}{"values": ""}, map[string]interface{}{"values": ""}},
+		{"broken YAML", schema, map[string]interface{}{"values": "a: ["}, map[string]interface{}{"values": "a: ["}},
+		{"ordinary string field", schema, map[string]interface{}{"note": "a: 1"}, map[string]interface{}{"note": "a: 1"}},
+		{"field that is not in the schema", schema, map[string]interface{}{"other": "a: 1"}, map[string]interface{}{"other": "a: 1"}},
+		{"broken schema", `{"textarea"`, map[string]interface{}{"values": "a: 1"}, map[string]interface{}{"values": "a: 1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configuration := map[string]interface{}{"spec": tt.spec}
+			hydrateFreeFormFields(tt.schema, configuration)
+			if want := map[string]interface{}{"spec": tt.want}; !reflect.DeepEqual(configuration, want) {
+				t.Errorf("got %#v, want %#v", configuration, want)
 			}
 		})
 	}
