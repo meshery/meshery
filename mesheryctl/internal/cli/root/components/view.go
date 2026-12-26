@@ -100,7 +100,7 @@ mesheryctl component view [component-name | component-id] -o [json|yaml] --save
 		savePath := ""
 
 		if cmdComponentViewFlags.Save {
-			rawID := selectedComponent.ID.String()
+			rawID := utils.SanitizeFileName(selectedComponent.ID.String())
 			isZeroID := rawID == "" || rawID == "00000000-0000-0000-0000-000000000000"
 			shortID := utils.TruncateID(rawID)
 			if isZeroID {
