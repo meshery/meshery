@@ -1152,25 +1152,31 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			h.sendErrorEvent(userID, provider, "Error fetching or decoding Model CSV", err, token)
 			return
 		}
-		relationshipCsvFile, err := os.CreateTemp("", "relationship-*.csv")
-		if err != nil {
-			err = ErrCreateFile(err, "Error creating temp file for Model CSV")
-			h.handleError(rw, err, "Error creating temp file for Model CSV")
-			h.sendErrorEvent(userID, provider, "Error creating temp file for Model CSV", err, token)
-			return
-		}
-		defer func() {
-			if err := relationshipCsvFile.Close(); err != nil {
-				h.log.Error(err)
+		// The relationships CSV is optional. With none, MeshKit gets no relationships
+		// source: a path to an empty file is parsed and fails with EOF.
+		relationshipCsvPath := ""
+		if len(relationshipCSVData) > 0 {
+			relationshipCsvFile, err := os.CreateTemp("", "relationship-*.csv")
+			if err != nil {
+				err = ErrCreateFile(err, "Error creating temp file for Model CSV")
+				h.handleError(rw, err, "Error creating temp file for Model CSV")
+				h.sendErrorEvent(userID, provider, "Error creating temp file for Model CSV", err, token)
+				return
 			}
-		}()
+			defer func() {
+				if err := relationshipCsvFile.Close(); err != nil {
+					h.log.Error(err)
+				}
+			}()
 
-		_, err = relationshipCsvFile.Write(relationshipCSVData)
-		if err != nil {
-			err = ErrWritingIntoFile(err, "Error writing Model CSV to temp file")
-			h.handleError(rw, err, "Error writing Model CSV to temp file")
-			h.sendErrorEvent(userID, provider, "Error writing Model CSV to temp file", err, token)
-			return
+			_, err = relationshipCsvFile.Write(relationshipCSVData)
+			if err != nil {
+				err = ErrWritingIntoFile(err, "Error writing Model CSV to temp file")
+				h.handleError(rw, err, "Error writing Model CSV to temp file")
+				h.sendErrorEvent(userID, provider, "Error writing Model CSV to temp file", err, token)
+				return
+			}
+			relationshipCsvPath = relationshipCsvFile.Name()
 		}
 
 		var wg sync.WaitGroup
@@ -1191,7 +1197,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 			}
 		}()
 		selectedModel := strings.TrimSpace(importRequest.ImportBody.Model.Model)
-		err = meshkitRegistryUtils.InvokeGenerationFromSheet(&wg, tempDir, 0, 0, "", selectedModel, modelCsvFile.Name(), componentCsvFile.Name(), "", relationshipCsvFile.Name(), 0, nil)
+		err = meshkitRegistryUtils.InvokeGenerationFromSheet(&wg, tempDir, 0, 0, "", selectedModel, modelCsvFile.Name(), componentCsvFile.Name(), "", relationshipCsvPath, 0, nil)
 		if err != nil {
 			h.handleError(rw, err, "Error invoking generation from sheet")
 			h.sendErrorEvent(userID, provider, "Error invoking generation from sheet", err, token)
