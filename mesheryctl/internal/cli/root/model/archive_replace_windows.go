@@ -31,7 +31,10 @@ func replaceArchive(staged, destination string, existing bool) error {
 	}
 	r, _, callErr := replaceFileW(uintptr(unsafe.Pointer(destPtr)), uintptr(unsafe.Pointer(stagePtr)), uintptr(unsafe.Pointer(backupPtr)), 0, 0, 0)
 	if r != 0 {
-		return os.Remove(backup)
+		if err := os.Remove(backup); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not remove archive backup at %s: %v\n", backup, err)
+		}
+		return nil
 	}
 	if callErr == syscall.Errno(1177) {
 		if restoreErr := os.Rename(backup, destination); restoreErr != nil {
