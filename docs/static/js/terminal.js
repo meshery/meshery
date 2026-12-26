@@ -213,32 +213,18 @@ function inView(containerName) {
       */
      lineDataToElements(lineData) {
          return lineData.map(line => {
-             let div = document.createElement('div');
-             div.innerHTML = `<span ${this._attributes(line)}>${line.value || ''}</span>`;
- 
-             return div.firstElementChild;
-         });
-     }
- 
-     /**
-      * Helper function for generating attributes string.
-      * 
-      * @param {Object} line - Line data object.
-      * @returns {string} - String of attributes.
-      */
-     _attributes(line) {
-         let attrs = '';
-         for (let prop in line) {
-             attrs += this.pfx;
- 
-             if (prop === 'type') {
-                 attrs += `="${line[prop]}" `
-             } else if (prop !== 'value') {
-                 attrs += `-${prop}="${line[prop]}" `
+             const span = document.createElement('span');
+             for (const prop of Object.keys(line)) {
+                 if (prop === 'type') {
+                     span.setAttribute(this.pfx, String(line[prop]));
+                 } else if (prop !== 'value') {
+                     span.setAttribute(`${this.pfx}-${prop}`, String(line[prop]));
+                 }
              }
-         }
+             span.textContent = line.value == null ? '' : String(line.value);
  
-         return attrs;
+             return span;
+         });
      }
  }
 
