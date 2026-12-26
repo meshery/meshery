@@ -12,6 +12,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/httputil"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/logger"
 	meshkitutils "github.com/meshery/meshkit/utils"
 )
 
@@ -68,6 +69,16 @@ func isNilProvider(provider models.Provider) bool {
 		return true
 	}
 	val := reflect.ValueOf(provider)
+	return val.Kind() == reflect.Pointer && val.IsNil()
+}
+
+// isNilLogger reports whether log is nil, guarding both untyped nil and
+// typed nil pointers.
+func isNilLogger(log logger.Handler) bool {
+	if log == nil {
+		return true
+	}
+	val := reflect.ValueOf(log)
 	return val.Kind() == reflect.Pointer && val.IsNil()
 }
 

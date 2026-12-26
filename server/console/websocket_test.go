@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 
@@ -279,5 +280,43 @@ func TestIsCoded(t *testing.T) {
 	}
 	if IsCoded(nil) {
 		t.Error("IsCoded(nil) = true, want false")
+	}
+}
+
+type typedNilConsoleLogger struct {
+	logger.Handler
+}
+
+func TestNilAndTypedNilLogger_DoesNotPanic(t *testing.T) {
+	var typedNilLog *typedNilConsoleLogger
+	tests := []struct {
+		name string
+		log  logger.Handler
+	}{
+		{"untyped nil logger", nil},
+		{"typed-nil logger", typedNilLog},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("panicked with %s: %v", tc.name, r)
+				}
+			}()
+
+			// Non-WebSocket request forces Upgrade to fail, exercising the
+			// log.Error(upgradeErr) guard inside Reject.
+			req := httptest.NewRequest(http.MethodGet, "/console/terminal", nil)
+			rec := httptest.NewRecorder()
+			Reject(rec, req, tc.log, ErrConsoleLimit(1))
+
+			// Malformed JSON exercises the s.log.Debug guard inside handleControl.
+			s := &Socket{
+				log:    tc.log,
+				resize: make(chan TerminalSize, 1),
+			}
+			s.handleControl([]byte(`{`))
+		})
 	}
 }
