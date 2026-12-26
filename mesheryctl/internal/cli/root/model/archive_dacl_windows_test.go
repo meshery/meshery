@@ -223,4 +223,24 @@ func TestArchiveWindowsPrivateStaging(t *testing.T) {
 	}
 	require.Error(t, saveArchiveFile(path, 0600, write))
 	require.False(t, archivePrincipalCanRead(t, path))
+
+	var retained string
+	replaceFileW = func(_ ...uintptr) (uintptr, uintptr, error) {
+		matches, err := filepath.Glob(filepath.Join(dir, ".meshery-*", "archive.tar"))
+		require.NoError(t, err)
+		require.Len(t, matches, 1)
+		require.False(t, archivePrincipalCanRead(t, matches[0]))
+		retained = filepath.Join(filepath.Dir(matches[0]), "backup")
+		require.NoError(t, os.Rename(path, retained))
+		require.NoError(t, os.Mkdir(path, 0700))
+		return 0, 0, syscall.Errno(1177)
+	}
+	err = saveArchiveFile(path, 0600, write)
+	require.ErrorContains(t, err, retained)
+	require.NotEmpty(t, retained)
+	t.Cleanup(func() { _ = os.Remove(retained); _ = os.Remove(filepath.Dir(retained)) })
+	require.False(t, archivePrincipalCanRead(t, retained))
+	data, err := os.ReadFile(retained)
+	require.NoError(t, err)
+	require.Equal(t, "private archive", string(data))
 }
