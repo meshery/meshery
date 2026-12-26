@@ -5,6 +5,8 @@ setup() {
     load "$E2E_HELPERS_PATH/constants"
     _load_bats_libraries
 
+    # Only needs to be a syntactically valid UUID: every case below fails
+    # validation before any request reaches a server.
     VALID_ORG_ID="2d2c0b60-076a-4f0a-8a63-de538570a553"
 }
 
