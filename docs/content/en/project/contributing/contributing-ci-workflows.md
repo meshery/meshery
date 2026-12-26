@@ -49,6 +49,7 @@ If any changed path falls outside those, the PR is not exempt and needs a green 
 | --- | --- | --- | --- |
 | Require no-mistakes | `no-mistakes-required.yml` | every PR; `merge_group` | PR went through the no-mistakes gate (or is exempt) |
 | Golang Unit and Integration Tests | `go-testing-ci.yml` | PR touching `**.go`, `**.golden`, `go.mod`, `go.sum`, `server/tools/go.mod`, `server/tools/go.sum`, `.github/.golangci.yml`, or the workflow file itself | `go test` for the server and `mesheryctl`, plus `golangci-lint` |
+| Catalog Convergence | `catalog-convergence.yml` | PR touching `docs/data/catalog/**`, `models/**`, `server/policies/**`, `server/models/**`, `server/helpers/**`, the relationship evaluation handler or its convergence test, `go.mod`/`go.sum`, or the workflow file itself | every catalog design settles within the evaluation depth limit (`TestCatalogDesignsSettleWithinDepthLimit`, which `go test --short` skips) |
 | Meshery Build And Test | `build-and-test.yml` | PR (skips `docs/**`, `mesheryctl/**`, `*.md`, `Makefile`, and inert `.github/` paths; changes under `.github/workflows/`, `.github/actions/`, `.github/scripts/` still build) | server and UI build |
 | E2E tests for K8s components | `e2etest.yaml` | every PR (the `pull_request` trigger has no path filter; the `paths-ignore` list applies only to `push`) | end-to-end tests against Kubernetes components |
 | eslint-check | `eslint-gh.yml` | PR touching `ui/**` or `provider-ui/**` | ESLint for the UI and provider UI |
