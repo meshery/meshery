@@ -787,6 +787,8 @@ func TestRemoteProviderShareMethodsRejectURLWithoutHostname(t *testing.T) {
 }
 
 func TestRemoteProviderShareMethodsBoundRequestBodies(t *testing.T) {
+	const testMaxShareRequestBodySize = 4 << 20
+
 	tests := []struct {
 		name     string
 		feature  Feature
@@ -825,7 +827,7 @@ func TestRemoteProviderShareMethodsBoundRequestBodies(t *testing.T) {
 			req := httptest.NewRequest(
 				http.MethodPost,
 				"/share",
-				strings.NewReader(strings.Repeat("x", maxShareRequestBodySize+1)),
+				strings.NewReader(strings.Repeat("x", testMaxShareRequestBodySize+1)),
 			)
 			req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
 
@@ -865,7 +867,7 @@ func TestRemoteProviderShareMethodsBoundRequestBodies(t *testing.T) {
 			req := httptest.NewRequest(
 				http.MethodPost,
 				"/share",
-				strings.NewReader(strings.Repeat("x", maxShareRequestBodySize)),
+				strings.NewReader(strings.Repeat("x", testMaxShareRequestBodySize)),
 			)
 			req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
 
@@ -876,9 +878,9 @@ func TestRemoteProviderShareMethodsBoundRequestBodies(t *testing.T) {
 			if status != http.StatusOK {
 				t.Errorf("status = %d, want %d", status, http.StatusOK)
 			}
-			if receivedBodyBytes.Load() != maxShareRequestBodySize {
+			if receivedBodyBytes.Load() != testMaxShareRequestBodySize {
 				t.Errorf("forwarded body bytes = %d, want %d",
-					receivedBodyBytes.Load(), maxShareRequestBodySize)
+					receivedBodyBytes.Load(), testMaxShareRequestBodySize)
 			}
 		})
 	}
