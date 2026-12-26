@@ -159,11 +159,13 @@ func TestSearchBoardsPagination(t *testing.T) {
 				} // Grafana defaults to the first page.
 				if calls > tc.pages || q.Get("query") != "Operations" || q.Get("type") != "dash-db" || q.Get("limit") != "5000" || page != strconv.Itoa(calls) {
 					t.Errorf("unexpected request %d: %s", calls, r.URL)
-					http.Error(w, "unexpected request", http.StatusBadRequest)
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = fmt.Fprintln(w, "unexpected request")
 					return
 				}
 				if tc.failSecond && calls == 2 {
-					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = fmt.Fprintln(w, "unavailable")
 					return
 				}
 				hits := make([]rawSearchHit, 0)
