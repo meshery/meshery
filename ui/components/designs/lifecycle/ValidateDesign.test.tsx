@@ -318,11 +318,7 @@ describe('ValidateDesign error deep links', () => {
     expect(designValidatorCommands.validateDesignSchema).toHaveBeenCalledTimes(1);
 
     rerender(
-      <ValidateDesign
-        design={{ name: 'D2' }}
-        currentNodeId="c1"
-        validationMachine={{ send }}
-      />,
+      <ValidateDesign design={{ name: 'D2' }} currentNodeId="c1" validationMachine={{ send }} />,
     );
     expect(send).toHaveBeenCalledTimes(1);
     expect(designValidatorCommands.validateDesignSchema).toHaveBeenCalledTimes(1);
