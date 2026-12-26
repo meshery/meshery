@@ -2153,20 +2153,6 @@ func (l *DefaultLocalProvider) DeleteUserCredential(req *http.Request, credentia
 	return delCredential, nil
 }
 
-// DeleteCredentialIfUnused deletes the user's credential when no stored
-// connection references it, whatever that connection's status. The check and
-// the delete are one statement.
-func (l *DefaultLocalProvider) DeleteCredentialIfUnused(userID, credentialID core.Uuid) {
-	db := l.GetGenericPersister()
-	err := db.Model(&Credential{}).
-		Where("id = ? AND user_id = ? AND deleted_at IS NULL", credentialID, userID).
-		Where("NOT EXISTS (?)", db.Model(&connections.Connection{}).Select("1").Where("credential_id = ?", credentialID)).
-		Update("deleted_at", time.Now()).Error
-	if err != nil && l.Log != nil {
-		l.Log.Error(ErrDBDelete(err, userID.String()))
-	}
-}
-
 // GetOrganizations returns the list of organizations
 func (l *DefaultLocalProvider) GetOrganizations(_, page, pageSize, search, order, updatedAfter string) ([]byte, error) {
 	if page == "" {

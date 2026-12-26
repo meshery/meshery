@@ -53,8 +53,7 @@ func (da *DefaultRegisterAction) ExecuteOnEntry(ctx context.Context, machineCtx 
 // Execute stores the credential and the connection with status registered.
 //
 // credentialSecret.id links an existing credential; a secret without an id
-// creates one; no secret keeps the credential already linked. A credential that
-// registering again replaces is deleted, unless another connection uses it.
+// creates one; no secret keeps the credential already linked.
 func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interface{}, data interface{}) (EventType, *events.Event, error) {
 
 	userUUID, systemID := ResolveUserAndSystemID(ctx)
@@ -115,13 +114,6 @@ func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interfa
 		credentialID = &credential.ID
 	}
 
-	var replacedCredentialID *core.Uuid
-	if credentialID != nil {
-		if stored, _, err := provider.GetConnectionByID(token, payload.ID); err == nil && stored != nil {
-			replacedCredentialID = stored.CredentialID
-		}
-	}
-
 	_, err = provider.SaveConnection(&connections.ConnectionPayload{
 		ID:           payload.ID,
 		Kind:         payload.Kind,
@@ -135,9 +127,6 @@ func (da *DefaultRegisterAction) Execute(ctx context.Context, machineCtx interfa
 	if err != nil {
 		_err := models.ErrPersistConnection(err)
 		return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to persist the \"%s\" connection details", payload.Name)).WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": _err}).Build(), _err
-	}
-	if replacedCredentialID != nil && *replacedCredentialID != uuid.Nil && *replacedCredentialID != *credentialID {
-		provider.DeleteCredentialIfUnused(userUUID, *replacedCredentialID)
 	}
 	return NoOp, nil, nil
 }
