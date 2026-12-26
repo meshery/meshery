@@ -2247,7 +2247,7 @@ func TestSendEvent_DiscoveryAfterDisconnectPreservesDisconnectedStateAndSkipsAtt
 			},
 		},
 	}
-	provider.mockConnectProvider.lookup = func() (*connections.Connection, error) {
+	provider.lookup = func() (*connections.Connection, error) {
 		stale := *provider.connection
 		stale.Status = connections.CONNECTED
 		return &stale, nil
