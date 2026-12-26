@@ -90,11 +90,14 @@ func (h *Handler) GetAllEvents(w http.ResponseWriter, req *http.Request, prefObj
 		if err == nil {
 			err = fmt.Errorf("provider returned no events")
 		}
-		_err := ErrGetEvents(err)
+		// A remote provider's refusal carries its own status (401, 403, 404,
+		// 429...). Pass it on; anything without one stays a 500.
+		httpStatus := providerStatusOrInternal(err)
+		_err := httputil.PreserveProviderResponseMetadata(ErrGetEvents(err), err)
 		if h.log != nil {
 			h.log.Error(_err)
 		}
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, _err, httpStatus)
 		return
 	}
 
@@ -153,9 +156,10 @@ func (h *Handler) GetEventTypes(w http.ResponseWriter, req *http.Request, prefOb
 	eventTypes, err := provider.GetEventTypes(token, userID, sysID)
 
 	if err != nil {
-		retrieveErr := ErrRetrieveEventTypes(err)
+		httpStatus := providerStatusOrInternal(err)
+		retrieveErr := httputil.PreserveProviderResponseMetadata(ErrRetrieveEventTypes(err), err)
 		h.log.Error(retrieveErr)
-		writeMeshkitError(w, retrieveErr, http.StatusInternalServerError)
+		writeMeshkitError(w, retrieveErr, httpStatus)
 		return
 	}
 
@@ -214,9 +218,10 @@ func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, pr
 	}
 	err = provider.UpdateEventStatus(token, eventID, status)
 	if err != nil {
-		_err := ErrUpdateEvent(err, eventID.String())
+		httpStatus := providerStatusOrInternal(err)
+		_err := httputil.PreserveProviderResponseMetadata(ErrUpdateEvent(err, eventID.String()), err)
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, _err, httpStatus)
 		return
 	}
 
@@ -255,9 +260,10 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 	}
 	err = provider.BulkUpdateEventStatus(token, reqBody.StatusIDs, reqBody.Status)
 	if err != nil {
-		_err := ErrBulkUpdateEvent(err)
+		httpStatus := providerStatusOrInternal(err)
+		_err := httputil.PreserveProviderResponseMetadata(ErrBulkUpdateEvent(err), err)
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, _err, httpStatus)
 		return
 	}
 
@@ -329,9 +335,10 @@ func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, pref
 	}
 	err = provider.BulkDeleteEvent(token, reqBody.IDs)
 	if err != nil {
-		_err := ErrBulkDeleteEvent(err)
+		httpStatus := providerStatusOrInternal(err)
+		_err := httputil.PreserveProviderResponseMetadata(ErrBulkDeleteEvent(err), err)
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, _err, httpStatus)
 		return
 	}
 }
@@ -353,9 +360,10 @@ func (h *Handler) DeleteEvent(w http.ResponseWriter, req *http.Request, prefObj 
 	err = provider.DeleteEvent(token, eventID)
 
 	if err != nil {
-		_err := ErrDeleteEvent(err, eventID.String())
+		httpStatus := providerStatusOrInternal(err)
+		_err := httputil.PreserveProviderResponseMetadata(ErrDeleteEvent(err, eventID.String()), err)
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, _err, httpStatus)
 		return
 	}
 }
