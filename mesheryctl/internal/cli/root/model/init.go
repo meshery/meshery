@@ -78,6 +78,10 @@ mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
 
 		utils.Log.Infof("Creating new Meshery model: %s", modelName)
 
+		if err := validateInitParentDir(path); err != nil {
+			return ErrModelInit(err)
+		}
+
 		modelFolder := filepath.Join(path, modelName)
 		modelVersionFolder := filepath.Join(modelFolder, modelInitFlags.Version)
 
@@ -471,4 +475,42 @@ func initModelGetPatternFromSchema(schema []byte, property string) (string, erro
 	}
 
 	return "", fmt.Errorf("pattern not found for property: %s", property)
+}
+
+// validateInitParentDir rejects a --path that is a regular file, a broken
+// symlink, or nested beneath one. On Windows, os.Stat on a path below a regular
+// file returns ERROR_PATH_NOT_FOUND (which os.IsNotExist treats as true) rather
+// than ENOTDIR, and os.Stat on a broken symlink returns not-exist on all
+// platforms, so walking existing ancestors with os.Stat and os.Lstat ensures
+// non-directory targets fail consistently across platforms.
+func validateInitParentDir(path string) error {
+	cur := filepath.Clean(path)
+	for {
+		info, err := os.Stat(cur)
+		if err == nil {
+			if !info.IsDir() {
+				return fmt.Errorf("cannot use %s as a model folder: %s is not a directory", path, cur)
+			}
+			return nil
+		}
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("cannot use %s as a model folder: %w", path, err)
+		}
+		if linfo, lerr := os.Lstat(cur); lerr == nil {
+			if linfo.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("cannot use %s as a model folder: %s is a broken symlink", path, cur)
+			}
+			if !linfo.IsDir() {
+				return fmt.Errorf("cannot use %s as a model folder: %s is not a directory", path, cur)
+			}
+			return nil
+		} else if !os.IsNotExist(lerr) {
+			return fmt.Errorf("cannot use %s as a model folder: %w", path, lerr)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return nil
+		}
+		cur = parent
+	}
 }
