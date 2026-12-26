@@ -138,7 +138,7 @@ func (h *Handler) GetEventTypes(w http.ResponseWriter, req *http.Request, prefOb
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -172,7 +172,7 @@ func (h *Handler) GetEventTypes(w http.ResponseWriter, req *http.Request, prefOb
 }
 
 func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
+	if isNilProvider(provider) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -223,7 +223,7 @@ func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, pr
 }
 
 func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
+	if isNilProvider(provider) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -264,7 +264,7 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 }
 
 func (h *Handler) MarkAllEventsRead(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
+	if isNilProvider(provider) {
 		markAllErr := ErrMarkAllRead(fmt.Errorf("provider not initialized"))
 		h.log.Error(markAllErr)
 		writeMeshkitError(w, markAllErr, http.StatusInternalServerError)
@@ -297,7 +297,7 @@ func (h *Handler) MarkAllEventsRead(w http.ResponseWriter, req *http.Request, pr
 }
 
 func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
+	if isNilProvider(provider) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -337,7 +337,7 @@ func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, pref
 }
 
 func (h *Handler) DeleteEvent(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
+	if isNilProvider(provider) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
@@ -671,7 +671,7 @@ func (h *Handler) ClientEventHandler(w http.ResponseWriter, req *http.Request, p
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
 		return
 	}
