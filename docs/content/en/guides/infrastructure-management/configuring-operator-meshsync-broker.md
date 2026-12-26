@@ -186,7 +186,7 @@ Here, ConfigMaps and Secrets are discovered as metadata only, and Deployments ar
 
 - **Include `mode`.** `whitelist-blacklist` leaves the rest of discovery as it is. Without `mode`, MeshSync uses `tiered`, which also changes how it discovers the custom resources of known infrastructure, such as Istio.
 - **Each value is `full` or `shallow`.** Types you don't list stay `full`.
-- **Some types must stay `full`:** `pods.v1.`, `services.v1.`, `customresourcedefinitions.v1.apiextensions.k8s.io`, and all custom resources. Setting one of them to `shallow` is an error.
+- **Only these types can be `shallow`:** `apiservices`, `clusterroles`, `configmaps`, `cronjobs`, `daemonsets`, `deployments`, `endpoints`, `endpointslices`, `ingresses`, `namespaces`, `nodes`, `persistentvolumeclaims`, `persistentvolumes`, `replicasets`, `replicationcontrollers`, `secrets`, `statefulsets`, `storageclasses`, and `volumeattachments`. Write each one in full, such as `deployments.v1.apps`. Setting any other type to `shallow` is an error, and one error makes MeshSync ignore the whole `tier-config` at startup.
 - **`shallow` applies only to types in the whitelist,** or in the built-in list if you leave out both the whitelist and the blacklist. For any other type, or with a blacklist, MeshSync logs a warning and ignores the entry.
 - **Other annotations still reach Meshery.** Before you make a type `shallow`, check what your tools store in its annotations.
 - **Data that Meshery already stored is not removed** when you change a type from `full` to `shallow`.
