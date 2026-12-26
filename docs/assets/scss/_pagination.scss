@@ -51,9 +51,32 @@
   }
   &:hover {
     .fa-chevron-right::before, .fa-chevron-left::before {
-        color: var(--color-white);
+      color: var(--sidebar-active-link-color, #00483f);
     }
+    color: var(--sidebar-active-link-color, #00483f);
+  }
+}
+
+.toc-card:hover .toc-title,
+.toc-card:focus-visible .toc-title {
+  color: var(--sidebar-active-link-color, #00483f);
+
+  .fa-chevron-right::before,
+  .fa-chevron-left::before {
+    color: var(--sidebar-active-link-color, #00483f);
+  }
+}
+
+.dark-mode {
+  .toc-title:hover,
+  .toc-card:hover .toc-title,
+  .toc-card:focus-visible .toc-title {
     color: var(--color-white);
+
+    .fa-chevron-right::before,
+    .fa-chevron-left::before {
+      color: var(--color-white);
+    }
   }
 }
 
