@@ -258,6 +258,30 @@ test:
 	assert.Equal(t, "application/json", calls.run.Get("contentType"))
 }
 
+// TestApplyRejectsInvalidFileValueDespiteFlag verifies that a malformed value in
+// the --file stops the command even when a flag would override it.
+func TestApplyRejectsInvalidFileValueDespiteFlag(t *testing.T) {
+	_ = utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	resetVariables()
+	defer resetVariables()
+	filePath = writeRequestSettingsFile(t, "      contentType: application\n")
+	require.NoError(t, applyCmd.Flags().Set("content-type", "text/html"))
+
+	err := applyCmd.RunE(applyCmd, []string{"existing"})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "contentType")
+	assert.Zero(t, httpmock.GetTotalCallCount(), "nothing may be sent for an invalid file value")
+}
+
+// Surrounding spaces need no trimming: both checks in isMediaType allow them.
+func TestIsMediaTypeAllowsSurroundingSpace(t *testing.T) {
+	assert.True(t, isMediaType(" application/json\t"))
+}
+
 func writeRequestSettingsFile(t *testing.T, clientFields string) string {
 	t.Helper()
 
@@ -291,6 +315,9 @@ func TestApplyFileRequestSettings(t *testing.T) {
 			map[string]string{"header": "X-Flag: 1", "cookie": "flag=1", "content-type": "text/html"},
 			`{"X-Flag":"1"}`, `{"flag":"1"}`, "text/html"},
 		{"omitted in file keeps saved profile", existingPage, "existing", "", nil,
+			`{"X-Saved":"1"}`, `{"saved":"1"}`, "text/plain"},
+		{"empty in file keeps saved profile", existingPage, "existing",
+			"      headers: {}\n      cookies: {}\n      contentType: \"\"\n", nil,
 			`{"X-Saved":"1"}`, `{"saved":"1"}`, "text/plain"},
 	}
 	for _, tc := range tests {
@@ -333,6 +360,7 @@ func TestApplyFileRequestSettings(t *testing.T) {
 func TestParseSMPConfigFileRejectsInvalidRequestSettings(t *testing.T) {
 	for name, clientFields := range map[string]string{
 		"content type without subtype": "      contentType: application\n",
+		"content type with newline":    "      contentType: \"application/json\\n\"\n",
 		"header name with separator":   "      headers:\n        \"X:Y\": v\n",
 		"header value with newline":    "      headers:\n        X-A: \"a\\nb\"\n",
 		"header names differ by case":  "      headers:\n        X-A: \"1\"\n        x-a: \"2\"\n",

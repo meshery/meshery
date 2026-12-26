@@ -270,7 +270,7 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		// left as the server stored it.
 		if contentType != "" {
 			if !isMediaType(contentType) {
-				return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --content-type %q: a media type needs a type and a subtype, such as application/json", contentType))
+				return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --content-type %q: a media type needs a type and a subtype, such as application/json, and no control characters", contentType))
 			}
 		}
 
@@ -580,9 +580,11 @@ func isValidCookieValue(v string) bool {
 
 // isMediaType reports whether v is a type/subtype media type. ParseMediaType
 // alone accepts a bare token such as "application", so the slash is checked too.
+// It also trims a trailing newline that the HTTP client later rejects, so the
+// raw value is checked as a header value.
 func isMediaType(v string) bool {
 	mediaType, _, err := mime.ParseMediaType(v)
-	return err == nil && strings.Contains(mediaType, "/")
+	return err == nil && strings.Contains(mediaType, "/") && httpguts.ValidHeaderFieldValue(v)
 }
 
 // fileFieldsToJSON encodes the headers or cookies of a test configuration file,
@@ -950,7 +952,7 @@ func parseSMPConfigFile(path string) (PerformanceTestParams, error) {
 		return PerformanceTestParams{}, err
 	}
 	if client.ContentType != "" && !isMediaType(client.ContentType) {
-		return PerformanceTestParams{}, utils.ErrFlagsInvalid(fmt.Errorf("invalid contentType %q in the test configuration file: a media type needs a type and a subtype, such as application/json", client.ContentType))
+		return PerformanceTestParams{}, utils.ErrFlagsInvalid(fmt.Errorf("invalid contentType %q in the test configuration file: a media type needs a type and a subtype, such as application/json, and no control characters", client.ContentType))
 	}
 
 	params := PerformanceTestParams{
