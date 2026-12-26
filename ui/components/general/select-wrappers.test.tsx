@@ -82,6 +82,72 @@ describe('select wrappers', () => {
     expect(capturedSelectProps.at(-1).noOptionsMessage).toBe(customMessage);
   });
 
+  it('allows selecting options with the same label but different values', () => {
+    const onChange = vi.fn();
+
+    const firstEnvironment = { label: 'dev', value: 'env-101' };
+    const secondEnvironment = { label: 'dev', value: 'env-202' };
+
+    render(
+      <MultiSelectWrapper
+        onChange={onChange}
+        options={[firstEnvironment, secondEnvironment]}
+        value={[firstEnvironment]}
+      />,
+    );
+
+    capturedSelectProps.at(-1).onChange([firstEnvironment, secondEnvironment], {
+      action: 'select-option',
+      option: secondEnvironment,
+    });
+
+    expect(onChange).toHaveBeenCalledWith([firstEnvironment, secondEnvironment], []);
+  });
+
+  it('handles options with undefined values without treating all of them as duplicates', () => {
+    const onChange = vi.fn();
+
+    const selectedOption = { label: 'dev', value: undefined };
+    const newOption = { label: 'prod', value: undefined };
+
+    render(
+      <MultiSelectWrapper
+        onChange={onChange}
+        options={[selectedOption, newOption]}
+        value={[selectedOption]}
+      />,
+    );
+
+    capturedSelectProps.at(-1).onChange([selectedOption, newOption], {
+      action: 'select-option',
+      option: newOption,
+    });
+
+    expect(onChange).toHaveBeenCalledWith([selectedOption, newOption], []);
+  });
+
+  it('removes only the deselected option when selected options have undefined values', () => {
+    const onChange = vi.fn();
+
+    const deselectedOption = { label: 'dev', value: undefined };
+    const remainingOption = { label: 'prod', value: undefined };
+
+    render(
+      <MultiSelectWrapper
+        onChange={onChange}
+        options={[deselectedOption, remainingOption]}
+        value={[deselectedOption, remainingOption]}
+      />,
+    );
+
+    capturedSelectProps.at(-1).onChange([remainingOption], {
+      action: 'deselect-option',
+      option: deselectedOption,
+    });
+
+    expect(onChange).toHaveBeenCalledWith([remainingOption], [deselectedOption]);
+  });
+
   it('uses the theme card background for the menu in dark mode', () => {
     themeMode = 'dark';
     render(<MultiSelectWrapper onChange={vi.fn()} options={[]} value={[]} />);
@@ -135,6 +201,28 @@ describe('select wrappers', () => {
     };
     check('dark');
     check('light');
+  });
+
+  it('allows selecting both options with the same label when neither is selected', () => {
+    const onChange = vi.fn();
+
+    const firstEnvironment = { label: 'dev', value: 'env-101' };
+    const secondEnvironment = { label: 'dev', value: 'env-202' };
+
+    render(
+      <MultiSelectWrapper
+        onChange={onChange}
+        options={[firstEnvironment, secondEnvironment]}
+        value={[]}
+      />,
+    );
+
+    capturedSelectProps.at(-1).onChange([firstEnvironment, secondEnvironment], {
+      action: 'select-option',
+      option: secondEnvironment,
+    });
+
+    expect(onChange).toHaveBeenCalledWith([firstEnvironment, secondEnvironment], []);
   });
 
   it('marks Mui-selected from isSelected only, not isFocused alone', () => {
