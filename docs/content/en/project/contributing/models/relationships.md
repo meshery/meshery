@@ -198,6 +198,7 @@ Relationship selectors refine applicability. Selector details determine whether 
 Selectors are an array. Each entry has `allow` and optional `deny`, each with `from` and `to`. Only components inside the same selector-set item relate to each other: each object in `from` relates to each object in `to`.
 
 When many `from`/`to` combinations would otherwise force a complicated `deny`, split them into additional selector-set items.
+A `deny` applies only to its own selector-set item. It does not block a matching `allow` in another item. A denied pair must match both the `from` and `to` selectors, including their kind and model restrictions.
 
 *Note: When defining Hierarchical relationships, the `from` field represents the child component, while the `to` field represents the parent component.*
 
@@ -353,6 +354,7 @@ An empty string. The property is deprecated (see the schema's deprecation notice
 1. Targets of a Relationship can be specific Components or entire Models.
 2. Leave `evaluationQuery` empty (`""`); evaluation dispatches on `kind`, `type`, and `subType`.
 3. `metadata.isAnnotation: true` means Meshery must not evaluate or patch the relationship.
+4. Reference values and component kinds must agree when a definition uses both to identify a target. For example, a Kubernetes Event's `configuration.involvedObject.kind` must match the target component kind; matching only `configuration.involvedObject.name` is not sufficient.
 
 #### Conflicts
 
