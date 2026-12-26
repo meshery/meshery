@@ -247,7 +247,7 @@
 
     // Caret/chevron disclosure indicator. Points right when collapsed and
     // rotates to point down when the section is expanded (see .active-path
-    // rule below) to convey expanded vs. collapsed state.
+    // and .is-expanded rules below) to convey expanded vs. collapsed state.
     .caret-icon {
       display: block;
       font-size: 1.45rem;
@@ -271,18 +271,20 @@
     }
   }
 
-  // When a section is expanded, its <li> carries the `active-path` class.
-  // Rotate the caret 90deg (right -> down) and bring the toggle to full
-  // opacity so the expanded state reads clearly.
+  // When a section is expanded, its <li> carries the `active-path` class or
+  // its toggle button carries `is-expanded` (for visible non-active sections).
+  // Highlight active-path toggles, and rotate the caret 90deg (right -> down)
+  // in either expanded state so the indicator matches aria-expanded.
   & li.active-path > .sidebar-section-flex-wrapper > .sidebar-section-toggle {
     opacity: 1;
     color: var(--sidebar-active-link-color); /* Highlight caret on active path */
+  }
 
-    .caret-icon {
-      font-size: 1.35rem;
-      transform: rotate(90deg);
-      transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1); /* Smoother rotation */
-    }
+  & li.active-path > .sidebar-section-flex-wrapper > .sidebar-section-toggle .caret-icon,
+  & .sidebar-section-toggle.is-expanded .caret-icon {
+    font-size: 1.35rem;
+    transform: rotate(90deg);
+    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1); /* Smoother rotation */
   }
 
   & .td-sidebar-nav__section,

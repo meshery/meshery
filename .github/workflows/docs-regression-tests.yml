@@ -11,6 +11,7 @@ on:
       - "docs/tests/test_section_pages.py"
       - "docs/layouts/partials/section-children.html"
       - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar.html"
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
@@ -20,6 +21,7 @@ on:
       - "docs/layouts/partials/head.html"
       - "docs/tests/head-anchor-click.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
+      - "docs/tests/sidebar-section-toggle.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/tests/theme-toggle.test.js"
       - "docs/static/js/main.js"
@@ -33,6 +35,7 @@ on:
       - "docs/layouts/shortcodes/error-codes-*.html"
       - "docs/static/js/error-code-handler.js"
       - "docs/assets/scss/_layout.scss"
+      - "docs/assets/scss/_sidebar.scss"
       - ".github/workflows/docs-regression-tests.yml"
   push:
     branches:
@@ -44,6 +47,7 @@ on:
       - "docs/tests/test_section_pages.py"
       - "docs/layouts/partials/section-children.html"
       - "docs/layouts/partials/section-index.html"
+      - "docs/layouts/partials/sidebar.html"
       - "docs/layouts/partials/sidebar-nav-tree.html"
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
@@ -53,6 +57,7 @@ on:
       - "docs/layouts/partials/head.html"
       - "docs/tests/head-anchor-click.test.js"
       - "docs/tests/sidebar-landmarks.test.js"
+      - "docs/tests/sidebar-section-toggle.test.js"
       - "docs/tests/sidebar-toggle.test.js"
       - "docs/tests/theme-toggle.test.js"
       - "docs/static/js/main.js"
@@ -66,6 +71,7 @@ on:
       - "docs/layouts/shortcodes/error-codes-*.html"
       - "docs/static/js/error-code-handler.js"
       - "docs/assets/scss/_layout.scss"
+      - "docs/assets/scss/_sidebar.scss"
       - ".github/workflows/docs-regression-tests.yml"
 
 permissions:
@@ -112,6 +118,9 @@ jobs:
 
       - name: Test the docs sidebar toggle
         run: node --test docs/tests/sidebar-toggle.test.js
+
+      - name: Test docs sidebar section toggles
+        run: node --test docs/tests/sidebar-section-toggle.test.js
 
       - name: Test the docs theme toggle
         run: node --test docs/tests/theme-toggle.test.js
