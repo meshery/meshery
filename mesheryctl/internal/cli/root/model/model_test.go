@@ -13,6 +13,8 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -141,5 +143,39 @@ func TestModelCount(t *testing.T) {
 				assert.Equal(t, tt.expectedOutput, output)
 			}
 		})
+	}
+}
+
+func TestGenerateModelDataToDisplayUsesModelVersion(t *testing.T) {
+	displayName := "Kubernetes"
+	definitionVersion := "v1.0.0"
+	modelVersion := "v1.38.0-beta.0"
+	var models []model.ModelDefinition
+	models = append(models, model.ModelDefinition{
+		DisplayName: displayName,
+		Version:     core.SemverString(definitionVersion),
+		Model:       model.Model{Version: core.SemverString(modelVersion)},
+	})
+	models = append(models, model.ModelDefinition{DisplayName: "NoVersion"})
+	total := 2
+	rows, count := generateModelDataToDisplay(&model.MeshModelModelsPage{
+		Models:     &models,
+		TotalCount: &total,
+	})
+	if len(rows) != 2 || count != 2 {
+		t.Fatalf("expected two rows and count 2, got %d rows and %d count", len(rows), count)
+	}
+	if rows[0][3] != modelVersion {
+		t.Fatalf("expected model version %q in the version column, got %q", modelVersion, rows[0][3])
+	}
+	if rows[1][3] != "N/A" {
+		t.Fatalf("expected N/A for an empty model version, got %q", rows[1][3])
+	}
+	labels := formatLabel(models)
+	if labels[0] != displayName+", version: "+modelVersion {
+		t.Fatalf("expected label to use model version, got %q", labels[0])
+	}
+	if labels[1] != "NoVersion, version: N/A" {
+		t.Fatalf("expected N/A in the label for an empty model version, got %q", labels[1])
 	}
 }
