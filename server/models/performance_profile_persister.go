@@ -23,6 +23,11 @@ type PerformanceProfilePersister struct {
 // fallback.
 const nilUUIDString = "00000000-0000-0000-0000-000000000000"
 
+// Both profile reads derive run history from the results stored for that profile.
+const profileRunHistoryColumns = `
+	(SELECT MAX(DATETIME(test_start_time)) FROM meshery_results WHERE performance_profile = performance_profiles.id) AS last_run,
+	(SELECT COUNT(name) FROM meshery_results WHERE performance_profile = performance_profiles.id) AS total_results`
+
 // The column lists below MUST name the columns AutoMigrate derives from the
 // schemas PerformanceProfile - notably `owner`, from its Owner field. They named
 // the pre-rename `user_id` after schemas renamed UserID to Owner; that column no
@@ -56,10 +61,8 @@ func (ppp *PerformanceProfilePersister) GetPerformanceProfiles(_, search, order 
 			endpoints, service_mesh, concurrent_request, qps,
 			duration, request_headers, request_cookies,
 			request_body, content_type, metadata, created_at,
-			updated_at, (?) as last_run, (?) as total_results`,
+			updated_at, `+profileRunHistoryColumns,
 			nilUUIDString,
-			ppp.DB.Table("meshery_results").Select("DATETIME(MAX(meshery_results.test_start_time))").Where("performance_profile = performance_profiles.id"),
-			ppp.DB.Table("meshery_results").Select("COUNT(meshery_results.name)").Where("performance_profile = performance_profiles.id"),
 		).
 		Order(order)
 
@@ -148,7 +151,7 @@ func (ppp *PerformanceProfilePersister) GetPerformanceProfile(id core.Uuid) (*Pe
 			id, name, COALESCE(owner, ?) as owner, schedule, load_generators,
 			endpoints, service_mesh, concurrent_request, qps, duration,
 			request_headers, request_cookies, request_body, content_type,
-			metadata, last_run, total_results, created_at, updated_at`,
+			metadata, created_at, updated_at, `+profileRunHistoryColumns,
 			nilUUIDString,
 		).
 		Where("id = ?", id).
