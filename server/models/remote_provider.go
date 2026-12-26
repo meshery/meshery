@@ -5558,13 +5558,18 @@ func (l *RemoteProvider) UpdateConnectionStatusByID(token string, connectionID c
 	bf := bytes.NewBuffer(payloadBytes)
 	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, connectionID))
 
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodPut, remoteProviderURL.String(), bf)
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
 		l.Log.Error(err)
 		return nil, http.StatusInternalServerError, ErrUpdateConnectionStatus(err, http.StatusInternalServerError)
 	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrDataRead(err, "Update Connection")

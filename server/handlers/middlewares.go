@@ -637,10 +637,15 @@ func (h *Handler) reportMachineOutcome(provider models.Provider, token string, u
 		if !provider.CorrelatesConditions() {
 			return
 		}
-		if _, perr := provider.PersistEvent(*event, token); perr != nil {
+		persisted, perr := provider.PersistEvent(*event, token)
+		if perr != nil {
 			if h.log != nil {
 				h.log.Error(perr)
 			}
+			return
+		}
+		if persisted.Disposition == models.EventCreated && persisted.Event != nil && h.config != nil && h.config.EventBroadcaster != nil {
+			h.config.EventBroadcaster.Publish(userID, persisted.Event)
 		}
 		return
 	}

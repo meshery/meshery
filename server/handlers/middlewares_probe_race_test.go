@@ -43,6 +43,7 @@ type probeBarrierK8sServer struct {
 	probeCount         atomic.Int32
 	registrationCalls  atomic.Int32
 	versionUnavailable atomic.Bool
+	serveCRD           atomic.Bool
 	clusterUID         string
 }
 
@@ -76,8 +77,131 @@ func newProbeBarrierK8sServer(t *testing.T, reachable bool, pauseOnCall int32) *
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"metadata": map[string]string{"uid": s.clusterUID},
 			})
+		case "/api":
+			if s.serveCRD.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"kind":     "APIVersions",
+					"versions": []string{},
+				})
+				return
+			}
+			http.NotFound(w, r)
+		case "/apis":
+			if s.serveCRD.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"kind":       "APIGroupList",
+					"apiVersion": "v1",
+					"groups": []map[string]interface{}{
+						{
+							"name": "example.com",
+							"versions": []map[string]string{
+								{"groupVersion": "example.com/v1", "version": "v1"},
+							},
+							"preferredVersion": map[string]string{
+								"groupVersion": "example.com/v1",
+								"version":      "v1",
+							},
+						},
+					},
+				})
+				return
+			}
+			http.NotFound(w, r)
+		case "/apis/example.com/v1":
+			if s.serveCRD.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"kind":         "APIResourceList",
+					"apiVersion":   "v1",
+					"groupVersion": "example.com/v1",
+					"resources": []map[string]interface{}{
+						{
+							"name":       "widgets",
+							"namespaced": true,
+							"kind":       "Widget",
+							"verbs":      []string{"get", "list"},
+						},
+					},
+				})
+				return
+			}
+			http.NotFound(w, r)
 		case "/apis/apiextensions.k8s.io/v1/customresourcedefinitions":
 			s.registrationCalls.Add(1)
+			if s.serveCRD.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"apiVersion": "apiextensions.k8s.io/v1",
+					"kind":       "CustomResourceDefinitionList",
+					"items": []map[string]interface{}{
+						{
+							"apiVersion": "apiextensions.k8s.io/v1",
+							"kind":       "CustomResourceDefinition",
+							"metadata": map[string]interface{}{
+								"name": "widgets.example.com",
+							},
+							"spec": map[string]interface{}{
+								"group": "example.com",
+								"names": map[string]interface{}{
+									"kind":     "Widget",
+									"listKind": "WidgetList",
+									"plural":   "widgets",
+									"singular": "widget",
+								},
+								"scope": "Namespaced",
+								"versions": []map[string]interface{}{
+									{
+										"name":    "v1",
+										"served":  true,
+										"storage": true,
+										"schema": map[string]interface{}{
+											"openAPIV3Schema": map[string]interface{}{
+												"type": "object",
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				})
+				return
+			}
+			http.NotFound(w, r)
+		case "/openapi/v3":
+			if s.serveCRD.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"paths": map[string]interface{}{
+						"apis/example.com/v1": map[string]string{
+							"serverRelativeURL": "/openapi/v3/apis/example.com/v1",
+						},
+					},
+				})
+				return
+			}
+			http.NotFound(w, r)
+		case "/openapi/v3/apis/example.com/v1":
+			if s.serveCRD.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"openapi": "3.0.0",
+					"info":    map[string]string{"title": "Kubernetes", "version": "v1.30.0"},
+					"components": map[string]interface{}{
+						"schemas": map[string]interface{}{
+							"com.example.v1.Widget": map[string]interface{}{
+								"type": "object",
+								"x-kubernetes-group-version-kind": []map[string]string{
+									{"group": "example.com", "version": "v1", "kind": "Widget"},
+								},
+							},
+						},
+					},
+				})
+				return
+			}
 			http.NotFound(w, r)
 		case "/version":
 			w.Header().Set("Content-Type", "application/json")
@@ -769,28 +893,65 @@ func TestK8sFSMMiddlewareProbeOmitsUnavailableVersion(t *testing.T) {
 
 func TestK8sFSMMiddlewareRecoveryRegistersComponentsAndAllowsDisconnect(t *testing.T) {
 	srv := newProbeBarrierK8sServer(t, true, 0)
-	h, provider, inst, connID, user := newRaceProbeFixture(t, connections.NOTFOUND, machines.NOTFOUND, srv.server.URL)
+	srv.serveCRD.Store(true)
+	h, provider, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
 	provider.mu.Lock()
 	connections.MaterializeMeshsyncDeploymentMode(provider.connection.Metadata, connections.MeshsyncDeploymentModeEmbedded)
 	provider.mu.Unlock()
 
-	// Attach a real K8sCompRegHelper and MesheryCtrlsHelper to verify recovery triggers both.
+	regManager, regDB := newTestRegistryDB(t)
+
 	mCtx := inst.GetContext().(*kubernetes.MachineCtx)
+	mCtx.RegistryManager = regManager
 	mCtx.K8sCompRegHelper = models.NewComponentsRegistrationHelper(h.log)
 	mCtx.MesheryCtrlsHelper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
 	k8sCtx := makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL)
-	mCtx.MesheryCtrlsHelper.AddMeshsyncDataHandlers(context.Background(), *k8sCtx, user.ID, uuid.Nil, provider)
-	previousSession := mCtx.MesheryCtrlsHelper.GetMeshSyncDataHandlersForEachContext()
-	if previousSession == nil {
-		t.Fatal("failed to attach the pre-recovery MeshSync session")
-	}
+
 	originalSkip := viper.Get("SKIP_COMP_GEN")
 	viper.Set("SKIP_COMP_GEN", false)
 	t.Cleanup(func() { viper.Set("SKIP_COMP_GEN", originalSkip) })
-	remote := &remoteWithPersisterProvider{raceProbeProvider: provider}
 
-	probeDone := make(chan struct{})
+	// 1. Real Connect attaches the initial MeshSync session.
+	evCtx := context.WithValue(context.Background(), models.TokenCtxKey, "")
+	if _, err := inst.SendEvent(evCtx, machines.Connect, nil); err != nil {
+		t.Fatalf("initial Connect failed: %v", err)
+	}
+	var previousSession *models.MeshsyncDataHandler
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if s := mCtx.MesheryCtrlsHelper.GetMeshSyncDataHandlersForEachContext(); s != nil {
+			previousSession = s
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if previousSession == nil {
+		t.Fatal("failed to attach the initial MeshSync session via Connect")
+	}
+
+	// 2. Real outage probe moves DB & FSM to NOTFOUND.
+	srv.reachable.Store(false)
+	outageDone := make(chan struct{})
 	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "")
+	h.discoverK8sContext(ctx, provider, "", user.ID, k8sCtx, func(_ *events.Event, _ error) {
+		close(outageDone)
+	}, false)
+	select {
+	case <-outageDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for outage probe")
+	}
+	if got := provider.status(); got != connections.NOTFOUND {
+		t.Fatalf("DB status after outage = %q, want %q", got, connections.NOTFOUND)
+	}
+	if got := inst.GetCurrentState(); got != machines.NOTFOUND {
+		t.Fatalf("FSM CurrentState after outage = %q, want %q", got, machines.NOTFOUND)
+	}
+
+	// 3. Recovery probe moves DB & FSM back to CONNECTED, registers CRD components, and replaces MeshSync session.
+	srv.reachable.Store(true)
+	remote := &remoteWithPersisterProvider{raceProbeProvider: provider}
+	probeDone := make(chan struct{})
 	h.discoverK8sContext(ctx, remote, "", user.ID, k8sCtx, func(_ *events.Event, _ error) {
 		close(probeDone)
 	}, true)
@@ -807,12 +968,6 @@ func TestK8sFSMMiddlewareRecoveryRegistersComponentsAndAllowsDisconnect(t *testi
 	if got := inst.GetCurrentState(); got != machines.CONNECTED {
 		t.Errorf("FSM CurrentState after recovery = %q, want %q", got, machines.CONNECTED)
 	}
-	if got := provider.eventsCount(); got != 1 {
-		t.Fatalf("persisted events = %d, want 1 (ConditionUnreachable resolution)", got)
-	}
-	if ev := provider.persisted[0]; ev.ResolvedAt == nil {
-		t.Error("expected resolution event with non-nil ResolvedAt")
-	}
 	if srv.livezCalled.Load() == 0 {
 		t.Error("expected /livez PingTest to be called on recovery")
 	}
@@ -820,24 +975,26 @@ func TestK8sFSMMiddlewareRecoveryRegistersComponentsAndAllowsDisconnect(t *testi
 		t.Errorf("persisted kubernetesServerId = %q, want %q", got, srv.clusterUID)
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline = time.Now().Add(5 * time.Second)
+	var registeredCount int64
 	for time.Now().Before(deadline) {
 		session := mCtx.MesheryCtrlsHelper.GetMeshSyncDataHandlersForEachContext()
-		if session != nil && session != previousSession && srv.registrationCalls.Load() > 0 {
+		_ = regDB.DB.Table("component_definition_dbs").Count(&registeredCount)
+		regStatus, _ := mCtx.K8sCompRegHelper.GetContextRegistrationStatus(k8sCtx.ID)
+		if session != nil && session != previousSession && registeredCount > 0 && regStatus == models.RegistrationComplete {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(15 * time.Millisecond)
 	}
 	if session := mCtx.MesheryCtrlsHelper.GetMeshSyncDataHandlersForEachContext(); session == nil || session == previousSession {
 		t.Error("recovery did not attach a new MeshSync session")
 	}
-	if srv.registrationCalls.Load() == 0 {
-		t.Error("recovery did not start Kubernetes component discovery")
+	if registeredCount == 0 {
+		t.Errorf("recovery did not register Widget CRD component in RegistryManager (regCalls=%d)", srv.registrationCalls.Load())
 	}
 
 	// Subsequent user Disconnect must succeed cleanly.
 	provider.setStatus(connections.DISCONNECTED)
-	evCtx := context.WithValue(context.Background(), models.TokenCtxKey, "")
 	if _, err := inst.SendEvent(evCtx, machines.Disconnect, nil); err != nil {
 		t.Fatalf("Disconnect after recovery failed: %v", err)
 	}
@@ -877,7 +1034,7 @@ func TestK8sFSMMiddlewareRecoveryDoesNotBreakQueuedUserConnect(t *testing.T) {
 		}
 	})
 
-	t.Run("user Connect succeeds when probe wrote NOTFOUND while FSM stayed CONNECTED", func(t *testing.T) {
+	t.Run("user Connect and Discovery succeed when probe moved FSM to NOTFOUND", func(t *testing.T) {
 		srv := newProbeBarrierK8sServer(t, false, 0)
 		h, provider, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
 
@@ -897,15 +1054,16 @@ func TestK8sFSMMiddlewareRecoveryDoesNotBreakQueuedUserConnect(t *testing.T) {
 		if got := provider.status(); got != connections.NOTFOUND {
 			t.Fatalf("DB status = %q, want %q", got, connections.NOTFOUND)
 		}
-		if got := inst.GetCurrentState(); got != machines.CONNECTED {
-			t.Fatalf("FSM CurrentState = %q, want %q", got, machines.CONNECTED)
+		if got := inst.GetCurrentState(); got != machines.NOTFOUND {
+			t.Fatalf("FSM CurrentState = %q, want %q", got, machines.NOTFOUND)
 		}
 
-		// User Connect must still succeed from CONNECTED.
-		provider.setStatus(connections.CONNECTED)
+		// User-triggered Re-discover (Discovery) must succeed from NOTFOUND.
+		srv.reachable.Store(true)
+		provider.setStatus(connections.DISCOVERED)
 		evCtx := context.WithValue(context.Background(), models.TokenCtxKey, "")
-		if _, err := inst.SendEvent(evCtx, machines.Connect, nil); err != nil {
-			t.Fatalf("user Connect when FSM stayed CONNECTED failed: %v", err)
+		if _, err := inst.SendEvent(evCtx, machines.Discovery, nil); err != nil {
+			t.Fatalf("user Discovery from NOTFOUND failed: %v", err)
 		}
 	})
 }
@@ -998,7 +1156,7 @@ func TestUpdateK8sContextMetadataIfManaged_RemoteProviderWithGenericPersister(t 
 		KubernetesServerID: &serverUID,
 		Version:            "v1.30.0",
 	}
-	if err := models.UpdateK8sContextMetadataIfManaged(prov, "tok", k8sCtx, machines.DiscoveryManagedStatuses); err != nil {
+	if err := models.UpdateK8sContextMetadataIfManaged(prov, "tok", k8sCtx); err != nil {
 		t.Fatalf("UpdateK8sContextMetadataIfManaged: %v", err)
 	}
 	if got := prov.updateCalls.Load(); got != 1 {
@@ -1039,7 +1197,7 @@ func TestUpdateK8sContextMetadataIfManaged_RemoteSkipsPutWhenOnlyVersionChanged(
 		KubernetesServerID: &serverUID,
 		Version:            "v1.31.0",
 	}
-	if err := models.UpdateK8sContextMetadataIfManaged(prov, "tok", k8sCtx, machines.DiscoveryManagedStatuses); err != nil {
+	if err := models.UpdateK8sContextMetadataIfManaged(prov, "tok", k8sCtx); err != nil {
 		t.Fatalf("UpdateK8sContextMetadataIfManaged: %v", err)
 	}
 	if got := prov.updateCalls.Load(); got != 0 {
@@ -1090,7 +1248,7 @@ func TestUpdateK8sContextMetadataIfManaged_LocalSQLitePreservesControllersConfig
 		KubernetesServerID: &serverUID,
 		Version:            "v1.31.0",
 	}
-	if err := models.UpdateK8sContextMetadataIfManaged(prov, "", k8sCtx, machines.DiscoveryManagedStatuses); err != nil {
+	if err := models.UpdateK8sContextMetadataIfManaged(prov, "", k8sCtx); err != nil {
 		t.Fatalf("UpdateK8sContextMetadataIfManaged: %v", err)
 	}
 
@@ -1106,5 +1264,243 @@ func TestUpdateK8sContextMetadataIfManaged_LocalSQLitePreservesControllersConfig
 	}
 	if _, ok := stored.Metadata["controllers_config"]; !ok {
 		t.Errorf("controllers_config was erased from metadata: %+v", stored.Metadata)
+	}
+}
+
+
+type blockingStatusProvider struct {
+	*raceProbeProvider
+	inWrite      chan struct{}
+	releaseWrite chan struct{}
+	writeOnce    sync.Once
+}
+
+func (p *blockingStatusProvider) UpdateConnectionStatusIf(token string, connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
+	p.writeOnce.Do(func() { close(p.inWrite) })
+	<-p.releaseWrite
+	return p.raceProbeProvider.UpdateConnectionStatusIf(token, connectionID, fromStatuses, newStatus)
+}
+
+func TestProbeReachabilityDoesNotHoldFSMMutexAcrossStatusWrite(t *testing.T) {
+	srv := newProbeBarrierK8sServer(t, true, 0)
+	h, base, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
+	prov := &blockingStatusProvider{
+		raceProbeProvider: base,
+		inWrite:           make(chan struct{}),
+		releaseWrite:      make(chan struct{}),
+	}
+	t.Cleanup(func() {
+		select {
+		case <-prov.releaseWrite:
+		default:
+			close(prov.releaseWrite)
+		}
+	})
+
+	probeDone := make(chan struct{})
+	k8sCtx := makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL)
+	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "")
+	h.discoverK8sContext(ctx, prov, "", user.ID, k8sCtx, func(_ *events.Event, _ error) {
+		close(probeDone)
+	}, false)
+
+	select {
+	case <-prov.inWrite:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for UpdateConnectionStatusIf")
+	}
+
+	// inst.mx must not be held while UpdateConnectionStatusIf is blocked.
+	completeWhileProbePaused(t, func() error {
+		_ = inst.GetCurrentState()
+		return nil
+	})
+	close(prov.releaseWrite)
+	select {
+	case <-probeDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for probe to finish")
+	}
+}
+
+func TestProbeReachabilityInvalidatedAcrossIgnoreAndRegister(t *testing.T) {
+	srv := newProbeBarrierK8sServer(t, false, 1)
+	defer srv.release()
+	h, provider, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
+
+	probeDone := make(chan struct{})
+	k8sCtx := makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL)
+	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "")
+	h.discoverK8sContext(ctx, provider, "", user.ID, k8sCtx, func(_ *events.Event, _ error) {
+		close(probeDone)
+	}, false)
+
+	select {
+	case <-srv.probeStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for paused probe")
+	}
+
+	// Ignore -> Register -> Connect with cluster now reachable.
+	evCtx := context.WithValue(context.Background(), models.TokenCtxKey, "")
+	provider.setStatus(connections.IGNORED)
+	if _, err := inst.SendEvent(evCtx, machines.Ignore, nil); err != nil {
+		t.Fatalf("Ignore failed: %v", err)
+	}
+	srv.reachable.Store(true)
+	provider.setStatus(connections.REGISTERED)
+	if _, err := inst.SendEvent(evCtx, machines.Register, nil); err != nil {
+		t.Fatalf("Register failed: %v", err)
+	}
+	provider.setStatus(connections.CONNECTED)
+	if got := inst.GetCurrentState(); got != machines.CONNECTED {
+		t.Fatalf("FSM CurrentState after Register->Connect = %q, want %q", got, machines.CONNECTED)
+	}
+
+	srv.release()
+	select {
+	case <-probeDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for stale probe")
+	}
+
+	if got := provider.status(); got != connections.CONNECTED {
+		t.Errorf("stale probe overwrote CONNECTED to %q", got)
+	}
+}
+
+func TestProbeReachabilityRecoversWhenVersionStalls(t *testing.T) {
+	clusterUID := uuid.Must(uuid.NewV4()).String()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/namespaces/kube-system":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"metadata": map[string]string{"uid": clusterUID},
+			})
+		case "/version":
+			<-r.Context().Done()
+		case "/livez":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	_, provider, inst, connID, user := newRaceProbeFixture(t, connections.NOTFOUND, machines.NOTFOUND, srv.URL)
+	mCtx := inst.GetContext().(*kubernetes.MachineCtx)
+	probeCtx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+
+	ev, err := mCtx.ProbeReachability(probeCtx, inst, provider, "", user.ID, uuid.Nil)
+	if err != nil {
+		t.Fatalf("ProbeReachability failed when /version stalled: %v", err)
+	}
+	if ev == nil || ev.ResolvedAt == nil {
+		t.Fatalf("expected resolution event, got %+v", ev)
+	}
+	if got := provider.status(); got != connections.CONNECTED {
+		t.Errorf("status = %q, want %q", got, connections.CONNECTED)
+	}
+	if got := inst.GetCurrentState(); got != machines.CONNECTED {
+		t.Errorf("FSM state = %q, want %q", got, machines.CONNECTED)
+	}
+	_ = connID
+}
+
+func TestUpdateK8sContextMetadataIfManaged_SkipsRetypedAndPreservesUpdatedAt(t *testing.T) {
+	db := newProbeDB(t, &connections.Connection{}, &models.K8sContext{})
+	gdb := db.DB
+
+	connID := uuid.Must(uuid.NewV4())
+	serverUID := uuid.Must(uuid.NewV4())
+	oldTime := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	retypedID := uuid.Must(uuid.NewV4())
+	if err := gdb.Create(&connections.Connection{
+		ID:     retypedID,
+		Name:   "retyped",
+		Kind:   "prometheus",
+		Status: connections.CONNECTED,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := gdb.Create(&connections.Connection{
+		ID:     connID,
+		Name:   "k8s-cluster",
+		Kind:   "kubernetes",
+		Status: connections.CONNECTED,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&models.K8sContext{
+		ID:           "ctx-1",
+		ConnectionID: connID.String(),
+		Name:         "k8s-cluster",
+		UpdatedAt:    &oldTime,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	prov := &localWithPersisterProvider{
+		raceProbeProvider: &raceProbeProvider{},
+		db:                db,
+	}
+
+	if err := models.UpdateK8sContextMetadataIfManaged(prov, "", models.K8sContext{
+		ConnectionID:       retypedID.String(),
+		KubernetesServerID: &serverUID,
+		Version:            "v1.31.0",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var retyped connections.Connection
+	if err := gdb.First(&retyped, "id = ?", retypedID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(retyped.Metadata) != 0 {
+		t.Errorf("retyped connection metadata was modified: %+v", retyped.Metadata)
+	}
+
+	if err := models.UpdateK8sContextMetadataIfManaged(prov, "", models.K8sContext{
+		ConnectionID:       connID.String(),
+		KubernetesServerID: &serverUID,
+		Version:            "v1.31.0",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var storedCtx models.K8sContext
+	if err := gdb.First(&storedCtx, "connection_id = ?", connID.String()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedCtx.UpdatedAt == nil || !storedCtx.UpdatedAt.Equal(oldTime) {
+		t.Errorf("k8s_contexts.updated_at advanced from %v to %v", oldTime, storedCtx.UpdatedAt)
+	}
+}
+
+func TestReportMachineOutcomeBroadcastsRecurrenceWhenCreated(t *testing.T) {
+	broadcaster := models.NewBroadcaster("test")
+	userID := core.Uuid(uuid.Must(uuid.NewV4()))
+	ch, unsub := broadcaster.Subscribe(userID)
+	t.Cleanup(unsub)
+
+	h := &Handler{
+		config: &models.HandlerConfig{EventBroadcaster: broadcaster},
+		log:    newTestLogger(t),
+	}
+	prov := &recordingEventsProvider{}
+	key := "k8s-connection-unreachable"
+	ev := events.NewEvent().WithDescription("unreachable").Build()
+	ev.CorrelationKey = &key
+
+	h.reportMachineOutcome(prov, "", userID, ev, nil)
+
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatal("expected recurrence with EventCreated disposition to be broadcast")
 	}
 }
