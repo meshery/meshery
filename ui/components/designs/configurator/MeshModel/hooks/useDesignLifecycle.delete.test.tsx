@@ -43,7 +43,10 @@ async function startDelete() {
   return { result, load, finish };
 }
 
-function startSave(result: { current: ReturnType<typeof useDesignLifecycle> }, name = 'Saved copy') {
+function startSave(
+  result: { current: ReturnType<typeof useDesignLifecycle> },
+  name = 'Saved copy',
+) {
   let resolve!: (value: { id: string }[]) => void;
   let reject!: (reason: Error) => void;
   const pending = new Promise<{ id: string }[]>((done, fail) => {
