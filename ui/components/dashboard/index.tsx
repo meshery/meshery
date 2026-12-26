@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import { useNotificationHandlers } from '../../utils/hooks/useNotification';
 import { ResourcesConfig } from './resources/config';
@@ -25,7 +25,8 @@ import {
 } from '@sistent/sistent';
 import { DashboardActionsContainer, WrapperPaper } from './style';
 import { AddWidgetsToLayoutPanel, LayoutActionButton, LayoutWidget } from './components';
-import { Responsive } from 'react-grid-layout/legacy';
+import { getBreakpointFromWidth } from 'react-grid-layout/core';
+import ReactGridLayout from 'react-grid-layout/legacy';
 import debounceWidthProvider from './debounceWidthProvider';
 import { DEFAULT_LAYOUT, LOCAL_PROVIDER_LAYOUT, OVERVIEW_LAYOUT } from './defaultLayout';
 import { applyMinSizeConstraints } from './layoutConstraints';
@@ -38,9 +39,10 @@ import { useSelector } from 'react-redux';
 import useUnsavedChanges from './useUnsavedChanges';
 import UnsavedChangesModal from '@/components/shared/Modal/UnsavedChangesModal';
 
-const ResponsiveReactGridLayout = debounceWidthProvider(Responsive);
+const DashboardGrid = debounceWidthProvider(ReactGridLayout);
 
 const cols = { lg: 12, md: 10, sm: 6, xs: 4, xxs: 2 };
+const breakpoints = { lg: 1200, md: 996, sm: 768, xs: 480, xxs: 0 };
 
 const getQueryParamValue = (value: string | string[] | undefined, fallback?: string) => {
   if (Array.isArray(value)) {
@@ -305,18 +307,18 @@ const Dashboard = () => {
     .filter(([, action]) => action.isShown)
     .map(([key, layoutAction]) => ({ key, ...layoutAction }));
 
-  const onBreakpointChange = (breakpoint) => {
-    setCurrentBreakpoint(breakpoint);
-  };
+  const onWidthChange = useCallback((gridWidth) => {
+    setCurrentBreakpoint(getBreakpointFromWidth(breakpoints, gridWidth));
+  }, []);
   useEffect(() => {
     setDashboardLayout(orgDashboardLayout);
   }, [orgDashboardLayout]);
 
-  const onLayoutChange = (layout, layouts) => {
+  const onLayoutChange = (layout) => {
     if (!isEditMode) {
       return;
     }
-    setDashboardLayout(layouts);
+    setDashboardLayout((currentLayouts) => ({ ...currentLayouts, [currentBreakPoint]: layout }));
   };
 
   const widgetsToRenderForLayout = (layout, breakpoint) => {
@@ -413,15 +415,15 @@ const Dashboard = () => {
         <TabPanel value={resourceCategory} index={'Overview'}>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <Box sx={{ padding: 0, width: '100%' }}>
-              <ResponsiveReactGridLayout
-                layouts={constrainedLayouts}
+              {/* Keep these on the same breakpoint, or the grid shrinks and misplaces widgets. */}
+              <DashboardGrid
+                layout={constrainedLayouts[currentBreakPoint]}
                 resizeHandles={availableHandles}
                 isResizable={isEditMode}
                 isDraggable={isEditMode}
-                cols={cols}
+                cols={cols[currentBreakPoint]}
                 draggableHandle=".react-grid-dragHandleExample"
-                breakpoints={{ lg: 1200, md: 996, sm: 768, xs: 480, xxs: 0 }}
-                onBreakpointChange={onBreakpointChange}
+                onWidthChange={onWidthChange}
                 onLayoutChange={onLayoutChange}
                 measureBeforeMount={false}
                 style={{
@@ -447,7 +449,7 @@ const Dashboard = () => {
                     </div>
                   );
                 })}
-              </ResponsiveReactGridLayout>
+              </DashboardGrid>
             </Box>
             <AddWidgetsToLayoutPanel
               editMode={isEditMode}

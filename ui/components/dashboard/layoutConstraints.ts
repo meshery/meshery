@@ -1,3 +1,5 @@
+import { correctBounds, verticalCompactor } from 'react-grid-layout/core';
+
 interface LayoutItem {
   i: string;
   x: number;
@@ -31,7 +33,7 @@ export const applyMinSizeConstraints = (
     const maxCols = colsConfig[bp] ?? 12;
     const defaults = defaultLayouts?.[bp] ?? [];
 
-    constrained[bp] = items.map((item) => {
+    const sized = items.map((item) => {
       const defaultItem = defaults.find((d) => d.i === item.i);
       const sizing = widgetSizing[item.i];
 
@@ -49,6 +51,9 @@ export const applyMinSizeConstraints = (
         minH,
       };
     });
+
+    // The grid does this on render too, so what we save matches what's on screen.
+    constrained[bp] = verticalCompactor.compact(correctBounds(sized, { cols: maxCols }), maxCols);
   }
 
   return constrained;
