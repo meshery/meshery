@@ -184,6 +184,10 @@ For example, the shipped definitions live under [`models/meshery-core/.../connec
 
 4. **Seeding.** Most Connections are created by a user through the wizard. A few, though, describe something Meshery itself uses, and Meshery seeds those for itself at boot so they are present out of the box - see [System-owned Connections](#system-owned-connections) below.
 
+{{% alert color="warning" title="Updating a stored Connection replaces all of it" %}}
+A Remote Provider stores the body of `PUT /api/integrations/connections/{connectionId}` as the Connection, so a field missing from the body is stored empty. Server code must not send that request itself. Pass only what changes to `UpdateConnectionById`, `UpdateConnectionStatusByID` or `UpdateConnectionStatusIf`, and the provider carries the rest over from the stored Connection. A field added to `ConnectionPayload` in `meshery/schemas` must also be added to `ConnectionPayload` and `MergePayloadOntoExisting` in `server/models/connections/connections.go`; a test in `server/models` fails until it is.
+{{% /alert %}}
+
 {{% alert color="info" title="Verify it appears" %}}
 After registering, open the Connection Wizard (**Connections → Create Connection**) and confirm your kind is listed with its icon, that the Configure and Associate Credential steps render your schemas, and that creating a Connection drives the states you declared in the `transitionMap`.
 {{% /alert %}}

@@ -5536,49 +5536,87 @@ func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid)
 	return nil, resp.StatusCode, ErrFetch(fmt.Errorf("unable to retrieve connection with id %s", connectionID), "connection", resp.StatusCode)
 }
 
-// UpdateConnectionStatusByID updates a connection's status by its ID.
-// Note: The HTTP route for this functionality has been removed, but the method
-// is kept for internal use by state machines and other internal components.
-func (l *RemoteProvider) UpdateConnectionStatusByID(token string, connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, int, error) {
+// putConnection is the only place a connection is PUT by its id. It applies
+// change on top of stored, the connection as the remote provider has it.
+//
+// The remote PUT replaces the whole connection, so a field missing from the body
+// is stored empty: sending only what changed wipes the name, kind, type, subType,
+// metadata and credential (issue #8716). Callers pass what changed, and stored is
+// required so that the rest always goes with it.
+func (l *RemoteProvider) putConnection(token string, change *connections.ConnectionPayload, stored *connections.Connection) (*connections.Connection, int, error) {
 	ep, hasCapability := l.endpointForFeature(PersistConnection)
 	if !hasCapability {
 		l.Log.Error(ErrOperationNotAvailable)
 		return nil, http.StatusForbidden, ErrInvalidCapability("PersistConnection", l.Name())
 	}
-
-	// Use the connection endpoint with PUT to update status
-	// The payload includes just the status field
-	payload := map[string]interface{}{
-		"status": connectionStatus,
+	if stored == nil {
+		return nil, http.StatusNotFound, ErrResultNotFound(fmt.Errorf("no stored connection with id %s to update", change.ID))
 	}
-	payloadBytes, err := json.Marshal(payload)
+	connections.MergePayloadOntoExisting(change, stored)
+
+	body, err := json.Marshal(change)
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
-	bf := bytes.NewBuffer(payloadBytes)
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, connectionID))
-
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, change.ID))
+	l.Log.Debug("Making request to : ", remoteProviderURL.String())
+	reqCtx, cancelReq := l.connectionRequestContext()
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodPut, remoteProviderURL.String(), bytes.NewReader(body))
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		l.Log.Error(err)
-		return nil, http.StatusInternalServerError, ErrUpdateConnectionStatus(err, http.StatusInternalServerError)
+		if resp == nil {
+			return nil, http.StatusInternalServerError, ErrUnreachableRemoteProvider(err)
+		}
+		return nil, resp.StatusCode, ErrFetch(err, "Update Connection", resp.StatusCode)
 	}
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			l.Log.Error(err)
+		}
+	}()
+
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrDataRead(err, "Update Connection")
 	}
-	if resp.StatusCode == http.StatusOK {
-		var conn connections.Connection
-		if err = json.Unmarshal(bdr, &conn); err != nil {
-			return nil, http.StatusInternalServerError, ErrUnmarshal(err, "connection")
-		}
-		return &conn, resp.StatusCode, nil
+	if resp.StatusCode != http.StatusOK {
+		return nil, resp.StatusCode, ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
 	}
 
-	l.Log.Debug(string(bdr))
-	return nil, resp.StatusCode, ErrUpdateConnectionStatus(fmt.Errorf("unable to update connection with id %s", connectionID), resp.StatusCode)
+	var conn connections.Connection
+	if err = json.Unmarshal(bdr, &conn); err != nil {
+		return nil, http.StatusInternalServerError, ErrUnmarshal(err, "connection")
+	}
+	return &conn, resp.StatusCode, nil
+}
+
+// putConnectionStatus moves the stored connection to newStatus and changes
+// nothing else. If it is already in newStatus there is no PUT: Discovery re-runs
+// each time the UI loads (K8sFSMMiddleware), and writing the same row back every
+// time would undo whatever the user saved between the read and the PUT, such as a
+// new name.
+func (l *RemoteProvider) putConnectionStatus(token string, connectionID core.Uuid, newStatus connections.ConnectionStatus, stored *connections.Connection) (*connections.Connection, int, error) {
+	if stored != nil && stored.Status == newStatus {
+		return stored, http.StatusOK, nil
+	}
+	updated, statusCode, err := l.putConnection(token, &connections.ConnectionPayload{ID: connectionID, Status: newStatus}, stored)
+	if err != nil {
+		return nil, statusCode, ErrUpdateConnectionStatus(err, statusCode)
+	}
+	return updated, statusCode, nil
+}
+
+// UpdateConnectionStatusByID updates a connection's status by its ID.
+// Note: The HTTP route for this functionality has been removed, but the method
+// is kept for internal use by state machines and other internal components.
+func (l *RemoteProvider) UpdateConnectionStatusByID(token string, connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, int, error) {
+	stored, statusCode, err := l.GetConnectionByID(token, connectionID)
+	if err != nil {
+		return nil, statusCode, err
+	}
+	return l.putConnectionStatus(token, connectionID, connectionStatus, stored)
 }
 
 // UpdateConnectionStatusIf updates a connection's status to newStatus only
@@ -5592,7 +5630,10 @@ func (l *RemoteProvider) UpdateConnectionStatusByID(token string, connectionID c
 // passes. The gate only covers the window after the PUT, up to the
 // report. Closing the read-to-PUT window needs a conditional-update API
 // on the remote side, tracked as a follow-up to issue #23248; until
-// then, callers must not rely on this alone for the remote path.
+// then, callers must not rely on this alone for the remote path. The
+// window applies to every field, since the PUT carries the whole row as
+// it was read. A connection already in newStatus is not written at all,
+// so the window is open only when the status actually changes.
 func (l *RemoteProvider) UpdateConnectionStatusIf(token string, connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
 	current, _, err := l.GetConnectionByID(token, connectionID)
 	if err != nil {
@@ -5603,7 +5644,7 @@ func (l *RemoteProvider) UpdateConnectionStatusIf(token string, connectionID cor
 	}
 	for _, fromStatus := range fromStatuses {
 		if current.Status == fromStatus {
-			updated, _, err := l.UpdateConnectionStatusByID(token, connectionID, newStatus)
+			updated, _, err := l.putConnectionStatus(token, connectionID, newStatus, current)
 			if err != nil {
 				return false, nil, err
 			}
@@ -5661,11 +5702,6 @@ func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connect
 
 // UpdateConnectionById - to update an existing connection using the connection id
 func (l *RemoteProvider) UpdateConnectionById(token string, connection *connections.ConnectionPayload, connId string) (*connections.Connection, error) {
-	ep, hasCapability := l.endpointForFeature(PersistConnection)
-	if !hasCapability {
-		l.Log.Error(ErrOperationNotAvailable)
-		return nil, ErrInvalidCapability("PersistConnection", l.Name())
-	}
 	// Ensure the payload carries the URL id so the remote provider keys the
 	// update on the intended connection even if the client omitted `id`
 	// (avoids duplicate-row creation). Fail fast on an unparseable connId.
@@ -5678,54 +5714,14 @@ func (l *RemoteProvider) UpdateConnectionById(token string, connection *connecti
 	}
 	// A partial payload (e.g. the UI's connect action sending only {status}, or an
 	// FSM status transition sending only {kind, metadata, status}) must not
-	// clobber the fields it omits on the remote row. Backfill omitted fields from
-	// the persisted connection before sending the full PUT.
-	existing, _, gerr := l.GetConnectionByID(token, connection.ID)
-	if gerr != nil {
-		return nil, gerr
-	}
-	if existing != nil {
-		connections.MergePayloadOntoExisting(connection, existing)
-	}
-	_conn, err := json.Marshal(connection)
+	// clobber the fields it omits on the remote row; putConnection backfills them
+	// from the stored connection.
+	stored, _, err := l.GetConnectionByID(token, connection.ID)
 	if err != nil {
 		return nil, err
 	}
-	bf := bytes.NewBuffer(_conn)
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s/%s", l.RemoteProviderURL, ep, connId))
-	l.Log.Debug("Making request to : ", remoteProviderURL.String())
-	reqCtx, cancelReq := l.connectionRequestContext()
-	defer cancelReq()
-	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodPut, remoteProviderURL.String(), bf)
-	tokenString := token
-
-	resp, err := l.DoRequest(cReq, tokenString)
-	if err != nil {
-		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
-		}
-		return nil, ErrFetch(err, "Update Connection", resp.StatusCode)
-	}
-	defer func() {
-		if err := resp.Body.Close(); err != nil {
-			l.Log.Error(err)
-		}
-	}()
-
-	bdr, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, ErrDataRead(err, "Update Connection")
-	}
-
-	if resp.StatusCode == http.StatusOK {
-		var conn connections.Connection
-		if err = json.Unmarshal(bdr, &conn); err != nil {
-			return nil, ErrUnmarshal(err, "connection")
-		}
-		return &conn, nil
-	}
-
-	return nil, ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
+	updated, _, err := l.putConnection(token, connection, stored)
+	return updated, err
 }
 
 // DeleteConnection - to delete a saved connection
