@@ -208,6 +208,34 @@ describe('buildPodColumns', () => {
     ).toBe('1');
   });
 
+  it('defaults non-numeric or non-finite restartCount values to zero', () => {
+    expect(
+      restarts({
+        containerStatuses: [
+          { name: 'app', restartCount: 'bad' },
+          { name: 'str-num', restartCount: '2' },
+          { name: 'null-count', restartCount: null },
+          { name: 'valid', restartCount: 3 },
+        ],
+      }),
+    ).toBe('3');
+    expect(
+      restarts(
+        {
+          conditions: [{ type: 'Initialized', status: 'False' }],
+          initContainerStatuses: [
+            {
+              name: 'init',
+              restartCount: 'bad',
+              state: { waiting: { reason: 'CrashLoopBackOff' } },
+            },
+          ],
+        },
+        { initContainers: [{ name: 'init' }] },
+      ),
+    ).toBe('0');
+  });
+
   it('uses the current Pod spec and status when table columns are reused', () => {
     const pod = (name: string, appRetries: number, sidecar: boolean) => ({
       cluster_id: name,
