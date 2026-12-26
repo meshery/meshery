@@ -37,7 +37,8 @@ For logs, `mesheryctl` uses [MeshKit](https://github.com/meshery/meshkit).
 Send requests through the `mesheryctl/internal/cli/pkg/api` package or
 `utils.MakeRequest`, and return the error they give you. For a failed request it
 already carries the message, probable cause, suggested remediation and error
-code from the server's JSON error response, for example:
+code from the server's JSON error response. The line cobra prints begins, for
+example, as follows, with the cause and remediation after it:
 
 ```
 Error: Unable to list the environments of workspace: workspace not found (meshery-server-1457)
