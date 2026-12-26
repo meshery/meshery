@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -78,6 +79,90 @@ func TestIsPortBusyError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := IsPortBusyError(tt.err); got != tt.want {
 				t.Fatalf("IsPortBusyError(%v) = %t, want %t", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPortForwardAddressAndURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		host     string
+		port     int
+		path     string
+		wantAddr string
+		wantURL  string
+	}{
+		{
+			name:     "localhost without path",
+			host:     "localhost",
+			port:     9081,
+			path:     "",
+			wantAddr: "localhost:9081",
+			wantURL:  "http://localhost:9081",
+		},
+		{
+			name:     "ipv4 with path",
+			host:     "127.0.0.1",
+			port:     9081,
+			path:     "/api/system/version",
+			wantAddr: "127.0.0.1:9081",
+			wantURL:  "http://127.0.0.1:9081/api/system/version",
+		},
+		{
+			name:     "unbracketed ipv6 loopback",
+			host:     "::1",
+			port:     9081,
+			path:     "",
+			wantAddr: "[::1]:9081",
+			wantURL:  "http://[::1]:9081",
+		},
+		{
+			name:     "unbracketed ipv6 with path",
+			host:     "fd00::1",
+			port:     9081,
+			path:     "/api/system/version",
+			wantAddr: "[fd00::1]:9081",
+			wantURL:  "http://[fd00::1]:9081/api/system/version",
+		},
+		{
+			name:     "pre-bracketed ipv6",
+			host:     "[::1]",
+			port:     9081,
+			path:     "/healthz",
+			wantAddr: "[::1]:9081",
+			wantURL:  "http://[::1]:9081/healthz",
+		},
+		{
+			name:     "ipv6 with surrounding whitespace",
+			host:     " ::1 ",
+			port:     8080,
+			path:     "",
+			wantAddr: "[::1]:8080",
+			wantURL:  "http://[::1]:8080",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pf := &PortForward{host: tt.host, localPort: tt.port}
+
+			gotAddr := pf.AddressAndPort()
+			if gotAddr != tt.wantAddr {
+				t.Fatalf("AddressAndPort() = %q, want %q", gotAddr, tt.wantAddr)
+			}
+
+			gotURL := pf.URLFor(tt.path)
+			if gotURL != tt.wantURL {
+				t.Fatalf("URLFor(%q) = %q, want %q", tt.path, gotURL, tt.wantURL)
+			}
+
+			parsed, err := url.Parse(gotURL)
+			if err != nil {
+				t.Fatalf("url.Parse(%q) unexpected error: %v", gotURL, err)
+			}
+			if parsed.Host != gotAddr {
+				t.Fatalf("parsed URL host = %q, want %q", parsed.Host, gotAddr)
 			}
 		})
 	}

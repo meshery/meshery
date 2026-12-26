@@ -27,7 +27,7 @@ type cmdModelInitFlags struct {
 var modelInitFlags cmdModelInitFlags
 
 var initModelCmd = &cobra.Command{
-	Use:   "init",
+	Use:   "init <model-name>",
 	Short: "Generates scaffolding for convenient model creation",
 	Long: `Generates a folder structure and guides user on model creation
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/init`,
@@ -45,6 +45,9 @@ mesheryctl model init [model-name] --path [path-to-location] (default is current
 mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
     `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		modelInitFlags.OutputFormat = strings.ToLower(strings.TrimSpace(modelInitFlags.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelInitFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -70,11 +73,8 @@ mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// validation done above that args contains exactly one argument
 		modelName := args[0]
-		path := modelInitFlags.Path
-		// immediately remove trailing folder separator
-		path = strings.TrimRight(path, string(os.PathSeparator))
-		// this will make it in one format
-		path = filepath.Join(path)
+		// Clean drops a trailing separator but keeps a root such as "/".
+		path := filepath.Clean(modelInitFlags.Path)
 
 		utils.Log.Infof("Creating new Meshery model: %s", modelName)
 

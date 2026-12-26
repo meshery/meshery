@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const dispatchMock = vi.fn();
 const updateStatusMutation = vi.fn();
 const deleteEventMutation = vi.fn();
+const deleteAllState = { isPending: false };
 
 const selectors = {
   event: {
@@ -14,8 +15,8 @@ const selectors = {
     status: 'unread',
     metadata: {},
     checked: false,
-    userID: 'u1',
-    systemID: 's1',
+    owner: 'u1',
+    systemId: 's1',
     createdAt: '2024-01-01T00:00:00.000Z',
   } as any,
   visible: true,
@@ -42,10 +43,17 @@ vi.mock('../../../rtk-query/notificationCenter', () => ({
   useDeleteEventMutation: () => [deleteEventMutation],
 }));
 
+vi.mock('./deleteAllNotifications', () => ({
+  useIsDeletingAllNotifications: () => deleteAllState.isPending,
+}));
+
+// Like the real hook, a missing id skips the lookup and returns no user.
+const useGetUserByIdQueryMock = vi.fn((id?: string) => ({
+  data: id ? { firstName: 'Alice', lastName: 'Doe', avatarUrl: '/a.png' } : undefined,
+}));
+
 vi.mock('../../../rtk-query/user', () => ({
-  useGetUserByIdQuery: () => ({
-    data: { firstName: 'Alice', lastName: 'Doe', avatarUrl: '/a.png' },
-  }),
+  useGetUserByIdQuery: (id?: string) => useGetUserByIdQueryMock(id),
 }));
 
 vi.mock('@sistent/sistent', () => {
@@ -82,8 +90,14 @@ vi.mock('@sistent/sistent', () => {
       </button>
     ),
     MoreVertIcon: () => <svg data-testid="more-vert" />,
-    Popover: ({ open, children }: any) =>
-      open ? <div data-testid="popover">{children}</div> : null,
+    // The real Popover puts its id on the root element, so the mock keeps it
+    // for aria-controls to resolve against.
+    Popover: ({ open, children, id }: any) =>
+      open ? (
+        <div data-testid="popover" id={id}>
+          {children}
+        </div>
+      ) : null,
     Slide: ({ children, in: isIn }: any) =>
       isIn !== false ? <div data-testid="slide">{children}</div> : null,
     Typography: ({ children, ...props }: any) => <span {...props}>{children}</span>,
@@ -262,12 +276,26 @@ describe('getErrorCodesFromEvent', () => {
 });
 
 describe('DeleteEvent', () => {
-  beforeEach(() => deleteEventMutation.mockReset());
+  beforeEach(() => {
+    deleteEventMutation.mockReset();
+    deleteAllState.isPending = false;
+  });
 
   it('fires the delete mutation when clicked', () => {
     render(<DeleteEvent event={{ id: 'evt-1' } as any} />);
     fireEvent.click(screen.getByText('Delete'));
     expect(deleteEventMutation).toHaveBeenCalledWith({ id: 'evt-1' });
+  });
+
+  it('Clear all notifications: disables Delete and sends no request while it runs', () => {
+    deleteAllState.isPending = true;
+    render(<DeleteEvent event={{ id: 'evt-1' } as any} />);
+    const button = screen.getByText('Delete').closest('button')!;
+
+    expect(button.disabled).toBe(true);
+    button.removeAttribute('disabled');
+    fireEvent.click(button);
+    expect(deleteEventMutation).not.toHaveBeenCalled();
   });
 });
 
@@ -299,8 +327,8 @@ describe('Notification component', () => {
       status: 'unread',
       metadata: {},
       checked: false,
-      userID: 'u1',
-      systemID: 's1',
+      owner: 'u1',
+      systemId: 's1',
       createdAt: '2024-01-01T00:00:00.000Z',
     };
     selectors.visible = true;
@@ -312,6 +340,30 @@ describe('Notification component', () => {
     expect(screen.getByTestId('notification-summary')).toBeInTheDocument();
     expect(screen.getByText('Short description')).toBeInTheDocument();
     expect(screen.getByTestId('formatted-time')).toHaveTextContent('2024-01-01T00:00:00.000Z');
+  });
+
+  it('names the actions button so assistive technology can announce it', () => {
+    render(<Notification event_id="evt-1" />);
+    expect(screen.getByRole('button', { name: 'Notification actions' })).toBeInTheDocument();
+  });
+
+  it('gives each notification its own actions button id and points aria-controls at its open menu', () => {
+    render(
+      <>
+        <Notification event_id="evt-1" />
+        <Notification event_id="evt-1" />
+      </>,
+    );
+    const buttons = screen.getAllByRole('button', { name: 'Notification actions' });
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0].id).toBeTruthy();
+    expect(buttons[0].id).not.toBe(buttons[1].id);
+
+    expect(buttons[0]).not.toHaveAttribute('aria-controls');
+    fireEvent.click(buttons[0]);
+    const menuId = buttons[0].getAttribute('aria-controls');
+    expect(menuId).toBeTruthy();
+    expect(document.getElementById(menuId as string)).toBe(screen.getByTestId('popover'));
   });
 
   it('toggles expanded detail panel on summary click', () => {
@@ -368,6 +420,28 @@ describe('Notification component', () => {
     expect(screen.getByTestId('condition-summary')).toHaveTextContent('2024-01-03T00:00:00.000Z');
   });
 
+  it('shows the owner and the Meshery system as the actors of a wire event', () => {
+    // GET /api/system/events and the events stream send MeshKit's
+    // events.Event: the user is `owner` and the instance is `systemId`.
+    useGetUserByIdQueryMock.mockClear();
+
+    render(<Notification event_id="evt-1" />);
+    fireEvent.click(screen.getByTestId('notification-summary'));
+
+    const avatars = screen.getAllByTestId('avatar');
+    expect(avatars.map((avatar) => avatar.getAttribute('alt'))).toEqual(['Alice Doe', 'Meshery']);
+    expect(avatars[0]).toHaveAttribute('src', '/a.png');
+    expect(avatars[1]).toHaveAttribute('src', '/static/img/meshery-logo/meshery-logo.png');
+    // Each avatar's tooltip comes from its `tooltip` field: the owner's name,
+    // and the id of the Meshery instance that raised the event.
+    expect(
+      avatars.map((avatar) =>
+        avatar.closest('[data-testid="tooltip"]')?.getAttribute('data-title'),
+      ),
+    ).toEqual(['Alice Doe', 'System ID: s1']);
+    expect(useGetUserByIdQueryMock).toHaveBeenCalledWith('u1');
+  });
+
   it('prefers history_title over description when in history mode', () => {
     selectors.ui = { history_mode: true };
     selectors.event = {
@@ -376,5 +450,16 @@ describe('Notification component', () => {
     };
     render(<Notification event_id="evt-1" />);
     expect(screen.getByText('History Title')).toBeInTheDocument();
+  });
+
+  it('returns null safely when event is missing or disappears mid-render', () => {
+    useGetUserByIdQueryMock.mockClear();
+    const { rerender, container } = render(<Notification event_id="evt-1" />);
+    expect(screen.getByTestId('notification-summary')).toBeInTheDocument();
+
+    selectors.event = undefined as any;
+    rerender(<Notification event_id="evt-1" />);
+    expect(container).toBeEmptyDOMElement();
+    expect(useGetUserByIdQueryMock).toHaveBeenLastCalledWith(undefined);
   });
 });

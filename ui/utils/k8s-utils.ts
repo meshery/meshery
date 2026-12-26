@@ -184,31 +184,50 @@ export function parseRam(value) {
   return parseUnitsOfBytes(value);
 }
 
+// A Kubernetes quantity: an optionally signed decimal number (which may have a
+// fractional part, e.g. "1.5Gi" or "+1Gi"), then an exponent ("1.5e9"), a binary or decimal suffix
+// ("Ki", "k", "M"), or the milli suffix ("m").
+const QUANTITY_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:([eE][+-]?\d+)|([BKMGTPEk])(i)?|(m))?$/;
+
 function parseUnitsOfBytes(value) {
+  const result = parseQuantityBytes(value);
+  // Reject non-finite results, as parseCpu does: "1e400", or a 301-digit
+  // mantissa with an "Ei" suffix, is not a byte quantity and would render as "InfinityEi".
+  return Number.isFinite(result) ? result : 0;
+}
+
+function parseQuantityBytes(value) {
   if (!value) return 0;
 
-  const groups = value.match(/(\d+)([BKMGTPEek])?(i)?(\d+)?/) || [];
-  const number = parseInt(groups[1], 10);
+  const groups = String(value).trim().match(QUANTITY_PATTERN);
+  if (!groups) return 0;
+
+  const [, rawNumber, exponent, unit, binary, milli] = groups;
+  const number = parseFloat(rawNumber);
+
+  // number with exponent ex. 1e3, 1.5e9
+  if (exponent !== undefined) {
+    return parseFloat(rawNumber + exponent);
+  }
+
+  // milli ex. 500m
+  if (milli !== undefined) {
+    return number / 1000;
+  }
 
   // number ex. 1000
-  if (groups[2] === undefined) {
+  if (unit === undefined) {
     return number;
   }
 
-  // number with exponent ex. 1e3
-  if (groups[4] !== undefined) {
-    return number * 10 ** parseInt(groups[4], 10);
-  }
+  const unitIndex = _.indexOf(UNITS, unit === 'k' ? 'K' : unit);
 
-  const rawUnit = groups[2] === 'k' ? 'K' : groups[2];
-  const unitIndex = _.indexOf(UNITS, rawUnit);
-
-  // Unit + i ex. 1Ki
-  if (groups[3] !== undefined) {
+  // Unit + i ex. 1Ki, 1.5Gi
+  if (binary !== undefined) {
     return number * 1024 ** unitIndex;
   }
 
-  // Unit ex. 1K
+  // Unit ex. 1K, 1.5G
   return number * 1000 ** unitIndex;
 }
 
@@ -225,14 +244,32 @@ export function unparseRam(value) {
   };
 }
 
-export function parseCpu(value) {
-  if (!value) return 0;
+// A CPU quantity: an optionally signed decimal number (which may have a
+// fractional part or an exponent, e.g. "0.5" or "1e3"), then an optional
+// nano ("n"), micro ("u") or milli ("m") suffix.
+const CPU_QUANTITY_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)([num])?$/;
 
-  const number = parseInt(value, 10);
-  if (value.endsWith('n')) return number;
-  if (value.endsWith('u')) return number * 1000;
-  if (value.endsWith('m')) return number * 1000 * 1000;
-  return number * 1000 * 1000 * 1000;
+const CPU_SUFFIX_TO_NANOCORES = {
+  n: 1,
+  u: 1000,
+  m: 1000 * 1000,
+};
+
+// parseCpu converts a CPU quantity to nanocores. Like parseUnitsOfBytes, it
+// accepts a string or a number, trims surrounding whitespace, and returns 0
+// for anything that is not a whole valid quantity (e.g. "12abc").
+export function parseCpu(value) {
+  if (value === undefined || value === null) return 0;
+
+  const groups = String(value).trim().match(CPU_QUANTITY_PATTERN);
+  if (!groups) return 0;
+
+  const [, rawNumber, suffix] = groups;
+  const multiplier = suffix ? CPU_SUFFIX_TO_NANOCORES[suffix] : 1000 * 1000 * 1000;
+  // isFinite catches an overflowing exponent ("1e400") and a value that is
+  // finite as parsed but overflows once converted ("1e303m").
+  const result = parseFloat(rawNumber) * multiplier;
+  return Number.isFinite(result) ? result : 0;
 }
 
 export function unparseCpu(value) {

@@ -47,7 +47,7 @@ Two environment variables control provider behavior. Set them via the Helm chart
 (`env.*`) or your deployment's environment. See the
 [environment variables reference]({{< ref "installation/advanced/environment-variables.md" >}}).
 
-- **`PROVIDER`** - hard-enforces a single provider at **server boot**. Set it to your Remote Provider's registered name (for example `Meshery`). When it is set to a remote, the Local Provider is not registered and cannot be selected via the chooser, cookie, header, or `?provider=`. Setting `PROVIDER=Local` (or the legacy alias `None`) pins the Local Provider; avoid that in production. If `PROVIDER` is set but does not match a registered provider, Meshery **refuses to start** rather than falling back to the chooser.
+- **`PROVIDER`** - hard-enforces a single provider at **server boot**. Set it to your Remote Provider's registered name (for example `Meshery`) or to its base URL as listed in `PROVIDER_BASE_URLS`. A URL resolves without contacting the provider, while a name the provider publishes resolves only if its capabilities load at startup, from the provider or from `PROVIDER_CAPABILITIES_FILEPATH` when that is set, and only if no other remote that answers at startup publishes the same name. A listed remote that is down at startup is left out of that match, so to tie sign-in to one remote, set `PROVIDER` to its base URL or list only that URL. When it is set to a remote, the Local Provider is not registered and cannot be selected via the chooser, cookie, header, or `?provider=`. Setting `PROVIDER=Local` (or the legacy alias `None`) pins the Local Provider and unregisters every remote, so no Remote Provider is offered or can be selected; avoid that in production. If `PROVIDER` is set but does not match a registered provider, Meshery **refuses to start** rather than falling back to the chooser.
 - **`PROVIDER_BASE_URLS`** - the comma-separated list of Remote Provider base URLs Meshery registers at startup. Restrict this to the provider you intend to pin rather than the full default list. This setting is read at process start; change it and restart (for example with `helm upgrade`) to re-point an existing deployment. Provider-bound data does not migrate. `mesheryctl system provider switch` changes `PROVIDER` only, never this list - see [below](#preselecting-the-provider).
 
 ```bash
@@ -57,7 +57,7 @@ helm install meshery meshery/meshery --namespace meshery --create-namespace \
 ```
 
 Pinning both `PROVIDER` and a single `PROVIDER_BASE_URLS` entry means users are
-taken straight into the chosen Remote Provider's authentication flow. The Local Provider is not registered on that server, and cookies or query parameters cannot switch to it.
+taken straight into the chosen Remote Provider's authentication flow. The Local Provider is not registered on that server, and cookies or query parameters cannot switch to it. Meshery never falls back to another provider: while the pinned Remote Provider is unavailable, users cannot sign in.
 
 `mesheryctl` users can also view and set the provider for CLI-driven workflows
 via `mesheryctl system provider` (see the
@@ -130,7 +130,10 @@ authorization is expressed through the provider model. Production notes:
 - For tightly egress-restricted or offline environments, capabilities can be
   loaded from a local file via `PROVIDER_CAPABILITIES_FILEPATH` instead of the
   provider's endpoint. Use this deliberately; it pins capabilities rather than
-  fetching the provider's current set.
+  fetching the provider's current set. Every remote registered from
+  `PROVIDER_BASE_URLS` loads the same file, so pair it with a single
+  `PROVIDER_BASE_URLS` entry: with more than one remote registered, a `PROVIDER`
+  naming the file's `providerName` stops the server from starting.
 - `SKIP_DOWNLOAD_EXTENSIONS` controls whether provider extension packages are
   downloaded/refreshed; existing local packages can still be used.
 

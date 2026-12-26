@@ -11,8 +11,20 @@ vi.mock('@sistent/sistent', () => ({
   DeleteIcon: ({ fill }: any) => <svg data-testid="delete-icon" fill={fill} />,
   FormControl: ({ children }: any) => <div data-testid="form-control">{children}</div>,
   Grid2: ({ children }: any) => <div>{children}</div>,
-  IconButton: ({ children, onClick, disabled }: any) => (
-    <button data-testid="delete-btn" onClick={onClick} disabled={!!disabled}>
+  IconButton: ({
+    children,
+    onClick,
+    disabled,
+    'aria-label': ariaLabel,
+    'aria-expanded': ariaExpanded,
+  }: any) => (
+    <button
+      aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
+      data-testid="delete-btn"
+      onClick={onClick}
+      disabled={!!disabled}
+    >
       {children}
     </button>
   ),
@@ -64,6 +76,7 @@ describe('WrapIfAdditionalTemplate', () => {
       />,
     );
     expect(screen.getByTestId('key-input')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove property' })).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('delete-btn'));
     expect(onRemoveProperty).toHaveBeenCalledTimes(1);
   });

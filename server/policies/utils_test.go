@@ -355,4 +355,3 @@ func TestCanonicalSeedTypedStructIsAddressIndependent(t *testing.T) {
 		t.Fatalf("canonicalSeed leaked pointer addresses for typed struct:\n  a=%s\n  b=%s", a, b)
 	}
 }
-

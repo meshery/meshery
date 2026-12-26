@@ -76,7 +76,7 @@ subjects:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ $fullname }}-cr-cleanup
+  name: {{ include "meshery-operator.hookJobName" (dict "fullname" $fullname "hook" "cr-cleanup") }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "meshery-operator.labels" . | nindent 4 }}
@@ -94,6 +94,10 @@ spec:
       labels:
         {{- include "meshery-operator.hookPodLabels" (dict "context" . "component" "cr-cleanup") | nindent 8 }}
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       serviceAccountName: {{ $fullname }}-cr-cleanup
       restartPolicy: Never
       securityContext:

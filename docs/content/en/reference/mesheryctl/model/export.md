@@ -19,7 +19,7 @@ Export the registered model to the specified output type
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model export [flags]
+mesheryctl model export [model-name] [flags]
 
 </div>
 </div>
@@ -71,7 +71,7 @@ Export a model version by name in YAML type
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
+mesheryctl model export meshery-core --version 0.7.2
 
 </div>
 </div>
@@ -87,7 +87,7 @@ mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
   -t, --output-format string     (optional) format to display in [json|yaml] (default = yaml) (default "yaml")
   -l, --output-location string   (optional) output location (default = current directory) (default "./")
   -o, --output-type string       (optional) format to display in [oci|tar] (default = oci) (default "oci")
-      --version string           (optional) model version to export (default = "", format: vX.X.X)
+      --version string           (optional) exact registered model version (e.g. 0.7.2 or v0.7.2)
 
 </div>
 </pre>

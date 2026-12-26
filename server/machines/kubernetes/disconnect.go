@@ -2,7 +2,6 @@ package kubernetes
 
 import (
 	"context"
-	"time"
 
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshkit/models/events"
@@ -28,24 +27,8 @@ func (da *DisconnectAction) Execute(ctx context.Context, machineCtx interface{},
 		return machines.NoOp, eventBuilder.Build(), err
 	}
 
-	machinectx.SetDisconnected(true)
-
-	go func() {
-		machinectx.setupLock.Lock()
-		defer machinectx.setupLock.Unlock()
-		if machinectx.MesheryCtrlsHelper != nil {
-			// Releases this connection's claim on the cluster's Meshery Operator
-			// without uninstalling it: the operator is cluster-scoped and other
-			// connections may still depend on it.
-			machinectx.MesheryCtrlsHelper.DetachFromCluster(ctx, machinectx.OperatorTracker, machinectx.K8sContext)
-		}
-	}()
-
-	_ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	context.AfterFunc(_ctx, func() {
-		// machinectx.MesheryCtrlsHelper.UpdateOperatorsStatusMap(machinectx.OperatorTracker)
-	})
+	k8sCtx, detachEpoch := machinectx.disconnectForDetach()
+	machinectx.detachFromClusterAsyncForEpoch(ctx, k8sCtx, detachEpoch)
 
 	return machines.NoOp, nil, nil
 }

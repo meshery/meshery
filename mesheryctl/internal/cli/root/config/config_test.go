@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -519,6 +520,308 @@ func TestAddContextRejectsDotBeforeWriting(t *testing.T) {
 	if string(got) != string(original) {
 		t.Fatalf("config changed: %s", got)
 	}
+}
+
+func TestContextMutationsRollbackWriteFailure(t *testing.T) {
+	configPath := writeTokenRefsConfig(t)
+
+	viper.Reset()
+	viper.SetConfigFile(configPath)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	originalCurrent := viper.GetString("current-context")
+
+	originalWriteConfig := writeMeshConfig
+	writeErr := errors.New("permission denied")
+	writeMeshConfig = func() error {
+		return writeErr
+	}
+	t.Cleanup(func() {
+		writeMeshConfig = originalWriteConfig
+		viper.Reset()
+	})
+
+	t.Run("create with set", func(t *testing.T) {
+		err := AddContextToConfig("new", Context{Endpoint: "http://new.example:9081"}, configPath, true, false)
+		if err == nil || !strings.Contains(err.Error(), writeErr.Error()) {
+			t.Fatalf("AddContextToConfig() error = %v, want write failure", err)
+		}
+		if _, exists := viper.GetStringMap("contexts")["new"]; exists {
+			t.Fatal("failed create retained new context in Viper")
+		}
+		if got := viper.GetString("current-context"); got != originalCurrent {
+			t.Fatalf("failed create current context = %q, want %q", got, originalCurrent)
+		}
+		cfg, err := GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := cfg.Contexts["new"]; exists {
+			t.Fatal("failed create retained new context in meshconfig")
+		}
+	})
+
+	t.Run("update context", func(t *testing.T) {
+		updated := Context{Endpoint: "http://changed.example:9081"}
+		err := UpdateContextInConfig(&updated, "prod")
+		if err == nil || !strings.Contains(err.Error(), writeErr.Error()) {
+			t.Fatalf("UpdateContextInConfig() error = %v, want write failure", err)
+		}
+		cfg, err := GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Contexts["prod"].Endpoint; got != "http://localhost:9082" {
+			t.Fatalf("failed update endpoint = %q, want original", got)
+		}
+	})
+}
+
+func TestContextMutationRollbackPreservesLegacyProvider(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte(`contexts:
+  local:
+    endpoint: http://localhost:9081
+    platform: docker
+    provider: None
+  gke:
+    endpoint: http://gke.example.com:9081
+    platform: kubernetes
+    provider: Local
+current-context: local
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	viper.Reset()
+	viper.SetConfigFile(configPath)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(viper.Reset)
+
+	cfg, err := GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Contexts["local"].Provider; got != "Local" {
+		t.Fatalf("GetMesheryCtl() provider = %q, want migrated value %q", got, "Local")
+	}
+
+	// Provider commands temporarily select an alternate context in the loaded
+	// config without changing Viper's persisted current-context.
+	cfg.CurrentContext = "gke"
+
+	originalWriteConfig := writeMeshConfig
+	writeMeshConfig = func() error { return errors.New("permission denied") }
+	t.Cleanup(func() { writeMeshConfig = originalWriteConfig })
+
+	err = WriteConfigWithContextRollback(cfg, func() {
+		context := cfg.Contexts["local"]
+		context.Provider = "Meshery"
+		cfg.Contexts["local"] = context
+		viper.Set("contexts", cfg.Contexts)
+	})
+	if err == nil {
+		t.Fatal("WriteConfigWithContextRollback() succeeded, want write failure")
+	}
+	if got := cfg.Contexts["local"].Provider; got != "None" {
+		t.Errorf("config provider after failed write = %q, want original value %q", got, "None")
+	}
+	if got := cfg.CurrentContext; got != "local" {
+		t.Errorf("config current-context after failed write = %q, want original value %q", got, "local")
+	}
+	var restored map[string]Context
+	if err := viper.UnmarshalKey("contexts", &restored); err != nil {
+		t.Fatal(err)
+	}
+	if got := restored["local"].Provider; got != "None" {
+		t.Errorf("Viper provider after failed write = %q, want original value %q", got, "None")
+	}
+	if got := viper.GetString("current-context"); got != "local" {
+		t.Errorf("Viper current-context after failed write = %q, want original value %q", got, "local")
+	}
+}
+
+const multiContextLegacyYAML = `contexts:
+  local:
+    endpoint: http://localhost:9081
+    platform: docker
+    provider: None
+  prod:
+    endpoint: http://localhost:9082
+    platform: kubernetes
+    provider: Meshery
+  staging:
+    endpoint: http://localhost:9083
+    platform: kubernetes
+    provider: None
+current-context: local
+`
+
+func writeMultiContextConfig(t *testing.T) string {
+	t.Helper()
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte(multiContextLegacyYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	viper.Reset()
+	viper.SetConfigFile(configPath)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(viper.Reset)
+	return configPath
+}
+
+func assertRolledBackContexts(t *testing.T, cfg *MesheryCtlConfig, wantContexts map[string]Context, wantCurrent string) {
+	t.Helper()
+	if cfg.CurrentContext != wantCurrent {
+		t.Errorf("cfg.CurrentContext after failed write = %q, want %q", cfg.CurrentContext, wantCurrent)
+	}
+	if len(cfg.Contexts) != len(wantContexts) {
+		t.Fatalf("len(cfg.Contexts) = %d, want %d: %+v", len(cfg.Contexts), len(wantContexts), cfg.Contexts)
+	}
+	for name, want := range wantContexts {
+		if got, ok := cfg.Contexts[name]; !ok || got.Endpoint != want.Endpoint || got.Platform != want.Platform || got.Provider != want.Provider {
+			t.Errorf("cfg.Contexts[%q] = %+v (present=%v), want %+v", name, got, ok, want)
+		}
+	}
+
+	var rawAfter MesheryCtlConfig
+	if err := viper.Unmarshal(&rawAfter); err != nil {
+		t.Fatal(err)
+	}
+	if rawAfter.CurrentContext != wantCurrent {
+		t.Errorf("Viper unmarshaled current-context = %q, want %q", rawAfter.CurrentContext, wantCurrent)
+	}
+	if len(rawAfter.Contexts) != len(wantContexts) {
+		t.Fatalf("len(rawAfter.Contexts) = %d, want %d: %+v", len(rawAfter.Contexts), len(wantContexts), rawAfter.Contexts)
+	}
+	for name, want := range wantContexts {
+		if got, ok := rawAfter.Contexts[name]; !ok || got.Endpoint != want.Endpoint || got.Platform != want.Platform || got.Provider != want.Provider {
+			t.Errorf("Viper raw contexts[%q] = %+v (present=%v), want %+v", name, got, ok, want)
+		}
+	}
+
+	mergedAfter, err := GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mergedAfter.CurrentContext != wantCurrent {
+		t.Errorf("GetMesheryCtl().CurrentContext = %q, want %q", mergedAfter.CurrentContext, wantCurrent)
+	}
+	if len(mergedAfter.Contexts) != len(wantContexts) {
+		t.Fatalf("len(GetMesheryCtl().Contexts) = %d, want %d: %+v", len(mergedAfter.Contexts), len(wantContexts), mergedAfter.Contexts)
+	}
+	for name, want := range wantContexts {
+		wantProvider := want.Provider
+		if strings.EqualFold(wantProvider, "None") {
+			wantProvider = "Local"
+		}
+		if got, ok := mergedAfter.Contexts[name]; !ok || got.Endpoint != want.Endpoint || got.Platform != want.Platform || got.Provider != wantProvider {
+			t.Errorf("GetMesheryCtl().Contexts[%q] = %+v (present=%v), want endpoint=%q platform=%q provider=%q", name, got, ok, want.Endpoint, want.Platform, wantProvider)
+		}
+	}
+}
+
+func TestContextMutationRollbackPreservesFileBackedContextsAfterNestedOverride(t *testing.T) {
+	t.Run("nested key override before failing write", func(t *testing.T) {
+		writeMultiContextConfig(t)
+
+		viper.Set("contexts.local.endpoint", "http://overridden.local:9081")
+
+		cfg, err := GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		originalWriteConfig := writeMeshConfig
+		writeErr := errors.New("permission denied")
+		writeMeshConfig = func() error { return writeErr }
+		t.Cleanup(func() { writeMeshConfig = originalWriteConfig })
+
+		err = WriteConfigWithContextRollback(cfg, func() {
+			updated := cfg.Contexts["prod"]
+			updated.Endpoint = "http://failed.prod:9082"
+			cfg.Contexts["prod"] = updated
+			cfg.CurrentContext = "prod"
+			viper.Set("contexts.prod", &updated)
+			viper.Set("current-context", "prod")
+		})
+		if !errors.Is(err, writeErr) {
+			t.Fatalf("WriteConfigWithContextRollback() error = %v, want %v", err, writeErr)
+		}
+
+		assertRolledBackContexts(t, cfg, map[string]Context{
+			"local": {
+				Endpoint: "http://overridden.local:9081",
+				Platform: "docker",
+				Provider: "None",
+			},
+			"prod": {
+				Endpoint: "http://localhost:9082",
+				Platform: "kubernetes",
+				Provider: "Meshery",
+			},
+			"staging": {
+				Endpoint: "http://localhost:9083",
+				Platform: "kubernetes",
+				Provider: "None",
+			},
+		}, "local")
+	})
+
+	t.Run("earlier successful nested context update before failing write", func(t *testing.T) {
+		writeMultiContextConfig(t)
+
+		originalWriteConfig := writeMeshConfig
+		t.Cleanup(func() { writeMeshConfig = originalWriteConfig })
+
+		firstUpdate := Context{
+			Endpoint: "http://started.local:9081",
+			Platform: "docker",
+			Provider: "Local",
+		}
+		if err := UpdateContextInConfig(&firstUpdate, "local"); err != nil {
+			t.Fatalf("initial UpdateContextInConfig() error = %v", err)
+		}
+
+		cfg, err := GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		writeErr := errors.New("permission denied")
+		writeMeshConfig = func() error { return writeErr }
+
+		err = WriteConfigWithContextRollback(cfg, func() {
+			failedUpdate := cfg.Contexts["local"]
+			failedUpdate.Endpoint = "http://failed.local:9081"
+			cfg.Contexts["local"] = failedUpdate
+			cfg.CurrentContext = "prod"
+			viper.Set("contexts.local", &failedUpdate)
+			viper.Set("current-context", "prod")
+		})
+		if !errors.Is(err, writeErr) {
+			t.Fatalf("WriteConfigWithContextRollback() error = %v, want %v", err, writeErr)
+		}
+
+		assertRolledBackContexts(t, cfg, map[string]Context{
+			"local": firstUpdate,
+			"prod": {
+				Endpoint: "http://localhost:9082",
+				Platform: "kubernetes",
+				Provider: "Meshery",
+			},
+			"staging": {
+				Endpoint: "http://localhost:9083",
+				Platform: "kubernetes",
+				Provider: "None",
+			},
+		}, "local")
+	})
 }
 
 const tokenRefsConfig = `contexts:

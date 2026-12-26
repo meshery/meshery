@@ -50,6 +50,14 @@ func TestView(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name:             "given whitespace-padded model name provided when running relationship view then trim and display registered relationship",
+			Args:             []string{"view", " kubernetes\t"},
+			URL:              "/api/registry/models/kubernetes/relationships?page=0&pagesize=10",
+			Fixture:          "view.relationship.api.response.golden",
+			ExpectedResponse: "view.relationship.output.golden",
+			ExpectError:      false,
+		},
+		{
 			Name:             "given model name with spaces when running relationship view then escape URL path",
 			Args:             []string{"view", "Kubernetes Manifest"},
 			URL:              "/api/registry/models/Kubernetes%20Manifest/relationships?page=0&pagesize=10",

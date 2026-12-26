@@ -23,6 +23,7 @@ const (
 	Delete     EventType = "delete"
 	NoOp       EventType = "noop"
 	Exit       EventType = "exit"
+	Halt       EventType = "halt"
 
 	DISCOVERED   StateType = "discovered"
 	REGISTERED   StateType = "registered"
@@ -109,7 +110,9 @@ func WithPriorStatus(ctx context.Context, status connections.ConnectionStatus) c
 	return context.WithValue(ctx, priorStatusCtxKey{}, status)
 }
 
-func priorStatusFrom(ctx context.Context) (connections.ConnectionStatus, bool) {
+// PriorStatusFrom returns the pre-update connection status attached to ctx
+// via WithPriorStatus, if present.
+func PriorStatusFrom(ctx context.Context) (connections.ConnectionStatus, bool) {
 	status, ok := ctx.Value(priorStatusCtxKey{}).(connections.ConnectionStatus)
 	return status, ok && status != ""
 }
@@ -230,6 +233,13 @@ var discoveryManagedStatuses = []connections.ConnectionStatus{
 	connections.NOTFOUND,
 }
 
+type backgroundDiscoveryCtxKey struct{}
+
+func IsBackgroundDiscovery(ctx context.Context) bool {
+	isDiscovery, _ := ctx.Value(backgroundDiscoveryCtxKey{}).(bool)
+	return isDiscovery
+}
+
 // SendEvent returns events.Event and error. The func invoking SendEvent should handle the error and publish the event.
 // Wherever possible use the userID and systemID from context as the events can be created from other comps or actors and not only user actors.
 // In cases when the event is received as part of some other event and not explicitly created by an actor, use the userID and systemID of the actor who initially invoked the machine.
@@ -249,18 +259,17 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		return events.NewEvent().WithDescription(fmt.Sprintf("Invalid status change requested to %s for connection type %s.", failedEventType, sm.Name)).ActedUpon(sm.ID).FromOwner(userUUID).FromSystem(systemID).WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).Build()
 	}
 
-	// eventType is reassigned inside the transition loop (to the recovery event,
-	// then ultimately to NoOp), so capture the caller's original event up front.
-	// It is needed after the loop to (a) skip the status update on an Exit event
-	// and (b) restrict failure de-duplication to the background Discovery path.
+	// Actions can replace eventType. Keep the caller's event for the status
+	// update and for failure de-duplication on background Discovery.
 	originalEventType := eventType
+	ctx = context.WithValue(ctx, backgroundDiscoveryCtxKey{}, originalEventType == Discovery)
 
 	// failureErr and failureEvent capture the FIRST genuine failure inside the
 	// transition loop, together with the Error event built for it. Two sources:
 	//
 	//  1. A state's entry/execute action returning a non-nil error. A failing
-	//     action may return a non-NoOp "recovery" event (e.g. NotFound) instead
-	//     of NoOp, so the loop does not early-return; it transitions onward and
+	//     action may return a recovery event such as NotFound. In that case
+	//     the loop transitions onward and
 	//     the recovery state's exit/entry/execute actions then reassign "event"
 	//     (frequently to nil). That previously masked the original failure and
 	//     made SendEvent return an Informational "success" with a nil error, so
@@ -301,7 +310,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	initialState := sm.CurrentState
 	initialPreviousState := sm.PreviousState
 
-	for eventType != NoOp {
+	for eventType != NoOp && eventType != Exit && eventType != Halt {
 		nextState, err := sm.getNextState(eventType)
 		if err != nil {
 			sm.Log.Error(err)
@@ -388,10 +397,13 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 					failureErr = err
 					failureEvent = event
 				}
-				if eventType == NoOp {
+				if eventType == NoOp || eventType == Halt {
 					haltedWithoutTransition = true
 					break
 				}
+			} else if eventType == Halt {
+				haltedWithoutTransition = true
+				break
 			} else {
 				eventType, event, err = state.Action.Execute(ctx, sm.Context, payload)
 
@@ -403,11 +415,14 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 						failureErr = err
 						failureEvent = event
 					}
-					if eventType == NoOp {
+					if eventType == NoOp || eventType == Halt {
 						haltedWithoutTransition = true
 						break
 					}
 
+				} else if eventType == Halt {
+					haltedWithoutTransition = true
+					break
 				}
 			}
 		}
@@ -416,13 +431,23 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		sm.CurrentState = nextState
 	}
 
+	// When an action halts with NoOp+err (or ExecuteOnExit fails) after earlier
+	// hops in the same send already moved CurrentState (for example
+	// InitialState -> DISCOVERED -> REGISTERED before ConnectAction fails its
+	// precheck), roll back to initialState/initialPreviousState so the machine is
+	// not stranded in an intermediate state lacking follow-up edges like Disconnect.
+	if haltedWithoutTransition {
+		sm.CurrentState = initialState
+		sm.PreviousState = initialPreviousState
+	}
+
 	// statusChanged tracks whether this send actually moves the persisted
 	// connection status. K8sFSMMiddleware re-runs discovery on EVERY request for
 	// each connected context, so once failures propagate to callers a cluster
 	// that stays down would emit a persisted + broadcast Error event on every
 	// request (notification spam). Emitting the failure only on an actual status
 	// transition de-duplicates that noise while still surfacing the first
-	// failure. Defaults to true so paths without a provider (or the Exit event)
+	// failure. Defaults to true so paths without a provider
 	// still report failures — except a halt without transition, which never
 	// advanced (there is nothing to persist, and writing the un-advanced
 	// CurrentState would corrupt the persisted status), so it starts unchanged so
@@ -436,10 +461,11 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	var persistedStatus connections.ConnectionStatus
 	persistedStatusKnown := false
 
-	// originalEventType (not eventType) is compared against Exit here: by the
-	// time the loop finishes, eventType has been overwritten to NoOp, so the
-	// caller's intent is only visible in the captured original. A halt without
-	// transition skips this block too: nothing advanced, so nothing to persist.
+	// A direct Exit skips the loop and has no status to write. When an action
+	// ends the loop with Exit, the transition it just completed stays eligible
+	// for the status write below, even if the action also returned an error.
+	// A halt without transition skips this block too: nothing advanced, so
+	// nothing to persist.
 	if sm.Provider != nil && originalEventType != Exit && !haltedWithoutTransition {
 		// Roll back in-memory state to the pre-transition state so the machine
 		// does not claim a state that failed to persist to the database. Rollback
@@ -609,6 +635,13 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		return failureEvent, failureErr
 	}
 
+	// A clean Halt returned by an action aborted the transition before
+	// advancing, so return nothing rather than synthesizing a state-change
+	// confirmation event.
+	if haltedWithoutTransition {
+		return nil, nil
+	}
+
 	// The action func only emits event when an error occurs.
 	// If "event" is nil, it indicates actions were execeuted successfully, hence send an confirmation that request was processed successsfully.
 	if event == nil {
@@ -631,7 +664,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 	// machine, so the status this send read is already the new one; such a
 	// request names the status the connection had with WithPriorStatus.
 	var leftNotFound bool
-	if prior, ok := priorStatusFrom(ctx); ok {
+	if prior, ok := PriorStatusFrom(ctx); ok {
 		leftNotFound = prior == connections.ConnectionStatus(NOTFOUND)
 	} else {
 		leftNotFound = statusChanged && persistedStatusKnown && persistedStatus == connections.ConnectionStatus(NOTFOUND)

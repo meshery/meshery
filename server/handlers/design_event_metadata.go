@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"sort"
 
 	"github.com/meshery/meshery/server/models"
@@ -9,6 +10,7 @@ import (
 	"github.com/meshery/meshery/server/models/pattern/stages"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta2/component"
 )
 
 // maxPatternEventErrors caps the errors[] list of a pattern deploy, undeploy
@@ -191,4 +193,27 @@ func buildPatternProcessEventMetadata(response map[string]interface{}, serverURL
 	metadata["errors"] = summary.Errors
 	metadata["truncated"] = summary.Truncated
 	return metadata
+}
+
+// An ignored component may have been deployed before its status changed.
+// Report its ID without storing the component or its configuration in the event.
+func ignoredUndeployNotice(components []*component.ComponentDefinition, metadata map[string]interface{}) string {
+	const maxIDs = 20
+	var ids []string
+	count := 0
+	for _, c := range components {
+		if c == nil || c.Status == nil || *c.Status != component.Ignored {
+			continue
+		}
+		count++
+		if len(ids) < maxIDs {
+			ids = append(ids, c.ID.String())
+		}
+	}
+	if count == 0 {
+		return ""
+	}
+	metadata["ignoredComponentIds"] = ids
+	metadata["ignoredComponentCount"] = count
+	return fmt.Sprintf(" Ignored components skipped (%d). To delete their resources, enable them before undeploying.", count)
 }

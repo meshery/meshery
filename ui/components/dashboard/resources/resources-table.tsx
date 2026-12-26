@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useNotification } from '../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../lib/event-types';
 import { formatApiError } from '@/utils/helpers/meshkitError';
@@ -21,6 +21,19 @@ import { useSelector } from 'react-redux';
 import { useRouter } from 'next/router';
 import { ToolWrapper } from '@/assets/styles/general/tool.styles';
 import { useGetMeshSyncResourceKindsQuery } from '@/rtk-query/meshsync';
+
+const DEPLOYMENT_REFRESH_MS = 10_000;
+
+function subscribeToActivity(onChange: () => void) {
+  document.addEventListener('visibilitychange', onChange);
+  window.addEventListener('focus', onChange);
+  window.addEventListener('blur', onChange);
+  return () => {
+    document.removeEventListener('visibilitychange', onChange);
+    window.removeEventListener('focus', onChange);
+    window.removeEventListener('blur', onChange);
+  };
+}
 
 export const ACTION_TYPES = {
   FETCH_MESHSYNC_RESOURCES: {
@@ -62,10 +75,8 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
     selectedK8sContexts,
   } = props;
   const router = useRouter();
-  const [meshSyncResources, setMeshSyncResources] = useState([]);
   const [page, setPage] = useState(0);
-  const [count, setCount] = useState(0);
-  const [pageSize, setPageSize] = useState();
+  const [pageSize, setPageSize] = useState<number>();
   const [search, setSearch] = useState('');
   const [sortOrder, setSortOrder] = useState('');
   const [namespaceFilter, setNamespaceFilter] = useState('');
@@ -110,6 +121,25 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
     setView(view);
   };
 
+  // The store does not install RTK Query's setupListeners. Pause the subscription's
+  // polling directly when the document is hidden or the list is no longer active.
+  const active = useSyncExternalStore(
+    subscribeToActivity,
+    () => !document.hidden && document.hasFocus(),
+    () => false,
+  );
+  const hasClusters = clusterIds.length > 0;
+  const isDeployment = (router.query.resource || workloadType) === 'Deployment';
+  const shouldPoll = isDeployment && hasClusters && active && view === ALL_VIEW;
+  const [fetchMeshSyncResources, { currentData }] = useLazyGetMeshSyncResourcesQuery({
+    pollingInterval: shouldPoll ? DEPLOYMENT_REFRESH_MS : 0,
+    selectFromResult: ({ currentData }) => ({ currentData }),
+  });
+  // Column callbacks and the table must use the same rows for the active query.
+  const meshSyncResources = hasClusters ? (currentData?.resources ?? []) : [];
+  const count = hasClusters ? (currentData?.totalCount ?? 0) : 0;
+  const rowsPerPage = pageSize ?? currentData?.pageSize;
+
   const resolvedConfig = useResourceConfig(
     switchView,
     meshSyncResources,
@@ -123,14 +153,12 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
   const encodedClusterIds = useMemo(() => JSON.stringify(clusterIds), [clusterIds]);
 
   const { notify } = useNotification();
-  const [fetchMeshSyncResources] = useLazyGetMeshSyncResourcesQuery();
 
   const [tableCols, updateCols] = useState(tableConfig.columns);
 
   // Inlined so the deps below cover every value the fetch reads; cleanup flag drops responses from superseded requests.
   useEffect(() => {
-    const decodedClusterIds = JSON.parse(encodedClusterIds);
-    if (decodedClusterIds.length === 0) {
+    if (!hasClusters) {
       return;
     }
 
@@ -142,8 +170,10 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
 
     let cancelled = false;
 
-    fetchMeshSyncResources({
+    const request = fetchMeshSyncResources({
       kind: resourceCategory,
+      // Local query metadata. The endpoint explicitly selects the wire parameters.
+      ...(isDeployment ? { deduplicateRefreshErrors: true } : {}),
       status: true,
       spec: true,
       annotations: true,
@@ -154,14 +184,11 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
       search: resourceName,
       order: sortOrder || '',
       ...(namespaceFilter ? { namespace: namespaceFilter } : {}),
-    })
+    });
+    request
       .unwrap()
       .then((res) => {
         if (cancelled) return;
-        setMeshSyncResources(res?.resources || []);
-        setPage(res?.page || 0);
-        setCount(res?.totalCount || 0);
-        setPageSize(res?.pageSize || 0);
         if (query.resourceCategory && query.resourceName && res?.resources.length === 1) {
           setSelectedResource(res.resources[0]);
           setView(SINGLE_VIEW);
@@ -172,9 +199,8 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
         updateProgress?.({ showProgress: false });
         // unwrap() rejects with an RTK Query error object ({ status, data }),
         // which reads "[object Object]" when interpolated into a string.
-        // formatApiError can throw on a malformed MeshKit envelope and can
-        // return an empty string for `data: { message: '' }`; use the action
-        // message in both cases so the toast never goes missing or blank.
+        // Keep the toast resilient to error objects whose property access throws;
+        // use the action message if formatting cannot read the error.
         const fallback = ACTION_TYPES.FETCH_MESHSYNC_RESOURCES.error_msg;
         let message: string;
         try {
@@ -191,6 +217,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
 
     return () => {
       cancelled = true;
+      request.unsubscribe();
     };
   }, [
     page,
@@ -198,6 +225,8 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
     search,
     sortOrder,
     encodedClusterIds,
+    hasClusters,
+    isDeployment,
     namespaceFilter,
     router.query.resource,
     router.query.resourceName,
@@ -237,7 +266,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
       serverSide: true,
       selectableRows: 'none',
       count,
-      rowsPerPage: pageSize,
+      rowsPerPage,
       fixedHeader: true,
       page,
       print: false,
@@ -249,7 +278,9 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
       },
       enableNestedDataAccess: '.',
       onCellClick: (_, meta) => {
-        if (meta.columnName !== 'cluster_id') {
+        // `console` holds buttons that open a terminal or log stream; clicking
+        // one must not also navigate into the resource's detail view.
+        if (meta.columnName !== 'cluster_id' && meta.columnName !== 'console') {
           const currentResource = meshSyncResources[meta.rowIndex];
           if (currentResource) {
             switchView(SINGLE_VIEW, currentResource);
@@ -268,10 +299,10 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
         }
         switch (action) {
           case 'changePage':
-            setPage(tableState.page.toString());
+            setPage(tableState.page);
             break;
           case 'changeRowsPerPage':
-            setPageSize(tableState.rowsPerPage.toString());
+            setPageSize(tableState.rowsPerPage);
             break;
           case 'sort':
             if (sortInfo.length == 2) {
@@ -288,7 +319,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
         }
       },
     }),
-    [page, pageSize, meshSyncResources],
+    [page, rowsPerPage, count, meshSyncResources, sortOrder, tableConfig],
   );
 
   return (
@@ -301,6 +332,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
               setView={setView}
               resource={selectedResource}
               k8sConfig={k8sConfig}
+              connectionMetadataState={connectionMetadataState}
             />
           )}
         </div>
