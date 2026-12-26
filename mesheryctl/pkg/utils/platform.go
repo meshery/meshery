@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -791,28 +792,199 @@ func Startdockerdaemon(subcommand string) error {
 	}
 
 	log.Info("Attempting to start Docker...")
-	// once user gaves permission, start docker daemon on linux/macOS
-	if runtime.GOOS == "linux" {
-		if err := exec.Command("sudo", "service", "docker", "start").Run(); err != nil {
+	return startDockerDaemon(runtime.GOOS, subcommand)
+}
+
+const (
+	dockerDaemonReadyTimeout      = 60 * time.Second
+	dockerDaemonReadyPollInterval = 2 * time.Second
+	dockerDaemonProbeWaitDelay    = 100 * time.Millisecond
+)
+
+type dockerDaemonRunner func(ctx context.Context, name string, args ...string) error
+
+type dockerDaemonDependencies struct {
+	run      dockerDaemonRunner
+	probe    dockerDaemonRunner
+	apiProbe func(ctx context.Context) error
+	sleep    func(time.Duration)
+	now      func() time.Time
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func runCommandWithStderr(ctx context.Context, name string, args ...string) error {
+	var stderr syncBuffer
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = dockerDaemonProbeWaitDelay
+	if err := cmd.Run(); err != nil {
+		output := strings.TrimSpace(stderr.String())
+		if output == "" {
+			return err
+		}
+		return errors.Wrapf(err, "%s failed: %s", strings.Join(append([]string{name}, args...), " "), output)
+	}
+	return nil
+}
+
+func startDockerDaemon(goos, subcommand string) error {
+	return startDockerDaemonWith(goos, subcommand, dockerDaemonDependencies{
+		run: func(ctx context.Context, name string, args ...string) error {
+			return exec.CommandContext(ctx, name, args...).Run()
+		},
+		probe: runCommandWithStderr,
+		sleep: time.Sleep,
+		now:   time.Now,
+	})
+}
+
+func startDockerDaemonWith(goos, subcommand string, deps dockerDaemonDependencies) error {
+	run := func(name string, args ...string) error {
+		return deps.run(context.Background(), name, args...)
+	}
+	switch goos {
+	case "linux":
+		if err := run("sudo", "service", "docker", "start"); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
-	} else {
-		// Assuming we are on macOS, try to start Docker
-		if err := exec.Command("open", "-a", "Docker").Run(); err != nil {
+		if err := waitForDockerDaemonAPI(deps); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
-		// wait for few seconds for docker to start
-		err := exec.Command("sleep", "30").Run()
+	case "darwin":
+		if err := run("open", "-a", "Docker"); err != nil {
+			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
+		}
+		if err := waitForDockerDaemon(deps); err != nil {
+			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
+		}
+	case "windows":
+		dockerDesktopPath, err := findWindowsDockerDesktop(os.Getenv("ProgramFiles"), os.Getenv("LocalAppData"), os.Stat)
 		if err != nil {
-			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
+			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
 		}
-		// check whether docker started successfully or not, throw an error message otherwise
-		if err := exec.Command("docker", "ps").Run(); err != nil {
-			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
+		if err := run("cmd", "/C", "start", "", dockerDesktopPath); err != nil {
+			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
 		}
+		if err := waitForDockerDaemon(deps); err != nil {
+			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
+		}
+	default:
+		return errors.Errorf("starting Docker automatically is not supported on %s; please start Docker then run the command `mesheryctl system %s`", goos, subcommand)
 	}
 	log.Info("Prerequisite Docker started.")
 	return nil
+}
+
+func waitForDockerDaemonAPI(deps dockerDaemonDependencies) error {
+	probe := deps.apiProbe
+	if probe == nil {
+		cli, err := NewDockerAPIClient()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = cli.Close() }()
+		probe = func(ctx context.Context) error {
+			_, err := cli.Ping(ctx)
+			return err
+		}
+	}
+	return waitForDockerDaemonProbe(deps, probe)
+}
+
+func waitForDockerDaemon(deps dockerDaemonDependencies) error {
+	runner := deps.probe
+	if runner == nil {
+		runner = deps.run
+	}
+	return waitForDockerDaemonProbe(deps, func(ctx context.Context) error {
+		return runner(ctx, "docker", "ps")
+	})
+}
+
+func waitForDockerDaemonProbe(deps dockerDaemonDependencies, probe func(context.Context) error) error {
+	deadline := deps.now().Add(dockerDaemonReadyTimeout)
+	var lastErr error
+	for {
+		remaining := deadline.Sub(deps.now())
+		if remaining <= 0 {
+			if lastErr != nil {
+				return lastErr
+			}
+			return errors.Errorf("timed out waiting %s for Docker daemon to become ready", dockerDaemonReadyTimeout)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), remaining)
+		err := probe(ctx)
+		ctxErr := ctx.Err()
+		cancel()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if ctxErr != nil {
+			if err == ctxErr {
+				lastErr = ctxErr
+			} else {
+				lastErr = fmt.Errorf("%w: %w", ctxErr, err)
+			}
+		}
+
+		remaining = deadline.Sub(deps.now())
+		if remaining <= 0 {
+			return lastErr
+		}
+		wait := dockerDaemonReadyPollInterval
+		if remaining < wait {
+			wait = remaining
+		}
+		deps.sleep(wait)
+	}
+}
+
+func findWindowsDockerDesktop(programFiles, localAppData string, stat func(string) (os.FileInfo, error)) (string, error) {
+	var candidates []string
+	if programFiles != "" {
+		candidates = append(candidates, filepath.Join(programFiles, "Docker", "Docker", "Docker Desktop.exe"))
+	}
+	if localAppData != "" {
+		candidates = append(candidates, filepath.Join(localAppData, "Programs", "DockerDesktop", "Docker Desktop.exe"))
+	}
+	if len(candidates) == 0 {
+		return "", errors.New("Docker Desktop executable not found (neither ProgramFiles nor LocalAppData is set)")
+	}
+
+	var checked []string
+	var statErr error
+	for _, candidate := range candidates {
+		info, err := stat(candidate)
+		if err == nil && info != nil && !info.IsDir() {
+			return candidate, nil
+		}
+		checked = append(checked, candidate)
+		if err != nil && !os.IsNotExist(err) && statErr == nil {
+			statErr = errors.Wrapf(err, "unable to check Docker Desktop executable at %s", candidate)
+		}
+	}
+	if statErr != nil {
+		return "", statErr
+	}
+	return "", errors.Errorf("Docker Desktop executable not found at %s", strings.Join(checked, " or "))
 }
 
 func InstallprereqDocker() error {

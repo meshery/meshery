@@ -146,6 +146,17 @@ func startFakeDockerDaemon(t *testing.T) string {
 	return "unix://" + listener.Addr().String()
 }
 
+// closedDockerHost returns a Docker TCP endpoint that refuses connections on
+// every platform, simulating a stopped daemon without relying on unix sockets.
+func closedDockerHost(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	assert.NoError(t, err)
+	addr := listener.Addr().String()
+	assert.NoError(t, listener.Close())
+	return "tcp://" + addr
+}
+
 func TestPreflightCheckFailsWhenPrerequisitesNotMet(t *testing.T) {
 	setupContextTestEnv(t)
 	restoreCheckCmdSilenceUsage(t)
@@ -274,9 +285,6 @@ func TestPreRunDockerCheckFailure(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.stopped && runtime.GOOS == "windows" {
-				t.Skip("Docker is never started automatically on Windows")
-			}
 			setupContextTestEnv(t)
 			buf := setupSystemOutCmdTest(t)
 
@@ -286,11 +294,7 @@ func TestPreRunDockerCheckFailure(t *testing.T) {
 			t.Setenv("DOCKER_CONTEXT", tt.dockerContext)
 			t.Setenv("DOCKER_HOST", "")
 			if tt.stopped {
-				// Keep the socket path short: unix socket paths are limited to ~104 bytes.
-				dir, err := os.MkdirTemp("", "mctl-docker")
-				assert.NoError(t, err)
-				t.Cleanup(func() { _ = os.RemoveAll(dir) })
-				t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(dir, "none.sock"))
+				t.Setenv("DOCKER_HOST", closedDockerHost(t))
 			}
 			if tt.tlsMismatch {
 				server := httptest.NewTLSServer(http.NotFoundHandler())
@@ -307,6 +311,43 @@ func TestPreRunDockerCheckFailure(t *testing.T) {
 			assert.Equal(t, tt.wantPrompt, strings.Contains(buf.String(), "Docker is not running"))
 		})
 	}
+}
+
+func TestPreRunDockerCheckCallsStartDockerDaemon(t *testing.T) {
+	if utils.RerunWithoutDockerTLSEnv(t) {
+		return
+	}
+	setupContextTestEnv(t)
+	setupSystemOutCmdTest(t)
+
+	previousDir := dockerconfig.Dir()
+	dockerconfig.SetDir(t.TempDir())
+	t.Cleanup(func() { dockerconfig.SetDir(previousDir) })
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_HOST", closedDockerHost(t))
+	previousFailure := failure
+	failure = 0
+	t.Cleanup(func() { failure = previousFailure })
+
+	previousStarter := startDockerDaemonForHealthCheck
+	called := 0
+	var gotSubcommand string
+	startDockerDaemonForHealthCheck = func(subcommand string) error {
+		called++
+		gotSubcommand = subcommand
+		return nil
+	}
+	t.Cleanup(func() { startDockerDaemonForHealthCheck = previousStarter })
+
+	hc, err := NewHealthChecker(&HealthCheckOptions{IsPreRunE: true, Subcommand: "start"})
+	assert.NoError(t, err)
+	if err == nil {
+		err = hc.runDockerHealthChecks()
+	}
+	assert.NoError(t, err)
+	assert.Equal(t, 1, called)
+	assert.Equal(t, "start", gotSubcommand)
+	assert.Zero(t, failure)
 }
 
 // runPreRunDockerCheck runs the Docker check that comes before a command and reports
@@ -414,17 +455,9 @@ func TestDockerCheckAccess(t *testing.T) {
 			t.Setenv("DOCKER_HOST", startFakeDockerDaemon(t))
 		}},
 		{name: "stopped", wantPrompt: true, setup: func(t *testing.T) {
-			if runtime.GOOS == "windows" {
-				t.Skip("Docker is never started automatically on Windows")
-			}
-			host := startFakeDockerDaemon(t)
-			assert.NoError(t, os.Remove(strings.TrimPrefix(host, "unix://")))
-			t.Setenv("DOCKER_HOST", host)
+			t.Setenv("DOCKER_HOST", closedDockerHost(t))
 		}},
 		{name: "connection reset", wantPrompt: true, setup: func(t *testing.T) {
-			if runtime.GOOS == "windows" {
-				t.Skip("Docker is never started automatically on Windows")
-			}
 			t.Setenv("DOCKER_HOST", "tcp://"+startResettingServer(t))
 		}},
 		{name: "no permission on the socket", wantErr: "permission denied", setup: func(t *testing.T) {

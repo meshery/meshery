@@ -24,7 +24,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -326,9 +325,7 @@ func wrapDockerContextError(err error, hc *HealthChecker) error {
 	return ErrDockerContext(errors.Wrapf(err, "Meshery is not running locally, please ensure that the appropriate Docker context is selected for Meshery endpoint: %s. To list all configured contexts use `docker context ls`", hc.context.GetEndpoint()))
 }
 
-func wrapDockerNotRunningError(err error, hc *HealthChecker) error {
-	return ErrDockerNotRunning(errors.Wrapf(err, "Please start Docker. Run `mesheryctl system %s` once Docker is started ", hc.Options.Subcommand))
-}
+var startDockerDaemonForHealthCheck = utils.Startdockerdaemon
 
 func wrapDockerStartError(err error) error {
 	return ErrDockerStart(errors.Wrapf(err, "failed to start Docker "))
@@ -387,6 +384,7 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 		defer cancel()
 		_, err = dockerCli.Ping(ctx)
 		if err != nil {
+			dockerStarted := false
 			connFailed := dockerclient.IsErrConnectionFailed(err)
 			// Docker answered with an error, timed out or refused access, so starting it won't help
 			startWontHelp := !connFailed || isDockerAccessError(err)
@@ -398,13 +396,11 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 			}
 			if hc.Options.IsPreRunE { // if this is PreRunExec we trigger self installation
 				utils.Log.Warn(fmt.Errorf("!! Docker is not running"))
-				if runtime.GOOS == "windows" {
-					return wrapDockerNotRunningError(err, hc)
-				}
-				err = utils.Startdockerdaemon(hc.Options.Subcommand)
+				err = startDockerDaemonForHealthCheck(hc.Options.Subcommand)
 				if err != nil {
 					return wrapDockerStartError(err)
 				}
+				dockerStarted = true
 			} else if hc.Options.PrintLogs { // warn incase of printing logs
 				if startWontHelp {
 					utils.Log.Warn(fmt.Errorf("!! Docker is not reachable: %w", err))
@@ -414,7 +410,7 @@ func (hc *HealthChecker) runDockerHealthChecks() error {
 			} else { // else we're supposed to grab errors
 				return ErrDockerUnknown(err)
 			}
-			if hc.context.Platform == platformDocker {
+			if hc.context.Platform == platformDocker && !dockerStarted {
 				failure++
 			}
 		} else { // if not error we check if we are supposed to print logs
