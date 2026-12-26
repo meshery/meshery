@@ -216,8 +216,9 @@ spec:
       whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["MODIFIED"]}]'
 ```
 
-Restart MeshSync (`kubectl -n meshery rollout restart deploy/meshery-meshsync`)
-for the new filter to take effect.
+MeshSync v1.0.3 and earlier need a restart
+(`kubectl -n meshery rollout restart deploy/meshery-meshsync`) for the new filter
+to take effect. Newer releases apply it live.
 
 
 {{% alert color="info" title="Still seeing issues?" %}}

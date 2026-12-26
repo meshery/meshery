@@ -90,7 +90,7 @@ MeshSync's configuration spans three mechanisms: fields on the `MeshSync` custom
 
 | Setting | Mechanism | Default | Takes effect |
 | --- | --- | --- | --- |
-| Watched resource types and event types | `MeshSync` CR `spec.watch-list` (`whitelist` or `blacklist`) | Built-in watch list of common resource types | After a MeshSync pod restart |
+| Watched resource types and event types | `MeshSync` CR `spec.watch-list` (`whitelist` or `blacklist`) | Built-in watch list of common resource types | Live in releases newer than v1.0.3; after a MeshSync pod restart in v1.0.3 and earlier |
 | [Discovery depth](#choosing-discovery-depth) per resource type (requires a release newer than v1.0.3) | `MeshSync` CR `spec.watch-list.data.tier-config` (`depth`) | `full` | Live, without a restart |
 | Namespaces included in output | `--outputNamespaces` CLI flag | All namespaces | Rollout (args change restarts pods) |
 | Resource types included in output | `--outputResources` CLI flag | All watched types | Rollout (args change restarts pods) |
@@ -107,7 +107,7 @@ MeshSync's discovery never creates, modifies, or deletes anything in your cluste
 
 ### Scoping discovery with the watch-list
 
-The watch-list is MeshSync's primary discovery-scope control. It lives on the `MeshSync` custom resource (`meshery-meshsync` in the `meshery` namespace) under `spec.watch-list`, and it is read by the MeshSync agent itself at startup. Note that the Operator deploys MeshSync but does not act on the watch-list; the agent reads its own custom resource, which is why changes require a pod restart rather than waiting for operator reconciliation.
+The watch-list is MeshSync's primary discovery-scope control. It lives on the `MeshSync` custom resource (`meshery-meshsync` in the `meshery` namespace) under `spec.watch-list`, and it is read by the MeshSync agent itself. Note that the Operator deploys MeshSync but does not act on the watch-list; the agent reads its own custom resource. MeshSync v1.0.3 and earlier read it only at startup, so changes need a pod restart. Newer releases apply watch-list changes live.
 
 MeshSync v1.0.3 always reads `meshery/meshery-meshsync`. A standalone Helm release in another namespace or with a different MeshSync resource name can publish to a working Broker without creating that fixed resource. A watch-list on the release's own resource does not configure the agent in this case. If the fixed resource is absent, the agent uses its built-in list, which includes Secrets.
 
@@ -140,7 +140,7 @@ spec:
       whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"deployments.v1.apps","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["MODIFIED"]}]'
 ```
 
-For an operator-managed MeshSync, restart the running Deployment for the new scope to take effect. Set `release_ns` and `meshsync` to the namespace and name of the MeshSync resource that owns the Deployment:
+For an operator-managed MeshSync v1.0.3 or earlier, restart the running Deployment for the new scope to take effect. Newer releases don't need this step. Set `release_ns` and `meshsync` to the namespace and name of the MeshSync resource that owns the Deployment:
 
 ```bash
 release_ns=observability
@@ -150,7 +150,7 @@ kubectl -n "$release_ns" rollout restart "deploy/$meshsync"
 
 Behavioral details worth knowing:
 
-- **Exactly one list must contain entries.** Two populated lists, two empty or omitted lists, and malformed JSON are configuration errors. With both lists populated, MeshSync v1.0.3 logs a conflict on startup and can fail to initialize discovery with `gvr not found` even when the Deployment becomes ready. Correct the watch-list, restart the running Deployment, and verify event delivery to its Broker.
+- **Exactly one list must contain entries.** Two populated lists, two empty lists (`'[]'`), and malformed JSON are configuration errors. Leaving out both lists, or leaving both blank, is also an error in MeshSync v1.0.3 and earlier; newer releases use the built-in list instead. With both lists populated, MeshSync v1.0.3 logs a conflict on startup and can fail to initialize discovery with `gvr not found` even when the Deployment becomes ready. Correct the watch-list, restart the running Deployment, and verify event delivery to its Broker.
 - **An explicit whitelist is authoritative.** If a whitelist matches nothing, MeshSync watches nothing; it does not silently fall back to defaults.
 - **Custom resources are handled dynamically.** Independent of the watch-list, MeshSync watches the cluster's CustomResourceDefinitions and rebuilds its discovery pipeline when a CRD is added or removed, so newly installed CRD-backed resource types begin to be tracked without a restart.
 - **The default watch list covers common types** such as namespaces, pods, deployments, services, nodes, secrets, configmaps, persistent volumes, and more. When no `meshery-meshsync` custom resource exists at all (standalone and typical embedded-mode runs), MeshSync uses this built-in default list.
@@ -163,7 +163,7 @@ In embedded mode against a cluster that has never run Meshery Operator, the Mesh
 
 ### Choosing discovery depth
 
-By default, MeshSync fetches whole objects. For a resource type set to `shallow`, it asks the Kubernetes API server for metadata only: name, namespace, labels, annotations, and owner references. The `spec`, `status`, and `data` of those objects never reach MeshSync or Meshery. Use it for types with many or large objects, such as ConfigMaps, or to keep Secret values out of Meshery while still discovering that the Secrets exist.
+By default, MeshSync fetches whole objects. For a resource type set to `shallow`, it asks the Kubernetes API server for metadata only: name, namespace, labels, annotations, and owner references. The API server leaves out the `spec`, `status`, and `data` of those objects. The `kubectl.kubernetes.io/last-applied-configuration` annotation can still contain a copy of them, so MeshSync removes that annotation before it stores or publishes the object. Use it for types with many or large objects, such as ConfigMaps, or to keep Secret values out of Meshery while still discovering that the Secrets exist.
 
 {{% alert color="info" title="Requires a MeshSync release newer than v1.0.3" %}}
 MeshSync v1.0.3 and earlier ignore <code>tier-config</code> and fetch every watched type in full. In embedded mode, the MeshSync version is the one built into Meshery Server.
@@ -184,8 +184,8 @@ Here, ConfigMaps and Secrets are discovered as metadata only, and Deployments ar
 - **Include `mode`.** `whitelist-blacklist` leaves the rest of discovery as it is. Without `mode`, MeshSync uses `tiered`, which also changes how it discovers the custom resources of known infrastructure, such as Istio.
 - **Each value is `full` or `shallow`.** Types you don't list stay `full`.
 - **Some types must stay `full`:** `pods.v1.`, `services.v1.`, `customresourcedefinitions.v1.apiextensions.k8s.io`, and all custom resources. Setting one of them to `shallow` is an error.
-- **`shallow` needs a whitelist.** It has no effect on a type that isn't in the whitelist, or when you use a blacklist. MeshSync logs a warning and ignores the entry.
-- **Annotations are kept,** except `kubectl.kubernetes.io/last-applied-configuration`, which can contain a copy of the whole object.
+- **`shallow` applies only to types in the whitelist,** or in the built-in list if you leave out both the whitelist and the blacklist. For any other type, or with a blacklist, MeshSync logs a warning and ignores the entry.
+- **Other annotations still reach Meshery.** Before you make a type `shallow`, check what your tools store in its annotations.
 - **Data that Meshery already stored is not removed** when you change a type from `full` to `shallow`.
 - **Meshery UI doesn't show this setting.** Saving a watch-list there leaves `tier-config` in place, but `shallow` still applies only to types in the saved whitelist.
 
@@ -441,7 +441,7 @@ On large or busy clusters, tune in this order:
 | `Broker` `spec.service.*` (type, annotations, override) | Live; Service updated in place, endpoint re-derived, MeshSync reconnected |
 | `Broker` `spec.size`, `spec.version` | Operator-driven StatefulSet rollout |
 | `MeshSync` `spec.version`, `spec.size`, `spec.broker` | Operator-driven Deployment update/rollout |
-| `MeshSync` `spec.watch-list` | Edit the [resource the agent reads](#scoping-discovery-with-the-watch-list), then restart the running MeshSync Deployment by name and namespace |
+| `MeshSync` `spec.watch-list` | Edit the [resource the agent reads](#scoping-discovery-with-the-watch-list), then, in MeshSync v1.0.3 and earlier, restart the running MeshSync Deployment by name and namespace. Newer releases apply the change live |
 | `MeshSync` [discovery depth](#choosing-discovery-depth) (`tier-config`, releases newer than v1.0.3) | Live; MeshSync rebuilds its pipeline automatically |
 | Env vars (`DEBUG`, `MESHSYNC_REDACT_SECRETS`, `MESHSYNC_BROKER_CONTENT_DEDUP`) | Setting them on the Deployment triggers an automatic rollout |
 | CRDs added/removed in the cluster | Live; MeshSync rebuilds its pipeline automatically |
