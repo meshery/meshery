@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"net/http"
 	"path/filepath"
 	"testing"
 
@@ -83,25 +84,82 @@ func TestDefaultRegisterActionRegisteredAgainWithoutSecretKeepsTheCredential(t *
 	}
 }
 
-// nilCredentialProvider answers a credential read with neither a credential
-// nor an error.
-type nilCredentialProvider struct{ models.Provider }
+// credentialReadProvider answers every credential read with credential and no
+// error.
+type credentialReadProvider struct {
+	models.Provider
+	credential *models.Credential
+}
 
-func (nilCredentialProvider) GetCredentialByID(string, core.Uuid) (*models.Credential, int, error) {
-	return nil, 0, nil
+func (p credentialReadProvider) GetCredentialByID(string, core.Uuid) (*models.Credential, int, error) {
+	return p.credential, http.StatusOK, nil
 }
 
 // A provider that returns no credential for a linked credential ID, and no
-// error, must not let the check run without it.
+// error, must not let the check run without it. The remote provider decodes a
+// 200 with null or {} into a zero-value credential.
 func TestLinkedSecretRejectsALinkedCredentialThatComesBackEmpty(t *testing.T) {
-	credentialID := core.Uuid(uuid.Must(uuid.NewV4()))
-	connection := &connections.Connection{ID: core.Uuid(uuid.Must(uuid.NewV4())), CredentialID: &credentialID}
+	for name, credential := range map[string]*models.Credential{
+		"nil":        nil,
+		"zero value": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			credentialID := core.Uuid(uuid.Must(uuid.NewV4()))
+			connection := &connections.Connection{ID: core.Uuid(uuid.Must(uuid.NewV4())), CredentialID: &credentialID}
 
-	secret, err := LinkedSecret(nilCredentialProvider{}, "", connection)
-	if err == nil {
-		t.Fatalf("LinkedSecret() = %v, nil; want ErrReadStoredConnection", secret)
+			secret, err := LinkedSecret(credentialReadProvider{credential: credential}, "", connection)
+			if err == nil {
+				t.Fatalf("LinkedSecret() = %v, nil; want ErrReadStoredConnection", secret)
+			}
+			if got := errors.GetCode(err); got != ErrReadStoredConnectionCode {
+				t.Fatalf("error code = %q, want %q", got, ErrReadStoredConnectionCode)
+			}
+		})
 	}
-	if got := errors.GetCode(err); got != ErrReadStoredConnectionCode {
-		t.Fatalf("error code = %q, want %q", got, ErrReadStoredConnectionCode)
+}
+
+// A stored credential without auth material behaves like no credential.
+func TestLinkedSecretAcceptsAStoredCredentialWithAnEmptySecret(t *testing.T) {
+	for name, stored := range map[string]map[string]any{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			credentialID := core.Uuid(uuid.Must(uuid.NewV4()))
+			connection := &connections.Connection{ID: core.Uuid(uuid.Must(uuid.NewV4())), CredentialID: &credentialID}
+			provider := credentialReadProvider{credential: &models.Credential{ID: credentialID, Secret: stored}}
+
+			secret, err := LinkedSecret(provider, "", connection)
+			if err != nil {
+				t.Fatalf("LinkedSecret() error = %v, want nil", err)
+			}
+			if len(secret) != 0 {
+				t.Fatalf("LinkedSecret() = %v, want an empty secret", secret)
+			}
+		})
+	}
+}
+
+// connectionReadProvider answers every connection read with connection and no
+// error.
+type connectionReadProvider struct {
+	models.Provider
+	connection *connections.Connection
+}
+
+func (p connectionReadProvider) GetConnectionByID(string, core.Uuid) (*connections.Connection, int, error) {
+	return p.connection, http.StatusOK, nil
+}
+
+func TestStoredConnectionRejectsAConnectionThatComesBackEmpty(t *testing.T) {
+	for name, connection := range map[string]*connections.Connection{
+		"nil":        nil,
+		"zero value": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.WithValue(context.Background(), models.ProviderCtxKey, models.Provider(connectionReadProvider{connection: connection}))
+
+			_, _, err := StoredConnection(ctx, core.Uuid(uuid.Must(uuid.NewV4())))
+			if got := errors.GetCode(err); got != ErrReadStoredConnectionCode {
+				t.Fatalf("StoredConnection() error = %v, code %q; want code %q", err, got, ErrReadStoredConnectionCode)
+			}
+		})
 	}
 }

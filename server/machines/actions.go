@@ -150,7 +150,7 @@ func StoredConnection(ctx context.Context, id core.Uuid) (*connections.Connectio
 	if err != nil {
 		return nil, nil, ErrReadStoredConnection(id.String(), err)
 	}
-	if connection == nil {
+	if connection == nil || connection.ID != id {
 		return nil, nil, ErrReadStoredConnection(id.String(), fmt.Errorf("the provider returned no connection"))
 	}
 	secret, err := LinkedSecret(provider, token, connection)
@@ -170,7 +170,7 @@ func LinkedSecret(provider models.Provider, token string, connection *connection
 	if err != nil {
 		return nil, ErrReadStoredConnection(connection.ID.String(), err)
 	}
-	if credential == nil {
+	if credential == nil || credential.ID != *connection.CredentialID {
 		// Checking without the linked credential would test something the
 		// stored connection does not describe.
 		return nil, ErrReadStoredConnection(connection.ID.String(), fmt.Errorf("the provider returned no credential %s", *connection.CredentialID))
