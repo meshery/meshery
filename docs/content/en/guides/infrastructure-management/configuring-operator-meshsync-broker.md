@@ -86,7 +86,7 @@ kubectl -n meshery get deploy meshery-operator \
 
 ## Configuring MeshSync
 
-MeshSync's configuration spans three mechanisms: fields on the `MeshSync` custom resource, environment variables on the MeshSync Deployment, and CLI flags. The table below is the complete surface as of current releases; the sections that follow explain each in detail.
+MeshSync's configuration spans three mechanisms: fields on the `MeshSync` custom resource, environment variables on the MeshSync Deployment, and CLI flags. The table below is the complete surface as of current releases; the sections that follow explain each in detail. Live changes need the `MeshSync` resource to exist when MeshSync starts; if you create it later, [restart MeshSync once](#watch-list-in-embedded-mode).
 
 | Setting | Mechanism | Default | Takes effect |
 | --- | --- | --- | --- |
@@ -442,7 +442,7 @@ On large or busy clusters, tune in this order:
 | `Broker` `spec.size`, `spec.version` | Operator-driven StatefulSet rollout |
 | `MeshSync` `spec.version`, `spec.size`, `spec.broker` | Operator-driven Deployment update/rollout |
 | `MeshSync` `spec.watch-list` | Edit the [resource the agent reads](#scoping-discovery-with-the-watch-list), then, in MeshSync v1.0.3 and earlier, restart the running MeshSync Deployment by name and namespace. Newer releases apply the change live if the resource existed when MeshSync started |
-| `MeshSync` [discovery depth](#choosing-discovery-depth) (`tier-config`, releases newer than v1.0.3) | Live; MeshSync rebuilds its pipeline automatically |
+| `MeshSync` [discovery depth](#choosing-discovery-depth) (`tier-config`, releases newer than v1.0.3) | Live if the resource existed when MeshSync started; MeshSync rebuilds its pipeline automatically |
 | Env vars (`DEBUG`, `MESHSYNC_REDACT_SECRETS`, `MESHSYNC_BROKER_CONTENT_DEDUP`) | Setting them on the Deployment triggers an automatic rollout |
 | CRDs added/removed in the cluster | Live; MeshSync rebuilds its pipeline automatically |
 | Deployment mode (operator/embedded) | Meshery Server tears down and re-establishes MeshSync for that connection; the cluster's shared Operator stays installed |
