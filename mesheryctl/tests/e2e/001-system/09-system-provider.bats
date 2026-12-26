@@ -52,6 +52,52 @@ assert_provider_error() {
 }
 
 # bats test_tags=system:provider
+@test "[cut=System][tg=Provider Management] mesheryctl system provider view displays the active context provider" {
+    run "$MESHERYCTL_BIN" --config "$config" system provider view
+    assert_success
+    assert_output $'Context: local\nProvider: Meshery'
+    assert_config_unchanged
+}
+
+# bats test_tags=system:provider
+@test "[cut=System][tg=Provider Management] mesheryctl system provider view -c displays the selected context provider" {
+    run "$MESHERYCTL_BIN" --config "$config" system provider view -c alpha
+    assert_success
+    assert_output $'Context: alpha\nProvider: Local'
+    assert_config_unchanged
+}
+
+# bats test_tags=system:provider
+@test "[cut=System][tg=Provider Management] mesheryctl system provider view --all lists sorted contexts and active context" {
+    run "$MESHERYCTL_BIN" --config "$config" system provider view --all
+    assert_success
+    assert_output $'Context: alpha\nProvider: Local\n\nContext: local\nProvider: Meshery\n\nCurrent Context: local'
+
+    run "$MESHERYCTL_BIN" --config "$config" system provider view --context alpha --all
+    assert_success
+    assert_output $'Context: alpha\nProvider: Local\n\nContext: local\nProvider: Meshery\n\nCurrent Context: alpha'
+    assert_config_unchanged
+}
+
+# bats test_tags=system:provider
+@test "[cut=System][tg=Provider Management] mesheryctl system provider view rejects a nonexistent context" {
+    run "$MESHERYCTL_BIN" --config "$config" system provider view --context missing
+    assert_provider_error "current context missing does not exist"
+    refute_output --partial "Context:"
+
+    run "$MESHERYCTL_BIN" --config "$config" system provider view --context missing --all
+    assert_provider_error "current context missing does not exist"
+    refute_output --partial "Context:"
+    refute_output --partial "Current Context:"
+}
+
+# bats test_tags=system:provider
+@test "[cut=System][tg=Provider Management] mesheryctl system provider view rejects extra arguments" {
+    run "$MESHERYCTL_BIN" --config "$config" system provider view extra
+    assert_provider_error "too many arguments specified" "Usage: mesheryctl system provider view"
+}
+
+# bats test_tags=system:provider
 @test "[cut=System][tg=Provider Management] mesheryctl system provider set rejects a missing provider" {
     run "$MESHERYCTL_BIN" --config "$config" system provider set
     assert_provider_error "provider not specified" "Usage: mesheryctl system provider set [provider]"
