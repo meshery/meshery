@@ -288,4 +288,25 @@ describe('ValidateDesign error deep links', () => {
     fireEvent.click(errors[0]);
     expect(send).not.toHaveBeenCalled();
   });
+
+  it('re-validates when the design prop changes while mounted', () => {
+    const send = vi.fn();
+    const { rerender } = render(
+      <ValidateDesign
+        design={{ name: 'D1' }}
+        currentNodeId="c1"
+        validationMachine={{ send }}
+      />,
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ValidateDesign
+        design={{ name: 'D2' }}
+        currentNodeId="c1"
+        validationMachine={{ send }}
+      />,
+    );
+    expect(send).toHaveBeenCalledTimes(2);
+  });
 });

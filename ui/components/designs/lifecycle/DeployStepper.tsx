@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ValidateDesign } from './ValidateDesign';
 import { DryRunDesign, getTotalCountOfDeploymentErrors } from './DryRun';
 import {
@@ -65,8 +65,15 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
   const [deployEvent, setDeployEvent] = useState();
   const [deployError, setDeployError] = useState(null);
   const router = useRouter();
+  const hasStartedDeploymentRef = useRef(false);
+  const latestEventContextRef = useRef({ deployment_type, autoOpenView, router });
+  latestEventContextRef.current = { deployment_type, autoOpenView, router };
 
   useEffect(() => {
+    if (hasStartedDeploymentRef.current) {
+      return;
+    }
+    hasStartedDeploymentRef.current = true;
     try {
       setIsDeploying(true);
       perform_deployment();
@@ -74,27 +81,32 @@ export const FinishDeploymentStep = ({ perform_deployment, deployment_type, auto
       setDeployError(error);
       setIsDeploying(false);
     }
-  }, []);
+  }, [perform_deployment]);
 
   useEffect(() => {
     const subscription = operationsCenterActorRef.on(
       OPERATION_CENTER_EVENTS.EVENT_RECEIVED_FROM_SERVER,
       (event) => {
         const serverEvent = event.data.event;
-        if (serverEvent.action === deployment_type) {
+        const {
+          deployment_type: currentDeploymentType,
+          autoOpenView: currentAutoOpenView,
+          router: currentRouter,
+        } = latestEventContextRef.current;
+        if (serverEvent.action === currentDeploymentType) {
           setIsDeploying(false);
           setDeployEvent(serverEvent);
 
-          if (autoOpenView && serverEvent.severity == SEVERITY.SUCCESS) {
+          if (currentAutoOpenView && serverEvent.severity == SEVERITY.SUCCESS) {
             const { designName, designId } = getDesignEventIdentity(serverEvent?.metadata);
-            openViewScopedToDesignInOperator(designName, designId, router);
+            openViewScopedToDesignInOperator(designName, designId, currentRouter);
           }
         }
       },
     );
 
     return () => subscription.unsubscribe();
-  }, []);
+  }, [operationsCenterActorRef]);
 
   const progressMessage = `${capitalize(deployment_type)}ing  design`;
 

@@ -212,7 +212,7 @@ export const ValidateDesign = ({
 
   useEffect(() => {
     validationMachine.send(designValidatorCommands.validateDesignSchema({ design }));
-  }, []);
+  }, [design, validationMachine]);
 
   if (isValidating || !validationResults) {
     return <Loading message={isValidating ? 'Validating Design' : 'Loading validation form'} />;
