@@ -2,6 +2,7 @@ package stages
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -51,6 +52,13 @@ func seedChainComponent(t *testing.T, reg *registry.RegistryManager) {
 func seedChainComponentVersion(t *testing.T, reg *registry.RegistryManager, modelVersion string) {
 	t.Helper()
 
+	seedChainComponentSchema(t, reg, modelVersion, `{"properties":{}}`)
+}
+
+// seedChainComponentSchema registers that definition with the given schema.
+func seedChainComponentSchema(t *testing.T, reg *registry.RegistryManager, modelVersion, schema string) {
+	t.Helper()
+
 	enabled := componentv1beta3.Enabled
 	comp := componentv1beta3.ComponentDefinition{
 		DisplayName:   chainKind,
@@ -59,7 +67,7 @@ func seedChainComponentVersion(t *testing.T, reg *registry.RegistryManager, mode
 		Component: componentv1beta3.Component{
 			Kind:    chainKind,
 			Version: chainAPIVersion,
-			Schema:  `{"properties":{}}`,
+			Schema:  schema,
 		},
 		Model: &model.ModelDefinition{
 			Name:          chainModel,
@@ -536,6 +544,37 @@ func TestValidatorCopiesTheRegistryModel(t *testing.T) {
 
 	if definition.Model.Name != chainModel || definition.Model.Model.Version != chainModelVer {
 		t.Errorf("the definition became %s %s, want it unchanged", definition.Model.Name, definition.Model.Model.Version)
+	}
+}
+
+// The text of a free-form field becomes an object in the design itself, whether
+// or not the design is validated. The schema says the field is a string, so a
+// validated design is still checked with the text.
+func TestValidatorConvertsFreeFormFieldsInPlace(t *testing.T) {
+	const schema = `{"type":"object","properties":{"spec":{"type":"object","properties":{"values":{"type":"string","format":"textarea"}}}}}`
+
+	for _, validate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("validate=%t", validate), func(t *testing.T) {
+			act := newStubActionProvider(t)
+			seedChainComponentSchema(t, act.GetRegistry(), chainModelVer, schema)
+			raw := chainComponent("alpha")
+			raw["configuration"] = map[string]interface{}{"spec": map[string]interface{}{"values": "a: b"}}
+			design := decodeDesign(t, raw)
+			data := &Data{
+				Pattern:                       design,
+				DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
+			}
+
+			Validator(&stubInfoProvider{}, act, validate)(data, nil, nil)
+
+			if act.terminated != nil {
+				t.Fatalf("the Validator stage terminated with %v", act.terminated)
+			}
+			want := map[string]interface{}{"values": map[string]interface{}{"a": "b"}}
+			if got := design.Components[0].Configuration["spec"]; !reflect.DeepEqual(got, want) {
+				t.Errorf("got spec %#v, want %#v", got, want)
+			}
+		})
 	}
 }
 

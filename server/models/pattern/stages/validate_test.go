@@ -202,7 +202,7 @@ func TestHydrateFreeFormFields(t *testing.T) {
 		"patches": {"type": "array", "items": {"type": "string", "format": "textarea"}},
 		"plugins": {"type": "object", "additionalProperties": {"type": "string", "format": "textarea"}}
 	}}}}`
-	object := map[string]interface{}{"a": map[string]interface{}{"b": 1}}
+	object := map[string]interface{}{"a": map[string]interface{}{"b": int64(1)}}
 
 	tests := []struct {
 		name   string
@@ -214,10 +214,20 @@ func TestHydrateFreeFormFields(t *testing.T) {
 		{"JSON text", schema, map[string]interface{}{"values": `{"a": {"b": 1}}`}, map[string]interface{}{"values": object}},
 		{"items of a list", schema, map[string]interface{}{"patches": []interface{}{"a: {b: 1}"}}, map[string]interface{}{"patches": []interface{}{object}}},
 		{"values of a map", schema, map[string]interface{}{"plugins": map[string]interface{}{"x": "a: {b: 1}"}}, map[string]interface{}{"plugins": map[string]interface{}{"x": object}}},
-		{"already an object", schema, map[string]interface{}{"values": object}, map[string]interface{}{"values": object}},
+		{"already an object", schema, map[string]interface{}{"values": map[string]interface{}{"a": "b: 1"}}, map[string]interface{}{"values": map[string]interface{}{"a": "b: 1"}}},
 		{"text that is not an object", schema, map[string]interface{}{"values": "plain"}, map[string]interface{}{"values": "plain"}},
 		{"empty text", schema, map[string]interface{}{"values": ""}, map[string]interface{}{"values": ""}},
 		{"broken YAML", schema, map[string]interface{}{"values": "a: ["}, map[string]interface{}{"values": "a: ["}},
+		// The next cases expect what kubectl makes of the same text: YAML 1.1
+		// reads the keys on, yes and no as booleans, at any depth.
+		{"keys that YAML reads as booleans", schema, map[string]interface{}{"values": "on: 1\nnested:\n  on: 2\n  no: 3\n"}, map[string]interface{}{"values": map[string]interface{}{"true": int64(1), "nested": map[string]interface{}{"true": int64(2), "false": int64(3)}}}},
+		{"quoted keys", schema, map[string]interface{}{"values": "\"on\": 1\nnested:\n  \"on\": 2\n"}, map[string]interface{}{"values": map[string]interface{}{"on": int64(1), "nested": map[string]interface{}{"on": int64(2)}}}},
+		{"integer that a float cannot hold", schema, map[string]interface{}{"values": "a: 9007199254740993"}, map[string]interface{}{"values": map[string]interface{}{"a": int64(9007199254740993)}}},
+		{"duplicate key", schema, map[string]interface{}{"values": "a: {b: 1, b: 2}"}, map[string]interface{}{"values": "a: {b: 1, b: 2}"}},
+		{"number that JSON cannot hold", schema, map[string]interface{}{"values": "a: .nan"}, map[string]interface{}{"values": "a: .nan"}},
+		{"leading document marker", schema, map[string]interface{}{"values": "---\na: {b: 1}\n"}, map[string]interface{}{"values": object}},
+		{"second document", schema, map[string]interface{}{"values": "a: 1\n---\nb: 2\n"}, map[string]interface{}{"values": "a: 1\n---\nb: 2\n"}},
+		{"broken second document", schema, map[string]interface{}{"values": "a: 1\n---\nb: ["}, map[string]interface{}{"values": "a: 1\n---\nb: ["}},
 		{"ordinary string field", schema, map[string]interface{}{"note": "a: 1"}, map[string]interface{}{"note": "a: 1"}},
 		{"field that is not in the schema", schema, map[string]interface{}{"other": "a: 1"}, map[string]interface{}{"other": "a: 1"}},
 		{"broken schema", `{"textarea"`, map[string]interface{}{"values": "a: 1"}, map[string]interface{}{"values": "a: 1"}},
