@@ -608,6 +608,9 @@ func TestK8sFSMMiddlewareProbeStaleCredentialsOnUnreachableResult(t *testing.T) 
 func TestK8sFSMMiddlewareRecoveryRegistersComponentsAndAllowsDisconnect(t *testing.T) {
 	srv := newProbeBarrierK8sServer(t, true, 0)
 	h, provider, inst, connID, user := newRaceProbeFixture(t, connections.NOTFOUND, machines.NOTFOUND, srv.server.URL)
+	provider.mu.Lock()
+	connections.MaterializeMeshsyncDeploymentMode(provider.connection.Metadata, connections.MeshsyncDeploymentModeEmbedded)
+	provider.mu.Unlock()
 
 	// Attach a real K8sCompRegHelper and MesheryCtrlsHelper to verify recovery triggers both.
 	mCtx := inst.GetContext().(*kubernetes.MachineCtx)
@@ -646,6 +649,18 @@ func TestK8sFSMMiddlewareRecoveryRegistersComponentsAndAllowsDisconnect(t *testi
 		t.Errorf("persisted kubernetesServerId = %q, want %q", got, srv.clusterUID)
 	}
 
+	// Verify MeshSync attachment/setup ran during NOTFOUND recovery before disconnecting.
+	attachDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(attachDeadline) {
+		if mCtx.MesheryCtrlsHelper.GetMeshsyncDeploymentMode() == connections.MeshsyncDeploymentModeEmbedded {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := mCtx.MesheryCtrlsHelper.GetMeshsyncDeploymentMode(); got != connections.MeshsyncDeploymentModeEmbedded {
+		t.Errorf("MeshsyncDeploymentMode after recovery = %q, want %q", got, connections.MeshsyncDeploymentModeEmbedded)
+	}
+
 	// Subsequent user Disconnect must succeed cleanly.
 	provider.setStatus(connections.DISCONNECTED)
 	evCtx := context.WithValue(context.Background(), models.TokenCtxKey, "")
@@ -654,6 +669,9 @@ func TestK8sFSMMiddlewareRecoveryRegistersComponentsAndAllowsDisconnect(t *testi
 	}
 	if got := inst.GetCurrentState(); got != machines.DISCONNECTED {
 		t.Errorf("FSM CurrentState after Disconnect = %q, want %q", got, machines.DISCONNECTED)
+	}
+	if !mCtx.IsDisconnected() {
+		t.Error("expected MachineCtx.IsDisconnected() to be true after Disconnect")
 	}
 }
 
@@ -716,6 +734,53 @@ func TestK8sFSMMiddlewareRecoveryDoesNotBreakQueuedUserConnect(t *testing.T) {
 			t.Fatalf("user Connect when FSM stayed CONNECTED failed: %v", err)
 		}
 	})
+}
+
+func TestK8sFSMMiddlewareProbeAndUpdateContextNoDeadlock(t *testing.T) {
+	srv := newProbeBarrierK8sServer(t, true, 0)
+	h, provider, inst, connID, user := newRaceProbeFixture(t, connections.CONNECTED, machines.CONNECTED, srv.server.URL)
+
+	ctx := context.WithValue(context.Background(), models.TokenCtxKey, "")
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			mCtx := inst.GetContext().(*kubernetes.MachineCtx)
+			_, _ = mCtx.ProbeReachability(ctx, inst, provider, "", user.ID, uuid.Nil)
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			inst.UpdateContext(func(oldCtx interface{}) interface{} {
+				stored := oldCtx.(*kubernetes.MachineCtx)
+				rotated := makeTestK8sContextForURL(connID, "race-ctx", srv.server.URL)
+				rotated.Auth = map[string]interface{}{
+					"name": "race-ctx-user",
+					"user": map[string]interface{}{
+						"token": fmt.Sprintf("rotated-token-%d", i),
+					},
+				}
+				_, _ = stored.RefreshK8sContext(*rotated, models.NewServerEvent(context.Background()), h.log)
+				return stored
+			})
+		}
+	}()
+
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("deadlock between ProbeReachability and UpdateContext(RefreshK8sContext)")
+	}
 }
 
 type remoteWithPersisterProvider struct {

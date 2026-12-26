@@ -200,25 +200,6 @@ func (p *notFoundProbeTestProvider) persistedEvent(i int) events.Event {
 	return p.persisted[i]
 }
 
-// nextEventAction is a stub machine action that emits one follow-up event
-// and never fails. It stands in for the real Register/Connect/NotFound
-// actions, which need a live cluster.
-type nextEventAction struct {
-	next machines.EventType
-}
-
-func (a *nextEventAction) ExecuteOnEntry(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
-	return machines.NoOp, nil, nil
-}
-
-func (a *nextEventAction) Execute(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
-	return a.next, nil, nil
-}
-
-func (a *nextEventAction) ExecuteOnExit(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
-	return machines.NoOp, nil, nil
-}
-
 // resolvingProbeAction simulates a cluster that came back: Discovery
 // succeeds, so the machine walks DISCOVERED -> REGISTERED -> CONNECTED and
 // the probe resolves the connection's unreachable condition.
