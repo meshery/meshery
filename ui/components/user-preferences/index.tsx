@@ -456,8 +456,14 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                             <CustomTooltip
                               title={copied === providerName ? 'Copied!' : 'Copy'}
                               placement="top"
+                              describeChild
                             >
                               <IconButton
+                                aria-label={
+                                  copied === providerName
+                                    ? 'Copied!'
+                                    : `Copy ${convertToTitleCase(providerName)}`
+                                }
                                 onClick={() => copyToClipboard(provider, providerName)}
                                 style={{ padding: '0.25rem', float: 'right' }}
                               >
