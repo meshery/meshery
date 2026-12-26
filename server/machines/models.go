@@ -239,10 +239,6 @@ func IsBackgroundDiscovery(ctx context.Context) bool {
 	return isDiscovery
 }
 
-func UpdateDiscoveryConnectionStatusIf(provider models.Provider, token string, connectionID core.Uuid, status connections.ConnectionStatus) (bool, *connections.Connection, error) {
-	return provider.UpdateConnectionStatusIf(token, connectionID, discoveryManagedStatuses, status)
-}
-
 // SendEvent returns events.Event and error. The func invoking SendEvent should handle the error and publish the event.
 // Wherever possible use the userID and systemID from context as the events can be created from other comps or actors and not only user actors.
 // In cases when the event is received as part of some other event and not explicitly created by an actor, use the userID and systemID of the actor who initially invoked the machine.
@@ -510,7 +506,7 @@ func (sm *StateMachine) SendEvent(ctx context.Context, eventType EventType, payl
 		// write: a user-initiated action must always be able to move the
 		// connection it was asked to move.
 		if originalEventType == Discovery {
-			applied, updated, uerr := UpdateDiscoveryConnectionStatusIf(sm.Provider, token, sm.ID, connections.ConnectionStatus(targetState))
+			applied, updated, uerr := sm.Provider.UpdateConnectionStatusIf(token, sm.ID, discoveryManagedStatuses, connections.ConnectionStatus(targetState))
 			if uerr != nil {
 				// An update error can be an ambiguous write (e.g. the
 				// database write succeeded, but a post-write read-back or
