@@ -28,6 +28,7 @@ vi.mock('../../../../utils/utils', () => ({
 }));
 
 import { buildPodColumns } from './pod-columns';
+import { getPodRestarts } from './pod-restarts';
 
 describe('buildPodColumns', () => {
   const cfg = buildPodColumns({
@@ -172,6 +173,83 @@ describe('buildPodColumns', () => {
     expect(restarts({ initContainerStatuses: null, containerStatuses: null })).toBe('0');
     expect(restarts(null)).toBe('0');
     expect(restarts()).toBe('0');
+  });
+
+  it('defaults missing restartCount values to zero for app, init, and sidecar containers', () => {
+    expect(
+      restarts({
+        containerStatuses: [{ name: 'app' }],
+      }),
+    ).toBe('0');
+    expect(
+      restarts({
+        containerStatuses: [{ name: 'app' }, { name: 'worker', restartCount: 2 }],
+      }),
+    ).toBe('2');
+    expect(
+      restarts(
+        {
+          conditions: [{ type: 'Initialized', status: 'False' }],
+          initContainerStatuses: [
+            { name: 'init', state: { waiting: { reason: 'CrashLoopBackOff' } } },
+          ],
+        },
+        { initContainers: [{ name: 'init' }] },
+      ),
+    ).toBe('0');
+    expect(
+      restarts(
+        {
+          conditions: [{ type: 'Initialized', status: 'True' }],
+          initContainerStatuses: [{ name: 'logs', started: true }],
+          containerStatuses: [{ name: 'app', restartCount: 1 }],
+        },
+        { initContainers: [{ name: 'logs', restartPolicy: 'Always' }] },
+      ),
+    ).toBe('1');
+  });
+
+  it('defaults non-numeric or non-finite restartCount values to zero', () => {
+    expect(
+      restarts({
+        containerStatuses: [
+          { name: 'app', restartCount: 'bad' },
+          { name: 'str-num', restartCount: '2' },
+          { name: 'null-count', restartCount: null },
+          { name: 'valid', restartCount: 3 },
+        ],
+      }),
+    ).toBe('3');
+    expect(
+      restarts(
+        {
+          conditions: [{ type: 'Initialized', status: 'False' }],
+          initContainerStatuses: [
+            {
+              name: 'init',
+              restartCount: 'bad',
+              state: { waiting: { reason: 'CrashLoopBackOff' } },
+            },
+          ],
+        },
+        { initContainers: [{ name: 'init' }] },
+      ),
+    ).toBe('0');
+    expect(
+      getPodRestarts('{"containerStatuses":[{"name":"overflow","restartCount":1e309}]}'),
+    ).toBe(0);
+    expect(
+      getPodRestarts(
+        '{"conditions":[{"type":"Initialized","status":"False"}],"initContainerStatuses":[{"name":"init","restartCount":1e309,"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}',
+        '{"initContainers":[{"name":"init"}]}',
+      ),
+    ).toBe(0);
+    expect(
+      getPodRestarts(
+        '{"conditions":[{"type":"Initialized","status":"True"}],"initContainerStatuses":[{"name":"logs","restartCount":1e309,"started":true}],"containerStatuses":[{"name":"app","restartCount":1}]}',
+        '{"initContainers":[{"name":"logs","restartPolicy":"Always"}]}',
+      ),
+    ).toBe(1);
   });
 
   it('uses the current Pod spec and status when table columns are reused', () => {
