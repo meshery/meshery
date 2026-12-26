@@ -128,6 +128,14 @@ func resolvePath(path []string, obj map[string]interface{}) []string {
 // for every matching array element. If the array is absent or empty, or if there are no
 // wildcards, it behaves consistently with resolvePath (defaults index to "0" or returns original path).
 func resolvePaths(path []string, obj map[string]interface{}) [][]string {
+	return resolvePathsWhere(path, func(prefix []string) interface{} {
+		return objectGetNested(obj, prefix, nil)
+	})
+}
+
+// resolvePathsWhere resolves wildcards ("_") using lookup to find the array at
+// each wildcard prefix, with the same fallback-to-"0" behavior as resolvePaths.
+func resolvePathsWhere(path []string, lookup func([]string) interface{}) [][]string {
 	wildcardIdx := -1
 	for i, p := range path {
 		if p == "_" {
@@ -143,7 +151,7 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 	prefix := path[:wildcardIdx]
 	suffix := path[wildcardIdx+1:]
 
-	val := objectGetNested(obj, prefix, nil)
+	val := lookup(prefix)
 	arr, ok := val.([]interface{})
 
 	if !ok || len(arr) == 0 {
@@ -151,7 +159,7 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 		concretePath = append(concretePath, prefix...)
 		concretePath = append(concretePath, "0")
 		concretePath = append(concretePath, suffix...)
-		return resolvePaths(concretePath, obj)
+		return resolvePathsWhere(concretePath, lookup)
 	}
 
 	var results [][]string
@@ -160,10 +168,24 @@ func resolvePaths(path []string, obj map[string]interface{}) [][]string {
 		concretePath = append(concretePath, prefix...)
 		concretePath = append(concretePath, strconv.Itoa(i))
 		concretePath = append(concretePath, suffix...)
-		subResolved := resolvePaths(concretePath, obj)
+		subResolved := resolvePathsWhere(concretePath, lookup)
 		results = append(results, subResolved...)
 	}
 	return results
+}
+
+// componentConfigMap normalizes a component configuration value to a generic map.
+func componentConfigMap(config interface{}) map[string]interface{} {
+	if config == nil {
+		return nil
+	}
+	if m, ok := config.(map[string]interface{}); ok {
+		return m
+	}
+	if m, err := toGenericMap(config); err == nil {
+		return m
+	}
+	return nil
 }
 
 // deepEqual does a deep comparison of two interface{} values.
