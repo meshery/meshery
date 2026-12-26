@@ -1110,6 +1110,21 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		return
 	}
 
+	// json.Unmarshal succeeds with nil when the provider returns JSON "null".
+	if pattern == nil {
+		err := ErrGetPattern(fmt.Errorf("design not found"))
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusNotFound)
+		return
+	}
+	// Fall back to the validated path UUID so downstream event builders never dereference a nil ID.
+	if pattern.ID == nil {
+		patternUUID := uuid.FromStringOrNil(patternID)
+		pattern.ID = &patternUUID
+	}
+
 	// publish a download event
 	downloadEvent := events.DesignDownloadEvent(*pattern.ID, pattern.Name, userID, systemID)
 	h.persistAndPublish(provider, token, userID, downloadEvent)
@@ -2021,6 +2036,20 @@ func (h *Handler) GetMesheryPatternHandler(
 		h.log.Error(ErrGetPattern(err))
 		writeMeshkitError(rw, ErrGetPattern(err), http.StatusInternalServerError)
 		return
+	}
+
+	// json.Unmarshal succeeds with nil when the provider returns JSON "null".
+	if pattern == nil {
+		err := ErrGetPattern(fmt.Errorf("design not found"))
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusNotFound)
+		return
+	}
+	// Fall back to the validated path UUID so downstream event builders never dereference a nil ID.
+	if pattern.ID == nil {
+		pattern.ID = &patternUUID
 	}
 
 	err = h.VerifyAndConvertToDesign(r.Context(), pattern, provider)
