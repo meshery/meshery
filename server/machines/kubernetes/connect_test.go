@@ -1705,3 +1705,369 @@ func TestConnectAction_RoutineSyncKeepsRunningFiltersWhenOverrideIsUnreadable(t 
 	}
 	machinectx.detachWG.Wait()
 }
+
+type nextEventAction struct {
+	next machines.EventType
+}
+
+func (a *nextEventAction) ExecuteOnEntry(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
+	return machines.NoOp, nil, nil
+}
+
+func (a *nextEventAction) Execute(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
+	return a.next, nil, nil
+}
+
+func (a *nextEventAction) ExecuteOnExit(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
+	return machines.NoOp, nil, nil
+}
+
+type mockConnectStatusProvider struct {
+	*mockConnectProvider
+}
+
+func (m *mockConnectStatusProvider) UpdateConnectionStatusIf(_ string, _ core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
+	if m.connection == nil {
+		return false, nil, nil
+	}
+	for _, fromStatus := range fromStatuses {
+		if m.connection.Status == fromStatus {
+			m.connection.Status = newStatus
+			copyConn := *m.connection
+			return true, &copyConn, nil
+		}
+	}
+	return false, nil, nil
+}
+
+func TestConnectAction_SkipsDisabledConnectionsAndPreservesDisconnectedState(t *testing.T) {
+	statuses := []connections.ConnectionStatus{
+		connections.DISCONNECTED,
+		connections.DELETED,
+		connections.IGNORED,
+		connections.MAINTENANCE,
+	}
+
+	for _, status := range statuses {
+		t.Run(string(status), func(t *testing.T) {
+			log, err := logger.New("test", logger.Options{})
+			if err != nil {
+				t.Fatalf("failed to create test logger: %v", err)
+			}
+
+			connID := uuid.Must(uuid.NewV4())
+			userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+			provider := &mockConnectProvider{
+				connection: &connections.Connection{
+					ID:     connID,
+					Kind:   "kubernetes",
+					Status: status,
+				},
+			}
+
+			mch := models.NewMesheryControllersHelper(
+				log,
+				controllers.OperatorDeploymentConfig{},
+				nil,
+				nil,
+				provider,
+				nil,
+			)
+			var libRuns atomic.Int32
+			mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+				libRuns.Add(1)
+				<-ctx.Done()
+				return nil
+			})
+
+			machinectx := &MachineCtx{
+				K8sContext: models.K8sContext{
+					ID:           "test-ctx-disabled",
+					Name:         "test-cluster",
+					ConnectionID: connID.String(),
+				},
+				MesheryCtrlsHelper: mch,
+				log:                log,
+				OperatorTracker:    models.NewOperatorTracker(true),
+			}
+			machinectx.SetDisconnected(true)
+			machinectx.setupLock.Lock()
+			epochBefore := machinectx.lifecycleEpoch
+			machinectx.setupLock.Unlock()
+
+			ctx := context.Background()
+			ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+			ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+			ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+			ca := &ConnectAction{}
+			nextEvent, evt, execErr := ca.Execute(ctx, machinectx, nil)
+			if execErr != nil {
+				t.Fatalf("expected nil error for %s connection, got: %v", status, execErr)
+			}
+			if nextEvent != machines.NoOp {
+				t.Fatalf("expected nextEvent NoOp for %s connection, got: %v", status, nextEvent)
+			}
+			if evt != nil {
+				t.Fatalf("expected nil event for %s connection, got: %+v", status, evt)
+			}
+
+			// Give any erroneously launched goroutine a chance to run before checking.
+			time.Sleep(50 * time.Millisecond)
+
+			if !machinectx.IsDisconnected() {
+				t.Fatalf("expected disconnected flag to remain true for %s connection", status)
+			}
+			if machinectx.LifecycleContext().Err() == nil {
+				t.Fatalf("expected lifecycle context to remain canceled for %s connection", status)
+			}
+			if machinectx.IsSetupInProgress() {
+				t.Fatalf("expected setupInProgress to remain false for %s connection", status)
+			}
+			machinectx.setupLock.Lock()
+			epochAfter := machinectx.lifecycleEpoch
+			machinectx.setupLock.Unlock()
+			if epochAfter != epochBefore {
+				t.Fatalf("lifecycleEpoch changed from %d to %d for %s connection", epochBefore, epochAfter, status)
+			}
+			if got := libRuns.Load(); got != 0 {
+				t.Fatalf("expected 0 embedded attaches for %s connection, got %d", status, got)
+			}
+		})
+	}
+}
+
+func TestConnectAction_NotFoundRecoveryStillStartsSetup(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system_settings: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	systemID := core.Uuid(uuid.Must(uuid.NewV4()))
+	provider := &mockConnectProvider{
+		connection: &connections.Connection{
+			ID:     connID,
+			Kind:   "kubernetes",
+			Status: connections.NOTFOUND,
+			Metadata: core.Map{
+				connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+			},
+		},
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		&database.Handler{DB: db, Mutex: &sync.Mutex{}},
+		models.NewBroadcaster("test"),
+		provider,
+		&systemID,
+	)
+	started := make(chan struct{}, 1)
+	stopped := make(chan struct{}, 1)
+	mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		select {
+		case stopped <- struct{}{}:
+		default:
+		}
+		return nil
+	})
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-notfound-recovery",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+			Cluster: map[string]interface{}{
+				"name":    "test-cluster",
+				"cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"},
+			},
+			Auth: map[string]interface{}{
+				"name": "test-user",
+				"user": map[string]interface{}{"token": "test-token"},
+			},
+			Server: "https://127.0.0.1:6443",
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	da := &DisconnectAction{}
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("expected NOTFOUND recovery connect to succeed, got: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for NOTFOUND recovery attach to start")
+	}
+
+	if _, _, err := da.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("cleanup disconnect failed: %v", err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for cleanup disconnect stop")
+	}
+	machinectx.detachWG.Wait()
+}
+
+func TestConnectAction_NilConnectionReturnsError(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	provider := &mockConnectProvider{connection: nil}
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-nil-conn",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+		log:             log,
+		OperatorTracker: models.NewOperatorTracker(true),
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	nextEvent, evt, execErr := ca.Execute(ctx, machinectx, nil)
+	if execErr == nil {
+		t.Fatal("expected error when provider returns nil connection, got nil")
+	}
+	if nextEvent != machines.NoOp {
+		t.Fatalf("expected nextEvent NoOp, got %v", nextEvent)
+	}
+	if evt == nil {
+		t.Fatal("expected non-nil error event")
+	}
+}
+
+func TestSendEvent_DiscoveryAfterDisconnectPreservesDisconnectedStateAndSkipsAttach(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	provider := &mockConnectStatusProvider{
+		mockConnectProvider: &mockConnectProvider{
+			connection: &connections.Connection{
+				ID:     connID,
+				Kind:   "kubernetes",
+				Status: connections.DISCONNECTED,
+			},
+		},
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		nil,
+		nil,
+		provider,
+		nil,
+	)
+	var libRuns atomic.Int32
+	mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		libRuns.Add(1)
+		<-ctx.Done()
+		return nil
+	})
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-ctx-sendevent-discovery-race",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+	machinectx.SetDisconnected(true)
+
+	inst := &machines.StateMachine{
+		ID:           connID,
+		UserID:       userUUID,
+		Name:         "kubernetes",
+		InitialState: machines.InitialState,
+		CurrentState: machines.InitialState,
+		Context:      machinectx,
+		Log:          log,
+		Provider:     provider,
+		States: machines.States{
+			machines.InitialState: {
+				Events: machines.Events{machines.Discovery: machines.DISCOVERED},
+			},
+			machines.DISCOVERED: {
+				Events: machines.Events{machines.Connect: machines.CONNECTED},
+				Action: &nextEventAction{next: machines.Connect},
+			},
+			machines.CONNECTED: {
+				Action: &ConnectAction{},
+			},
+		},
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	evt, sendErr := inst.SendEvent(ctx, machines.Discovery, nil)
+	if sendErr != nil {
+		t.Fatalf("expected nil error on rejected background discovery, got: %v", sendErr)
+	}
+	if evt != nil {
+		t.Fatalf("expected nil event on rejected background discovery, got: %+v", evt)
+	}
+
+	time.Sleep(50 * time.Millisecond)
+
+	if provider.connection.Status != connections.DISCONNECTED {
+		t.Fatalf("expected connection status to stay %s, got %s", connections.DISCONNECTED, provider.connection.Status)
+	}
+	if !machinectx.IsDisconnected() {
+		t.Fatal("expected machine context disconnected flag to stay true")
+	}
+	if machinectx.LifecycleContext().Err() == nil {
+		t.Fatal("expected machine context lifecycle context to remain canceled")
+	}
+	if inst.CurrentState != machines.InitialState {
+		t.Fatalf("expected machine CurrentState to roll back to %s, got %s", machines.InitialState, inst.CurrentState)
+	}
+	if got := libRuns.Load(); got != 0 {
+		t.Fatalf("expected 0 embedded attaches, got %d", got)
+	}
+}
