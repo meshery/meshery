@@ -41,6 +41,9 @@ var linkDocMeshValidate = map[string]string{
 	"caption": "Usage of mesheryctl adapter validate",
 }
 
+var validateUsageMsg = `Usage: mesheryctl adapter validate [mesh-name] [flags]
+Run 'mesheryctl adapter validate --help' to see detailed help message`
+
 // validateCmd represents the infrastructure validation command
 var validateCmd = &cobra.Command{
 	Use:   "validate",
@@ -54,6 +57,7 @@ mesheryctl adapter validate istio --adapter meshery-istio --spec smi
 	`,
 	Annotations: linkDocMeshValidate,
 	Long:        `Validate predefined conformance to different standard specifications`,
+	Args:        validateAdapterArgs(validateUsageMsg),
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		utils.Log.Info("Verifying prerequisites...")
 

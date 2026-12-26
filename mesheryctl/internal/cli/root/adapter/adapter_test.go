@@ -61,8 +61,8 @@ func TestParseAndValidateMesh(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "LINKERD", meshName)
 
-	// Multi-word positional args
-	err = parseAndValidateMesh(mctlCfg, []string{"cilium", "service", "mesh"})
+	// Multi-word mesh name passed as a single quoted arg
+	err = parseAndValidateMesh(mctlCfg, []string{"cilium service mesh"})
 	assert.NoError(t, err)
 	assert.Equal(t, "CILIUM_SERVICE_MESH", meshName)
 
