@@ -227,8 +227,10 @@ func (h *Handler) parseLoadTestIntParam(w http.ResponseWriter, q url.Values, nam
 
 // LoadTestHandler executes a performance load test with the provided parameters.
 // It parses and validates query parameters and performance profile metadata, safely writes
-// temporary CA certificate files when cert=true, ensures their file descriptors are closed
-// and unlinked upon exit, and invokes the underlying load generator.
+// temporary CA certificate files when cert=true, closes their file descriptors before
+// dispatch (keeping a guarded deferred close for earlier returns), unlinks them on early
+// exit, and transfers unlink ownership to the background worker once loadTestHelperHandler
+// hands off execution of the underlying load generator.
 func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
 	cleanUpFiles := make([]string, 0)
 
