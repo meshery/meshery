@@ -142,6 +142,19 @@ export function extractConnectionId(event: OperationsCenterMeshkitEvent): string
   return null;
 }
 
+function extractConnectionKind(event: OperationsCenterMeshkitEvent): string | null {
+  if (!event || !event.metadata || typeof event.metadata !== 'object') {
+    return null;
+  }
+  const raw =
+    event.metadata.connectionKind ?? event.metadata.connection_kind ?? event.metadata.kind;
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const normalized = raw.trim().toLowerCase();
+  return normalized || null;
+}
+
 function trackConnectionStatus(
   connectionStates: Map<string, string>,
   connectionId: string,
@@ -213,18 +226,20 @@ export function shouldNotifyEvent(
     const description = typeof event.description === 'string' ? event.description.trim() : '';
 
     // Rule 3: Suppress generic connection update notifications ("Connection updated." / "Connection <name> updated.")
-    // when action is update and severity is informational.
-    // In server/handlers/connections_handlers.go:688, UpdateConnectionById unconditionally emits
-    // "Connection %s updated." with Informational severity for all update calls.
-    // In the UI, direct mutation hooks (e.g. useUpdateConnectionMutation) already display user-facing
-    // toasts on mutation completion, and state-machine transitions emit specific lifecycle toasts
-    // ("kubernetes connection changed to ..."). Emitting toasts for generic updates creates redundant
-    // banner storms across both user-initiated and system reconciliations.
+    // when action is update and severity is informational for Kubernetes/unspecified connections.
+    // In server/handlers/connections_handlers.go, UpdateConnectionById broadcasts "Connection %s updated."
+    // via persistAndPublish, while the specific status event from NotifySmOfConnectionStatusChange is only
+    // persisted. Non-Kubernetes kinds have no state-machine lifecycle toast, so suppressing the generic update
+    // for them would drop their only live notification of a status change.
     // These events remain fully preserved in Redux store and Notification Center history.
+    const connectionKind = extractConnectionKind(event);
+    const isNonKubernetesConnection =
+      connectionKind !== null && connectionKind !== 'kubernetes';
     if (
       event.action === 'update' &&
       severity === 'informational' &&
-      GENERIC_CONNECTION_UPDATE_PATTERN.test(description)
+      GENERIC_CONNECTION_UPDATE_PATTERN.test(description) &&
+      !isNonKubernetesConnection
     ) {
       return false;
     }

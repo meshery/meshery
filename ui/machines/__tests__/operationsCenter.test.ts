@@ -1052,5 +1052,28 @@ describe('operationsCenter machine', () => {
       };
       expect(shouldNotifyEvent(evtConnected, map)).toBe(true);
     });
+
+    it('preserves generic update toasts for non-Kubernetes connections', () => {
+      const map = new Map<string, string>();
+      const nonK8sUpdate = {
+        category: 'connection',
+        action: 'update',
+        severity: 'informational',
+        actedUpon: 'conn-prom-1',
+        description: 'Connection Prometheus updated.',
+        metadata: { connection_kind: 'prometheus' },
+      };
+      expect(shouldNotifyEvent(nonK8sUpdate, map)).toBe(true);
+
+      const k8sGenericUpdate = {
+        category: 'connection',
+        action: 'update',
+        severity: 'informational',
+        actedUpon: 'conn-k8s-1',
+        description: 'Connection prod-cluster updated.',
+        metadata: { connection_kind: 'kubernetes' },
+      };
+      expect(shouldNotifyEvent(k8sGenericUpdate, map)).toBe(false);
+    });
   });
 });
