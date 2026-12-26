@@ -85,10 +85,10 @@ const VersionedModelComponentTree = ({
             versionedModelDef.id
           }.1`}
           labelText={`Components (${
-            componentsData.components ? componentsData.components.length : 0
+            componentsData?.components ? componentsData.components.length : 0
           })`}
         >
-          {componentsData.components &&
+          {componentsData?.components &&
             componentsData.components.map((component, subIndex) => {
               return (
                 <StyledTreeItem
