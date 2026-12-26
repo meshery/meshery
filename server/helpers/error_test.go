@@ -63,8 +63,11 @@ func TestDockerAdapterErrorMessages(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.err.Error(); !strings.Contains(got, tt.want) {
-				t.Fatalf("error message = %q, want it to contain %q", got, tt.want)
+			got := tt.err.Error()
+			if !strings.Contains(got, tt.want) ||
+				strings.Contains(got, "Kubernetes") ||
+				strings.Contains(got, "k8s") {
+				t.Fatalf("error message = %q, want it to contain %q and exclude Kubernetes-specific wording", got, tt.want)
 			}
 		})
 	}
