@@ -104,7 +104,7 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		}
 		return machines.NoOp, nil, nil
 	}
-	if machines.IsBackgroundDiscovery(ctx) {
+	if machines.IsBackgroundDiscovery(ctx) && provider.GetProviderType() == models.LocalProviderType {
 		applied, _, err := provider.UpdateConnectionStatusIf(token, connectionID, []connections.ConnectionStatus{connection.Status}, connection.Status)
 		if err != nil {
 			errStatus := ErrConnectAction(err)

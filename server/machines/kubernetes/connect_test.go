@@ -26,9 +26,17 @@ import (
 type mockConnectProvider struct {
 	models.Provider
 	connection    *connections.Connection
+	providerType  models.ProviderType
 	onLookup      func()
 	lookup        func() (*connections.Connection, error)
 	onSystemEvent func(events.Event)
+}
+
+func (m *mockConnectProvider) GetProviderType() models.ProviderType {
+	if m.providerType == "" {
+		return models.LocalProviderType
+	}
+	return m.providerType
 }
 
 func (m *mockConnectProvider) GetConnectionByID(token string, id core.Uuid) (*connections.Connection, int, error) {
@@ -1724,9 +1732,11 @@ func (a *nextEventAction) ExecuteOnExit(context.Context, interface{}, interface{
 
 type mockConnectStatusProvider struct {
 	*mockConnectProvider
+	updateIfFromStatuses [][]connections.ConnectionStatus
 }
 
 func (m *mockConnectStatusProvider) UpdateConnectionStatusIf(_ string, _ core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
+	m.updateIfFromStatuses = append(m.updateIfFromStatuses, append([]connections.ConnectionStatus(nil), fromStatuses...))
 	if m.connection == nil {
 		return false, nil, nil
 	}
@@ -1738,6 +1748,136 @@ func (m *mockConnectStatusProvider) UpdateConnectionStatusIf(_ string, _ core.Uu
 		}
 	}
 	return false, nil, nil
+}
+
+func TestConnectAction_DiscoveryPreflightCASIsLocalOnly(t *testing.T) {
+	providerTypes := []models.ProviderType{models.LocalProviderType, models.RemoteProviderType}
+	for _, providerType := range providerTypes {
+		t.Run(string(providerType), func(t *testing.T) {
+			log, err := logger.New("test", logger.Options{})
+			if err != nil {
+				t.Fatalf("failed to create test logger: %v", err)
+			}
+
+			connID := uuid.Must(uuid.NewV4())
+			userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+			provider := &mockConnectStatusProvider{
+				mockConnectProvider: &mockConnectProvider{
+					providerType: providerType,
+					connection: &connections.Connection{
+						ID:     connID,
+						Kind:   "kubernetes",
+						Status: connections.CONNECTED,
+						Metadata: core.Map{
+							connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+						},
+					},
+				},
+			}
+
+			mch := models.NewMesheryControllersHelper(
+				log,
+				controllers.OperatorDeploymentConfig{},
+				nil,
+				nil,
+				provider,
+				nil,
+			)
+			started := make(chan struct{}, 1)
+			stopped := make(chan struct{}, 1)
+			mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				select {
+				case stopped <- struct{}{}:
+				default:
+				}
+				return nil
+			})
+
+			machinectx := &MachineCtx{
+				K8sContext: models.K8sContext{
+					ID:           "test-ctx-discovery-provider-type",
+					Name:         "test-cluster",
+					ConnectionID: connID.String(),
+					Cluster: map[string]interface{}{
+						"name":    "test-cluster",
+						"cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"},
+					},
+					Auth: map[string]interface{}{
+						"name": "test-user",
+						"user": map[string]interface{}{"token": "test-token"},
+					},
+					Server: "https://127.0.0.1:6443",
+				},
+				MesheryCtrlsHelper: mch,
+				log:                log,
+				OperatorTracker:    models.NewOperatorTracker(true),
+			}
+
+			inst := &machines.StateMachine{
+				ID:           connID,
+				UserID:       userUUID,
+				Name:         "kubernetes",
+				InitialState: machines.InitialState,
+				CurrentState: machines.InitialState,
+				Context:      machinectx,
+				Log:          log,
+				Provider:     provider,
+				States: machines.States{
+					machines.InitialState: {
+						Events: machines.Events{machines.Discovery: machines.DISCOVERED},
+					},
+					machines.DISCOVERED: {
+						Events: machines.Events{machines.Connect: machines.CONNECTED},
+						Action: &nextEventAction{next: machines.Connect},
+					},
+					machines.CONNECTED: {
+						Action: &ConnectAction{},
+					},
+				},
+			}
+
+			ctx := context.Background()
+			ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+			ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+			ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+			if _, err := inst.SendEvent(ctx, machines.Discovery, nil); err != nil {
+				t.Fatalf("expected Discovery to complete, got: %v", err)
+			}
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for Discovery setup to start")
+			}
+
+			expectedCalls := 1
+			if providerType == models.LocalProviderType {
+				expectedCalls++
+			}
+			if got := len(provider.updateIfFromStatuses); got != expectedCalls {
+				t.Fatalf("expected %d conditional status checks, got %d", expectedCalls, got)
+			}
+			if providerType == models.LocalProviderType && len(provider.updateIfFromStatuses[0]) != 1 {
+				t.Fatalf("expected local preflight check to compare the observed status, got %v", provider.updateIfFromStatuses[0])
+			}
+
+			da := &DisconnectAction{}
+			if _, _, err := da.Execute(ctx, machinectx, nil); err != nil {
+				t.Fatalf("cleanup disconnect failed: %v", err)
+			}
+			select {
+			case <-stopped:
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for Discovery setup to stop")
+			}
+			machinectx.detachWG.Wait()
+		})
+	}
 }
 
 func TestConnectAction_SkipsDisabledConnectionsAndPreservesDisconnectedState(t *testing.T) {
