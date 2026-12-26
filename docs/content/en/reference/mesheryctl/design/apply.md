@@ -61,7 +61,7 @@ mesheryctl design apply -f [file | URL] --contexts all
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --contexts string   Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes'), or 'all' for every cluster connected to this Meshery Server
+      --contexts string   Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes') or Kubernetes context IDs, or 'all' for every cluster connected to this Meshery Server
   -f, --file string       Path to design file
   -h, --help              help for apply
       --skip-save         Skip saving a design

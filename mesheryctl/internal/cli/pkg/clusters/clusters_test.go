@@ -15,7 +15,9 @@
 package clusters
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -235,12 +237,11 @@ func TestSelectAcrossPages(t *testing.T) {
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
 	utils.TokenFlag = utils.GetToken(t)
 
-	// 101 connections over two pages, and 30 contexts over two pages.
-	mockAPI(t, http.MethodGet, ctx.BaseURL+"/api/integrations/connections?kind=kubernetes&status=connected&pagesize=all",
-		http.StatusOK, `{"page":0,"pageSize":100,"totalCount":101,"connections":[`+
-			`{"id":"3f2504e0-4f89-41d3-9a0c-0305e82c3301","name":"east"}]}`)
-	mockAPI(t, http.MethodGet, ctx.BaseURL+"/api/integrations/connections?kind=kubernetes&status=connected&pagesize=all&page=1",
-		http.StatusOK, `{"page":1,"pageSize":100,"totalCount":101,"connections":[`+
+	// 30 contexts over two pages of 25. The connections API answers
+	// `pagesize=all` with the whole filtered list in one response.
+	mockAPI(t, http.MethodGet, ctx.BaseURL+"/"+connectionsPathQuery,
+		http.StatusOK, `{"page":0,"pageSize":2,"totalCount":2,"connections":[`+
+			`{"id":"3f2504e0-4f89-41d3-9a0c-0305e82c3301","name":"east"},`+
 			`{"id":"9e107d9d-372b-4b55-9c1c-2d3f7a1b2c4d","name":"west"}]}`)
 	mockAPI(t, http.MethodGet, ctx.BaseURL+"/api/system/kubernetes/contexts?pagesize=25&page=0",
 		http.StatusOK, `{"page":0,"pageSize":25,"totalCount":30,"contexts":[`+
@@ -259,6 +260,47 @@ func TestSelectAcrossPages(t *testing.T) {
 	assert.Equal(t, "west-context-id", targets[1].ContextID)
 	assert.Equal(t, "east", targets[0].Name)
 	assert.Equal(t, "https://east.example.com:6443", targets[0].Server)
+}
+
+// TestConnectedReadsMoreConnectionsThanOneProviderPage pins the connections API
+// contract behind `pagesize=all`: the response carries the complete filtered
+// list, so a listing longer than one provider page resolves from a single
+// request instead of being re-enumerated page by page.
+func TestConnectedReadsMoreConnectionsThanOneProviderPage(t *testing.T) {
+	ctx := utils.InitTestEnvironment(t)
+	t.Cleanup(func() { utils.StopMockery(t) })
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	const count = 250
+	connectionID := func(i int) string { return fmt.Sprintf("3f2504e0-4f89-41d3-9a0c-%012d", i) }
+
+	connections := make([]string, count)
+	for i := range connections {
+		connections[i] = fmt.Sprintf(`{"id":%q,"name":"cluster-%d"}`, connectionID(i), i)
+	}
+	mockAPI(t, http.MethodGet, ctx.BaseURL+"/"+connectionsPathQuery, http.StatusOK,
+		fmt.Sprintf(`{"page":0,"pageSize":%d,"totalCount":%d,"connections":[%s]}`, count, count, strings.Join(connections, ",")))
+
+	for page := 0; page*contextsPageSize < count; page++ {
+		var contexts []string
+		for i := page * contextsPageSize; i < count && i < (page+1)*contextsPageSize; i++ {
+			contexts = append(contexts, fmt.Sprintf(
+				`{"id":"context-%d","name":"cluster-%d","server":"https://cluster-%d.example.com:6443","connectionId":%q}`,
+				i, i, i, connectionID(i)))
+		}
+		mockAPI(t, http.MethodGet, fmt.Sprintf("%s/%s?pagesize=%d&page=%d", ctx.BaseURL, contextsPath, contextsPageSize, page),
+			http.StatusOK, fmt.Sprintf(`{"page":%d,"pageSize":%d,"totalCount":%d,"contexts":[%s]}`,
+				page, contextsPageSize, count, strings.Join(contexts, ",")))
+	}
+
+	cmd := newCommand()
+	require.NoError(t, cmd.Flags().Set("contexts", "all"))
+	targets, err := Select(cmd)
+	require.NoError(t, err)
+
+	require.Len(t, targets, count)
+	assert.Equal(t, 1, httpmock.GetCallCountInfo()[http.MethodGet+" "+ctx.BaseURL+"/"+connectionsPathQuery])
 }
 
 func TestQuery(t *testing.T) {

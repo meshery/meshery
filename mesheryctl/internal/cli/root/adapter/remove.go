@@ -32,13 +32,13 @@ var (
 		Long:  `Remove cloud and cloud native infrastructure from the Kubernetes clusters selected with --contexts.`,
 		Example: `
 // Remove Linkerd deployment
-mesheryctl adapter remove linkerd
+mesheryctl adapter remove linkerd --contexts [connection-id]
 
 // Remove Linkerd without an interactive prompt
-mesheryctl adapter remove linkerd --yes
+mesheryctl adapter remove linkerd --contexts [connection-id] --yes
 
 // Remove a Linkerd control plane found under a specific namespace (linkerd-ns)
-mesheryctl adapter remove linkerd --namespace linkerd-ns
+mesheryctl adapter remove linkerd --contexts [connection-id] --namespace linkerd-ns
 		`,
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			utils.Log.Info("Verifying prerequisites...")

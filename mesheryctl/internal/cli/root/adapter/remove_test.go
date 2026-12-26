@@ -154,8 +154,8 @@ func TestRemoveMeshConfirmation(t *testing.T) {
 	const removalPrompt = "Adapter 'linkerd' will be removed from 2 Kubernetes cluster(s): east (https://east.example.com:6443), west (https://west.example.com:6443)."
 	for _, tc := range []struct {
 		name, input, connections, flag, wantError string
-		wantPosts                              int
-		wantPrompt                             bool
+		wantPosts                                 int
+		wantPrompt                                bool
 	}{
 		{name: "decline", input: "n\n", connections: clustersConnectionsBody, wantPrompt: true},
 		{name: "yes", flag: "--yes", connections: clustersConnectionsBody, wantPosts: 1},

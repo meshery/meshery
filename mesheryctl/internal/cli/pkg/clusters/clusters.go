@@ -37,14 +37,13 @@ type Target struct {
 
 const (
 	connectionsPath  = "api/integrations/connections?kind=kubernetes&status=connected&pagesize=all"
-	connectionsPage  = 100 // Meshery Server caps a page at 100 whatever pagesize asks for.
 	contextsPath     = "api/system/kubernetes/contexts"
 	contextsPageSize = 25
 )
 
 // AddFlag registers the --contexts flag on cmd.
 func AddFlag(cmd *cobra.Command) {
-	cmd.Flags().String("contexts", "", "Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes'), or 'all' for every cluster connected to this Meshery Server")
+	cmd.Flags().String("contexts", "", "Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes') or Kubernetes context IDs, or 'all' for every cluster connected to this Meshery Server")
 }
 
 // Select resolves --contexts against the clusters connected to this Meshery
@@ -119,35 +118,32 @@ func (t Target) server() string {
 // matches `contexts` against. The deprecated contexts endpoint is scoped to
 // this server and returns that ID with the API server URL, but has no status
 // filter, so only its connected entries are kept.
+//
+// `pagesize=all` makes the connections API assemble the complete filtered list
+// into one response, so it is requested once.
 func connected() ([]Target, error) {
 	contexts, err := serverContexts()
 	if err != nil {
 		return nil, err
 	}
 
+	result, err := api.Fetch[connection.ConnectionPage](connectionsPath)
+	if err != nil {
+		return nil, err
+	}
+
 	var targets []Target
-	requestPath := connectionsPath
-	for page := 0; ; page++ {
-		result, err := api.Fetch[connection.ConnectionPage](requestPath)
-		if err != nil {
-			return nil, err
+	for _, conn := range result.Connections {
+		context, ok := contexts[conn.ID.String()]
+		if !ok {
+			continue
 		}
-		for _, conn := range result.Connections {
-			context, ok := contexts[conn.ID.String()]
-			if !ok {
-				continue
-			}
-			targets = append(targets, Target{
-				ContextID:    context.ID,
-				ConnectionID: conn.ID.String(),
-				Name:         conn.Name,
-				Server:       context.Server,
-			})
-		}
-		if len(result.Connections) == 0 || (page+1)*connectionsPage >= result.TotalCount {
-			break
-		}
-		requestPath = fmt.Sprintf("%s&page=%d", connectionsPath, page+1)
+		targets = append(targets, Target{
+			ContextID:    context.ID,
+			ConnectionID: conn.ID.String(),
+			Name:         conn.Name,
+			Server:       context.Server,
+		})
 	}
 	return targets, nil
 }

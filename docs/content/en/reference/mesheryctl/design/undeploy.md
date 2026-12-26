@@ -61,7 +61,7 @@ mesheryctl design undeploy -f [file | URL] --contexts all --yes
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --contexts string   Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes'), or 'all' for every cluster connected to this Meshery Server
+      --contexts string   Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes') or Kubernetes context IDs, or 'all' for every cluster connected to this Meshery Server
   -f, --file string       Path to design file or URL
   -h, --help              help for undeploy
   -y, --yes               (optional) assume yes for user interactive prompts.

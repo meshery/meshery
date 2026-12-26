@@ -70,7 +70,7 @@ mesheryctl adapter deploy linkerd --contexts all --watch
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --contexts string    Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes'), or 'all' for every cluster connected to this Meshery Server
+      --contexts string    Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes') or Kubernetes context IDs, or 'all' for every cluster connected to this Meshery Server
   -h, --help               help for deploy
   -n, --namespace string   Kubernetes namespace to be used for deploying the validation tests and sample workload (default "default")
   -t, --token string       Path to token for authenticating to Meshery API

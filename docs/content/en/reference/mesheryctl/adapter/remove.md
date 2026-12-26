@@ -30,7 +30,7 @@ Remove Linkerd deployment
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl adapter remove linkerd
+mesheryctl adapter remove linkerd --contexts [connection-id]
 
 </div>
 </div>
@@ -40,7 +40,7 @@ Remove Linkerd without an interactive prompt
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl adapter remove linkerd --yes
+mesheryctl adapter remove linkerd --contexts [connection-id] --yes
 
 </div>
 </div>
@@ -50,7 +50,7 @@ Remove a Linkerd control plane found under a specific namespace (linkerd-ns)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl adapter remove linkerd --namespace linkerd-ns
+mesheryctl adapter remove linkerd --contexts [connection-id] --namespace linkerd-ns
 
 </div>
 </div>
@@ -60,7 +60,7 @@ mesheryctl adapter remove linkerd --namespace linkerd-ns
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --contexts string    Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes'), or 'all' for every cluster connected to this Meshery Server
+      --contexts string    Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes') or Kubernetes context IDs, or 'all' for every cluster connected to this Meshery Server
   -h, --help               help for remove
   -n, --namespace string   Kubernetes namespace where the mesh is deployed (default "default")
   -y, --yes                (optional) assume yes for user interactive prompts.

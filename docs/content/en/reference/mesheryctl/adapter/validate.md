@@ -51,7 +51,7 @@ mesheryctl adapter validate istio --adapter meshery-istio --spec smi --contexts 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
   -a, --adapter string    (Required) Adapter to use for validation (default "meshery-nsm")
-      --contexts string   Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes'), or 'all' for every cluster connected to this Meshery Server
+      --contexts string   Kubernetes clusters to target: comma-separated connection IDs (see 'mesheryctl connection list --kind kubernetes') or Kubernetes context IDs, or 'all' for every cluster connected to this Meshery Server
   -h, --help              help for validate
   -s, --spec string       (Required) specification to be used for conformance test (smi/istio-vet) (default "smi")
   -t, --token string      Path to token for authenticating to Meshery API
