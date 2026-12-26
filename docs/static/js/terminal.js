@@ -96,33 +96,26 @@ function inView(containerName) {
  
          this.container.setAttribute('data-termynal', '');
          this.container.innerHTML = '';
-         var divIndex = this.container.id;
-         var self = this;
-
-         if(inView(divIndex)){
-            animatedTerminal.push(divIndex);
-            self.start();
+         const divIndex = this.container.id;
+         if (inView(divIndex)) {
+             animatedTerminal.push(divIndex);
+             this.start();
+             return;
          }
-         // scroll eventlistiner for mobile view
-         $(document.body).on('touchmove', mobilescroll);
-         // mobile view function
-         function mobilescroll(){ 
-            
-            if (inView(divIndex) && !animatedTerminal.includes(divIndex)) {
-                animatedTerminal.push(divIndex);
-                self.start();    
-                }
-        } 
 
-         // scroll eventlistiner function for window view
-         document.addEventListener('scroll',function(){
-            
-            if (inView(divIndex) && !animatedTerminal.includes(divIndex)) {
-                animatedTerminal.push(divIndex);
-                self.start();    
-                }
-         });
+         const startWhenVisible = () => {
+             const started = animatedTerminal.includes(divIndex);
+             if (!started && !inView(divIndex)) return;
 
+             document.removeEventListener('scroll', startWhenVisible);
+             document.body.removeEventListener('touchmove', startWhenVisible);
+             if (started) return;
+             animatedTerminal.push(divIndex);
+             this.start();
+         };
+
+         document.addEventListener('scroll', startWhenVisible);
+         document.body.addEventListener('touchmove', startWhenVisible, { passive: true });
      }
  
      /**
