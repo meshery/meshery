@@ -92,6 +92,7 @@ vi.mock('./styles', () => ({
 }));
 
 import { ValidateDesign, ValidationResults } from './ValidateDesign';
+import { designValidatorCommands } from '../../../machines/validator/designValidator';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -287,5 +288,39 @@ describe('ValidateDesign error deep links', () => {
     expect(errors[0]).not.toHaveAttribute('role');
     fireEvent.click(errors[0]);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('validates only once on mount even when design or validationMachine changes while mounted', () => {
+    const send = vi.fn();
+    const validationMachine = { send };
+    const initialDesign = { name: 'D1' };
+    const { rerender } = render(
+      <ValidateDesign
+        design={initialDesign}
+        currentNodeId="c1"
+        validationMachine={validationMachine}
+      />,
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(designValidatorCommands.validateDesignSchema).toHaveBeenCalledTimes(1);
+    expect(designValidatorCommands.validateDesignSchema).toHaveBeenCalledWith({
+      design: initialDesign,
+    });
+
+    rerender(
+      <ValidateDesign
+        design={{ name: 'D2' }}
+        currentNodeId="c1"
+        validationMachine={validationMachine}
+      />,
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(designValidatorCommands.validateDesignSchema).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ValidateDesign design={{ name: 'D2' }} currentNodeId="c1" validationMachine={{ send }} />,
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(designValidatorCommands.validateDesignSchema).toHaveBeenCalledTimes(1);
   });
 });
