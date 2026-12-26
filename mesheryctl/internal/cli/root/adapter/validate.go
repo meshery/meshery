@@ -54,7 +54,7 @@ mesheryctl adapter validate [mesh name] --adapter [name of the adapter] --token 
 mesheryctl adapter validate istio --adapter meshery-istio --spec smi --contexts [connection-id]
 	`,
 	Annotations: linkDocMeshValidate,
-	Long:        `Validate predefined conformance to different standard specifications`,
+	Long:        `Validate predefined conformance to different standard specifications on the Kubernetes clusters selected with --contexts`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		utils.Log.Info("Verifying prerequisites...")
 

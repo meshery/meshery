@@ -14,7 +14,7 @@ Undeploy design
 
 ## Synopsis
 
-Undeploy design will trigger undeploy of design by ID or from a file or URL.
+Undeploy design will trigger undeploy of design by ID or from a file or URL, from the Kubernetes clusters selected with --contexts.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>

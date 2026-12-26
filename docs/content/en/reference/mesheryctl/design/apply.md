@@ -14,7 +14,7 @@ Apply design file
 
 ## Synopsis
 
-Apply design will trigger deploy of the design file.
+Apply design will trigger deploy of the design file to the Kubernetes clusters selected with --contexts.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>

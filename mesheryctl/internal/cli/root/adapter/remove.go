@@ -29,7 +29,7 @@ var (
 	removeCmd = &cobra.Command{
 		Use:   "remove",
 		Short: "Remove cloud and cloud native infrastructure",
-		Long:  `Remove cloud and cloud native infrastructure from every connected Kubernetes cluster.`,
+		Long:  `Remove cloud and cloud native infrastructure from the Kubernetes clusters selected with --contexts.`,
 		Example: `
 // Remove Linkerd deployment
 mesheryctl adapter remove linkerd

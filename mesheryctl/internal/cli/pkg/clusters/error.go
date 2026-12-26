@@ -46,12 +46,11 @@ func ErrNoConnectedClusters() error {
 func ErrClusterSelection(reason string, available []Target) error {
 	return errors.New(ErrClusterSelectionCode, errors.Alert,
 		[]string{"No Kubernetes cluster was selected to act on"},
-		[]string{reason},
+		// MeshKit joins the parts of a list with "." and no space, so the
+		// available clusters go into the same entry as the reason.
+		[]string{reason + ". " + availableClusters(available)},
 		[]string{"No cluster was named with --contexts, or a named cluster is not connected to this Meshery Server"},
-		[]string{
-			"Pass --contexts with one or more connection IDs from 'mesheryctl connection list --kind kubernetes', or 'all' for every connected cluster",
-			availableClusters(available),
-		})
+		[]string{"Pass --contexts with one or more connection IDs from 'mesheryctl connection list --kind kubernetes', or 'all' for every connected cluster"})
 }
 
 func availableClusters(available []Target) string {

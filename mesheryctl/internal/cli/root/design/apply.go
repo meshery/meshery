@@ -48,7 +48,7 @@ var linkDocPatternApply = map[string]string{
 var applyCmd = &cobra.Command{
 	Use:   "apply",
 	Short: "Apply design file",
-	Long: `Apply design will trigger deploy of the design file.
+	Long: `Apply design will trigger deploy of the design file to the Kubernetes clusters selected with --contexts.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/apply`,
 	Example: `
 // apply a design file

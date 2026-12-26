@@ -189,20 +189,29 @@ func resolve(value string, available []Target) ([]Target, error) {
 			}
 		}
 	}
-	if len(values) == 1 && strings.EqualFold(strings.TrimSpace(values[0]), "all") {
-		return available, nil
+
+	named := make([]string, 0, len(values))
+	for _, raw := range values {
+		if entry := strings.TrimSpace(raw); entry != "" {
+			named = append(named, entry)
+		}
+	}
+	if len(named) == 1 && strings.EqualFold(named[0], "all") {
+		named = named[:0]
+		for _, target := range available {
+			named = append(named, target.ConnectionID)
+		}
+	}
+	if len(named) == 0 {
+		return nil, ErrClusterSelection("--contexts is required", available)
 	}
 
 	var targets []Target
 	seen := map[string]bool{}
-	for _, raw := range values {
-		named := strings.TrimSpace(raw)
-		if named == "" {
-			continue
-		}
-		target, ok := find(named, available)
+	for _, entry := range named {
+		target, ok := find(entry, available)
 		if !ok {
-			return nil, ErrClusterSelection(fmt.Sprintf("no connected Kubernetes cluster matches %q", named), available)
+			return nil, ErrClusterSelection(fmt.Sprintf("no connected Kubernetes cluster matches %q", entry), available)
 		}
 		if target.ContextID == "" {
 			return nil, ErrClusterSelection(fmt.Sprintf("cluster %q has no Kubernetes context ID, so Meshery Server cannot target it", target.Name), available)
@@ -212,6 +221,9 @@ func resolve(value string, available []Target) ([]Target, error) {
 		}
 		seen[target.ContextID] = true
 		targets = append(targets, target)
+	}
+	if len(targets) == 0 {
+		return nil, ErrClusterSelection("--contexts is required", available)
 	}
 	return targets, nil
 }

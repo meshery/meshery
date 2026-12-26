@@ -14,7 +14,7 @@ Validate conformance to predefined standards
 
 ## Synopsis
 
-Validate predefined conformance to different standard specifications
+Validate predefined conformance to different standard specifications on the Kubernetes clusters selected with --contexts
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

@@ -14,7 +14,7 @@ Remove cloud and cloud native infrastructure
 
 ## Synopsis
 
-Remove cloud and cloud native infrastructure from every connected Kubernetes cluster.
+Remove cloud and cloud native infrastructure from the Kubernetes clusters selected with --contexts.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

@@ -10,11 +10,11 @@ aliases:
 
 # mesheryctl adapter deploy
 
-Deploy infrastructure to the connected Kubernetes clusters
+Deploy infrastructure to the selected Kubernetes clusters
 
 ## Synopsis
 
-Deploy infrastructure to every Kubernetes cluster connected to Meshery Server
+Deploy infrastructure to the Kubernetes clusters selected with --contexts
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

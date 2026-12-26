@@ -34,8 +34,8 @@ var (
 	meshName  string
 	deployCmd = &cobra.Command{
 		Use:   "deploy",
-		Short: "Deploy infrastructure to the connected Kubernetes clusters",
-		Long:  `Deploy infrastructure to every Kubernetes cluster connected to Meshery Server`,
+		Short: "Deploy infrastructure to the selected Kubernetes clusters",
+		Long:  `Deploy infrastructure to the Kubernetes clusters selected with --contexts`,
 		Example: `
 // Deploy infrastructure interactively in the default namespace
 mesheryctl adapter deploy --contexts [connection-id]

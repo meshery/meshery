@@ -79,6 +79,22 @@ func TestSelect(t *testing.T) {
 			wantErr:     "--contexts is required",
 		},
 		{
+			name:        "only separators are rejected",
+			contexts:    twoContexts,
+			contextsURL: "api/system/kubernetes/contexts?pagesize=25&page=0",
+			value:       " , ",
+			wantErr:     "--contexts is required",
+		},
+		{
+			name: "all is rejected when a listed cluster has no context ID",
+			contexts: `{"page":0,"pageSize":25,"totalCount":2,"contexts":[` +
+				`{"id":"","name":"east","connectionId":"3f2504e0-4f89-41d3-9a0c-0305e82c3301"},` +
+				`{"id":"west-context-id","name":"west","connectionId":"9e107d9d-372b-4b55-9c1c-2d3f7a1b2c4d"}]}`,
+			contextsURL: "api/system/kubernetes/contexts?pagesize=25&page=0",
+			value:       "all",
+			wantErr:     `cluster "east" has no Kubernetes context ID`,
+		},
+		{
 			name:        "unknown connection ID is rejected",
 			contexts:    twoContexts,
 			contextsURL: "api/system/kubernetes/contexts?pagesize=25&page=0",

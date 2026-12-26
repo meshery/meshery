@@ -35,7 +35,7 @@ import (
 var deleteCmd = &cobra.Command{
 	Use:   "delete",
 	Short: "Delete design file",
-	Long: `delete design file will trigger deletion of the design file.
+	Long: `delete design file will trigger deletion of the design file from the Kubernetes clusters selected with --contexts.
 	When a positional target is passed, it is resolved with the following precedence:
 	1. Existing local file path
 	2. Remote URL
