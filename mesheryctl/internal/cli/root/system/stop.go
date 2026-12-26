@@ -24,6 +24,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
 	apiextension "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
@@ -329,11 +330,15 @@ func invokeDeleteCRs(ctx context.Context, client *meshkitkube.Client) error {
 
 // deleteCRs delete the specified CR instance in the clusters
 func deleteCR(ctx context.Context, resourceName, instanceName string, client *meshkitkube.Client) error {
-	return client.DynamicKubeClient.Resource(schema.GroupVersionResource{
+	err := client.DynamicKubeClient.Resource(schema.GroupVersionResource{
 		Group:    v1alpha1.GroupVersion.Group,
 		Version:  v1alpha1.GroupVersion.Version,
 		Resource: resourceName,
 	}).Namespace(utils.MesheryNamespace).Delete(ctx, instanceName, metav1.DeleteOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 // invokeDeleteCRs is a wrapper of deleteCRD to delete CRDs (brokers and meshsyncs)
@@ -381,7 +386,11 @@ func invokeDeleteCRDs(ctx context.Context) error {
 
 // deleteCRs delete the specified CRD in the clusters
 func deleteCRD(ctx context.Context, name string, client *apiextension.Clientset) error {
-	return client.ApiextensionsV1().CustomResourceDefinitions().Delete(ctx, name, metav1.DeleteOptions{})
+	err := client.ApiextensionsV1().CustomResourceDefinitions().Delete(ctx, name, metav1.DeleteOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 func deleteNs(ctx context.Context, ns string, client *kubernetes.Clientset) error {

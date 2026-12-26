@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,6 +41,103 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
+
+func TestStopCleanupTreatsNotFoundAsSuccess(t *testing.T) {
+	var mu sync.Mutex
+	var deletes []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodDelete {
+			mu.Lock()
+			deletes = append(deletes, r.URL.Path)
+			mu.Unlock()
+		}
+		if r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/namespaces/meshery/brokers/meshery-broker") ||
+			r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/customresourcedefinitions/brokers.meshery.io") {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Success"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := &rest.Config{Host: server.URL}
+	dynamicClient, err := dynamic.NewForConfig(cfg)
+	require.NoError(t, err)
+	meshkitClient := &meshkitkube.Client{DynamicKubeClient: dynamicClient}
+
+	t.Run("missing broker CR does not stop meshsync CR cleanup", func(t *testing.T) {
+		mu.Lock()
+		deletes = nil
+		mu.Unlock()
+
+		require.NoError(t, invokeDeleteCRs(context.Background(), meshkitClient))
+
+		mu.Lock()
+		got := append([]string(nil), deletes...)
+		mu.Unlock()
+		require.Len(t, got, 2)
+		assert.True(t, strings.HasSuffix(got[0], "/namespaces/meshery/brokers/meshery-broker"))
+		assert.True(t, strings.HasSuffix(got[1], "/namespaces/meshery/meshsyncs/meshery-meshsync"))
+	})
+
+	t.Run("missing broker CRD does not stop meshsync CRD cleanup", func(t *testing.T) {
+		kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
+		kubeconfig := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`, server.URL)
+		require.NoError(t, os.WriteFile(kubeconfigPath, []byte(kubeconfig), 0o600))
+		t.Setenv("KUBECONFIG", kubeconfigPath)
+		t.Setenv("KUBERNETES_SERVICE_HOST", "")
+		t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+		mu.Lock()
+		deletes = nil
+		mu.Unlock()
+
+		require.NoError(t, invokeDeleteCRDs(context.Background()))
+
+		mu.Lock()
+		got := append([]string(nil), deletes...)
+		mu.Unlock()
+		require.Len(t, got, 2)
+		assert.True(t, strings.HasSuffix(got[0], "/customresourcedefinitions/brokers.meshery.io"))
+		assert.True(t, strings.HasSuffix(got[1], "/customresourcedefinitions/meshsyncs.meshery.io"))
+	})
+}
+
+func TestStopCleanupPreservesDeleteErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"InternalError","message":"delete failed","code":500}`))
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := &rest.Config{Host: server.URL}
+	dynamicClient, err := dynamic.NewForConfig(cfg)
+	require.NoError(t, err)
+	crdClient, err := apiextension.NewForConfig(cfg)
+	require.NoError(t, err)
+	meshkitClient := &meshkitkube.Client{DynamicKubeClient: dynamicClient}
+
+	require.Error(t, deleteCR(context.Background(), "brokers", "meshery-broker", meshkitClient))
+	require.Error(t, deleteCRD(context.Background(), "brokers.meshery.io", crdClient))
+}
 
 func TestStopCmdArgs(t *testing.T) {
 	tests := []struct {
