@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   CustomTooltip,
@@ -29,6 +29,7 @@ import {
   CONFIGURATION,
   DASHBOARD,
   CATALOG,
+  DESIGN,
   LIFECYCLE,
   SERVICE_MESH,
   TOGGLER,
@@ -77,7 +78,11 @@ import { setAdapter } from '@/store/slices/adapter';
 import { getNavigatorComponents } from './navigatorComponents';
 import MinimizedConsoles from '@/components/console/MinimizedConsoles';
 import usePinnedNavItems from '@/utils/hooks/usePinnedNavItems';
-import NavigatorFavorites from './NavigatorFavorites';
+import NavigatorFavorites, {
+  buildParentIdMap,
+  restoreFocusToMainNav,
+  setElementMapRef,
+} from './NavigatorFavorites';
 import PinToggleButton, { NavRowWrapper } from './PinToggleButton';
 import { isRouteActive } from './routeMatching';
 
@@ -183,7 +188,7 @@ const resolveNavigatorComponents = ({
   currentPath,
 }) => {
   const designPersistenceEnabled = Boolean(
-    providerUiAccessControl?.providerPayload?.providerCapabilities?.some(
+    providerUiAccessControl?.providerCapabilities?.some(
       (capability) => capability.feature === 'persist-meshery-patterns',
     ),
   );
@@ -208,10 +213,10 @@ const resolveNavigatorComponents = ({
 
     if (category.id === CONFIGURATION) {
       const children = category.children?.map((child) => {
-        if (child.id === 'Designs') {
+        if (child.id === DESIGN) {
           return {
             ...child,
-            show: designPersistenceEnabled,
+            show: child.show !== false && designPersistenceEnabled,
           };
         }
 
@@ -253,6 +258,8 @@ const NavigatorContent = () => {
     useState<ProviderUiAccessControl | null>(null);
   const [versionDetail, setVersionDetail] = useState(defaultVersionDetail);
   const { pinnedItemIds, togglePin, isPinned } = usePinnedNavItems();
+  const mainNavItemRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const mainNavPinRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const navigatorComponents = useMemo(() => {
     if (!providerUiAccessControl) {
       return [];
@@ -290,6 +297,19 @@ const NavigatorContent = () => {
     }
     return resolved;
   }, [pinnedItemIds, leafItemsById]);
+
+  const parentIdByItemId = useMemo(
+    () => buildParentIdMap(navigatorComponents),
+    [navigatorComponents],
+  );
+  const restoreFocusAfterLastRemoved = (removedId: string) =>
+    restoreFocusToMainNav({
+      removedId,
+      parentIdByItemId,
+      openItems,
+      itemRefs: mainNavItemRefs.current,
+      pinRefs: mainNavPinRefs.current,
+    });
 
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
@@ -649,6 +669,7 @@ const NavigatorContent = () => {
                 data-testid={`nav-row-${idc}`}
               >
                 <ListItemComponent
+                  ref={setElementMapRef(mainNavItemRefs, idc)}
                   {...(isLifecycleGroup
                     ? {
                         component: 'a',
@@ -676,6 +697,7 @@ const NavigatorContent = () => {
                 </ListItemComponent>
                 {!isDrawerCollapsed && isPinnableChild && (
                   <PinToggleButton
+                    ref={setElementMapRef(mainNavPinRefs, idc)}
                     id={idc}
                     title={titlec}
                     pinned={isPinned(idc)}
@@ -774,6 +796,7 @@ const NavigatorContent = () => {
             setHoveredId={setHoveredId}
             currentPath={currentPath}
             onTogglePin={togglePin}
+            onRestoreFocusAfterLastRemoved={restoreFocusAfterLastRemoved}
           />
         )}
         {navigatorComponents.map(
@@ -799,6 +822,7 @@ const NavigatorContent = () => {
                 data-testid={`nav-row-${childId}`}
               >
                 <SideBarListItem
+                  ref={setElementMapRef(mainNavItemRefs, childId)}
                   dense
                   key={childId}
                   link={!!link}
@@ -861,6 +885,7 @@ const NavigatorContent = () => {
                 </SideBarListItem>
                 {!isDrawerCollapsed && isPinnable && (
                   <PinToggleButton
+                    ref={setElementMapRef(mainNavPinRefs, childId)}
                     id={childId}
                     title={title}
                     pinned={isPinned(childId)}

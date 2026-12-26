@@ -312,4 +312,41 @@ test.describe('Navigator Favorites', () => {
     // Unresolved hidden ID ('extensions') is preserved in storage while unpinned items are removed.
     expect(storedIds).toEqual(['extensions', 'dashboard']);
   });
+
+  test('collapsed favorite link exposes accessible name and shows a single tooltip on keyboard focus', async ({
+    page,
+  }) => {
+    const favoritesSection = page.getByTestId('favorites-section');
+    const toggleButton = page.getByRole('button', { name: 'Toggle sidebar navigation' });
+
+    await page.getByTestId('dashboard').hover();
+    await page.getByTestId('pin-button-dashboard').click();
+    await expect(favoritesSection.getByTestId('favorite-dashboard')).toBeVisible();
+
+    await toggleButton.click();
+    try {
+      const collapsedFavoriteLink = page
+        .getByTestId('favorites-row-dashboard')
+        .locator('a')
+        .first();
+      const firstMainNavLink = page.getByTestId('nav-row-dashboard').locator('a').first();
+      await expect(collapsedFavoriteLink).toBeVisible();
+      await expect(collapsedFavoriteLink).toHaveAttribute('aria-label', 'Dashboard');
+
+      // Keep pointer away so only keyboard :focus-visible can open the tooltip.
+      await page.mouse.move(0, 0);
+      await firstMainNavLink.focus();
+      await page.keyboard.press('Shift+Tab');
+      await expect(collapsedFavoriteLink).toBeFocused();
+
+      const tooltips = page.getByRole('tooltip');
+      await expect(tooltips).toHaveCount(1);
+      await expect(tooltips).toHaveText('Dashboard');
+
+      await firstMainNavLink.focus();
+      await expect(tooltips).toHaveCount(0);
+    } finally {
+      await toggleButton.click();
+    }
+  });
 });

@@ -128,14 +128,18 @@ vi.mock('../../../css/disableComponent.styles', () => ({
 
 vi.mock('../../../utils/disabledComponents', () => ({
   ProviderUiAccessControl: class {
-    constructor(_caps: any) {}
+    providerPayload: any;
+    constructor(caps: any) {
+      this.providerPayload = caps;
+    }
+    get providerCapabilities() {
+      return Array.isArray(this.providerPayload?.capabilities)
+        ? this.providerPayload.capabilities
+        : [];
+    }
     isNavigatorComponentEnabled() {
       return true;
     }
-    providerPayload = {
-      providerCapabilities: [{ feature: 'persist-meshery-patterns' }],
-    };
-    providerCapabilities = [{ feature: 'persist-meshery-patterns' }];
   },
 }));
 
@@ -143,6 +147,7 @@ vi.mock('../../../constants/navigator', () => ({
   CONFIGURATION: 'CONFIGURATION',
   DASHBOARD: 'DASHBOARD',
   CATALOG: 'CATALOG',
+  DESIGN: 'design',
   LIFECYCLE: 'LIFECYCLE',
   SERVICE_MESH: 'SERVICE_MESH',
   TOGGLER: 'TOGGLER',
@@ -247,6 +252,7 @@ vi.mock('@/rtk-query/user', () => ({
     Promise.resolve({
       data: {
         providerUrl: '',
+        capabilities: [{ feature: 'persist-meshery-patterns' }],
         extensions: {
           navigator: [
             {
@@ -294,14 +300,14 @@ vi.mock('@/store/slices/adapter', () => ({
 }));
 
 vi.mock('./navigatorComponents', () => ({
-  getNavigatorComponents: () => [
+  getNavigatorComponents: (providerUiAccessControl: any) => [
     {
       id: 'DASHBOARD',
       title: 'Dashboard',
       icon: <span data-testid="dash-icon">D</span>,
       hovericon: <span data-testid="dash-hover-icon">D</span>,
       href: '/',
-      show: true,
+      show: providerUiAccessControl.isNavigatorComponentEnabled(['DASHBOARD']),
       link: true,
       submenu: true,
     },
@@ -311,15 +317,16 @@ vi.mock('./navigatorComponents', () => ({
       icon: <span data-testid="config-icon">C</span>,
       hovericon: <span data-testid="config-hover-icon">C</span>,
       href: '/configuration',
-      show: true,
+      show: providerUiAccessControl.isNavigatorComponentEnabled(['CONFIGURATION']),
       link: true,
       submenu: true,
       children: [
         {
-          id: 'Designs',
+          id: 'design',
           title: 'Designs',
           icon: <span data-testid="design-icon">d</span>,
           href: '/configuration/designs',
+          show: providerUiAccessControl.isNavigatorComponentEnabled(['CONFIGURATION', 'design']),
           link: true,
         },
         {
@@ -327,6 +334,7 @@ vi.mock('./navigatorComponents', () => ({
           title: 'Catalog',
           icon: <span data-testid="catalog-icon">c</span>,
           href: '/configuration/catalog',
+          show: providerUiAccessControl.isNavigatorComponentEnabled(['CONFIGURATION', 'CATALOG']),
           link: true,
         },
       ],
@@ -536,7 +544,7 @@ describe('Navigator', () => {
 
       expect(screen.queryByTestId('pin-button-HIDDEN_LEAF')).not.toBeInTheDocument();
       expect(screen.getByTestId('pin-button-UNDEFINED_SHOW_LEAF')).toBeInTheDocument();
-      expect(screen.queryByTestId('pin-button-Designs')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('pin-button-design')).not.toBeInTheDocument();
 
       const topPin = screen.getByTestId('pin-button-DASHBOARD');
       const topWrapper = screen.getByTestId('nav-row-DASHBOARD');
@@ -544,22 +552,22 @@ describe('Navigator', () => {
       expect(topPin).toHaveAttribute('aria-pressed', 'false');
 
       fireEvent.click(screen.getByTestId('CONFIGURATION'));
-      const designsPin = await screen.findByTestId('pin-button-Designs');
-      const designsWrapper = await screen.findByTestId('nav-row-Designs');
+      const designsPin = await screen.findByTestId('pin-button-design');
+      const designsWrapper = await screen.findByTestId('nav-row-design');
       expect(designsWrapper).toHaveAttribute('data-nav-row-wrapper');
       expect(designsPin).toHaveAttribute('aria-pressed', 'false');
 
       fireEvent.click(designsPin);
-      expect(await screen.findByTestId('favorite-Designs')).toBeInTheDocument();
-      expect(screen.getAllByTestId('nav-row-Designs')).toHaveLength(1);
-      expect(screen.getAllByTestId('favorites-row-Designs')).toHaveLength(1);
+      expect(await screen.findByTestId('favorite-design')).toBeInTheDocument();
+      expect(screen.getAllByTestId('nav-row-design')).toHaveLength(1);
+      expect(screen.getAllByTestId('favorites-row-design')).toHaveLength(1);
 
       unmount();
       stateContainer.isDrawerCollapsed = true;
       render(<Navigator />);
-      await screen.findByTestId('favorite-Designs');
+      await screen.findByTestId('favorite-design');
       expect(screen.queryByTestId('pin-button-DASHBOARD')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('unpin-button-Designs')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('unpin-button-design')).not.toBeInTheDocument();
     });
 
     it('pins static Adapters (SERVICE_MESH) to /management/adapter without attaching production meshAdapters', async () => {

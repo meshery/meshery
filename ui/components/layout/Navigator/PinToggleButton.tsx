@@ -80,38 +80,37 @@ export const StyledPinButton = styled(IconButton, {
   },
 }));
 
-export const PinToggleButton: React.FC<PinToggleButtonProps> = ({
-  id,
-  title,
-  pinned,
-  onToggle,
-  testId,
-}) => {
-  const label = pinned ? `Unpin ${title} from Favorites` : `Pin ${title} to Favorites`;
+export const PinToggleButton = React.forwardRef<HTMLButtonElement, PinToggleButtonProps>(
+  ({ id, title, pinned, onToggle, testId }, ref) => {
+    const label = pinned ? `Unpin ${title} from Favorites` : `Pin ${title} to Favorites`;
 
-  return (
-    <CustomTooltip title={label}>
-      <StyledPinButton
-        data-pin-toggle="true"
-        type="button"
-        data-testid={testId || `pin-button-${id}`}
-        aria-pressed={pinned}
-        aria-label={label}
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          onToggle(id);
-        }}
-        pinned={pinned}
-      >
-        {pinned ? (
-          <PinIcon width="16px" height="16px" fill="currentColor" />
-        ) : (
-          <OutlinedPinIcon width="16px" height="16px" fill="currentColor" />
-        )}
-      </StyledPinButton>
-    </CustomTooltip>
-  );
-};
+    return (
+      <CustomTooltip title={label}>
+        <StyledPinButton
+          ref={ref}
+          data-pin-toggle="true"
+          type="button"
+          data-testid={testId || `pin-button-${id}`}
+          aria-pressed={pinned}
+          aria-label={label}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onToggle(id);
+          }}
+          pinned={pinned}
+        >
+          {pinned ? (
+            <PinIcon width="16px" height="16px" fill="currentColor" />
+          ) : (
+            <OutlinedPinIcon width="16px" height="16px" fill="currentColor" />
+          )}
+        </StyledPinButton>
+      </CustomTooltip>
+    );
+  },
+);
+
+PinToggleButton.displayName = 'PinToggleButton';
 
 export default PinToggleButton;

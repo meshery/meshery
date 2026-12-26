@@ -1,22 +1,34 @@
-export const getRoutePathname = (route: string | undefined) =>
-  (route || '').split('#')[0].split('?')[0] || '/';
+const splitRoute = (route: string | undefined) => {
+  const value = route || '';
+  const hashIndex = value.indexOf('#');
+  const withoutHash = hashIndex === -1 ? value : value.slice(0, hashIndex);
+  const fragment = hashIndex === -1 ? '' : value.slice(hashIndex + 1);
+  const queryIndex = withoutHash.indexOf('?');
+  const pathname = (queryIndex === -1 ? withoutHash : withoutHash.slice(0, queryIndex)) || '/';
+  const query = queryIndex === -1 ? '' : withoutHash.slice(queryIndex + 1);
+  return { pathname, query, fragment };
+};
+
+export const getRoutePathname = (route: string | undefined) => splitRoute(route).pathname;
 
 export const isRouteActive = (currentRoute: string | undefined, href: string | undefined) => {
   if (!href) return false;
 
-  const current = currentRoute || '';
-  const [, currentQuery = ''] = current.split('#')[0].split('?');
-  const [, hrefQuery = ''] = href.split('#')[0].split('?');
+  const current = splitRoute(currentRoute);
+  const target = splitRoute(href);
 
-  if (getRoutePathname(current) !== getRoutePathname(href)) return false;
+  if (current.pathname !== target.pathname) return false;
 
-  const hrefParams = new URLSearchParams(hrefQuery);
+  const hrefParams = new URLSearchParams(target.query);
   const hrefAdapter = hrefParams.get('adapter');
+  const currentParams = new URLSearchParams(current.query);
   if (hrefAdapter !== null) {
-    const currentParams = new URLSearchParams(currentQuery);
     return currentParams.get('adapter') === hrefAdapter;
   }
 
-  const currentParams = new URLSearchParams(currentQuery);
-  return currentParams.get('adapter') === null;
+  if (currentParams.get('adapter') !== null) {
+    return false;
+  }
+
+  return current.fragment === target.fragment;
 };
