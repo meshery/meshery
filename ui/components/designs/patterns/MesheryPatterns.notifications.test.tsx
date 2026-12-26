@@ -4,27 +4,33 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Hook results must be referentially stable across renders: the container
 // keys effects on them.
-const { notify, getMeshModels, actionDeps, toolbarProps, PATTERNS_QUERY_RESULT, query, REDUX_STATE } = vi.hoisted(
-  () => ({
-    notify: vi.fn(),
-    getMeshModels: vi.fn(),
-    actionDeps: vi.fn(),
-    toolbarProps: vi.fn(),
-    PATTERNS_QUERY_RESULT: {
-      data: {
-        patterns: [
-          { name: 'mine', visibility: 'private' },
-          { name: 'shared', visibility: 'published' },
-        ],
-        totalCount: 2,
-      },
-      isLoading: false,
-      refetch: () => {},
+const {
+  notify,
+  getMeshModels,
+  actionDeps,
+  toolbarProps,
+  PATTERNS_QUERY_RESULT,
+  router,
+  REDUX_STATE,
+} = vi.hoisted(() => ({
+  notify: vi.fn(),
+  getMeshModels: vi.fn(),
+  actionDeps: vi.fn(),
+  toolbarProps: vi.fn(),
+  PATTERNS_QUERY_RESULT: {
+    data: {
+      patterns: [
+        { name: 'mine', visibility: 'private' },
+        { name: 'shared', visibility: 'published' },
+      ],
+      totalCount: 2,
     },
-    query: {} as { des_vis?: string },
-    REDUX_STATE: { ui: { selectedK8sContexts: [], catalogVisibility: true, user: {} } },
-  }),
-);
+    isLoading: false,
+    refetch: () => {},
+  },
+  router: { query: {} as { des_vis?: string } },
+  REDUX_STATE: { ui: { selectedK8sContexts: [], catalogVisibility: true, user: {} } },
+}));
 
 vi.mock('../../../api/meshmodel', () => ({ getMeshModels }));
 // Record what the container passes to its actions so a test can tell when the
@@ -67,7 +73,7 @@ vi.mock('@/utils/hooks/useColumnVisibilityPreference', () => {
   return { useColumnVisibilityPreference: () => visibility };
 });
 vi.mock('next/router', () => ({
-  useRouter: () => ({ query, pathname: '/', push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ query: router.query, pathname: '/', push: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock('react-redux', () => ({
   useSelector: (selector: (state: unknown) => unknown) => selector(REDUX_STATE),
@@ -164,7 +170,7 @@ describe('MesheryPatterns visibility', () => {
   const AllDesigns = () => <MesheryPatterns hideVisibility />;
 
   afterEach(() => {
-    delete query.des_vis;
+    router.query = {};
   });
 
   it.each([
@@ -178,7 +184,7 @@ describe('MesheryPatterns visibility', () => {
     async ({ Page, vis, visibility, visible }) => {
       getMeshModels.mockResolvedValue({ models: [] });
       vi.mocked(useGetPatternsQuery).mockClear();
-      if (vis) query.des_vis = vis;
+      router.query = vis ? { des_vis: vis } : {};
       const { findAllByRole } = render(<Page />);
 
       const cards = await findAllByRole('article');
@@ -186,11 +192,12 @@ describe('MesheryPatterns visibility', () => {
       expect(cards.map((card) => card.textContent)).toEqual(visible);
     },
   );
+
   it('syncs selectedFilters.visibility with des_vis on initial load and Back/Forward navigation', async () => {
     getMeshModels.mockResolvedValue({ models: [] });
     toolbarProps.mockClear();
 
-    query.des_vis = 'private';
+    router.query = { des_vis: 'private' };
     const { rerender } = render(<MesheryPatterns />);
     await waitFor(() =>
       expect(toolbarProps).toHaveBeenLastCalledWith(
@@ -198,7 +205,7 @@ describe('MesheryPatterns visibility', () => {
       ),
     );
 
-    delete query.des_vis;
+    router.query = {};
     rerender(<MesheryPatterns />);
     await waitFor(() =>
       expect(toolbarProps).toHaveBeenLastCalledWith(
@@ -206,7 +213,7 @@ describe('MesheryPatterns visibility', () => {
       ),
     );
 
-    query.des_vis = 'private';
+    router.query = { des_vis: 'private' };
     rerender(<MesheryPatterns />);
     await waitFor(() =>
       expect(toolbarProps).toHaveBeenLastCalledWith(
