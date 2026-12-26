@@ -632,8 +632,8 @@ func resolveArchivePath(archivePath string) (string, error) {
 	return "", &os.PathError{Op: "resolve", Path: archivePath, Err: errors.New("too many levels of symbolic links")}
 }
 
-// createModelArchiveTempFile stages an archive in a private directory beside its destination.
-// The directory prevents inherited ACLs from exposing the file while metadata is restored.
+// createModelArchiveTempFile returns an open archive file with the requested mode,
+// named archive with the destination extension in a private adjacent directory.
 func createModelArchiveTempFile(archivePath string, mode os.FileMode) (*os.File, error) {
 	dir, base := filepath.Split(archivePath)
 	if dir == "" {

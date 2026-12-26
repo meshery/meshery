@@ -102,14 +102,5 @@ func inheritArchiveDACL(staged, destination string) error {
 	if err != nil {
 		return err
 	}
-	if acl != nil {
-		for i := uint32(0); i < uint32(acl.AceCount); i++ {
-			var ace *windows.ACCESS_ALLOWED_ACE
-			if err := windows.GetAce(acl, i, &ace); err != nil {
-				return err
-			}
-			ace.Header.AceFlags &^= windows.INHERITED_ACE
-		}
-	}
-	return windows.SetNamedSecurityInfo(staged, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	return windows.SetNamedSecurityInfo(staged, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
 }

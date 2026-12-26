@@ -98,11 +98,25 @@ func TestArchiveReplacementWindowsNewFileInheritance(t *testing.T) {
 		require.Contains(t, expected, "AU")
 		return expected
 	}
+	checkUpdate := func(t *testing.T, dir, path string) {
+		t.Helper()
+		sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;WD)")
+		require.NoError(t, err)
+		acl, _, err := sd.DACL()
+		require.NoError(t, err)
+		require.NoError(t, windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil))
+		probe := filepath.Join(dir, "after-update")
+		require.NoError(t, os.WriteFile(probe, nil, 0600))
+		require.NotContains(t, archiveTestDACL(t, path), ";;;AU)")
+		require.Equal(t, archiveTestEffectiveACEs(t, probe), archiveTestEffectiveACEs(t, path))
+	}
 	t.Run("build", func(t *testing.T) {
 		modelsDir, dir := setupModelBuildSaveTest(t)
 		expected := setup(t, dir)
 		require.NoError(t, runModelBuildSave(t, modelsDir))
-		require.Equal(t, expected, archiveTestEffectiveACEs(t, filepath.Join(dir, saveTestArchiveName)))
+		path := filepath.Join(dir, saveTestArchiveName)
+		require.Equal(t, expected, archiveTestEffectiveACEs(t, path))
+		checkUpdate(t, dir, path)
 	})
 	t.Run("export", func(t *testing.T) {
 		ctx := utils.InitTestEnvironment(t)
@@ -120,6 +134,8 @@ func TestArchiveReplacementWindowsNewFileInheritance(t *testing.T) {
 		ModelCmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
 		ModelCmd.SetArgs([]string{"export", "test-model", "--output-location", dir})
 		require.NoError(t, ModelCmd.Execute())
-		require.Equal(t, expected, archiveTestEffectiveACEs(t, filepath.Join(dir, "test-model.tar")))
+		path := filepath.Join(dir, "test-model.tar")
+		require.Equal(t, expected, archiveTestEffectiveACEs(t, path))
+		checkUpdate(t, dir, path)
 	})
 }
