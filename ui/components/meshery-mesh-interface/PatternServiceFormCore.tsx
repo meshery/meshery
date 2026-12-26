@@ -6,6 +6,8 @@ import { getPatternAttributeName, createPatternFromConfig } from './helpers';
 import React, { useEffect, useState } from 'react';
 import { scrollToTop } from '../../utils/utils';
 import { generateUUID } from '../performance/helper';
+import { useNotification } from '../../utils/hooks/useNotification';
+import { EVENT_TYPES } from '../../lib/event-types';
 
 /**
  * usePatternServiceForm seperates the form logic from its UI representation
@@ -39,6 +41,7 @@ function PatternServiceFormCore_({
   );
   const [update, forceUpdate] = useState(0);
   const [rjsfReferenceKey] = useState(generateUUID());
+  const { notify } = useNotification();
 
   useEffect(() => {
     if (schemaSet.type !== 'addon') {
@@ -56,7 +59,8 @@ function PatternServiceFormCore_({
         createPatternFromConfig({ [getPatternAttributeName(schemaSet.workload)]: val }, namespace),
       );
     } catch (e) {
-      console.log('error while submitting form-data', e);
+      console.error('error while submitting form-data', e);
+      notify({ message: 'Failed to submit the form', event_type: EVENT_TYPES.ERROR });
     }
   };
 
