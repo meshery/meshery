@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -193,6 +194,56 @@ func TestSearchBoardsPagination(t *testing.T) {
 				if board.UID != strconv.Itoa(i+1) {
 					t.Fatalf("board %d has UID %q", i, board.UID)
 				}
+			}
+		})
+	}
+}
+
+func TestSearchBoardsResponseBudget(t *testing.T) {
+	const budget = 16 << 20
+	const emptyPage = `[]`
+	firstPage := "[" + strings.Repeat(`{"uid":"board","type":"dash-db"},`, 4999) + `{"uid":"last","type":"dash-db"}]`
+
+	for _, tc := range []struct {
+		name       string
+		remaining  int
+		secondPage string
+		status     int
+		oversized  bool
+	}{
+		{"empty page fits exactly", 2, emptyPage, http.StatusOK, false},
+		{"empty page exceeds budget", 0, emptyPage, http.StatusOK, true},
+		{"oversized body rejected before decoding", 2, "[invalid", http.StatusOK, true},
+		{"oversized error retains status", 0, "unavailable", http.StatusServiceUnavailable, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Query().Get("page") {
+				case "1":
+					_, _ = fmt.Fprint(w, firstPage, strings.Repeat(" ", budget-tc.remaining-len(firstPage)))
+				case "2":
+					w.WriteHeader(tc.status)
+					_, _ = fmt.Fprint(w, tc.secondPage)
+				default:
+					t.Errorf("unexpected page request: %s", r.URL)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer srv.Close()
+
+			boards, err := New(srv.URL, "", nil).SearchBoards(context.Background(), "")
+			if !tc.oversized {
+				if err != nil || len(boards) != 5000 {
+					t.Fatalf("got %d boards and %v, want 5000 boards", len(boards), err)
+				}
+				return
+			}
+			wantStatus := 0
+			if tc.status != http.StatusOK {
+				wantStatus = tc.status
+			}
+			if boards != nil || !errors.Is(err, ErrResponseTooLarge) || StatusCode(err) != wantStatus {
+				t.Fatalf("got %d boards, status %d and %v, want no boards, status %d and size error", len(boards), StatusCode(err), err, wantStatus)
 			}
 		})
 	}

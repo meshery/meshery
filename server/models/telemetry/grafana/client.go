@@ -116,7 +116,7 @@ func StatusCode(err error) int {
 
 // do issues a request against the Grafana API and returns the response body.
 // Non-2xx responses are surfaced as *apiError carrying the status and a trimmed body.
-func (c *Client) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
+func (c *Client) do(ctx context.Context, method, path string, query url.Values, responseLimit int) ([]byte, error) {
 	if c.baseURL == "" {
 		return nil, fmt.Errorf("grafana: empty base URL")
 	}
@@ -147,7 +147,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := telemetry.ReadBody(resp.Body)
+	body, err := telemetry.ReadBodyLimit(resp.Body, responseLimit)
 	if errors.Is(err, ErrResponseTooLarge) {
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return nil, &apiError{StatusCode: resp.StatusCode, Method: method, Path: path, Body: ErrResponseTooLarge.Error(), Cause: ErrResponseTooLarge}
@@ -171,7 +171,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 // Health verifies the instance is reachable and returns its reported version
 // and database status. A nil error means the instance answered successfully.
 func (c *Client) Health(ctx context.Context) (*HealthInfo, error) {
-	body, err := c.do(ctx, http.MethodGet, "/api/health", nil)
+	body, err := c.do(ctx, http.MethodGet, "/api/health", nil, telemetry.MaxResponseSize)
 	if err != nil {
 		return nil, err
 	}
@@ -200,19 +200,14 @@ func (c *Client) SearchBoards(ctx context.Context, query string) ([]BoardSummary
 	boards := make([]BoardSummary, 0)
 	for page := 1; ; page++ {
 		q.Set("page", strconv.Itoa(page))
-		body, err := c.do(ctx, http.MethodGet, "/api/search", q)
+		body, err := c.do(ctx, http.MethodGet, "/api/search", q, remaining)
 		if err != nil {
 			return nil, err
 		}
+		remaining -= len(body)
 		var hits []rawSearchHit
 		if err := json.Unmarshal(body, &hits); err != nil {
 			return nil, fmt.Errorf("grafana: decode search response: %w", err)
-		}
-		if len(hits) != 0 {
-			remaining -= len(body)
-			if remaining < 0 {
-				return nil, fmt.Errorf("grafana: board search: %w; narrow the search", ErrResponseTooLarge)
-			}
 		}
 		for _, h := range hits {
 			if h.Type != "" && h.Type != "dash-db" {
@@ -236,7 +231,7 @@ func (c *Client) GetBoard(ctx context.Context, uid string) (*Board, error) {
 	if strings.TrimSpace(uid) == "" {
 		return nil, fmt.Errorf("grafana: empty board uid")
 	}
-	body, err := c.do(ctx, http.MethodGet, "/api/dashboards/uid/"+url.PathEscape(uid), nil)
+	body, err := c.do(ctx, http.MethodGet, "/api/dashboards/uid/"+url.PathEscape(uid), nil, telemetry.MaxResponseSize)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +244,7 @@ func (c *Client) GetBoard(ctx context.Context, uid string) (*Board, error) {
 
 // ListDatasources returns the datasources configured in the Grafana instance.
 func (c *Client) ListDatasources(ctx context.Context) ([]Datasource, error) {
-	body, err := c.do(ctx, http.MethodGet, "/api/datasources", nil)
+	body, err := c.do(ctx, http.MethodGet, "/api/datasources", nil, telemetry.MaxResponseSize)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +293,7 @@ func (c *Client) retryResolvedQueryRange(ctx context.Context, dsRef string, para
 
 func (c *Client) queryRangeByUID(ctx context.Context, uid string, params url.Values) ([]byte, error) {
 	path := "/api/datasources/proxy/uid/" + url.PathEscape(uid) + "/api/v1/query_range"
-	return c.do(ctx, http.MethodGet, path, params)
+	return c.do(ctx, http.MethodGet, path, params, telemetry.MaxResponseSize)
 }
 
 // batchConcurrency limits concurrent requests to Grafana per batch, including

@@ -15,11 +15,15 @@ var ErrResponseTooLarge = errors.New("response exceeds 16 MiB limit")
 
 // ReadBody reads one extra byte so an oversized response cannot look successful.
 func ReadBody(body io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(body, MaxResponseSize+1))
+	return ReadBodyLimit(body, MaxResponseSize)
+}
+
+func ReadBodyLimit(body io.Reader, limit int) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > MaxResponseSize {
+	if len(data) > limit {
 		return nil, ErrResponseTooLarge
 	}
 	return data, nil
