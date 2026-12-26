@@ -51,6 +51,12 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		eventBuilder.WithMetadata(map[string]interface{}{"error": err})
 		return machines.NoOp, eventBuilder.Build(), err
 	}
+	return executeConnectSetup(ctx, machinectx, provider, true)
+}
+
+func executeConnectSetup(ctx context.Context, machinectx *MachineCtx, provider models.Provider, clearDisconnected bool) (machines.EventType, *events.Event, error) {
+	userUUID, systemID := machines.ResolveUserAndSystemID(ctx)
+	eventBuilder := events.NewEvent().ActedUpon(userUUID).WithCategory("connection").WithAction("update").FromSystem(systemID).FromOwner(userUUID).WithDescription("Failed to interact with the connection.").WithSeverity(events.Error)
 
 	if provider == nil {
 		errProvider := ErrConnectAction(fmt.Errorf("failed to retrieve provider from context"))
@@ -122,8 +128,19 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 
 	machinectx.lifecycleLock.Lock()
 	machinectx.setupLock.Lock()
+	if !clearDisconnected && machinectx.disconnected {
+		machinectx.setupLock.Unlock()
+		machinectx.lifecycleLock.Unlock()
+		return machines.NoOp, nil, nil
+	}
 	prevLifecycleEpoch := machinectx.lifecycleEpoch
-	machinectx.setDisconnectedLocked(false)
+	if clearDisconnected {
+		machinectx.setDisconnectedLocked(false)
+	} else if machinectx.lifecycleCtx == nil || machinectx.lifecycleCtx.Err() != nil {
+		machinectx.lifecycleEpoch++
+		machinectx.sessionEpoch++
+		machinectx.resetLifecycleLocked()
+	}
 	lifecycleBumped := prevLifecycleEpoch != machinectx.lifecycleEpoch
 	needsReconnectEpoch := lifecycleBumped || preConnectStatus != connections.CONNECTED
 	if !lifecycleBumped && needsReconnectEpoch && !machinectx.setupBumpedEpoch {

@@ -140,6 +140,9 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 			m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID
 			m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
 			stopConnID := m.applyClusterMoveLocked(prev, m.K8sContext)
+			if stopConnID != "" {
+				m.clusterMovePending = true
+			}
 			m.setupLock.Unlock()
 			if stopConnID != "" {
 				m.stopMeshSyncHandler(stopConnID)
@@ -151,17 +154,22 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 	if err != nil {
 		return false, err
 	}
-	// The replacement runs under the setup lock: ConnectAction's setup
-	// goroutine reads K8sContext under that lock (and snapshots it per
-	// iteration), so a refresh racing a setup cannot hand the goroutine a
-	// half-replaced context.
+	// The replacement runs under probeCommitLock -> setupLock so an in-flight
+	// ProbeReachability cannot commit a stale status write after credentials
+	// rotate, and ConnectAction's setup goroutine never observes a half-replaced
+	// context.
+	m.probeCommitLock.Lock()
 	m.setupLock.Lock()
 	prev := m.K8sContext
 	m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, newCtx)
 	stopConnID := m.applyClusterMoveLocked(prev, newCtx)
+	if stopConnID != "" {
+		m.clusterMovePending = true
+	}
 	m.K8sContext = newCtx
 	m.clientset = handler
 	m.setupLock.Unlock()
+	m.probeCommitLock.Unlock()
 	if stopConnID != "" {
 		m.stopMeshSyncHandler(stopConnID)
 	}

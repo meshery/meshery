@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
+	mkkube "github.com/meshery/meshkit/utils/kubernetes"
+	"github.com/meshery/schemas/models/core"
 )
 
 type DiscoverAction struct{}
@@ -147,4 +152,328 @@ func (da *DiscoverAction) Execute(ctx context.Context, machineCtx interface{}, d
 
 func (da *DiscoverAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {
 	return machines.NoOp, nil, nil
+}
+
+type probeOutcome int
+
+const (
+	probeOutcomeReachable probeOutcome = iota
+	probeOutcomeUnreachable
+	probeOutcomeCancelled
+	probeOutcomeStale
+)
+
+type probeResult struct {
+	outcome  probeOutcome
+	snapshot models.K8sContext
+	handler  *mkkube.Client
+	event    *events.Event
+	err      error
+}
+
+func isUserStoppedState(state machines.StateType) bool {
+	switch state {
+	case machines.DISCONNECTED, machines.IGNORED, machines.DELETED:
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *MachineCtx) isSnapshotCurrentLocked(snapshot models.K8sContext, handler *mkkube.Client) bool {
+	return m.K8sContext.ConnectionID == snapshot.ConnectionID &&
+		m.K8sContext.Server == snapshot.Server &&
+		m.clientset == handler &&
+		k8sContextCredentialsEqual(m.K8sContext, snapshot)
+}
+
+// probeK8sReachability performs pure Kubernetes API reachability checks
+// (/api/v1/namespaces/kube-system, nonfatal /version, and /livez) outside any
+// FSM lock and without performing any database writes.
+func probeK8sReachability(ctx context.Context, m *MachineCtx, eventBuilder *events.EventBuilder) probeResult {
+	m.setupLock.Lock()
+	k8sContext := m.K8sContext
+	handler := m.clientset
+	m.setupLock.Unlock()
+
+	if connectionID := uuid.FromStringOrNil(k8sContext.ConnectionID); !connectionID.IsNil() {
+		eventBuilder.ActedUpon(connectionID)
+	}
+
+	checkStale := func() bool {
+		m.setupLock.Lock()
+		stale := !m.isSnapshotCurrentLocked(k8sContext, handler)
+		m.setupLock.Unlock()
+		return stale
+	}
+
+	if handler == nil {
+		if checkStale() {
+			return probeResult{outcome: probeOutcomeStale}
+		}
+		err := fmt.Errorf("kubernetes client handler is nil")
+		ev := eventBuilder.WithDescription(fmt.Sprintf("Could not assign server id, skipping context %s", k8sContext.Name)).
+			WithMetadata(map[string]interface{}{"error": err}).Build()
+		return probeResult{outcome: probeOutcomeUnreachable, snapshot: k8sContext, handler: handler, event: ev, err: err}
+	}
+
+	if err := k8sContext.AssignServerID(ctx, handler); err != nil {
+		if ctx.Err() != nil {
+			return probeResult{outcome: probeOutcomeCancelled, err: ctx.Err()}
+		}
+		if checkStale() {
+			return probeResult{outcome: probeOutcomeStale}
+		}
+		eventBuilder.WithDescription(fmt.Sprintf("Could not assign server id, skipping context %s", k8sContext.Name)).
+			WithMetadata(map[string]interface{}{})
+		return probeResult{
+			outcome:  probeOutcomeUnreachable,
+			snapshot: k8sContext,
+			handler:  handler,
+			event:    models.AttachEventError(eventBuilder, err, m.log).Build(),
+			err:      err,
+		}
+	}
+
+	if err := k8sContext.AssignVersion(ctx, handler); err != nil {
+		if ctx.Err() != nil {
+			return probeResult{outcome: probeOutcomeCancelled, err: ctx.Err()}
+		}
+		if m.log != nil {
+			m.log.Info("unable to set kubernes server version, continuing without assigning version")
+		}
+	}
+
+	if err := k8sContext.PingTest(); err != nil {
+		if ctx.Err() != nil {
+			return probeResult{outcome: probeOutcomeCancelled, err: ctx.Err()}
+		}
+		if checkStale() {
+			return probeResult{outcome: probeOutcomeStale}
+		}
+		eventBuilder.WithDescription(fmt.Sprintf("Unable to ping kubernetes context %s at %s", k8sContext.Name, k8sContext.Server)).
+			WithMetadata(map[string]interface{}{})
+		return probeResult{
+			outcome:  probeOutcomeUnreachable,
+			snapshot: k8sContext,
+			handler:  handler,
+			event:    models.AttachEventError(eventBuilder, err, m.log).Build(),
+			err:      err,
+		}
+	}
+
+	if checkStale() {
+		return probeResult{outcome: probeOutcomeStale}
+	}
+
+	return probeResult{
+		outcome:  probeOutcomeReachable,
+		snapshot: k8sContext,
+		handler:  handler,
+	}
+}
+
+// ProbeReachability runs a decoupled background reachability probe without
+// calling StateMachine.ResetState or driving lifecycle transitions via SendEvent.
+// It preserves ConditionUnreachable correlation, atomic conditional status
+// writes, and startup/recovery component registration and MeshSync setup.
+func (m *MachineCtx) ProbeReachability(
+	ctx context.Context,
+	inst *machines.StateMachine,
+	provider models.Provider,
+	token string,
+	userUUID core.Uuid,
+	systemID core.Uuid,
+) (*events.Event, error) {
+	if m == nil || inst == nil || provider == nil {
+		return nil, nil
+	}
+	if isUserStoppedState(inst.GetCurrentState()) || m.IsDisconnected() {
+		return nil, nil
+	}
+
+	connectionID := inst.ID
+	if connectionID.IsNil() {
+		connectionID = uuid.FromStringOrNil(m.K8sContextSnapshot().ConnectionID)
+	}
+	if connectionID.IsNil() {
+		return nil, nil
+	}
+
+	// Pre-check persisted status before hitting the cluster. Only connections
+	// in a discovery-managed status are probed, and the exact observed status
+	// becomes the sole predicate for the conditional write below.
+	preConn, statusCode, err := provider.GetConnectionByID(token, connectionID)
+	if err != nil || preConn == nil || statusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if !machines.IsDiscoveryManagedStatus(preConn.Status) {
+		return nil, nil
+	}
+	observedPreStatus := preConn.Status
+
+	eventBuilder := models.NewServerEvent(ctx).
+		ActedUpon(connectionID).
+		WithCategory("connection").
+		WithAction("update").
+		FromSystem(systemID).
+		FromOwner(userUUID).
+		WithDescription("Failed to interact with the connection.").
+		WithSeverity(events.Error)
+
+	res := probeK8sReachability(ctx, m, eventBuilder)
+	switch res.outcome {
+	case probeOutcomeCancelled, probeOutcomeStale:
+		return nil, nil
+	}
+
+	targetStatus := connections.CONNECTED
+	if res.outcome == probeOutcomeUnreachable {
+		targetStatus = connections.NOTFOUND
+	}
+
+	// Serialize credential-freshness validation with the conditional status
+	// write under probeCommitLock (lock order: probeCommitLock -> setupLock) so
+	// a concurrent RefreshK8sContext cannot rotate credentials between the
+	// freshness check and the DB write.
+	m.probeCommitLock.Lock()
+	if isUserStoppedState(inst.GetCurrentState()) || m.IsDisconnected() {
+		m.probeCommitLock.Unlock()
+		return nil, nil
+	}
+	m.setupLock.Lock()
+	stale := !m.isSnapshotCurrentLocked(res.snapshot, res.handler)
+	m.setupLock.Unlock()
+	if stale {
+		m.probeCommitLock.Unlock()
+		return nil, nil
+	}
+
+	// Use the exact observed status as the sole predicate so any concurrent
+	// transition (including user Disconnect/Delete/Ignore or another probe)
+	// causes the local store to reject a stale write.
+	applied, _, uerr := provider.UpdateConnectionStatusIf(
+		token,
+		connectionID,
+		[]connections.ConnectionStatus{observedPreStatus},
+		targetStatus,
+	)
+	m.probeCommitLock.Unlock()
+	if uerr != nil {
+		if reconciled, _, getErr := provider.GetConnectionByID(token, connectionID); getErr == nil && reconciled != nil && reconciled.Status == targetStatus {
+			applied = true
+		} else {
+			return events.NewEvent().
+				WithDescription(fmt.Sprintf("Operation succeeded but failed to update the status of the connection to %s.", targetStatus)).
+				WithSeverity(events.Error).
+				WithMetadata(map[string]interface{}{"error": uerr}).
+				FromSystem(systemID).
+				FromOwner(userUUID).
+				ActedUpon(connectionID).
+				WithCategory("connection").
+				WithAction("update").
+				Build(), uerr
+		}
+	}
+	if !applied {
+		return nil, nil
+	}
+
+	condKey := UnreachableConditionKey(connectionID)
+
+	if res.outcome == probeOutcomeUnreachable {
+		errEvent := res.event
+		if errEvent == nil {
+			errEvent = events.NewEvent().
+				WithDescription(fmt.Sprintf("%s connection action failed.", machineName)).
+				ActedUpon(connectionID).
+				FromOwner(userUUID).
+				FromSystem(systemID).
+				WithCategory("connection").
+				WithAction("update").
+				WithSeverity(events.Error).
+				WithMetadata(map[string]interface{}{"error": res.err}).
+				Build()
+		}
+		if condKey != "" {
+			errEvent.CorrelationKey = &condKey
+		}
+		if observedPreStatus == connections.NOTFOUND {
+			// Recurrence on an already-open ConditionUnreachable.
+			return errEvent, nil
+		}
+		return errEvent, res.err
+	}
+
+	// Reachable: update in-memory MachineCtx metadata and handle cluster move.
+	var stopConnID string
+	var clusterMoved bool
+	m.setupLock.Lock()
+	if !m.isSnapshotCurrentLocked(res.snapshot, res.handler) {
+		m.setupLock.Unlock()
+		return nil, nil
+	}
+	prev := m.K8sContext
+	m.K8sContext.KubernetesServerID = res.snapshot.KubernetesServerID
+	m.K8sContext.Version = res.snapshot.Version
+	stopConnID = m.applyClusterMoveLocked(prev, m.K8sContext)
+	if stopConnID != "" {
+		m.clusterMovePending = true
+	}
+	clusterMoved = m.clusterMovePending
+	m.clusterMovePending = false
+	m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
+	m.setupLock.Unlock()
+	if stopConnID != "" {
+		m.stopMeshSyncHandler(stopConnID)
+	}
+
+	// Persist observed server ID and version without creating a connection or
+	// overwriting status.
+	if rerr := models.UpdateK8sContextMetadataIfManaged(provider, token, res.snapshot, machines.DiscoveryManagedStatuses); rerr != nil && m.log != nil {
+		m.log.Warn(rerr)
+	}
+
+	// Preserve startup, recovery, and cluster-move component registration and
+	// MeshSync setup without clearing the disconnected flag. Pass the observed
+	// prior status so executeConnectSetup sees NOTFOUND on recovery and
+	// restarts embedded MeshSync instead of reusing a stale session.
+	prevFSMState := inst.GetCurrentState()
+	if !m.IsDisconnected() && !isUserStoppedState(prevFSMState) {
+		if observedPreStatus == connections.NOTFOUND || prevFSMState == machines.InitialState || clusterMoved {
+			inst.SyncStateIfIn([]machines.StateType{machines.InitialState, machines.NOTFOUND}, machines.CONNECTED)
+			registerK8sComponents(m, res.snapshot, provider, userUUID)
+			setupCtx := context.WithValue(ctx, models.ProviderCtxKey, provider)
+			setupCtx = context.WithValue(setupCtx, models.TokenCtxKey, token)
+			setupCtx = machines.WithPriorStatus(setupCtx, observedPreStatus)
+			if _, _, serr := executeConnectSetup(setupCtx, m, provider, false); serr != nil && m.log != nil {
+				m.log.Warn(serr)
+			}
+		}
+	}
+
+	ev := events.NewEvent().
+		WithDescription(fmt.Sprintf("%s connection changed to %s", machineName, machines.CONNECTED)).
+		FromSystem(systemID).
+		FromOwner(userUUID).
+		ActedUpon(connectionID).
+		WithCategory("connection").
+		WithAction("update").
+		WithMetadata(map[string]interface{}{
+			"previousStatus": observedPreStatus,
+			"currentStatus":  machines.CONNECTED,
+		}).
+		WithSeverity(events.Informational).
+		Build()
+
+	if observedPreStatus == connections.NOTFOUND && condKey != "" {
+		resolvedAt := time.Now().UTC()
+		ev.CorrelationKey = &condKey
+		ev.ResolvedAt = &resolvedAt
+		ev.Category = "connection"
+		ev.Severity = events.Success
+		ev.Description = fmt.Sprintf("%s connection is reachable again and changed to %s", machineName, machines.CONNECTED)
+	}
+
+	return ev, nil
 }

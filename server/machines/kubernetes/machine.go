@@ -47,6 +47,7 @@ func Registered() machines.State {
 func Connected() machines.State {
 	return machines.State{
 		Events: machines.Events{
+			machines.Connect:    machines.CONNECTED,
 			machines.Disconnect: machines.DISCONNECTED,
 			machines.Delete:     machines.DELETED,
 			machines.NotFound:   machines.NOTFOUND,
@@ -79,8 +80,11 @@ func Disconnected() machines.State {
 func NotFound() machines.State {
 	return machines.State{
 		Events: machines.Events{
-			machines.Discovery: machines.DISCOVERED,
-			machines.Delete:    machines.DELETED,
+			machines.Discovery:  machines.DISCOVERED,
+			machines.Connect:    machines.CONNECTED,
+			machines.Disconnect: machines.DISCONNECTED,
+			machines.Ignore:     machines.IGNORED,
+			machines.Delete:     machines.DELETED,
 		},
 		Action: &NotFoundAction{},
 	}
@@ -126,10 +130,12 @@ type MachineCtx struct {
 	// and controllerLock -> MesheryControllersHelper.lifecycleMu.
 	controllerLock   sync.Mutex
 	lifecycleLock    sync.Mutex
+	probeCommitLock  sync.Mutex
 	setupInProgress  bool
 	setupBumpedEpoch bool
 	retryPending     bool
 	disconnected     bool
+	clusterMovePending bool
 	// lifecycleEpoch increments when a new lifecycle context begins after
 	// disconnect/init so a queued detachFromClusterAsyncForEpoch skips teardown
 	// if a newer connected epoch has already started.
