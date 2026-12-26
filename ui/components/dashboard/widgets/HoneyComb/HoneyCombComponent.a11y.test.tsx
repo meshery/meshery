@@ -2,8 +2,7 @@
 // (HoneyCombComponent.test.tsx stubs both), because what is under test is how
 // MUI's Tooltip names or describes the element it wraps.
 import React from 'react';
-import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, render, screen } from '@testing-library/react';
 import { SistentThemeProvider } from '@sistent/sistent';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -20,7 +19,6 @@ import HoneycombComponent from './HoneyCombComponent';
 
 describe('HoneyComb sort button accessibility', () => {
   it('is named by its direction and shows its tooltip as a description on keyboard focus', async () => {
-    const user = userEvent.setup();
     render(
       <SistentThemeProvider>
         <HoneycombComponent kinds={[{ kind: 'Pod', count: 5 }]} />
@@ -28,10 +26,9 @@ describe('HoneyComb sort button accessibility', () => {
     );
 
     const button = screen.getByRole('button', { name: 'Sort by count' });
-    // Tab through the controls until the sort button has focus.
-    for (let i = 0; i < 5 && document.activeElement !== button; i++) {
-      await user.tab();
-    }
+    // Focus the button directly, so the test does not depend on how many
+    // controls come before it in the tab order.
+    act(() => button.focus());
     expect(button).toHaveFocus();
 
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Sort by Count');
