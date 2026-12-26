@@ -48,7 +48,7 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -355,7 +355,7 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -434,7 +434,7 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -622,7 +622,7 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -676,7 +676,7 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 }
 
 func (h *Handler) GetConnectionByID(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -720,7 +720,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -1022,9 +1022,11 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		return
 	}
 
-	if provider == nil {
+	if isNilProvider(provider) {
 		nilProviderErr := ErrNilProvider()
-		h.log.Error(nilProviderErr)
+		if h.log != nil {
+			h.log.Error(nilProviderErr)
+		}
 		writeMeshkitError(w, nilProviderErr, http.StatusInternalServerError)
 		return
 	}

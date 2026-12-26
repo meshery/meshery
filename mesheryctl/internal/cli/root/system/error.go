@@ -87,9 +87,11 @@ const (
 	ErrSignupTimeoutCode                  = "mesheryctl-1274"
 	ErrSignupTerminalRequiredCode         = "mesheryctl-1275"
 	ErrSignupUnexpectedResponseCode       = "mesheryctl-1276"
+	ErrSignupPromptCode                   = "mesheryctl-1292"
 	ErrPrerequisitesNotMetCode            = "mesheryctl-1279"
 	ErrOperatorPodsMissingCode            = "mesheryctl-1280"
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
+	ErrMesheryEndpointUnreachableCode     = "mesheryctl-1291"
 )
 
 var (
@@ -281,37 +283,46 @@ func ErrK8SQuery(err error) error {
 	return errors.New(ErrK8sQueryCode, errors.Alert, []string{"The Kubernetes cluster is not accessible."}, []string{err.Error(), "\nThe Kubernetes cluster is not accessible", " Please confirm that the token is valid", " See https://docs.meshery.io/installation/quick-start for additional instructions"}, []string{"Kubernetes cluster is unavailable and that the token is invalid"}, []string{"Please confirm that your cluster is available and that the token is valid. See https://docs.meshery.io/installation/quick-start for additional instructions"})
 }
 
+// The port-forward errors below put the cause in the first description part
+// and start later parts with a space: MeshKit joins parts with "." and no space.
+
 func ErrInitPortForward(err error) error {
-	return errors.New(
+	e := errors.New(
 		ErrInitPortForwardCode,
 		errors.Alert,
 		[]string{"Failed to initialize port-forward"},
-		[]string{err.Error(), "Failed to create new Port Forward instance"},
+		[]string{"Failed to create new Port Forward instance"},
 		[]string{"Connection not established"},
 		[]string{"Ensure you have a strong network connection"})
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrRunPortForward(err error) error {
-	return errors.New(
+	e := errors.New(
 		ErrRunPortForwardCode,
 		errors.Fatal,
 		[]string{"Failed to run port-forward"},
-		[]string{err.Error(), "Error running port-forward for Meshery"},
-		[]string{"Meshery pod is not in running phase", "mesheryctl can't connect to kubernetes with client-go"},
+		[]string{"Error running port-forward for Meshery"},
+		[]string{"Meshery pod is not in running phase", " mesheryctl can't connect to kubernetes with client-go"},
 		[]string{"Make sure Meshery pod exists and is in running state",
-			"Check if mesheryctl is connected to kubernetes with `mesheryctl system check`"},
+			" Check if mesheryctl is connected to kubernetes with `mesheryctl system check`"},
 	)
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrFailedGetEphemeralPort(err error) error {
-	return errors.New(
+	e := errors.New(
 		ErrFailedGetEphemeralPortCode,
 		errors.Fatal,
 		[]string{"Failed to get a free port"},
-		[]string{err.Error(), "Failed to start port-forwarding"},
+		[]string{"Failed to start port-forwarding"},
 		[]string{"Unable to provide a free port to connect to a kubernetes cluster"},
-		[]string{"Ensure your Meshery Server is running,", "Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`"},
+		[]string{"Ensure your Meshery Server is running", " Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`"},
 	)
+	e.LongDescription[0] += ": " + err.Error()
+	return e
 }
 
 func ErrCreatingDockerClient(err error) error {
@@ -742,6 +753,18 @@ func ErrSignupTerminalRequired() error {
 		[]string{"Run `mesheryctl system signup` from an interactive terminal"})
 }
 
+// ErrSignupPrompt is returned when a sign-up prompt fails for a reason other
+// than Ctrl+C, so the cause is not reported as a cancelled prompt.
+func ErrSignupPrompt(err error) error {
+	return errors.New(
+		ErrSignupPromptCode,
+		errors.Alert,
+		[]string{"Could not read sign-up input"},
+		[]string{err.Error()},
+		[]string{"The terminal input closed or could not be read, for example because it is not an interactive terminal"},
+		[]string{"Run `mesheryctl system signup` from an interactive terminal, or use `mesheryctl system signup start` with flags in scripts"})
+}
+
 // ErrSignupUnexpectedResponse is returned when the provider answers outside the sign-up contract.
 func ErrSignupUnexpectedResponse(operation string, status int, body string) error {
 	return errors.New(
@@ -767,4 +790,18 @@ func ErrOperatorPodsUnready() error {
 		[]string{"Meshery Operator has no ready pods. Matching pods exist, but none are ready and non-terminating."},
 		[]string{"The Operator pods may be starting, restarting, or terminating."},
 		[]string{"Check the Operator pod events and logs, then rerun mesheryctl system check --operator."})
+}
+
+func ErrMesheryEndpointUnreachable(detail string) error {
+	e := errors.New(
+		ErrMesheryEndpointUnreachableCode,
+		errors.Alert,
+		[]string{"Meshery endpoint is unreachable"},
+		[]string{"Unable to reach the Meshery UI endpoint in the Kubernetes cluster"},
+		[]string{"None of the discovered internal, external, or Kubernetes API host endpoints for Meshery are reachable from this host"},
+		[]string{"Run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding"})
+	if detail != "" {
+		e.LongDescription = append(e.LongDescription, " "+detail)
+	}
+	return e
 }

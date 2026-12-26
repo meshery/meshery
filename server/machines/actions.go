@@ -62,31 +62,10 @@ func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interfac
 	if err != nil {
 		return NoOp, eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).Build(), err
 	}
-	existingCredID, ok := payload.CredentialSecret["id"]
-	credential := &models.Credential{}
-	// If existing credential is used do not persist again
-	if !ok {
-		if guardErr := models.RejectUnsafeKubeCredential(payload.CredentialSecret); guardErr != nil {
-			return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Refused credential for the connection %s", payload.Name)).
-				WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": guardErr}).Build(), guardErr
-		}
-		credName, _ := payload.CredentialSecret["name"].(string)
-		credential, err = provider.SaveUserCredential(token, &models.Credential{
-			Name:   credName,
-			UserId: userUUID,
-			Type:   payload.Kind,
-			Secret: payload.CredentialSecret,
-		})
-	}
-
-	if err != nil {
-		_err := models.ErrPersistCredential(err)
-		return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to persist credential information for the connection %s", payload.Name)).
-			WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).Build(), _err
-	}
 
 	var credentialID *core.Uuid
-	if ok {
+	// If existing credential is used do not persist again
+	if existingCredID, ok := payload.CredentialSecret["id"]; ok {
 		idStr, isStr := existingCredID.(string)
 		if !isStr {
 			parseErr := fmt.Errorf("credential id is not a string")
@@ -105,7 +84,23 @@ func (da *DefaultConnectAction) Execute(ctx context.Context, machineCtx interfac
 				WithMetadata(map[string]interface{}{"error": parseErr}).Build(), _err
 		}
 		credentialID = &parsed
-	} else {
+	} else if len(payload.CredentialSecret) > 0 {
+		if guardErr := models.RejectUnsafeKubeCredential(payload.CredentialSecret); guardErr != nil {
+			return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Refused credential for the connection %s", payload.Name)).
+				WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": guardErr}).Build(), guardErr
+		}
+		credName, _ := payload.CredentialSecret["name"].(string)
+		credential, err := provider.SaveUserCredential(token, &models.Credential{
+			Name:   credName,
+			UserId: userUUID,
+			Type:   payload.Kind,
+			Secret: payload.CredentialSecret,
+		})
+		if err != nil {
+			_err := models.ErrPersistCredential(err)
+			return NoOp, eventBuilder.WithDescription(fmt.Sprintf("Unable to persist credential information for the connection %s", payload.Name)).
+				WithSeverity(events.Error).WithMetadata(map[string]interface{}{"error": err}).Build(), _err
+		}
 		credentialID = &credential.ID
 	}
 

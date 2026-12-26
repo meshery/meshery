@@ -3961,7 +3961,7 @@
         "The token or the target context may not exist in meshconfig, or meshconfig could not be read or written."
       ],
       "suggestedRemediation": [
-        "Verify the token exists with `mesheryctl system token list` (create it with `mesheryctl system token create <token-name>`), verify the target context exists with `mesheryctl system context view`, and ensure your meshconfig file is accessible."
+        "Verify the token exists with `mesheryctl system token list` (create it with `mesheryctl system token create \u003ctoken-name\u003e`), verify the target context exists with `mesheryctl system context view`, and ensure your meshconfig file is accessible."
       ]
     },
     {
@@ -3978,7 +3978,7 @@
         "Assigning the token to the target context failed, and deleting the newly created token during rollback also failed."
       ],
       "suggestedRemediation": [
-        "Remove the orphaned token from meshconfig or run `mesheryctl system token delete <token-name>`, and verify the target context exists with `mesheryctl system context view`."
+        "Remove the orphaned token from meshconfig or run `mesheryctl system token delete \u003ctoken-name\u003e`, and verify the target context exists with `mesheryctl system context view`."
       ]
     },
     {
@@ -4540,8 +4540,173 @@
         "The decoded service account key is not valid JSON or is missing fields"
       ],
       "suggestedRemediation": [
-        "Pass the service account key JSON base64-encoded, for example \"$(base64 < service-account.json)\"",
+        "Pass the service account key JSON base64-encoded, for example \"$(base64 \u003c service-account.json)\"",
         "Download a fresh key for the service account from the Google Cloud console"
+      ]
+    },
+    {
+      "code": "mesheryctl-1291",
+      "moniker": "ErrMesheryEndpointUnreachableCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1291",
+      "severity": "alert",
+      "shortDescription": "Meshery endpoint is unreachable",
+      "longDescription": "Unable to reach the Meshery UI endpoint in the Kubernetes cluster",
+      "probableCause": [
+        "None of the discovered internal, external, or Kubernetes API host endpoints for Meshery are reachable from this host"
+      ],
+      "suggestedRemediation": [
+        "Run `mesheryctl system dashboard --port-forward` to access Meshery UI via port-forwarding"
+      ]
+    },
+    {
+      "code": "mesheryctl-1293",
+      "moniker": "ErrExportFilterCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1293",
+      "severity": "alert",
+      "shortDescription": "Failed to export filter",
+      "longDescription": "failed to download the WASM file of filter",
+      "probableCause": [
+        "The filter could not be fetched from Meshery Server, or the server could not be reached"
+      ],
+      "suggestedRemediation": [
+        "Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1294",
+      "moniker": "ErrEmptyFilterFileCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1294",
+      "severity": "alert",
+      "shortDescription": "Filter has no WASM file",
+      "longDescription": "Meshery Server returned an empty WASM file for filter",
+      "probableCause": [
+        "The filter was saved without its WASM binary"
+      ],
+      "suggestedRemediation": [
+        "Import the filter again with `mesheryctl filter import`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1295",
+      "moniker": "ErrFilterFileExistsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1295",
+      "severity": "alert",
+      "shortDescription": "Output file already exists",
+      "longDescription": "refusing to overwrite existing file",
+      "probableCause": [
+        "A file already exists at the output path"
+      ],
+      "suggestedRemediation": [
+        "Pass --force to overwrite it, or choose another path with --output-file"
+      ]
+    },
+    {
+      "code": "mesheryctl-1296",
+      "moniker": "ErrNoMoreItemsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1296",
+      "severity": "alert",
+      "shortDescription": "No more items available",
+      "longDescription": "No more items are available to display for interactive selection.",
+      "probableCause": [
+        "The final page has been reached, or the server returned an empty page after the first page because the result set changed during pagination."
+      ],
+      "suggestedRemediation": [
+        "Re-run the command to refresh the list, or narrow your search criteria."
+      ]
+    },
+    {
+      "code": "mesheryctl-1297",
+      "moniker": "ErrCloneDesignCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1297",
+      "severity": "alert",
+      "shortDescription": "Failed to clone design",
+      "longDescription": "Meshery Server could not clone design",
+      "probableCause": [
+        "The design does not exist or is not visible to you",
+        "Meshery Server is not running or not reachable"
+      ],
+      "suggestedRemediation": [
+        "Check the design name or ID with `mesheryctl design list`",
+        "Start Meshery Server and try again"
+      ]
+    },
+    {
+      "code": "mesheryctl-1298",
+      "moniker": "ErrCloneFilterCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1298",
+      "severity": "alert",
+      "shortDescription": "Failed to clone filter",
+      "longDescription": "Meshery Server could not clone filter",
+      "probableCause": [
+        "The filter does not exist or is not visible to you, or Meshery Server could not be reached"
+      ],
+      "suggestedRemediation": [
+        "Verify the filter exists using `mesheryctl filter list` and that Meshery Server is running with `mesheryctl system status`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1299",
+      "moniker": "ErrEnvironmentConnectionCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1299",
+      "severity": "alert",
+      "probableCause": [
+        "Meshery Server refused the request, and its message shown above says why",
+        "The environment or connection may not exist or may not be visible to you"
+      ],
+      "suggestedRemediation": [
+        "Check the IDs with `mesheryctl environment list --orgId [orgId]` and `mesheryctl connection list`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1301",
+      "moniker": "ErrUpdateEnvironmentCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1301",
+      "severity": "alert",
+      "shortDescription": "Failed to update environment",
+      "longDescription": "There was an error while updating the environment",
+      "probableCause": [
+        "Meshery Server refused or failed the update; its message is shown above",
+        "The environment does not exist or is not visible to you"
+      ],
+      "suggestedRemediation": [
+        "Act on the server's message and try again",
+        "If the environment is missing, check its ID with `mesheryctl environment list --orgId [orgId]`"
       ]
     }
   ],

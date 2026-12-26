@@ -90,7 +90,8 @@ class CiliumServiceAccountTest(unittest.TestCase):
             ((f"{CILIUM}.enabled=true", "serviceAccount.name=team-server"), "team-server"),
             ((f"{CILIUM}.enabled=null", "serviceAccount.name=team-server"), "team-server"),
             ((f"{CILIUM}.enabled=true", "serviceAccount.name=", "serviceAccount.create=true"), "demo-meshery"),
-            ((f"{CILIUM}.enabled=true", "serviceAccount.name="), "default"),
+            # create defaults to true, so an empty name is generated, never the namespace default account.
+            ((f"{CILIUM}.enabled=true", "serviceAccount.name="), "demo-meshery"),
         ):
             with self.subTest(settings=settings):
                 result = subprocess.run(
