@@ -120,9 +120,13 @@ mesheryctl system start --provider Meshery
 		if err != nil {
 			return ErrGetCurrentContext(err)
 		}
-		err = ctx.ValidateVersion()
-		if err != nil {
-			return ErrValidateVersion(err)
+		// --reset replaces the saved context with defaults, so an invalid saved
+		// version must not block the reset in PreRunE.
+		if !systemStart.Reset {
+			err = ctx.ValidateVersion()
+			if err != nil {
+				return ErrValidateVersion(err)
+			}
 		}
 		return nil
 	},
@@ -186,6 +190,16 @@ func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, s
 	if systemStart.Reset {
 		if err := resetMesheryConfig(systemStart.Platform); err != nil {
 			return nil, nil, "", "", "", ErrResetMeshconfig(err)
+		}
+		// Reset writes config through viper.Set overrides, which survive
+		// ReadInConfig. Reset viper before re-reading so a context changed in
+		// another terminal during the manifest fetch is kept.
+		configPath := viper.ConfigFileUsed()
+		viper.Reset()
+		viper.SetConfigFile(configPath)
+		viper.AutomaticEnv()
+		if err := viper.ReadInConfig(); err != nil {
+			return nil, nil, "", "", "", errors.Wrap(err, "error reloading config after reset")
 		}
 	}
 
