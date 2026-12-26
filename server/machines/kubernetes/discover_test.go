@@ -11,6 +11,7 @@ import (
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	mkkube "github.com/meshery/meshkit/utils/kubernetes"
@@ -41,8 +42,8 @@ func TestDiscoverAction_PropagatesServerIDAndVersionToMachineCtx(t *testing.T) {
 		}
 		if r.URL.Path == "/version" {
 			_ = json.NewEncoder(w).Encode(map[string]string{
-				"major": "1",
-				"minor": "30",
+				"major":      "1",
+				"minor":      "30",
 				"gitVersion": "v1.30.0",
 			})
 			return
@@ -159,5 +160,96 @@ func TestRefreshK8sContext_ReturnsErrorOnInvalidCredentials(t *testing.T) {
 	}
 	if changed {
 		t.Fatalf("expected changed=false on error, got true")
+	}
+}
+
+// TestDiscoverAction_NilProviderReturnsError verifies that DiscoverAction.Execute
+// returns ErrDiscoverAction with a populated error event instead of panicking when
+// the provider is missing or nil in the context.
+func TestDiscoverAction_NilProviderReturnsError(t *testing.T) {
+	clusterUID := "30e099e0-ef31-477a-9f2d-754ee9b1d41a"
+	connectionID := uuid.Must(uuid.NewV4())
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/namespaces/kube-system" {
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"metadata": map[string]string{"uid": clusterUID},
+			})
+			return
+		}
+		if r.URL.Path == "/version" {
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"major":      "1",
+				"minor":      "30",
+				"gitVersion": "v1.30.0",
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	clientset, err := k8sclient.NewForConfig(&rest.Config{Host: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name  string
+		build func() context.Context
+	}{
+		{
+			name: "missing provider key in context",
+			build: func() context.Context {
+				return context.WithValue(context.Background(), models.TokenCtxKey, "test-token")
+			},
+		},
+		{
+			name: "explicit nil provider in context",
+			build: func() context.Context {
+				ctx := context.WithValue(context.Background(), models.TokenCtxKey, "test-token")
+				return context.WithValue(ctx, models.ProviderCtxKey, nil)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			machineCtx := &MachineCtx{
+				K8sContext: models.K8sContext{
+					Name:         "test-ctx",
+					Server:       server.URL,
+					ConnectionID: connectionID.String(),
+				},
+				clientset: &mkkube.Client{KubeClient: clientset},
+				log:       log,
+			}
+
+			da := &DiscoverAction{}
+			nextEvent, ev, err := da.Execute(tc.build(), machineCtx, nil)
+			if err == nil {
+				t.Fatalf("expected error for nil provider, got nil")
+			}
+			if nextEvent != machines.NoOp {
+				t.Fatalf("expected next event %v, got %v", machines.NoOp, nextEvent)
+			}
+			if gotCode := meshkiterrors.GetCode(err); gotCode != ErrDiscoverActionCode {
+				t.Fatalf("expected error code %q, got %q (err=%v)", ErrDiscoverActionCode, gotCode, err)
+			}
+			if ev == nil {
+				t.Fatalf("expected non-nil event on nil provider error")
+			}
+			if ev.ActedUpon != core.Uuid(connectionID) {
+				t.Fatalf("expected event ActedUpon %s, got %s", connectionID, ev.ActedUpon)
+			}
+			if ev.Metadata == nil || ev.Metadata["error"] == nil {
+				t.Fatalf("expected event metadata to include error, got %v", ev.Metadata)
+			}
+		})
 	}
 }

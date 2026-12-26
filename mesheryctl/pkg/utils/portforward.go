@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -204,7 +205,7 @@ func (pf *PortForward) GetStop() <-chan struct{} {
 
 // URLFor returns the URL for the port-forward connection.
 func (pf *PortForward) URLFor(path string) string {
-	return fmt.Sprintf("http://%s:%d%s", pf.host, pf.localPort, path)
+	return fmt.Sprintf("http://%s%s", pf.AddressAndPort(), path)
 }
 
 // LocalPort returns the local port the port-forward connection listens on.
@@ -232,7 +233,8 @@ func IsPortBusyError(err error) bool {
 
 // AddressAndPort returns the address and port for the port-forward connection.
 func (pf *PortForward) AddressAndPort() string {
-	return fmt.Sprintf("%s:%d", pf.host, pf.localPort)
+	host := strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(pf.host), "]"), "[")
+	return net.JoinHostPort(host, strconv.Itoa(pf.localPort))
 }
 
 // GetEphemeralPort selects a port for the port-forwarding. It binds to a free

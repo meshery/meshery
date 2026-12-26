@@ -100,11 +100,11 @@ export default function DesignConfigurator() {
         <Toolbar>
           <div style={{ flexGrow: 1 }}>
             {/* Category Selector */}
-            <FormControl>
+            <FormControl sx={{ mr: 2 }}>
               <TextField
                 select={true}
-                label="Select Category"
                 SelectProps={{
+                  renderValue: (selected) => removeHyphenAndCapitalise(selected),
                   MenuProps: {
                     anchorOrigin: {
                       vertical: 'bottom',
@@ -114,13 +114,14 @@ export default function DesignConfigurator() {
                   },
                 }}
                 InputProps={{ disableUnderline: true }}
-                labelId="category-selector"
                 id="category-selector"
                 data-testid="category-selector"
+                label="Select Category"
                 value={selectedCategory}
                 onChange={handleCategoryChange}
                 fullWidth
                 variant="standard"
+                sx={{ minWidth: 160 }}
               >
                 {categories.map((cat) => (
                   <MenuItem data-testid={cat.name} key={cat.name} value={cat.name}>
@@ -134,7 +135,6 @@ export default function DesignConfigurator() {
             {selectedCategory && (
               <FormControl>
                 <TextField
-                  label="Select Model"
                   select={true}
                   SelectProps={{
                     MenuProps: {
@@ -144,18 +144,17 @@ export default function DesignConfigurator() {
                       },
                       getContentAnchorEl: null,
                     },
-                    renderValue: (selected) => {
-                      return removeHyphenAndCapitalise(selected);
-                    },
+                    renderValue: (selected) => removeHyphenAndCapitalise(selected),
                   }}
                   InputProps={{ disableUnderline: true }}
-                  labelId="model-selector"
                   id="model-selector"
                   data-testid="model-selector"
+                  label="Select Model"
                   value={selectedModel}
                   onChange={handleModelChange}
                   fullWidth
                   variant="standard"
+                  sx={{ minWidth: 160 }}
                 >
                   {models?.[selectedCategory] ? (
                     models[selectedCategory].map(function renderModels(model, idx) {
@@ -280,7 +279,7 @@ export default function DesignConfigurator() {
             >
               {Object.values(designJson.services).map(
                 function renderAvatarFromServices(service, idx) {
-                  const metadata = service.traits?.['meshmodel-metadata'];
+                  const metadata = service?.traits?.['meshmodel-metadata'];
                   if (metadata) {
                     const { primaryColor, svgWhite } = metadata;
                     return (

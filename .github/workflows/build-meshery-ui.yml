@@ -10,10 +10,14 @@ on:
         value: 'meshery-provider-ui'
     secrets: {}
 
+permissions:
+  contents: read
+
 jobs:
   ui-build:
     name: UI build
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Check out code
         uses: actions/checkout@v6

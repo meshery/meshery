@@ -191,11 +191,11 @@ describe('createPatternsActions', () => {
     expect(deps.setSelectedRowData).toHaveBeenCalledWith(null);
   });
 
-  it('handleDownload triggers download, notifies, and resets progress', () => {
+  it('handleDownload triggers download, notifies, and resets progress', async () => {
     const deps = baseDeps();
     const actions = createPatternsActions(deps);
     const stop = vi.fn();
-    actions.handleDownload(
+    await actions.handleDownload(
       { stopPropagation: stop } as any,
       { id: 'd1', name: 'Design 1' },
       'manifest',
@@ -220,7 +220,7 @@ describe('createPatternsActions', () => {
     });
   });
 
-  it('handleDownload clears progress and notifies error when downloadContent throws', () => {
+  it('handleDownload clears progress and notifies error when downloadContent throws', async () => {
     const deps = baseDeps();
     const actions = createPatternsActions(deps);
     const stop = vi.fn();
@@ -228,7 +228,7 @@ describe('createPatternsActions', () => {
       throw new Error('Download blocked');
     });
 
-    actions.handleDownload(
+    await actions.handleDownload(
       { stopPropagation: stop } as any,
       { id: 'd1', name: 'Broken Design' },
       undefined,
@@ -247,12 +247,12 @@ describe('createPatternsActions', () => {
     });
   });
 
-  it('handleDownload falls back to generic design label and clears progress when design is null', () => {
+  it('handleDownload falls back to generic design label and clears progress when design is null', async () => {
     const deps = baseDeps();
     const actions = createPatternsActions(deps);
     const stop = vi.fn();
 
-    actions.handleDownload({ stopPropagation: stop } as any, null, undefined, undefined);
+    await actions.handleDownload({ stopPropagation: stop } as any, null, undefined, undefined);
 
     expect(stop).toHaveBeenCalled();
     expect(downloadContent).not.toHaveBeenCalled();
@@ -267,12 +267,12 @@ describe('createPatternsActions', () => {
     });
   });
 
-  it('handleDownload does not call downloadContent and clears progress when design.id is missing', () => {
+  it('handleDownload does not call downloadContent and clears progress when design.id is missing', async () => {
     const deps = baseDeps();
     const actions = createPatternsActions(deps);
     const stop = vi.fn();
 
-    actions.handleDownload(
+    await actions.handleDownload(
       { stopPropagation: stop } as any,
       { name: 'No ID Design' },
       undefined,
@@ -352,5 +352,37 @@ describe('createPatternsActions', () => {
       message: 'Please choose a design file before continuing.',
       event_type: 'error',
     });
+  });
+
+  it('deletePatterns returns a thenable promise that resolves true on success', async () => {
+    const deps = baseDeps();
+    deps.deletePattern.mockReturnValue({ unwrap: () => Promise.resolve({}) });
+    const actions = createPatternsActions(deps);
+
+    const result = actions.deletePatterns({ patterns: [{ id: 'p1', name: 'Design 1' }] });
+
+    expect(result).toBeDefined();
+    expect(typeof result?.then).toBe('function');
+    await expect(result).resolves.toBe(true);
+    expect(deps.deletePattern).toHaveBeenCalledWith({
+      deleteBody: JSON.stringify({ patterns: [{ id: 'p1', name: 'Design 1' }] }),
+    });
+  });
+
+  it('deletePatterns reports the error and resolves false when deletePattern rejects', async () => {
+    const deps = baseDeps();
+    deps.deletePattern.mockReturnValue({ unwrap: () => Promise.reject('delete failed') });
+    const actions = createPatternsActions(deps);
+
+    const result = actions.deletePatterns({ patterns: [{ id: 'p1', name: 'Design 1' }] });
+
+    await expect(result).resolves.toBe(false);
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+    expect(deps.notify).toHaveBeenCalledWith({
+      message: 'Failed to delete design file: delete failed',
+      event_type: 'error',
+    });
+    expect(deps.getPatterns).not.toHaveBeenCalled();
+    expect(deps.setSelectedRowData).not.toHaveBeenCalled();
   });
 });

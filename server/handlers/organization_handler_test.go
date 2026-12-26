@@ -92,3 +92,37 @@ func TestGetOrganizations_LocalProviderPageSize(t *testing.T) {
 		})
 	}
 }
+
+// TestGetOrganizations_InvalidPaginationIsBadRequest pins that a page or page
+// size the Local provider cannot parse is the caller's mistake and is answered
+// with 400, the way the environment, workspace and context listings already do,
+// not with the 502 the generic provider fallback produces.
+func TestGetOrganizations_InvalidPaginationIsBadRequest(t *testing.T) {
+	cases := []struct {
+		name  string
+		query string
+	}{
+		{name: "non-numeric page", query: "?page=abc"},
+		{name: "negative page", query: "?page=-1"},
+		{name: "page beyond 32 bits", query: "?page=99999999999"},
+		{name: "non-numeric page size", query: "?pageSize=abc"},
+		{name: "negative page size", query: "?pageSize=-5"},
+		{name: "page size beyond 32 bits", query: "?pageSize=99999999999"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newLocalProviderWithOrgs(t, 3)
+
+			req := withTokenContext(httptest.NewRequest(http.MethodGet, "/api/identity/orgs"+tc.query, nil))
+			rec := httptest.NewRecorder()
+
+			h.GetOrganizations(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+		})
+	}
+}

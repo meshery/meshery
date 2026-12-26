@@ -88,6 +88,14 @@ ingress:
         - meshery.example.com
 ```
 
+The chart evaluates Helm templates in both `ingress.hosts[].host` and
+`ingress.tls[].hosts[]`. For a release-specific hostname, set both entries to
+`"{{ .Release.Name }}.example.com"` so the routing rule and TLS entry use the
+same hostname. Quote wildcard hostnames in your values file, such as
+`"*.apps.example.com"`. The chart converts TLS host values to strings before
+evaluating templates, so a YAML number such as `123` renders as the string
+`"123"`.
+
 ### Secure WebSocket support
 
 Meshery relies on WebSocket connections for live updates in the UI. Your ingress

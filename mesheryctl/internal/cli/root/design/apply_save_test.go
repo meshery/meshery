@@ -254,11 +254,43 @@ func TestFetchDesignFile_GithubURL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "github design content", string(content))
 
+	port443BlobURL := "https://github.com:443/meshery/meshery/blob/master/designs/sample.yaml"
+	port443Content, err := fetchDesignFile(port443BlobURL)
+	require.NoError(t, err)
+	assert.Equal(t, "github design content", string(port443Content))
+
 	authedRawURL := githubRawURL + "?token=secret123"
 	httpmock.RegisterResponder("GET", authedRawURL, httpmock.NewStringResponder(http.StatusOK, "authed raw content"))
 	authedContent, err := fetchDesignFile(authedRawURL)
 	require.NoError(t, err)
 	assert.Equal(t, "authed raw content", string(authedContent))
+
+	_, err = fetchDesignFile("https://github.com:8443/meshery/meshery/blob/master/sample.yaml")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "only github urls are supported")
+
+	releaseAssetURL := "https://github.com/example/designs/releases/download/v1/design.yaml"
+	redirectTargetURL := "https://objects.githubusercontent.com/github-production-release-asset/design.yaml"
+	httpmock.RegisterResponder("GET", releaseAssetURL, func(req *http.Request) (*http.Response, error) {
+		resp := httpmock.NewStringResponse(http.StatusFound, "")
+		resp.Header.Set("Location", redirectTargetURL)
+		return resp, nil
+	})
+	httpmock.RegisterResponder("GET", redirectTargetURL, httpmock.NewStringResponder(http.StatusOK, "release asset content"))
+
+	assetContent, err := fetchDesignFile(releaseAssetURL)
+	require.NoError(t, err)
+	assert.Equal(t, "release asset content", string(assetContent))
+}
+
+func TestIsGithubReleaseAssetURL(t *testing.T) {
+	assert.True(t, isGithubReleaseAssetURL("https://github.com/example/designs/releases/download/v1/design.yaml"))
+	assert.True(t, isGithubReleaseAssetURL("https://github.com:443/example/designs/releases/download/v1/design.yaml"))
+	assert.True(t, isGithubReleaseAssetURL("https://github.com/example/designs/releases/latest/download/design.yaml"))
+	assert.False(t, isGithubReleaseAssetURL("https://github.com/example/designs/blob/main/releases/download/v1/design.yaml"))
+	assert.False(t, isGithubReleaseAssetURL("https://github.com:8443/example/designs/releases/download/v1/design.yaml"))
+	assert.False(t, isGithubReleaseAssetURL(githubBlobURL))
+	assert.False(t, isGithubReleaseAssetURL(githubRawURL))
 }
 
 func TestIsGithubURL(t *testing.T) {

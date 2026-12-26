@@ -1,6 +1,8 @@
 package telemetry
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 )
@@ -20,4 +22,12 @@ func ReadBody(body io.Reader) ([]byte, error) {
 		return nil, ErrResponseTooLarge
 	}
 	return data, nil
+}
+
+// IsJSONObject reports whether body is a valid JSON object (after trimming
+// leading/trailing whitespace). It rejects empty bodies, non-JSON payloads,
+// and non-object JSON values such as null, scalars, or arrays.
+func IsJSONObject(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(body)
 }

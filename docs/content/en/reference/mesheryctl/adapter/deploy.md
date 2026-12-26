@@ -26,7 +26,7 @@ mesheryctl adapter deploy [flags]
 
 ## Examples
 
-Deploy a infrastructure from an interactive on the default namespace
+Deploy infrastructure interactively in the default namespace
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

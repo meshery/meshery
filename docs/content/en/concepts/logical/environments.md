@@ -13,11 +13,11 @@ Assign any number of Connections to an environment whether that Connection is ma
 
 ### Sharing Resources between Environments
 
-Environments can share resources. For example, you might create an environment named "production" and assign three connections: a GitHub connection, a Kubernetes connection, and a Prometheus connection. Subsequently, you also define a an environment named "dev/test "and assign three connections: a different Kubernetes connection, a different Prometheus connection, _and_ the same GitHub connection that is also assigned to the "production" environment.
+Environments can share resources. For example, you might create an environment named "production" and assign three connections: a GitHub connection, a Kubernetes connection, and a Prometheus connection. Subsequently, you also define an environment named "dev/test" and assign three connections: a different Kubernetes connection, a different Prometheus connection, _and_ the same GitHub connection that is also assigned to the "production" environment.
 
 ### Deleting an Environment
 
-Deleting an environment does not delete any resources (e.g. connections) currently contained with the environment. Resources that belong to others environments will continue to belong to those other environments. Learn more about the behavior of [lifecycle of connections]({{< ref "concepts/logical/connections/index.md" >}}).
+Deleting an environment does not delete any resources (e.g. connections) currently contained within the environment. Resources that belong to other environments will continue to belong to those other environments. Learn more about the behavior of [lifecycle of connections]({{< ref "concepts/logical/connections/index.md" >}}).
 
 ## Key Features
 
@@ -87,4 +87,4 @@ By following these lifecycle and security practices, you can maintain well-organ
 
 ## Summary
 
-Environments represent a collection of resources in the form of Connections - both of managed and unmanaged Connections. Environment resources are comprised of Connections (and implicitly any Credentials used by those assigned Connections). Create and use environments to organize your connections and credentials into groups, and then make these resources available to you and your teams by assigning environments to [Workspaces]({{< ref "concepts/logical/workspaces.md" >}}).
+Environments represent a collection of resources in the form of Connections - both managed and unmanaged Connections. Environment resources comprise Connections (and implicitly any Credentials used by those assigned Connections). Create and use environments to organize your connections and credentials into groups, and then make these resources available to you and your teams by assigning environments to [Workspaces]({{< ref "concepts/logical/workspaces.md" >}}).

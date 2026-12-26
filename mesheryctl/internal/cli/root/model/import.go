@@ -55,22 +55,38 @@ mesheryctl model import --file [path-to-model]
 mesheryctl model import --file [path-to-csv-directory]
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		modelImportFlags.File = strings.TrimSpace(modelImportFlags.File)
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelImportFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {
-		if modelImportFlags.File == "" && len(args) == 0 {
-			return utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg))
-		} else if len(args) > 1 {
+		modelImportFlags.File = strings.TrimSpace(modelImportFlags.File)
+		fileFlagSet := cmd.Flags().Changed("file")
+		if (fileFlagSet || modelImportFlags.File != "") && len(args) > 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag\n\n%s", errImportUsageMsg))
+		}
+		if fileFlagSet && modelImportFlags.File == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("file path cannot be empty\n\n%s", errImportUsageMsg))
+		}
+		if len(args) > 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments\n\n%s", errImportUsageMsg))
+		}
+		if len(args) == 1 {
+			args[0] = strings.TrimSpace(args[0])
+			if args[0] == "" {
+				return utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg))
+			}
+		} else if modelImportFlags.File == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("either --file [ file | filepath | URL ] or an argument must be specified\n\n%s", errImportUsageMsg))
 		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := modelImportFlags.File
-		// If file flag is not provided, use the argument as the path
+		// If file flag is not provided, use the argument as the path. Trim
+		// here too so the run path does not depend on Args normalizing the
+		// argument slice in place.
 		if path == "" {
-			path = args[0]
-
+			path = strings.TrimSpace(args[0])
 		}
 
 		if utils.IsValidUrl(path) {
@@ -111,7 +127,7 @@ mesheryctl model import --file [path-to-csv-directory]
 		// if directory doesn't have CSVs, then process it as a meshery model
 		info, err := os.Stat(path)
 		if err != nil {
-			return models.ErrFolderStat(err, path)
+			return utils.ErrFileRead(err)
 		}
 
 		var tarData []byte
@@ -463,6 +479,7 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 				entityType = et
 			}
 		}
+		entityType = strings.ToLower(entityType)
 		nameStr, ok := name.(string)
 		if !ok {
 			continue
@@ -472,7 +489,7 @@ func buildEntityTypeLine(names, entityTypes []interface{}, longDescription, prob
 				continue
 			}
 		} else if modelName == "" {
-			if entityType != "Unknown" {
+			if entityType != "unknown" {
 				continue
 			}
 		}

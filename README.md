@@ -37,7 +37,7 @@ alt="Meshery Logo" width="70%" /></picture></a><br /><br /></p>
   -->
 </p>
 
-<h5><p align="center"><i>If you like Meshery, please <a href="https://github.com/meshery/meshery/stargazers">★</a> this repository to show your support! 🤩</i></p></h5>
+<h5 align="center"><i>If you like Meshery, please <a href="https://github.com/meshery/meshery/stargazers">★</a> this repository to show your support! 🤩</i></h5>
 <p align="center" >
 MESHERY IS A CLOUD NATIVE COMPUTING FOUNDATION PROJECT
 </p>
@@ -90,8 +90,6 @@ Meshery manages the configuration, deployment, and operation of your Cloud servi
 <!--
 <a href="https://www.youtube.com/watch?v=034nVaQUyME"><img alt="Meshery cloud native management" src="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/meshmap.gif"  style="margin-left:10px; margin-bottom:10px;" width="100%" align="center" /></a>
 <br /><br />-->
-</p>
-
 <a href=".github/assets/images/readme/cloud-native-integrations.png"><img alt="Meshery Integrations" src=".github/assets/images/readme/cloud-native-integrations.png"  style="margin-right:10px;margin-bottom:10px;" width="100%" align="center"/></a>
 
 Find infrastructure configuration patterns in Meshery's <a href="https://meshery.io/catalog">catalog of curated design templates</a> filled with configuration best practices.
@@ -102,7 +100,7 @@ Find infrastructure configuration patterns in Meshery's <a href="https://meshery
 
 Meshery provides a single pane of glass to manage multiple Kubernetes clusters across any infrastructure, including various cloud providers. Meshery enables consistent configuration, operation, and observability across your entire Kubernetes landscape.
 
-<details><summary><h4>Dry-run your deployments</h4></summary>
+<details><summary>Dry-run your deployments</summary>
 Meshery leverages Kubernetes' built-in dry-run capabilities to allow you to simulate deployments without actually applying the changes to your cluster. This enables you to:
 
 - Validate configurations: Ensure your deployment specifications (e.g., YAML manifests, Helm charts, Meshery Designs) are syntactically correct and will be accepted by the Kubernetes API server.  
@@ -123,7 +121,7 @@ Using a GitOps-centric approach, visually and collaboratively design and manage 
 
 <img src=".github/assets/images/readme/edge_mount_relationship_pod_persistent_volume.svg" width="50%" alt="Diagram showing Pod and PersistentVolume relationship with mount edge connection" loading="lazy" align="center" />
 
-<details><summary><img alt="OPA Logo" src=".github/assets/images/readme/opa-logo.svg" style="margin-right:10px;" width="25px" align="left" /><h4>Context-Aware Policies For Applications</h4></summary>
+<details><summary><img alt="OPA Logo" src=".github/assets/images/readme/opa-logo.svg" style="margin-right:10px;" width="25px" align="left" /> Context-Aware Policies For Applications</summary>
 <img alt="Meshery and Open Policy Agent Integration" src=".github/assets/images/readme/meshery-policies-2.png" style="margin:auto;text-align:center" width="50%" />
 <p>Leverage built-in relationships to enforce configuration best practices consistently from code to Kubernetes. Configure your infrastructure with confidence without needing to know or write Open Policy Agent's Rego query language.</p>
 </details>
@@ -134,13 +132,13 @@ Using a GitOps-centric approach, visually and collaboratively design and manage 
 
 Workspaces let you organize your work and serve as the central point of collaboration for you and your teams and a point of access control to Environments and their resources.
 
-<details><summary><h4>Manage your connections with Environments</h4></summary>
+<details><summary>Manage your connections with Environments</summary>
 
 <img src=".github/assets/images/readme/environments.gif" width="50%" alt="Meshery environments interface for managing connections and credentials" loading="lazy" align="center" />
 <p><a href="https://docs.meshery.io/concepts/logical/environments" target="_blank" rel="noopener noreferrer">Environments</a>  make it easier for you to manage, share, and work with a collection of resources as a group, instead of dealing with all your Connections and Credentials on an individual basis.</p>
 </details>
 
-<details><summary><h4>See changes to your infra before you merge</h4></summary>
+<details><summary>See changes to your infra before you merge</summary>
 
 <img src=".github/assets/images/readme/meshery-snapshot.png" width="50%" alt="Infrastructure snapshot preview in GitHub pull request" loading="lazy" align="center" />
 
@@ -155,16 +153,16 @@ Get snapshots of your infrastructure directly in your PRs. Preview your deployme
 
 <h3>Control all of your infrastructure with mesheryctl</h3>
 <br /><br />
-<p>Whether managing multiple Meshery deployments, importing designs, discoverying Kubernetes clusters, do so with ease using Meshery CLI in your terminal.</p>
+<p>Manage multiple Meshery deployments, import designs, and discover Kubernetes clusters with ease using Meshery CLI in your terminal.</p>
 <br /><br /> -->
 
 ## Platform Engineering with Meshery's Extension Points
 
 Extend Meshery as your self-service engineering platform by taking advantage of its [vast set of extensibility features](https://docs.meshery.io/extensibility), including gRPC adapters, hot-loadable React packages and Golang plugins, subscriptions on NATS topics, and consumable _and_ extendable API interfaces via REST and GraphQL. The great number of extension points in Meshery make it ideal as the foundation of your internal developer platform.
 
-<details><summary><h4>Access the Cloud Native Patterns for Kubernetes</h4></summary>
+<details><summary>Access the Cloud Native Patterns for Kubernetes</summary>
 
-<p>Design and manage all of your cloud native infrastructure using the design configurator in Meshery or start from a template using the patterns from the <a href="https://meshery.io/catalog" target="_blank" rel="noopener noreferrer">catalog</a>.
+<p>Design and manage all of your cloud native infrastructure using the design configurator in Meshery or start from a template using the patterns from the <a href="https://meshery.io/catalog" target="_blank" rel="noopener noreferrer">catalog</a>.</p>
 </details>
 
 Meshery offers robust capabilities for managing multiple tenants within a shared Kubernetes infrastructure. Meshery provides the tools and integrations necessary to create a secure, isolated, and manageable multi-tenant environments, allowing multiple teams or organizations with granular control over their role-based access controls.
@@ -180,7 +178,7 @@ Meshery offers load generation and performance characterization to help you asse
 <p>Create and reuse performance profiles for consistent characterization of the configuration of your infrastructure in context of how it performs.</p>
 
 <details>
-<summary><h4> Manage the performance of your infrastructure and its workloads</h4></summary>
+<summary>Manage the performance of your infrastructure and its workloads</summary>
 
 <img src =".github/assets/images/readme/meshery-performance.gif" alt="Meshery performance dashboard animation">
 
@@ -194,7 +192,7 @@ Baseline and track your cloud native performance from release to release.
 </details>
 
 <details>
-<summary><h4>Load Generation and Microservice Performance Characterization</h4></summary>
+<summary>Load Generation and Microservice Performance Characterization</summary>
 
 - **Load Generation:** Meshery uses the Fortio load generator to drive performance tests, with a pluggable load generator interface for extensibility.
 - **Configurable Performance Profiles:** Meshery provides a highly configurable set of load profiles with tunable facets, enabling users to generate TCP, gRPC, and HTTP load. You can customize parameters such as duration, concurrent threads, concurrent generators, and load generator type.
@@ -215,7 +213,7 @@ SCREENSHOT / GIF NEEDED HERE
 <h2><a name="running"></a>Get Started with Meshery</h2>
 <p style="clear:both;"></p>
 <!-- <img alt="Control Kubernetes and your workloads with mesheryctl" src=".github/assets/images/readme/mesheryctl.png"  style="margin-left:10px; margin-bottom:10px;" width="50%" align="right" /> -->
-<h3>Using `mesheryctl`</h3>
+<h3>Using <code>mesheryctl</code></h3>
 <p>Meshery runs as a set of containers inside or outside of your Kubernetes clusters.</p>
 <pre>curl -L https://meshery.io/install | bash -</pre>
 <p>Use the <a href="https://docs.meshery.io/installation/quick-start">quick start</a> guide.</p>
@@ -226,26 +224,26 @@ See the [getting started](https://meshery.io/#getting-started) section to quickl
 
 | Platform                                                                                                                                                                                                                                              | Supported?  |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------: |
-| <img alt="" src="https://docs.meshery.io/installation/docker/images/docker.svg" width="20" height="20" vertical-align="middle" /> [Docker](https://docs.meshery.io/installation/docker)                                                               |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/docker/images/docker.svg" width="20" height="20" vertical-align="middle" /> [Docker - Docker App](https://docs.meshery.io/installation/docker)                               |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/docker/images/docker.svg" width="20" height="20" vertical-align="middle" /> [Docker - Docker Extension](https://docs.meshery.io/installation/docker/docker-extension)        |     ✔️      |
-| <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/kubernetes.svg" width="20" height="20" vertical-align="middle" /> [Kubernetes](https://docs.meshery.io/installation/kubernetes)                                               |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/aks/images/aks.svg" width="20" height="20" vertical-align="middle" /> [Kubernetes - AKS](https://docs.meshery.io/installation/kubernetes/aks)                     |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/docker/images/docker.svg" width="20" height="20" vertical-align="middle" /> [Kubernetes - Docker Desktop](https://docs.meshery.io/installation#mac-or-linux)                 |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/eks/images/eks.png" width="20" height="20" vertical-align="middle" /> [Kubernetes - EKS](https://docs.meshery.io/installation/kubernetes/eks)                     |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/gke/images/gke.png" width="20" height="20" vertical-align="middle" /> [Kubernetes - GKE](https://docs.meshery.io/installation/kubernetes/gke)                     |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/helm.svg" width="20" height="20" vertical-align="middle" /> [Kubernetes - Helm](https://docs.meshery.io/installation/kubernetes/helm)                      |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/kind/images/kind.png" width="20" height="20" vertical-align="middle" /> [Kubernetes - kind](https://docs.meshery.io/installation/kubernetes/kind)                 |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/minikube/images/minikube.png" width="20" height="20" vertical-align="middle" /> [Kubernetes - Minikube](https://docs.meshery.io/installation/kubernetes/minikube) |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/openshift.svg" width="20" height="20" vertical-align="middle" /> [Kubernetes - OpenShift](https://docs.meshery.io/installation/kubernetes)                 |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/kubernetes.svg" width="20" height="20" vertical-align="middle" /> [Kubernetes - Rancher](https://docs.meshery.io/installation/kubernetes)                  |     ✔️      |
-| <img alt="" src="https://docs.meshery.io/installation/mesheryctl/linux-mac/images/linux.svg" width="20" height="20" vertical-align="middle" /> [Linux](https://docs.meshery.io/installation#mac-or-linux)                                             |     ✔️      |
-| <img alt="" src="https://docs.meshery.io/installation/mesheryctl/linux-mac/images/apple.svg" width="20" height="20" vertical-align="middle" /> [Mac](https://docs.meshery.io/installation#mac-or-linux)                                               |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/mesheryctl/linux-mac/images/homebrew.png" width="20" height="20" vertical-align="middle" /> [Mac - Homebrew](https://docs.meshery.io/installation#mac-or-linux)              |     ✔️      |
-| <img alt="" src="https://docs.meshery.io/installation/mesheryctl/windows/images/wsl2.png" width="20" height="20" vertical-align="middle" /> [Windows](https://docs.meshery.io/installation#windows)                                                   |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/mesheryctl/windows/images/wsl2.png" width="20" height="20" vertical-align="middle" /> [Scoop](https://docs.meshery.io/installation#windows)                                  |     ✔️      |
-| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/mesheryctl/windows/images/wsl2.png" width="20" height="20" vertical-align="middle" /> [WSL2](https://docs.meshery.io/installation/platforms/windows#wsl2)                    |     ✔️      |
-| <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/raspberry-pi.png" width="20" height="20" vertical-align="middle" /> Raspberry Pi                                                                                              | In Progress |
+| <img alt="" src="https://docs.meshery.io/installation/docker/images/docker.svg" width="20" height="20" style="vertical-align: middle;" /> [Docker](https://docs.meshery.io/installation/docker)                                                               |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/docker/images/docker.svg" width="20" height="20" style="vertical-align: middle;" /> [Docker - Docker App](https://docs.meshery.io/installation/docker)                               |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/docker/images/docker.svg" width="20" height="20" style="vertical-align: middle;" /> [Docker - Docker Extension](https://docs.meshery.io/installation/docker/docker-extension)        |     ✔️      |
+| <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/kubernetes.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes](https://docs.meshery.io/installation/kubernetes)                                               |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/aks/images/aks.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - AKS](https://docs.meshery.io/installation/kubernetes/aks)                     |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/docker/images/docker.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - Docker Desktop](https://docs.meshery.io/installation/kubernetes)                 |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/eks/images/eks.png" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - EKS](https://docs.meshery.io/installation/kubernetes/eks)                     |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/gke/images/gke.png" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - GKE](https://docs.meshery.io/installation/kubernetes/gke)                     |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/helm.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - Helm](https://docs.meshery.io/installation/kubernetes/helm)                      |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/kind/images/kind.png" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - kind](https://docs.meshery.io/installation/kubernetes/kind)                 |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/minikube/images/minikube.png" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - Minikube](https://docs.meshery.io/installation/kubernetes/minikube) |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/openshift.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - OpenShift](https://docs.meshery.io/installation/kubernetes)                 |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/kubernetes.svg" width="20" height="20" style="vertical-align: middle;" /> [Kubernetes - Rancher](https://docs.meshery.io/installation/kubernetes)                  |     ✔️      |
+| <img alt="" src="https://docs.meshery.io/installation/mesheryctl/linux-mac/images/linux.svg" width="20" height="20" style="vertical-align: middle;" /> [Linux](https://docs.meshery.io/installation/mesheryctl/linux-mac)                                             |     ✔️      |
+| <img alt="" src="https://docs.meshery.io/installation/mesheryctl/linux-mac/images/apple.svg" width="20" height="20" style="vertical-align: middle;" /> [Mac](https://docs.meshery.io/installation/mesheryctl/linux-mac)                                               |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/mesheryctl/linux-mac/images/homebrew.png" width="20" height="20" style="vertical-align: middle;" /> [Mac - Homebrew](https://docs.meshery.io/installation/mesheryctl/linux-mac/brew)              |     ✔️      |
+| <img alt="" src="https://docs.meshery.io/installation/mesheryctl/windows/images/wsl2.png" width="20" height="20" style="vertical-align: middle;" /> [Windows](https://docs.meshery.io/installation/mesheryctl/windows)                                                   |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/mesheryctl/windows/images/wsl2.png" width="20" height="20" style="vertical-align: middle;" /> [Scoop](https://docs.meshery.io/installation/mesheryctl/windows/scoop)                                  |     ✔️      |
+| &nbsp;&nbsp;&nbsp; <img alt="" src="https://docs.meshery.io/installation/mesheryctl/windows/images/wsl2.png" width="20" height="20" style="vertical-align: middle;" /> [WSL2](https://docs.meshery.io/installation/mesheryctl/windows)                    |     ✔️      |
+| <img alt="" src="https://docs.meshery.io/installation/kubernetes/images/raspberry-pi.png" width="20" height="20" style="vertical-align: middle;" /> Raspberry Pi                                                                                              | In Progress |
 
 [Meshery documentation](https://docs.meshery.io/installation) offers thorough installation guides for your platform of choice.
 
@@ -260,18 +258,18 @@ See the [getting started](https://meshery.io/#getting-started) section to quickl
 <a name="contributing"></a><a name="community"></a>
 Our projects are community-built and welcome collaboration. 👍 Be sure to see the <a href="https://meshery.io/community">Contributor Journey Map</a> and <a href="https://meshery.io/community#handbook">Community Handbook</a> for a tour of resources available to you. Jump into community <a href="https://slack.meshery.io">Slack</a> or <a href="https://discuss.meshery.io/">discussion forum</a> to participate.
 
-<p style="clear:both;">
+<div style="clear:both;">
 <h3>Find your MeshMate</h3>
 
-<p>MeshMates are experienced Meshery community members, who will help you learn your way around, discover live projects, and expand your community network. Connect with a MeshMate today!</p>
+<p>MeshMates are experienced Meshery community members who will help you learn your way around, discover live projects, and expand your community network. Connect with a MeshMate today!</p>
 
 Learn more about the <a href="https://meshery.io/community#meshmates">MeshMates</a> program. <br />
 
-</p>
+</div>
 <br /><br />
 <div style="display: flex; justify-content: center; align-items:center;">
 <div>
-<a href="https://meshery.io/community"><img alt="Meshery Community" src="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/community.png" width="140px" style="margin-right:36px; margin-bottom:7px;" width="140px" align="left"/></a>
+<a href="https://meshery.io/community"><img alt="Meshery Community" src="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/community.png" width="140px" style="margin-right:36px; margin-bottom:7px;" align="left"/></a>
 </div>
 <div style="width:60%; padding-left: 16px; padding-right: 16px">
 <p>
@@ -288,7 +286,7 @@ Learn more about the <a href="https://meshery.io/community#meshmates">MeshMates<
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/slack.svg"  width="110px" />
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/slack.svg" width="110px" />
-  <img alt="Shows an illustrated light mode meshery logo in light color mode and a dark mode meshery logo dark color mode." src="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/slack.svg" width="110px" align="left" />
+  <img alt="Slack logo" src="https://raw.githubusercontent.com/meshery/meshery/master/.github/assets/images/readme/slack.svg" width="110px" align="left" />
 </picture>
 </a>
 </div>

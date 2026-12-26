@@ -2,6 +2,7 @@ package root
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,9 +11,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ghodss/yaml"
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,7 +64,7 @@ func TestVersionCmdArgs(t *testing.T) {
 const (
 	// The local context in pkg/utils/TestConfig.yaml points at this endpoint.
 	versionTestServerURL = "http://localhost:9081/api/system/version"
-	// version always checks for the latest mesheryctl release; keep it offline.
+	// The default table checks for the latest mesheryctl release; keep it offline.
 	versionTestLatestReleaseURL = "https://docs.meshery.io/project/releases/latest"
 )
 
@@ -174,9 +178,10 @@ func TestVersionCmd(t *testing.T) {
 			httpmock.RegisterResponder(http.MethodGet, versionTestServerURL, tt.responder)
 
 			stdout := captureVersionStdout(t, func() {
-				versionCmd.Run(versionCmd, []string{})
+				require.NoError(t, versionCmd.RunE(versionCmd, nil))
 			})
 
+			assert.Equal(t, 1, httpmock.GetCallCountInfo()["GET "+versionTestLatestReleaseURL])
 			for _, want := range tt.wantStdout {
 				assert.Contains(t, stdout, want)
 			}
@@ -190,4 +195,86 @@ func TestVersionCmd(t *testing.T) {
 				"version should query the server exactly once")
 		})
 	}
+}
+
+func TestVersionStructuredOutput(t *testing.T) {
+	for _, tt := range []struct {
+		name                 string
+		args                 []string
+		responder            httpmock.Responder
+		wantVersion, wantSHA string
+	}{
+		{"json", []string{"-o", "json"}, httpmock.NewStringResponder(200, `{"build":"v1.0.0","commitsha":"abc1234"}`), "v1.0.0", "abc1234"},
+		{"yaml", []string{"--output-format", "yaml"}, httpmock.NewStringResponder(200, `{"build":"v1.0.0","commitsha":"abc1234"}`), "v1.0.0", "abc1234"},
+		{"unavailable", []string{"-o", "json"}, httpmock.NewErrorResponder(errors.New("offline")), "unavailable", "unavailable"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setupVersionTest(t)
+			defer utils.ResetCommandFlags(versionCmd, t)
+			httpmock.RegisterResponder(http.MethodGet, versionTestServerURL, tt.responder)
+			var out bytes.Buffer
+			versionCmd.SetOut(&out)
+			defer versionCmd.SetOut(nil)
+			require.NoError(t, versionCmd.ParseFlags(tt.args))
+			require.NoError(t, versionCmd.PreRunE(versionCmd, nil))
+			require.NoError(t, versionCmd.RunE(versionCmd, nil))
+
+			var got map[string]map[string]string
+			if tt.name == "yaml" {
+				require.NoError(t, yaml.Unmarshal(out.Bytes(), &got))
+			} else {
+				require.NoError(t, json.Unmarshal(out.Bytes(), &got))
+			}
+			require.Equal(t, map[string]map[string]string{
+				"client": {"version": constants.GetMesheryctlVersion(), "git_sha": constants.GetMesheryctlCommitsha()},
+				"server": {"version": tt.wantVersion, "git_sha": tt.wantSHA},
+			}, got)
+			require.Zero(t, httpmock.GetCallCountInfo()["GET "+versionTestLatestReleaseURL])
+		})
+	}
+}
+
+func TestVersionRejectsUnsupportedFormat(t *testing.T) {
+	setupVersionTest(t)
+	defer utils.ResetCommandFlags(versionCmd, t)
+	require.NoError(t, versionCmd.ParseFlags([]string{"-o", "xml"}))
+	require.ErrorContains(t, versionCmd.PreRunE(versionCmd, nil), "choose table, json, or yaml")
+	require.Zero(t, httpmock.GetTotalCallCount())
+}
+
+// TestVersionStructuredOutputRejectsInvalidConfigWithoutPrompt pins the
+// structured-output contract scripts rely on: an unreadable config must fail
+// with the processing-config error instead of falling back to the interactive
+// "generate a new config" prompt, which would hang a non-interactive run.
+func TestVersionStructuredOutputRejectsInvalidConfigWithoutPrompt(t *testing.T) {
+	setupVersionTest(t)
+	defer utils.ResetCommandFlags(versionCmd, t)
+
+	// Corrupt the loaded config so config.GetMesheryCtl fails to unmarshal.
+	viper.Set("contexts", "not-a-map")
+
+	// If the command regresses to prompting, it reads os.Stdin. Give it an
+	// already-closed pipe so the regression fails fast instead of hanging,
+	// and capture stdout to detect the prompt itself.
+	origStdin := os.Stdin
+	stdinReader, stdinWriter, err := os.Pipe()
+	require.NoError(t, err)
+	require.NoError(t, stdinWriter.Close())
+	os.Stdin = stdinReader
+	defer func() {
+		os.Stdin = origStdin
+		_ = stdinReader.Close()
+	}()
+
+	require.NoError(t, versionCmd.ParseFlags([]string{"-o", "json"}))
+
+	var preRunErr error
+	stdout := captureVersionStdout(t, func() {
+		preRunErr = versionCmd.PreRunE(versionCmd, nil)
+	})
+
+	require.Error(t, preRunErr)
+	require.Equal(t, ErrProcessingConfigCode, meshkiterrors.GetCode(preRunErr))
+	require.NotContains(t, stdout, "[y/n]", "structured output must not prompt for input")
+	require.Zero(t, httpmock.GetTotalCallCount())
 }

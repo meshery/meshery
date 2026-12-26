@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', () => ({
@@ -117,14 +117,111 @@ describe('FormatId', () => {
     expect(screen.getByText(/abcdefghij/)).toBeInTheDocument();
   });
 
-  it('writes id to clipboard when the copy button is clicked', () => {
+  it('writes id to clipboard when the copy button is clicked', async () => {
     render(<FormatId id="abc-xyz" />);
 
     const button = screen.getByTestId('icon-button');
     // fireEvent avoids userEvent which may re-pierce navigator
-    fireEvent.click(button);
+    await act(async () => {
+      fireEvent.click(button);
+    });
 
     expect(writeTextSpy).toHaveBeenCalledWith('abc-xyz');
+  });
+
+  it('shows Copied! only after the clipboard write succeeds', async () => {
+    render(<FormatId id="abc-xyz" />);
+
+    fireEvent.click(screen.getByTestId('icon-button'));
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copied!'),
+    );
+  });
+
+  it('keeps the Copy tooltip when the clipboard write is rejected', async () => {
+    writeTextSpy.mockRejectedValueOnce(new Error('denied'));
+    render(<FormatId id="abc-xyz" />);
+
+    fireEvent.click(screen.getByTestId('icon-button'));
+
+    await waitFor(() => expect(writeTextSpy).toHaveBeenCalledWith('abc-xyz'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy');
+  });
+
+  it('clears Copied! when a later write rejects before the reset timer', async () => {
+    render(<FormatId id="abc-xyz" />);
+    const button = screen.getByTestId('icon-button');
+
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copied!'),
+    );
+
+    writeTextSpy.mockRejectedValueOnce(new Error('denied'));
+    fireEvent.click(button);
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy'),
+    );
+  });
+
+  it('ignores an older clipboard promise after a newer click', async () => {
+    let resolveFirst!: () => void;
+    const firstWrite = new Promise<void>((resolve) => {
+      resolveFirst = resolve;
+    });
+    writeTextSpy
+      .mockImplementationOnce(() => firstWrite)
+      .mockRejectedValueOnce(new Error('denied'));
+    render(<FormatId id="abc-xyz" />);
+    const button = screen.getByTestId('icon-button');
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy'),
+    );
+    await act(async () => {
+      resolveFirst();
+    });
+    expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy');
+  });
+
+  it('ignores an older clipboard promise after the id changes', async () => {
+    let resolveFirst!: () => void;
+    writeTextSpy.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+    const { rerender } = render(<FormatId id="abc-xyz" />);
+
+    fireEvent.click(screen.getByTestId('icon-button'));
+    rerender(<FormatId id="new-id" />);
+
+    await act(async () => {
+      resolveFirst();
+    });
+    expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy');
+  });
+
+  it('does not write when the id is empty or clipboard is unavailable', () => {
+    const { rerender } = render(<FormatId id="" />);
+    fireEvent.click(screen.getByTestId('icon-button'));
+    expect(writeTextSpy).not.toHaveBeenCalled();
+
+    rerender(<FormatId id="abc-xyz" />);
+    Object.defineProperty(window.navigator, 'clipboard', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    fireEvent.click(screen.getByTestId('icon-button'));
+    expect(writeTextSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -177,6 +274,84 @@ describe('TextWithLinks', () => {
     const { container } = render(<TextWithLinks text="see https://docs.meshery.io/x for more" />);
     expect(container.textContent).toContain('Doc');
   });
+
+  it.each([
+    [
+      'context at https://10.0.0.5:6443, skipping',
+      'https://10.0.0.5:6443',
+      'https://10.0.0.5:6443',
+      ', skipping',
+    ],
+    [
+      'Get "http://localhost:9090/api": refused',
+      'http://localhost:9090/api',
+      'http://localhost:9090/api',
+      '": refused',
+    ],
+    [
+      'see https://example.com/install.',
+      'https://example.com/install',
+      'https://example.com/install',
+      '.',
+    ],
+    ['see https://example.com/a; next', 'https://example.com/a', 'https://example.com/a', '; next'],
+    ['see https://example.com/a!', 'https://example.com/a', 'https://example.com/a', '!'],
+    ['is it https://example.com/a?', 'https://example.com/a', 'https://example.com/a', '?'],
+    ["check 'https://example.com/a'", 'https://example.com/a', 'https://example.com/a', "'"],
+    [
+      'docs (https://example.com/a), retry',
+      'https://example.com/a',
+      'https://example.com/a',
+      '), retry',
+    ],
+    [
+      'see https://example.com/a_(b) now',
+      'https://example.com/a_(b)',
+      'https://example.com/a_(b)',
+      ' now',
+    ],
+    [
+      'see (https://example.com/a_(b)).',
+      'https://example.com/a_(b)',
+      'https://example.com/a_(b)',
+      ').',
+    ],
+    ['see https://example.com/a)(b)', 'https://example.com/a)(b)', 'https://example.com/a)(b)', ''],
+    [
+      'see https://example.com/a)b(c)',
+      'https://example.com/a)b(c)',
+      'https://example.com/a)b(c)',
+      '',
+    ],
+    [
+      'see https://example.com/a)(b))',
+      'https://example.com/a)(b)',
+      'https://example.com/a)(b)',
+      ')',
+    ],
+    [
+      'see https://example.com/?q=a.b,c now',
+      'https://example.com/?q=a.b,c',
+      'https://example.com/?q=a.b,c',
+      ' now',
+    ],
+    ['see https://docs.meshery.io/x, more', 'https://docs.meshery.io/x', 'Doc', ', more'],
+  ])(
+    'keeps sentence punctuation out of the link in "%s"',
+    (text, href, linkText, textAfterLink) => {
+      render(<TextWithLinks text={text} />);
+
+      const link = screen.getByRole('link');
+      expect(link).toHaveAttribute('href', href);
+      expect(link.textContent).toBe(linkText);
+
+      const textAfterNodes: string[] = [];
+      for (let node = link.nextSibling; node; node = node.nextSibling) {
+        textAfterNodes.push(node.textContent ?? '');
+      }
+      expect(textAfterNodes.join('')).toBe(textAfterLink);
+    },
+  );
 
   it('handles undefined / non-string input without crashing', () => {
     const { container } = render(<TextWithLinks text={undefined as any} />);

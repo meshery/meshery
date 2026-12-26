@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -559,6 +560,15 @@ func InvokeMesheryctlTestListCommand(t *testing.T, updateGoldenFile *bool, cmd *
 			// Properly save and restore stdout using defer
 			originalStdout := os.Stdout
 			r, w, _ := os.Pipe()
+			defer func() {
+				_ = r.Close()
+			}()
+
+			drained := make(chan error, 1)
+			go func() {
+				_, copyErr := io.Copy(&buf, r)
+				drained <- copyErr
+			}()
 			os.Stdout = w
 
 			// Ensure stdout is always restored
@@ -573,6 +583,9 @@ func InvokeMesheryctlTestListCommand(t *testing.T, updateGoldenFile *bool, cmd *
 
 			// Close write end before reading
 			_ = w.Close()
+			if copyErr := <-drained; copyErr != nil {
+				t.Fatal(copyErr)
+			}
 
 			if err != nil {
 				// if we're supposed to get an error
@@ -592,11 +605,6 @@ func InvokeMesheryctlTestListCommand(t *testing.T, updateGoldenFile *bool, cmd *
 					return
 				}
 				t.Fatal(err)
-			}
-
-			_, errCopy := io.Copy(&buf, r)
-			if errCopy != nil {
-				t.Fatal(errCopy)
 			}
 
 			if tt.ExpectError {
@@ -837,6 +845,16 @@ func RunMesheryctlMultipleURLsListTests(t *testing.T, updateGoldenFile *bool, cm
 			// Properly save and restore stdout using defer
 			originalStdout := os.Stdout
 			r, w, _ := os.Pipe()
+			defer func() {
+				_ = r.Close()
+			}()
+
+			drained := make(chan error, 1)
+			go func() {
+				_, copyErr := io.Copy(&buf, r)
+				drained <- copyErr
+			}()
+
 			os.Stdout = w
 
 			// Ensure stdout is always restored
@@ -852,6 +870,9 @@ func RunMesheryctlMultipleURLsListTests(t *testing.T, updateGoldenFile *bool, cm
 
 			// Close write end before reading
 			assert.NoError(t, w.Close())
+			if copyErr := <-drained; copyErr != nil {
+				t.Fatal(copyErr)
+			}
 
 			if err != nil {
 				// if we're supposed to get an error
@@ -876,11 +897,6 @@ func RunMesheryctlMultipleURLsListTests(t *testing.T, updateGoldenFile *bool, cm
 
 			if tt.ExpectError {
 				t.Fatalf("expected an error but command succeeded")
-			}
-
-			_, errCopy := io.Copy(&buf, r)
-			if errCopy != nil {
-				t.Fatal(errCopy)
 			}
 
 			actualResponse := buf.String()
@@ -1029,4 +1045,20 @@ func CallerDir(t *testing.T) string {
 		t.Fatal("unable to determine the calling file's directory")
 	}
 	return filepath.Dir(filename)
+}
+
+// RerunWithoutDockerTLSEnv reruns the calling top-level test in a child process
+// when Docker TLS variables are set, and reports whether it did. The docker CLI
+// reads them when the process starts, so t.Setenv is too late to clear them.
+func RerunWithoutDockerTLSEnv(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("DOCKER_TLS") == "" && os.Getenv("DOCKER_TLS_VERIFY") == "" && os.Getenv("DOCKER_CERT_PATH") == "" {
+		return false
+	}
+	child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	child.Env = append(os.Environ(), "DOCKER_TLS=", "DOCKER_TLS_VERIFY=", "DOCKER_CERT_PATH=")
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return true
 }

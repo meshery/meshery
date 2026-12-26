@@ -209,6 +209,15 @@
         "short_description": "Invalid MeshSync ServiceAccount name",
         "probable_cause": "The MESHSYNC_SERVICE_ACCOUNT environment variable on the meshery-operator Deployment is not a valid Kubernetes ServiceAccount name (a DNS-1123 subdomain)",
         "suggested_remediation": "Set MESHSYNC_SERVICE_ACCOUNT to the ServiceAccount MeshSync should run under (meshery-meshsync for the meshery-operator chart and config/default), or unset it to use the operator's own ServiceAccount"
+      },
+      "1025": {
+        "name": "ErrAuthSecretMissingTokenCode",
+        "code": "1025",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Broker authentication Secret does not contain a valid token",
+        "probable_cause": "The broker authentication Secret was created without a token, or the token has not been generated yet",
+        "suggested_remediation": "Wait for the Broker controller to generate/repair the token, or recreate the meshery-nats-auth Secret with a valid token"
       }
     }
   }

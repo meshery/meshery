@@ -182,13 +182,11 @@ func registrantConnectionsByKind(db *database.Handler) (map[string][]connectionv
 // legacyRegistrantColumnsByID reads the same registrant rows through the v1beta1
 // Connection, keyed by id.
 //
-// The `connections` table carries two column sets for the same fields: meshkit's
-// registry manager AutoMigrates the v1beta1 Connection (`type`, `user_id`) while
-// the server AutoMigrates the canonical v1beta3 Connection (`connection_type`,
-// `owner`). Reads that serve the API scan v1beta3, but the free-form `filter`
-// parameter of ConnectionPersister.GetConnections matches raw `type`/`sub_type`,
-// so both halves matter. Seeding reads and writes them as a pair so the filter
-// and the payload cannot disagree.
+// The `connections` table still carries two column sets for the owner:
+// meshkit's registry manager AutoMigrates the v1beta1 Connection (`user_id`)
+// while the server AutoMigrates the canonical v1beta3 Connection (`owner`).
+// The connection type is one column, `type`, for both versions since schemas
+// v1.3.152. Seeding reads and writes the owner pair so they cannot disagree.
 func legacyRegistrantColumnsByID(db *database.Handler) (map[core.Uuid]connectionv1beta1.Connection, error) {
 	var conns []connectionv1beta1.Connection
 	err := db.Table("connections").
@@ -330,17 +328,16 @@ func carriesDefinitionIdentity(conn connectionv1beta3.Connection, def *connectio
 // Connection to match its definition, and an empty map when it already does -
 // which is what makes a restart write nothing.
 //
-// The duplicated v1beta1/v1beta3 columns are written as a pair and treated as
-// stale when either half disagrees, so the raw-SQL filter and the canonical
-// payload cannot drift apart.
+// The duplicated owner columns (v1beta1 `user_id`, v1beta3 `owner`) are written
+// as a pair and treated as stale when either half is set, so the raw-SQL filter
+// and the canonical payload cannot drift apart.
 func seedUpdatesFor(conn connectionv1beta3.Connection, legacy connectionv1beta1.Connection, def *connectionv1beta3.ConnectionDefinition) map[string]interface{} {
 	updates := map[string]interface{}{}
 
 	if conn.Name != def.Name {
 		updates["name"] = def.Name
 	}
-	if conn.ConnectionType != def.ConnectionType || legacy.Type != def.ConnectionType {
-		updates["connection_type"] = def.ConnectionType
+	if conn.ConnectionType != def.ConnectionType {
 		updates["type"] = def.ConnectionType
 	}
 	if conn.SubType != def.SubType {

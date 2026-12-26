@@ -77,7 +77,8 @@
     border-style: solid;
     border-color: #555 transparent transparent transparent;
   }
-  .tooltipss:hover .tooltiptext {
+  .tooltipss:hover .tooltiptext,
+  .compatibility-status a:focus-visible .tooltiptext {
     visibility: visible;
     opacity: 1;
 }
@@ -86,40 +87,40 @@
 <table class="table table-striped" >
   <thead>
     <tr>
-      <th style="text-align: left; padding: 10px; border-bottom: 2px solid #ccc;">Kubernetes Version</th>
-      <th style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
+      <th scope="col" style="text-align: left; padding: 10px; border-bottom: 2px solid #ccc;">Kubernetes Version</th>
+      <th scope="col" style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
         <a href="https://github.com/meshery/meshery-istio" style="text-decoration: none; color: #1dd1a1; cursor: pointer;">
-          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/istio.svg" | relURL }}" />
+          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/istio.svg" | relURL }}" alt="" />
           meshery-istio
         </a>
       </th>
-      <th style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
+      <th scope="col" style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
         <a href="https://github.com/meshery/meshery-linkerd" style="text-decoration: none; color: #1dd1a1; cursor: pointer;">
-          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/linkerd.svg" | relURL }}" />
+          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/linkerd.svg" | relURL }}" alt="" />
           meshery-linkerd
         </a>
       </th>
-      <th style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
+      <th scope="col" style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
         <a href="https://github.com/meshery/meshery-kuma" style="text-decoration: none; color: #1dd1a1; cursor: pointer;">
-          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kuma.svg" | relURL }}" />
+          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kuma.svg" | relURL }}" alt="" />
           meshery-kuma
         </a>
       </th>
-      <th style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
+      <th scope="col" style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
         <a href="https://github.com/meshery/meshery-traefik-mesh" style="text-decoration: none; color: #1dd1a1; cursor: pointer;">
-          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/traefik-mesh.svg" | relURL }}" />
+          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/traefik-mesh.svg" | relURL }}" alt="" />
           meshery-traefik-mesh
         </a>
       </th>
-      <th style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
+      <th scope="col" style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
         <a href="https://github.com/meshery/meshery-cilium" style="text-decoration: none; color: #1dd1a1; cursor: pointer;">
-          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/cilium.svg" | relURL }}" />
+          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/cilium.svg" | relURL }}" alt="" />
           meshery-cilium
         </a>
       </th>
-      <th style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
+      <th scope="col" style="text-align: center; padding: 10px; border-bottom: 2px solid #ccc;">
         <a href="https://github.com/meshery/meshery-consul" style="text-decoration: none; color: #1dd1a1; cursor: pointer;">
-          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/consul.svg" | relURL }}" />
+          <img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/consul.svg" | relURL }}" alt="" />
           meshery-consul
         </a>
       </th>
@@ -127,6 +128,7 @@
   </thead>
   <tbody>
     {{- range $versions -}}
+      {{- $k8sVersion := . -}}
       {{- $items := index $grouped . -}}
       {{- /* Group items by adapter component for this K8s version */ -}}
       {{- $adapters := dict -}}
@@ -137,112 +139,60 @@
       {{- end -}}
       
       <tr style="border-bottom: 1px solid #eee;">
-        <td style="padding: 10px;">{{ . }}</td>
+        <td style="padding: 10px;">{{ $k8sVersion }}</td>
         
-        {{- /* Istio */ -}}
-        <td style="text-align: center; padding: 10px; cursor: pointer;" class="compatibility-status" data-adapter="meshery-istio" onclick="redirectToPastResults('meshery-istio')">
-          {{- if index $adapters "meshery-istio" -}}
-            {{- $latest := index (sort (index $adapters "meshery-istio") "Params.meshery-component-version" "desc") 0 -}}
+        {{- range $adapter := slice "meshery-istio" "meshery-linkerd" "meshery-kuma" "meshery-traefik-mesh" "meshery-cilium" "meshery-consul" -}}
+          {{- $symbol := "N/A" -}}
+          {{- $statusLabel := "Not Applicable" -}}
+          {{- if index $adapters $adapter -}}
+            {{- $latest := index (sort (index $adapters $adapter) "Params.meshery-component-version" "desc") 0 -}}
             {{- $status := index $latest.Params "overall-status" -}}
-            {{- if eq $status "passing" -}}✓{{- else if eq $status "failing" -}}✗{{- else -}}—{{- end -}}
-          {{- else -}}N/A{{- end -}}
+            {{- if eq $status "passing" -}}
+              {{- $symbol = "✓" -}}
+              {{- $statusLabel = "Passing" -}}
+            {{- else if eq $status "failing" -}}
+              {{- $symbol = "✗" -}}
+              {{- $statusLabel = "Failing" -}}
+            {{- else -}}
+              {{- $symbol = "—" -}}
+              {{- $statusLabel = "Partial" -}}
+            {{- end -}}
+          {{- end -}}
+        <td style="text-align: center; padding: 0;" class="compatibility-status" data-adapter="{{ $adapter }}">
+          <a href="{{ printf "project/compatibility-matrix/%s-past-results/" $adapter | relURL }}" aria-label="{{ printf "%s on Kubernetes %s: %s — view past results" $adapter $k8sVersion $statusLabel }}" style="display: block; padding: 10px; color: inherit; text-decoration: none;">{{ $symbol }}</a>
         </td>
-        
-        {{- /* Linkerd */ -}}
-        <td style="text-align: center; padding: 10px; cursor: pointer;" class="compatibility-status" data-adapter="meshery-linkerd" onclick="redirectToPastResults('meshery-linkerd')">
-          {{- if index $adapters "meshery-linkerd" -}}
-            {{- $latest := index (sort (index $adapters "meshery-linkerd") "Params.meshery-component-version" "desc") 0 -}}
-            {{- $status := index $latest.Params "overall-status" -}}
-            {{- if eq $status "passing" -}}✓{{- else if eq $status "failing" -}}✗{{- else -}}—{{- end -}}
-          {{- else -}}N/A{{- end -}}
-        </td>
-        
-        {{- /* Kuma */ -}}
-        <td style="text-align: center; padding: 10px; cursor: pointer;" class="compatibility-status" data-adapter="meshery-kuma" onclick="redirectToPastResults('meshery-kuma')">
-          {{- if index $adapters "meshery-kuma" -}}
-            {{- $latest := index (sort (index $adapters "meshery-kuma") "Params.meshery-component-version" "desc") 0 -}}
-            {{- $status := index $latest.Params "overall-status" -}}
-            {{- if eq $status "passing" -}}✓{{- else if eq $status "failing" -}}✗{{- else -}}—{{- end -}}
-          {{- else -}}N/A{{- end -}}
-        </td>
-        
-        
-        {{- /* Traefik Mesh */ -}}
-        <td style="text-align: center; padding: 10px; cursor: pointer;" class="compatibility-status" data-adapter="meshery-traefik-mesh" onclick="redirectToPastResults('meshery-traefik-mesh')">
-          {{- if index $adapters "meshery-traefik-mesh" -}}
-            {{- $latest := index (sort (index $adapters "meshery-traefik-mesh") "Params.meshery-component-version" "desc") 0 -}}
-            {{- $status := index $latest.Params "overall-status" -}}
-            {{- if eq $status "passing" -}}✓{{- else if eq $status "failing" -}}✗{{- else -}}—{{- end -}}
-          {{- else -}}N/A{{- end -}}
-        </td>
-        
-        {{- /* Cilium */ -}}
-        <td style="text-align: center; padding: 10px; cursor: pointer;" class="compatibility-status" data-adapter="meshery-cilium" onclick="redirectToPastResults('meshery-cilium')">
-          {{- if index $adapters "meshery-cilium" -}}
-            {{- $latest := index (sort (index $adapters "meshery-cilium") "Params.meshery-component-version" "desc") 0 -}}
-            {{- $status := index $latest.Params "overall-status" -}}
-            {{- if eq $status "passing" -}}✓{{- else if eq $status "failing" -}}✗{{- else -}}—{{- end -}}
-          {{- else -}}N/A{{- end -}}
-        </td>
-        
-        {{- /* Consul */ -}}
-        <td style="text-align: center; padding: 10px; cursor: pointer;" class="compatibility-status" data-adapter="meshery-consul" onclick="redirectToPastResults('meshery-consul')">
-          {{- if index $adapters "meshery-consul" -}}
-            {{- $latest := index (sort (index $adapters "meshery-consul") "Params.meshery-component-version" "desc") 0 -}}
-            {{- $status := index $latest.Params "overall-status" -}}
-            {{- if eq $status "passing" -}}✓{{- else if eq $status "failing" -}}✗{{- else -}}—{{- end -}}
-          {{- else -}}N/A{{- end -}}
-        </td>
+        {{- end -}}
       </tr>
     {{- end -}}
   </tbody>
 </table>
 
 <script>
-  function redirectToPastResults(adapter) {
-    // Map adapter names to past results page URLs
-    const adapterMap = {
-      'meshery-istio': 'meshery-istio-past-results',
-      'meshery-linkerd': 'meshery-linkerd-past-results',
-      'meshery-kuma': 'meshery-kuma-past-results',
-      'meshery-traefik-mesh': 'meshery-traefik-mesh-past-results',
-      'meshery-cilium': 'meshery-cilium-past-results',
-      'meshery-consul': 'meshery-consul-past-results'
-    };
-    
-    const page = adapterMap[adapter];
-    if (page) {
-      window.location.href = `{{ "project/compatibility-matrix/" | relURL }}${page}`;
-    }
-  }
-  
   function showCompatability() {
     let statusCells = document.querySelectorAll(".compatibility-status");
-    for(let i = 0; i < statusCells.length; i++) {
-      let status = statusCells[i].innerHTML.trim();
+    for (let i = 0; i < statusCells.length; i++) {
+      let target = statusCells[i].querySelector("a") || statusCells[i];
+      let status = target.textContent.trim();
+      let icon = null;
+      let label = null;
       if (status === "✓") {
-        statusCells[i].innerHTML = `
-          <div class="tooltipss" style="text-align:center; cursor: pointer;">
-            <img src="{{ "project/compatibility-matrix/images/service-meshes/passing.svg" | relURL }}" class="yellowCheckbox" alt="Passing" />
-            <span class="tooltiptext">Passing</span>
-          </div>`;
+        icon = "{{ "project/compatibility-matrix/images/service-meshes/passing.svg" | relURL }}";
+        label = "Passing";
       } else if (status === "✗") {
-        statusCells[i].innerHTML = `
-          <div class="tooltipss" style="text-align:center; cursor: pointer;">
-            <img src="{{ "project/compatibility-matrix/images/service-meshes/failing.svg" | relURL }}" class="yellowCheckbox" alt="Failing" />
-            <span class="tooltiptext">Failing</span>
-          </div>`;
+        icon = "{{ "project/compatibility-matrix/images/service-meshes/failing.svg" | relURL }}";
+        label = "Failing";
       } else if (status === "—") {
-        statusCells[i].innerHTML = `
-          <div class="tooltipss" style="text-align:center; cursor: pointer;">
-            <img src="{{ "project/compatibility-matrix/images/service-meshes/passing.svg" | relURL }}" class="yellowCheckbox" alt="Partial" />
-            <span class="tooltiptext">Partial</span>
-          </div>`;
+        icon = "{{ "project/compatibility-matrix/images/service-meshes/passing.svg" | relURL }}";
+        label = "Partial";
       } else if (status === "N/A") {
-        statusCells[i].innerHTML = `
+        icon = "{{ "project/compatibility-matrix/images/service-meshes/na-icon.svg" | relURL }}";
+        label = "Not Applicable";
+      }
+      if (icon && label) {
+        target.innerHTML = `
           <div class="tooltipss" style="text-align:center; cursor: pointer;">
-            <img src="{{ "project/compatibility-matrix/images/service-meshes/na-icon.svg" | relURL }}" class="yellowCheckbox" alt="Not Applicable" />
-            <span class="tooltiptext">Not Applicable</span>
+            <img src="${icon}" class="yellowCheckbox" alt="" aria-hidden="true" />
+            <span class="tooltiptext">${label}</span>
           </div>`;
       }
     }

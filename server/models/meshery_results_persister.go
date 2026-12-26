@@ -96,8 +96,19 @@ func (mrp *MesheryResultsPersister) WriteResult(key core.Uuid, result []byte) er
 
 	data.ID = key
 
-	t := time.Now()
-	data.TestStartTime = &t
+	// Runner results include the measured start time. Saving happens after the
+	// run completes, so prefer that timestamp over the persistence time.
+	if data.TestStartTime == nil {
+		if startTime, ok := data.Result["StartTime"].(string); ok {
+			if parsedStartTime, err := time.Parse(time.RFC3339Nano, startTime); err == nil {
+				data.TestStartTime = &parsedStartTime
+			}
+		}
+	}
+	if data.TestStartTime == nil {
+		savedAt := time.Now()
+		data.TestStartTime = &savedAt
+	}
 	return mrp.DB.Table("meshery_results").Save(convertMesheryResultToLocalRepresentation(&data)).Error
 }
 

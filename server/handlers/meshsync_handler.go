@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -112,11 +113,24 @@ func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSc
 		metadata["namespace"] = resource.KubernetesResourceMeta.Namespace
 	}
 
-	componentDef.Configuration = map[string]interface{}{
+	configuration := map[string]interface{}{
 		"metadata": metadata,
 		"spec":     spec,
 		"data":     JsonParse(&resource.Data, true, map[string]interface{}{}),
 	}
+	if resource.APIVersion == "v1" && resource.Kind == "ConfigMap" && resource.BinaryData != "" {
+		binaryData, _ := JsonParse(&resource.BinaryData, false, nil).(map[string]interface{})
+		for _, value := range binaryData {
+			if _, ok := value.(string); !ok {
+				binaryData = nil
+				break
+			}
+		}
+		if len(binaryData) > 0 {
+			configuration["binaryData"] = binaryData
+		}
+	}
+	componentDef.Configuration = configuration
 
 	if componentDef.Metadata.AdditionalProperties == nil {
 		componentDef.Metadata.AdditionalProperties = make(map[string]interface{})
@@ -369,8 +383,7 @@ func (h *Handler) GetMeshSyncResources(rw http.ResponseWriter, r *http.Request, 
 		}
 
 		resources = []model.KubernetesResource{} // clear resources to save memory
-		// evalResponse, error := h.Rego.RegoPolicyHandler(rawDesign, RelationshipPolicyPackageName)
-		evalResponse, error := h.EvaluateDesign(pattern.EvaluationRequest{
+		evalResponse, error := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{
 			Design: rawDesign,
 		}, 1)
 
@@ -603,12 +616,18 @@ func (h *Handler) GetMeshSyncResourcesSummary(rw http.ResponseWriter, r *http.Re
 		}
 	}
 
-	err2 := persister.
+	// Cluster-scoped resources have no namespace, so skip the blank one. The
+	// namespace filter is deliberately not applied: the list is what a caller
+	// picks that filter from.
+	namespacesQuery := persister.
 		Model(&model.KubernetesResource{}).
 		Joins("JOIN kubernetes_resource_object_meta ON kubernetes_resources.id = kubernetes_resource_object_meta.id").
 		Select("distinct namespace").
 		Where("kubernetes_resources.cluster_id IN (?)", clusterIds).
-		Scan(&namespaces).Error
+		Where("kubernetes_resource_object_meta.namespace <> ''")
+	namespacesQuery = filterByPatternIds(namespacesQuery, patternIds)
+
+	err2 := namespacesQuery.Scan(&namespaces).Error
 
 	if err2 != nil {
 		if h != nil && h.log != nil {
