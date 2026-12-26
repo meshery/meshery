@@ -73,8 +73,10 @@ func NewRequest(method string, url string, body io.Reader) (*http.Request, error
 		TokenFlag = tokenPath
 	}
 	// make sure if token-file exists
-	exist, err := CheckFileExists(tokenPath)
-	if err != nil || !exist {
+	if _, err := os.Stat(tokenPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrUnauthenticated()
+		}
 		return nil, ErrAttachAuthToken(err)
 	}
 

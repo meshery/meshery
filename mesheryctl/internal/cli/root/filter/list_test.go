@@ -36,6 +36,25 @@ func TestFetchFiltersPreservesUnauthenticatedError(t *testing.T) {
 		t.Fatalf("fetchFilters error code = %q, want %q (error: %v)", got, utils.ErrUnauthenticatedCode, err)
 	}
 }
+func TestFetchFiltersWithMissingTokenFileReturnsUnauthenticatedError(t *testing.T) {
+	tokenPath := filepath.Join(t.TempDir(), "auth.json")
+
+	originalTokenFlag := utils.TokenFlag
+	utils.TokenFlag = tokenPath
+	t.Cleanup(func() {
+		utils.TokenFlag = originalTokenFlag
+	})
+
+	_, err := fetchFilters("http://127.0.0.1", "", 25, 0)
+	if err == nil {
+		t.Fatal("fetchFilters succeeded with a missing token file")
+	}
+
+	if got := meshkiterrors.GetCode(err); got != utils.ErrUnauthenticatedCode {
+		t.Fatalf("fetchFilters error code = %q, want %q (error: %v)",
+			got, utils.ErrUnauthenticatedCode, err)
+	}
+}
 
 func TestListCmd(t *testing.T) {
 	// get current directory
