@@ -108,7 +108,7 @@ mesheryctl connection list --output-format yaml --page 2 --pagesize 5
   -k, --kind strings           Filter connections by kind
   -o, --output-format string   Display format [table|json|yaml] (default "table")
   -p, --page int               Page number (default 1)
-      --pagesize int           Number of connections per page (default 10)
+      --pagesize int           Number of connections per page (max 100) (default 10)
   -s, --status strings         Filter connections by status
 
 </div>
