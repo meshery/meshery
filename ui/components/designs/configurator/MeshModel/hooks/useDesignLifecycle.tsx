@@ -13,6 +13,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export default function useDesignLifecycle() {
+  // A design can be reopened with the same ID while a previous delete is pending.
+  const editingSession = useRef(0);
   const [designId, setDesignId] = useState();
   const [designJson, setDesignJson] = useState({
     name: 'Untitled Design',
@@ -123,6 +125,7 @@ export default function useDesignLifecycle() {
       .unwrap()
       .then((data) => {
         setDesignId(data[0].id);
+        editingSession.current += 1;
         notify({
           message: `"${designJson.name}" saved`,
           event_type: EVENT_TYPES.SUCCESS,
@@ -160,9 +163,13 @@ export default function useDesignLifecycle() {
   }
 
   async function designDelete() {
+    const deletedSession = editingSession.current;
     try {
       await deletePatternFile({ id: designId }).unwrap();
       notify({ message: `Design "${designJson.name}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
+      if (editingSession.current !== deletedSession) return;
+
+      editingSession.current += 1;
       setDesignId(undefined);
       setDesignJson({
         name: 'Untitled Design',
@@ -185,8 +192,10 @@ export default function useDesignLifecycle() {
   const loadDesign = async (design_id) => {
     try {
       const data = await fetchDesign({ design_id }).unwrap();
+      const loadedDesign = jsYaml.load(data.patternFile);
+      editingSession.current += 1;
       setDesignId(design_id);
-      setDesignJson(jsYaml.load(data.patternFile));
+      setDesignJson(loadedDesign);
     } catch (err) {
       notify({
         message: `failed to load design file`,
