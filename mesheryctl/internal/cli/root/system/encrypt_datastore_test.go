@@ -44,7 +44,11 @@ func openMigrationTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("get test database connection: %v", err)
 	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Errorf("close test database connection: %v", err)
+		}
+	})
 	return db
 }
 

@@ -43,7 +43,7 @@ var encryptDatastoreCmd = &cobra.Command{
 data in the local SQLite datastore. Stop the Meshery server before running this
 command and retain a secure backup of the datastore and encryption key.`,
 	Args: cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, _ []string) error {
+	RunE: func(cmd *cobra.Command, _ []string) (retErr error) {
 		if err := validateDatastoreEncryptionKey(); err != nil {
 			return err
 		}
@@ -74,7 +74,9 @@ command and retain a secure backup of the datastore and encryption key.`,
 			return fmt.Errorf("get datastore connection: %w", err)
 		}
 		defer func() {
-			_ = sqlDB.Close()
+			if err := sqlDB.Close(); err != nil && retErr == nil {
+				retErr = fmt.Errorf("close datastore connection: %w", err)
+			}
 		}()
 
 		credentials, contexts, err := migrateDatastore(db, datastoreDryRun, datastoreDecrypt)
