@@ -292,14 +292,28 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
 		result := mh.dbHandler.Create(&obj)
-		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
 		// Try to update object if Create fails. If MeshSync is restarted, on initial sync the discovered data will have eventType as ADD, but the database would already have the data, leading to conflicts hence try to update the object in such cases.
 		if result.Error != nil {
+			stale, err := mh.isStaleEvent(&obj)
+			if err != nil {
+				return ErrDBRead(err)
+			}
+			if stale {
+				return nil
+			}
 			if err := mh.replaceMeshsyncResource(&obj); err != nil {
 				return ErrDBPut(err)
 			}
 		}
+		go regQueue.Send(MeshSyncRegistrationData{MeshsyncDataHandler: *mh, Obj: obj})
 	case broker.Update:
+		stale, err := mh.isStaleEvent(&obj)
+		if err != nil {
+			return ErrDBRead(err)
+		}
+		if stale {
+			return nil
+		}
 		compMetadata, model := mh.getComponentMetadata(obj.APIVersion, obj.Kind)
 		obj.ComponentMetadata = utils.MergeMaps(obj.ComponentMetadata, compMetadata)
 		obj.Model = model
@@ -317,6 +331,36 @@ func (mh *MeshsyncDataHandler) meshsyncEventsAccumulator(event *broker.Message) 
 	mh.log.Info("Updated database in response to ", event.EventType, " event of object: ", obj.KubernetesResourceMeta.Name, " in namespace: ", obj.KubernetesResourceMeta.Namespace, " of kind: ", obj.Kind)
 
 	return nil
+}
+
+// isStaleEvent reports whether a newer version of the object is already stored, for
+// example from a snapshot. An event with another UID, or a version that cannot be
+// compared, is not stale.
+func (mh *MeshsyncDataHandler) isStaleEvent(obj *meshsyncmodel.KubernetesResource) (bool, error) {
+	meshsyncmodel.SetID(obj)
+	incoming := obj.KubernetesResourceMeta
+	if obj.ID == "" || incoming == nil {
+		return false, nil
+	}
+
+	var cached meshsyncmodel.KubernetesResource
+	err := mh.dbHandler.Select("kubernetes_resources.id").
+		Joins("KubernetesResourceMeta").
+		Find(&cached, &meshsyncmodel.KubernetesResource{ID: obj.ID}).Error
+	if err != nil {
+		return false, err
+	}
+	stored := cached.KubernetesResourceMeta
+	if stored == nil || incoming.UID == "" || incoming.UID != stored.UID {
+		return false, nil
+	}
+
+	order, err := resourceversion.CompareResourceVersion(incoming.ResourceVersion, stored.ResourceVersion)
+	if err != nil || order >= 0 {
+		return false, nil
+	}
+	mh.log.Debugf("Dropped MeshSync event for %s %s/%s: stale resource version", obj.Kind, incoming.Namespace, incoming.Name)
+	return true, nil
 }
 
 func (mh *MeshsyncDataHandler) persistStoreUpdate(object *meshsyncmodel.KubernetesResource) error {
@@ -433,20 +477,20 @@ func (mh *MeshsyncDataHandler) replaceMeshsyncResource(obj *meshsyncmodel.Kubern
 		if err := tx.Where("id = ?", obj.ID).Delete(&meshsyncmodel.KubernetesKeyValue{}).Error; err != nil {
 			return err
 		}
-		// A ConfigMap snapshot can clear either content field independently.
-		// GORM skips empty strings in the struct update below.
-		if obj.APIVersion == "v1" && obj.Kind == "ConfigMap" {
-			cleared := map[string]any{}
-			if obj.Data == "" {
-				cleared["data"] = ""
-			}
-			if obj.BinaryData == "" {
-				cleared["binary_data"] = ""
-			}
-			if len(cleared) > 0 {
-				if err := tx.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", obj.ID).Updates(cleared).Error; err != nil {
-					return err
-				}
+		// GORM skips empty fields in the struct update below, so clear removed values here.
+		cleared := map[string]any{}
+		if obj.Data == "" {
+			cleared["data"] = ""
+		}
+		if obj.BinaryData == "" {
+			cleared["binary_data"] = ""
+		}
+		if obj.PatternResource == nil {
+			cleared["pattern_resource"] = nil
+		}
+		if len(cleared) > 0 {
+			if err := tx.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", obj.ID).Updates(cleared).Error; err != nil {
+				return err
 			}
 		}
 		return tx.Session(&gorm.Session{FullSaveAssociations: true}).Updates(obj).Error
