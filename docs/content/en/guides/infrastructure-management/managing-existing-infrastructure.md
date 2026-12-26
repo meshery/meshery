@@ -136,8 +136,11 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
   ephemeral containers. Otherwise the terminal defaults to a running regular
   container when possible. For workload consoles, Meshery prefers a pod with a
   running regular container, then one with any running container, across pod
-  phases. If no container is running, Meshery keeps logs
-  available and reports the pod phase and selected container state. Selecting a
+  phases; within the same running state it prefers a pod that is not
+  terminating (no deletion timestamp), then the most recently created pod,
+  then pod name. Directly targeting a pod by name bypasses this choice. If no
+  container is running, Meshery keeps logs available and reports the pod
+  phase and selected container state. Selecting a
   known container that is waiting, terminated, or not yet reported is rejected
   with its state (including a Kubernetes waiting reason when available), even
   when another container is running. An unknown requested container is rejected
