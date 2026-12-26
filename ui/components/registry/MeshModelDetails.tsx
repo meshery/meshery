@@ -179,12 +179,14 @@ const ModelContents = ({ modelDef }: { modelDef: any }) => {
     let relationships = 0;
     if (modelDef?.versionBasedData) {
       modelDef?.versionBasedData.forEach((modelDefVersion) => {
-        components = components + modelDefVersion?.componentsCount;
-        relationships = relationships + modelDefVersion?.relationshipsCount;
+        components =
+          components + (modelDefVersion?.componentsCount ?? modelDefVersion?.components_count ?? 0);
+        relationships =
+          relationships + (modelDefVersion?.relationshipsCount ?? modelDefVersion?.relationships_count ?? 0);
       });
     } else {
-      components = modelDef?.componentsCount;
-      relationships = modelDef?.relationshipsCount;
+      components = modelDef?.componentsCount ?? modelDef?.components_count ?? 0;
+      relationships = modelDef?.relationshipsCount ?? modelDef?.relationships_count ?? 0;
     }
     return {
       components,
