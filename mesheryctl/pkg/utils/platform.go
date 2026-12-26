@@ -794,7 +794,10 @@ func Startdockerdaemon(subcommand string) error {
 	return startDockerDaemon(runtime.GOOS, subcommand)
 }
 
-const dockerDaemonStartWait = 30 * time.Second
+const (
+	dockerDaemonReadyTimeout      = 60 * time.Second
+	dockerDaemonReadyPollInterval = 2 * time.Second
+)
 
 func startDockerDaemon(goos, subcommand string) error {
 	return startDockerDaemonWith(
@@ -813,32 +816,25 @@ func startDockerDaemonWith(goos, subcommand string, run func(name string, args .
 		if err := run("sudo", "service", "docker", "start"); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
+		if err := waitForDockerDaemon(run, sleep); err != nil {
+			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
+		}
 	case "darwin":
 		if err := run("open", "-a", "Docker"); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
-		sleep(dockerDaemonStartWait)
-		if err := run("docker", "ps"); err != nil {
+		if err := waitForDockerDaemon(run, sleep); err != nil {
 			return errors.Wrapf(err, "please start Docker then run the command `mesheryctl system %s`", subcommand)
 		}
 	case "windows":
-		programFiles := os.Getenv("ProgramFiles")
-		if programFiles == "" {
-			return errors.Errorf("Docker Desktop executable not found (ProgramFiles is not set); please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
-		}
-		dockerDesktopPath := filepath.Join(programFiles, "Docker", "Docker", "Docker Desktop.exe")
-		info, err := os.Stat(dockerDesktopPath)
+		dockerDesktopPath, err := findWindowsDockerDesktop(os.Getenv("ProgramFiles"), os.Getenv("LocalAppData"), os.Stat)
 		if err != nil {
-			return errors.Wrapf(err, "Docker Desktop executable not found at %s; please start Docker Desktop then run the command `mesheryctl system %s`", dockerDesktopPath, subcommand)
-		}
-		if info.IsDir() {
-			return errors.Errorf("Docker Desktop executable not found at %s; please start Docker Desktop then run the command `mesheryctl system %s`", dockerDesktopPath, subcommand)
+			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
 		}
 		if err := run("cmd", "/C", "start", "", dockerDesktopPath); err != nil {
 			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
 		}
-		sleep(dockerDaemonStartWait)
-		if err := run("docker", "ps"); err != nil {
+		if err := waitForDockerDaemon(run, sleep); err != nil {
 			return errors.Wrapf(err, "please start Docker Desktop then run the command `mesheryctl system %s`", subcommand)
 		}
 	default:
@@ -846,6 +842,54 @@ func startDockerDaemonWith(goos, subcommand string, run func(name string, args .
 	}
 	log.Info("Prerequisite Docker started.")
 	return nil
+}
+
+func waitForDockerDaemon(run func(name string, args ...string) error, sleep func(time.Duration)) error {
+	for elapsed := time.Duration(0); ; {
+		err := run("docker", "ps")
+		if err == nil {
+			return nil
+		}
+		if elapsed >= dockerDaemonReadyTimeout {
+			return err
+		}
+		wait := dockerDaemonReadyPollInterval
+		if remaining := dockerDaemonReadyTimeout - elapsed; remaining < wait {
+			wait = remaining
+		}
+		sleep(wait)
+		elapsed += wait
+	}
+}
+
+func findWindowsDockerDesktop(programFiles, localAppData string, stat func(string) (os.FileInfo, error)) (string, error) {
+	var candidates []string
+	if programFiles != "" {
+		candidates = append(candidates, filepath.Join(programFiles, "Docker", "Docker", "Docker Desktop.exe"))
+	}
+	if localAppData != "" {
+		candidates = append(candidates, filepath.Join(localAppData, "Programs", "DockerDesktop", "Docker Desktop.exe"))
+	}
+	if len(candidates) == 0 {
+		return "", errors.New("Docker Desktop executable not found (neither ProgramFiles nor LocalAppData is set)")
+	}
+
+	var checked []string
+	var statErr error
+	for _, candidate := range candidates {
+		info, err := stat(candidate)
+		if err == nil && info != nil && !info.IsDir() {
+			return candidate, nil
+		}
+		checked = append(checked, candidate)
+		if err != nil && !os.IsNotExist(err) && statErr == nil {
+			statErr = errors.Wrapf(err, "unable to check Docker Desktop executable at %s", candidate)
+		}
+	}
+	if statErr != nil {
+		return "", statErr
+	}
+	return "", errors.Errorf("Docker Desktop executable not found at %s", strings.Join(checked, " or "))
 }
 
 func InstallprereqDocker() error {
