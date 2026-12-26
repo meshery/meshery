@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Box, CircularProgress, NoSsr, Typography } from '@sistent/sistent';
+import { Box, Button, CircularProgress, NoSsr, Typography } from '@sistent/sistent';
 
 const parseDuration = (value) => {
   if (!value) {
@@ -23,7 +23,13 @@ const parseDuration = (value) => {
   }
 };
 
-const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
+interface LoadTestTimerDialogProps {
+  open: boolean;
+  t?: string;
+  onClose?: () => void;
+}
+
+const LoadTestTimerDialog = ({ onClose, t, open }: LoadTestTimerDialogProps) => {
   const [dur, setDur] = useState(() => parseDuration(t));
   const [timeLeft, setTimeLeft] = useState(() => parseDuration(t));
 
@@ -49,9 +55,6 @@ const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          if (countDownComplete) {
-            countDownComplete();
-          }
           return 0;
         }
 
@@ -60,7 +63,7 @@ const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [countDownComplete, dur, open]);
+  }, [dur, open]);
 
   const formatTime = (seconds) => {
     const totalSeconds = Math.max(0, seconds);
@@ -114,6 +117,8 @@ const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
               right: 0,
               position: 'absolute',
               display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
               alignItems: 'center',
               justifyContent: 'center',
             }}
@@ -121,6 +126,11 @@ const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
             <Typography variant="h4" component="div" color="#667C89">
               {formattedTime}
             </Typography>
+            {onClose ? (
+              <Button variant="contained" onClick={onClose}>
+                Hide timer
+              </Button>
+            ) : null}
           </Box>
         </Box>
       </Box>
