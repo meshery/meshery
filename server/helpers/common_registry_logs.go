@@ -2,6 +2,7 @@ package helpers
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -292,12 +293,23 @@ func WriteLogsToFiles() error {
 		}
 	}
 
-	// Iterate over non-empty register attempts and construct the log message
-	for host, attempts := range nonEmptyRegisterAttempts {
-		fmt.Fprintf(&logMessage, "%s failed to register:\n  Components:\n", host)
-		for entityType, entityCount := range attempts.Component {
-			logMessage.WriteString("    " + entityType + " (Attempt " + strconv.Itoa(entityCount.Attempt) + "): " + entityCount.Error.Error() + "\n")
-		}
+	// Iterate over non-empty register attempts and construct the log message.
+	// Every entity type that collected a failure is written, not only components,
+	// and the hosts and entity names are sorted so the file is stable between runs.
+	hosts := make([]string, 0, len(nonEmptyRegisterAttempts))
+	for host := range nonEmptyRegisterAttempts {
+		hosts = append(hosts, host)
+	}
+	sort.Strings(hosts)
+
+	for _, host := range hosts {
+		attempts := nonEmptyRegisterAttempts[host]
+		fmt.Fprintf(&logMessage, "%s failed to register:\n", host)
+		writeEntityErrors(&logMessage, "Components", sortedEntityNames(attempts.Component), attempts.Component)
+		writeEntityErrors(&logMessage, "Models", sortedEntityNames(attempts.Model), attempts.Model)
+		writeEntityErrors(&logMessage, "Registry", sortedEntityNames(attempts.Registry), attempts.Registry)
+		writeEntityErrors(&logMessage, "Relationships", sortedUUIDNames(attempts.Relationship), toEntityErrors(attempts.Relationship))
+		writeEntityErrors(&logMessage, "Policies", sortedUUIDNames(attempts.Policy), toEntityErrors(attempts.Policy))
 	}
 
 	// Write the formatted log message to the file
@@ -306,6 +318,61 @@ func WriteLogsToFiles() error {
 		return meshmodel.ErrWritingRegisteryAttempts(err)
 	}
 	return nil
+}
+
+// sortedEntityNames returns the keys of counts in lexical order.
+func sortedEntityNames(counts map[string]EntityErrorCount) []string {
+	names := make([]string, 0, len(counts))
+	for name := range counts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	return names
+}
+
+// sortedUUIDNames returns the UUID keys of counts in lexical order.
+func sortedUUIDNames(counts map[core.Uuid]EntityErrorCount) []string {
+	names := make([]string, 0, len(counts))
+	for name := range counts {
+		names = append(names, name.String())
+	}
+	sort.Strings(names)
+
+	return names
+}
+
+// toEntityErrors keys the UUID entries by their string form.
+func toEntityErrors(counts map[core.Uuid]EntityErrorCount) map[string]EntityErrorCount {
+	byName := make(map[string]EntityErrorCount, len(counts))
+	for name, count := range counts {
+		byName[name.String()] = count
+	}
+
+	return byName
+}
+
+// writeEntityErrors writes one header and its failures, and nothing at all when
+// the entity type collected no failure.
+func writeEntityErrors(logMessage *strings.Builder, header string, names []string, counts map[string]EntityErrorCount) {
+	if len(names) == 0 {
+		return
+	}
+	logMessage.WriteString("  " + header + ":\n")
+	for _, name := range names {
+		count := counts[name]
+		logMessage.WriteString("    " + name + " (Attempt " + strconv.Itoa(count.Attempt) + "): " + entityErrorText(count) + "\n")
+	}
+}
+
+// entityErrorText returns the recorded error, and never panics on an entry that
+// counted attempts without recording an error.
+func entityErrorText(count EntityErrorCount) string {
+	if count.Error == nil {
+		return "no error recorded"
+	}
+
+	return count.Error.Error()
 }
 
 func cloneStringCounts(in map[string]EntityErrorCount) map[string]EntityErrorCount {
