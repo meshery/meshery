@@ -48,10 +48,10 @@ var DesignCmd = &cobra.Command{
 Find more information at: https://docs.meshery.io/reference/mesheryctl/design`,
 	Example: `
 // Apply design file:
-mesheryctl design apply --file [path to design file | URL of the file]
+mesheryctl design apply --file [path to design file | URL of the file] --contexts [connection-id]
 
 // Delete design file:
-mesheryctl design delete --file [path to design file]
+mesheryctl design delete --file [path to design file] --contexts [connection-id]
 
 // View design file:
 mesheryctl design view [design-name | ID]

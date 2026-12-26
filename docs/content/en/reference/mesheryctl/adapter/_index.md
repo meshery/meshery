@@ -31,7 +31,7 @@ Deploy infrastructure using an adapter
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl adapter deploy [mesh-name]
+mesheryctl adapter deploy [mesh-name] --contexts [connection-id]
 
 </div>
 </div>
@@ -41,7 +41,7 @@ Validate conformance to predefined standards
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl adapter validate [mesh-name] --adapter [adapter-name] --spec smi
+mesheryctl adapter validate [mesh-name] --adapter [adapter-name] --spec smi --contexts [connection-id]
 
 </div>
 </div>
@@ -51,7 +51,7 @@ Remove deployed infrastructure
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl adapter remove [mesh-name]
+mesheryctl adapter remove [mesh-name] --contexts [connection-id]
 
 </div>
 </div>

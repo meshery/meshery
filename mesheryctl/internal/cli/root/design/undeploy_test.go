@@ -263,6 +263,9 @@ func TestUndeployWithGenericURL(t *testing.T) {
 		defer utils.ResetCommandFlags(DesignCmd, t)
 		utils.TokenFlag = utils.GetToken(t)
 
+		httpmock.Reset()
+		mockClusters(t, testContext.BaseURL)
+
 		DesignCmd.SetArgs([]string{"undeploy", "--yes", "-f", "ftp://example.com/design.yaml", "--contexts", "all"})
 		err := DesignCmd.Execute()
 		require.Error(t, err)

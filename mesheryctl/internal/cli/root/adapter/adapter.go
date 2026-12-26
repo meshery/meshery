@@ -49,13 +49,13 @@ var (
 Find more information at: https://docs.meshery.io/reference/mesheryctl/adapter`,
 		Example: `
 // Deploy infrastructure using an adapter
-mesheryctl adapter deploy [mesh-name]
+mesheryctl adapter deploy [mesh-name] --contexts [connection-id]
 
 // Validate conformance to predefined standards
-mesheryctl adapter validate [mesh-name] --adapter [adapter-name] --spec smi
+mesheryctl adapter validate [mesh-name] --adapter [adapter-name] --spec smi --contexts [connection-id]
 
 // Remove deployed infrastructure
-mesheryctl adapter remove [mesh-name]
+mesheryctl adapter remove [mesh-name] --contexts [connection-id]
 `,
 		// Without RunE, cobra prints the help and exits 0 for any arguments,
 		// so an unknown subcommand such as "adapter deplyo" looked like success.

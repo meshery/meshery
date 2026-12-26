@@ -113,7 +113,7 @@ mesheryctl design delete -f [file | URL] --contexts [connection-id] --yes
 		// Delete the pattern using the id
 		if isID {
 			if cmd.Flags().Changed("contexts") {
-				return utils.ErrInvalidArgument(fmt.Errorf("--contexts targets Kubernetes clusters, and deleting a design by ID contacts none"))
+				return utils.ErrInvalidArgument(fmt.Errorf("--contexts targets Kubernetes clusters, and deleting a stored design (by ID or name) contacts none"))
 			}
 			err := utils.DeleteConfiguration(mctlCfg.GetBaseMesheryURL(), pattern, "pattern")
 			if err != nil {

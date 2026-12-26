@@ -82,7 +82,7 @@ mesheryctl connection list
 
 ## Run commands without prompts
 
-- Pass `--yes` (`-y`) to commands that ask for confirmation, such as `system` subcommands, `perf apply`, `adapter remove`, `design undeploy`, and `design delete`. Both take a design ID, a local file, or a URL, so a pipeline can refer to the design it just imported instead of checking it out.
+- Pass `--yes` (`-y`) to commands that ask for confirmation, such as `system` subcommands, `perf apply`, `adapter remove`, `design undeploy`, and `design delete`. `design undeploy` and `design delete` take a design ID, a local file, or a URL, so a pipeline can refer to the design it just imported instead of checking it out.
 - Pass `--contexts` to `design deploy`, `design apply`, `design undeploy`, `design delete` with a file or URL, and `adapter deploy`, `adapter validate`, and `adapter remove`. It takes comma-separated connection IDs from `mesheryctl connection list --kind kubernetes` or Kubernetes context IDs, or `all` for every cluster connected to the server.
 - Refer to designs, profiles, and other resources by ID, or by a name that matches only one of them. Some commands prompt you to choose when a name matches more than one resource, and a prompt stalls the job.
 - Use `--output-format json` (`-o json`) on `view` commands, and parse the result with `jq`, instead of scraping table output.

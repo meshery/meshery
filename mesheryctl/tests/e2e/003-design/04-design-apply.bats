@@ -22,7 +22,7 @@ setup() {
 
 @test "mesheryctl design apply -f invalid path shows error" {
   INVALID_PATH="./test/invalid/path/nginx.yaml"
-  run $MESHERYCTL_BIN design apply -f "$INVALID_PATH"
+  run $MESHERYCTL_BIN design apply -f "$INVALID_PATH" --contexts "$(_this_servers_connection_id)"
 
   assert_failure
   assert_output --partial "invalid"

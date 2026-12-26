@@ -207,10 +207,17 @@ func TestDeleteCmd(t *testing.T) {
 			Name:             "given a design ID and --contexts when design delete then error is thrown",
 			Args:             []string{"delete", nonExistentID, "--contexts", "all"},
 			ExpectedResponse: "",
-			URLs:             []utils.MockURL{},
-			ExpectError:      true,
-			IsOutputGolden:   false,
-			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("--contexts targets Kubernetes clusters, and deleting a design by ID contacts none")),
+			URLs: []utils.MockURL{
+				{
+					Method:       "GET",
+					URL:          testContext.BaseURL + "/api/pattern?populate=pattern_file&pagesize=10000",
+					Response:     "delete.idList.response.golden",
+					ResponseCode: 200,
+				},
+			},
+			ExpectError:    true,
+			IsOutputGolden: false,
+			ExpectedError:  utils.ErrInvalidArgument(fmt.Errorf("--contexts targets Kubernetes clusters, and deleting a stored design (by ID or name) contacts none")),
 		},
 		{
 			Name:             "given generic remote URL with -f flag when design delete then design is deleted",
