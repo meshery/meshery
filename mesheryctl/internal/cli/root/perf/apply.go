@@ -274,6 +274,12 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 			}
 		}
 
+		// Reject bad counts before contacting the server or prompting the user.
+		flagParams := currentFlagParams()
+		if err := flagParams.validateCounts(); err != nil {
+			return err
+		}
+
 		// Validate SMP configuration file early if provided
 		if filePath != "" {
 			if _, err := parseSMPConfigFile(filePath); err != nil {
@@ -582,8 +588,14 @@ func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig) (string, string,
 	}
 	params.ApplyToGlobals()
 
-	convReq, _ := strconv.Atoi(concurrentRequests)
-	convQPS, _ := strconv.Atoi(qps)
+	convReq, err := strconv.Atoi(concurrentRequests)
+	if err != nil {
+		return "", "", ErrConvertConcurrentRequest()
+	}
+	convQPS, err := strconv.Atoi(qps)
+	if err != nil {
+		return "", "", ErrConvertQPS()
+	}
 
 	values := map[string]interface{}{
 		"concurrentRequest": convReq,
@@ -799,15 +811,8 @@ func (p *PerformanceTestParams) Validate() error {
 			return err
 		}
 	}
-	if p.QPS != "" {
-		if n, err := strconv.Atoi(p.QPS); err != nil || n < 0 {
-			return ErrConvertQPS()
-		}
-	}
-	if p.ConcurrentRequests != "" {
-		if n, err := strconv.Atoi(p.ConcurrentRequests); err != nil || n < 0 {
-			return ErrConvertConcurrentRequest()
-		}
+	if err := p.validateCounts(); err != nil {
+		return err
 	}
 	if p.Body != "" && !p.bodyLiteral {
 		if _, err := os.Stat(p.Body); err == nil {
@@ -818,6 +823,21 @@ func (p *PerformanceTestParams) Validate() error {
 			}
 			p.Body = string(bodyFile)
 			p.bodyLiteral = true
+		}
+	}
+	return nil
+}
+
+// validateCounts checks that QPS and ConcurrentRequests, when set, are integers of 0 or more.
+func (p *PerformanceTestParams) validateCounts() error {
+	if p.QPS != "" {
+		if n, err := strconv.Atoi(p.QPS); err != nil || n < 0 {
+			return ErrConvertQPS()
+		}
+	}
+	if p.ConcurrentRequests != "" {
+		if n, err := strconv.Atoi(p.ConcurrentRequests); err != nil || n < 0 {
+			return ErrConvertConcurrentRequest()
 		}
 	}
 	return nil

@@ -1130,6 +1130,48 @@ func TestApplyDoesNotUpdateProfileWhenValidationFails(t *testing.T) {
 	}
 }
 
+// TestApplyRejectsInvalidCountsBeforeContactingServer verifies that a bad --qps
+// or --concurrent-requests fails before the profiles are fetched, so the user is
+// not asked to create a profile first.
+func TestApplyRejectsInvalidCountsBeforeContactingServer(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	defer utils.StopMockery(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	mockExistingProfile(t, testContext.BaseURL, "906f8876-33b5-4a97-906e-7a409d3b8ae9")
+	defer resetVariables()
+
+	tests := []struct {
+		name     string
+		flag     *string
+		value    string
+		wantCode string
+	}{
+		{"qps is not a number", &qps, "abc", ErrConvertQPSCode},
+		{"qps is not an integer", &qps, "1.5", ErrConvertQPSCode},
+		{"qps is negative", &qps, "-1", ErrConvertQPSCode},
+		{"concurrent requests is not a number", &concurrentRequests, "abc", ErrConvertConcurrentRequestCode},
+		{"concurrent requests is negative", &concurrentRequests, "-1", ErrConvertConcurrentRequestCode},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetVariables()
+			testURL = "https://meshery.io"
+			*tt.flag = tt.value
+			callsBefore := httpmock.GetTotalCallCount()
+
+			err := applyCmd.RunE(applyCmd, []string{"existing"})
+			if got := meshkiterrors.GetCode(err); got != tt.wantCode {
+				t.Errorf("expected error code %s, got %s (%v)", tt.wantCode, got, err)
+			}
+			if calls := httpmock.GetTotalCallCount() - callsBefore; calls != 0 {
+				t.Errorf("expected no request to the server, got %d", calls)
+			}
+		})
+	}
+}
+
 func TestCreatePerformanceProfile_NullResponseGuardsAgainstPanic(t *testing.T) {
 	testContext := utils.InitTestEnvironment(t)
 	defer utils.StopMockery(t)
