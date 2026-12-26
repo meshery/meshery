@@ -16,6 +16,7 @@ package perf
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -267,18 +269,21 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		// rejected here rather than sent as given. A saved profile's value is
 		// left as the server stored it.
 		if contentType != "" {
-			// ParseMediaType accepts a bare token such as "application", so the
-			// type/subtype slash is required separately.
-			if mediaType, _, err := mime.ParseMediaType(contentType); err != nil || !strings.Contains(mediaType, "/") {
+			if !isMediaType(contentType) {
 				return utils.ErrFlagsInvalid(fmt.Errorf("invalid value for --content-type %q: a media type needs a type and a subtype, such as application/json", contentType))
 			}
 		}
 
 		// Validate SMP configuration file early if provided
 		if filePath != "" {
-			if _, err := parseSMPConfigFile(filePath); err != nil {
+			fileParams, err := parseSMPConfigFile(filePath)
+			if err != nil {
 				return err
 			}
+			// Flags win over the file, and the file over the saved profile.
+			requestHeaders = cmp.Or(requestHeaders, fileParams.Headers)
+			requestCookies = cmp.Or(requestCookies, fileParams.Cookies)
+			contentType = cmp.Or(contentType, fileParams.ContentType)
 		}
 
 		// Throw error if a profile name is not provided
@@ -567,6 +572,27 @@ func isValidCookieValue(v string) bool {
 	return true
 }
 
+// isMediaType reports whether v is a type/subtype media type. ParseMediaType
+// alone accepts a bare token such as "application", so the slash is checked too.
+func isMediaType(v string) bool {
+	mediaType, _, err := mime.ParseMediaType(v)
+	return err == nil && strings.Contains(mediaType, "/")
+}
+
+// fileFieldsToJSON encodes the headers or cookies of a test configuration file,
+// applying the same checks as the --header and --cookie flags.
+func fileFieldsToJSON(flag, separator string, fields map[string]string) (string, error) {
+	pairs := make([]string, 0, len(fields))
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		// Checked before joining, so a name holding the separator is not split.
+		if !httpguts.ValidHeaderFieldName(name) {
+			return "", utils.ErrFlagsInvalid(fmt.Errorf("invalid %s name in the test configuration file: %q is not a valid token", flag, name))
+		}
+		pairs = append(pairs, name+separator+fields[name])
+	}
+	return flagValuesToJSON(flag, separator, pairs)
+}
+
 // createPerformanceProfile creates a new performance profile on the Meshery server
 // using resolved and validated parameters.
 func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig) (string, string, error) {
@@ -752,6 +778,10 @@ type PerformanceTestParams struct {
 	LoadGenerator      string
 	Body               string
 	bodyLiteral        bool
+	// Set only from a test configuration file, already encoded for the run request.
+	Headers     string
+	Cookies     string
+	ContentType string
 }
 
 // FallbackWith populates unset fields in p with non-empty values from fallback.
@@ -891,6 +921,18 @@ func parseSMPConfigFile(path string) (PerformanceTestParams, error) {
 	}
 
 	client := testConfig.Config.Clients[0]
+	headers, err := fileFieldsToJSON("header", ":", client.Headers)
+	if err != nil {
+		return PerformanceTestParams{}, err
+	}
+	cookies, err := fileFieldsToJSON("cookie", "=", client.Cookies)
+	if err != nil {
+		return PerformanceTestParams{}, err
+	}
+	if client.ContentType != "" && !isMediaType(client.ContentType) {
+		return PerformanceTestParams{}, utils.ErrFlagsInvalid(fmt.Errorf("invalid contentType %q in the test configuration file: a media type needs a type and a subtype, such as application/json", client.ContentType))
+	}
+
 	params := PerformanceTestParams{
 		Name:          testConfig.Config.Name,
 		URL:           firstString(client.EndpointUrls),
@@ -899,6 +941,9 @@ func parseSMPConfigFile(path string) (PerformanceTestParams, error) {
 		LoadGenerator: client.LoadGenerator,
 		Body:          client.Body,
 		bodyLiteral:   true,
+		Headers:       headers,
+		Cookies:       cookies,
+		ContentType:   client.ContentType,
 	}
 	if presence.Test != nil && len(presence.Test.Clients) > 0 {
 		if presence.Test.Clients[0].Rps != nil {
