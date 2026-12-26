@@ -143,7 +143,9 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, ErrReadResponseBody(err)
 		}
-		return nil, ErrMesheryServerInternalError(errors.New(string(bodyBytes)))
+		return nil, errFromServer(bodyBytes, func(message string) error {
+			return ErrMesheryServerInternalError(errors.New(message))
+		})
 	}
 
 	// failsafe for not being authenticated
@@ -160,7 +162,9 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 			return nil, ErrReadResponseBody(err)
 		}
 		Log.Debugf("Response body for 404 Not Found: %s", string(bodyBytes))
-		return nil, ErrNotFound(errors.New(string(bodyBytes)))
+		return nil, errFromServer(bodyBytes, func(message string) error {
+			return ErrNotFound(errors.New(message))
+		})
 	}
 
 	// failsafe for bad api call
@@ -173,7 +177,9 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, ErrReadResponseBody(err)
 		}
-		return nil, ErrFailReqStatus(resp.StatusCode, string(bodyBytes))
+		return nil, errFromServer(bodyBytes, func(message string) error {
+			return ErrFailReqStatus(resp.StatusCode, message)
+		})
 	}
 
 	return resp, nil
@@ -858,10 +864,12 @@ func parseTokenResponse(resp *http.Response) ([]byte, error) {
 		return nil, ErrInvalidToken()
 	}
 	if resp.StatusCode != http.StatusOK {
-		if len(body) > maxErrorBodyBytes {
-			body = body[:maxErrorBodyBytes]
-		}
-		return nil, ErrFailReqStatus(resp.StatusCode, string(body))
+		return nil, errFromServer(body, func(message string) error {
+			if len(message) > maxErrorBodyBytes {
+				message = message[:maxErrorBodyBytes]
+			}
+			return ErrFailReqStatus(resp.StatusCode, message)
+		})
 	}
 	if ContentTypeIsHTML(resp) {
 		return nil, ErrUnauthenticated()
