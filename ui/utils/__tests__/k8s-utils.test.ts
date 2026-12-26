@@ -56,6 +56,13 @@ describe('timeAgo / formatDuration', () => {
     delete process.env.UNDER_TEST;
   });
 
+  it.each([null, undefined, '', 'invalid'])(
+    'shows a placeholder for a missing or invalid date (%s)',
+    (date) => {
+      expect(timeAgo(date)).toBe('-');
+    },
+  );
+
   it('formats a recent duration with the brief format', () => {
     const result = timeAgo(new Date(Date.now() - 60_000), { format: 'brief' });
     // brief uses largest=1 and round=true; expect a unit somewhere
