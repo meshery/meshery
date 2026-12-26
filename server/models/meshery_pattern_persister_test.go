@@ -1409,14 +1409,66 @@ func TestSaveMesheryPattern_KeepsLatestRevisions(t *testing.T) {
 		record = loadPattern(t, db, *record.ID)
 	}
 
-	revisions := loadPatternVersionsByAge(t, db, *record.ID)
+	revisions := loadPatternVersions(t, db, *record.ID)
 	if len(revisions) != maxPatternVersions {
 		t.Fatalf("revision count = %d, want %d", len(revisions), maxPatternVersions)
 	}
-	for i, revision := range revisions {
-		if want := fmt.Sprintf("0.0.%d", i+2); revision.Version != want {
-			t.Errorf("revision %d = %q, want %q", i+1, revision.Version, want)
-		}
+	// Saves within the same clock tick share created_at, so which revision is
+	// pruned first is not deterministic; compare the retained set instead.
+	got := make([]string, 0, len(revisions))
+	for _, revision := range revisions {
+		got = append(got, revision.Version)
+	}
+	want := make([]string, 0, maxPatternVersions)
+	for v := 2; v <= maxPatternVersions+1; v++ {
+		want = append(want, fmt.Sprintf("0.0.%d", v))
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("retained versions = %v, want %v", got, want)
+	}
+}
+
+func TestSaveConvertedMesheryPattern_RecordsVersion(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	record := &MesheryPattern{Name: "converted", PatternFile: persisterTestDesign}
+	if _, err := mpp.SaveMesheryPattern(record); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	revisions := loadPatternVersions(t, db, *record.ID)
+
+	converted := &MesheryPattern{ID: record.ID, PatternFile: designWithVersion("2.0.0")}
+	if _, err := mpp.SaveConvertedMesheryPattern(converted); err != nil {
+		t.Fatalf("converted save: %v", err)
+	}
+	after := loadPatternVersions(t, db, *record.ID)
+	if len(after) != len(revisions)+1 {
+		t.Fatalf("converted save left %d revisions, want %d", len(after), len(revisions)+1)
+	}
+	stored := loadPattern(t, db, *record.ID)
+	pf, err := patterns.GetPatternFormat(stored.PatternFile)
+	if err != nil {
+		t.Fatalf("parse stored design: %v", err)
+	}
+	latest := after[len(after)-1]
+	if latest.Version != pf.Version || latest.PatternFile != stored.PatternFile {
+		t.Errorf("latest revision = %q, want the stored design at %q", latest.Version, pf.Version)
+	}
+
+	// A converted save for a design deleted since the conversion read adds none.
+	deleted := &MesheryPattern{Name: "deleted", PatternFile: persisterTestDesign}
+	if _, err := mpp.SaveMesheryPattern(deleted); err != nil {
+		t.Fatalf("create deleted: %v", err)
+	}
+	if _, err := mpp.DeleteMesheryPattern(*deleted.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := mpp.SaveConvertedMesheryPattern(&MesheryPattern{ID: deleted.ID, PatternFile: designWithVersion("3.0.0")}); err == nil {
+		t.Fatal("converted save of a deleted design returned no error")
+	}
+	if revisions := loadPatternVersions(t, db, *deleted.ID); len(revisions) != 0 {
+		t.Errorf("deleted design has %d revisions, want 0", len(revisions))
 	}
 }
 
