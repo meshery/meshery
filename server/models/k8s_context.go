@@ -814,67 +814,57 @@ func UpdateK8sContextMetadataIfManaged(provider Provider, token string, k8sConte
 		return false
 	}
 
-	// Local DB path: update k8s_contexts and connections.metadata without
+	// Local DB path: atomically patch only probe-owned keys (kubernetesServerId
+	// and version) in connections.metadata via json_set without reading/replacing
+	// other concurrently edited keys (such as controllers_config) and without
 	// touching connections.status. RemoteProvider also carries a GenericPersister
 	// for local MeshSync data, so gate on LocalProviderType explicitly.
 	if provider.GetProviderType() == LocalProviderType {
 		if db := provider.GetGenericPersister(); db != nil && db.DB != nil {
-		var conn connections.Connection
-		if err := db.DB.Where("id = ? AND deleted_at IS NULL", connectionID).First(&conn).Error; err != nil {
-			if stderrors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
+			var exprParts []string
+			var exprArgs []interface{}
+			if serverID != "" {
+				exprParts = append(exprParts, "'$.kubernetesServerId', ?")
+				exprArgs = append(exprArgs, serverID)
 			}
-			return ErrReconcileServerID(err)
-		}
-		if !isManaged(conn.Status) {
-			return nil
-		}
-		metadata := conn.Metadata
-		if metadata == nil {
-			metadata = map[string]interface{}{}
-		}
-		changed := false
-		if serverID != "" {
-			if persisted, _ := metadata["kubernetesServerId"].(string); persisted != serverID {
-				metadata["kubernetesServerId"] = serverID
-				changed = true
+			if version != "" {
+				exprParts = append(exprParts, "'$.version', ?")
+				exprArgs = append(exprArgs, version)
 			}
-		}
-		if version != "" {
-			if persisted, _ := metadata["version"].(string); persisted != version {
-				metadata["version"] = version
-				changed = true
+			if len(exprParts) > 0 {
+				jsonSetSQL := fmt.Sprintf(
+					"json_set(CASE WHEN metadata IS NULL OR metadata = '' OR metadata = 'null' THEN '{}' ELSE metadata END, %s)",
+					strings.Join(exprParts, ", "),
+				)
+				if err := db.DB.Model(&connections.Connection{}).
+					Where("id = ? AND deleted_at IS NULL AND status IN ?", connectionID, managedStatuses).
+					UpdateColumn("metadata", gorm.Expr(jsonSetSQL, exprArgs...)).Error; err != nil {
+					return ErrReconcileServerID(err)
+				}
 			}
-		}
-		if changed {
-			rawMeta, err := json.Marshal(metadata)
-			if err != nil {
-				return ErrReconcileServerID(err)
+			// Keep local k8s_contexts table in sync for LoadAllK8sContext / GetK8sContexts.
+			k8sUpdates := map[string]interface{}{}
+			if serverID != "" {
+				k8sUpdates["kubernetes_server_id"] = k8sContext.KubernetesServerID
 			}
-			if err := db.DB.Model(&connections.Connection{}).
-				Where("id = ? AND deleted_at IS NULL AND status IN ?", connectionID, managedStatuses).
-				UpdateColumn("metadata", string(rawMeta)).Error; err != nil {
-				return ErrReconcileServerID(err)
+			if version != "" {
+				k8sUpdates["version"] = version
 			}
-		}
-		// Keep local k8s_contexts table in sync for LoadAllK8sContext / GetK8sContexts.
-		k8sUpdates := map[string]interface{}{}
-		if serverID != "" {
-			k8sUpdates["kubernetes_server_id"] = k8sContext.KubernetesServerID
-		}
-		if version != "" {
-			k8sUpdates["version"] = version
-		}
-		if len(k8sUpdates) > 0 && db.DB.Migrator().HasTable(&K8sContext{}) {
-			_ = db.DB.Model(&K8sContext{}).
-				Where("connection_id = ?", connectionID.String()).
-				Updates(k8sUpdates).Error
-		}
+			if len(k8sUpdates) > 0 && db.DB.Migrator().HasTable(&K8sContext{}) {
+				_ = db.DB.Model(&K8sContext{}).
+					Where("connection_id = ?", connectionID.String()).
+					Updates(k8sUpdates).Error
+			}
 			return nil
 		}
 	}
 
-	// Remote / mock provider path: best-effort existing-row metadata backfill.
+	// Remote / mock provider path: preserve the existing server-ID-only
+	// best-effort backfill scope (ReconcileK8sContextServerID); do not issue a
+	// full PUT when only version changed.
+	if serverID == "" {
+		return nil
+	}
 	connection, _, err := provider.GetConnectionByID(token, connectionID)
 	if err != nil {
 		return ErrReconcileServerID(err)
@@ -886,22 +876,10 @@ func UpdateK8sContextMetadataIfManaged(provider Provider, token string, k8sConte
 	if metadata == nil {
 		metadata = map[string]interface{}{}
 	}
-	changed := false
-	if serverID != "" {
-		if persisted, _ := metadata["kubernetesServerId"].(string); persisted != serverID {
-			metadata["kubernetesServerId"] = serverID
-			changed = true
-		}
-	}
-	if version != "" {
-		if persisted, _ := metadata["version"].(string); persisted != version {
-			metadata["version"] = version
-			changed = true
-		}
-	}
-	if !changed {
+	if persisted, _ := metadata["kubernetesServerId"].(string); persisted == serverID {
 		return nil
 	}
+	metadata["kubernetesServerId"] = serverID
 	payload := &connections.ConnectionPayload{
 		ID:       connectionID,
 		Kind:     connection.Kind,
