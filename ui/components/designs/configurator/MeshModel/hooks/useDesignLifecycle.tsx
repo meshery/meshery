@@ -13,30 +13,77 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export default function useDesignLifecycle() {
+  // A design can be reopened with the same ID while a previous delete is pending.
+  const editingSession = useRef(0);
+  const documentRevision = useRef(0);
+  const pendingSaveSession = useRef();
+  const persistedDesignId = useRef();
   const [designId, setDesignId] = useState();
-  const [designJson, setDesignJson] = useState({
-    name: 'Untitled Design',
-    components: [],
-    schemaVersion: 'designs.meshery.io/v1beta1',
+  const [editorState, setEditorState] = useState({
+    document: {
+      name: 'Untitled Design',
+      components: [],
+      schemaVersion: 'designs.meshery.io/v1beta1',
+    },
+    editorOwnsYaml: false,
+    detachedIds: new Set<string>(),
   });
+  const designJson = editorState.document;
   const [designYaml, setDesignyaml] = useState('');
   const { notify } = useNotification();
   const [updatePatternFile] = useUpdatePatternFileMutation();
   const [deletePatternFile] = useDeletePatternFileMutation();
   const [fetchDesign] = useLazyGetDesignQuery();
-  // The design most recently parsed from the code editor's own text.
-  const designFromEditor = useRef(undefined);
   useEffect(
     function updateDesignYamlFromJson() {
-      // A design parsed from the editor is already shown as the user typed it.
-      // Regenerating it with dump() drops comments and rewrites values (`key:`
-      // becomes `key: null`), so the editor would replace its whole document and
-      // move the cursor (#15199).
-      if (designJson === designFromEditor.current) return;
-      setDesignyaml(jsYaml.dump(designJson));
+      // Metadata cleanup must not replace raw text the user is editing, including
+      // incomplete YAML. Form changes and new loads still regenerate the document.
+      if (editorState.editorOwnsYaml) return;
+      setDesignyaml(jsYaml.dump(editorState.document));
     },
-    [designJson],
+    [editorState],
   );
+
+  function updateDocument(update) {
+    documentRevision.current += 1;
+    setEditorState((previous) => ({
+      ...previous,
+      document: update(previous.document),
+      editorOwnsYaml: false,
+    }));
+  }
+
+  function replaceDocument(document) {
+    setEditorState({
+      document,
+      editorOwnsYaml: false,
+      detachedIds: new Set<string>(),
+    });
+  }
+
+  function withoutDesignId(document) {
+    const { id: _id, ...detachedDocument } = document;
+    return detachedDocument;
+  }
+
+  function setPersistedDesignId(id) {
+    persistedDesignId.current = id;
+    setDesignId(id);
+  }
+
+  function detachDeletedDesign(deletedDesignId) {
+    const wasBound = persistedDesignId.current === deletedDesignId;
+    if (wasBound) setPersistedDesignId(undefined);
+    setEditorState((previous) => {
+      const hasDeletedId = previous.document.id === deletedDesignId;
+      if (!wasBound && !hasDeletedId) return previous;
+      return {
+        ...previous,
+        document: hasDeletedId ? withoutDesignId(previous.document) : previous.document,
+        detachedIds: new Set([...previous.detachedIds, deletedDesignId]),
+      };
+    });
+  }
 
   /**
    *
@@ -89,7 +136,7 @@ export default function useDesignLifecycle() {
           ...configuration,
         },
       };
-      setDesignJson((prev) => {
+      updateDocument((prev) => {
         let newestKey = false;
         const currentJson =
           prev.components?.map((val) => {
@@ -113,6 +160,8 @@ export default function useDesignLifecycle() {
   function onDelete() {}
 
   function designSave() {
+    const savedSession = ++editingSession.current;
+    pendingSaveSession.current = savedSession;
     updatePatternFile({
       updateBody: {
         id: designJson.id,
@@ -122,13 +171,19 @@ export default function useDesignLifecycle() {
     })
       .unwrap()
       .then((data) => {
-        setDesignId(data[0].id);
+        if (pendingSaveSession.current === savedSession) pendingSaveSession.current = undefined;
+        if (editingSession.current !== savedSession) return;
+
+        editingSession.current += 1;
+        setPersistedDesignId(data[0].id);
         notify({
           message: `"${designJson.name}" saved`,
           event_type: EVENT_TYPES.SUCCESS,
         });
       })
       .catch((err) => {
+        if (pendingSaveSession.current === savedSession) pendingSaveSession.current = undefined;
+        if (editingSession.current === savedSession) editingSession.current += 1;
         notify({
           message: `failed to save design file`,
           event_type: EVENT_TYPES.ERROR,
@@ -160,11 +215,25 @@ export default function useDesignLifecycle() {
   }
 
   async function designDelete() {
+    const deletedDesignId = persistedDesignId.current;
+    const deletedDesignName = designJson.name;
+    const deletedSession = editingSession.current;
+    const deletedDocumentRevision = documentRevision.current;
     try {
-      await deletePatternFile({ id: designId }).unwrap();
-      notify({ message: `Design "${designJson.name}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
-      setDesignId(undefined);
-      setDesignJson({
+      await deletePatternFile({ id: deletedDesignId }).unwrap();
+      notify({ message: `Design "${deletedDesignName}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
+      if (
+        editingSession.current !== deletedSession ||
+        documentRevision.current !== deletedDocumentRevision ||
+        pendingSaveSession.current === deletedSession
+      ) {
+        detachDeletedDesign(deletedDesignId);
+        return;
+      }
+
+      editingSession.current += 1;
+      setPersistedDesignId(undefined);
+      replaceDocument({
         name: 'Untitled Design',
         components: [],
         schemaVersion: 'designs.meshery.io/v1beta1',
@@ -179,14 +248,19 @@ export default function useDesignLifecycle() {
   }
 
   const updateDesignName = (name) => {
-    setDesignJson((prev) => ({ ...prev, name: name }));
+    updateDocument((prev) => ({ ...prev, name: name }));
   };
 
   const loadDesign = async (design_id) => {
+    const loadedSession = ++editingSession.current;
     try {
       const data = await fetchDesign({ design_id }).unwrap();
-      setDesignId(design_id);
-      setDesignJson(jsYaml.load(data.patternFile));
+      const loadedDesign = jsYaml.load(data.patternFile);
+      if (editingSession.current !== loadedSession) return;
+
+      editingSession.current += 1;
+      setPersistedDesignId(design_id);
+      replaceDocument(loadedDesign);
     } catch (err) {
       notify({
         message: `failed to load design file`,
@@ -197,6 +271,7 @@ export default function useDesignLifecycle() {
   };
 
   const updateDesignData = ({ yamlData }) => {
+    documentRevision.current += 1;
     // Keep the editor's text as typed, even while it does not parse yet.
     setDesignyaml(yamlData);
     // YAML is invalid for most of the time it is being typed. The code editor
@@ -206,14 +281,21 @@ export default function useDesignLifecycle() {
     try {
       designData = jsYaml.load(yamlData);
     } catch {
-      return;
+      designData = undefined;
     }
     // A design is a mapping. `---`, `~` and `null` parse to null, and the page
     // reads designJson.name, so anything else also keeps the last valid design
     // (#25359).
-    if (!isPlainObject(designData)) return;
-    designFromEditor.current = designData;
-    setDesignJson(designData);
+    setEditorState((previous) => {
+      if (!isPlainObject(designData))
+        return previous.editorOwnsYaml ? previous : { ...previous, editorOwnsYaml: true };
+      // Raw YAML may still show a detached ID. Never reattach that deleted
+      // record to the structured draft merely because the user continues typing.
+      const document = previous.detachedIds.has(designData.id)
+        ? withoutDesignId(designData)
+        : designData;
+      return { ...previous, document, editorOwnsYaml: true };
+    });
   };
   return {
     designJson,
