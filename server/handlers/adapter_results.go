@@ -162,7 +162,9 @@ func (h *Handler) saveAdapterResult(event *meshes.EventsResponse, location strin
 		return
 	}
 	userID := uuid.FromStringOrNil(owner.userID)
-	h.persistAndPublish(owner.provider, owner.token, userID, buildAdapterEvent(event, userID))
+	// In the background, so a provider that hangs doesn't hold up the results of
+	// other users.
+	go h.persistAndPublish(owner.provider, owner.token, userID, buildAdapterEvent(event, userID))
 }
 
 // buildAdapterEvent converts an adapter's event to a Meshery event.
@@ -177,10 +179,13 @@ func buildAdapterEvent(event *meshes.EventsResponse, userID core.Uuid) *events.E
 	case meshes.EventType_WARN:
 		builder.WithSeverity(events.Warning)
 	case meshes.EventType_ERROR:
-		err := errors.New(event.ErrorCode, errors.Alert, []string{event.Summary}, []string{event.Details}, []string{event.ProbableCause}, []string{event.SuggestedRemediation})
-		builder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-			"error": err,
-		})
+		builder.WithSeverity(events.Error)
+	default:
+		return builder.Build()
 	}
+	err := errors.New(event.ErrorCode, errors.Alert, []string{event.Summary}, []string{event.Details}, []string{event.ProbableCause}, []string{event.SuggestedRemediation})
+	builder.WithMetadata(map[string]interface{}{
+		"error": err,
+	})
 	return builder.Build()
 }

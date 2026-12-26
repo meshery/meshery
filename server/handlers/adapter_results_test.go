@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -123,9 +124,15 @@ type resultSpyProvider struct {
 	*models.DefaultLocalProvider
 	mu    sync.Mutex
 	saved []savedEvent
+	// stalledToken makes saves with this token hang until release is closed.
+	stalledToken string
+	release      chan struct{}
 }
 
 func (p *resultSpyProvider) PersistEvent(event events.Event, token string) (models.PersistedEvent, error) {
+	if p.stalledToken != "" && token == p.stalledToken {
+		<-p.release
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.saved = append(p.saved, savedEvent{event: event, token: token})
@@ -136,6 +143,29 @@ func (p *resultSpyProvider) savedEvents() []savedEvent {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]savedEvent(nil), p.saved...)
+}
+
+// streamRecorder records an event stream that is read while it is written.
+type streamRecorder struct {
+	mu   sync.Mutex
+	head http.Header
+	body strings.Builder
+}
+
+func (r *streamRecorder) Header() http.Header { return r.head }
+func (r *streamRecorder) WriteHeader(int)     {}
+func (r *streamRecorder) Flush()              {}
+
+func (r *streamRecorder) Write(data []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.body.Write(data)
+}
+
+func (r *streamRecorder) received(text string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Contains(r.body.String(), text)
 }
 
 func newResultHandler(t *testing.T) (*Handler, *resultSpyProvider) {
@@ -206,9 +236,9 @@ func TestAdapterResultSavedOnce(t *testing.T) {
 			defer wg.Wait()
 			defer cancel()
 			pref := &models.Preference{MeshAdapters: []*models.Adapter{{Location: location}}}
-			recorders := make([]*httptest.ResponseRecorder, tt.streams)
+			recorders := make([]*streamRecorder, tt.streams)
 			for i := range recorders {
-				recorders[i] = httptest.NewRecorder()
+				recorders[i] = &streamRecorder{head: http.Header{}}
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
@@ -221,8 +251,12 @@ func TestAdapterResultSavedOnce(t *testing.T) {
 			if code := runAdapterOperation(h, p, user, location); code != http.StatusOK {
 				t.Fatalf("operation status = %d, want 200", code)
 			}
-			eventually(t, "the result to be saved", 5*testTimeout, func() bool { return len(p.savedEvents()) > 0 })
-			time.Sleep(200 * time.Millisecond) // let a duplicate show up
+			// mesheryctl still reads the raw event from the stream. Once every
+			// stream has sent it, none of them can still save a duplicate.
+			for _, rec := range recorders {
+				eventually(t, "the stream to get the result", 5*testTimeout, func() bool { return rec.received("the result") })
+			}
+			eventually(t, "the result to be published", 5*testTimeout, func() bool { return len(published) > 0 })
 
 			saved := p.savedEvents()
 			if len(saved) != 1 {
@@ -238,17 +272,11 @@ func TestAdapterResultSavedOnce(t *testing.T) {
 			if got.event.Owner == nil || *got.event.Owner != user.ID {
 				t.Errorf("saved for user %v, want %v", got.event.Owner, user.ID)
 			}
+			if tt.eventType != meshes.EventType_INFO && got.event.Metadata["error"] == nil {
+				t.Error("saved without the details of the problem")
+			}
 			if want := "token-of-" + user.ID.String(); got.token != want {
 				t.Errorf("saved with token %q, want %q", got.token, want)
-			}
-
-			// mesheryctl still reads the raw event from the stream.
-			cancel()
-			wg.Wait()
-			for i, rec := range recorders {
-				if !strings.Contains(rec.Body.String(), "the result") {
-					t.Errorf("stream %d did not get the result", i)
-				}
 			}
 		})
 	}
@@ -300,7 +328,16 @@ func TestAdapterResultAfterAdapterRestart(t *testing.T) {
 	eventually(t, "the first result", 5*testTimeout, func() bool { return len(p.savedEvents()) == 1 })
 
 	stop()
-	eventually(t, "the listener to leave", 5*testTimeout, func() bool { return adapter.subscriberCount() == 0 })
+	eventually(t, "the listener to notice", 5*testTimeout, func() bool {
+		h.adapterResults.mu.Lock()
+		defer h.adapterResults.mu.Unlock()
+		select {
+		case <-h.adapterResults.byLocation[location].attempted:
+			return false
+		default:
+			return true
+		}
+	})
 	if code := runAdapterOperation(h, p, user, location); code == http.StatusOK {
 		t.Fatal("operation succeeded while the adapter was down")
 	}
@@ -315,20 +352,43 @@ func TestAdapterResultAfterAdapterRestart(t *testing.T) {
 // TestAdapterResultWithTwoAddresses verifies that a result is saved once when
 // the same adapter is known under two addresses, and so has two listeners.
 func TestAdapterResultWithTwoAddresses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, p := newResultHandler(t)
+		h.adapterOperations.record("op", adapterOperationOwner{
+			userID: uuid.Must(uuid.NewV4()).String(), location: "localhost:10000", provider: p,
+		})
+		event := &meshes.EventsResponse{OperationId: "op", Summary: "done"}
+
+		h.saveAdapterResult(event, "127.0.0.1:10000")
+		synctest.Wait()
+		if got := len(p.savedEvents()); got != 0 {
+			t.Fatalf("the other address's listener saved %d events, want 0", got)
+		}
+		h.saveAdapterResult(event, "localhost:10000")
+		synctest.Wait()
+		if got := len(p.savedEvents()); got != 1 {
+			t.Fatalf("saved %d events, want 1", got)
+		}
+	})
+}
+
+// TestAdapterResultWithStalledProvider verifies that a save that hangs doesn't
+// hold up the results of other users of the same adapter.
+func TestAdapterResultWithStalledProvider(t *testing.T) {
 	adapter := newResultAdapter(meshes.EventType_INFO, "done")
 	location, _ := adapter.serve(t, "127.0.0.1:0")
 	h, p := newResultHandler(t)
-	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	stalled := &models.User{ID: uuid.Must(uuid.NewV4())}
+	other := &models.User{ID: uuid.Must(uuid.NewV4())}
+	p.stalledToken = "token-of-" + stalled.ID.String()
+	p.release = make(chan struct{})
 
-	runAdapterOperation(h, p, user, location)
-	eventually(t, "the first result", 5*testTimeout, func() bool { return len(p.savedEvents()) == 1 })
-	runAdapterOperation(h, p, user, "passthrough:///"+location)
-	eventually(t, "the second result", 5*testTimeout, func() bool { return len(p.savedEvents()) >= 2 })
-	time.Sleep(200 * time.Millisecond) // let a duplicate show up
+	runAdapterOperation(h, p, stalled, location)
+	runAdapterOperation(h, p, other, location)
+	eventually(t, "the other user's result", 5*testTimeout, func() bool { return len(p.savedEvents()) == 1 })
 
-	if got := len(p.savedEvents()); got != 2 {
-		t.Errorf("saved %d events for 2 operations, want 2", got)
-	}
+	close(p.release)
+	eventually(t, "the stalled result", 5*testTimeout, func() bool { return len(p.savedEvents()) == 2 })
 }
 
 // TestAdapterResultWhileAdapterStarts verifies that an operation doesn't go
