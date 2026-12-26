@@ -14,6 +14,7 @@ import (
 	"github.com/meshery/meshery/server/internal/sql"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils/kubernetes"
@@ -125,14 +126,17 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 		if m.beforeFastPathLock != nil {
 			m.beforeFastPathLock()
 		}
+		m.probeCommitLock.Lock()
 		m.setupLock.Lock()
 		if !k8sContextCredentialsEqual(m.K8sContext, newCtx) {
 			// credentials changed between snapshot and lock: fall through to full refresh
 			m.setupLock.Unlock()
+			m.probeCommitLock.Unlock()
 			// Fall through to GenerateClientSetAction below
 		} else if m.K8sContext.KubernetesServerID != nil {
 			// already filled in
 			m.setupLock.Unlock()
+			m.probeCommitLock.Unlock()
 			return false, nil
 		} else {
 			// Fast path: sync server ID only
@@ -140,13 +144,11 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 			m.K8sContext.KubernetesServerID = newCtx.KubernetesServerID
 			m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, m.K8sContext)
 			stopConnID := m.applyClusterMoveLocked(prev, m.K8sContext)
-			if stopConnID != "" {
-				m.clusterMovePending = true
-			}
 			m.setupLock.Unlock()
 			if stopConnID != "" {
 				m.stopMeshSyncHandler(stopConnID)
 			}
+			m.probeCommitLock.Unlock()
 			return true, nil
 		}
 	}
@@ -159,17 +161,15 @@ func (m *MachineCtx) RefreshK8sContext(newCtx models.K8sContext, eventBuilder *e
 	// rotate, and ConnectAction's setup goroutine never observes a half-replaced
 	// context.
 	m.probeCommitLock.Lock()
+	defer m.probeCommitLock.Unlock()
+
 	m.setupLock.Lock()
 	prev := m.K8sContext
 	m.OperatorTracker.ReleaseOperatorClaimOnRefresh(prev, newCtx)
 	stopConnID := m.applyClusterMoveLocked(prev, newCtx)
-	if stopConnID != "" {
-		m.clusterMovePending = true
-	}
 	m.K8sContext = newCtx
 	m.clientset = handler
 	m.setupLock.Unlock()
-	m.probeCommitLock.Unlock()
 	if stopConnID != "" {
 		m.stopMeshSyncHandler(stopConnID)
 	}
@@ -189,6 +189,12 @@ func (m *MachineCtx) applyClusterMoveLocked(prev, next models.K8sContext) string
 	var stopConnID string
 	if clusterMoved(prev, next, m.lastKnownServerID) {
 		stopConnID = prev.ID
+		if m.K8sCompRegHelper != nil {
+			m.K8sCompRegHelper.RemoveContext(prev.ID)
+		}
+		if m.probeSetupStatus != connections.NOTFOUND {
+			m.probeSetupStatus = connections.DISCOVERED
+		}
 	}
 	if next.KubernetesServerID != nil && *next.KubernetesServerID != uuid.Nil {
 		m.lastKnownServerID = next.KubernetesServerID

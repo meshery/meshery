@@ -11,6 +11,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/models/events"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
+	"github.com/meshery/schemas/models/core"
 	controllersconfig "github.com/meshery/schemas/models/v1alpha1/controllers_config"
 	"github.com/spf13/viper"
 )
@@ -51,13 +52,6 @@ func (ca *ConnectAction) Execute(ctx context.Context, machineCtx interface{}, da
 		eventBuilder.WithMetadata(map[string]interface{}{"error": err})
 		return machines.NoOp, eventBuilder.Build(), err
 	}
-	return executeConnectSetup(ctx, machinectx, provider, true)
-}
-
-func executeConnectSetup(ctx context.Context, machinectx *MachineCtx, provider models.Provider, clearDisconnected bool) (machines.EventType, *events.Event, error) {
-	userUUID, systemID := machines.ResolveUserAndSystemID(ctx)
-	eventBuilder := events.NewEvent().ActedUpon(userUUID).WithCategory("connection").WithAction("update").FromSystem(systemID).FromOwner(userUUID).WithDescription("Failed to interact with the connection.").WithSeverity(events.Error)
-
 	if provider == nil {
 		errProvider := ErrConnectAction(fmt.Errorf("failed to retrieve provider from context"))
 		eventBuilder.WithMetadata(map[string]interface{}{"error": errProvider})
@@ -85,12 +79,17 @@ func executeConnectSetup(ctx context.Context, machinectx *MachineCtx, provider m
 		return machines.NoOp, eventBuilder.Build(), errConnection
 
 	}
-	if connection.Kind != "kubernetes" {
+	if connection == nil || connection.Kind != "kubernetes" {
 		errConnection := ErrConnectAction(fmt.Errorf("connection is not of kind kubernetes"))
 		eventBuilder.WithMetadata(map[string]interface{}{"error": errConnection})
 		return machines.NoOp, eventBuilder.Build(), errConnection
 	}
 
+	startConnectSetup(ctx, machinectx, provider, token, connectionID, connection, userUUID, systemID, true)
+	return machines.NoOp, nil, nil
+}
+
+func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider models.Provider, token string, connectionID core.Uuid, connection *connections.Connection, userUUID, systemID core.Uuid, clearDisconnected bool) {
 	// Resolve the layered controllers configuration for this connection:
 	// per-connection override -> server-wide defaults (Settings) -> built-in
 	// defaults. The merged document is stashed on the controllers helper so
@@ -128,11 +127,15 @@ func executeConnectSetup(ctx context.Context, machinectx *MachineCtx, provider m
 
 	machinectx.lifecycleLock.Lock()
 	machinectx.setupLock.Lock()
-	if !clearDisconnected && machinectx.disconnected {
-		machinectx.setupLock.Unlock()
-		machinectx.lifecycleLock.Unlock()
-		return machines.NoOp, nil, nil
+	if !clearDisconnected {
+		if machinectx.disconnected {
+			machinectx.setupLock.Unlock()
+			machinectx.lifecycleLock.Unlock()
+			return
+		}
+		preConnectStatus = machinectx.probeSetupStatus
 	}
+	machinectx.probeSetupStatus = ""
 	prevLifecycleEpoch := machinectx.lifecycleEpoch
 	if clearDisconnected {
 		machinectx.setDisconnectedLocked(false)
@@ -157,7 +160,7 @@ func executeConnectSetup(ctx context.Context, machinectx *MachineCtx, provider m
 		if machinectx.log != nil {
 			machinectx.log.Infof("Kubernetes connection setup already in progress for %s, queued retry after current setup finishes", ctxName)
 		}
-		return machines.NoOp, nil, nil
+		return
 	}
 	machinectx.setupInProgress = true
 	machinectx.setupLock.Unlock()
@@ -299,7 +302,6 @@ func executeConnectSetup(ctx context.Context, machinectx *MachineCtx, provider m
 			).Mode
 		}
 	}()
-	return machines.NoOp, nil, nil
 }
 
 func (ca *ConnectAction) ExecuteOnExit(ctx context.Context, machineCtx interface{}, data interface{}) (machines.EventType, *events.Event, error) {

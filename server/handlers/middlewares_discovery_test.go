@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/events"
 	"gorm.io/driver/sqlite"
@@ -196,12 +197,16 @@ func TestReportBackgroundDiscoveryPublishesStoredEvent(t *testing.T) {
 	ch, unsubscribe := broadcaster.Subscribe(user)
 	defer unsubscribe()
 
-	key := models.ConditionKey("k8s-connection", uuid.Must(uuid.NewV4()).String(), "unreachable")
-	open := events.NewEvent().WithSeverity(events.Success).WithCorrelationKey(key).Build()
+	connectionID := uuid.Must(uuid.NewV4())
+	key := models.ConditionKey("k8s-connection", connectionID.String(), "unreachable")
+	open := events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Success).WithCorrelationKey(key).Build()
 	open.ID = uuid.Must(uuid.NewV4())
 	for _, disposition := range []models.EventDisposition{models.EventResolved, models.EventIncremented} {
-		sent := events.NewEvent().WithSeverity(events.Success).Resolves(key, time.Now()).Build()
-		provider := &recordingEventsProvider{stored: &models.PersistedEvent{Event: open, Disposition: disposition}}
+		sent := events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Success).Resolves(key, time.Now()).Build()
+		provider := &notFoundProbeTestProvider{
+			recordingEventsProvider: recordingEventsProvider{stored: &models.PersistedEvent{Event: open, Disposition: disposition}},
+			connection:              &connections.Connection{ID: connectionID, Status: connections.CONNECTED},
+		}
 		h.reportBackgroundDiscovery(provider, "token", user, sent, nil)
 		if got := receiveEvent(t, ch); got.ID != open.ID {
 			t.Fatalf("%s: broadcast event %s, want the stored condition %s (sent %s)", disposition, got.ID, open.ID, sent.ID)
@@ -217,11 +222,12 @@ func TestReportBackgroundDiscovery(t *testing.T) {
 		log:    newTestLogger(t),
 	}
 	user := uuid.Must(uuid.NewV4())
-	key := models.ConditionKey("k8s-connection", uuid.Must(uuid.NewV4()).String(), "unreachable")
+	connectionID := uuid.Must(uuid.NewV4())
+	key := models.ConditionKey("k8s-connection", connectionID.String(), "unreachable")
 
-	routine := events.NewEvent().WithSeverity(events.Informational).WithDescription("kubernetes connection changed to connected").Build()
-	failure := events.NewEvent().WithSeverity(events.Error).WithCorrelationKey(key).Build()
-	resolution := events.NewEvent().WithSeverity(events.Success).Resolves(key, time.Now()).Build()
+	routine := events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Informational).WithDescription("kubernetes connection changed to connected").Build()
+	failure := events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Error).WithCorrelationKey(key).Build()
+	resolution := events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Success).Resolves(key, time.Now()).Build()
 
 	cases := []struct {
 		name        string
@@ -231,12 +237,16 @@ func TestReportBackgroundDiscovery(t *testing.T) {
 	}{
 		{"routine success", routine, nil, false},
 		{"suppressed", nil, nil, false},
-		{"recurrence", events.NewEvent().WithSeverity(events.Error).WithCorrelationKey(key).Build(), nil, true},
+		{"recurrence", events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Error).WithCorrelationKey(key).Build(), nil, true},
 		{"failure", failure, errors.New("unreachable"), true},
 		{"resolution", resolution, nil, true},
 	}
 	for _, c := range cases {
-		provider := &recordingEventsProvider{}
+		status := connections.NOTFOUND
+		if c.event == resolution {
+			status = connections.CONNECTED
+		}
+		provider := &notFoundProbeTestProvider{connection: &connections.Connection{ID: connectionID, Status: status}}
 		h.reportBackgroundDiscovery(provider, "token", user, c.event, c.err)
 		if got := len(provider.persisted) == 1; got != c.wantPersist {
 			t.Errorf("%s: persisted %d events, want persisted=%v", c.name, len(provider.persisted), c.wantPersist)
@@ -420,9 +430,10 @@ func TestReportBackgroundDiscoveryCountsARecurrenceSilently(t *testing.T) {
 	ch, unsubscribe := broadcaster.Subscribe(user)
 	defer unsubscribe()
 
-	key := models.ConditionKey("k8s-connection", uuid.Must(uuid.NewV4()).String(), "unreachable")
-	provider := &recordingEventsProvider{}
-	h.reportBackgroundDiscovery(provider, "token", user, events.NewEvent().WithSeverity(events.Error).WithCorrelationKey(key).Build(), nil)
+	connectionID := uuid.Must(uuid.NewV4())
+	key := models.ConditionKey("k8s-connection", connectionID.String(), "unreachable")
+	provider := &notFoundProbeTestProvider{connection: &connections.Connection{ID: connectionID, Status: connections.NOTFOUND}}
+	h.reportBackgroundDiscovery(provider, "token", user, events.NewEvent().ActedUpon(connectionID).WithSeverity(events.Error).WithCorrelationKey(key).Build(), nil)
 	if len(provider.persisted) != 1 {
 		t.Fatalf("persisted %d events, want the recurrence counted", len(provider.persisted))
 	}
