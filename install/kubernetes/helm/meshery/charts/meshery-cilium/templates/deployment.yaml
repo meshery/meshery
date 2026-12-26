@@ -37,14 +37,12 @@ spec:
               protocol: TCP
           {{- if .Values.probe.livenessProbe.enabled }}
           livenessProbe:
-            httpGet:
-              path: /
+            tcpSocket:
               port: http
           {{- end }}
           {{- if .Values.probe.readinessProbe.enabled }}
           readinessProbe:
-            httpGet:
-              path: /
+            tcpSocket:
               port: http
           {{- end }}
           env:

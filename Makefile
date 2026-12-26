@@ -59,7 +59,7 @@ docker-local-cloud:
 	--link meshery-cloud:meshery-cloud \
 	-e PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_LOCAL) \
 	-e DEBUG=true \
-	-e ADAPTER_URLS=$(ADAPTER_URLS) \
+	-e ADAPTER_URLS="$(ADAPTER_URLS)" \
 	-e KEYS_PATH=$(KEYS_PATH) \
 	-p 9081:8080 \
 	meshery/meshery ./meshery
@@ -71,7 +71,7 @@ docker-cloud:
 	docker run --name meshery -d \
 	-e PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	-e DEBUG=true \
-	-e ADAPTER_URLS=$(ADAPTER_URLS) \
+	-e ADAPTER_URLS="$(ADAPTER_URLS)" \
 	-e KEYS_PATH=$(KEYS_PATH) \
 	-v meshery-config:/home/appuser/.meshery/config \
   -v $(HOME)/.kube:/home/appuser/.kube:ro \
@@ -84,7 +84,7 @@ docker-testing-env:
 	docker run --rm --name mesherytesting  -d \
 	-e PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	-e DEBUG=true \
-	-e ADAPTER_URLS=$(ADAPTER_URLS) \
+	-e ADAPTER_URLS="$(ADAPTER_URLS)" \
 	-e KEYS_PATH=$(KEYS_PATH) \
 	-v meshery-config:/home/appuser/.meshery/config \
   -v $(HOME)/.kube:/home/appuser/.kube:ro \
@@ -107,7 +107,7 @@ server-local: dep-check
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_LOCAL) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	OTEL_CONFIG=$(OTEL_CONFIG) \
 	KEYS_PATH=$(KEYS_PATH) \
@@ -120,7 +120,7 @@ build-server: dep-check
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
 	GOPROXY=https://proxy.golang.org,direct GO111MODULE=on go build ./server/cmd/main.go ./server/cmd/error.go ./server/cmd/instance_id.go ./server/cmd/provider_registration.go
@@ -133,7 +133,7 @@ server-binary:
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
 	../../main; cd ../../
@@ -145,7 +145,7 @@ server-binary-local:
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_LOCAL) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
 	../../main; cd ../../
@@ -158,7 +158,7 @@ server-stg: dep-check
 	PROVIDER_BASE_URLS=$(MESHERY_CLOUD_STAGING) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
 	go run main.go error.go instance_id.go provider_registration.go;
@@ -184,7 +184,7 @@ server-with-adapters: dep-check
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
 	go run main.go error.go instance_id.go provider_registration.go;
@@ -198,7 +198,7 @@ server-without-operator: dep-check
 	PORT=9081 \
 	DISABLE_OPERATOR=true \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
 	go run main.go error.go instance_id.go provider_registration.go;
@@ -210,7 +210,7 @@ server-skip-compgen:
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
  	SKIP_COMP_GEN=true \
 	KEYS_PATH=$(KEYS_PATH) \
@@ -225,7 +225,7 @@ server-without-k8s: dep-check
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
 	go run main.go error.go instance_id.go provider_registration.go;
@@ -237,7 +237,7 @@ server-remote-provider: dep-check
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
 	go run main.go error.go instance_id.go provider_registration.go;
@@ -249,7 +249,7 @@ server-local-provider: dep-check
 	PROVIDER_BASE_URLS=$(MESHERY_CLOUD_DEV) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	KEYS_PATH=$(KEYS_PATH) \
 	go run main.go error.go instance_id.go provider_registration.go;
@@ -261,7 +261,7 @@ server-no-content:
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	SKIP_DOWNLOAD_CONTENT=true \
 	KEYS_PATH=$(KEYS_PATH) \
@@ -274,7 +274,7 @@ server-playground: dep-check
 	PROVIDER_BASE_URLS=$(REMOTE_PROVIDER_URLS) \
 	PORT=9081 \
 	DEBUG=true \
-	ADAPTER_URLS=$(ADAPTER_URLS) \
+	ADAPTER_URLS="$(ADAPTER_URLS)" \
 	APP_PATH=$(APPLICATIONCONFIGPATH) \
 	PLAYGROUND=true \
 	KEYS_PATH=$(KEYS_PATH) \

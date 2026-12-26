@@ -15,6 +15,7 @@ description: Guides for common tasks while using Meshery's CLI, mesheryctl.
 - `mesheryctl registry` - capability registry generation and publishing
 - `mesheryctl connection` - connection management
 - `mesheryctl environment` - environment management
+- `mesheryctl event` - events from the notification center
 - `mesheryctl workspace` - workspace management
 - `mesheryctl organization` - organization management
 - `mesheryctl filter` - WebAssembly filter management

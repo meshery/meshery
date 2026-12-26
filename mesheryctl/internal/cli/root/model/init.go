@@ -35,16 +35,19 @@ Find more information at: https://docs.meshery.io/reference/mesheryctl/model/ini
 // generates a folder structure
 mesheryctl model init [model-name]
 
-// generates a folder structure and sets up model version
-mesheryctl model init [model-name] --version [version] (default is v0.1.0)
+// generates a folder structure and sets up model version (default is v0.1.0)
+mesheryctl model init [model-name] --version [version]
 
-// generates a folder structure under specified path
-mesheryctl model init [model-name] --path [path-to-location] (default is current folder)
+// generates a folder structure under specified path (default is current folder)
+mesheryctl model init [model-name] --path [path-to-location]
 
-// generate a folder structure in json format
-mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
+// generate a folder structure in json format (default is json)
+mesheryctl model init [model-name] --output-format [json|yaml]
     `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		// The output format is case-insensitive, as in the rest of the CLI;
+		// the oneof tag below is not, so normalize the value first.
+		modelInitFlags.OutputFormat = strings.ToLower(strings.TrimSpace(modelInitFlags.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelInitFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {

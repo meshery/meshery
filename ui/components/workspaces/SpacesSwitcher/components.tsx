@@ -466,7 +466,7 @@ export const MultiContentSelectToolbar = ({
           }}
         >
           <Box sx={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <IconButton onClick={() => setMultiSelectedContent([])}>
+            <IconButton aria-label="Clear selection" onClick={() => setMultiSelectedContent([])}>
               <CloseIcon />
             </IconButton>
             <Typography>

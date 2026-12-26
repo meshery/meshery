@@ -27,21 +27,21 @@ mesheryctl model export [model-name] [flags]
 
 ## Examples
 
-Export a model by name 
+Export a model by name (default output type is oci)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model export [model-name] -o [oci|tar]  (default is oci)
+mesheryctl model export [model-name] -o [oci|tar]
 
 </div>
 </div>
 </pre> 
 
-Export a model by name in JSON type
+Export a model by name in JSON type (default is YAML)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model export [model-name] -t [yaml|json] (default is YAML)
+mesheryctl model export [model-name] -t [yaml|json]
 
 </div>
 </div>

@@ -37,31 +37,31 @@ mesheryctl model init [model-name]
 </div>
 </pre> 
 
-generates a folder structure and sets up model version
+generates a folder structure and sets up model version (default is v0.1.0)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model init [model-name] --version [version] (default is v0.1.0)
+mesheryctl model init [model-name] --version [version]
 
 </div>
 </div>
 </pre> 
 
-generates a folder structure under specified path
+generates a folder structure under specified path (default is current folder)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model init [model-name] --path [path-to-location] (default is current folder)
+mesheryctl model init [model-name] --path [path-to-location]
 
 </div>
 </div>
 </pre> 
 
-generate a folder structure in json format
+generate a folder structure in json format (default is json)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model init [model-name] --output-format [json|yaml] (default is json)
+mesheryctl model init [model-name] --output-format [json|yaml]
 
 </div>
 </div>

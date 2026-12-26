@@ -141,9 +141,14 @@ func collectProblems(err error, out *[]string) bool {
 //     rejecting a configuration
 //   - string formats that the previous validator (qri-io/jsonschema) checked,
 //     and that component schemas use, keep being checked; see formats.go
+//   - JSON Schema Unicode escapes are translated only for regex compilation,
+//     preserving the original pattern in the schema and validation errors
 var validationOptions = []openapi3.SchemaValidationOption{
 	openapi3.MultiErrors(),
 	openapi3.SetSchemaErrorMessageCustomizer(conciseError),
+	openapi3.SetSchemaRegexCompiler(func(pattern string) (openapi3.RegexMatcher, error) {
+		return regexp.Compile(convertPatternCodepoints(pattern))
+	}),
 	openapi3.WithStringFormatValidators(formatValidators),
 }
 
@@ -174,9 +179,43 @@ func conciseError(err *openapi3.SchemaError) string {
 	return sb.String()
 }
 
-// patternCodepoint matches the \uXXXX escapes that kin-openapi rewrites to Go
-// syntax before compiling a pattern.
-var patternCodepoint = regexp.MustCompile(`\\u([0-9A-F]{4})`)
+// convertPatternCodepoints rewrites unescaped \uXXXX escapes to Go regexp syntax
+// while leaving escaped literal backslash sequences intact.
+func convertPatternCodepoints(pattern string) string {
+	var b strings.Builder
+	for i := 0; i < len(pattern); {
+		if pattern[i] == '\\' {
+			j := i
+			for j < len(pattern) && pattern[j] == '\\' {
+				j++
+			}
+			if (j-i)%2 == 1 && j+5 <= len(pattern) && pattern[j] == 'u' && isHex4(pattern[j+1:j+5]) {
+				b.WriteString(pattern[i : j-1])
+				b.WriteString(`\x{`)
+				b.WriteString(pattern[j+1 : j+5])
+				b.WriteByte('}')
+				i = j + 5
+				continue
+			}
+			b.WriteString(pattern[i:j])
+			i = j
+			continue
+		}
+		b.WriteByte(pattern[i])
+		i++
+	}
+	return b.String()
+}
+
+func isHex4(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !strings.ContainsRune("0123456789abcdefABCDEF", rune(c)) {
+			return false
+		}
+	}
+	return len(s) == 4
+}
 
 // checkLoadable reports the first $ref in s that was not resolved, or the
 // first pattern that Go's regexp can't compile. Component schemas are loaded
@@ -210,7 +249,8 @@ func checkLoadable(s *openapi3.Schema) error {
 			return
 		}
 		if s.Pattern != "" {
-			if _, err := regexp.Compile(patternCodepoint.ReplaceAllString(s.Pattern, `\x{$1}`)); err != nil {
+			pattern := convertPatternCodepoints(s.Pattern)
+			if _, err := regexp.Compile(pattern); err != nil {
 				firstErr = fmt.Errorf("cannot compile pattern %q: %w", s.Pattern, err)
 				return
 			}

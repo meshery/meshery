@@ -21,6 +21,7 @@ import (
 	helpers "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/resource/selector"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
@@ -278,44 +279,64 @@ func buildDesignSavedEventMetadata(designFile design.PatternFile, serverURL stri
 	return metadata
 }
 
-func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBuilder *events.EventBuilder, userID core.Uuid, body []byte, err error, provider models.Provider, token string) {
+// designSaveError renders a failed design save as the MeshKit error and HTTP
+// status to answer with. A provider's tagged status is preserved, the response
+// body's MeshKit error is preferred when the provider sent one, and an
+// untagged failure becomes 400 only when its code names a client validation
+// failure.
+func designSaveError(body []byte, err error) (status int, saveErr error) {
+	saveErr = ErrSavePattern(err)
+	status = providerStatusOrInternal(err)
 
 	var meshkitErr errors.Error
-	var event *events.Event
 	errorParsingToMeshkitError := json.Unmarshal(body, &meshkitErr)
-
-	description := ""
-	if len(meshkitErr.ShortDescription) > 0 {
-		description = fmt.Sprintf("Failed To Save Design, %s", meshkitErr.ShortDescription[0])
-	} else {
-		description = "Failed to save design"
+	if len(body) > 0 && errorParsingToMeshkitError == nil {
+		hasCode := meshkitErr.Code != "" && meshkitErr.Code != "None"
+		if hasCode {
+			if _, tagged := httputil.ProviderStatusCode(err); !tagged && isDesignSaveValidationCode(meshkitErr.Code) {
+				status = http.StatusBadRequest
+			}
+		}
+		hasShortDescription := false
+		for _, entry := range meshkitErr.ShortDescription {
+			trimmed := strings.TrimSpace(entry)
+			if trimmed != "" && trimmed != "None" {
+				hasShortDescription = true
+				break
+			}
+		}
+		if hasShortDescription {
+			saveErr = &meshkitErr
+		} else if hasCode {
+			// Preserve the provider code without exposing diagnostic fields such as
+			// LongDescription when no ShortDescription was provided.
+			saveErr = errors.New(meshkitErr.Code, errors.Alert, []string{"Error failed to save design."}, nil, nil, nil)
+		}
 	}
+	return status, saveErr
+}
 
-	if errorParsingToMeshkitError == nil {
-		rw.WriteHeader(http.StatusBadRequest)
-		_, _ = rw.Write(body)
-		if h.log != nil {
-			h.log.Error(&meshkitErr)
+func (h *Handler) handleProviderPatternSaveError(rw http.ResponseWriter, eventBuilder *events.EventBuilder, userID core.Uuid, body []byte, err error, provider models.Provider, token string) {
+
+	if err == nil {
+		err = fmt.Errorf("failed to save design")
+	}
+	status, saveErr := designSaveError(body, err)
+
+	if h.log != nil {
+		h.log.Error(saveErr)
+	}
+	writeMeshkitError(rw, saveErr, status)
+
+	var event *events.Event
+	if eventBuilder != nil {
+		description := saveErr.Error()
+		if meshkitErr, ok := saveErr.(*errors.Error); ok && len(meshkitErr.ShortDescription) > 0 {
+			description = fmt.Sprintf("Failed To Save Design, %s", meshkitErr.ShortDescription[0])
 		}
-		if eventBuilder != nil {
-			event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
-				"error": meshkitErr,
-			}).Build()
-		}
-	} else {
-		if err == nil {
-			err = fmt.Errorf("failed to save design")
-		}
-		saveErr := ErrSavePattern(err)
-		if h.log != nil {
-			h.log.Error(saveErr)
-		}
-		writeMeshkitError(rw, saveErr, http.StatusBadRequest)
-		if eventBuilder != nil {
-			event = eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
-				"error": saveErr,
-			}).WithDescription(saveErr.Error()).Build()
-		}
+		event = eventBuilder.WithSeverity(events.Error).WithDescription(description).WithMetadata(map[string]interface{}{
+			"error": saveErr,
+		}).Build()
 	}
 
 	if event != nil && !isNilProvider(provider) {
@@ -376,7 +397,7 @@ func (h *Handler) handlePatternPOST(
 		writeJSONError(rw, "user unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if provider == nil {
+	if isNilProvider(provider) {
 		if h.log != nil {
 			h.log.Error(ErrNilProvider())
 		}
@@ -461,6 +482,20 @@ func (h *Handler) handlePatternPOST(
 
 }
 
+type convertedDesignSaver interface {
+	SaveConvertedMesheryPattern(pattern *models.MesheryPattern) ([]byte, error)
+}
+
+// saveConvertedDesign persists a design rewritten by an internal format
+// conversion. Local provider catalog designs keep Published visibility and
+// must bypass the user-save guard; remote providers use their normal save.
+func saveConvertedDesign(provider models.Provider, token string, pattern *models.MesheryPattern) ([]byte, error) {
+	if saver, ok := provider.(convertedDesignSaver); ok {
+		return saver.SaveConvertedMesheryPattern(pattern)
+	}
+	return provider.SaveMesheryPattern(token, pattern)
+}
+
 // VerifyAndConvertToDesign verifies and converts a pattern to design format if required.
 // A pattern is required to be converted to design format iff,
 // 1. pattern_file attribute is empty, and
@@ -510,7 +545,7 @@ func (h *Handler) VerifyAndConvertToDesign(
 		}
 
 		// Opening or downloading a legacy chart shouldn't wait for an import's optional renders.
-		design, sourceType, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log, helmDefaultsOnly)
+		design, sourceType, _, err := convertFileToDesign(ctx, fileToImport, h.registryManager, h.log, helmDefaultsOnly)
 		if err != nil {
 			// ConvertFileToDesign returns a mix of bare and MeshKit-wrapped
 			// errors depending on which import-pipeline stage failed. Wrap
@@ -547,9 +582,10 @@ func (h *Handler) VerifyAndConvertToDesign(
 			return nil
 		}
 
-		resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
+		resp, err := saveConvertedDesign(provider, token, mesheryPattern)
 		if err != nil {
-			return ErrSavePattern(err)
+			status, saveErr := designSaveError(resp, err)
+			return httputil.WithProviderStatus(saveErr, status)
 		}
 
 		contentMesheryPatternSlice := make([]models.MesheryPattern, 0)
@@ -1074,6 +1110,21 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		return
 	}
 
+	// json.Unmarshal succeeds with nil when the provider returns JSON "null".
+	if pattern == nil {
+		err := ErrGetPattern(fmt.Errorf("design not found"))
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusNotFound)
+		return
+	}
+	// Fall back to the validated path UUID so downstream event builders never dereference a nil ID.
+	if pattern.ID == nil {
+		patternUUID := uuid.FromStringOrNil(patternID)
+		pattern.ID = &patternUUID
+	}
+
 	// publish a download event
 	downloadEvent := events.DesignDownloadEvent(*pattern.ID, pattern.Name, userID, systemID)
 	h.persistAndPublish(provider, token, userID, downloadEvent)
@@ -1083,7 +1134,7 @@ func (h *Handler) DownloadMesheryPatternHandler(
 		event := events.NewEvent().ActedUpon(*pattern.ID).FromSystem(systemID).FromOwner(userID).WithCategory("pattern").WithAction("convert").WithDescription(fmt.Sprintf("The \"%s\" is not in the design format, failed to convert and persist the original source content from \"%s\" to design file format", pattern.Name, pattern.Type.String)).WithMetadata(map[string]interface{}{"error": err}).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		h.log.Error(err)
-		writeMeshkitError(rw, err, http.StatusInternalServerError)
+		writeMeshkitError(rw, err, providerStatusOrInternal(err))
 		return
 	}
 
@@ -1570,20 +1621,21 @@ func (h *Handler) CloneMesheryPatternHandler(
 			return
 		}
 		pattern.PatternFile = patternFileStr
-		_, err = provider.SaveMesheryPattern(token, pattern)
+		saveResp, err := saveConvertedDesign(provider, token, pattern)
 		if err != nil {
-			h.log.Error(ErrSavePattern(err))
+			status, saveErr := designSaveError(saveResp, err)
+			h.log.Error(saveErr)
 
 			saveEventBuilder := events.NewEvent().ActedUpon(patternUUID).FromOwner(userID).WithCategory("pattern").WithAction("convert").WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 				"error": ErrSavePattern(_errors.Wrapf(err, "failed to persist converted v1beta3 design file \"%s\" with id: %s", parsedBody.Name, patternID)),
-			}).WithDescription(ErrSavePattern(err).Error())
+			}).WithDescription(saveErr.Error())
 			if h.SystemID != nil {
 				saveEventBuilder = saveEventBuilder.FromSystem(*h.SystemID)
 			}
 			event := saveEventBuilder.Build()
 
 			h.persistAndPublish(provider, token, userID, event)
-			writeMeshkitError(rw, ErrSavePattern(err), http.StatusInternalServerError)
+			writeMeshkitError(rw, saveErr, status)
 			return
 		}
 	}
@@ -1986,12 +2038,26 @@ func (h *Handler) GetMesheryPatternHandler(
 		return
 	}
 
+	// json.Unmarshal succeeds with nil when the provider returns JSON "null".
+	if pattern == nil {
+		err := ErrGetPattern(fmt.Errorf("design not found"))
+		if h.log != nil {
+			h.log.Error(err)
+		}
+		writeMeshkitError(rw, err, http.StatusNotFound)
+		return
+	}
+	// Fall back to the validated path UUID so downstream event builders never dereference a nil ID.
+	if pattern.ID == nil {
+		pattern.ID = &patternUUID
+	}
+
 	err = h.VerifyAndConvertToDesign(r.Context(), pattern, provider)
 	if err != nil {
 		event := events.NewEvent().ActedUpon(patternUUID).FromSystem(systemID).FromOwner(userID).WithCategory("pattern").WithAction("convert").WithDescription(fmt.Sprintf("The \"%s\" is not in the design format, failed to convert and persist the original source content from \"%s\" to design file format", pattern.Name, pattern.Type.String)).WithMetadata(map[string]interface{}{"error": err}).Build()
 		h.persistAndPublish(provider, token, userID, event)
 		h.log.Error(err)
-		writeMeshkitError(rw, err, http.StatusInternalServerError)
+		writeMeshkitError(rw, err, providerStatusOrInternal(err))
 		return
 	}
 
@@ -2131,6 +2197,15 @@ func addMeshkitErr(res *meshes.EventsResponse, err error) {
 	}
 }
 
+func isDesignSaveValidationCode(code string) bool {
+	switch code {
+	case models.ErrPublishedVisibilityCode, models.ErrNilPatternCode, models.ErrInvalidDesignVersionCode:
+		return true
+	default:
+		return false
+	}
+}
+
 func (h *Handler) handlePatternUpdate(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -2238,7 +2313,7 @@ func (h *Handler) handlePatternUpdate(
 	}
 	resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
 	if err != nil {
-		errPatternSave := ErrSavePattern(err)
+		status, errPatternSave := designSaveError(resp, err)
 		h.log.Error(errPatternSave)
 
 		event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
@@ -2247,7 +2322,7 @@ func (h *Handler) handlePatternUpdate(
 
 		h.persistAndPublish(provider, token, userID, event)
 
-		writeMeshkitError(rw, errPatternSave, http.StatusInternalServerError)
+		writeMeshkitError(rw, errPatternSave, status)
 		return
 	}
 
@@ -2553,16 +2628,19 @@ func mapModelRelatedData(reg *meshmodel.RegistryManager, patternFile *design.Pat
 				return err
 			}
 
-			entities, _, _, _ := reg.GetEntities(&regv1beta1.ComponentFilter{
+			entities, _, _, regErr := reg.GetEntities(&regv1beta1.ComponentFilter{
 				Name:       comp.Component.Kind,
 				APIVersion: comp.Component.Version,
 			})
+			if regErr != nil {
+				return regErr
+			}
 			comp, found := selector.FindCompDefinitionWithVersion(entities, comp.Model.Model.Version)
 
-			if found {
-				wc = *comp
+			if !found {
+				return err
 			}
-
+			wc = *comp
 		}
 
 		comp.Model = wc.Model

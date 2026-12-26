@@ -79,6 +79,7 @@ jobs:
           script: |
             const fs = require('fs');
             const path = require('path');
+            const { escapeBrackets } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'release-notes-markdown.js'));
 
             const isManual = context.eventName === 'workflow_dispatch';
             const tag = (isManual ? process.env.MANUAL_RELEASE_TAG : context.payload.release?.tag_name || '').trim();
@@ -100,7 +101,7 @@ jobs:
               return;
             }
 
-            const processedBody = body.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+            const processedBody = escapeBrackets(body);
             const content = [
               '---',
               `title: ${JSON.stringify(tag)}`,
