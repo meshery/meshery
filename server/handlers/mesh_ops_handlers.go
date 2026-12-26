@@ -411,7 +411,13 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 		provider: provider,
 		token:    token,
 	})
-	h.listenForAdapterResults(req.Context(), meshAdapters[aID].Location)
+	// Without a listener the result would be lost, so don't start the operation.
+	if err := h.listenForAdapterResults(req.Context(), meshAdapters[aID].Location); err != nil {
+		h.adapterOperations.forget(operationID.String())
+		h.log.Error(ErrApplyChange(err))
+		writeMeshkitError(w, ErrApplyChange(err), http.StatusInternalServerError)
+		return
+	}
 	_, err = mClient.MClient.ApplyOperation(req.Context(), &meshes.ApplyRuleRequest{
 		OperationId: operationID.String(),
 		OpName:      opName,

@@ -19,10 +19,12 @@ const (
 	// adapterSubscribeTimeout bounds how long an operation waits for the
 	// listener to subscribe.
 	adapterSubscribeTimeout = 5 * time.Second
-	// A listener that lost its adapter retries for about a minute. The next
-	// operation starts a new one.
-	adapterListenRetryInterval = 2 * time.Second
-	adapterListenMaxRetries    = 30
+	// A listener that lost its adapter retries for about a minute. After that it
+	// slows down while an operation has no result yet, and stops otherwise. The
+	// next operation starts a new one.
+	adapterListenRetryInterval     = 2 * time.Second
+	adapterListenMaxRetries        = 30
+	adapterListenSlowRetryInterval = time.Minute
 	// adapterKeepaliveInterval is how often the listener checks an idle
 	// connection. gRPC servers reject pings more often than every 5 minutes.
 	adapterKeepaliveInterval = 6 * time.Minute
@@ -38,33 +40,47 @@ type adapterResultListeners struct {
 }
 
 type adapterResultListener struct {
-	// attempted is closed once the current try to subscribe worked or failed.
-	// A failed one is replaced, so a closed channel here means subscribed.
-	attempted chan struct{}
+	// attempt is the current try to subscribe, replaced once it is over.
+	attempt *adapterSubscribeAttempt
 	// retry skips the wait before the next try.
 	retry chan struct{}
 }
 
+// adapterSubscribeAttempt is done once the try worked or failed with err.
+type adapterSubscribeAttempt struct {
+	done chan struct{}
+	err  error
+}
+
+func newAdapterSubscribeAttempt() *adapterSubscribeAttempt {
+	return &adapterSubscribeAttempt{done: make(chan struct{})}
+}
+
 // listenForAdapterResults returns once the server is subscribed to the
-// adapter's events, or can't be. A failure isn't returned, since the operation
-// that follows runs into the same problem and reports it.
-func (h *Handler) listenForAdapterResults(ctx context.Context, location string) {
+// adapter's events, or an error if it can't be.
+func (h *Handler) listenForAdapterResults(ctx context.Context, location string) error {
 	ctx, cancel := context.WithTimeout(ctx, adapterSubscribeTimeout)
 	defer cancel()
+	var err error
 	// The current try may have started before the adapter was up, so wait for
 	// one more if it fails.
 	for range 2 {
+		attempt := h.currentAdapterSubscribeAttempt(location)
 		select {
-		case <-h.adapterSubscribeAttempt(location):
+		case <-attempt.done:
 		case <-ctx.Done():
-			return
+			return ctx.Err()
+		}
+		if err = attempt.err; err == nil {
+			return nil
 		}
 	}
+	return err
 }
 
-// adapterSubscribeAttempt starts the adapter's listener if needed. The returned
-// channel is closed once the current try to subscribe worked or failed.
-func (h *Handler) adapterSubscribeAttempt(location string) <-chan struct{} {
+// currentAdapterSubscribeAttempt starts the adapter's listener if needed, and
+// skips its wait if it is between two tries.
+func (h *Handler) currentAdapterSubscribeAttempt(location string) *adapterSubscribeAttempt {
 	l := &h.adapterResults
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -73,50 +89,58 @@ func (h *Handler) adapterSubscribeAttempt(location string) <-chan struct{} {
 		if l.byLocation == nil {
 			l.byLocation = map[string]*adapterResultListener{}
 		}
-		listener = &adapterResultListener{attempted: make(chan struct{}), retry: make(chan struct{}, 1)}
+		listener = &adapterResultListener{attempt: newAdapterSubscribeAttempt(), retry: make(chan struct{}, 1)}
 		l.byLocation[location] = listener
 		go h.runAdapterResultListener(location, listener)
-		return listener.attempted
+		return listener.attempt
 	}
 	select {
-	case <-listener.attempted: // subscribed
+	case <-listener.attempt.done: // subscribed
 	case listener.retry <- struct{}{}:
 	default:
 	}
-	return listener.attempted
+	return listener.attempt
 }
 
 func (h *Handler) runAdapterResultListener(location string, listener *adapterResultListener) {
 	l := &h.adapterResults
+	attempt := listener.attempt
 	for retries := 0; ; retries++ {
 		subscribed := false
 		started := time.Now()
 		err := h.collectAdapterResults(location, func() {
 			subscribed = true
-			close(listener.attempted)
+			close(attempt.done)
 		})
 		h.log.Debugf("stopped listening to adapter %s: %v", location, err)
 
-		l.mu.Lock()
-		if !subscribed {
-			close(listener.attempted)
-		}
 		// Only a connection that lasted counts as recovered, so an adapter that
 		// keeps dropping the stream isn't retried forever.
 		if time.Since(started) > adapterListenMaxRetries*adapterListenRetryInterval {
 			retries = 0
 		}
-		listener.attempted = make(chan struct{})
+		wait := adapterListenRetryInterval
+
+		l.mu.Lock()
+		if !subscribed {
+			attempt.err = err
+			close(attempt.done)
+		}
+		attempt = newAdapterSubscribeAttempt()
+		listener.attempt = attempt
 		if retries >= adapterListenMaxRetries && len(listener.retry) == 0 {
-			delete(l.byLocation, location)
-			l.mu.Unlock()
-			return
+			if !h.adapterOperations.awaitingResult(location) {
+				delete(l.byLocation, location)
+				l.mu.Unlock()
+				return
+			}
+			wait = adapterListenSlowRetryInterval
 		}
 		l.mu.Unlock()
 
 		select {
 		case <-listener.retry:
-		case <-time.After(adapterListenRetryInterval):
+		case <-time.After(wait):
 		}
 	}
 }
@@ -161,6 +185,7 @@ func (h *Handler) saveAdapterResult(event *meshes.EventsResponse, location strin
 	if !ok || owner.location != location {
 		return
 	}
+	h.adapterOperations.markReported(event.GetOperationId())
 	userID := uuid.FromStringOrNil(owner.userID)
 	// In the background, so a provider that hangs doesn't hold up the results of
 	// other users.

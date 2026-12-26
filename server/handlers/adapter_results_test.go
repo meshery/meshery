@@ -30,6 +30,10 @@ type resultAdapter struct {
 	mu          sync.Mutex
 	subscribers map[chan *meshes.EventsResponse]struct{}
 	result      *meshes.EventsResponse
+	// hold keeps the result back until it is closed.
+	hold chan struct{}
+	// accepted counts the operations.
+	accepted int
 	// notReady is how many calls fail before the adapter is up.
 	notReady int
 	// slow delays a subscription, and replies by twice as long.
@@ -78,7 +82,13 @@ func (a *resultAdapter) ApplyOperation(_ context.Context, req *meshes.ApplyRuleR
 		Details:       a.result.Details,
 		ComponentName: "ISTIO",
 	}
+	a.mu.Lock()
+	a.accepted++
+	a.mu.Unlock()
 	go func() {
+		if a.hold != nil {
+			<-a.hold
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		for ch := range a.subscribers {
@@ -186,7 +196,6 @@ func runAdapterOperation(h *Handler, p models.Provider, user *models.User, locat
 	req := httptest.NewRequest(http.MethodPost, "/api/system/adapter/operation", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	ctx, cancel := context.WithCancel(req.Context())
-	// The request is over, and its context cancelled, before the result arrives.
 	defer cancel()
 	ctx = context.WithValue(ctx, models.TokenCtxKey, "token-of-"+user.ID.String())
 	ctx = context.WithValue(ctx, models.KubeClustersKey, []models.K8sContext{{
@@ -225,6 +234,7 @@ func TestAdapterResultSavedOnce(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			adapter := newResultAdapter(tt.eventType, "the result")
+			adapter.hold = make(chan struct{})
 			location, _ := adapter.serve(t, "127.0.0.1:0")
 			h, p := newResultHandler(t)
 			user := &models.User{ID: uuid.Must(uuid.NewV4())}
@@ -251,6 +261,8 @@ func TestAdapterResultSavedOnce(t *testing.T) {
 			if code := runAdapterOperation(h, p, user, location); code != http.StatusOK {
 				t.Fatalf("operation status = %d, want 200", code)
 			}
+			// The request is over, and its context cancelled, when the result arrives.
+			close(adapter.hold)
 			// mesheryctl still reads the raw event from the stream. Once every
 			// stream has sent it, none of them can still save a duplicate.
 			for _, rec := range recorders {
@@ -332,7 +344,7 @@ func TestAdapterResultAfterAdapterRestart(t *testing.T) {
 		h.adapterResults.mu.Lock()
 		defer h.adapterResults.mu.Unlock()
 		select {
-		case <-h.adapterResults.byLocation[location].attempted:
+		case <-h.adapterResults.byLocation[location].attempt.done:
 			return false
 		default:
 			return true
@@ -403,4 +415,54 @@ func TestAdapterResultWhileAdapterStarts(t *testing.T) {
 
 	runAdapterOperation(h, p, user, location)
 	eventually(t, "the result", 5*testTimeout, func() bool { return len(p.savedEvents()) == 1 })
+}
+
+// TestAdapterOperationWithoutListener verifies that an operation isn't sent
+// when its result would be lost.
+func TestAdapterOperationWithoutListener(t *testing.T) {
+	adapter := newResultAdapter(meshes.EventType_INFO, "done")
+	adapter.notReady = 2
+	location, _ := adapter.serve(t, "127.0.0.1:0")
+	h, p := newResultHandler(t)
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	if code := runAdapterOperation(h, p, user, location); code != http.StatusInternalServerError {
+		t.Errorf("operation status = %d, want 500", code)
+	}
+	adapter.mu.Lock()
+	defer adapter.mu.Unlock()
+	if adapter.accepted != 0 {
+		t.Error("the operation was sent to the adapter")
+	}
+}
+
+// TestAdapterResultListenerRetries verifies that a listener that lost its
+// adapter keeps trying while an operation has no result yet, and then stops.
+func TestAdapterResultListenerRetries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const location = "unix:///no-such-adapter.sock"
+		h, p := newResultHandler(t)
+		h.adapterOperations.record("op", adapterOperationOwner{
+			userID: uuid.Must(uuid.NewV4()).String(), location: location, provider: p,
+		})
+		listening := func() bool {
+			h.adapterResults.mu.Lock()
+			defer h.adapterResults.mu.Unlock()
+			return h.adapterResults.byLocation[location] != nil
+		}
+
+		if err := h.listenForAdapterResults(t.Context(), location); err == nil {
+			t.Fatal("subscribed to an adapter that doesn't exist")
+		}
+		time.Sleep(10 * time.Minute)
+		if !listening() {
+			t.Fatal("stopped while the operation has no result")
+		}
+
+		h.saveAdapterResult(&meshes.EventsResponse{OperationId: "op"}, location)
+		time.Sleep(10 * time.Minute)
+		if listening() {
+			t.Fatal("still trying after the operation got its result")
+		}
+	})
 }

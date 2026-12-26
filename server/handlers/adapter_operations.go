@@ -30,6 +30,8 @@ type adapterOperationOwner struct {
 	provider models.Provider
 	token    string
 	started  time.Time
+	// reported is set once the adapter sent a result.
+	reported bool
 }
 
 func newAdapterOperationOwners() *adapterOperationOwners {
@@ -87,6 +89,34 @@ func (o *adapterOperationOwners) owner(operationID string) (adapterOperationOwne
 func (o *adapterOperationOwners) ownedBy(operationID, userID string) bool {
 	owner, ok := o.owner(operationID)
 	return ok && owner.userID == userID
+}
+
+// markReported notes that the adapter sent a result for the operation.
+func (o *adapterOperationOwners) markReported(operationID string) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if owner, ok := o.owners[operationID]; ok {
+		owner.reported = true
+		o.owners[operationID] = owner
+	}
+}
+
+// awaitingResult reports whether an operation sent to location has no result.
+func (o *adapterOperationOwners) awaitingResult(location string) bool {
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, owner := range o.owners {
+		if owner.location == location && !owner.reported && o.now().Sub(owner.started) <= adapterOperationOwnerTTL {
+			return true
+		}
+	}
+	return false
 }
 
 // forwardAdapterEvent reports whether an adapter event may go to userID. An
