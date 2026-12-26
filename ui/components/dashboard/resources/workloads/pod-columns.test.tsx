@@ -174,6 +174,40 @@ describe('buildPodColumns', () => {
     expect(restarts()).toBe('0');
   });
 
+  it('defaults missing restartCount values to zero for app, init, and sidecar containers', () => {
+    expect(
+      restarts({
+        containerStatuses: [{ name: 'app' }],
+      }),
+    ).toBe('0');
+    expect(
+      restarts({
+        containerStatuses: [{ name: 'app' }, { name: 'worker', restartCount: 2 }],
+      }),
+    ).toBe('2');
+    expect(
+      restarts(
+        {
+          conditions: [{ type: 'Initialized', status: 'False' }],
+          initContainerStatuses: [
+            { name: 'init', state: { waiting: { reason: 'CrashLoopBackOff' } } },
+          ],
+        },
+        { initContainers: [{ name: 'init' }] },
+      ),
+    ).toBe('0');
+    expect(
+      restarts(
+        {
+          conditions: [{ type: 'Initialized', status: 'True' }],
+          initContainerStatuses: [{ name: 'logs', started: true }],
+          containerStatuses: [{ name: 'app', restartCount: 1 }],
+        },
+        { initContainers: [{ name: 'logs', restartPolicy: 'Always' }] },
+      ),
+    ).toBe('1');
+  });
+
   it('uses the current Pod spec and status when table columns are reused', () => {
     const pod = (name: string, appRetries: number, sidecar: boolean) => ({
       cluster_id: name,
